@@ -51,6 +51,9 @@ foreach ($a in $Arch) {
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     if (-not (Test-Path (Join-Path $stage "Airband.exe"))) { throw "the build left no Airband.exe" }
     Copy-Item LICENSE, NOTICE $stage
+    # the installer, beside the program: the client's Update runs this copy (checked with the rest of the zip when the
+    # zip was), never one airband.dev serves at the time
+    Copy-Item site\install-client.ps1 $stage
     $zip = Join-Path $dist "airband-client-$version-windows-$a.zip"
     if (Test-Path $zip) { Remove-Item -Force $zip }
     # .NET's own zip, which names its entries with forward slashes as every unzip reads them (Windows PowerShell's

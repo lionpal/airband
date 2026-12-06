@@ -148,6 +148,24 @@ impl Radio {
         self.done::<at::Peer>(change)
     }
 
+    /// Ask the tower to make a pairing for a new client, sealed to its one-time key (docs/pairing-from-phone.md).
+    /// A tower too old to have the route answers not found. Blocks.
+    pub(crate) fn add_client(&self, ask: &airband_core::join::AddClient) -> Result<airband_core::join::ClientAdded, crate::link::LinkError> {
+        self.link.call::<at::AddClient>(None, &Nothing {}, ask)
+    }
+    /// Every client paired with this computer. Blocks.
+    pub(crate) fn clients(&self) -> Result<airband_core::join::Clients, crate::link::LinkError> {
+        self.link.call::<at::Clients>(None, &Nothing {}, &Nothing {})
+    }
+    /// Tell the tower which device this client is. Blocks.
+    pub(crate) fn client_me(&self, me: &airband_core::join::ClientMe) -> Result<(), crate::link::LinkError> {
+        self.link.call::<at::ClientMe>(None, &Nothing {}, me).map(|_| ())
+    }
+    /// Disconnect another client from this computer, by its id there. Blocks.
+    pub(crate) fn remove_client(&self, id: &str) -> Result<(), crate::link::LinkError> {
+        self.link.call::<at::RemoveClient>(None, &Nothing {}, &airband_core::join::RemoveClient { id: id.into() }).map(|_| ())
+    }
+
     /// Tell the tower how his summaries are to be written, in his words, or with nothing to use the usual text.
     pub(crate) fn summary_brief(&self, text: Option<String>) -> Result<(), RadioError> {
         self.done::<at::Brief>(&airband_core::radio::SummaryBrief { text })

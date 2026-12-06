@@ -639,7 +639,7 @@ mod tests {
 
     #[test]
     fn in_a_group_with_one_agent_what_he_says_goes_to_it_without_asking_a_model() {
-        let one = vec![Session::new(airband_core::agent::Agent { id: "a".into(), ..crate::adapters::agent_with("", "t") }, Callsign { project: "shop".into(), number: "one".into(), named: false }, TeamId::new("/x/shop"))];
+        let one = vec![Session::new(airband_core::agent::Agent { id: "a".into(), ..crate::adapters::agent_with("", "t") }, Callsign { project: "shop".into(), number: "one".into(), named: false, with_team: false }, TeamId::new("/x/shop"))];
         let sure = |r: Option<Routed>| matches!(r, Some(Routed::Sure(to)) if to.len() == 1 && to[0].agent.id.as_str() == "a");
         // a computer that can start agents: in the group his words are for its one agent
         assert!(sure(settled_without_a_model(&one, true, true)));
@@ -681,8 +681,8 @@ mod tests {
 
     #[test]
     fn an_agent_he_named_is_listed_by_its_own_name_with_its_whole_callsign_and_one_numbered_by_its_callsign() {
-        let named = Callsign { project: "companies airband".into(), number: "airband".into(), named: true };
-        let numbered = Callsign { project: "companies airband".into(), number: "two".into(), named: false };
+        let named = Callsign { project: "companies airband".into(), number: "airband".into(), named: true, with_team: false };
+        let numbered = Callsign { project: "companies airband".into(), number: "two".into(), named: false, with_team: false };
         let names = airband_core::routing::Names::new(&[named.clone(), numbered.clone()]);
         assert_eq!(known_by(&named, &names.called(&named)), "whole callsign companies airband airband; letters A; its own name airband");
         assert_eq!(known_by(&numbered, &names.called(&numbered)), "letters C2");
@@ -690,7 +690,7 @@ mod tests {
 
     #[test]
     fn the_model_is_told_which_agent_is_working_and_how_long_the_others_have_been_idle() {
-        let session = |id: &str, number: &str, waiting: bool| Session { waiting, ..Session::new(airband_core::agent::Agent { id: id.into(), ..crate::adapters::agent_with("", "t") }, Callsign { project: "companies airband".into(), number: number.into(), named: number == "airband" }, TeamId::new("/a")) };
+        let session = |id: &str, number: &str, waiting: bool| Session { waiting, ..Session::new(airband_core::agent::Agent { id: id.into(), ..crate::adapters::agent_with("", "t") }, Callsign { project: "companies airband".into(), number: number.into(), named: number == "airband", with_team: false }, TeamId::new("/a")) };
         let (busy, idle, new) = (session("a", "airband", false), session("b", "two", true), session("c", "three", true));
         let now = 10 * 86_400_000;
         let callsigns = [busy.callsign.clone(), idle.callsign.clone(), new.callsign.clone()];

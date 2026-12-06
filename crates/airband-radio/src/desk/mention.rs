@@ -70,9 +70,9 @@ mod tests {
     #[test]
     fn the_tag_a_pick_puts_in_the_box_names_that_agent_and_no_other() {
         let live = [
-            Callsign { project: "shop".into(), number: "1".into(), named: false },
-            Callsign { project: "shop".into(), number: "refunds".into(), named: true },
-            Callsign { project: "companies airband".into(), number: "airband".into(), named: true },
+            Callsign { project: "shop".into(), number: "1".into(), named: false, with_team: false },
+            Callsign { project: "shop".into(), number: "refunds".into(), named: true, with_team: false },
+            Callsign { project: "companies airband".into(), number: "airband".into(), named: true, with_team: false },
         ];
         for (i, c) in live.iter().enumerate() {
             assert_eq!(parse_utterance(&format!("@{} ship it", tag(c)), &live).to, vec![i], "{}", tag(c));

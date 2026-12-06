@@ -26,7 +26,12 @@ pub(crate) struct FakeTower {
     pub(crate) spoken: Mutex<Vec<u32>>,
     /// What each request it was asked carried, in order: its path and its body.
     pub(crate) bodies: Mutex<Vec<(String, Value)>>,
+    /// Endpoints whose answer is made from what was asked, as the real tower makes it.
+    made: Mutex<HashMap<(String, &'static str), Arc<Making>>>,
 }
+
+/// An answer made from a request's body.
+type Making = dyn Fn(&Value) -> Scripted + Send + Sync;
 
 impl FakeTower {
     /// `E` answers `answer`, as the tower does when it has one.
@@ -36,6 +41,18 @@ impl FakeTower {
     /// `E` is refused, with this status and refusal.
     pub(crate) fn refuses<E: Endpoint>(&self, status: u16, refusal: &Refusal) -> &Self {
         self.script::<E>(status, serde_json::to_value(refusal).expect("a refusal writes as JSON"))
+    }
+    /// `E` answers what `make` makes of each request's body.
+    pub(crate) fn makes<E: Endpoint>(&self, make: impl Fn(&E::Body) -> Result<E::Answer, Refusal> + Send + Sync + 'static) -> &Self {
+        let making: Arc<Making> = Arc::new(move |body: &Value| match serde_json::from_value::<E::Body>(body.clone()) {
+            Ok(body) => match make(&body) {
+                Ok(answer) => (200, serde_json::to_value(answer).expect("an answer writes as JSON")),
+                Err(no) => (no.status(), serde_json::to_value(no).expect("a refusal writes as JSON")),
+            },
+            Err(e) => (400, serde_json::to_value(Refusal::BadAsk { reason: e.to_string() }).unwrap()),
+        });
+        self.made.lock().unwrap().insert((E::METHOD.to_string(), E::PATH), making);
+        self
     }
     /// `E` first answers `first` once, and from then on what it is scripted to.
     pub(crate) fn first<E: Endpoint>(&self, first: &E::Answer) -> &Self {
@@ -79,6 +96,10 @@ impl Transport for FakeTower {
                 let reads = (reads.newest >= 9).then_some(reads);
                 return Ok((426, serde_json::to_value(Refusal::OtherVersion { speaks, reads, older: None }).unwrap()));
             }
+        let making = self.made.lock().unwrap().iter().find(|((m, p), _)| *m == method.to_string() && fits(p, path)).map(|(_, f)| f.clone());
+        if let Some(make) = making {
+            return Ok(make(&asked.body));
+        }
         if let Some(turn) = self.turns.lock().unwrap().iter_mut().find(|((m, p), _)| *m == method.to_string() && fits(p, path)).and_then(|(_, t)| t.pop_front()) {
             return Ok(turn);
         }

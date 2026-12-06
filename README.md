@@ -78,6 +78,19 @@ update (the client says when a new version is ready, and its Update does that fo
 link `airband pair` prints. It is not signed yet: PowerShell's download is not stopped by SmartScreen, but a browser's
 would be, so there is no link to the zip.
 
+Each release's list of files is signed with airband's release key, which airband.dev never holds, and the install
+lines and the client's own updates take a download only when that signature holds and the list names it
+([docs/release-signing.md](docs/release-signing.md): from the first release after the key is made). The install script itself comes from airband.dev all the
+same; to check it against the one on GitHub before running it:
+
+```sh
+curl -fsSL https://airband.dev/install.sh -o install.sh
+curl -fsSL https://raw.githubusercontent.com/lionpal/airband/main/site/install.sh | cmp - install.sh && sh install.sh
+```
+
+Every file the Release workflow builds is attested, so you can tie a download to the commit and the run that built
+it: `gh attestation verify <file> --repo lionpal/airband --signer-workflow lionpal/airband/.github/workflows/release.yml`.
+
 
 `airband start` connects the coding tools it finds, asks whether airband starts at login (return: yes; macOS,
 Linux with systemd, and Windows through its task scheduler) and shows a QR code for your phone's camera. Run with
@@ -149,9 +162,20 @@ airband keys remove <name>
 ```
 
 Keys are never written in `~/.airband/config.json`. On a Mac, a build signed with a developer certificate
-(`scripts/sign-mac.sh`) keeps them in your login keychain. Everywhere else (Linux, Windows, and an unsigned
-build such as the one Homebrew installs) they are in `~/.airband/keys.sealed`, encrypted with a key made from
-that machine's own id, so a copy of the folder on another machine or in a backup opens nothing.
+(`scripts/sign-mac.sh`) keeps them in your login keychain. Everywhere else they are in `~/.airband/keys.sealed`:
+
+- On Windows, sealed under your Windows sign-in (the Data Protection API). They open only in a session you
+  signed in to with your password, PIN or face: at the computer, over Remote Desktop, and the airband that
+  starts at sign-in. Over SSH signed in with a key they do not, and a command that needs them says so.
+- On Linux with a desktop, sealed with a key kept in your login keyring (the Secret Service). The tower waits
+  for the keyring to be unlocked (logging in at the computer does that) before it starts.
+- On a Linux server with no keyring, and with an unsigned build on a Mac (such as the one Homebrew installs),
+  encrypted with a key made from the machine's own id: the weaker form. A copy of the folder on another machine
+  opens nothing, but the id is no secret, so anyone with a copy of the folder and the id can open them.
+  `airband keys` and `airband status` say which form yours are in.
+
+Keys an older airband sealed with the id alone are sealed again under your own the first time the tower starts.
+An older airband will not then read or change them: it says to run the newer one.
 
 ## From the terminal
 

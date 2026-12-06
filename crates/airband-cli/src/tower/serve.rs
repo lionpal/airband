@@ -2,9 +2,13 @@
 use super::*;
 
 pub(crate) fn run(cfg: Config) -> Result<(), String> {
-    if let Some(why) = &cfg.keyless {
-        return Err(format!("airband's keys could not be read: {why}"));
-    }
+    let cfg = match cfg.keyless.clone() {
+        None => cfg,
+        // sealed with a key in his login keyring, which is locked until he logs in at the computer: waited for,
+        // rather than stopping and being started again until the system gives up on it
+        Some(why) if crate::vault::opens_later() => keys_awaited(&why)?,
+        Some(why) => return Err(format!("airband's keys could not be read: {why}")),
+    };
     // the tower runs from one sign-in to the next: a tool he installs meanwhile is found on the PATH the system has
     // when it is started, never only on the one the tower was started with
     #[cfg(windows)]
@@ -61,7 +65,23 @@ async fn told_to_stop() {
     }
 }
 
-/// Keys a run without the keychain had to seal in a file go into the keychain when this one can use it.
+/// The settings with their keys, once what holds them opens them: read again every little while until it does.
+fn keys_awaited(why: &str) -> Result<Config, String> {
+    /// How often the keys are tried again.
+    const AGAIN_EVERY: Duration = Duration::from_secs(10);
+    log(format!("airband's keys could not be read: {why}. The tower starts once they can be."));
+    loop {
+        std::thread::sleep(AGAIN_EVERY);
+        let cfg = crate::config::load()?;
+        if cfg.keyless.is_none() {
+            log("airband's keys can be read now");
+            return Ok(cfg);
+        }
+    }
+}
+
+/// Keys a run without the keychain had to seal in a file go into the keychain when this one can use it; keys
+/// sealed by the machine's id alone are sealed again under a secret of his own where this run has one.
 fn settle_keys() {
     if crate::vault::carry_asked().exists() {
         // asked for from a shell that could not read the keychain: this run can
@@ -77,6 +97,19 @@ fn settle_keys() {
             Ok(false) => {}
             Err(e) => log(format!("the keys could not be moved into the keychain, so they stay sealed in the file: {e}")),
         }
+    }
+    match crate::vault::strengthen() {
+        Ok(Some(by)) => log(format!("the keys are now sealed {}", by.under())),
+        Ok(None) => {}
+        Err(e) => log(format!("the keys could not be sealed under a secret of yours, so they stay as they were: {e}")),
+    }
+    match crate::adapters::strengthen_saved_logins() {
+        Ok(true) => log("the saved Claude Code logins are now sealed the same way"),
+        Ok(false) => {}
+        Err(e) => log(format!("the saved Claude Code logins could not be sealed under a secret of yours, so they stay as they were: {e}")),
+    }
+    if let Some(weaker) = crate::vault::weaker() {
+        log(weaker);
     }
 }
 

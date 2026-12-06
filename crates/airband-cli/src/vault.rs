@@ -11,9 +11,20 @@
 //!   unsigned one is a stranger every time and would be asked about, on a computer where there may be nobody
 //!   to answer. So only a signed build uses it, and reading never brings up a question.
 //! - Everywhere else (Linux, Windows, an unsigned build on a Mac, a shell with no keychain): a sealed file,
-//!   `keys.sealed`, encrypted with a key made from this machine's own id and a salt kept beside it. A copy of
-//!   the folder on another machine, in a backup or in a synced folder, opens nothing. It does not keep the
-//!   keys from a program running as him on this machine; nothing kept on a disk without a password can.
+//!   `keys.sealed`. Its outside is sealed with a key made from this machine's own id and a salt kept beside it,
+//!   so a copy of the folder on another machine opens nothing. The id is no secret, though: any program here can
+//!   read it, and with it the folder opens. So inside that, where the system keeps a secret of his own
+//!   (`held.rs`), the keys are sealed again with it: on Windows under his sign-in (the Data Protection API), on
+//!   Linux with a key in his login keyring (the Secret Service), where the session's bus has one unlocked. Where
+//!   there is none (a Linux server with no desktop, an unsigned build on a Mac) the id's seal is all there is:
+//!   the weaker form, and [`weaker`] says so wherever the keys are listed.
+//!
+//! Keys sealed by the id alone are sealed again under his own the first time the tower starts where it can
+//! (`strengthen`), and by any change of them made where it can: written beside the file, read back, and only
+//! then put in its place, so a step that fails leaves the file as it was. Once sealed under his own, they are
+//! never sealed by the id alone again: where his own will not open them (Windows over SSH signed in with a key,
+//! a locked keyring), what needs them fails with words saying why and what to do, and the tower on Linux waits
+//! for the keyring to be unlocked.
 //!
 //! One thing stays in the settings file: the token the hooks and commands on this computer show the tower,
 //! over the loopback address only. It is made here, opens nothing from outside, and has to be readable where
@@ -23,16 +34,26 @@
 //!
 //! What is kept, in either place, is one JSON object: each secret under its name, and `schema`
 //! (`airband.kept.keys/<n>`, [`KEYS`]) saying its version, readable once it is opened. One with no `schema` is
-//! from before versions, and has the shape of 1. One a newer build kept is not read and never written over.
+//! from before versions, and has the shape of 1. Version 2 is the keys sealed under his own (`Held`): an
+//! airband that reads only up to 1 sees a newer version, and neither reads it nor writes over it. One a newer
+//! build kept is not read and never written over.
 use serde_json::{Map, Value};
 
-/// The versions of what is kept this build reads, and the one it writes.
-const KEYS: airband_core::schema::Speaks = airband_core::schema::Speaks { name: "airband.kept.keys", oldest: 0, newest: 1 };
+mod held;
+pub(crate) use held::Holder;
+
+/// The versions of what is kept this build reads, and the newest it writes.
+const KEYS: airband_core::schema::Speaks = airband_core::schema::Speaks { name: "airband.kept.keys", oldest: 0, newest: 2 };
+/// The version of the keys themselves, as one object: in the keychain, in a file sealed by the machine's id
+/// alone, and inside a [`HELD`]. Still written where nothing of his own seals them, so an older airband reads it.
+const BARE: u32 = 1;
+/// The version of the keys sealed under a secret of his own (`file::Held`).
+const HELD: u32 = 2;
 
 /// The keys as they are kept: their version first, then each by its name.
 fn stamped(kept: &Map<String, Value>) -> Map<String, Value> {
     let mut all = Map::with_capacity(kept.len() + 1);
-    all.insert("schema".into(), KEYS.schema().into());
+    all.insert("schema".into(), KEYS.at(BARE).into());
     all.extend(kept.iter().filter(|(name, _)| *name != "schema").map(|(n, v)| (n.clone(), v.clone())));
     all
 }
@@ -42,7 +63,9 @@ fn unstamped(mut kept: Map<String, Value>) -> Result<Map<String, Value>, String>
     match kept.remove("schema") {
         None => Ok(kept),
         Some(Value::String(said)) => match KEYS.read(&said) {
-            Said::Speaks(_) => Ok(kept),
+            Said::Speaks(v) if v <= BARE => Ok(kept),
+            // the keys sealed under his own are opened by the file, never taken for the keys themselves
+            Said::Speaks(_) => Err("what is kept as airband's keys is not airband's keys".into()),
             Said::Newer(v) => Err(format!("airband's keys were kept by a newer airband (version {v}; this one reads up to {}), so this one leaves them as they are. Run the newer airband, or update this one", KEYS.newest)),
             Said::Older(_) | Said::Other => Err("what is kept as airband's keys is not airband's keys".into()),
         },
@@ -259,51 +282,214 @@ mod file {
         sealed_at().is_file()
     }
 
-    pub(crate) fn get() -> Result<Map<String, Value>, String> {
-        unstamped(raw()?)
+    /// How the keys are sealed in the file.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Form {
+        /// There is no file.
+        None,
+        /// With the machine's id alone: the weaker form.
+        Machine,
+        /// Under a secret of his own, inside the id's seal.
+        Held(Holder),
     }
-    /// What the sealed file holds, opened, its version and all.
-    fn raw() -> Result<Map<String, Value>, String> {
-        let sealed = airband_io::files::read_bytes(&sealed_at()).map_err(|e| format!("cannot read airband's sealed keys: {e}"))?.ok_or_else(|| "airband's keys are not on this computer".to_string())?;
-        if sealed.len() < 12 + 16 {
-            return Err("the sealed keys are cut short".into());
+
+    /// The keys sealed under a secret of his own, as the file holds them inside the id's seal. Its version is the
+    /// first thing an older airband reads: one newer than it reads, so it neither opens it nor writes over it.
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct Held {
+        schema: String,
+        /// What sealed them.
+        held: Holder,
+        /// The keys as one object ([`stamped`]), sealed by `held`, in base64.
+        keys: String,
+    }
+
+    /// What the keys are sealed as inside, under his own: never opened as anything else.
+    const HELD_AS: &[u8] = b"airband.vault.held/2";
+
+    /// How the keys are sealed, from what the file holds once the id's seal is opened.
+    fn form_of(raw: &Map<String, Value>) -> Form {
+        raw.get("held").and_then(|h| serde_json::from_value(h.clone()).ok()).map_or(Form::Machine, Form::Held)
+    }
+
+    pub(crate) fn form() -> Result<Form, String> {
+        if !has() {
+            return Ok(Form::None);
         }
-        let (nonce, body) = sealed.split_at(12);
-        let plain = cipher(false)?.decrypt(Nonce::from_slice(nonce), Payload { msg: body, aad: BOUND }).map_err(|_| "the sealed keys do not open on this machine. They were sealed on another, or the file was changed.".to_string())?;
+        raw(&sealed_at()).map(|raw| form_of(&raw))
+    }
+
+    pub(crate) fn get() -> Result<Map<String, Value>, String> {
+        keys_from(raw(&sealed_at())?)
+    }
+
+    /// The keys, from what the file holds once the id's seal is opened: opened again by his own holder when it
+    /// sealed them.
+    fn keys_from(raw: Map<String, Value>) -> Result<Map<String, Value>, String> {
+        if !raw.contains_key("held") {
+            return unstamped(raw);
+        }
+        use airband_core::schema::Said;
+        match raw.get("schema").and_then(Value::as_str).map(|said| KEYS.read(said)) {
+            Some(Said::Speaks(HELD)) => {}
+            // a newer airband's: said as one, by the same words as the keys themselves
+            Some(Said::Newer(_)) => return unstamped(raw),
+            _ => return Err("what is kept as airband's keys is not airband's keys".into()),
+        }
+        let held: Held = serde_json::from_value(Value::Object(raw)).map_err(|_| "what is kept as airband's keys is not airband's keys".to_string())?;
+        let sealed = airband_core::encode::unbase64(&held.keys).ok_or("the sealed keys cannot be read")?;
+        let plain = super::held::open(held.held, &sealed, HELD_AS)?;
+        unstamped(serde_json::from_slice(&plain).map_err(|_| "the sealed keys cannot be read".to_string())?)
+    }
+
+    /// What the file at `at` holds, with the id's seal opened, its version and all.
+    fn raw(at: &std::path::Path) -> Result<Map<String, Value>, String> {
+        let sealed = airband_io::files::read_bytes(at).map_err(|e| format!("cannot read airband's sealed keys: {e}"))?.ok_or_else(|| "airband's keys are not on this computer".to_string())?;
+        let plain = opened(&sealed, BOUND).map_err(|why| why.words(true))?;
         serde_json::from_slice(&plain).map_err(|_| "the sealed keys cannot be read".to_string())
     }
 
-    pub(crate) fn put(kept: &Map<String, Value>) -> Result<(), String> {
-        if has() {
-            not_over_newer(raw())?;
+    /// The keys, made ready to be sealed by the id: under `by` when one is given, else as they are.
+    fn held_by(kept: &Map<String, Value>, by: Option<Holder>) -> Result<Map<String, Value>, String> {
+        let Some(by) = by else { return Ok(stamped(kept)) };
+        let sealed = super::held::hold(by, &serde_json::to_vec(&stamped(kept)).map_err(|e| e.to_string())?, HELD_AS)?;
+        let held = Held { schema: KEYS.at(HELD), held: by, keys: airband_core::encode::base64(&sealed) };
+        match serde_json::to_value(held) {
+            Ok(Value::Object(doc)) => Ok(doc),
+            _ => Err("the sealed keys could not be written".into()),
         }
-        let mut nonce = [0u8; 12];
-        getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;
-        let sealed = cipher(true)?.encrypt(Nonce::from_slice(&nonce), Payload { msg: &serde_json::to_vec(&stamped(kept)).unwrap(), aad: BOUND }).map_err(|_| "the keys could not be sealed".to_string())?;
-        crate::config::write_private(&sealed_at(), [nonce.as_slice(), &sealed].concat()).map_err(|e| format!("cannot write the sealed keys: {e}"))
+    }
+
+    pub(crate) fn put(kept: &Map<String, Value>) -> Result<(), String> {
+        let mut was = Form::None;
+        if has() {
+            let now = raw(&sealed_at());
+            if let Ok(now) = &now {
+                was = form_of(now);
+            }
+            not_over_newer(now)?;
+        }
+        let doc = match was {
+            // what his own sealed is never sealed again by the id alone: where it will not seal them, nothing changes
+            Form::Held(by) => held_by(kept, Some(by))?,
+            // otherwise under his own where this run has one; where it will not (Windows over SSH signed in with a
+            // key), as they were, until a run that can
+            Form::None | Form::Machine => super::held::offered().and_then(|by| held_by(kept, Some(by)).ok()).map_or_else(|| held_by(kept, None), Ok)?,
+        };
+        written_checked(&doc, kept)
+    }
+
+    /// Keys sealed by the id alone, sealed again under his own where this run has one. Which, when it did.
+    pub(crate) fn strengthen() -> Result<Option<Holder>, String> {
+        if !has() {
+            return Ok(None);
+        }
+        let now = raw(&sealed_at())?;
+        let (Form::Machine, Some(by)) = (form_of(&now), super::held::offered()) else { return Ok(None) };
+        let kept = keys_from(now)?;
+        written_checked(&held_by(&kept, Some(by))?, &kept)?;
+        Ok(Some(by))
+    }
+
+    /// Seal `doc` beside the file, read it back as `kept`, and only then put it in the file's place: a seal, a
+    /// write or a holder that fails leaves the file as it was.
+    fn written_checked(doc: &Map<String, Value>, kept: &Map<String, Value>) -> Result<(), String> {
+        let beside = airband_io::files::beside(&sealed_at(), ".new");
+        let plain = serde_json::to_vec(doc).map_err(|e| e.to_string())?;
+        let sealed = sealed(&plain, BOUND).map_err(|_| "the keys could not be sealed".to_string())?;
+        crate::config::write_private(&beside, sealed).map_err(|e| format!("cannot write the sealed keys: {e}"))?;
+        let same = |back: &Map<String, Value>| back.len() == kept.iter().filter(|(name, _)| *name != "schema").count() && back.iter().all(|(name, v)| kept.get(name) == Some(v));
+        let checked = match raw(&beside).and_then(keys_from) {
+            Ok(back) if same(&back) => airband_io::files::move_to(&beside, &sealed_at()).map_err(|e| format!("cannot write the sealed keys: {e}")),
+            Ok(_) => Err("the sealed keys did not read back the same, so they are as they were".into()),
+            Err(why) => Err(format!("{why}; the keys are as they were")),
+        };
+        if checked.is_err() {
+            airband_io::files::remove(&beside).ok();
+        }
+        checked
     }
 
     /// Take the sealed file away. One left behind would be read in place of the keychain (`get` prefers it), so
-    /// a file that cannot be removed is an error; the salt only goes with it.
+    /// a file that cannot be removed is an error; the salt only goes with it. A key in his login keyring stays:
+    /// it opens nothing without the file.
     pub(crate) fn forget() -> Result<(), String> {
         airband_io::files::remove(&sealed_at()).map_err(|e| format!("cannot remove the old sealed keys: {e}"))?;
+        airband_io::files::remove(&airband_io::files::beside(&sealed_at(), ".new")).ok();
         airband_io::files::remove(&salt_at()).map_err(|e| format!("cannot remove the old keys' salt: {e}"))
     }
-    /// Seal `plain` for something besides the tower's keys, with the same machine key, under `bound` (what it is
-    /// for, so that one thing sealed can never be opened as another).
-    pub(crate) fn seal_apart(plain: &[u8], bound: &[u8]) -> Result<Vec<u8>, String> {
+
+    /// `plain` sealed with the machine's key, as `bound`, its nonce first.
+    fn sealed(plain: &[u8], bound: &[u8]) -> Result<Vec<u8>, String> {
         let mut nonce = [0u8; 12];
         getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;
         let sealed = cipher(true)?.encrypt(Nonce::from_slice(&nonce), Payload { msg: plain, aad: bound }).map_err(|_| "it could not be sealed".to_string())?;
         Ok([nonce.as_slice(), &sealed].concat())
     }
-    /// What [`seal_apart`] sealed under `bound`, on this machine.
-    pub(crate) fn open_apart(sealed: &[u8], bound: &[u8]) -> Result<Vec<u8>, String> {
+    /// What [`sealed`] sealed as `bound`, on this machine.
+    fn opened(sealed: &[u8], bound: &[u8]) -> Result<Vec<u8>, Unopened> {
         if sealed.len() < 12 + 16 {
-            return Err("it is cut short".into());
+            return Err(Unopened::Short);
         }
         let (nonce, body) = sealed.split_at(12);
-        cipher(false)?.decrypt(Nonce::from_slice(nonce), Payload { msg: body, aad: bound }).map_err(|_| "it does not open on this machine. It was sealed on another, or the file was changed.".to_string())
+        cipher(false).map_err(Unopened::Key)?.decrypt(Nonce::from_slice(nonce), Payload { msg: body, aad: bound }).map_err(|_| Unopened::Elsewhere)
+    }
+    /// Why the machine's seal did not open.
+    enum Unopened {
+        Short,
+        Elsewhere,
+        /// The machine's key could not be made: why.
+        Key(String),
+    }
+    impl Unopened {
+        /// In words, of the keys (`many`) or of one thing sealed apart.
+        fn words(self, many: bool) -> String {
+            match (self, many) {
+                (Unopened::Short, true) => "the sealed keys are cut short".into(),
+                (Unopened::Short, false) => "it is cut short".into(),
+                (Unopened::Elsewhere, true) => "the sealed keys do not open on this machine. They were sealed on another, or the file was changed.".into(),
+                (Unopened::Elsewhere, false) => "it does not open on this machine. It was sealed on another, or the file was changed.".into(),
+                (Unopened::Key(why), _) => why,
+            }
+        }
+    }
+
+    /// Put before what [`seal_apart`] sealed under his own holder, with the holder's name: what the id's seal
+    /// holds then never reads as what was sealed by it alone (that is JSON, and never starts with a nul).
+    const HELD_MARK: &[u8] = b"\0airband held by ";
+
+    /// Seal `plain` for something besides the tower's keys, as `bound` (what it is for, so that one thing sealed
+    /// can never be opened as another): under his own holder where this run has one, inside the id's seal.
+    /// An airband from before holders opens the id's seal and finds what it cannot read, so it writes nothing.
+    pub(crate) fn seal_apart(plain: &[u8], bound: &[u8]) -> Result<Vec<u8>, String> {
+        let inner = match super::held::offered().and_then(|by| super::held::hold(by, plain, bound).ok().map(|held| (by, held))) {
+            Some((by, held)) => [HELD_MARK, airband_core::encode::word(&by).unwrap_or_default().as_bytes(), b"\n", &held].concat(),
+            None => plain.to_vec(),
+        };
+        sealed(&inner, bound).map_err(|_| "it could not be sealed".to_string())
+    }
+    /// What [`seal_apart`] sealed as `bound`, on this machine, opened by his own holder when it sealed it.
+    pub(crate) fn open_apart(sealed: &[u8], bound: &[u8]) -> Result<Vec<u8>, String> {
+        let inner = opened(sealed, bound).map_err(|why| why.words(false))?;
+        let Some(rest) = inner.strip_prefix(HELD_MARK) else { return Ok(inner) };
+        let (name, held) = rest.split_at(rest.iter().position(|b| *b == b'\n').ok_or("it cannot be read")?);
+        let by: Holder = serde_json::from_value(Value::String(String::from_utf8_lossy(name).into_owned())).map_err(|_| "it was sealed by something this airband does not know")?;
+        super::held::open(by, &held[1..], bound)
+    }
+    /// What `sealed` holds, sealed again under his own holder, when it was sealed by the id alone and this run has
+    /// one; None when there is nothing to change. Read back before it is given, so nothing is written over with
+    /// what would not open.
+    pub(crate) fn stronger_apart(sealed: &[u8], bound: &[u8]) -> Result<Option<Vec<u8>>, String> {
+        let inner = opened(sealed, bound).map_err(|why| why.words(false))?;
+        if inner.starts_with(HELD_MARK) || super::held::offered().is_none() {
+            return Ok(None);
+        }
+        let again = seal_apart(&inner, bound)?;
+        let held = opened(&again, bound).is_ok_and(|outer| outer.starts_with(HELD_MARK));
+        if !held || open_apart(&again, bound)? != inner {
+            return Err("it did not open again the same once sealed under your own".into());
+        }
+        Ok(Some(again))
     }
 
     #[cfg(test)]
@@ -320,7 +506,7 @@ mod file {
 
 #[cfg(test)]
 pub(crate) use file::tests_folder;
-pub(crate) use file::{open_apart, seal_apart};
+pub(crate) use file::{open_apart, seal_apart, stronger_apart};
 
 /// A digest of this machine's own id ([`file::machine`]): the same on this machine every time, different on
 /// every other, and never the id itself, which keeps the sealed keys and so is never written down.
@@ -340,12 +526,59 @@ fn keychain() -> bool {
 }
 
 /// Where the keys are kept on this computer, in words for him.
-pub(crate) fn place() -> &'static str {
+pub(crate) fn place() -> String {
     #[cfg(target_os = "macos")]
     if keychain() && !file::has() {
-        return "in the keychain";
+        return "in the keychain".into();
     }
-    "sealed on this computer"
+    // none yet: how the first will be
+    let by = match file::form() {
+        Ok(file::Form::Held(by)) => Some(by),
+        Ok(file::Form::None) => held::offered(),
+        _ => None,
+    };
+    by.map_or_else(|| "sealed on this computer with a key made from its id".into(), |by| format!("sealed {} on this computer", by.under()))
+}
+
+/// When the keys are in the weaker form, sealed by the machine's id alone: that it is, why, and what would make
+/// it stronger. Said wherever the keys are listed (`airband keys`, `airband status`, setup).
+pub(crate) fn weaker() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    if keychain() && !file::has() {
+        return None;
+    }
+    let offered = held::offered();
+    match file::form() {
+        Ok(file::Form::Held(_)) => return None,
+        Ok(file::Form::None) if offered.is_some() => return None,
+        _ => {}
+    }
+    let what = "airband's keys are sealed with this computer's id alone, the weaker form: the id is no secret (any program on this computer can read it), so anyone with a copy of airband's folder and the id can open them.";
+    let why = match offered {
+        // Windows over SSH signed in with a key, which will not seal under his sign-in
+        Some(by) => format!("The tower seals them {} the next time it starts.", by.under()),
+        None if cfg!(target_os = "macos") => "This copy of airband is not signed, and the keychain would ask about it each time, where there may be nobody to answer. A build signed with a developer certificate keeps them in your login keychain:  scripts/sign-mac.sh".into(),
+        None if cfg!(target_os = "linux") => "No login keyring (the Secret Service) is unlocked on this session's bus, as on a server with no desktop. Where one is, airband seals them with a key in it by itself, the next time the tower starts there.".into(),
+        None => "This system keeps no secret of yours for airband to seal them with.".into(),
+    };
+    Some(format!("{what} {why}"))
+}
+
+/// Keys sealed by the machine's id alone, sealed again under a secret of his own where this run has one: the
+/// tower, at its start. Which, when it did; nothing when there was nothing to do; why when it could not, and the
+/// file is then as it was.
+pub(crate) fn strengthen() -> Result<Option<Holder>, String> {
+    #[cfg(target_os = "macos")]
+    if keychain() {
+        return Ok(None);
+    }
+    file::strengthen()
+}
+
+/// Could keys that will not open now open later in this same place, with nothing changed but his unlocking
+/// something? The login keyring, which logging in at the computer unlocks: the tower waits for it then.
+pub(crate) fn opens_later() -> bool {
+    matches!(file::form(), Ok(file::Form::Held(Holder::SecretService)))
 }
 
 /// The keys. From the keychain where this program can use it, else from the sealed file.
@@ -514,12 +747,196 @@ mod tests {
         assert_eq!(opened["schema"], "airband.kept.keys/1");
         assert_eq!(file::get().unwrap(), kept);
         // a newer build's: not read, and not written over
-        sealed(json!({ "schema": "airband.kept.keys/2", "moved": { "key:eleven": "SECRET-ONE" } }));
+        sealed(json!({ "schema": "airband.kept.keys/3", "moved": { "key:eleven": "SECRET-ONE" } }));
         let newer = std::fs::read(dir.join("keys.sealed")).unwrap();
         assert!(file::get().is_err());
         assert!(file::put(&kept).is_err());
         assert_eq!(std::fs::read(dir.join("keys.sealed")).unwrap(), newer);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    use held::tests_held::{self, Stand};
+
+    /// A folder of the test's own for the keys, and the system offering `stand` to seal them with.
+    fn keys_here(stand: Option<Stand>) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("airband-vault-{}", crate::config::random_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        file::tests_folder::set(dir.clone());
+        tests_held::set(stand);
+        dir
+    }
+    fn offers(holder: Holder) -> Option<Stand> {
+        Some(Stand { holder, refuses: false })
+    }
+    fn refuses(holder: Holder) -> Option<Stand> {
+        Some(Stand { holder, refuses: true })
+    }
+    /// What the file holds with the machine's seal opened.
+    fn inside(dir: &std::path::Path) -> Value {
+        serde_json::from_slice(&open_apart(&std::fs::read(dir.join("keys.sealed")).unwrap(), b"airband.vault/1").unwrap()).unwrap()
+    }
+    fn two() -> Map<String, Value> {
+        serde_json::from_value(json!({"key:eleven": "SECRET-ONE", "pairing:phone": "SECRET-TWO"})).unwrap()
+    }
+
+    #[test]
+    fn keys_sealed_under_his_own_open_here_hold_nothing_readable_and_are_a_version_an_older_airband_leaves_alone() {
+        let dir = keys_here(offers(Holder::StandIn));
+        file::put(&two()).unwrap();
+        assert_eq!(file::get().unwrap(), two());
+        assert_eq!(file::form(), Ok(file::Form::Held(Holder::StandIn)));
+        assert!(weaker().is_none());
+        assert_eq!(place(), "sealed by the tests' stand-in on this computer");
+        let on_disk = std::fs::read(dir.join("keys.sealed")).unwrap();
+        assert!(!String::from_utf8_lossy(&on_disk).contains("SECRET"));
+        // inside the machine's seal: only what holds them, and the keys sealed again
+        let held = inside(&dir);
+        assert_eq!(held["schema"], "airband.kept.keys/2");
+        assert_eq!(held["held"], "stand-in");
+        assert!(!held.to_string().contains("SECRET"));
+        // an airband that reads up to version 1 finds a newer one: it neither reads it nor writes over it
+        let older = airband_core::schema::Speaks { name: "airband.kept.keys", oldest: 0, newest: 1 };
+        assert_eq!(older.read(held["schema"].as_str().unwrap()), airband_core::schema::Said::Newer(2));
+        // changed outside or inside, it does not open
+        let mut bent = on_disk.clone();
+        *bent.last_mut().unwrap() ^= 1;
+        std::fs::write(dir.join("keys.sealed"), &bent).unwrap();
+        assert!(file::get().is_err());
+        tests_held::set(None);
+        let mut inner = held.clone();
+        inner["keys"] = Value::String(airband_core::encode::base64(b"not what was sealed, and long enough to look it"));
+        std::fs::write(dir.join("keys.sealed"), seal_apart(inner.to_string().as_bytes(), b"airband.vault/1").unwrap()).unwrap();
+        tests_held::set(offers(Holder::StandIn));
+        assert!(file::get().is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn keys_sealed_by_the_id_alone_are_sealed_again_under_his_own_and_a_failed_try_leaves_the_file_as_it_was() {
+        // sealed where nothing of his own was offered, as every airband before this did
+        let dir = keys_here(None);
+        file::put(&two()).unwrap();
+        assert_eq!(inside(&dir)["schema"], "airband.kept.keys/1");
+        assert_eq!(file::form(), Ok(file::Form::Machine));
+        assert!(place().contains("made from its id"));
+        assert!(weaker().is_some_and(|w| w.contains("weaker form")));
+        assert_eq!(strengthen(), Ok(None), "nothing of his own to seal them with: as they are");
+        let before = std::fs::read(dir.join("keys.sealed")).unwrap();
+        // his own refuses: an error, and the file is as it was, with nothing left beside it
+        tests_held::set(refuses(Holder::StandIn));
+        assert!(strengthen().is_err());
+        assert_eq!(std::fs::read(dir.join("keys.sealed")).unwrap(), before);
+        assert!(!dir.join("keys.sealed.new").exists());
+        assert_eq!(file::get().unwrap(), two());
+        // and a change made meanwhile is kept as before, never lost for want of it
+        let mut three = two();
+        three.insert("pairing:pad".into(), "SECRET-THREE".into());
+        file::put(&three).unwrap();
+        assert_eq!(file::form(), Ok(file::Form::Machine));
+        assert_eq!(file::get().unwrap(), three);
+        // where it seals: sealed again, the same keys, once
+        tests_held::set(offers(Holder::StandIn));
+        assert_eq!(strengthen(), Ok(Some(Holder::StandIn)));
+        assert_eq!(file::form(), Ok(file::Form::Held(Holder::StandIn)));
+        assert_eq!(file::get().unwrap(), three);
+        assert_eq!(strengthen(), Ok(None));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn keys_his_own_sealed_are_never_sealed_by_the_id_alone_where_it_will_not_open_them() {
+        let dir = keys_here(offers(Holder::StandIn));
+        file::put(&two()).unwrap();
+        let before = std::fs::read(dir.join("keys.sealed")).unwrap();
+        tests_held::set(refuses(Holder::StandIn));
+        assert!(file::get().unwrap_err().contains("would not open"));
+        assert!(file::put(&Map::new()).unwrap_err().contains("would not seal"));
+        assert_eq!(std::fs::read(dir.join("keys.sealed")).unwrap(), before);
+        assert!(!dir.join("keys.sealed.new").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn where_windows_will_not_open_his_keys_he_is_told_why_and_what_to_do() {
+        // as over SSH signed in with a key: the words, the same on every system that reads the file
+        let dir = keys_here(offers(Holder::StandIn));
+        file::put(&two()).unwrap();
+        let mut held = inside(&dir);
+        held["held"] = "windows".into();
+        tests_held::set(None);
+        std::fs::write(dir.join("keys.sealed"), seal_apart(held.to_string().as_bytes(), b"airband.vault/1").unwrap()).unwrap();
+        let before = std::fs::read(dir.join("keys.sealed")).unwrap();
+        tests_held::set(refuses(Holder::Windows));
+        let why = file::get().unwrap_err();
+        assert!(why.contains("Windows would not open") && why.contains("SSH") && why.contains("Remote Desktop"), "{why}");
+        assert!(file::put(&two()).unwrap_err().contains("Windows would not seal"));
+        assert_eq!(strengthen(), Ok(None));
+        assert_eq!(std::fs::read(dir.join("keys.sealed")).unwrap(), before);
+        assert!(!opens_later(), "the tower started at sign-in can; one started elsewhere says why and stops");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn keys_sealed_under_his_windows_sign_in_open_for_him_alone() {
+        // his own sign-in, for real: what is sealed here is test keys in a folder of the test's own
+        let dir = keys_here(offers(Holder::Windows));
+        file::put(&two()).unwrap();
+        assert_eq!(file::form(), Ok(file::Form::Held(Holder::Windows)));
+        assert_eq!(file::get().unwrap(), two());
+        assert!(!std::fs::read_to_string(dir.join("keys.sealed")).unwrap_or_default().contains("SECRET"));
+        // sealed as one thing, never opened as another
+        let sealed = held::hold(Holder::Windows, b"SECRET", b"one").unwrap();
+        assert_eq!(held::open(Holder::Windows, &sealed, b"one").unwrap(), b"SECRET");
+        assert!(held::open(Holder::Windows, &sealed, b"another").is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn where_no_keyring_answers_the_keys_are_sealed_as_before_and_said_to_be_the_weaker_form() {
+        let dir = keys_here(None);
+        assert!(weaker().is_some(), "said before the first key is kept");
+        file::put(&two()).unwrap();
+        assert_eq!(inside(&dir)["schema"], "airband.kept.keys/1", "as every airband before wrote it");
+        let why = weaker().unwrap();
+        assert!(why.contains("weaker form") && why.contains("copy of airband's folder"), "{why}");
+        #[cfg(target_os = "linux")]
+        {
+            assert!(why.contains("Secret Service"), "{why}");
+            assert!(!held::bus_named(None, None));
+            assert!(!held::bus_named(Some("".into()), Some(dir.clone().into_os_string())), "a runtime folder with no bus in it");
+            assert!(held::bus_named(Some("unix:path=/run/user/1000/bus".into()), None));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn things_sealed_apart_are_sealed_again_under_his_own_and_never_opened_without_it() {
+        let _dir = keys_here(None);
+        let bound = b"airband.claude-logins/1";
+        let before = seal_apart(b"{\"me\":\"SECRET\"}", bound).unwrap();
+        assert_eq!(stronger_apart(&before, bound), Ok(None), "nothing of his own to seal it with");
+        tests_held::set(offers(Holder::StandIn));
+        let again = stronger_apart(&before, bound).unwrap().unwrap();
+        assert_eq!(open_apart(&again, bound).unwrap(), b"{\"me\":\"SECRET\"}");
+        assert_eq!(stronger_apart(&again, bound), Ok(None), "sealed once");
+        assert!(open_apart(&again, b"another").is_err());
+        // where his own will not open it, neither does anything else; an older airband finds what it cannot read
+        tests_held::set(refuses(Holder::StandIn));
+        assert!(open_apart(&again, bound).unwrap_err().contains("would not open"));
+        assert!(stronger_apart(&before, bound).is_err(), "and what was sealed by the id alone stays so");
+        tests_held::set(None);
+        assert!(serde_json::from_slice::<Value>(&file_opened(&again, bound)).is_err());
+        let _ = std::fs::remove_dir_all(_dir);
+    }
+    /// What the machine's seal holds, as an airband from before holders opens it.
+    fn file_opened(sealed: &[u8], bound: &[u8]) -> Vec<u8> {
+        use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+        let salt = std::fs::read(file::tests_folder::get().unwrap().join("keys.salt")).unwrap();
+        let mut key = [0u8; 32];
+        hkdf::Hkdf::<sha2::Sha256>::new(Some(&salt), file::machine().as_bytes()).expand(b"airband.vault/1", &mut key).unwrap();
+        let (nonce, body) = sealed.split_at(12);
+        chacha20poly1305::ChaCha20Poly1305::new((&key).into()).decrypt(nonce.into(), Payload { msg: body, aad: bound }).unwrap()
     }
 
     #[test]

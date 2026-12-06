@@ -80,7 +80,7 @@ fn a_team_is_a_folder_and_two_folders_that_read_alike_are_two_teams_called_apart
 
 #[test]
 fn a_folder_whose_name_another_computer_has_takes_this_computers_name_in_front() {
-    let theirs = |team: &str| Callsign { project: team.into(), number: "one".into(), named: false };
+    let theirs = |team: &str| Callsign { project: team.into(), number: "one".into(), named: false, with_team: false };
     let mut inner = Inner { here: "Laptop".into(), ..Inner::default() };
     // told first: a new folder's team keeps off the name
     inner.taken_elsewhere(&[theirs("shop")], &[]);
@@ -101,7 +101,7 @@ fn a_folder_whose_name_another_computer_has_takes_this_computers_name_in_front()
 
 #[test]
 fn a_team_whose_every_name_is_taken_keeps_none_that_clashes() {
-    let theirs = |team: &str| Callsign { project: team.into(), number: "one".into(), named: false };
+    let theirs = |team: &str| Callsign { project: team.into(), number: "one".into(), named: false, with_team: false };
     let mut inner = Inner { here: "Laptop".into(), ..Inner::default() };
     joins(&mut inner, &agent("a", "/x/shop", None));
     let shop = inner.team_at("/x/shop").unwrap();
@@ -167,7 +167,7 @@ fn a_renamed_team_keeps_its_lines_its_folder_and_its_id() {
     // renamed by the tower (another computer has the name): the id, and so the phone's room and colour, stay
     joins(&mut inner, &agent("b", "/x/garden", None));
     let garden = inner.team_at("/x/garden").unwrap();
-    let theirs = Callsign { project: "garden".into(), number: "one".into(), named: false };
+    let theirs = Callsign { project: "garden".into(), number: "one".into(), named: false, with_team: false };
     assert!(inner.taken_elsewhere(&[theirs], &[]));
     let b = inner.find("b").unwrap();
     assert_eq!((b.team.as_str(), b.callsign.project.as_str()), (garden.as_str(), "laptop garden"));
@@ -586,7 +586,7 @@ fn a_radio_that_only_reads_and_types_keeps_who_it_was_talking_to() {
 
 fn kept_session(id: &str, cwd: Option<&str>, project: &str) -> Session {
     // kept in a team that is no longer there
-    Session::new(Agent { cwd: cwd.map(String::from), ..agent(id, "", None) }, Callsign { project: project.into(), number: "one".into(), named: false }, TeamId::new(format!("/gone/{project}")))
+    Session::new(Agent { cwd: cwd.map(String::from), ..agent(id, "", None) }, Callsign { project: project.into(), number: "one".into(), named: false, with_team: false }, TeamId::new(format!("/gone/{project}")))
 }
 
 #[test]
@@ -623,7 +623,7 @@ fn an_agent_started_under_a_name_comes_back_to_its_team_after_he_renames_it() {
 
 #[test]
 fn a_name_an_agent_is_started_under_keeps_team_names_distinct_and_short() {
-    let mut inner = Inner { here: "Laptop".into(), elsewhere: vec![Callsign { project: "garden".into(), number: "one".into(), named: false }], ..Inner::default() };
+    let mut inner = Inner { here: "Laptop".into(), elsewhere: vec![Callsign { project: "garden".into(), number: "one".into(), named: false, with_team: false }], ..Inner::default() };
     let mut a = agent("a", "/x/shop", None);
     a.name = Some("garden".into());
     let _ = inner.check_in(&a);
@@ -638,7 +638,7 @@ fn a_name_an_agent_is_started_under_keeps_team_names_distinct_and_short() {
 fn a_clash_with_another_computer_that_no_name_settles_is_not_said_to_be_a_rename() {
     let mut inner = Inner { here: "Laptop".into(), ..Inner::default() };
     let shop = inner.folder_team("/shop").unwrap();
-    let theirs = |t: &str| Callsign { project: t.into(), number: "nine".into(), named: false };
+    let theirs = |t: &str| Callsign { project: t.into(), number: "nine".into(), named: false, with_team: false };
     assert!(!inner.taken_elsewhere(&[theirs("shop"), theirs("laptop shop")], &[]));
     assert_eq!(inner.team_name(&shop), Some("shop"));
 }
@@ -671,7 +671,7 @@ fn a_start_keeps_the_name_the_tower_gave_a_configured_team_to_stay_distinct() {
     let listed: BTreeMap<String, String> = [("shop".to_string(), "/x/shop".to_string())].into();
     let mut inner = Inner { here: "Laptop".into(), ..Inner::default() };
     inner.configure_teams(&listed);
-    assert!(inner.taken_elsewhere(&[Callsign { project: "shop".into(), number: "one".into(), named: false }], &[]));
+    assert!(inner.taken_elsewhere(&[Callsign { project: "shop".into(), number: "one".into(), named: false, with_team: false }], &[]));
     assert_eq!(inner.team_name(&TeamId::new(real("/x/shop"))), Some("laptop shop"));
     // the next start knows nothing of the other computer yet: the name it was given stays
     let mut next = Inner { here: "Laptop".into(), teams: inner.teams.clone(), ..Inner::default() };

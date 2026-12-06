@@ -22,6 +22,7 @@ mod agents;
 mod began;
 pub(crate) use began::Began;
 mod car;
+mod client_release;
 pub(crate) mod colours;
 mod compose;
 pub use compose::{DeskComposer, DeskIntoBox, DeskMicHint, DeskSendTo};
@@ -40,6 +41,10 @@ pub use feed::*;
 mod follow;
 mod ids;
 mod intents;
+mod joining;
+pub use joining::{JoinComputer, JoinQr, JoinStage, JoinView};
+mod clients;
+pub use clients::{ClientRow, ClientsView, Disconnect};
 mod kept_shared;
 mod live;
 pub use live::{LiveItem, LiveKind};
@@ -731,12 +736,24 @@ pub(crate) struct Shared {
     pub(crate) given: Mutex<Option<DeskView>>,
     /// The notifications a host that follows the chat itself was given ([`Desk::notices`]).
     pub(crate) noticed: Mutex<notices::Noticed>,
+    /// A device being added, from its code to its end ([`joining`]).
+    pub(crate) joining: Mutex<Option<joining::Joining>>,
+    /// How many addings there have been: a thread of an older one finds it is not the one now.
+    pub(crate) join_turns: std::sync::atomic::AtomicU64,
+    /// How a meeting is reached: the relay's routes, or a stand-in in tests.
+    pub(crate) meet: std::sync::OnceLock<Arc<dyn joining::Meet>>,
+    /// This device's id ([`Desk::device_id`]), told to each computer once per connection.
+    pub(crate) device_id: std::sync::OnceLock<String>,
+    /// Which connections were told it, by computer and connection.
+    pub(crate) told_me: Mutex<HashSet<(StationId, u64)>>,
+    /// The rows of the list of his clients last made ([`clients`]), by their ids.
+    pub(crate) clients_made: Mutex<HashMap<String, clients::Made>>,
 }
 impl Shared {
     /// What a desk shares between its threads, starting from `state`, with the host checked on each callback
     /// ([`Unlocked`]).
     pub(crate) fn new(state: State, host: Arc<dyn DeskHost>, chooser: crate::choices::Chooser, senses: Arc<Senses>, key_test: crate::keys::Test, dial: Option<Dial>) -> Shared {
-        Shared { kept_shared: Mutex::default(), alerted: Mutex::default(), state: DeskLock::new(state), floor: Floor::default(), moved: Condvar::new(), host: Arc::new(Unlocked(host)), chooser, senses, key_test, dial, given: Mutex::default(), noticed: Mutex::default() }
+        Shared { kept_shared: Mutex::default(), alerted: Mutex::default(), state: DeskLock::new(state), floor: Floor::default(), moved: Condvar::new(), host: Arc::new(Unlocked(host)), chooser, senses, key_test, dial, given: Mutex::default(), noticed: Mutex::default(), joining: Mutex::default(), join_turns: Default::default(), meet: Default::default(), device_id: Default::default(), told_me: Mutex::default(), clients_made: Mutex::default() }
     }
 }
 /// What is kept on this device about computers not in `paired` goes: the picture he chose for each, and how
@@ -811,6 +828,8 @@ impl Desk {
         // what he chose to listen and speak with is in use from the start
         chooser.apply(&*host, &senses);
         let desk = Arc::new(Desk { shared: Arc::new(Shared::new(state, host, chooser, senses, crate::keys::check, None)), data_dir });
+        // what tells his computers which device this is, so its pairings are one row in his list of clients
+        drop(desk.shared.device_id.set(desk.device_id()));
         warm_passes(Arc::downgrade(&desk.shared));
         takes::when_back_on_calls(&desk.shared);
         settings::watch_work(Arc::downgrade(&desk.shared));
