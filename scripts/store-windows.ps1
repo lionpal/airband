@@ -34,15 +34,9 @@ $work = Join-Path $root "apps\windows\Airband\obj\store"
 # --- who the package is, and its version
 $identity = [IO.File]::ReadAllText((Join-Path $store "store.json")) | ConvertFrom-Json
 $placeholder = $identity.Name -like "Placeholder*" -or $identity.Publisher -like "CN=00000000-*"
-# The version is the Apple app's, as people see it in both stores (project.yml's MARKETING_VERSION, two numbers),
-# then its build number, which only goes up (testflight.sh raises it for each upload): the Store, too, takes each
-# package only with a version above the last. The fourth number is the Store's own and must be 0.
-$project = [IO.File]::ReadAllText((Join-Path $root "apps\apple\project.yml"))
-$marketing = [regex]::Match($project, 'MARKETING_VERSION: "(\d+)\.(\d+)"')
-$appleBuild = [regex]::Match($project, 'CURRENT_PROJECT_VERSION: "(\d+)"')
-if (-not $marketing.Success -or -not $appleBuild.Success) { throw "apps\apple\project.yml names no MARKETING_VERSION x.y or CURRENT_PROJECT_VERSION" }
-if ($Build -le 0) { $Build = [int]$appleBuild.Groups[1].Value }
-$version = "$($marketing.Groups[1].Value).$($marketing.Groups[2].Value).$Build.0"
+# The version is the Apple app's and its build number (windows-version.ps1), which only goes up: the Store, too,
+# takes each package only with a version above the last. The fourth number is the Store's own and must be 0.
+$version = "$(& (Join-Path $PSScriptRoot "windows-version.ps1") -Build $Build).0"
 "> airband $version for the Store, as $($identity.Name) ($($identity.Publisher))"
 if ($placeholder) { "  (placeholders: fill in apps\windows\store\store.json from Partner Center before uploading)" }
 

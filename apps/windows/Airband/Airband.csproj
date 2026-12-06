@@ -40,6 +40,11 @@
          (NoticePictures.cs) -->
     <PackageReference Include="System.Drawing.Common" Version="10.0.15" />
   </ItemGroup>
+  <!-- the version of a copy airband.dev serves (scripts\package-windows-app.ps1): such a copy alone asks there for a
+       newer one (Update.cs); one built in development or by the Store has none -->
+  <ItemGroup Condition="'$(AirbandRelease)' != ''">
+    <AssemblyMetadata Include="AirbandRelease" Value="$(AirbandRelease)" />
+  </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Generated\*.cs" Link="Generated\%(Filename)%(Extension)" />
     <None Include="$(AirbandRustTarget)\airband_radio.dll" Link="airband_radio.dll" CopyToOutputDirectory="PreserveNewest" />

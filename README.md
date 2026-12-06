@@ -65,6 +65,19 @@ to work by name), starts it each time you sign in to Windows through the task sc
 run as you, with no window) unless you say not to, and shows the QR code. Its log is `%USERPROFILE%\.airband\airband.log`. It starts at
 sign-in, not at power-on: with no one signed in, it is not running.
 
+That is the **tower**: airband itself, on each computer your agents run on. On Windows there is also the
+**client**, the airband app for Windows (`apps/windows`), to follow and talk to your agents from a PC as the phone
+does. It is optional and does not replace the tower: a PC your agents run on needs the tower too. In PowerShell:
+
+```powershell
+irm https://airband.dev/install-client.ps1 | iex
+```
+
+It installs into `%LOCALAPPDATA%\Programs\airband` with airband in the Start menu, and opens it; run it again to
+update (the client says when a new version is ready, and its Update does that for you). Pair it by pasting the
+link `airband pair` prints. It is not signed yet: PowerShell's download is not stopped by SmartScreen, but a browser's
+would be, so there is no link to the zip.
+
 
 `airband start` connects the coding tools it finds, asks whether airband starts at login (return: yes; macOS,
 Linux with systemd, and Windows through its task scheduler) and shows a QR code for your phone's camera. Run with

@@ -4,9 +4,12 @@
 #   scripts\build-windows.ps1 -Run       and start it
 #   scripts\build-windows.ps1 -Arm64     for a Windows on Arm computer
 #   scripts\build-windows.ps1 -CoreOnly  the core and its C# module alone (scripts\store-windows.ps1 packages the app)
+#   scripts\build-windows.ps1 -Release 1.3.139 -Out <folder>
+#                                        the copy airband.dev serves (scripts\package-windows-client.ps1): it carries its
+#                                        version, and only a copy that does asks airband.dev for a newer one
 # Needs: Rust, the .NET 10 SDK, and uniffi-bindgen-cs at the version the core's UniFFI is:
 #   cargo install uniffi-bindgen-cs --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag v0.12.1+v0.32.2
-param([switch]$Run, [switch]$Arm64, [switch]$CoreOnly, [string]$Configuration = "Release")
+param([switch]$Run, [switch]$Arm64, [switch]$CoreOnly, [string]$Configuration = "Release", [string]$Release = "", [string]$Out = "")
 $ErrorActionPreference = "Stop"
 # A tool's own messages on its error stream (cargo's progress) are not a failure: its exit code says that. Run from a
 # host that captures the script's output, Windows PowerShell would otherwise stop at cargo's first line.
@@ -57,8 +60,9 @@ foreach ($name in $named) {
 [IO.File]::WriteAllText($radioCs, $radioText)
 if ($CoreOnly) { exit 0 }
 
-$out = Join-Path $root "apps\windows\build"
-Tool { dotnet publish apps\windows\Airband\Airband.csproj -c $Configuration -r $rid -p:Platform=$platform -p:AirbandRustTarget="$generated" -o $out --self-contained }
+$out = if ($Out) { $Out } else { Join-Path $root "apps\windows\build" }
+$stamp = if ($Release) { @("-p:Version=$Release", "-p:AirbandRelease=$Release") } else { @() }
+Tool { dotnet publish apps\windows\Airband\Airband.csproj -c $Configuration -r $rid -p:Platform=$platform -p:AirbandRustTarget="$generated" -o $out --self-contained @stamp }
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 # ONNX Runtime, linked into the core for listening, needs the C++ runtime beside it: a copy goes with the app (as
 # Microsoft allows), from the Visual Studio this was built with, so a computer without it installed runs it too

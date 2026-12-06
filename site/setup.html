@@ -58,6 +58,7 @@ code { font: 15px ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink); 
   <h1>Getting set up</h1>
 
   <h2><b>1</b>Install airband on your computer</h2>
+  <p>This is the <b>tower</b>: airband itself, on each computer your agents run on.</p>
   <p>On your Mac or Linux computer, in a terminal:</p>
   <pre>curl -fsSL https://airband.dev/install.sh | sh</pre>
   <p>On Windows 10 or 11, in PowerShell (no administrator needed):</p>
@@ -71,6 +72,9 @@ code { font: 15px ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink); 
   <p>Get airband <a href="https://apps.apple.com/app/id6836560813">on the App Store</a> for iPhone or iPad. It asks which coding agent you use, then what listens to you and what speaks to you: see step 4.</p>
   <p class="seen">“Last, your computer.” and a Scan the code button.</p>
   <figure class="shot"><img src="/shots/computer.webp" width="600" height="1304" loading="lazy" alt="The app's last setup screen: Last, your computer. It names airband.dev, and has a Scan the code button at the bottom."></figure>
+  <p>On a Windows PC you can also use the <b>client</b>: the airband app for Windows, to follow and talk to your agents from the PC as the phone does. It is optional and does not replace the tower: a PC your agents run on needs step 1 too. In PowerShell (no administrator needed):</p>
+  <pre>irm https://airband.dev/install-client.ps1 | iex</pre>
+  <p>It adds airband to the Start menu, and says when a new version is ready. To pair it, run <code>airband pair</code> on your computer and paste the link it prints.</p>
 
   <h2><b>3</b>Scan the code</h2>
   <p>Tap Scan the code and point the camera at your computer's screen. Then start your agents the way you always do. In Codex, type <code>/hooks</code> once and trust airband's hooks.</p>
