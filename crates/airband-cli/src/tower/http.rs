@@ -243,6 +243,7 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::Push, _, _>(r, push_target);
     let r = serve::<at::Tools, _, _>(r, uses_tools);
     let r = serve::<at::Brief, _, _>(r, summary_brief);
+    let r = serve::<at::Defaults, _, _>(r, agent_defaults);
     let r = serve::<at::ForPhone, _, _>(r, for_phone);
     let r = serve::<at::Commands, _, _>(r, agent_commands);
     let r = serve::<at::Settings, _, _>(r, agent_settings);

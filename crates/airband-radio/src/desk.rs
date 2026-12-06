@@ -58,6 +58,7 @@ pub(crate) use lock::not_held;
 mod looking;
 pub use kept_shared::DeskTile;
 mod mention;
+mod new_agents;
 mod notice;
 mod notices;
 mod opening;
@@ -422,6 +423,9 @@ pub(crate) struct State {
     files: HashMap<String, DeskVideo>,
     /// Each agent's settings as last fetched ([`agent_menu`]).
     fetched: agent_menu::Fetched,
+    /// What his computers last said of the settings a new agent can be started with, and the question put
+    /// before a default lets new agents do everything ([`new_agents`]).
+    new_agents: new_agents::Held,
     /// The live panel's lines, while it is open ([`Desk::show_live`]). Nothing while it is shut.
     live: Option<live::Live>,
     /// Every computer's messages merged, as [`State::merged`] last made them: kept until something they are

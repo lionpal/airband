@@ -24,6 +24,7 @@ pub mod audio;
 pub mod catalog;
 pub mod clock;
 pub mod commands;
+pub mod defaults;
 pub mod encode;
 pub mod facts;
 pub mod identity;

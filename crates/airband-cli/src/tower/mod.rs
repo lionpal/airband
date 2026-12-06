@@ -36,6 +36,8 @@
 //!   his computer, let in, turned away)
 //! - `edges`: what the tower reaches outside itself through (the model, processes, folders, the ways to an
 //!   agent), each a trait
+//! - `defaults`: his defaults for new agents, kept the same on each of his computers and used when airband
+//!   starts one
 //! - `launch` and `held`: starting a new agent, and the ones the tower runs itself; `new_project`: a repo cloned,
 //!   or a folder made, in the projects folder for one to start in
 //! - `pump`: call mode's one-at-a-time queue
@@ -66,6 +68,7 @@ mod aloud;
 mod attachments;
 mod calls;
 mod commands;
+mod defaults;
 mod deliver;
 mod edges;
 mod entries;

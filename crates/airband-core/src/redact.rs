@@ -149,7 +149,7 @@ mod tests {
     fn his_words_and_his_email_are_never_in_a_debug_form() {
         // derived debug forms printed what he said, the task he gave, what an agent wrote and his email
         let words = "ship the payments fix";
-        let launch = crate::radio::Launch { team: crate::ids::TeamId::new("t1"), tool: None, model: None, effort: None, task: words.into() };
+        let launch = crate::radio::Launch { team: crate::ids::TeamId::new("t1"), tool: None, model: None, effort: None, task: words.into(), settings: Default::default() };
         let shown = [
             format!("{:?}", crate::radio::Utterance { text: words.into(), id: "u1".into(), label: Some(words.into()), act: Some(crate::radio::Act::Launch(launch.clone())), ..Default::default() }),
             format!("{launch:?}"),

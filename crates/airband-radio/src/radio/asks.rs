@@ -116,7 +116,7 @@ impl Radio {
     /// Make a new team on this computer, or start another agent in one that is there. Blocks.
     /// Answers with the team's id on the computer.
     pub(crate) fn new_project(&self, name: String, folder: String, make: bool, tool: Option<String>) -> Result<String, RadioError> {
-        Ok(self.link.call::<at::Project>(None, &Nothing {}, &airband_core::radio::NewProject { name, folder, make, tool })?.id.into_string())
+        Ok(self.link.call::<at::Project>(None, &Nothing {}, &airband_core::radio::NewProject { name, folder, make, tool, settings: Default::default() })?.id.into_string())
     }
 
     /// Take back something he said that is still waiting its turn. Blocks: call it off the main thread.
@@ -169,6 +169,18 @@ impl Radio {
     /// Disconnect another client from this computer, by its id there. Blocks.
     pub(crate) fn remove_client(&self, id: &str) -> Result<(), crate::link::LinkError> {
         self.link.call::<at::RemoveClient>(None, &Nothing {}, &airband_core::join::RemoveClient { id: id.into() }).map(|_| ())
+    }
+
+    /// Tell the tower his defaults for new agents as this device holds them, and ask what it holds, the
+    /// settings of each tool it starts, and where a new agent of a team would work there. Blocks.
+    pub(crate) fn defaults(&self, ask: &airband_core::defaults::DefaultsAsk) -> Result<airband_core::defaults::DefaultsHere, RadioError> {
+        Ok(self.link.call::<at::Defaults>(None, &Nothing {}, ask)?)
+    }
+
+    /// Start a new agent in a folder, as a [`airband_core::radio::NewProject`] says: in the team that works there,
+    /// or a new one. Answers with the team's id there. Blocks.
+    pub(crate) fn new_agent_in(&self, ask: &airband_core::radio::NewProject) -> Result<String, RadioError> {
+        Ok(self.link.call::<at::Project>(None, &Nothing {}, ask)?.id.into_string())
     }
 
     /// Tell the tower how his summaries are to be written, in his words, or with nothing to use the usual text.

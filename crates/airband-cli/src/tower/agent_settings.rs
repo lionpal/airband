@@ -23,18 +23,25 @@ struct Of {
     model: Option<String>,
     effort: Option<String>,
     watched: Agent,
+    /// For one the tower holds: what it was started or carried on with, by role (nothing passed: nothing).
+    started: Vec<(airband_core::settings::Role, Option<String>)>,
 }
 
 /// The settings its row declares: its tool's row, or for an agent held through the Agent Client Protocol whose
 /// tool has none, the protocol's own kinds.
-fn declared(harness: &str, launcher: Option<&config::Launcher>) -> Vec<RowSetting> {
-    let row = airband_core::catalog::current().tools.iter().find(|t| t.id == harness).map(|t| t.settings.clone()).unwrap_or_default();
+pub(super) fn declared(harness: &str, launcher: Option<&config::Launcher>) -> Vec<RowSetting> {
+    declared_in(&airband_core::catalog::current().tools, harness, launcher)
+}
+
+/// The same, from these rows.
+pub(super) fn declared_in(tools: &[airband_core::catalog::Tool], harness: &str, launcher: Option<&config::Launcher>) -> Vec<RowSetting> {
+    let row = tools.iter().find(|t| t.id == harness).map(|t| t.settings.clone()).unwrap_or_default();
     if row.is_empty() && launcher.is_some_and(|l| l.says_its_settings()) { airband_core::settings::acp_without_a_row() } else { row }
 }
 
 /// The id its holder knows a setting by: the protocol's kind, for an agent that speaks the Agent Client
 /// Protocol; the row's id, for one driven by lines.
-fn holder_key<'a>(row: &'a RowSetting, launcher: Option<&config::Launcher>) -> &'a str {
+pub(super) fn holder_key<'a>(row: &'a RowSetting, launcher: Option<&config::Launcher>) -> &'a str {
     match (launcher.is_some_and(|l| l.says_its_settings()), &row.acp) {
         (true, Some(category)) => category,
         _ => &row.id,
@@ -42,7 +49,7 @@ fn holder_key<'a>(row: &'a RowSetting, launcher: Option<&config::Launcher>) -> &
 }
 
 /// Whether a held agent's tool takes a change of this setting while it runs.
-fn tool_takes(row: &RowSetting, launcher: Option<&config::Launcher>) -> bool {
+pub(super) fn tool_takes(row: &RowSetting, launcher: Option<&config::Launcher>) -> bool {
     match launcher.and_then(|l| l.held.as_ref()) {
         Some(config::Held::Acp { .. }) => true,
         Some(config::Held::Lines { settings, .. }) => settings.set.contains_key(&row.id),
@@ -50,11 +57,28 @@ fn tool_takes(row: &RowSetting, launcher: Option<&config::Launcher>) -> bool {
     }
 }
 
+/// The values a setting can have, as he is offered them: the row's own, else what its tool listed (`said`), else
+/// for a model or an effort what its launcher offers. One rule, for an agent's own settings and for the defaults
+/// of new ones (`defaults`).
+pub(super) fn listed(row: &RowSetting, said: Option<&[airband_core::tools::Choice]>, offers: airband_core::tools::Offers) -> Vec<airband_core::tools::Choice> {
+    use airband_core::settings::Role;
+    if !row.choices.is_empty() {
+        row.choices.clone()
+    } else if let Some(said) = said.filter(|s| !s.is_empty()) {
+        said.to_vec()
+    } else {
+        match row.role {
+            Role::Model => offers.models,
+            Role::Effort => offers.efforts,
+            _ => Vec::new(),
+        }
+    }
+}
+
 /// The settings as he is shown them, from what is declared and what was read. `held`: what its holder says,
 /// when its computer runs it (`None` from a holder too old to say). `watched`: the values read of one in a
 /// terminal, by role.
 fn shown(of: &Of, rows: &[RowSetting], held: Option<&[crate::hold::HeldSetting]>, watched: &[(airband_core::settings::Role, Option<String>)]) -> Vec<Setting> {
-    use airband_core::settings::Role;
     let launcher = of.launcher.as_ref();
     let names = airband_core::catalog::current().tools.iter().find(|t| t.id == of.harness).map(|t| t.model_names.clone()).unwrap_or_default();
     let mut all: Vec<Setting> = rows
@@ -66,19 +90,13 @@ fn shown(of: &Of, rows: &[RowSetting], held: Option<&[crate::hold::HeldSetting]>
                 return None;
             }
             let offers = launcher.map(|l| l.offers()).unwrap_or_default();
-            let listed = if !row.choices.is_empty() {
-                row.choices.clone()
-            } else if let Some(s) = said.filter(|s| !s.choices.is_empty()) {
-                s.choices.clone()
-            } else {
-                match row.role {
-                    Role::Model => offers.models,
-                    Role::Effort => offers.efforts,
-                    _ => Vec::new(),
-                }
-            };
-            let now = if of.held { said.and_then(|s| s.now.clone()) } else { watched.iter().find(|(r, _)| *r == row.role).and_then(|(_, v)| v.clone()) };
+            let listed = listed(row, said.map(|s| s.choices.as_slice()), offers);
+            // one the tower holds: what its program last said, else what it was started with, else what its tool
+            // always starts with; with none of these, the tool decided, and he is told so, never "not known"
+            let started = || of.started.iter().find(|(r, _)| *r == row.role).and_then(|(_, v)| v.clone());
+            let now = if of.held { said.and_then(|s| s.now.clone()).or_else(started).or_else(|| row.usual.clone()) } else { watched.iter().find(|(r, _)| *r == row.role).and_then(|(_, v)| v.clone()) };
             let shown = now.as_ref().map(|n| listed.iter().find(|c| c.id == *n).map(|c| c.name.clone()).or_else(|| names.get(n).cloned()).unwrap_or_else(|| n.clone()));
+            let shown = shown.or_else(|| of.held.then(|| airband_core::settings::TOOLS_OWN.to_string()));
             let choices = listed.into_iter().map(|c| SettingChoice { widest: row.widest.contains(&c.id), id: c.id, name: c.name }).collect();
             Some(Setting { id: row.id.clone(), role: row.role, name: row.name.clone(), now, shown, choices, changes: airband_core::settings::changes(of.held, held.is_some(), tool_takes(row, launcher), of.takes_over) })
         })
@@ -99,7 +117,9 @@ fn of_agent(app: &Arc<App>, agent: &str) -> Result<Of, String> {
         None => None,
     };
     let takes_over = held::can_take_over(&inner, s, &held::Holding::of(&cfg).carried);
-    Ok(Of { harness: s.agent.harness.clone(), held, takes_over, launcher, model: s.model.clone(), effort: s.effort.clone(), watched: s.agent.clone() })
+    use airband_core::settings::Role;
+    let started = kept.map(|k| vec![(Role::Model, k.model), (Role::Effort, k.effort), (Role::Access, k.mode)]).unwrap_or_default();
+    Ok(Of { harness: s.agent.harness.clone(), held, takes_over, launcher, model: s.model.clone(), effort: s.effort.clone(), watched: s.agent.clone(), started })
 }
 
 /// An agent's settings now. Reads only: it changes nothing.
@@ -227,14 +247,14 @@ mod tests {
     use airband_core::settings::Role;
 
     fn row(id: &str, role: Role, choices: &[&str], widest: &[&str]) -> RowSetting {
-        RowSetting { id: id.into(), role, name: id.into(), acp: None, choices: choices.iter().map(|c| airband_core::tools::Choice { id: c.to_string(), name: c.to_string() }).collect(), widest: widest.iter().map(|w| w.to_string()).collect(), not_live: Vec::new() }
+        RowSetting { id: id.into(), role, name: id.into(), acp: None, choices: choices.iter().map(|c| airband_core::tools::Choice { id: c.to_string(), name: c.to_string() }).collect(), widest: widest.iter().map(|w| w.to_string()).collect(), not_live: Vec::new(), usual: None }
     }
     fn lines_launcher(set: &[&str]) -> config::Launcher {
         let settings = airband_core::tools::LinesSettings { set: set.iter().map(|s| (s.to_string(), "{value}".to_string())).collect(), ..Default::default() };
         config::Launcher { name: "l".into(), harness: "some-tool".into(), models: [("big".to_string(), "model-big".to_string())].into(), held: Some(config::Held::Lines { fresh: Vec::new(), resume: Vec::new(), line: "{text}".into(), stop: None, settings }), ..Default::default() }
     }
     fn agent(held: bool, takes_over: bool, launcher: Option<config::Launcher>) -> Of {
-        Of { harness: "some-tool".into(), held, takes_over, launcher, model: Some("Big".into()), effort: None, watched: crate::adapters::agent_with("a1", "some-tool") }
+        Of { harness: "some-tool".into(), held, takes_over, launcher, model: Some("Big".into()), effort: None, watched: crate::adapters::agent_with("a1", "some-tool"), started: Vec::new() }
     }
     fn held_said(id: &str, now: &str) -> crate::hold::HeldSetting {
         crate::hold::HeldSetting { id: id.into(), now: Some(now.into()), choices: Vec::new() }
@@ -247,7 +267,8 @@ mod tests {
         // in the order of their roles
         assert_eq!(got.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["model", "mode"]);
         let (model, mode) = (&got[0], &got[1]);
-        assert_eq!((model.now.as_deref(), model.choices.iter().map(|c| c.id.as_str()).collect::<Vec<_>>()), (None, vec!["model-big"]), "a model it never said is not known; its choices are its launcher's");
+        assert_eq!((model.now.as_deref(), model.choices.iter().map(|c| c.id.as_str()).collect::<Vec<_>>()), (None, vec!["model-big"]), "a model it never said, started with none, is its tool's own; its choices are its launcher's");
+        assert_eq!(model.shown.as_deref(), Some(airband_core::settings::TOOLS_OWN));
         assert_eq!((mode.now.as_deref(), mode.shown.as_deref(), mode.changes), (Some("ask"), Some("ask"), Changes::Live));
         assert_eq!(mode.choices.iter().filter(|c| c.widest).map(|c| c.id.as_str()).collect::<Vec<_>>(), ["all"]);
         // a holder too old to say: read-only, and why
@@ -264,8 +285,29 @@ mod tests {
         let got = shown(&agent(false, true, None), &rows, None, &[(Role::Model, Some("Big".into())), (Role::Access, None)]);
         assert!(got.iter().all(|s| s.changes == Changes::TakeOver));
         assert_eq!(got[0].shown.as_deref(), Some("Big"));
-        assert_eq!(got[1].now, None, "a mode not read is not known, never guessed");
+        assert_eq!((got[1].now.as_deref(), got[1].shown.as_deref()), (None, None), "a mode not read is not known, never guessed");
         assert!(shown(&agent(false, false, None), &rows, None, &[]).iter().all(|s| s.changes == Changes::Cannot { why: CannotChange::ToolCannot }));
+    }
+
+    #[test]
+    fn one_airband_started_shows_what_it_was_started_with_or_its_tools_own_and_never_not_known() {
+        let mut rows = vec![row("model", Role::Model, &[], &[]), row("effort", Role::Effort, &["low", "high"], &[]), row("mode", Role::Access, &["ask", "all"], &["all"])];
+        rows[2].usual = Some("ask".into());
+        // started with his defaults, before its program has said anything
+        let with = Of { started: vec![(Role::Model, Some("model-big".into())), (Role::Effort, Some("high".into())), (Role::Access, Some("all".into()))], ..agent(true, false, Some(lines_launcher(&["model", "effort", "mode"]))) };
+        let got = shown(&with, &rows, Some(&[]), &[]);
+        assert_eq!(got.iter().map(|s| s.shown.as_deref()).collect::<Vec<_>>(), [Some("big"), Some("high"), Some("all")]);
+        // started with nothing set: the tool's own, by the name its row gives it, else said to be the tool's
+        let none = Of { started: vec![(Role::Model, None), (Role::Effort, None), (Role::Access, None)], ..with };
+        let got = shown(&none, &rows, Some(&[]), &[]);
+        assert_eq!(got.iter().map(|s| s.shown.as_deref()).collect::<Vec<_>>(), [Some(airband_core::settings::TOOLS_OWN), Some(airband_core::settings::TOOLS_OWN), Some("ask")]);
+        assert_eq!(got[2].now.as_deref(), Some("ask"));
+        // what its program says wins over what it was started with
+        let got = shown(&none, &rows, Some(&[held_said("mode", "all")]), &[]);
+        assert_eq!(got[2].shown.as_deref(), Some("all"));
+        // one in his terminal whose values were never read stays not known
+        let got = shown(&agent(false, true, None), &rows, None, &[]);
+        assert!(got.iter().all(|s| s.now.is_none() && s.shown.is_none()));
     }
 
     #[test]

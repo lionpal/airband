@@ -242,7 +242,7 @@ async fn new_agent(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
     let Some(place) = app.read().team_place(&new.team) else {
         return Some(Reply { undelivered: Some(Box::new(Undelivered::TeamGone)), ..say(Say::TeamOrFolderGone.said()) });
     };
-    let idea = Idea { tool: new.tool.clone(), project: Some(place), model: new.model.clone().map(Pick::Id), effort: new.effort.clone().map(Pick::Id), task: format!("{}{files}", new.task), ..Idea::default() };
+    let idea = Idea { tool: new.tool.clone(), project: Some(place), model: new.model.clone().map(Pick::Id), effort: new.effort.clone().map(Pick::Id), task: format!("{}{files}", new.task), settings: new.settings.clone(), ..Idea::default() };
     Some(start(app, radio, text, idea, projects).await)
 }
 

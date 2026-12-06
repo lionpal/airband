@@ -22,7 +22,7 @@ mod starting;
 use carry::*;
 use starting::*;
 pub(super) use carry::{can_take_over, carried_as, carried_on, carry_on, carry_on_moved, holder_for, take_over};
-pub(super) use starting::start;
+pub(super) use starting::{New, start};
 pub(super) use back::{Report, end_copies, give_back, gives_back, pass_on, say_back, sorted};
 pub(super) use crate::hold::NotStarted;
 

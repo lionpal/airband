@@ -316,7 +316,7 @@ mod tests {
     fn the_outbox_is_kept_in_the_shape_outgoing_has_always_had() {
         use airband_core::radio::{Act, Launch, Missed, NotReachable, Other, Undelivered};
         let mut o = Outgoing::new("id1".into(), "words".into(), Some("re".into()), Some("team".into()), Some("label".into()), vec!["file".into()], vec![Other { id: "a".into(), callsign: "Ace".into(), group: "g".into(), team: airband_core::ids::TeamId::new("t"), badge: "AC".into(), said: "hi".into(), ago: 3 }]);
-        o.act = Some(Act::Launch(Launch { team: airband_core::ids::TeamId::new("t"), tool: Some("tool".into()), model: None, effort: Some("high".into()), task: "do it".into() }));
+        o.act = Some(Act::Launch(Launch { team: airband_core::ids::TeamId::new("t"), tool: Some("tool".into()), model: None, effort: Some("high".into()), task: "do it".into(), settings: Default::default() }));
         o.undelivered = Some(NotDelivered::Agents { why: Undelivered::Missed { missed: vec![Missed { agent: "a".into(), why: NotReachable::TurnedAway }] } });
         o.to = vec!["a".into()];
         o.taken_at = Some(9);
