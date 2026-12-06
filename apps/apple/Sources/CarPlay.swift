@@ -406,7 +406,7 @@ enum CarTemplates {
     static func picture(_ picture: CarPicture) -> UIImage? {
         switch picture {
         case .badge(let text, let colour): badge(text, colour: colour, side: 44)
-        case .computer(let shape): UIImage(systemName: RadioModel.symbol(shape))
+        case .computer(let shape): RadioModel.glyph(shape).uiImage
         case .symbol(let name): UIImage(systemName: name)
         }
     }

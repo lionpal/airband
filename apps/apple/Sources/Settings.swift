@@ -78,16 +78,21 @@ struct SetupView: View {
                     if model.view.severalComputers {
                         Picker("Default computer", selection: Binding(get: { model.view.mainComputer ?? "" }, set: { model.setMainComputer($0) })) {
                             if model.view.mainComputer == nil { Text("Not chosen").tag("") }
-                            ForEach(model.computers, id: \.self) { c in Label(c.name, systemImage: RadioModel.symbol(c.picture)).tag(c.id) }
+                            ForEach(model.computers, id: \.self) { c in Label(c.name, glyph: RadioModel.glyph(c.picture)).tag(c.id) }
                         }
                     }
                     ForEach(model.computers, id: \.id) { c in
                         HStack(spacing: 12) {
                             Picker(selection: Binding(get: { c.picture }, set: { model.setPicture($0, of: c.id) })) {
-                                ForEach(RadioModel.computerPictures, id: \.self) { picture in Image(systemName: RadioModel.symbol(picture)).tag(picture) }
+                                ForEach([false, true], id: \.self) { fun in
+                                    Section(fun ? "Fun" : "Computers") {
+                                        ForEach(RadioModel.pictures.filter { $0.fun == fun }, id: \.picture) { p in RadioModel.glyph(p.picture).image.accessibilityLabel(p.name).tag(p.picture) }
+                                    }
+                                }
                             } label: {
                                 Text(c.name)
                             }
+                            .accessibilityIdentifier("picture \(c.id)")
                             if !model.view.demo {
                                 Button { forgetting = c } label: {
                                     Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.secondary)

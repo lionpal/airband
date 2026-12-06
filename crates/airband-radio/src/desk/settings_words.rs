@@ -53,16 +53,18 @@ pub fn choice_question(job: ChoiceJob, name: String, megabytes: Option<u32>) -> 
 pub struct PictureChoice {
     pub picture: ComputerPicture,
     pub name: String,
+    /// One of the fun ones, listed after the computers.
+    pub fun: bool,
 }
 
-/// Every picture a computer can have, in the order the picker shows them.
+/// Every picture a computer can have, in the order the picker shows them: computers, then fun ones.
 #[uniffi::export]
 pub fn computer_pictures() -> Vec<PictureChoice> {
     use ComputerPicture::*;
-    [(Laptop, "Laptop"), (Mini, "Mac mini"), (Studio, "Mac Studio"), (Imac, "iMac"), (Pro, "Mac Pro"), (Plain, "Display"), (Pc, "PC"), (Server, "Server"), (Chip, "Chip")]
-        .into_iter()
-        .map(|(picture, name)| PictureChoice { picture, name: name.into() })
-        .collect()
+    let computers = [(Laptop, "Laptop"), (Mini, "Mac mini"), (Studio, "Mac Studio"), (Imac, "iMac"), (Pro, "Mac Pro"), (Tower, "PC tower"), (Pc, "PC"), (Plain, "Display"), (Server, "Server"), (Chip, "Chip")];
+    let fun = [(Cat, "Cat"), (Alien, "Alien"), (Paw, "Paw"), (Game, "Game controller"), (Flame, "Flame"), (Bolt, "Bolt"), (Star, "Star"), (Leaf, "Leaf")];
+    let computers = computers.into_iter().map(|(picture, name)| PictureChoice { picture, name: name.into(), fun: false });
+    computers.chain(fun.into_iter().map(|(picture, name)| PictureChoice { picture, name: name.into(), fun: true })).collect()
 }
 
 /// How much of an allowance is used, as its bar is coloured.

@@ -117,7 +117,7 @@ struct AgentsMenu: View {
                             if !agent.cannotMove.isEmpty { Text(agent.cannotMove) }
                             // its whole session to another of his computers: asked first, with its work or without
                             ForEach(agent.moveToComputers, id: \.id) { c in
-                                Button { movingTo = ComputerMove(agent: agent, to: c) } label: { Label("Move to \(c.name)", systemImage: RadioModel.symbol(c.picture)) }
+                                Button { movingTo = ComputerMove(agent: agent, to: c) } label: { Label("Move to \(c.name)", glyph: RadioModel.glyph(c.picture)) }
                             }
                             Button { newTeam = ""; founding = agent } label: { Label("New team", systemImage: "plus") }
                             if !agent.held && !agent.beingTakenOver {

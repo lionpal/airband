@@ -39,7 +39,7 @@ struct AgentMarks: View {
             .frame(width: Marks.slot)
             // the core names its computer only when he has several
             if let station = agent.station {
-                Image(systemName: model.icon(of: station)).font(.system(size: 12, weight: .medium)).frame(width: Marks.slot)
+                model.icon(of: station).image.font(.system(size: 12, weight: .medium)).frame(width: Marks.slot)
             }
         }
         .foregroundStyle(Palette.quiet)
