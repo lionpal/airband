@@ -10,11 +10,13 @@ pub(crate) struct Reached {
     /// The version of the radio protocol each last spoke, by the same: what another copy of airband must still
     /// read before it takes this tower's place ([`unanswered`]).
     spoken: Mutex<std::collections::BTreeMap<String, u32>>,
+    /// When each was last heard from, in seconds since 1970, since this tower started: for his list of clients.
+    lately: Mutex<std::collections::HashMap<String, u64>>,
 }
 
 impl Reached {
     pub(super) fn load(store: &Store, keeper: super::saver::Keeper) -> Result<Reached, String> {
-        Ok(Reached { keeper, radios: Mutex::new(store.reached()?), spoken: Mutex::new(store.spoken()?) })
+        Ok(Reached { keeper, radios: Mutex::new(store.reached()?), spoken: Mutex::new(store.spoken()?), lately: Mutex::default() })
     }
     /// The version this radio last spoke.
     #[cfg(test)]
@@ -27,6 +29,14 @@ impl Reached {
         if spoken.insert(radio.to_string(), version) != Some(version) {
             self.keeper.keep("spoken", &*spoken);
         }
+    }
+    /// A request of this radio's came now.
+    pub(super) fn seen(&self, radio: &str) {
+        crate::lock::held(&self.lately).insert(radio.to_string(), airband_core::clock::now_secs());
+    }
+    /// When this radio was last heard from, since this tower started.
+    pub(super) fn seen_at(&self, radio: &str) -> Option<u64> {
+        crate::lock::held(&self.lately).get(radio).copied()
     }
     /// A request of this radio's was let in.
     pub(super) fn by(&self, radio: &str) {

@@ -219,6 +219,15 @@ pub mod at {
         Thread: Get "/v1/radio/thread/{id}", Nothing, Nothing => crate::radio::PeerThread;
         /// New in `airband.radio/9`: his choices about his teams, the same for every computer.
         Teams: Post "/v1/radio/teams", Nothing, crate::radio::TeamChoices => Done;
+        /// Added within `airband.radio/9`: make a pairing for a new client, sealed to its one-time key
+        /// (docs/pairing-from-phone.md). Taken only sealed with a pairing's key.
+        AddClient: Post "/v1/radio/clients/add", Nothing, crate::join::AddClient => crate::join::ClientAdded;
+        /// Added within `airband.radio/9`: every client paired with this computer.
+        Clients: Get "/v1/radio/clients", Nothing, Nothing => crate::join::Clients;
+        /// Added within `airband.radio/9`: which device the asking client is.
+        ClientMe: Post "/v1/radio/clients/me", Nothing, crate::join::ClientMe => Done;
+        /// Added within `airband.radio/9`: unpair another client from this computer. Taken only sealed.
+        RemoveClient: Post "/v1/radio/clients/remove", Nothing, crate::join::RemoveClient => Done;
     }
 }
 

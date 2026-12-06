@@ -316,6 +316,8 @@ pub(super) struct Relay {
     pub(super) admission: Option<String>,
     /// How much each channel and each internet address has asked for lately.
     pub(super) limits: Mutex<Limits>,
+    /// The meetings open now, where a new client is added (meetings.rs).
+    pub(super) meetings: meetings::Meetings,
 }
 
 /// How busy a channel was when a request on it failed: (requests in flight, messages kept for its tower, its
@@ -341,7 +343,7 @@ pub(super) fn failed_line(route: &str, channel: &str, status: u16, took: Duratio
 
 impl Relay {
     pub(super) fn new(push: push::Push, channels: HashMap<String, Channel>, store: store::Store, admission: Option<String>) -> Relay {
-        Relay { push, channels: Mutex::new(channels), ended: Mutex::new(HashMap::new()), store, admission, limits: Mutex::new(Limits::new()) }
+        Relay { push, channels: Mutex::new(channels), ended: Mutex::new(HashMap::new()), store, admission, limits: Mutex::new(Limits::new()), meetings: meetings::Meetings::default() }
     }
 
     /// The same relay, knowing these channels as closed, each with its radio's token hash.
