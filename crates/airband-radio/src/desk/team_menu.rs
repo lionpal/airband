@@ -91,7 +91,7 @@ impl Desk {
             (save, there, key)
         };
         if let Some(lost) = lost.and_then(|s| s.write(self.shared.chooser.kind())) {
-            self.shared.host.note(lost);
+            self.shared.host.note(lost, crate::NoteLevel::Error);
         }
         self.shared.host.changed();
         if let Some(key) = key {
