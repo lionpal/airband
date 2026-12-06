@@ -53,7 +53,7 @@ impl InVersion for Feed {
 
 impl InVersion for Message {
     fn in_version(self, version: u32) -> Self {
-        let Message { seq, id, at, from, badge, his, group, team, to, to_agents, kind, text, long, options, recommended, multiple, read, own_session, delivery, seen, permission, pictures, files, agent, rev, links, open, not_read, news, note, peer, whole, ended } = self;
+        let Message { seq, id, at, from, badge, his, group, team, to, to_agents, kind, text, long, options, recommended, multiple, read, own_session, delivery, seen, permission, pictures, files, agent, rev, links, open, not_read, news, note, peer, whole, ended, transfer, secret_send } = self;
         Message {
             seq,
             id,
@@ -94,6 +94,9 @@ impl InVersion for Message {
             whole: version >= 9 && whole,
             // how a request for leave ended, typed: new within 9
             ended: if version >= 9 { ended } else { None },
+            // files between agents, and the card for a secret one: new within 9
+            transfer: if version >= 9 { transfer } else { None },
+            secret_send: if version >= 9 { secret_send } else { None },
         }
     }
 }

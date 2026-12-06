@@ -201,6 +201,8 @@ static class MessageCard
             row.Children.Add(again);
             column.Children.Add(row);
         }
+        // a line between agents that carried files: who sent what to whom (PeerFiles.cs)
+        PeerFiles.AddTransfer(radio, m, column);
         if (m.Pictures.Length > 0) { var strip = Pictures.Strip(radio, m, 150); strip.Margin = new Thickness(0, 3, 0, 0); column.Children.Add(strip); }
         if (m.Files.Length > 0) column.Children.Add(Pictures.AgentFiles(radio, m, view));
         if (m.Links.Length > 0) column.Children.Add(Pictures.Links(m));
@@ -267,6 +269,8 @@ static class MessageCard
                 fade.Visibility = Visibility.Visible;
             };
 
+        // the card for a secret file to another agent: what it names (PeerFiles.cs)
+        PeerFiles.AddSecret(radio, m, column);
         if (m.Pictures.Length > 0) column.Children.Add(Pictures.Strip(radio, m, m.Open ? 150 : 96));
         if (m.Files.Length > 0) column.Children.Add(Pictures.AgentFiles(radio, m, view));
         if (m.Links.Length > 0) column.Children.Add(Pictures.Links(m));

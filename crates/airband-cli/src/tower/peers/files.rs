@@ -1,0 +1,531 @@
+//! Files that go with a message between agents, and with its answer (`airband_core::peer::files`).
+//!
+//! The asking side: the files an agent names are looked at by the one rule for what an agent may send him
+//! (`sent::look`), each copied into a folder of the tower's own under a new id, its bytes counted and hashed as
+//! they are copied, and offered to the pair the message goes over. The message names them; the other side asks
+//! for each in parts on the pair's sealed channel, as his phone fetches a file an agent sent him, and is given
+//! only what was offered to it. A file from where his secrets live is copied where only he can read it and held:
+//! nothing of it is given until he allows that one transfer on his phone (`hold`), and the approval is used once,
+//! for those bytes, to that agent.
+//!
+//! The receiving side keeps each file in a folder of the task's own (`~/.airband/inbox/<task>`), checks it is all
+//! there and is the bytes named, and tells the agent each one's path. A secret one is made readable only by its
+//! owner before a byte of it is written, and nothing of what it holds is put into any message or line.
+//!
+//! The log has counts and sizes, never a file's name or where it is.
+use super::*;
+use airband_core::agent::{NotShared, SHARE_MOST, ShareOutcome};
+use airband_core::peer::files::{AnswerFiles, AnswerTaken, Attached, Destination, FILES, FileKind, FilePartAsk, PeerFile, PeerTransfer, SecretSend, TransferFile};
+use airband_core::radio::wire::{Endpoint, Refusal};
+use airband_core::radio::{PeerEnd, PeerParty, PicturePart, Picture};
+use sha2::{Digest, Sha256};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+/// The most one file may be: the most he can be sent, or send.
+const MOST: u64 = airband_core::radio::rules::ATTACHMENT_MOST;
+/// How much of a file is read at once while it is copied.
+const READ_AT_ONCE: u64 = 1024 * 1024;
+/// A copy offered to another computer is cleared after this, whether or not it was asked for.
+const OFFERED_FOR: Duration = Duration::from_secs(86_400);
+/// What came to an agent here is kept as long as what he attaches.
+const INBOX_KEPT_FOR: Duration = Duration::from_secs(14 * 86_400);
+
+fn outgoing() -> PathBuf {
+    config::dir().join("outgoing")
+}
+fn inbox() -> PathBuf {
+    config::dir().join("inbox")
+}
+
+/// Old copies and old inboxes are cleared when the tower starts.
+pub(in crate::tower) fn prune() {
+    airband_io::files::prune_older(&outgoing(), OFFERED_FOR);
+    airband_io::files::prune_older(&inbox(), INBOX_KEPT_FOR);
+}
+
+/// A file this computer offered: to which pair, the copy, whether it is a secret one, and whether it is held
+/// until he allows it.
+pub(in crate::tower) struct Offered {
+    pair: String,
+    path: PathBuf,
+    secret: bool,
+    held: bool,
+}
+
+/// A file an agent named, found fit to go: as it named it, its real path, and whether it is from where his
+/// secrets live.
+pub(super) struct Named {
+    as_named: String,
+    real: PathBuf,
+    secret: bool,
+}
+
+/// A file that came here, where it is kept, and what it was said to be.
+#[derive(Clone)]
+pub(in crate::tower) struct Kept {
+    pub(super) path: PathBuf,
+    pub(super) file: PeerFile,
+}
+
+/// A message held for his approval of the secret file it names: the card, and what it would let go.
+pub(in crate::tower) struct Hold {
+    permit: String,
+    files: Vec<String>,
+}
+
+/// Look at the files an agent named for a message: each must be there, be no larger than he can be sent, and
+/// not be airband's own; one from where his secrets live is marked, and at most one may be. The first that
+/// cannot go says why, and nothing goes.
+pub(super) fn named(cwd: Option<&Path>, files: &[String]) -> Result<Vec<Named>, Refused> {
+    if let Some(past) = files.get(SHARE_MOST) {
+        return Err(Refused::File { file: past.clone(), why: NotShared::TooMany });
+    }
+    let (home, own) = (config::home(), config::dir());
+    let mut found = Vec::new();
+    for file in files.iter().map(|f| f.trim()) {
+        let no = |why: NotShared| Refused::File { file: file.to_string(), why };
+        let (real, secret) = match sent::look(Path::new(file), cwd, &home, &own).map_err(no)? {
+            sent::Looked::Plain(real) => (real, false),
+            sent::Looked::Secret(real) => (real, true),
+            sent::Looked::Ours => return Err(no(NotShared::Private)),
+        };
+        let bytes = airband_io::files::metadata(&real).map_err(|_| no(NotShared::Unreadable))?.len();
+        if bytes > MOST {
+            return Err(no(NotShared::TooLarge));
+        }
+        found.push(Named { as_named: file.to_string(), real, secret });
+    }
+    if found.iter().filter(|n| n.secret).count() > 1 {
+        return Err(Refused::OneSecretAtATime);
+    }
+    Ok(found)
+}
+
+/// The first secret file among those named, as the agent named it.
+pub(super) fn first_secret(named: &[Named]) -> Option<&str> {
+    named.iter().find(|n| n.secret).map(|n| n.as_named.as_str())
+}
+
+/// Copy each file named and offer it to `pair`: a secret one held until he allows it. Slow (copies and hashes);
+/// nothing is held locked meanwhile. One that cannot be copied takes back what was offered, and says why.
+pub(super) async fn offer_all(app: &App, pair: &str, named: &[Named]) -> Result<Vec<PeerFile>, Refused> {
+    let mut offered = Vec::new();
+    for n in named {
+        match offer(app, pair, n).await {
+            Ok(file) => offered.push(file),
+            Err(why) => {
+                take_back(app, &offered);
+                return Err(Refused::File { file: n.as_named.clone(), why });
+            }
+        }
+    }
+    let bytes: u64 = offered.iter().map(|f| f.bytes).sum();
+    log(format!("{}: offered {} files ({} KB), {} secret", tag(pair), offered.len(), bytes / 1024, offered.iter().filter(|f| f.secret).count()));
+    Ok(offered)
+}
+
+/// Copy one file into a folder of its own, counting and hashing it as it goes, and offer it to `pair`.
+async fn offer(app: &App, pair: &str, n: &Named) -> Result<PeerFile, NotShared> {
+    let id = config::random_hex(12);
+    let dir = outgoing().join(&id);
+    let name = attachments::safe(&n.real.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default());
+    let (from, to, secret) = (n.real.clone(), dir.join(&name), n.secret);
+    let copied = {
+        let (dir, to) = (dir.clone(), to.clone());
+        tokio::task::spawn_blocking(move || -> std::io::Result<(u64, String, attachments::What)> {
+            airband_io::files::private_folder(&dir)?;
+            let (bytes, sha256) = copy_hashing(&from, &to, secret)?;
+            Ok((bytes, sha256, attachments::what(&to)))
+        })
+        .await
+    };
+    let (bytes, sha256, what) = match copied {
+        Ok(Ok(got)) => got,
+        _ => {
+            airband_io::files::remove_folder(&dir).ok();
+            return Err(NotShared::Unreadable);
+        }
+    };
+    if bytes > MOST {
+        airband_io::files::remove_folder(&dir).ok();
+        return Err(NotShared::TooLarge);
+    }
+    let kind = match what {
+        attachments::What::Image => FileKind::Picture,
+        attachments::What::Video => FileKind::Video,
+        attachments::What::Other => FileKind::File,
+    };
+    app.peers.with(|st| st.offered.insert(id.clone(), Offered { pair: pair.into(), path: to, secret, held: secret }));
+    Ok(PeerFile { id, name, bytes, sha256, kind, secret, approval: None })
+}
+
+/// Take back what was offered and clear its copies: a message that did not go, or a secret he did not allow.
+pub(super) fn take_back(app: &App, files: &[PeerFile]) {
+    let gone: Vec<PathBuf> = app.peers.with(|st| files.iter().filter_map(|f| st.offered.remove(&f.id)).map(|o| o.path).collect());
+    for path in gone {
+        if let Some(dir) = path.parent() {
+            airband_io::files::remove_folder(dir).ok();
+        }
+    }
+}
+
+/// A new file to write into, readable only by its owner from the moment it is made: on Windows, only this
+/// account (`win::only_me`) for a secret one, before any of it is written.
+fn new_file(path: &Path, secret: bool) -> std::io::Result<std::fs::File> {
+    let file = airband_io::files::appending(path)?;
+    #[cfg(windows)]
+    if secret {
+        crate::win::only_me(path).map_err(std::io::Error::other)?;
+    }
+    #[cfg(not(windows))]
+    let _ = secret;
+    Ok(file)
+}
+
+/// Copy a file, a part at a time, counting and hashing what was copied: so the bytes named are the bytes that go,
+/// whatever happens to the file after.
+fn copy_hashing(from: &Path, to: &Path, secret: bool) -> std::io::Result<(u64, String)> {
+    let mut out = new_file(to, secret)?;
+    let (mut hash, mut at) = (Sha256::new(), 0u64);
+    loop {
+        let part = airband_io::files::read_part(from, at, READ_AT_ONCE)?;
+        if part.is_empty() {
+            break;
+        }
+        hash.update(&part);
+        out.write_all(&part)?;
+        at += part.len() as u64;
+        if at > MOST {
+            return Err(std::io::Error::other("larger than may be sent"));
+        }
+    }
+    out.sync_all()?;
+    Ok((at, airband_core::encode::hex(&hash.finalize())))
+}
+
+/// `POST /v1/peer/file`: one part of a file this computer offered the pair asking, and no other. A secret one is
+/// given only once he allowed it; its copy is cleared once all of it was given.
+pub(super) fn serve(app: &App, pair: &str, ask: &FilePartAsk) -> Result<PicturePart, Refusal> {
+    let (path, secret) = app.peers.look(|st| st.offered.get(&ask.id).filter(|o| o.pair == pair && !o.held).map(|o| (o.path.clone(), o.secret))).ok_or(Refusal::Gone)?;
+    let from = usize::try_from(ask.from).map_err(|_| Refusal::Gone)?;
+    let part = pictures::part_of(&path, from, Say::FileUnread)?;
+    if part.done && secret {
+        app.peers.with(|st| st.offered.remove(&ask.id));
+        if let Some(dir) = path.parent() {
+            airband_io::files::remove_folder(dir).ok();
+        }
+    }
+    Ok(part)
+}
+
+/// One part of a file another computer (or this one, for an agent here) offered, asked for over the pair's
+/// channel.
+async fn part_from(app: &Arc<App>, pair: &str, id: &str, from: u64) -> Result<PicturePart, String> {
+    let ask = FilePartAsk { id: id.into(), from };
+    // an agent here: this tower offered it, and gives it as it would give it to another computer
+    if pair == outbound::HERE {
+        if !app.cfg().peers_on {
+            return Err("messages between agents are off".into());
+        }
+        return serve(app, outbound::HERE, &ask).map_err(|no| format!("{no:?}"));
+    }
+    let (method, path) = (<peer::at::File as Endpoint>::METHOD, <peer::at::File as Endpoint>::PATH);
+    let to = app.cfg().peers.iter().find(|p| p.pair() == pair).cloned().ok_or("that computer is no longer linked")?;
+    let (status, answer) = outbound::call(app, &to, method, path, serde_json::to_value(ask).unwrap_or_default()).await.map_err(|e| format!("{e:?}"))?;
+    if status != 200 {
+        return Err(format!("it answered {status}"));
+    }
+    serde_json::from_value(answer).map_err(|e| e.to_string())
+}
+
+/// Fetch the files a message (or an answer) named from the pair that offered them, into the folder of task
+/// `task` here, each checked to be all there and the bytes named. One that is not is cleared away, and none is
+/// told of. A secret one is made readable only by its owner before any of it is written.
+///
+/// Its future is named, as sendable, rather than left to be worked out: a message's delivery fetches its files
+/// from the door that took the message, and between towers in one test that door is this tower's own, so working
+/// it out would go round in a circle.
+pub(super) fn fetch<'a>(app: &'a Arc<App>, pair: &'a str, task: &'a str, files: &'a [PeerFile]) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<Kept>, String>> + std::marker::Send + 'a>> {
+    Box::pin(fetch_all(app, pair, task, files))
+}
+
+async fn fetch_all(app: &Arc<App>, pair: &str, task: &str, files: &[PeerFile]) -> Result<Vec<Kept>, String> {
+    if files.len() > SHARE_MOST || files.iter().any(|f| f.bytes > MOST) {
+        return Err("more, or larger, than one message carries".into());
+    }
+    if !task.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') || task.is_empty() {
+        return Err("not a task id".into());
+    }
+    let dir = inbox().join(task);
+    airband_io::files::make_folder(&dir).map_err(|e| e.to_string())?;
+    let mut kept = Vec::new();
+    for f in files {
+        let path = free_name(&dir, &attachments::safe(&f.name));
+        match fetch_one(app, pair, f, &path).await {
+            Ok(()) => kept.push(Kept { path, file: f.clone() }),
+            Err(why) => {
+                airband_io::files::remove(&path).ok();
+                for k in &kept {
+                    airband_io::files::remove(&k.path).ok();
+                }
+                return Err(why);
+            }
+        }
+    }
+    let bytes: u64 = kept.iter().map(|k| k.file.bytes).sum();
+    log(format!("{}: {} files came for task {} ({} KB), {} secret", tag(pair), kept.len(), short_id(task), bytes / 1024, kept.iter().filter(|k| k.file.secret).count()));
+    Ok(kept)
+}
+
+async fn fetch_one(app: &Arc<App>, pair: &str, f: &PeerFile, path: &Path) -> Result<(), String> {
+    let mut out = new_file(path, f.secret).map_err(|e| e.to_string())?;
+    let (mut hash, mut at) = (Sha256::new(), 0u64);
+    loop {
+        let part = part_from(app, pair, &f.id, at).await?;
+        let bytes = airband_core::encode::unbase64(&part.data).ok_or("a part could not be read")?;
+        at += bytes.len() as u64;
+        if at > f.bytes {
+            return Err("more came than was named".into());
+        }
+        hash.update(&bytes);
+        out.write_all(&bytes).map_err(|e| e.to_string())?;
+        if part.done || bytes.is_empty() {
+            break;
+        }
+    }
+    out.sync_all().map_err(|e| e.to_string())?;
+    if at != f.bytes || airband_core::encode::hex(&hash.finalize()) != f.sha256 {
+        return Err("what came is not the file named".into());
+    }
+    Ok(())
+}
+
+/// A name in `dir` nothing has yet: `name`, else `name-2`, `name-3` and on, before its ending.
+fn free_name(dir: &Path, name: &str) -> PathBuf {
+    let first = dir.join(name);
+    if !first.exists() {
+        return first;
+    }
+    let (stem, ending) = match name.rsplit_once('.') {
+        Some((stem, ending)) if !stem.is_empty() => (stem.to_string(), format!(".{ending}")),
+        _ => (name.to_string(), String::new()),
+    };
+    (2..).map(|n| dir.join(format!("{stem}-{n}{ending}"))).find(|p| !p.exists()).unwrap_or(first)
+}
+
+/// A size, as an agent is told it.
+fn size(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 { format!("{:.1} MB", bytes as f64 / 1_048_576.0) } else { format!("{} KB", bytes.div_ceil(1024)) }
+}
+
+/// What an agent is told of the files that came with a message, or an answer: where each is on this computer,
+/// and what it is. Of a secret one, that it is one, and never anything it holds.
+pub(super) fn told(kept: &[Kept], answer: bool) -> String {
+    if kept.is_empty() {
+        return String::new();
+    }
+    let lines: Vec<String> = kept
+        .iter()
+        .map(|k| {
+            let (path, size) = (k.path.display(), size(k.file.bytes));
+            match (k.file.secret, k.file.kind) {
+                (true, _) => format!("- {path} (a file that holds secrets, {size}. The user allowed this one to be sent to you, and only its owner can read it here. Use it only as the work needs, and never put what it holds into a message, a commit or a log.)"),
+                (false, FileKind::Picture) => format!("- {path} (an image, {size})"),
+                (false, FileKind::Video) => format!("- {path} (a video, {size}; you cannot watch it: pull frames out of it to look at)"),
+                (false, FileKind::File) => format!("- {path} (a file, {size})"),
+            }
+        })
+        .collect();
+    let what = if lines.len() == 1 { "a file" } else { "files" };
+    let head = if answer { format!("Its answer came with {what}") } else { format!("It sent {what} with it") };
+    format!("\n\n{head}, saved on this computer:\n{}", lines.join("\n"))
+}
+
+/// The line in his chat for files that went: who sent what to whom. Nothing for no files.
+pub(super) fn transfer(writer: &PeerEnd, reader: &PeerEnd, files: &[PeerFile], answer: bool) -> Option<PeerTransfer> {
+    let party = |e: &PeerEnd| PeerParty { computer: e.computer.clone(), agent: e.agent.clone() };
+    (!files.is_empty()).then(|| PeerTransfer { from: party(writer), to: party(reader), files: files.iter().map(TransferFile::of).collect(), answer })
+}
+
+/// How many files, for the log: nothing for none.
+pub(super) fn count(files: &[PeerFile]) -> String {
+    if files.is_empty() { String::new() } else { format!(", with {} files", files.len()) }
+}
+
+/// The pictures among files that went, to show in his chat as pictures, as a picture an agent sends him is shown.
+/// Never a secret one.
+pub(super) async fn pictures(app: &App, files: &[PeerFile]) -> Vec<Picture> {
+    let paths: Vec<PathBuf> = app.peers.look(|st| files.iter().filter(|f| f.kind == FileKind::Picture && !f.secret).filter_map(|f| st.offered.get(&f.id).map(|o| o.path.clone())).collect());
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    tokio::task::spawn_blocking(move || paths.iter().filter_map(|p| pictures::keep(p)).collect()).await.unwrap_or_default()
+}
+
+/// What a message that names a secret file waits on: the card on his phone that names the file, the agent that
+/// sends it, the computer and agent it goes to and the agent's reason. Only his answer there lets it go: the
+/// approval it gives is for these bytes, to this agent, once, and over after its time.
+pub(super) struct Asking<'a> {
+    pub(super) task: &'a str,
+    pub(super) secret: &'a PeerFile,
+    pub(super) files: &'a [PeerFile],
+    pub(super) reason: &'a str,
+    pub(super) from: PeerParty,
+    pub(super) to: PeerParty,
+    pub(super) team: TeamId,
+    pub(super) destination: Destination,
+}
+
+/// Put the card to him, and hold the message's files until he answers. The approval's id and when it is over.
+pub(super) fn ask_him(app: &Arc<App>, a: Asking<'_>) -> (String, u64) {
+    let approval = config::random_hex(8);
+    let expires = app.peers.with(|st| {
+        st.grants.prune(now_ms());
+        st.grants.asked(&approval, &a.secret.sha256, a.destination.clone(), now_ms())
+    });
+    let card = SecretSend { approval: approval.clone(), file: a.secret.name.clone(), bytes: a.secret.bytes, sha256: a.secret.sha256.clone(), from: a.from.clone(), to: a.to.clone(), reason: a.reason.to_string(), expires };
+    let what = format!("send the secret file {} ({}) to {} on {}, because: {}", card.file, size(card.bytes), card.to.agent, card.to.computer, card.reason);
+    let asker = format!("{} · {}", a.from.computer, a.from.agent);
+    let permit_id = config::random_hex(8);
+    {
+        let mut inner = app.change();
+        let entry = config::random_hex(8);
+        let request = permit::Request::waiting(&what);
+        inner.record(Entry { id: entry.clone(), from: asker.clone(), team: Some(a.team), kind: Some(Kind::NeedsYou), short: request.line(), more: true, options: vec![permit::ALLOW.into(), permit::DENY.into()], permit: Some(permit_id.clone()), leave: Some(request), aloud: Aloud::Waiting, full: what, secret_send: Some(card), ..Entry::default() });
+        // over when the approval is: the card says so itself, and nothing is sent after
+        inner.permits.insert(permit_id.clone(), Permit { agent_id: String::new(), entry: entry.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: false, multiple: false, until: Some(expires / 1000), asker: Some(asker) });
+        push::consider(app, &mut inner, &entry);
+        inner.tell();
+    }
+    app.peers.with(|st| st.held.insert(a.task.to_string(), Hold { permit: permit_id, files: a.files.iter().map(|f| f.id.clone()).collect() }));
+    log(format!("task {}: a secret file waits for the user's approval", short_id(a.task)));
+    (approval, expires)
+}
+
+/// Wait for his answer to the card for task `task`'s secret file. Whether the approval it gave lets these bytes go
+/// to `destination` now: allowed, in time, and not used before. From then it is used.
+pub(super) async fn approved(app: &Arc<App>, task: &str, approval: &str, sha256: &str, destination: &Destination, expires: u64) -> bool {
+    let Some(permit_id) = app.peers.look(|st| st.held.get(task).map(|h| h.permit.clone())) else { return false };
+    let allowed = loop {
+        let left = expires.saturating_sub(now_ms()) / 1000;
+        if left == 0 {
+            if app.read().permits.get(&permit_id).is_some_and(|p| p.decided.is_none()) {
+                app.change().close_permit(&permit_id, permit::Ended::RanOut);
+            }
+            break false;
+        }
+        let state = permit::state(app, &permit_id, left.min(airband_core::radio::wire::FeedQuery::WAIT_MOST as u64)).await;
+        match state.state {
+            agent::Leave::Pending => {
+                // taken back meanwhile: the card is over
+                if app.peers.look(|st| !st.held.contains_key(task)) {
+                    break false;
+                }
+            }
+            agent::Leave::Allow => break true,
+            agent::Leave::Deny | agent::Leave::Nobody | agent::Leave::Gone => break false,
+        }
+    };
+    let granted = app.peers.with(|st| {
+        if allowed {
+            st.grants.allow(approval);
+        }
+        let granted = st.grants.take(approval, sha256, destination, now_ms());
+        if granted.is_ok()
+            && let Some(hold) = st.held.get(task)
+        {
+            for id in &hold.files {
+                if let Some(o) = st.offered.get_mut(id) {
+                    o.held = false;
+                }
+            }
+        }
+        st.held.remove(task);
+        granted
+    });
+    log(format!("task {}: the user's approval of a secret file: {}", short_id(task), match granted {
+        Ok(()) => "allowed".to_string(),
+        Err(no) => format!("{no:?}"),
+    }));
+    granted.is_ok()
+}
+
+/// A held message taken back before he answered: its card is over, and its files are not offered.
+pub(super) fn let_go(app: &App, task: &str) {
+    let Some(hold) = app.peers.with(|st| st.held.remove(task)) else { return };
+    if app.read().permits.get(&hold.permit).is_some_and(|p| p.decided.is_none()) {
+        app.change().close_permit(&hold.permit, permit::Ended::Gone);
+    }
+    let files: Vec<PeerFile> = hold.files.iter().map(|id| PeerFile { id: id.clone(), name: String::new(), bytes: 0, sha256: String::new(), kind: FileKind::File, secret: false, approval: None }).collect();
+    take_back(app, &files);
+}
+
+/// `POST /v1/agent/answer-files`: files to go with the answer an agent here is writing to another agent's task.
+/// Never a secret one: an answer goes when the turn ends, with no card to wait on.
+pub(in crate::tower) async fn answer_files(app: &Arc<App>, ask: AnswerFiles) -> AnswerTaken {
+    let found = {
+        let inner = app.read();
+        outbound::sender(&inner, &ask.from).map(|(id, _, _)| (id.clone(), inner.find(&id).and_then(|s| s.agent.cwd.clone())))
+    };
+    let Some((agent, cwd)) = found else { return AnswerTaken::UnknownSender };
+    let task = app.peers.look(|st| st.inbound.iter().filter(|(_, t)| t.agent.as_deref() == Some(agent.as_str()) && t.state == TaskState::Working).max_by_key(|(_, t)| t.rev).map(|(id, t)| (id.clone(), t.pair.clone(), t.answer_files.len())));
+    let Some((task, pair, already)) = task else { return AnswerTaken::NoTask };
+    let mut outcomes = Vec::new();
+    let mut offered = Vec::new();
+    for (i, file) in ask.files.iter().enumerate() {
+        if already + i >= SHARE_MOST {
+            outcomes.push(ShareOutcome::Refused { why: NotShared::TooMany });
+            continue;
+        }
+        let one = match named(cwd.as_deref().map(Path::new), std::slice::from_ref(file)) {
+            Ok(n) if first_secret(&n).is_some() => Err(NotShared::Private),
+            Ok(n) => offer_all(app, &pair, &n).await.map_err(why_of),
+            Err(no) => Err(why_of(no)),
+        };
+        outcomes.push(match one {
+            Ok(mut files) => {
+                let f = files.remove(0);
+                let outcome = match f.kind {
+                    FileKind::Picture => ShareOutcome::Picture,
+                    FileKind::Video => ShareOutcome::Video,
+                    FileKind::File => ShareOutcome::File,
+                };
+                offered.push(f);
+                outcome
+            }
+            Err(why) => ShareOutcome::Refused { why },
+        });
+    }
+    let kept = app.peers.with(|st| match st.inbound.get_mut(&task).filter(|t| t.state == TaskState::Working) {
+        Some(t) => {
+            t.answer_files.extend(offered.iter().cloned());
+            true
+        }
+        None => false,
+    });
+    // its turn ended meanwhile: nothing goes
+    if !kept {
+        take_back(app, &offered);
+        return AnswerTaken::NoTask;
+    }
+    AnswerTaken::Taken { files: outcomes }
+}
+
+/// Why one file was refused, from a refusal of the message.
+fn why_of(no: Refused) -> NotShared {
+    match no {
+        Refused::File { why, .. } => why,
+        _ => NotShared::Private,
+    }
+}
+
+/// The files an answer that came named, fetched into this task's folder here: nothing when it named none, and an
+/// error when they could not all be had (the answer still goes, and says so).
+pub(super) async fn answer_came(app: &Arc<App>, task: &str, pair: &str, answer: &a2a::Task) -> Result<Vec<Kept>, ()> {
+    let Some(files) = answer.status.message.as_ref().and_then(|m| m.said_by::<Attached>(FILES)).map(|a| a.files).filter(|f| !f.is_empty()) else { return Ok(Vec::new()) };
+    if !answer.status.state.ended() {
+        return Ok(Vec::new());
+    }
+    fetch(app, pair, task, &files).await.map_err(|why| log(format!("{}: the files with the answer to task {} did not come: {}", tag(pair), short_id(task), airband_core::prose::clip(&why, 120))))
+}

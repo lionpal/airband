@@ -61,6 +61,15 @@ pub(super) async fn agent_share(State(app): State<Arc<App>>, Sent(ask): Sent<age
     Ok(Json(super::super::sent::share(&app, ask).await))
 }
 
+/// Files to go back with the answer an agent here is writing to another agent's task
+/// ([`crate::tower::peers::files`]).
+pub(super) async fn agent_answer_files(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::AnswerFiles>) -> Answer<agent::at::AnswerFiles> {
+    if ask.files.is_empty() {
+        return Err(bad("name at least one file to send"));
+    }
+    Ok(Json(super::super::peers::files::answer_files(&app, ask).await))
+}
+
 /// This computer and his other computers, and their agents.
 pub(super) async fn agent_peers(State(app): State<Arc<App>>) -> Answer<agent::at::Peers> {
     Ok(Json(super::super::peers::list(&app, None).await))

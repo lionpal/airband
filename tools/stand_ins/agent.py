@@ -10,6 +10,10 @@ what arrived.
                                                     Its answer is said on its own, after it ends, as the tower
                                                     waits for the command to end before it counts it delivered.
                                                     Asked to "work N", it answers N seconds later.
+    agent.py attach <airband> <id> <folder> <got> <file>
+                                                    a delivery command that sends <file> back with its answer, as an
+                                                    agent does with airband's MCP tool attach_to_answer, then answers
+                                                    as `deliver` does. What the tool said is kept as `"attached"`.
     agent.py forward <airband> <id> <folder> <got> <computer>/<agent>
                                                     a delivery command that passes a line he wrote "pass: ..." on to
                                                     an agent on another computer (`airband send`, as the agent it is
@@ -99,6 +103,19 @@ def forward(bin, ident, cwd, got, to):
     subprocess.Popen([bin, "report", "--id", ident, "--harness", "script", "--cwd", cwd, "said", said], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
+def attach(bin, ident, cwd, got, file):
+    words = sys.stdin.read()
+    # airband's MCP server, as its coding tool runs it, asked once: the tower knows this agent by AIRBAND_AGENT_ID
+    calls = [{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "stand-in", "version": "1"}}},
+             {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "attach_to_answer", "arguments": {"files": [file]}}}]
+    r = subprocess.run([bin, "mcp"], input="".join(json.dumps(c) + "\n" for c in calls), capture_output=True, text=True, timeout=90, cwd=cwd)
+    attached = next((a.get("result") for a in (json.loads(l) for l in r.stdout.splitlines() if l.strip()) if a.get("id") == 1), None)
+    said = answer(words)
+    with open(got, "a") as f:
+        f.write(json.dumps({"heard": words, "line": (words.strip().splitlines() or [""])[-1], "said": said, "attached": attached}) + "\n")
+    subprocess.Popen([bin, "report", "--id", ident, "--harness", "script", "--cwd", cwd, "said", said], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
 def given(got):
     """What a stand-in was given, in order: [{"heard", "said"}]."""
     try:
@@ -110,4 +127,4 @@ def given(got):
 
 if __name__ == "__main__":
     mode = sys.argv[1]
-    {"held": held, "deliver": deliver, "forward": forward}[mode](*sys.argv[2:7 if mode == "forward" else 6])
+    {"held": held, "deliver": deliver, "forward": forward, "attach": attach}[mode](*sys.argv[2:7 if mode in ("forward", "attach") else 6])

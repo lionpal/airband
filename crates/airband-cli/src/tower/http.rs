@@ -262,6 +262,7 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<agent::at::Task, _, _>(r, agent_task);
     let r = serve::<agent::at::Cancel, _, _>(r, agent_cancel);
     let r = serve::<agent::at::Share, _, _>(r, agent_share);
+    let r = serve::<agent::at::AnswerFiles, _, _>(r, agent_answer_files);
     // the command line's page about the tower: its type is the command line's own, not part of the wire
     r.route(super::STATUS_PATH, get(status))
         .layer(middleware::from_fn_with_state(app.clone(), presence_said))

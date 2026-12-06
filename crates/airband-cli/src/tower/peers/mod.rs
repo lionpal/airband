@@ -16,6 +16,7 @@ use a2a::TaskState;
 use airband_core::radio::{PeerEnd, PeerLine};
 
 mod cards;
+pub(super) mod files;
 pub(super) mod inbound;
 pub(super) mod moving;
 mod outbound;
@@ -46,6 +47,8 @@ pub(super) struct Inbound {
     receipt: Option<String>,
     /// The card on his phone that asks to start an agent for it.
     permit: Option<String>,
+    /// Files the agent here put with its answer (`attach_to_answer`): they go with it when its turn ends.
+    answer_files: Vec<airband_core::peer::files::PeerFile>,
     /// Counts each change, so a held request knows when it moved.
     rev: u64,
 }
@@ -73,6 +76,9 @@ pub(super) struct Outbound {
     waiters: u32,
     /// Its end was delivered to the agent that asked.
     back: bool,
+    /// The files its answer carried, kept here, and whether some of them could not be had.
+    answer_files: Vec<files::Kept>,
+    files_failed: bool,
     rev: u64,
 }
 
@@ -124,6 +130,14 @@ pub(super) struct State {
     rev: u64,
     /// For each other computer, the tasks there followed at once ([`peer::FOLLOWING_MOST`]).
     following: HashMap<String, Arc<tokio::sync::Semaphore>>,
+    /// Files this computer offered another (or an agent here), by id ([`files`]).
+    offered: HashMap<String, files::Offered>,
+    /// What his answers to the cards for secret files allow, each once ([`airband_core::peer::files::Grants`]).
+    grants: airband_core::peer::files::Grants,
+    /// Messages held for his approval of a secret file, by the task id the agent was given ([`files::Hold`]).
+    held: HashMap<String, files::Hold>,
+    /// A message held for his approval went once he allowed it: the id the agent was given, and the task's own.
+    aliases: HashMap<String, String>,
 }
 
 impl State {
@@ -185,7 +199,8 @@ fn here_name(inner: &Inner, agent: &str) -> Option<String> {
 
 /// A quiet line in the chat for a message between computers: under its A2A id, in the team it is about, read by
 /// nobody aloud and waking nobody, and carrying its conversation, so his phone opens all of it from there.
-fn line(inner: &mut access::Changing<'_>, id: &str, team: Option<TeamId>, words: &str, mut peer: PeerLine) {
+/// One that carried files also has who sent what to whom, and the pictures among them to show.
+fn line_with(inner: &mut access::Changing<'_>, id: &str, team: Option<TeamId>, words: &str, mut peer: PeerLine, transfer: Option<airband_core::peer::files::PeerTransfer>, pictures: Vec<airband_core::radio::Picture>) {
     if inner.entry(id).is_some() {
         return;
     }
@@ -201,7 +216,7 @@ fn line(inner: &mut access::Changing<'_>, id: &str, team: Option<TeamId>, words:
         (Some(writer), Some(reader)) => PeerLine::said(writer, reader),
         _ => String::new(),
     };
-    inner.record(Entry { id: id.into(), from, team, kind: Some(Kind::Fyi), full: words.into(), peer: Some(peer), ..Entry::default() });
+    inner.record(Entry { id: id.into(), from, team, kind: Some(Kind::Fyi), full: words.into(), peer: Some(peer), transfer, pictures, ..Entry::default() });
     inner.tell();
 }
 
@@ -379,15 +394,23 @@ pub(super) fn turn_ended(app: &Arc<App>, agent: &str, end: TurnEnd) {
             TurnEnd::Stopped { failed: false } => (TaskState::Completed, None),
         };
         t.state = state;
-        t.reply = words.map(|w| a2a::Message { message_id: airband_core::encode::uuid_v4(), context_id: Some(t.thread.clone()), task_id: Some(id.clone()), role: a2a::Role::Agent, parts: vec![a2a::Part::text(w)], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() });
-        Some((id.clone(), state, t.reply.clone(), t.from.clone(), t.thread.clone()))
+        // the files it put with its answer go with it, even when it said nothing more
+        let files = std::mem::take(&mut t.answer_files);
+        let words = words.or_else(|| (!files.is_empty() && state == TaskState::Completed).then(String::new));
+        t.reply = words.map(|w| {
+            let reply = a2a::Message { message_id: airband_core::encode::uuid_v4(), context_id: Some(t.thread.clone()), task_id: Some(id.clone()), role: a2a::Role::Agent, parts: vec![a2a::Part::text(w)], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() };
+            if files.is_empty() { reply } else { reply.with(airband_core::peer::files::FILES, &airband_core::peer::files::Attached { files: files.clone() }) }
+        });
+        Some((id.clone(), state, t.reply.clone(), t.from.clone(), t.thread.clone(), files))
     });
-    if let Some((id, state, reply, from, thread)) = answered {
-        log(format!("{}: task {} {state:?}{}", short_id(agent), short_id(&id), reply.as_ref().map(|r| format!(", answered in {} characters", r.words().chars().count())).unwrap_or_default()));
+    if let Some((id, state, reply, from, thread, files)) = answered {
+        log(format!("{}: task {} {state:?}{}{}", short_id(agent), short_id(&id), reply.as_ref().map(|r| format!(", answered in {} characters", r.words().chars().count())).unwrap_or_default(), files::count(&files)));
         if let Some(reply) = reply {
             let mut inner = app.change();
             let (name, team) = (here_name(&inner, agent).unwrap_or_default(), inner.find(agent).map(|s| s.team.clone()));
-            line(&mut inner, &reply.message_id, team, &reply.words(), peer_line(&thread, Some(agent), true, here_end(&station, &name, Some(agent)), there_end(&from.computer, &from.callsign, Some(&from.agent))));
+            let (writer, reader) = (here_end(&station, &name, Some(agent)), there_end(&from.computer, &from.callsign, Some(&from.agent)));
+            let transfer = files::transfer(&writer, &reader, &files, true);
+            line_with(&mut inner, &reply.message_id, team, &reply.words(), peer_line(&thread, Some(agent), true, writer, reader), transfer, Vec::new());
         }
     }
     let next = app.peers.with(|st| st.waiting.iter().position(|p| p.agent == agent).map(|at| st.waiting.remove(at)));
@@ -532,3 +555,5 @@ pub(super) fn status(app: &App, links: &HashMap<String, status::Link>) -> (Vec<S
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_files;

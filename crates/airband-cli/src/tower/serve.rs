@@ -253,6 +253,7 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
     }
     pictures::prune();
     attachments::prune();
+    peers::files::prune();
     inner.settle_reading();
     let saver = saver::Saver::start(store.clone());
     let push = push::Wake::load(&store, saver.keeper())?;

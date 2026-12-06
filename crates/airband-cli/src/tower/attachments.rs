@@ -27,7 +27,7 @@ fn hex(id: &str) -> bool {
     airband_core::encode::is_hex(id, 8..=40)
 }
 /// A file name that cannot leave its folder or surprise a shell: letters, digits, dot, dash and underscore.
-fn safe(name: &str) -> String {
+pub(super) fn safe(name: &str) -> String {
     let base = std::path::Path::new(name).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let clean: String = base.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '-' }).collect();
     let clean = clean.trim_matches(['.', '-']).to_string();
@@ -41,7 +41,7 @@ pub(super) enum What {
     Other,
 }
 /// What a file is, by what its own first bytes say it is. Its name says nothing.
-fn what(path: &Path) -> What {
+pub(super) fn what(path: &Path) -> What {
     match infer::get_from_path(path).ok().flatten().map(|kind| kind.matcher_type()) {
         Some(infer::MatcherType::Image) => What::Image,
         Some(infer::MatcherType::Video) => What::Video,

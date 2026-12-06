@@ -14,7 +14,10 @@ who asked; he denies it, or the asker cancels it), a loop of agents stopped at t
 its limit, his off switch on either computer, a peer key that reaches no radio route, airband's MCP server put in
 each coding tool's own settings in the throwaway home while it is on (and taken out exactly when off), agents
 starting agents (his second switch: started at once with a line in his chat, no card; and `start_agent` through
-the MCP server those settings name), and that neither the
+the MCP server those settings name), files between agents (one sent with `send_to_agent`, kept in the task's own
+folder there; one sent back with an answer by `attach_to_answer`; no more than eight and none too large; a secret
+file refused without a reason, held on his card with one, which the other computer cannot answer, sent once he
+allows it and kept for its owner alone, and asked again the next time), and that neither the
 relay's stored bytes nor either tower's log has the words or the pair's secret. What each tower did is read from
 its own page (`/v1/status`) and from the commands' JSON, never from its log. Never his real tower, phone or
 `~/.airband`.
@@ -28,6 +31,8 @@ AGENT = os.path.join(wire.ROOT, "tools", "stand_ins", "agent.py")
 BIN = wire.BIN
 PEER = wire.FACTS["peer"]
 SECRET = os.urandom(32).hex()
+# what a secret file an agent sends holds: never in a message, a log or the relay's bytes
+SECRET_FILE = "stand-in-" + os.urandom(16).hex()
 WORDS = "Package 0.9.19 with the zebra-kumquat notes, work 2"
 
 
@@ -250,6 +255,113 @@ with Suite("peers-e2e") as s:
         s.check("with nobody waiting on it, its answer is delivered to the agent that asked", until(lambda: given(m1), 30) and given(m1)[0]["line"] == answer_of("Tag the release"), given(m1))
         s.check("and the tower says so", until(lambda: (task_on(mac, again["id"]) or {}).get("delivered_back"), 10), task_on(mac, again["id"]))
 
+    with s.section("Agents send each other files, sealed through the relay"):
+        def tool(tower, agent_id, name, arguments):
+            """One call of airband's MCP server as agent `agent_id`: (is it an error, its text)."""
+            _, called = mcp_session(tower, agent_id, [("tools/call", {"name": name, "arguments": arguments})])
+            return (called or {}).get("isError"), ((called or {}).get("content") or [{}])[0].get("text") or ""
+
+        def paths_in(words):
+            """The files a message says were saved on this computer, by their paths."""
+            return [l[2:].split(" (")[0] for l in words.splitlines() if l.startswith("- ")]
+
+        def transfers(tower, since):
+            return [m for m in tower.messages() if m["id"] not in since and m.get("transfer")]
+
+        NOTES = f"zebra-quince notes {os.urandom(4).hex()}\n"
+        with open(os.path.join(shop, "notes.txt"), "w") as f:
+            f.write(NOTES)
+        before_mac, before_win, heard = {m["id"] for m in mac.messages()}, {m["id"] for m in win.messages()}, len(given(w1))
+        error, text = tool(mac, "m1", "send_to_agent", {"to": "win/site", "text": "Read the notes", "files": ["notes.txt"]})
+        sent = json.loads(text or "{}") if not error else {}
+        s.must("send_to_agent with a file answers with a task", not error and sent.get("id"), text)
+        s.must("the agent there is given it", until(lambda: len(given(w1)) > heard, 30), given(w1)[heard:])
+        words = given(w1)[heard]["heard"]
+        kept = paths_in(words)
+        s.check("with the words, and the path of the file on that computer, in a folder of that task's own",
+                "Read the notes" in words and len(kept) == 1 and kept[0].endswith(os.path.join("inbox", sent["id"], "notes.txt")), words)
+        s.check("the file there is the file sent", kept and open(kept[0]).read() == NOTES)
+        done = task(mac, sent["id"], wait=True)
+        s.check("its answer ends the task", done.get("state") == "TASK_STATE_COMPLETED", done)
+        line = next(iter(transfers(mac, before_mac)), {})
+        went = line.get("transfer") or {}
+        s.check("a line in his chat says who sent what to whom", (went.get("from", {}).get("computer"), went.get("to", {}).get("computer")) == ("mac", "win")
+                and went.get("from", {}).get("agent") and went.get("files") == [{"name": "notes.txt", "bytes": len(NOTES), "kind": "file"}], line)
+        s.check("the same line on the other computer", any(m["id"] == line.get("id") for m in transfers(win, before_win)), transfers(win, before_win))
+
+        # an agent that sends a file back with its answer, as attach_to_answer does
+        reports = s.folder("win", "reports")
+        REPORT = f"all {os.urandom(4).hex()} checks pass\n"
+        with open(os.path.join(reports, "report.txt"), "w") as f:
+            f.write(REPORT)
+        w2 = agent(win, "w2", reports, "attach", "report.txt")
+        before_mac = {m["id"] for m in mac.messages()}
+        error, text = tool(mac, "m1", "send_to_agent", {"to": "win/reports", "text": "Run the checks and send the report"})
+        asked = json.loads(text or "{}") if not error else {}
+        s.must("a message to it is sent", asked.get("id"), text)
+        s.check("it attaches the report to its answer", until(lambda: given(w2), 30) and "error" not in json.dumps(given(w2)[0].get("attached") or {"error": 1}).lower()
+                and given(w2)[0]["attached"].get("isError") is False, given(w2))
+        done = task(mac, asked["id"], wait=True)
+        came = done.get("files") or []
+        s.check("its answer comes back with the file, kept on this computer", done.get("state") == "TASK_STATE_COMPLETED" and len(came) == 1 and open(came[0]).read() == REPORT, done)
+        back = next(iter(transfers(mac, before_mac)), {})
+        s.check("and a line in his chat says it answered with it", (back.get("transfer") or {}).get("answer") is True and back["transfer"]["from"]["computer"] == "win"
+                and [f["name"] for f in back["transfer"]["files"]] == ["report.txt"], back)
+        win.run("report", "--id", "w2", "--harness", "script", "--cwd", reports, "signoff")
+
+        # no more files than a message carries, and none larger than he can be sent
+        for n in range(9):
+            with open(os.path.join(shop, f"part{n}.txt"), "w") as f:
+                f.write("x")
+        heard = len(given(w1))
+        error, text = tool(mac, "m1", "send_to_agent", {"to": "win/site", "text": "Too many", "files": [f"part{n}.txt" for n in range(9)]})
+        s.check("nine files are refused, and nothing is sent", error is True and len(given(w1)) == heard, text)
+        with open(os.path.join(shop, "huge.bin"), "wb") as f:
+            f.truncate(600 * 1024 * 1024 + 1)  # one byte past rules::ATTACHMENT_MOST, and no disk: a sparse file
+        error, text = tool(mac, "m1", "send_to_agent", {"to": "win/site", "text": "Too large", "files": ["huge.bin"]})
+        s.check("a file larger than he can be sent is refused, and nothing is sent", error is True and '"too_large"' in text and len(given(w1)) == heard, text)
+        os.remove(os.path.join(shop, "huge.bin"))
+
+        # a file from where his secrets live: never without his approval, on his radio, for that one transfer
+        with open(os.path.join(shop, ".env"), "w") as f:
+            f.write(f"STRIPE_KEY={SECRET_FILE}\n")
+        error, text = tool(mac, "m1", "send_to_agent", {"to": "win/site", "text": "Deploy with this", "files": [".env"]})
+        s.check("a secret file is refused without a reason, and nothing is sent", error is True and '"private"' in text and len(given(w1)) == heard, text)
+        before_mac = {m["id"] for m in mac.messages()}
+        cards = lambda: [m for m in mac.messages() if m["id"] not in before_mac and m.get("secret_send") and m.get("open")]
+        error, text = tool(mac, "m1", "send_to_agent", {"to": "win/site", "text": "Deploy with this", "files": [".env"], "reason": "the deploy there needs the key"})
+        held = json.loads(text or "{}") if not error else {}
+        s.check("with a reason, it waits on his approval", held.get("note", {}).get("waiting") == "approval", text)
+        s.must("a card is put to him on this computer", until(cards, 15), mac.messages()[-3:])
+        card = cards()[0]
+        named = card["secret_send"]
+        s.check("it names the file, who sends it, where it goes and why", (named["file"], named["from"]["computer"], named["to"]["computer"], named["reason"]) == ("env", "mac", "win", "the deploy there needs the key")
+                and named["from"]["agent"] and named["to"]["agent"] and card.get("options") == ["Allow", "Deny"] and card.get("permission"), card)
+        toward_mac = wire.Pairing.peer(SECRET, "a")
+        code, body = peer_call(toward_mac, wire.FACTS["radio"]["routes"]["Utterance"]["method"], wire.path("Utterance"), {"text": "Allow", "id": "u2", "re": card["id"], "act": {"kind": "verdict", "allow": True}}, PEER["schema"])
+        s.check("the other computer cannot allow it", wire.refusal(body) == "not_allowed", (code, body))
+        s.check("and nothing went while it was not his", len(given(w1)) == heard and any(m["id"] == card["id"] and m.get("open") for m in mac.messages()))
+        reply = mac.utter("Allow", re=card["id"], act={"kind": "verdict", "allow": True})
+        s.check("he allows it from his phone", reply is not None, reply)
+        s.must("then it is given to the agent there", until(lambda: len(given(w1)) > heard, 30), given(w1)[heard:])
+        words = given(w1)[heard]["heard"]
+        kept = paths_in(words)
+        s.check("with its path, never what it holds", len(kept) == 1 and SECRET_FILE not in words and "holds secrets" in words, words)
+        s.check("kept where only its owner can read it", kept and (os.stat(kept[0]).st_mode & 0o777) == 0o600 and SECRET_FILE in open(kept[0]).read(), kept)
+        approved = next((m for m in transfers(mac, before_mac)), {})
+        s.check("and the line in his chat marks it secret", [f.get("secret") for f in (approved.get("transfer") or {}).get("files", [])] == [True], approved)
+        task(mac, held.get("id", "x"), wait=True)
+
+        # his approval was for that one transfer: the same file again asks him again
+        before_mac, heard = {m["id"] for m in mac.messages()}, len(given(w1))
+        error, text = tool(mac, "m1", "send_to_agent", {"to": "win/site", "text": "Again", "files": [".env"], "reason": "once more"})
+        again = json.loads(text or "{}") if not error else {}
+        s.check("sending it again waits on a new card", again.get("note", {}).get("waiting") == "approval" and until(cards, 15) and cards()[0]["secret_send"]["approval"] != card["secret_send"]["approval"], (text, cards()))
+        mac.utter("Deny", re=cards()[0]["id"], act={"kind": "verdict", "allow": False})
+        ended = task(mac, again.get("id", "x"), wait=True)
+        s.check("denied, nothing goes", ended.get("state") == "TASK_STATE_REJECTED" and refused(ended) == {"refused": "not_approved"} and len(given(w1)) == heard, ended)
+        os.remove(os.path.join(shop, ".env"))
+
     with s.section("An agent asks an agent on its own computer"):
         m2 = agent(mac, "m2", s.folder("mac", "site"))
         _, listed = mcp_session(mac, "m1", [("tools/call", {"name": "list_agents", "arguments": {}})])
@@ -378,12 +490,13 @@ with Suite("peers-e2e") as s:
                 for name in files:
                     with open(os.path.join(root, name), "rb") as f:
                         yield name, f.read()
-        leaks = [n for n, b in stored(relay.data) if WORDS.encode() in b or SECRET.encode() in b or b"zebra-kumquat" in b]
+        leaks = [n for n, b in stored(relay.data) if WORDS.encode() in b or SECRET.encode() in b or b"zebra-kumquat" in b or b"zebra-quince" in b or SECRET_FILE.encode() in b]
         s.check("the relay keeps sealed bytes only", not leaks, leaks)
         with open(relay.logfile, "rb") as f:
             said = f.read()
-        s.check("and says nothing of them in its log", b"zebra-kumquat" not in said and SECRET.encode() not in said and b"Tag the release" not in said)
+        s.check("and says nothing of them in its log", b"zebra-kumquat" not in said and SECRET.encode() not in said and b"Tag the release" not in said and SECRET_FILE.encode() not in said)
         for tower in (mac, win):
             with open(tower.logfile, errors="replace") as f:
                 log = f.read()
-            s.check(f"{tower.name}'s log has neither", "zebra-kumquat" not in log and SECRET not in log and "Tag the release" not in log)
+            s.check(f"{tower.name}'s log has neither", "zebra-kumquat" not in log and SECRET not in log and "Tag the release" not in log and SECRET_FILE not in log)
+            s.check(f"nor what the secret file holds, in {tower.name}'s chat", not any(SECRET_FILE in json.dumps(m) for m in tower.messages()))

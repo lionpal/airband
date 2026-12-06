@@ -384,6 +384,14 @@ pub struct Message {
     /// this. New within `airband.radio/9`; left out by a tower from before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended: Option<LeaveEnded>,
+    /// It is a message between agents (or an answer) that carried files: who sent what to whom, a secret one
+    /// marked. New within `airband.radio/9`; left out by a tower from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transfer: Option<crate::peer::files::PeerTransfer>,
+    /// It is the card that asks him to let one secret file go to another agent: which, from whom, to whom, and
+    /// why. Its `permission`, options and answers are a request for leave's. New within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_send: Option<crate::peer::files::SecretSend>,
 }
 
 /// A request for leave that is over, as its line carries it ([`Message::ended`]).

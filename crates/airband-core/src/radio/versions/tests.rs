@@ -38,6 +38,8 @@ fn full() -> Feed {
         peer: Some(PeerLine { thread: "c1".into(), agent: Some("a1".into()), own_answer: true, wrote: true, writer: Some(PeerEnd { computer: "mac".into(), agent: "shop one".into(), id: Some("a1".into()), here: true, badge: Some("S1".into()), colour: Some(2) }), reader: Some(PeerEnd { computer: "pc".into(), agent: "web one".into(), id: None, here: false, ..PeerEnd::default() }) }),
         whole: true,
         ended: Some(LeaveEnded { how: RequestEnded::Allowed, asked: "Wants to run `make`.".into(), on: Some(crate::join::ClientKind::Mac), harness: "claude-code".into() }),
+        transfer: Some(crate::peer::files::PeerTransfer { from: PeerParty { computer: "mac".into(), agent: "shop one".into() }, to: PeerParty { computer: "pc".into(), agent: "web one".into() }, files: vec![crate::peer::files::TransferFile { name: "env".into(), bytes: 1, kind: crate::peer::files::FileKind::File, secret: true }], answer: true }),
+        secret_send: Some(crate::peer::files::SecretSend { approval: "ap1".into(), file: "env".into(), bytes: 1, sha256: "00".into(), from: PeerParty { computer: "mac".into(), agent: "shop one".into() }, to: PeerParty { computer: "pc".into(), agent: "web one".into() }, reason: "r".into(), expires: 1 }),
     };
     let roster = RosterEntry {
         id: "a1".into(),

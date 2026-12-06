@@ -1,8 +1,9 @@
 // Development only: with AIRBAND_DEV_SAMPLES=1 the chat of everyone also draws one line of each kind the demo has
 // none of (a reply with every kind of formatting, links, a picture and a video, a file, a question that takes
-// several answers, one an answer from here would not count for, a line between agents, his lines waiting, held and
-// not delivered), with who is at work and what fetching each stands at, for a screenshot of each, as the Mac's
-// `-airband.dev…` flags do. The lines are made here, not by the core: clicking them does nothing real.
+// several answers, one an answer from here would not count for, a line between agents with the files it carried,
+// the card for a secret file to another agent, his lines waiting, held and not delivered), with who is at work and
+// what fetching each stands at, for a screenshot of each, as the Mac's `-airband.dev…` flags do. The lines are made
+// here, not by the core: clicking them does nothing real.
 using uniffi.airband_core;
 using uniffi.airband_radio;
 
@@ -29,6 +30,16 @@ static class DevSamples
         "9. Refund the second charge\n10. Email each customer\n\n| Day | Customers | Amount |\n|:--|--:|--:|\n| 12 Nov | 9 | $801.00 |\n| 13 Nov | 5 | $445.00 |\n\n" +
         "> Refunds over $500 in a day need a second approver.\n\n```sh\nnpm test -- payments --reporter=dot --run-in-band --coverage --watch=false\n63 passed\n```\n\n---\n\nSend the refunds now? [See the run](https://example.com/run/1)";
 
+    /// The files the sample line between agents carried, and the card for a secret file: as the core words them.
+    public static DeskTransfer? Transfer(string id) => on && id == "dev-peer"
+        ? AirbandRadioMethods.TransferShown(new PeerTransfer(new PeerParty("Windows", "demo shop one"), new PeerParty("Mac mini", "demo site one"),
+            [new TransferFile("header-sizes.csv", 3_400, FileKind.File, false), new TransferFile("header.png", 182_000, FileKind.Picture, false), new TransferFile("env", 412, FileKind.File, true)], false))
+        : null;
+    public static DeskSecretSend? SecretSend(string id) => on && id == "dev-secret"
+        ? AirbandRadioMethods.SecretSendShown(new uniffi.airband_core.SecretSend("dev-approval", "env", 412, "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            new PeerParty("Windows", "demo shop one"), new PeerParty("Mac mini", "demo site one"), "the deploy there needs the Stripe key", now + 10 * 60_000))
+        : null;
+
     public static DeskView With(DeskView view)
     {
         if (mode == "offline") return view with { Feed = [], Sending = [], Takes = [], Online = false, Connecting = false, Opening = null };
@@ -47,6 +58,7 @@ static class DevSamples
             Line("dev-several", "demo shop two", "Which of these should go in the release notes?", 12) with { NeedsYou = true, Open = true, Multiple = true, Options = ["Tax on totals", "Faster signup", "Merged accounts"], Recommended = 1, Badge = "S2", Colour = 0 },
             Line("dev-apart", "demo site one", "Run the database migration now?", 8) with { NeedsYou = true, Open = true, Options = ["Yes", "Later"], OwnSession = true, AnswerApart = true, Agent = "demo-site-1", Badge = "S1", Colour = 1 },
             Line("dev-leave", "demo shop one", "Run this command?\n\n" + string.Join("\n", Enumerable.Range(1, 18).Select(i => $"psql staging -c \"update orders set refunded = true where batch = {i}\"")), 7) with { NeedsYou = true, Open = true, Permission = true, Options = ["Allow", "Deny"] },
+            Line("dev-secret", "demo shop one", "Wants to send the secret file env (1 KB) to demo site one on Mac mini, because: the deploy there needs the Stripe key. Allow?", 7) with { NeedsYou = true, Open = true, Permission = true, Options = ["Allow", "Deny"] },
             Line("dev-queued", "you", "When you are done, update the changelog too.", 6) with { His = true, To = ["demo shop one"], ToAgents = ["demo-shop-1"], Queued = true, Agent = null },
             Line("dev-held", "you", "Use the staging database for this.", 5) with { His = true, To = ["demo site one"], ToAgents = ["demo-site-1"], HeldThere = true, Agent = null },
         };
