@@ -173,6 +173,17 @@ pub(super) fn dir() -> PathBuf {
     config::dir().join(HARNESS)
 }
 
+/// Saved logins sealed by this machine's id alone, sealed again under a secret of his own where this run has one
+/// (`crate::vault::strengthen` does the same for the tower's keys): the tower, at its start. True when they were.
+/// Never on a Mac, where they are in the keychain.
+pub(crate) fn strengthen() -> Result<bool, String> {
+    if cfg!(target_os = "macos") {
+        return Ok(false);
+    }
+    let _held = crate::lock::take(&dir().join("accounts.lock"))?;
+    vault::Files { sealed: dir().join("logins.sealed") }.strengthen()
+}
+
 /// One thing at a time across every airband process on this computer: a saved login must never be refreshed
 /// twice at once, or switched while it is being refreshed.
 fn locked<T>(here: &Here, work: impl FnOnce() -> T) -> Res<T> {

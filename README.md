@@ -148,9 +148,20 @@ airband keys remove <name>
 ```
 
 Keys are never written in `~/.airband/config.json`. On a Mac, a build signed with a developer certificate
-(`scripts/sign-mac.sh`) keeps them in your login keychain. Everywhere else (Linux, Windows, and an unsigned
-build such as the one Homebrew installs) they are in `~/.airband/keys.sealed`, encrypted with a key made from
-that machine's own id, so a copy of the folder on another machine or in a backup opens nothing.
+(`scripts/sign-mac.sh`) keeps them in your login keychain. Everywhere else they are in `~/.airband/keys.sealed`:
+
+- On Windows, sealed under your Windows sign-in (the Data Protection API). They open only in a session you
+  signed in to with your password, PIN or face: at the computer, over Remote Desktop, and the airband that
+  starts at sign-in. Over SSH signed in with a key they do not, and a command that needs them says so.
+- On Linux with a desktop, sealed with a key kept in your login keyring (the Secret Service). The tower waits
+  for the keyring to be unlocked (logging in at the computer does that) before it starts.
+- On a Linux server with no keyring, and with an unsigned build on a Mac (such as the one Homebrew installs),
+  encrypted with a key made from the machine's own id: the weaker form. A copy of the folder on another machine
+  opens nothing, but the id is no secret, so anyone with a copy of the folder and the id can open them.
+  `airband keys` and `airband status` say which form yours are in.
+
+Keys an older airband sealed with the id alone are sealed again under your own the first time the tower starts.
+An older airband will not then read or change them: it says to run the newer one.
 
 ## From the terminal
 
