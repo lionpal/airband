@@ -542,3 +542,18 @@ async fn a_message_between_agents_is_a_quiet_note_still_to_be_summed_up() {
     let m = inner.message(e);
     assert!(m.long && m.text.chars().count() < long.chars().count() && !m.news, "folded until summed up");
 }
+
+/// A task that ended between two of the asking computer's follows is answered at once when it follows again,
+/// not after a whole hold: else the answer reaches the agent that asked only a hold later.
+#[tokio::test(flavor = "multi_thread")]
+async fn following_a_task_that_has_ended_is_answered_at_once() {
+    let (app, ways) = tower("peer-ended-follow");
+    agent(&app, "a1", "/w/shop");
+    let t = sent_task(&app, send("shop", 1, WORDS, "th-end")).await;
+    until(|| !crate::lock::held(&ways.0).is_empty()).await;
+    turn_ended(&app, "a1", TurnEnd::Said("Shipped".into()));
+    let follow = call(Method::Post, "/v1/peer/a2a", serde_json::to_value(a2a::Request::new("r3", a2a::Call::SubscribeToTask(a2a::TaskIdRequest { id: t.id.clone() }))).unwrap());
+    let (_, body) = tokio::time::timeout(Duration::from_secs(2), inbound::answer(&app, &pair(), &follow)).await.expect("answered at once, not after a hold");
+    let a2a::StreamResponse::Task(done) = serde_json::from_value::<a2a::Response>(body).unwrap().read().unwrap();
+    assert_eq!(done.status.state, TaskState::Completed);
+}

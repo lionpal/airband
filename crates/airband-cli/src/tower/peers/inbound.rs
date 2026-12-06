@@ -225,10 +225,16 @@ fn canceled(app: &App, pair: &str, id: &str) -> Result<a2a::Task, RpcError> {
     task(app, pair, id)
 }
 
-/// `SubscribeToTask`: held open until the task changes, or [`airband_core::HOLD`].
+/// `SubscribeToTask`: held open until the task changes, or [`airband_core::HOLD`]. One that has ended is answered
+/// at once: it will not change again, and the computer that asked may not have seen it end (it ended between two
+/// of its calls).
 async fn subscribed(app: &App, pair: &str, id: &str) -> Result<a2a::Task, RpcError> {
-    let rev = |app: &App| app.peers.look(|st| st.inbound.get(id).filter(|t| t.pair == pair).map(|t| t.rev));
-    let Some(was) = rev(app) else { return Err(RpcError::new(ErrorCode::TaskNotFound, "no such task")) };
+    let rev = |app: &App| app.peers.look(|st| st.inbound.get(id).filter(|t| t.pair == pair).map(|t| (t.rev, t.state.ended())));
+    let Some((was, ended)) = rev(app) else { return Err(RpcError::new(ErrorCode::TaskNotFound, "no such task")) };
+    if ended {
+        return task(app, pair, id);
+    }
+    let rev = |app: &App| rev(app).map(|(r, _)| r);
     let until = tokio::time::Instant::now() + airband_core::HOLD;
     let mut changes = app.peers.watch();
     // what a tool says of a message comes to the tower's own records, which are looked at each time
