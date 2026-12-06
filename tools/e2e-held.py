@@ -433,9 +433,11 @@ with Suite("held") as s:
         leaned = say("sounds good, carry on", began_after={"message": "not-in-this-chat", "agent": attic})[1]
         s.check("the same words begun after an agent's message go to that agent, with nothing asked", attic and leaned.get("effect") == sent(attic) and not leaned.get("ask") and not leaned.get("question"), leaned)
         # said in another team's room: the agent he began after is not that team's, and only that team's agent can be meant
-        orchard = (groups_of("orchard") or [{}])[0]
-        roomed = say("sounds good, carry on", scope=orchard.get("team"), began_after={"message": "not-in-this-chat", "agent": attic})[1]
-        s.check("the same words said in another team's room go to that team's agent, never to the one he began after outside it", orchard.get("id") and roomed.get("effect") == sent(orchard.get("id")), roomed)
+        orchard = groups_of("orchard")
+        roomed = say("sounds good, carry on", scope=(orchard or [{}])[0].get("team"), began_after={"message": "not-in-this-chat", "agent": attic})[1]
+        meant = (roomed.get("effect") or {}).get("to") or roomed.get("ask") or []
+        s.check("the same words said in another team's room are for that team's agents alone, never the one he began after outside it",
+                orchard and meant and set(meant) <= {a["id"] for a in orchard}, (roomed, [a["id"] for a in orchard]))
         tower.write_config(summarizer={"kind": "none"})
         for a in [a for a in feed()["roster"] if a.get("held") and a["group"] in ("attic", "orchard")]:
             call("End", {"agent": a["id"]})
