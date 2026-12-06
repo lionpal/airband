@@ -80,7 +80,7 @@ mod voice;
 mod voices;
 
 use call::*;
-pub use choices::{Choice, ChoiceJob, ChoicePlace, ChoiceState, ContactFrom, ContactNote, Readying, ReadyStep, readying_shown};
+pub use choices::{Choice, ChoiceJob, ChoicePlace, ChoiceState, ContactFrom, ContactLink, ContactNote, ContactWays, Readying, ReadyStep, readying_shown};
 pub use desk::*;
 pub use airband_core::prose;
 use airband_io::http as net;

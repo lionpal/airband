@@ -166,6 +166,8 @@ pub struct SettingsWords {
     pub acknowledgments: String,
     /// The heading over those three.
     pub about: String,
+    /// The heading over the ways to write to the person who makes airband.
+    pub support: String,
     /// Windows, or the Mac, keeps this app's notifications off: the way to its own settings for them.
     pub notifications_off: String,
     pub system_settings: String,
@@ -263,6 +265,7 @@ pub fn settings_words(kind: DeviceKind) -> SettingsWords {
         terms_at: "https://airband.dev/terms".into(),
         acknowledgments: "Acknowledgments".into(),
         about: "About".into(),
+        support: "Support".into(),
         notifications_off: "Turn on notifications".into(),
         system_settings: "Open notification settings".into(),
         close: "Close".into(),

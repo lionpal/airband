@@ -107,6 +107,26 @@ static class SettingsKit
         return link;
     }
 
+    /// Under Support: a text to the person who makes airband (Contact.cs), and WhatsApp where the core gives a link
+    /// for it, side by side and as wide as each other. The link opens WhatsApp where it is installed, else its page.
+    public static Grid Support(ContactWays ways)
+    {
+        var row = new Grid { ColumnSpacing = 12 };
+        var text = new Button { Content = ways.Text.Label, HorizontalAlignment = HorizontalAlignment.Stretch };
+        text.Click += (_, _) => Airband.Contact.Open(ways.Text, text);
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.Children.Add(text);
+        if (ways.Whatsapp is { } whatsapp && Uri.TryCreate(whatsapp.Url, UriKind.Absolute, out var url))
+        {
+            var chat = new Button { Content = whatsapp.Label, HorizontalAlignment = HorizontalAlignment.Stretch };
+            chat.Click += async (_, _) => await Windows.System.Launcher.LaunchUriAsync(url);
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            Grid.SetColumn(chat, 1);
+            row.Children.Add(chat);
+        }
+        return row;
+    }
+
     /// Show a dialog, unless another is up (a window has one at a time): then it is as if he closed it.
     public static async Task<ContentDialogResult> Ask(ContentDialog dialog)
     {
