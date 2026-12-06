@@ -55,7 +55,7 @@ static class MessageCard
             string.Join("\u0002", m.Options), m.Recommended, m.Permission, m.Multiple, m.NeedsYou, string.Join("\u0002", m.To), m.AnswerApart, taking, m.Peer?.Thread,
             string.Join("\u0002", m.Pictures.Select(p => p.Id + p.OnPhone + p.Sent + p.Video?.Id)), files,
             string.Join("\u0002", m.Links.Select(l => l.Address + l.Title + l.Kind)), whole, picked, latest?.ReadAt, latest?.Sending, follows, opened,
-            LineState.Opens(m), LineState.Command.Contains(m.Id), LineHead.Shape(m), m.Starts, string.Join("\u0002", m.Marks.Select(AirbandRadioMethods.MarkWords)));
+            LineState.Opens(m), LineState.Command.Contains(m.Id), LineHead.Shape(m), m.Starts, string.Join("\u0002", m.Marks.Select(AirbandRadioMethods.MarkWords)), CallCard.Shape(m));
     }
 
     public static FrameworkElement Build(Radio radio, ChatMessage m, DeskView view, bool picked, DeskLatest? latest, bool follows)
@@ -171,8 +171,9 @@ static class MessageCard
         FrameworkElement text = whole ? ProseView.Blocks(Radio.Whole(m, view), 16, Palette.Soft) : ProseView.Plain(m.Text, 16, Palette.Soft, cut ? 5 : 0);
         // written again: the old words fade out as the new come in (Rewritten.cs)
         text = Rewritten.Words(m.Id, whole ? "" : m.Text, text, was => ProseView.Plain(was, 16, Palette.Soft, cut ? 5 : 0));
-        body.Children.Add(text);
-        if (m.Long || AirbandRadioMethods.FeedCut(m))
+        // a call it asked to make is drawn as the call itself (CallCard.cs), with all of it on the card
+        body.Children.Add(m.Call is { } call ? CallCard.Build(radio, m, call, false) : text);
+        if (m.Call == null && (m.Long || AirbandRadioMethods.FeedCut(m)))
         {
             // while all of it is on its way, the button says so in its own place
             object mark = whole && fetched is DeskWhole.Loading
@@ -250,7 +251,8 @@ static class MessageCard
         // cut: it fades out at the foot, with the way to see the rest under it, so nothing is hidden unsaid
         var fade = new Microsoft.UI.Xaml.Shapes.Rectangle { Height = 56, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false, Visibility = Visibility.Collapsed, Fill = Fade(Palette.Card) };
         holder.Children.Add(fade);
-        column.Children.Add(holder);
+        // a call it asks to make is drawn as the call itself (CallCard.cs), in place of its words
+        column.Children.Add(m.Call is { } call ? CallCard.Build(radio, m, call, m.Open) : holder);
         var toggle = new HyperlinkButton { Padding = new Thickness(0), Visibility = Visibility.Collapsed, FontSize = 13 };
         toggle.Content = opened ? Radio.Wording.ShowLess : Radio.Wording.ShowAll;
         toggle.Click += (_, _) => LineState.Toggle(LineState.Command, m.Id);

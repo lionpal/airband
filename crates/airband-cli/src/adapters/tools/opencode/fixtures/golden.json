@@ -46,7 +46,7 @@
         }
       },
       "what": "run `echo airband-probe`",
-      "detail": "shell\n{\n  \"id\": \"per_1\",\n  \"sessionID\": \"ses_1\",\n  \"action\": \"shell\",\n  \"resources\": [\n    \"echo airband-probe\"\n  ],\n  \"save\": [\n    \"echo *\"\n  ]\n}"
+      "detail": "shell\nid: per_1\nsessionID: ses_1\naction: shell\nresources: echo airband-probe\nsave: echo *"
     },
     {
       "schema": "airband.agent/1",
@@ -60,7 +60,7 @@
         }
       },
       "what": "edit: src/a.rs, src/b.rs",
-      "detail": "edit\n{\n  \"id\": \"per_2\",\n  \"sessionID\": \"ses_1\",\n  \"action\": \"edit\",\n  \"resources\": [\n    \"src/a.rs\",\n    \"src/b.rs\"\n  ]\n}"
+      "detail": "edit\nid: per_2\nsessionID: ses_1\naction: edit\nresources: src/a.rs, src/b.rs"
     },
     {
       "schema": "airband.agent/1",
@@ -74,7 +74,7 @@
         }
       },
       "what": "webfetch",
-      "detail": "webfetch\n{\n  \"id\": \"per_3\",\n  \"sessionID\": \"ses_1\",\n  \"action\": \"webfetch\",\n  \"resources\": []\n}"
+      "detail": "webfetch\nid: per_3\nsessionID: ses_1\naction: webfetch\nresources: none"
     }
   ]
 }

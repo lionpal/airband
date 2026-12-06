@@ -111,6 +111,14 @@ pub(crate) fn request_ended(ended: &airband_core::radio::LeaveEnded) -> String {
 pub(crate) fn chat(mut m: airband_core::radio::Message) -> ChatMessage {
     // A request for leave that is over offers nothing: no answers, never open, folded to what it asked and how
     // it ended, in the words here. Never a card he can act on.
+    // the call it asks leave to make is drawn as itself, with what it wants and how it stands under it
+    let call = m.call.take().map(|call| match &m.ended {
+        Some(ended) => {
+            let said = format!("{} {}", call.asked(), request_ended(ended));
+            crate::desk::ChatCall::of(call, said)
+        }
+        None => crate::desk::ChatCall::waiting(call),
+    });
     if let Some(ended) = m.ended.take() {
         m.text = format!("{} {}", ended.asked, request_ended(&ended));
         (m.options, m.recommended, m.multiple, m.permission, m.open) = (Vec::new(), None, false, false, false);
@@ -123,7 +131,7 @@ pub(crate) fn chat(mut m: airband_core::radio::Message) -> ChatMessage {
     };
     let fyi = m.kind == Some(Kind::Fyi) || m.peer.is_some() || (m.delivery == airband_core::radio::Delivery::Cancelled);
     let starts = Fold::of(m.peer.is_some(), m.kind == Some(Kind::NeedsYou), m.open, fyi, m.whole);
-    ChatMessage { starts, seq: m.seq, id: m.id.into_string(), at: m.at, his: m.his, from: m.from, badge: m.badge, to_agents: m.to_agents, group: m.group, team: m.team.map(|t| t.to_string()).unwrap_or_default(), room: String::new(), to: m.to, needs_you: m.kind == Some(Kind::NeedsYou), fyi, stalled: m.kind == Some(Kind::Stalled), marks: (m.kind == Some(Kind::Unjudged)).then_some(LineMark::Unjudged).into_iter().chain(m.not_read.map(|why| LineMark::NotRead { why })).collect(), long: m.long, text: m.text, queued: (m.delivery == airband_core::radio::Delivery::Queued), held_there: (m.delivery == airband_core::radio::Delivery::HeldThere), seen: m.seen, options: m.options, recommended: m.recommended, multiple: m.multiple, permission: m.permission, pictures: m.pictures.into_iter().map(|p| ChatPicture { id: p.id, width: p.width, height: p.height, on_phone: None, seconds: None, sent: None, video: p.video.map(|v| ChatVideo { id: v.id, bytes: v.bytes, on_phone: None }) }).collect(), files: m.files.into_iter().map(|f| ChatFile { name: f.name, bytes: f.bytes, sent: None, id: f.id }).collect(), links: m.links.into_iter().map(chat_link).collect(), agent: m.agent.map(|a| a.into_string()), station: None, computer_name: None, open: m.open, colour: None, read: m.read, own_session: m.own_session, answer_apart: false, news: m.news, sending: false, peer: m.peer.map(chat_peer), writer, reader }
+    ChatMessage { starts, seq: m.seq, id: m.id.into_string(), at: m.at, his: m.his, from: m.from, badge: m.badge, to_agents: m.to_agents, group: m.group, team: m.team.map(|t| t.to_string()).unwrap_or_default(), room: String::new(), to: m.to, needs_you: m.kind == Some(Kind::NeedsYou), fyi, stalled: m.kind == Some(Kind::Stalled), marks: (m.kind == Some(Kind::Unjudged)).then_some(LineMark::Unjudged).into_iter().chain(m.not_read.map(|why| LineMark::NotRead { why })).collect(), long: m.long, text: m.text, queued: (m.delivery == airband_core::radio::Delivery::Queued), held_there: (m.delivery == airband_core::radio::Delivery::HeldThere), seen: m.seen, options: m.options, recommended: m.recommended, multiple: m.multiple, permission: m.permission, pictures: m.pictures.into_iter().map(|p| ChatPicture { id: p.id, width: p.width, height: p.height, on_phone: None, seconds: None, sent: None, video: p.video.map(|v| ChatVideo { id: v.id, bytes: v.bytes, on_phone: None }) }).collect(), files: m.files.into_iter().map(|f| ChatFile { name: f.name, bytes: f.bytes, sent: None, id: f.id }).collect(), links: m.links.into_iter().map(chat_link).collect(), agent: m.agent.map(|a| a.into_string()), station: None, computer_name: None, open: m.open, colour: None, read: m.read, own_session: m.own_session, answer_apart: false, news: m.news, sending: false, peer: m.peer.map(chat_peer), writer, reader, call }
 }
 
 pub(crate) fn chat_feed(mut feed: Feed) -> ChatFeed {
@@ -247,6 +255,9 @@ pub struct ChatMessage {
     pub reader: Option<ChatWho>,
     /// How it is first drawn ([`Fold::of`]). A question's follows whether it is still open.
     pub starts: Fold,
+    /// A request for leave to call a tool its agent's tool has no words for: the call itself, drawn as its card
+    /// in place of `text` ([`crate::desk::ChatCall`]). Never its input as JSON. Nothing for any other line.
+    pub call: Option<crate::desk::ChatCall>,
 }
 
 /// An agent at the head of a line, by the typed parts its header is drawn from: its badge on its colour, what it

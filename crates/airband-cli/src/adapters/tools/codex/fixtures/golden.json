@@ -282,7 +282,7 @@
           }
         },
         "what": "run `npm run deploy`",
-        "detail": "Bash\n{\n  \"command\": \"npm run deploy\"\n}"
+        "detail": "Bash\ncommand: npm run deploy"
       },
       "answers": {
         "allow": "{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"allow\"}}}",
@@ -309,7 +309,7 @@
           }
         },
         "what": "run `bash -lc ls`",
-        "detail": "shell\n{\n  \"command\": [\n    \"bash\",\n    \"-lc\",\n    \"ls\"\n  ]\n}"
+        "detail": "shell\ncommand: bash, -lc, ls"
       },
       "answers": {
         "allow": "{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"allow\"}}}",
@@ -336,7 +336,7 @@
           }
         },
         "what": "run `ls -la`",
-        "detail": "exec_command\n{\n  \"command\": \"ls -la\",\n  \"description\": \"look around\"\n}"
+        "detail": "exec command\ncommand: ls -la\ndescription: look around"
       },
       "answers": {
         "allow": "{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"allow\"}}}",
@@ -363,7 +363,7 @@
           }
         },
         "what": "add the refund route",
-        "detail": "apply_patch\n{\n  \"description\": \"add the refund route\",\n  \"patch\": \"…\"\n}"
+        "detail": "apply patch\ndescription: add the refund route\npatch: …"
       },
       "answers": {
         "allow": "{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"allow\"}}}",
@@ -390,7 +390,7 @@
           }
         },
         "what": "change files",
-        "detail": "apply_patch\n{\n  \"patch\": \"…\"\n}"
+        "detail": "apply patch\npatch: …"
       },
       "answers": {
         "allow": "{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"allow\"}}}",
@@ -417,7 +417,14 @@
           }
         },
         "what": "its own words",
-        "detail": "web_search\n{\n  \"query\": \"x\",\n  \"description\": \" its own words \"\n}"
+        "detail": "web search\nquery: x\ndescription:  its own words ",
+        "call": {
+          "tool": "web_search",
+          "input": {
+            "query": "x",
+            "description": " its own words "
+          }
+        }
       },
       "answers": {
         "allow": "{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"allow\"}}}",
@@ -443,8 +450,14 @@
             "transcript": "<tmp>/rollout.jsonl"
           }
         },
-        "what": "web_search {\"query\":\"x\"}",
-        "detail": "web_search\n{\n  \"query\": \"x\"\n}"
+        "what": "use web search with query: x",
+        "detail": "web search\nquery: x",
+        "call": {
+          "tool": "web_search",
+          "input": {
+            "query": "x"
+          }
+        }
       },
       "answers": {
         "allow": "{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"allow\"}}}",
@@ -475,8 +488,23 @@
             "transcript": "<tmp>/rollout.jsonl"
           }
         },
-        "what": "AskUserQuestion {\"questions\":[{\"question\":\"Which?\",\"options\":[{\"label\":\"a\"}]}]}",
-        "detail": "AskUserQuestion\n{\n  \"questions\": [\n    {\n      \"question\": \"Which?\",\n      \"options\": [\n        {\n          \"label\": \"a\"\n        }\n      ]\n    }\n  ]\n}"
+        "what": "use AskUserQuestion with questions.1.question: Which?; questions.1.options.1.label: a",
+        "detail": "AskUserQuestion\nquestions.1.question: Which?\nquestions.1.options.1.label: a",
+        "call": {
+          "tool": "AskUserQuestion",
+          "input": {
+            "questions": [
+              {
+                "question": "Which?",
+                "options": [
+                  {
+                    "label": "a"
+                  }
+                ]
+              }
+            ]
+          }
+        }
       },
       "answers": {
         "allow": "{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"allow\"}}}",

