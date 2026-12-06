@@ -1223,6 +1223,8 @@ mod heads;
 mod feed;
 mod host_decides;
 mod intents;
+mod joining;
+mod joining_live;
 mod kept_files;
 mod live;
 mod lifetimes;

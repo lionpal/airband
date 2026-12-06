@@ -66,6 +66,7 @@ mod auth;
 mod dynamo;
 mod handlers;
 mod limits;
+mod meetings;
 mod push;
 #[cfg(feature = "admin")]
 mod secret;
@@ -166,6 +167,7 @@ fn routes(relay: Arc<Relay>) -> Router {
         .route(Route::Call.pattern(), post(call))
         .route(Route::Queue.pattern(), post(hold))
         .route(Route::Push.pattern(), post(wake_phone))
+        .route(airband_core::join::MEETING_ROUTE, put(meetings::open_meeting).post(meetings::speak).get(meetings::listen))
         .route("/healthz", get(|| async { "ok" }))
         .layer(DefaultBodyLimit::max(MAX_MESSAGE))
         .with_state(relay)

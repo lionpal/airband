@@ -159,23 +159,11 @@ pub(crate) fn pair(cfg: Config, name: &str) -> Result<(), String> {
             }
         })
     })?;
-    let pairing = match &cfg.relay {
-        Some(relay) => {
-            println!("Pairing \"{name}\", through the relay at {relay}. Works from any network.");
-            Pairing::Relay { relay: relay.clone(), secret }
-        }
-        None => {
-            // where a radio can find this computer: its private network, and its own when that is allowed
-            let at: Vec<String> = config::direct_addrs(cfg.lan).into_iter().map(|a| config::direct_url(a, cfg.port)).collect();
-            if at.is_empty() {
-                return Err("with no relay a phone must reach this computer itself, and it has no address a phone could use: join a network (and `airband lan on`), join a private network that the phone is on too, or `airband relay on`".into());
-            }
-            println!("Pairing \"{name}\" with no relay. It works where the phone can reach this computer: on its network, or over a private network both are on. Notifications need the relay, so none are sent.");
-            Pairing::Near { at, secret }
-        }
-    };
-    // the phone shows this computer by its name from the start, before it has reached it
-    let link = pairing.link(&config::station(&cfg), &config::model()).map_err(|_| crate::terminal::NO_NAME.to_string())?;
+    let link = pairing_link(&cfg, secret)?;
+    match &cfg.relay {
+        Some(relay) => println!("Pairing \"{name}\", through the relay at {relay}. Works from any network."),
+        None => println!("Pairing \"{name}\" with no relay. It works where the phone can reach this computer: on its network, or over a private network both are on. Notifications need the relay, so none are sent."),
+    }
     // on a terminal, the link as a picture to point the phone's camera at; piped somewhere, only the link
     if std::io::IsTerminal::is_terminal(&std::io::stdout())
         && let Ok(code) = qrcode::QrCode::with_error_correction_level(link.as_bytes(), qrcode::EcLevel::L) {
@@ -186,6 +174,24 @@ pub(crate) fn pair(cfg: Config, name: &str) -> Result<(), String> {
         }
     println!("\nOr open this on your phone, or paste it into the app. It is the key to your agents: treat it like a password.\n\n{link}");
     Ok(())
+}
+
+/// The pairing link for a radio with this secret, as `airband pair` shows it: through the relay when there is
+/// one, else straight to this computer's own addresses. The phone shows this computer by its name from the start,
+/// before it has reached it. Also what a client added from another is handed (`tower::http::clients`).
+pub(crate) fn pairing_link(cfg: &Config, secret: String) -> Result<String, String> {
+    let pairing = match &cfg.relay {
+        Some(relay) => Pairing::Relay { relay: relay.clone(), secret },
+        None => {
+            // where a radio can find this computer: its private network, and its own when that is allowed
+            let at: Vec<String> = config::direct_addrs(cfg.lan).into_iter().map(|a| config::direct_url(a, cfg.port)).collect();
+            if at.is_empty() {
+                return Err("with no relay a phone must reach this computer itself, and it has no address a phone could use: join a network (and `airband lan on`), join a private network that the phone is on too, or `airband relay on`".into());
+            }
+            Pairing::Near { at, secret }
+        }
+    };
+    pairing.link(&config::station(cfg), &config::model()).map_err(|_| crate::terminal::NO_NAME.to_string())
 }
 
 /// The last step of `airband start` and `airband setup`: with no phone that has ever connected, show the code and
@@ -236,6 +242,7 @@ pub(crate) fn unpair(cfg: Config, name: Option<&str>) -> Result<(), String> {
     let gone = config::change(|now| {
         let gone = now.pairings.iter().find(|p| p.name == name).cloned().ok_or_else(|| format!("no phone is paired as \"{name}\""))?;
         now.pairings.retain(|p| p.name != name);
+        now.clients.remove(name);
         Ok(gone)
     })?;
     // tell the relay the channel is finished with, so it does not keep it on record for ever. If the relay

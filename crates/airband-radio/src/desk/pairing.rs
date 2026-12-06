@@ -15,7 +15,7 @@ pub(super) fn links_unread(on: DeviceKind) -> String {
 /// What he is told when what he gave is not a pairing link.
 pub(super) const NOT_A_LINK: &str = "That is not a pairing link. Run airband pair on your computer.";
 /// What he is told when the host could not keep the links.
-pub(super) fn not_kept(on: DeviceKind) -> String {
+pub(crate) fn not_kept(on: DeviceKind) -> String {
     format!("Couldn\u{2019}t save your pairings on {}.", on.this())
 }
 
@@ -96,6 +96,13 @@ impl Desk {
     pub fn pair(&self, link: String) -> LinksNow {
         let on = self.shared.chooser.kind();
         let link = link.trim().to_string();
+        // an invitation from a client he already has: joining starts, and the screens show it
+        if airband_core::join::is_code(&link) {
+            return match self.join_code(&link, false) {
+                Ok(_) => LinksNow::nothing(on),
+                Err(why) => LinksNow::told(why, on),
+            };
+        }
         if !is_pairing_link(link.clone()) {
             return LinksNow::told(NOT_A_LINK, on);
         }

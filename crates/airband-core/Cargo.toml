@@ -21,6 +21,8 @@ linkify = "0.10"
 # the phone core builds these types for Swift
 uniffi = { workspace = true, optional = true }
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+# the one-time keys a new client is added with (join.rs)
+curve25519-dalek = "4"
 
 [dev-dependencies]
 # what the tower reads a query with (axum's Query), so the tests read it the same way
