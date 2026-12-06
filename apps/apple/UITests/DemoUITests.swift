@@ -233,6 +233,46 @@ final class AgentChipUITests: DemoTestCase {
     }
 }
 
+/// The list of agents opens where he left it: scrolled down, an agent picked, and opened again, it is still
+/// scrolled down, from the first frame.
+final class AgentsListUITests: DemoTestCase {
+    func testTheListOpensWhereHeLeftIt() throws {
+        launch()
+        let open = app.buttons["Agents"]
+        XCTAssert(open.waitForExistence(timeout: 20), "there is no button for the list of agents")
+        open.tap()
+        // the list's agents, each "name, what it is doing"; its last is the one lowest down
+        let agents = app.buttons.matching(NSPredicate(format: "label MATCHES %@", "demo (shop|site) [0-9],.*"))
+        XCTAssert(agents.firstMatch.waitForExistence(timeout: 10), "the list has no agents")
+        let last = agents.allElementsBoundByIndex.max { $0.frame.maxY < $1.frame.maxY }!
+        let name = String(last.label.prefix { $0 != "," })
+        let bottom = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name + ",")).firstMatch
+        guard !(topRow.isHittable && bottom.isHittable) else {
+            throw XCTSkip("the whole list fits on this screen, so there is nowhere to scroll to")
+        }
+        // pushed up, over the list, until its last row is in view and its first is not
+        let window = app.windows.firstMatch
+        let low = window.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7))
+        let high = window.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3))
+        for _ in 0..<agents.count where !(bottom.isHittable && !topRow.isHittable) {
+            low.press(forDuration: 0.05, thenDragTo: high)
+        }
+        XCTAssert(bottom.isHittable && !topRow.isHittable, "the list did not scroll to its bottom")
+        bottom.tap()
+        XCTAssert(until(5) { !self.topRow.exists || self.topRow.frame.width < self.app.windows.firstMatch.frame.width / 2 }, "picking an agent did not close the list")
+        open.tap()
+        XCTAssert(bottom.waitForExistence(timeout: 5), "the list did not open again")
+        XCTAssert(bottom.isHittable, "the list did not open at its bottom, where he left it")
+        XCTAssertFalse(topRow.isHittable, "the list opened at its top, not where he left it")
+    }
+
+    /// The list's first row, everyone: the wide one of the two called "all agents" (the other is the chip over
+    /// the chat).
+    private var topRow: XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == 'all agents'")).allElementsBoundByIndex.max { $0.frame.width < $1.frame.width } ?? app.buttons["all agents"]
+    }
+}
+
 /// The paste button by the + button, and the way to add an account.
 final class ComposerUITests: DemoTestCase {
     func testPasteButtonClearsThePlusButton() throws {

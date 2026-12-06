@@ -21,6 +21,8 @@ struct FeedView: View {
     @State private var onboarding = !UserDefaults.standard.bool(forKey: "airband.onboarded")
     /// How far his finger has pulled the list of agents open (positive) or closed (negative), while it drags.
     @State var drawerDrag: CGFloat = 0
+    /// Where the list of agents was scrolled to, for it to open there again: kept here, as the list goes each time it closes.
+    @State var menuPlace = MenuPlace()
     /// How far his finger has pulled this team's or agent's chat to the right, on his way back to everyone's.
     @State var backDrag: CGFloat = 0
     /// Just moved to another chat: it is put at its end without a glide.
@@ -85,7 +87,7 @@ struct FeedView: View {
     var body: some View {
         HStack(spacing: 0) {
             if wide {
-                AgentsMenu(openSetup: { showSetup = true }).environmentObject(model)
+                AgentsMenu(place: menuPlace, openSetup: { showSetup = true }).environmentObject(model)
                     .frame(width: 320).background(Palette.card.ignoresSafeArea())
                 Rectangle().fill(Palette.raised).frame(width: 1).ignoresSafeArea()
             }
@@ -465,7 +467,7 @@ extension FeedView {
                 if shown > 0 {
                     Color.black.opacity(0.4 * shown / width).ignoresSafeArea()
                         .onTapGesture { withAnimation(.snappy(duration: 0.25)) { model.showAgents(false) } }
-                    AgentsMenu(openSetup: { model.showAgents(false); showSetup = true }).environmentObject(model)
+                    AgentsMenu(place: menuPlace, openSetup: { model.showAgents(false); showSetup = true }).environmentObject(model)
                         .frame(width: width).background(Palette.card.ignoresSafeArea())
                         .offset(x: shown - width)
                         // a swipe left on it closes it, under his finger
