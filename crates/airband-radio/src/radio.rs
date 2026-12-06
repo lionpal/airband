@@ -147,6 +147,9 @@ pub enum AnswerOutcome {
     Refused { why: String },
     /// The computer it was for is no longer paired.
     NotPaired { why: String },
+    /// It answered a request for leave that had already ended: nothing was allowed or refused, and nothing is to
+    /// send again. News, not a failure: the request's line says how it ended.
+    Over { why: String },
 }
 /// What he is told of an answer from a notification that his computer had and its agent did not get.
 const NOT_DELIVERED_THERE: &str = "Not delivered. It\u{2019}s in the chat to try again.";
@@ -157,6 +160,10 @@ impl AnswerOutcome {
     /// Whether the answer is given, now or later: only then is the question no longer waiting on him.
     pub(crate) fn given(&self) -> bool {
         matches!(self, AnswerOutcome::Sent | AnswerOutcome::KeptForLater { .. })
+    }
+    /// Whether the question no longer waits on him: his answer is given, or what it answered had already ended.
+    pub(crate) fn settled(&self) -> bool {
+        self.given() || matches!(self, AnswerOutcome::Over { .. })
     }
 }
 
@@ -183,6 +190,8 @@ pub fn answer_notice(outcome: Option<AnswerOutcome>, callsign: Option<String>, t
         Some(AnswerOutcome::Sent) => return None,
         Some(AnswerOutcome::KeptForLater { why }) => (to("Waiting to send"), why),
         Some(AnswerOutcome::Refused { why } | AnswerOutcome::NotPaired { why }) => (to("Not delivered"), why),
+        // nothing to send again: only what became of it
+        Some(AnswerOutcome::Over { why }) => return Some(AnswerNotice { title: callsign.unwrap_or_else(|| "Request over".into()), body: why }),
     };
     Some(AnswerNotice { title, body: format!("{said}{why}") })
 }
@@ -202,6 +211,17 @@ mod notice_tests {
         assert_eq!(answer_notice(None, None, "Yes".into()).unwrap().title, "Still sending");
         assert_eq!(answer_notice(Some(AnswerOutcome::KeptForLater { why: "Later.".into() }), None, "Yes".into()).unwrap().title, "Waiting to send");
         assert_eq!(answer_notice(Some(AnswerOutcome::Sent), None, "Yes".into()), None);
+    }
+
+    /// An Allow on a request that had already ended allowed nothing, and is told as what became of it: not as
+    /// something that failed to go, with nothing to send again. It no longer waits on him.
+    #[test]
+    fn an_answer_to_a_request_that_had_ended_is_news_and_not_a_failure() {
+        let over = AnswerOutcome::Over { why: airband_core::radio::rules::REQUEST_OVER.into() };
+        assert!(!over.given() && over.settled());
+        let n = answer_notice(Some(over.clone()), Some("shop 1".into()), "Allow".into()).unwrap();
+        assert_eq!((n.title.as_str(), n.body.as_str()), ("shop 1", airband_core::radio::rules::REQUEST_OVER));
+        assert_eq!(answer_notice(Some(over), None, "Allow".into()).unwrap().title, "Request over");
     }
 }
 
@@ -626,7 +646,7 @@ impl Radio {
                     return AnswerOutcome::KeptForLater { why: if away { AWAY.into() } else { LinkError::Behind.said() } };
                 }
                 // an answer to a request for leave that had ended: it did nothing, and he is told so where he gave it
-                Ok(Sent::Answered(reply)) if (reply.came == airband_core::radio::Came::RequestOver) => return AnswerOutcome::Refused { why: reply.say },
+                Ok(Sent::Answered(reply)) if (reply.came == airband_core::radio::Came::RequestOver) => return AnswerOutcome::Over { why: reply.say },
                 // a pick that came after the words it was for had gone, or were let go: nothing was sent, and why
                 Ok(Sent::Answered(airband_core::radio::Reply { stale_answer: Some(stale), .. })) => return AnswerOutcome::Refused { why: crate::outbox::stale_said(stale.why) },
                 // his computer has it: that is the answer given, unless it says the agent did not get it. Then

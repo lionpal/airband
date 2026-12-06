@@ -65,11 +65,7 @@ impl Inner {
             self.remove(id);
         }
         // a permission request nobody is waiting on any more: its line stops offering an answer
-        let over: Vec<(String, permit::Ended)> = self.permits.iter().filter(|(_, p)| !p.live()).map(|(id, p)| (id.clone(), p.unwaited())).collect();
-        let closed = !over.is_empty();
-        for (id, ended) in over {
-            self.close_permit(&id, ended);
-        }
+        let closed = self.close_unwaited();
         // a radio not heard from in a day has nothing worth keeping
         self.calls.retain(|_, c| c.seen.is_some_and(|t| t.elapsed() < RADIO_KEPT_FOR));
         let teams = self.drop_unused_teams(&looked.missing);

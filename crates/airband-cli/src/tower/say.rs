@@ -52,6 +52,8 @@ pub(super) enum Say<'a> {
     ProjectReady(&'a str),
     /// A request for leave: what it asks, and how it ended (nothing while it waits).
     Leave { what: &'a str, ended: Option<permit::RequestEnded> },
+    /// What a request for leave asked, with neither the question nor how it ended: the head of its line.
+    Asked { what: &'a str },
     /// His answer to a request for leave, taken: allowed or refused.
     Answered { allow: bool },
     /// His answer to a question of an agent's, taken.
@@ -114,7 +116,8 @@ impl Say<'_> {
             Say::HowToLaunch(Some(project)) => format!("What should it do? Say launch {project}, then the task."),
             Say::HowToLaunch(None) => "What should it do? Say launch, then the task.".into(),
             Say::ProjectReady(name) => format!("{name} is ready. Say launch {name}, then what it should do."),
-            Say::Leave { what, ended } => format!("Wants to {what}.{}", leave_ending(ended)),
+            Say::Leave { what, ended } => format!("{}{}", Say::Asked { what }.said(), leave_ending(ended)),
+            Say::Asked { what } => format!("Wants to {what}."),
             Say::Answered { allow } => airband_core::radio::rules::answered(allow).into(),
             Say::SentToIt => "Sent to it.".into(),
             Say::Stale(why) => match why {
@@ -138,6 +141,8 @@ fn leave_ending(ended: Option<permit::RequestEnded>) -> &'static str {
         Some(RequestEnded::ToolLost) => " Lost touch with its tool.",
         Some(RequestEnded::Replaced) => " It asked something newer.",
         Some(RequestEnded::Gone) => " It stopped waiting for your answer.",
+        Some(RequestEnded::AgentGone) => " The agent ended.",
+        Some(RequestEnded::Other) => " It's over.",
         Some(RequestEnded::TowerRestarted) => " airband restarted before you answered.",
         Some(RequestEnded::Allowed) => " Allowed.",
         Some(RequestEnded::Refused) => " Refused.",
@@ -161,6 +166,7 @@ mod tests {
     #[test]
     fn a_request_for_leave_says_how_it_ended_and_its_answer_the_same_word() {
         assert_eq!(Say::Leave { what: "run `make`", ended: None }.said(), "Wants to run `make`. Allow?");
+        assert_eq!(Say::Asked { what: "run `make`" }.said(), "Wants to run `make`.");
         assert_eq!(Say::Leave { what: "run `make`", ended: Some(permit::RequestEnded::Allowed) }.said(), format!("Wants to run `make`. {}", Say::Answered { allow: true }.said()));
         assert_eq!(Say::Leave { what: "run `make`", ended: Some(permit::RequestEnded::Refused) }.said(), format!("Wants to run `make`. {}", Say::Answered { allow: false }.said()));
     }

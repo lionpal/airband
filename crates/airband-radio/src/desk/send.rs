@@ -119,8 +119,8 @@ impl Desk {
         let Some(radio) = radio else { return AnswerOutcome::NotPaired { why: UNPAIRED.into() } };
         let words = match &tapped { Some(t @ (Tapped::Allow | Tapped::Deny | Tapped::YourCall)) => t.words(), _ => text };
         let outcome = radio.answer_now(words, message_id.clone(), tapped.map(|t| t.act()));
-        // the question stops waiting on him only when his answer is given, now or later
-        if outcome.given() {
+        // the question stops waiting on him only when his answer is given, now or later, or it had ended
+        if outcome.settled() {
             self.shared.state.lock().unwrap().answered.insert(message_id);
         }
         self.shared.host.changed();

@@ -36,6 +36,7 @@ pub(super) mod every {
     /// New addresses of this computer's are looked for to listen on.
     pub(in crate::tower) const ADDRESSES: Duration = Duration::from_secs(60);
     /// A tool's record of a call is looked at while its request for leave is open.
+    /// A request for leave nobody waits on any more is closed then too ([`super::super::permit::close_unwaited`]).
     pub(in crate::tower) const PERMISSION_RECORDS: Duration = Duration::from_secs(1);
 }
 

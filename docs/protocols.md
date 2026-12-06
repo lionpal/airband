@@ -184,6 +184,15 @@ goes back as `message`; words that settle nothing, or no answer from the model, 
 told it needs a yes or a no. The message for a request carries `permission: true`, and a client offers its two
 answers only.
 
+A request is over the moment nothing waits on it any more, and its line is sent to every radio again at once
+(its `rev` moves on): he answered it (on which kind of client, when that client said), it was settled at the
+computer or refused by the tool itself, the harness stopped waiting (it asks at its keyboard, the time its tool
+gave it ran out, its tool could no longer be heard, or it stopped asking after the request for 60 seconds), the
+agent asked something newer, the agent ended, or the tower restarted. The tower looks for requests nobody waits on
+every second. The line then carries `ended` (see "The feed"), offers no answers and is never `open`. An answer to
+it after that, from a card or a notification that had not caught up, allows and refuses nothing: the reply has
+`request_over`, which a client tells as news, not as a failure.
+
 ### Asking an agent on another computer
 
 What `airband send`, `airband task`, `airband cancel`, `airband peers` and `airband mcp` call, with the tower's
@@ -380,7 +389,7 @@ A `Feed` is `{ schema, rev, messages, roster, roster_rev, seq, open, quick, stat
 - `answers`: what came of things this radio said (see "What he says").
 
 A message is `{ seq, id, at, from, badge, his, group, team, to, to_agents, kind, text, long, options, recommended,
-multiple, read, own_session, queued, seen, cancelled, held_there, permission, pictures, files, agent, rev, links, open, not_read, note, news, peer? }`.
+multiple, read, own_session, queued, seen, cancelled, held_there, permission, pictures, files, agent, rev, links, open, not_read, note, news, peer?, ended? }`.
 
 - `agent` is the id of the agent that said it, the same as `id` in the roster; `from` is only what it is called
   now. A message with `his` set is something he said: through a radio, or typed to an agent at its own keyboard
@@ -423,7 +432,17 @@ multiple, read, own_session, queued, seen, cancelled, held_there, permission, pi
   sent to a radio of 8.
 - `open`: it needs him and nothing has answered it. A question stays open until he says something to the agent
   that asked, he dismisses it, the agent asks a newer one or speaks past it three times, or six hours pass. A
-  permission request is open while its harness waits.
+  permission request is open while its harness waits, and never once it is over.
+- `ended`, added within `airband.radio/9` and left out by a tower from before it, is on the line of a request for
+  leave that is over: `{ how, asked, on?, harness? }`. `how` is how it ended (`radio::RequestEnded`): `allowed` or
+  `refused` by him from a radio, `settled-there` (answered at the tool's own keyboard), `refused-by-tool`,
+  `at-keyboard` (the harness stopped waiting for the phone and asks there), `ran-out` (the time its tool gave it,
+  its hook's wait), `tool-lost`, `replaced` (the agent asked something newer), `gone` (the agent moved on: nothing
+  asked after it), `agent-gone` (the agent ended) or `tower-restarted`. A value a client does not know is read as
+  over all the same. `asked` is what it asked, without the question at its end ("Wants to open the site."). `on` is
+  the kind of client he answered on (`phone`, `mac`, `pc`), when it said; `harness` the asking agent's tool by its
+  id. A client draws the line folded, as `asked` and how it ended in its own words, with no answers; `text` says
+  the same in the tower's words for a client that does not read `ended`. Never sent to a radio of 8.
 
 A roster entry is `{ id, callsign, team, harness, waiting, state, subagents, doing, held, terminal, ends, model,
 effort, reach, commands?, tasks?, stops?, taking_over?, gives_back?, settings?, archived?, hidden?, renames?, takes_over?, team_key?, folder_key? }`. `model` is the model it runs on as a person would say it ("Opus
