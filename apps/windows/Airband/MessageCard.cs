@@ -49,7 +49,8 @@ static class MessageCard
 
     public static FrameworkElement Build(Radio radio, ChatMessage m, DeskView view, bool picked, DeskLatest? latest, bool follows)
     {
-        var line = m.His ? Mine(radio, m, latest, follows) : m.NeedsYou ? Question(radio, m, view, picked) : Report(radio, m, view, picked);
+        // a question once answered is a line like any other: no card, and a click picks its agent
+        var line = m.His ? Mine(radio, m, latest, follows) : m.NeedsYou && m.Open ? Question(radio, m, view, picked) : Report(radio, m, view, picked);
         // the message he opened from its notification
         if (view.Opening is { State: OpeningState.Here } o && o.Message == m.Id)
             return new Border { Child = line, Background = Palette.Brush(Palette.Ink, 0.08), CornerRadius = new CornerRadius(18), Padding = new Thickness(0, 6, 0, 6) };

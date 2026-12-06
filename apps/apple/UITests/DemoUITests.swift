@@ -653,4 +653,25 @@ final class AnswerCardUITests: DemoTestCase {
         XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Type an answer did not bring up the keyboard")
         XCTAssertFalse(app.alerts.firstMatch.exists, "typing an answer asked to take the agent over")
     }
+
+    /// A question once answered is a line like any other: no answers under it, and a tap on it picks its agent
+    /// (the bubble over the buttons), as a tap on a report does, and opens nothing.
+    func testAnAnsweredQuestionIsPickedLikeAnyLine() {
+        launch(["-airband.devLook", "demo-shop-2"])
+        let merge = app.buttons["Merge them"].firstMatch
+        XCTAssert(merge.waitForExistence(timeout: 10), "the question's answers are not there")
+        merge.tap()
+        XCTAssert(merge.waitForNonExistence(timeout: 10), "the answers stayed once it was answered")
+        let deselect = NSPredicate(format: "label CONTAINS %@", "tap to deselect")
+        let bubble = app.descendants(matching: .any).matching(deselect).firstMatch
+        // what he answered picked nothing: let any pick go first, so the bubble seen below is the tap's
+        if bubble.waitForExistence(timeout: 2) { bubble.tap() }
+        XCTAssert(bubble.waitForNonExistence(timeout: 5), "the pick did not go")
+        let question = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Two customer accounts")).firstMatch
+        XCTAssert(question.waitForExistence(timeout: 5), "the answered question is not in the chat")
+        question.tap()
+        XCTAssert(bubble.waitForExistence(timeout: 5), "a tap on the answered question did not pick its agent")
+        XCTAssertFalse(merge.exists, "a tap on the answered question brought its answers back")
+        XCTAssertFalse(app.buttons["Close"].exists, "a tap on the answered question opened what was behind it")
+    }
 }

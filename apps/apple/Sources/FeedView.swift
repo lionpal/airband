@@ -563,7 +563,7 @@ private struct Behind: View {
         VStack(alignment: .leading, spacing: 14) {
             Spacer(minLength: 0)
             ForEach(lines, id: \.id) { m in
-                if m.his { Mine(m: m) } else if m.needsYou { Question(m: m) } else { Report(m: m) }
+                if m.his { Mine(m: m) } else if m.needsYou && m.open { Question(m: m) } else { Report(m: m) }
             }
         }
         .padding(.horizontal, 8).padding(.bottom, 10)
@@ -613,7 +613,8 @@ private struct FeedRows: View {
                 Group {
                     if m.his {
                         Mine(m: m, follows: following.contains(m.id)).padding(.top, following.contains(m.id) ? -9 : 0)
-                    } else if m.needsYou {
+                    // a question once answered is a line like any other: no card, and a tap picks its agent
+                    } else if m.needsYou && m.open {
                         Question(m: m)
                     } else {
                         Report(m: m)

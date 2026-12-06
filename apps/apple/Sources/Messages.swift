@@ -149,8 +149,8 @@ private struct LineMenu: View {
         Button { UIPasteboard.general.string = model.whole(m) } label: { Label("Copy", systemImage: "doc.on.doc") }
     }
 }
-/// A question. While it is open it has an amber edge and its answers as buttons; once answered it folds down to
-/// the question alone. Tap the sentence to pick it: what he says or types next is then its answer. The button in
+/// A question. While it is open it has an amber edge and its answers as buttons; once answered the chat draws it
+/// as a [`Report`], a line like any other, whose tap picks its agent. Tap the sentence to pick it: what he says or types next is then its answer. The button in
 /// the corner opens everything behind the question.
 struct Question: View {
     @EnvironmentObject var model: RadioModel
