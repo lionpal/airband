@@ -274,7 +274,7 @@ struct FeedView: View {
         // development only: `-airband.devQuick 1` opens the quick messages, for a screenshot
         .onAppear {
             if Dev.flag("devQuick") { showQuick = true }
-            if Dev.flag("devAccounts") || Dev.text("devPage") != nil { showSetup = true }
+            if (Dev.number("devAccounts") > 0) || Dev.text("devPage") != nil { showSetup = true }
             if Dev.flag("devAgents") { model.showAgents(true) }
             // `-airband.devProse YES` opens a message with every kind of formatting in it
             if Dev.flag("devProse") { showProse = true }

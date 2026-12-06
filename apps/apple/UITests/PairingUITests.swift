@@ -86,13 +86,20 @@ final class PairingUITests: DemoTestCase {
         XCTAssert(until(5) { !self.app.staticTexts["PC"].exists }, "the client is still listed")
     }
 
-    func testAddAComputerOpensTheScanner() {
+    func testAddADeviceOffersEveryWayAndScans() {
         launchJoining("clients")
         openSettings()
-        let add = app.buttons["Add a computer or app"]
+        let add = app.buttons["Add a device"]
         reveal(add)
         shot("settings-entry")
         add.tap()
+        // one page with every way: scan, paste, and invite (a computer is paired in the demo)
+        let scan = app.buttons["Scan a code"]
+        XCTAssert(scan.waitForExistence(timeout: 10), "Add a device has no Scan a code")
+        XCTAssert(app.buttons["Paste a link"].exists, "Add a device has no Paste a link")
+        XCTAssert(app.buttons["Invite a new device"].exists, "Add a device has no Invite a new device")
+        shot("add-device")
+        scan.tap()
         // the simulator may ask for the camera: either way the scanner is up, with its close and its paste
         addUIInterruptionMonitor(withDescription: "camera") { alert in
             alert.buttons.element(boundBy: 0).tap()

@@ -350,6 +350,11 @@ extension RadioModel {
 
     /// Read every computer's accounts. `fresh` asks each tower to check the allowances again now.
     func loadAccounts(fresh: Bool) {
+        #if DEBUG
+        // development only: `-airband.devAccounts 1` (or 2, for two computers) shows pretend accounts, for a
+        // screenshot
+        if Dev.number("devAccounts") > 0 { accounts = Self.devAccounts(Dev.number("devAccounts")); return }
+        #endif
         guard paired, !accountsLoading else { return }
         accountsLoading = true
         fetch.async {
@@ -533,3 +538,27 @@ extension RadioModel {
         desk.chooseAll()
     }
 }
+
+#if DEBUG
+extension RadioModel {
+    /// Development only: pretend accounts on the demo's computers, for a screenshot of the accounts page.
+    static func devAccounts(_ count: Int) -> [StationAccounts] {
+        let computers = Array([("demo-mini", "Mac mini"), ("demo-laptop", "MacBook Air")].prefix(count))
+        let soon = UInt64(Date().addingTimeInterval(3 * 3600).timeIntervalSince1970 * 1000)
+        let later = UInt64(Date().addingTimeInterval(4 * 86400).timeIntervalSince1970 * 1000)
+        func limits(_ day: Double, _ week: Double) -> [AccountLimit] {
+            [AccountLimit(name: "5 hours", used: day, resetsAt: soon), AccountLimit(name: "Week", used: week, resetsAt: later)]
+        }
+        func entry(_ id: String, _ harness: String, _ label: String, live: Bool, _ l: [AccountLimit]) -> AccountEntry {
+            AccountEntry(id: id, harness: harness, label: label, who: .known, live: live, limits: l, problem: nil, limitsFrom: nil)
+        }
+        return computers.enumerated().map { i, c in
+            StationAccounts(station: c.0, name: c.1, accounts: [
+                entry("work", "claude-code", "work@example.com", live: i == 0, limits(0.42, 0.81)),
+                entry("home", "claude-code", "home@example.com", live: i != 0, limits(0.08, 0.93)),
+                entry("codex", "codex", "home@example.com", live: true, limits(0.15, 0.3)),
+            ], note: nil, checkedAt: 0)
+        }
+    }
+}
+#endif

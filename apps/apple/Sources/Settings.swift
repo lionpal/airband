@@ -4,8 +4,8 @@ struct SetupView: View {
     @EnvironmentObject var model: RadioModel
     @ObservedObject private var push = Push.shared
     @Environment(\.dismiss) private var dismiss
-    // development only: `-airband.devAccounts 1` opens the accounts page, for a screenshot
-    @State private var showAccounts = Dev.flag("devAccounts")
+    // development only: `-airband.devAccounts 1` (or 2) opens the accounts page, for a screenshot
+    @State private var showAccounts = (Dev.number("devAccounts") > 0)
     // development only: `-airband.devPage Voice` opens Settings on that page (`Connection` too, or `Settings` for the list itself)
     @State private var devPage = Dev.text("devPage")
     @State private var scanning = false
@@ -48,25 +48,15 @@ struct SetupView: View {
                     } label: {
                         row("Coding agents", model.usedTools.map(\.name).joined(separator: ", "))
                     }
+                    // the accounts those agents run under, on each computer
+                    if model.paired && (!model.view.demo || Dev.number("devAccounts") > 0) {
+                        NavigationLink("Accounts") { AccountsView().environmentObject(model) }
+                    }
                 }
                 Section {
                     Toggle("Show whole messages", isOn: $model.showWhole)
                 } footer: {
                     Text("Messages read aloud stay short.")
-                }
-                if !model.computers.isEmpty && !model.view.demo {
-                    Section {
-                        // off until he turns it on; on, his computers are introduced to each other
-                        Toggle("Agents on your computers can message each other", isOn: Binding(get: { model.settings?.peers == true }, set: { model.desk.setPeers(on: $0); model.refresh() }))
-                        // off until he turns it on; on, an agent there is started without a card (his chat still says so)
-                        if model.settings?.peers == true {
-                            Toggle("Agents can start agents", isOn: Binding(get: { model.settings?.peersStart == true }, set: { model.desk.setPeersStart(on: $0); model.refresh() }))
-                            // off until he turns it on; on, a session can be moved from one computer to another
-                            Toggle("Computers can take sessions from each other", isOn: Binding(get: { model.settings?.peersMove == true }, set: { model.desk.setPeersMove(on: $0); model.refresh() }))
-                        }
-                    } header: {
-                        Text("Experimental")
-                    }
                 }
                 // his computers, each with an ✕ to forget it, and the way to pair another under them
                 Section {
@@ -89,29 +79,12 @@ struct SetupView: View {
                             }
                         }
                     }
-                    #if os(iOS)
-                    // the camera takes the code `airband pair` shows, and the one another of his airband apps shows
-                    Button { scanning = true } label: { Label(Words.join.add, systemImage: "qrcode.viewfinder").font(.body.weight(.semibold)) }
-                    // the other way in, for a link sent to the phone: smaller, under the scan. An invitation
-                    // pasted opens the adding where the scanner would
-                    Button(Words.pasteLink) {
-                        if model.pairPasted() == nil { if model.join != nil { scanning = true } else { dismiss() } }
-                    }
-                    .font(.footnote).foregroundStyle(.secondary)
-                    #else
-                    // a Mac has no camera to scan with: it shows a code for his phone to scan, or takes a link
+                    // every way to pair another device, on one page; and the phones and apps paired already
                     NavigationLink {
-                        JoinShowPage(role: .joiner, title: Words.join.showCode, paste: true)
-                    } label: { Label(Words.join.showCode, systemImage: "qrcode").font(.body.weight(.semibold)) }
-                    Button {
-                        if model.pairPasted() == nil && model.join == nil { dismiss() }
-                    } label: { Label(Words.pasteLink, systemImage: "doc.on.clipboard").font(.body.weight(.semibold)) }
-                    #endif
-                    // an invitation for a new device to scan, or paste: this one adds it to his computers
-                    if invites {
-                        NavigationLink {
-                            JoinShowPage(role: .inviter, title: Words.join.pairNew)
-                        } label: { Label(Words.join.pairNew, systemImage: "person.badge.plus").font(.body.weight(.semibold)) }
+                        AddDevicePage(invites: invites, scan: { scanning = true }, close: { dismiss() }).environmentObject(model)
+                    } label: { Label(Words.join.add, systemImage: "plus") }
+                    if model.paired && (!model.view.demo || Dev.text("devJoin") != nil) {
+                        NavigationLink { ClientsPage().environmentObject(model) } label: { Label(Words.join.clients, systemImage: "iphone") }
                     }
                     if model.view.demo {
                         Button("Leave the demo", role: .destructive) { model.leaveDemo() }
@@ -120,27 +93,33 @@ struct SetupView: View {
                 } header: {
                     Text("Computers")
                 } footer: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if model.view.severalComputers { Text(RadioModel.mainComputerNote) }
-                        Words.howToPair() + Text(" Keep the link private.")
-                    }
+                    if model.view.severalComputers { Text(RadioModel.mainComputerNote) }
                 }
                 .confirmationDialog(forgetting.map { "Forget \($0.name)?" } ?? "", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }), titleVisibility: .visible, presenting: forgetting) { c in
                     Button("Forget", role: .destructive) { model.forget(c.id) }
                 } message: { _ in
                     Text("Its agents leave this \(DeviceKind.here.word). Pair it again any time.")
                 }
-                // in the demo only for development's pretend clients (`-airband.devJoin`)
-                if model.paired && (!model.view.demo || Dev.text("devJoin") != nil) {
+                if model.paired && !model.view.demo {
                     Section {
-                        if !model.view.demo {
-                            NavigationLink("Connection") { ConnectionPage().environmentObject(model) }
-                            NavigationLink("Accounts") { AccountsView().environmentObject(model) }
-                        }
-                        NavigationLink(Words.join.clients) { ClientsPage().environmentObject(model) }
+                        NavigationLink("Connection") { ConnectionPage().environmentObject(model) }
                         if push.denied {
                             Button("Turn on notifications") { SystemSettings.open(.notifications) }
                         }
+                    }
+                }
+                if !model.computers.isEmpty && !model.view.demo {
+                    Section {
+                        // off until he turns it on; on, his computers are introduced to each other
+                        Toggle("Agents on your computers can message each other", isOn: Binding(get: { model.settings?.peers == true }, set: { model.desk.setPeers(on: $0); model.refresh() }))
+                        // off until he turns it on; on, an agent there is started without a card (his chat still says so)
+                        if model.settings?.peers == true {
+                            Toggle("Agents can start agents", isOn: Binding(get: { model.settings?.peersStart == true }, set: { model.desk.setPeersStart(on: $0); model.refresh() }))
+                            // off until he turns it on; on, a session can be moved from one computer to another
+                            Toggle("Computers can take sessions from each other", isOn: Binding(get: { model.settings?.peersMove == true }, set: { model.desk.setPeersMove(on: $0); model.refresh() }))
+                        }
+                    } header: {
+                        Text("Experimental")
                     }
                 }
                 if let ways = model.settings?.contact {
@@ -169,6 +148,10 @@ struct SetupView: View {
             }
             // development only: `-airband.devPage Clients` opens Settings on the list of his clients
             .navigationDestination(isPresented: Binding(get: { devPage == "Clients" }, set: { if !$0 { devPage = nil } })) { ClientsPage().environmentObject(model) }
+            // development only: `-airband.devPage AddDevice` opens Settings on the ways to add a device
+            .navigationDestination(isPresented: Binding(get: { devPage == "AddDevice" }, set: { if !$0 { devPage = nil } })) {
+                AddDevicePage(invites: invites, scan: { scanning = true }, close: { dismiss() }).environmentObject(model)
+            }
             .navigationDestination(isPresented: Binding(get: { devPage == "Connection" }, set: { if !$0 { devPage = nil } })) { ConnectionPage().environmentObject(model) }
             .navigationDestination(isPresented: $showAccounts) { AccountsView().environmentObject(model) }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
@@ -224,5 +207,71 @@ struct ContactLabel: View {
         } else {
             Text(text)
         }
+    }
+}
+
+/// Settings, Add a device: every way to pair another device, one to a section, each with the line that says when it
+/// is the one. A phone scans a code, takes a link, or invites a new device; a Mac, with no camera, shows a code for
+/// his phone in place of the scan. `scan` opens the camera; `close` closes Settings, once a link pasted paired.
+struct AddDevicePage: View {
+    @EnvironmentObject var model: RadioModel
+    /// A new device can be invited: one of his computers is paired here.
+    let invites: Bool
+    var scan: () -> Void = {}
+    let close: () -> Void
+
+    var body: some View {
+        Form {
+            #if os(iOS)
+            // the camera takes the code `airband pair` shows, and the one another of his airband apps shows
+            Section {
+                Button(action: scan) { Label(Words.join.scan, systemImage: "qrcode.viewfinder") }
+            } footer: {
+                Words.howToPair()
+            }
+            #else
+            // a Mac has no camera to scan with: it shows a code for his phone to scan
+            Section {
+                NavigationLink {
+                    JoinShowPage(role: .joiner, title: Words.join.showCode, paste: true)
+                } label: { Label(Words.join.showCode, systemImage: "qrcode") }
+            } footer: {
+                Text(Words.join.showCodeNote)
+            }
+            #endif
+            // a link sent here: `airband pair`'s, or an invitation from another of his devices. An invitation
+            // pasted opens the adding where the scanner would
+            Section {
+                Button {
+                    guard model.pairPasted() == nil else { return }
+                    #if os(iOS)
+                    if model.join != nil { scan() } else { close() }
+                    #else
+                    if model.join == nil { close() }
+                    #endif
+                } label: { Label(Words.join.paste, systemImage: "doc.on.clipboard") }
+                if let notice = model.notice { NoticeText(notice: notice, font: .body) }
+            } footer: {
+                #if os(iOS)
+                Text(Words.join.pasteNote)
+                #else
+                Words.howToPair() + Text(" Keep the link private.")
+                #endif
+            }
+            // an invitation for a new device to scan, or paste: this one adds it to his computers
+            if invites {
+                Section {
+                    NavigationLink {
+                        JoinShowPage(role: .inviter, title: Words.join.pairNew)
+                    } label: { Label(Words.join.pairNew, systemImage: "person.badge.plus") }
+                } footer: {
+                    Text(Words.join.pairNewNote)
+                }
+            }
+        }
+        #if os(macOS)
+        .formStyle(.grouped)
+        #endif
+        .navigationTitle(Words.join.add).navigationBarTitleDisplayMode(.inline)
     }
 }

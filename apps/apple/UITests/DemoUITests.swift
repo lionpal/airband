@@ -68,6 +68,27 @@ final class SettingsUITests: DemoTestCase {
         XCTAssert(cat.isSelected, "the cat is not the one marked")
     }
 
+    /// Accounts by computer, then by tool, then account: with two computers each is a row of its own; on its page,
+    /// each tool is a section with its accounts in it, the one in use first.
+    func testAccountsAreGroupedByComputerThenTool() {
+        // the demo's pretend accounts on two computers, Settings opened on Accounts
+        app.launchArguments = ["-airband.onboarded", "YES", "-airband.devDemo", "YES", "-airband.devNoPush", "YES", "-airband.devAccounts", "2"]
+        app.launch()
+        let mini = app.buttons["Mac mini"]
+        XCTAssert(mini.waitForExistence(timeout: 30), "Accounts does not list the computers")
+        XCTAssert(app.buttons["MacBook Air"].exists, "Accounts lists one computer of two")
+        XCTAssertFalse(app.staticTexts["Claude Code"].exists, "the tools are shown before a computer is opened")
+        mini.tap()
+        let inUse = app.buttons["work@example.com, in use"]
+        XCTAssert(inUse.waitForExistence(timeout: 10), "the computer's page has no account in use")
+        let other = app.buttons["Switch to home@example.com"]
+        XCTAssert(other.exists, "the other account is missing")
+        let claude = app.staticTexts["Claude Code"], codex = app.staticTexts["Codex"]
+        XCTAssert(claude.exists && codex.exists, "the tools are not headings")
+        XCTAssert(claude.frame.minY < inUse.frame.minY && inUse.frame.minY < other.frame.minY && other.frame.minY < codex.frame.minY,
+                  "the accounts are not under their tool, the one in use first")
+    }
+
     private func openSettings() {
         app.buttons["airband. Pairing."].tap()
         XCTAssert(app.navigationBars["Settings"].waitForExistence(timeout: 10), "Settings did not open")
