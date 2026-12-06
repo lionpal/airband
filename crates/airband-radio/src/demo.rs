@@ -65,7 +65,7 @@ pub(crate) struct Agent {
 
 impl Agent {
     fn callsign(&self) -> Callsign {
-        Callsign { project: self.project.clone(), number: self.number.clone(), named: false }
+        Callsign { project: self.project.clone(), number: self.number.clone(), named: false, with_team: false }
     }
 }
 
