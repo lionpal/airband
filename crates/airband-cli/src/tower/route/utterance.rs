@@ -170,13 +170,14 @@ async fn leave(app: &Arc<App>, radio: &str, text: &str, said: &airband_core::rad
 }
 
 /// Whether `re` is a line an agent asked in its own session or at its keyboard (its terminal's prompt, which only
-/// an answer there settles) and the tower holds that agent now: it was taken over to be answered from here.
+/// an answer there settles) and the tower holds that agent now, or is taking it over: it was taken over to be
+/// answered from here. Given while the take-over is under way, the answer waits for it to be over.
 fn answers_its_own_session(app: &Arc<App>, re: Option<&str>) -> bool {
     use airband_core::radio::Note;
     let inner = app.read();
     let there = |e: &&Entry| e.own_session || matches!(e.note, Some(Note::AtKeyboard | Note::LeaveAtKeyboard));
     let Some(asked) = re.and_then(|re| inner.log.iter().find(|e| e.id == re)).filter(there) else { return false };
-    asked.agent.as_deref().and_then(|a| inner.find(a)).is_some_and(|s| s.agent.deliver == Some(Deliver::Held))
+    asked.agent.as_deref().and_then(|a| inner.find(a)).is_some_and(|s| s.agent.deliver == Some(Deliver::Held) || held::being_taken_over(&inner, &s.agent.id))
 }
 
 /// What an agent taken over to be answered is told for a yes or a no to what it asked in its terminal.

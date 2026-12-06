@@ -211,6 +211,35 @@ pub(super) fn said_how_it_ended(app: &Arc<App>, id: &str, done: &Result<(), Take
         }
     }
     inner.tell();
+    // what he said to it meanwhile goes now, once: to the session carried on here, as its next turn; or, when it
+    // was not taken over, the way it would have gone to it in its terminal
+    if inner.find(id).is_none_or(|s| s.queue.is_empty()) {
+        return;
+    }
+    drop(inner);
+    let (app2, id) = (app.clone(), id.to_string());
+    if done.is_ok() {
+        app.tasks.now("words kept for an agent taken over", async move { super::flush(&app2, &id).await });
+    } else {
+        app.tasks.now("words kept for an agent not taken over", async move { super::pass_on(&app2, &id).await });
+    }
+}
+
+/// Keep words of his for an agent while it is being taken over, to go once that is over
+/// ([`said_how_it_ended`]). Whether it is being taken over, and so they were kept.
+pub(in crate::tower) fn kept_for_take_over(app: &Arc<App>, id: &str, line: &str, words: &str) -> bool {
+    let mut inner = app.change();
+    if inner.taking_over.get(id) != Some(&TakingOver::Taking) {
+        return false;
+    }
+    let Some(s) = inner.session(id) else { return false };
+    s.queue.push(Queued { line: line.to_string(), words: words.to_string() });
+    true
+}
+
+/// Whether an agent is being taken over now.
+pub(in crate::tower) fn being_taken_over(inner: &Inner, id: &str) -> bool {
+    inner.taking_over.get(id) == Some(&TakingOver::Taking)
 }
 
 /// The line the chat gets from an agent once it has been taken over.
