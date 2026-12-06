@@ -197,6 +197,9 @@ pub struct SettingsWords {
     pub open_site: String,
     pub copy_site: String,
     pub computer_then: String,
+    /// On a computer, the one his agents work on may be this one: the line for that. Nothing on a phone, which
+    /// never is.
+    pub computer_here: Option<String>,
     /// The accounts page.
     pub in_use: String,
     pub switch_to: String,
@@ -285,6 +288,7 @@ pub fn settings_words(kind: DeviceKind) -> SettingsWords {
         open_site: "Open it here".into(),
         copy_site: "Copy the address".into(),
         computer_then: "It shows how to install airband on that computer, then a link to paste here.".into(),
+        computer_here: (kind != DeviceKind::Phone).then(|| format!("If that\u{2019}s {}, open it here.", kind.this())),
         in_use: "In use".into(),
         switch_to: "Switch to".into(),
         checking: "Checking\u{2026}".into(),
@@ -299,5 +303,17 @@ pub fn settings_words(kind: DeviceKind) -> SettingsWords {
         record_note: format!("Failed requests and sends, with times. None of your messages are in it, and it stays on {}.", kind.this()),
         this_device: kind.this_capital().into(),
         relay: "The relay".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_computer_is_told_its_agents_may_work_on_it() {
+        assert_eq!(settings_words(DeviceKind::Phone).computer_here, None);
+        assert_eq!(settings_words(DeviceKind::Mac).computer_here.as_deref(), Some("If that\u{2019}s this Mac, open it here."));
+        assert_eq!(settings_words(DeviceKind::Pc).computer_here.as_deref(), Some("If that\u{2019}s this PC, open it here."));
     }
 }
