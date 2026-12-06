@@ -50,6 +50,8 @@ struct LivePanel: View {
         .overlay(UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22).strokeBorder(Palette.raised, lineWidth: 1).padding(.bottom, -2))
         .offset(y: pull)
         .ignoresSafeArea(edges: .bottom)
+        // for the UI tests (apps/apple/UITests), which check all of it is on screen
+        .accessibilityElement(children: .contain).accessibilityIdentifier("live-panel")
     }
 
     /// The grabber and who is at work: pulled down, the panel goes.
