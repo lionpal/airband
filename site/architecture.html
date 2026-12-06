@@ -15,7 +15,8 @@ h1 { margin: 28px 0 8px; font-size: 40px; line-height: 1.1; letter-spacing: -0.0
 h2 { margin: 56px 0 10px; font-size: 24px; letter-spacing: -0.015em; color: var(--ink); }
 h3 { margin: 28px 0 6px; font-size: 18px; color: var(--ink); }
 p, li { margin: 0 0 12px; }
-ul { margin: 0; padding-left: 20px; }
+ul, ol { margin: 0; padding-left: 20px; }
+main > ol { padding-left: 22px; }
 code { font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--card); border-radius: 5px; padding: 1px 5px; color: var(--ink); }
 .lead { font-size: 19px; color: var(--soft); }
 .fig { margin: 18px 0 8px; border: 1px solid var(--line); border-radius: 16px; background: #0E0F10; overflow-x: auto; }
@@ -131,10 +132,10 @@ strong { color: var(--ink); font-weight: 600; }
     <a class="gh" href="https://github.com/lionpal/airband"><svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
   </div>
   <h1>How it works</h1>
-  <p class="lead">airband lets you talk to your coding agents from your phone, and they talk back. Any agent, in any of the coding tools it knows, on any of your computers, all at once. That includes the ones you already have running.</p>
+  <p class="lead">airband lets you talk to your coding agents from your phone, and they talk back. Any agent, in any coding tool, on any of your computers, all at once. That includes the ones you already have running.</p>
 
   <h2 id="using">Using it, in five moves</h2>
-  <p>This is all of it. Everything else on this page is how it works underneath.</p>
+  <p>This is all of it. The rest of the page is what happens underneath.</p>
   <ol class="moves">
     <li>
       <div class="ph" role="img" aria-label="A terminal with the install command, and a code on the computer's screen that the phone scans.">
@@ -192,43 +193,36 @@ strong { color: var(--ink); font-weight: 600; }
   </ol>
   <p class="cap">On the view of everyone, the same swipe from the left edge opens the list of all your agents, by project.</p>
 
-  <h2 id="what">What it is</h2>
-  <p>You run coding agents. They work for a while, then they stop: with a question, a permission prompt, or a report. Until you look at that terminal, nothing moves.</p>
-  <p>With airband, the moment an agent needs you, your phone tells you in one sentence. You answer out loud or with a tap, and the agent carries on. You can be on a walk, in the car, or at your desk with twelve of them going.</p>
-  <ul>
-    <li><strong>One chat for everything.</strong> Every agent on every project, what each one reported and what each one needs from you.</li>
-    <li><strong>Short.</strong> A question arrives as one sentence with its answers as buttons. A long report arrives as the news, with what was shipped. The whole message is one tap away.</li>
-    <li><strong>Spoken.</strong> Tap the speaker and your agents are read aloud. Tap the microphone and say your answer.</li>
-    <li><strong>No naming needed.</strong> Say &ldquo;use the second option&rdquo; or &ldquo;ship it&rdquo; and it goes to the agent it is about.</li>
-    <li><strong>Start new ones.</strong> Say what you want done and in which project, and an agent starts on it.</li>
-  </ul>
+  <h2 id="what">The problem it solves</h2>
+  <p>Coding agents work for a while and then stop: with a question, a permission prompt, or a report. Until you look at that terminal, nothing moves. Run several and you spend the day checking windows.</p>
+  <p>airband turns that around. The moment an agent needs you, your phone says so in one sentence. You answer with a tap or out loud, and the agent carries on. You can be on a walk, in the car, or at your desk with twelve of them going.</p>
 
   <h2 id="agents-you-run">Any agent, any tool, all at once</h2>
-  <p>airband works with Claude Code, Codex, OpenCode and Antigravity CLI. You keep starting them the way you always do, in your own terminal, and nothing about how you run them changes. The ones already running show up on your phone when you pair.</p>
+  <p>airband works with Claude Code, Codex, OpenCode and Antigravity CLI. You start them the way you always do, in your own terminal. Nothing about how you run them changes.</p>
   <ul>
-    <li><strong>Many at a time.</strong> Each gets a short name and a colour by project. The top of the app shows which are working, which are waiting on you, and which have stopped.</li>
-    <li><strong>Permission prompts.</strong> &ldquo;May I run this command?&rdquo; reaches your phone with Allow and Deny.</li>
-    <li><strong>Agents that stop short.</strong> Poke tells every agent that stopped halfway to keep going, with one tap.</li>
-    <li><strong>An agent you started at your computer.</strong> It gets your words as a message. If it is careful with those, tap Take over: airband then runs that session for you, with the same history, and your words reach it as yours.</li>
-    <li><strong>Several computers.</strong> Pair each one. They show as one chat, each message marked with its computer, and your answer goes back to the computer that asked.</li>
+    <li><strong>One chat for all of them.</strong> Each agent has a short name and its project&rsquo;s colour. The top of the app shows who is working, who is waiting on you, and who has stopped.</li>
+    <li><strong>Short first.</strong> A long report arrives as its news and what was shipped. The whole message is one tap away.</li>
+    <li><strong>Permission prompts.</strong> &ldquo;May I run this command?&rdquo; reaches you with Allow and Deny.</li>
+    <li><strong>New agents.</strong> Say what you want done and in which project, and one starts on it.</li>
+    <li><strong>Agents that stop short.</strong> Poke tells every agent that stopped halfway to keep going.</li>
+    <li><strong>Read aloud.</strong> Tap the speaker and it works like a call with your agents: each speaks up when it needs something. In a car with CarPlay, it is on the car&rsquo;s screen.</li>
     <li><strong>Several accounts.</strong> With more than one Claude subscription, you see how much of each is used and move every running session to another with one tap.</li>
-    <li><strong>Anything else.</strong> A tool airband has never heard of can join with one line in a script: <code>airband report</code>.</li>
+    <li><strong>Any other tool.</strong> Something airband has never heard of can join with one line in a script: <code>airband report</code>.</li>
   </ul>
 
   <h2 id="pieces">The three pieces</h2>
   <div class="scroll">
   <table>
     <tr><th>Piece</th><th>Where it runs</th><th>What it does</th></tr>
-    <tr><td><b>airband</b> (the <code>airband</code> command)</td><td>Your computer</td><td>A small background program. It hears from your coding tools through the hooks each of them already has, writes the short version of each message, keeps the chat, and hands your answers to the right agent.</td></tr>
-    <tr><td><b>The app</b></td><td>Your phone</td><td>The chat. Listening to you and speaking to you happen here.</td></tr>
-    <tr><td><b>The relay</b></td><td>relay.airband.dev, or your own</td><td>Carries encrypted messages between the two when your phone is away from home, and hands notifications to Apple. It cannot read any of it. You can turn it off.</td></tr>
+    <tr><td><b>The tower</b> (the <code>airband</code> command)</td><td>Each computer your agents run on</td><td>A small background program. It hears from your coding tools through the hooks each of them already has, writes the short version of each message, keeps the chat, and hands your answers to the right agent.</td></tr>
+    <tr><td><b>The app</b></td><td>Your iPhone or iPad, your Mac, your Windows PC</td><td>Shows the chat, listens to you and speaks to you.</td></tr>
+    <tr><td><b>The relay</b></td><td>relay.airband.dev, or your own</td><td>Carries sealed messages between an app and a tower when they are not on the same network. Optional.</td></tr>
   </table>
   </div>
-  <p>The program on your computer is one file of about 15 MB and uses about 15 MB of memory, however many agents you run. It starts when you log in. It does not sit between you and your agents: if you quit it, they keep working exactly as before, and you just stop hearing from them on your phone.</p>
-  <p>There are no accounts. Nothing signs in anywhere. Your phone and your computer know each other because one scanned a code off the other&rsquo;s screen.</p>
+  <p>The tower is one file of about 15 MB and uses about 15 MB of memory, however many agents you run. It does not sit between you and your agents: quit it and they keep working exactly as before. You just stop hearing from them.</p>
+  <p>There are no accounts and nothing to sign in to. An app and a tower know each other because one scanned a code off the other&rsquo;s screen.</p>
 
   <h2 id="question">One question, start to finish</h2>
-  <p>An agent stops and asks you something. Here is every step until your answer is back in its session.</p>
   <div class="fig">
   <svg viewBox="0 0 700 520" role="img" aria-label="Sequence. The agent stops with a question and its coding tool tells airband. airband asks the summary model for a one-sentence version and whether it needs you. airband sends that to the phone, directly or through the relay. Through the relay, Apple is asked to show a notification. The phone shows it and reads it aloud with its own voice. You answer by typing or speaking; speech is turned into text on the phone. The answer goes back to airband, which hands it to the agent as your turn.">
     <g font-size="13" fill="#F4F4F0" text-anchor="middle" font-weight="600">
@@ -258,25 +252,24 @@ strong { color: var(--ink); font-weight: 600; }
     </g>
   </svg>
   </div>
-  <p class="cap">Without the relay, the two green arrows and the notification do not exist. Everything else is the same.</p>
-  <ul>
-    <li><strong>The agent stops.</strong> Its coding tool tells airband, through its own hooks.</li>
-    <li><strong>airband reads it.</strong> A small, fast model turns a screen of text into one sentence and decides whether it needs you or is only news. You choose that model: see <a href="#models">Bring your own model</a>.</li>
-    <li><strong>It reaches your phone.</strong> Directly if the phone is on your network, through the relay if not. If the app is closed, you get a notification.</li>
+  <ol>
+    <li><strong>The agent stops.</strong> Its coding tool tells the tower.</li>
+    <li><strong>The tower reads it.</strong> A small, fast model turns a screen of text into one sentence and decides whether it needs you or is only news. <a href="#models">You choose that model.</a></li>
+    <li><strong>It reaches your phone.</strong> If the app is closed, as a notification.</li>
     <li><strong>You answer.</strong> Tap a button, type, or talk. Speech becomes text on the phone.</li>
-    <li><strong>The agent gets it as your turn</strong>, in its own session, as if you had typed it there.</li>
-  </ul>
-  <p>When you say something without picking a message first, airband works out who it is for from your words and from what each agent has been saying. When it cannot tell, it asks you, and one tap sends it.</p>
+    <li><strong>The agent gets your words as your turn</strong>, in its own session, as if you had typed them there.</li>
+  </ol>
+  <p>If you say something without picking a message first, the tower works out who it is for from your words and from what each agent has been saying. When it cannot tell, it asks you, and one tap sends it.</p>
 
-  <h2 id="connect">How your phone reaches your computer</h2>
+  <h2 id="connect">How an app reaches a tower</h2>
   <p>Your computer is behind your router and cannot be called from outside. So there are two ways in, and you choose when you pair.</p>
   <div class="two">
     <div>
       <span class="tag a">With the relay</span>
       <h3>Works anywhere</h3>
       <ul>
-        <li>At home, the phone connects directly to your computer.</li>
-        <li>Away, messages go through the relay, encrypted with a key only your phone and computer hold.</li>
+        <li>At home, the app connects directly to your computer.</li>
+        <li>Away, messages go through the relay.</li>
         <li>It switches between the two by itself.</li>
         <li>You get notifications.</li>
       </ul>
@@ -285,12 +278,11 @@ strong { color: var(--ink); font-weight: 600; }
       <span class="tag b">Without the relay</span>
       <h3>Nothing leaves your network</h3>
       <ul>
-        <li>The phone only ever connects directly to your computer.</li>
+        <li>The app only ever connects directly to your computer.</li>
         <li>It works on the same Wi-Fi, or anywhere if both are on Tailscale.</li>
-        <li>Nothing passes through our servers.</li>
         <li>No notifications: those need the relay to reach Apple.</li>
       </ul>
-      <p style="margin: 8px 0 0; font-size: 15px">Turn it on with <code>airband relay off</code> before you pair.</p>
+      <p style="margin: 8px 0 0; font-size: 15px">Run <code>airband relay off</code> before you pair.</p>
     </div>
   </div>
   <figure class="fig">
@@ -343,47 +335,47 @@ strong { color: var(--ink); font-weight: 600; }
   </svg>
   <figcaption class="cap"><b style="color:#F4F4F0">Without the relay.</b> One path. Nothing passes through our servers, and there are no notifications.</figcaption>
   </figure>
-  <p>If your computer is off or asleep, the relay keeps what you sent for up to seven days and hands it over when the computer is back. You can also run the relay yourself: it is in the same repository, and <code>airband relay</code> with its address points your computer at it.</p>
+  <p>If your computer is off or asleep, the relay keeps what you sent for up to seven days and hands it over when the computer is back. You can run the relay yourself: it is in the same repository.</p>
 
-  <h2 id="secure">Why it is private</h2>
-  <p>The short version: only your phone and your computer can read what your agents say and what you answer. Not us, not the relay, not Apple.</p>
+  <h2 id="everything">Every app, every computer</h2>
+  <p>Nothing in airband is the centre. A pairing joins one app to one tower, and you can make as many as you like: three apps and four computers is twelve pairings, each with a key of its own. No server holds the list.</p>
+  <figure class="fig">
+  <svg viewBox="0 0 760 330" role="img" aria-label="Three apps on the left: iPhone or iPad, Mac and Windows. Three computers on the right, each running airband with its own agents: a MacBook, a Mac mini and a Windows PC. A line joins every app to every computer. Dashed green lines join the computers to each other, for agents that ask each other.">
+    <text x="110" y="34" text-anchor="middle" font-size="13" fill="#8E8E93">Your apps</text>
+    <text x="620" y="34" text-anchor="middle" font-size="13" fill="#8E8E93">Your computers, each running airband</text>
+    <g stroke="#F4F4F0" stroke-width="1.4" opacity="0.55">
+      <path d="M192 78 L528 78"/><path d="M192 78 L528 168"/><path d="M192 78 L528 258"/>
+      <path d="M192 168 L528 78"/><path d="M192 168 L528 168"/><path d="M192 168 L528 258"/>
+      <path d="M192 258 L528 78"/><path d="M192 258 L528 168"/><path d="M192 258 L528 258"/>
+    </g>
+    <g fill="none" stroke="#3DDB96" stroke-width="1.6" stroke-dasharray="5 5">
+      <path d="M712 92 C744 110 744 136 712 154"/><path d="M712 182 C744 200 744 226 712 244"/><path d="M716 72 C760 120 760 216 716 264"/>
+    </g>
+    <g font-size="14" text-anchor="middle">
+      <rect x="28" y="52" width="164" height="52" rx="14" fill="#141716" stroke="#F4F4F0" stroke-width="1.5"/><text x="110" y="76" font-weight="600" fill="#F4F4F0">iPhone, iPad</text><text x="110" y="93" font-size="12" fill="#8E8E93">and the car</text>
+      <rect x="28" y="142" width="164" height="52" rx="14" fill="#141716" stroke="#F4F4F0" stroke-width="1.5"/><text x="110" y="173" font-weight="600" fill="#F4F4F0">Mac app</text>
+      <rect x="28" y="232" width="164" height="52" rx="14" fill="#141716" stroke="#F4F4F0" stroke-width="1.5"/><text x="110" y="263" font-weight="600" fill="#F4F4F0">Windows app</text>
+      <rect x="528" y="52" width="184" height="52" rx="12" fill="#141716" stroke="#2E3233"/><text x="620" y="76" font-weight="600" fill="#F4F4F0">MacBook</text><text x="620" y="93" font-size="12" fill="#8E8E93">airband + its agents</text>
+      <rect x="528" y="142" width="184" height="52" rx="12" fill="#141716" stroke="#2E3233"/><text x="620" y="166" font-weight="600" fill="#F4F4F0">Mac mini</text><text x="620" y="183" font-size="12" fill="#8E8E93">airband + its agents</text>
+      <rect x="528" y="232" width="184" height="52" rx="12" fill="#141716" stroke="#2E3233"/><text x="620" y="256" font-weight="600" fill="#F4F4F0">Windows PC</text><text x="620" y="273" font-size="12" fill="#8E8E93">airband + its agents</text>
+    </g>
+    <text x="360" y="312" text-anchor="middle" font-size="12" fill="#C9C9C5">every app is paired with every computer, each pair with a key of its own</text>
+  </svg>
+  <figcaption class="cap"><b style="color:#F4F4F0">Every app reaches every computer.</b> <b style="color:#3DDB96">Dashed:</b> computers reaching each other, so their agents can work together. That part is off until you turn it on.</figcaption>
+  </figure>
   <ul>
-    <li><strong>Pairing makes the key.</strong> The code your computer shows holds a random 32-byte secret. Your phone scans it off the screen, so it never travels over a network. Anyone who has that code can talk to your agents, so treat it like a password.</li>
-    <li><strong>Everything is encrypted with it, always.</strong> Each message is sealed with ChaCha20-Poly1305, with keys made from that secret, on your own Wi-Fi as well as through the relay. Turning the relay off does not turn encryption off.</li>
-    <li><strong>The relay passes sealed bytes.</strong> It knows a random channel name and can check that a device belongs on it. It never has the secret, so it cannot read a message, your agents&rsquo; names, or your projects. The <a href="/privacy">privacy page</a> lists exactly what it keeps.</li>
-    <li><strong>Notifications are sealed too.</strong> Apple delivers a notification it cannot read. Your phone opens it with the pairing key and only then shows you the words.</li>
-    <li><strong>Your voice.</strong> Listening and speaking are the phone&rsquo;s job. With the models that run on the phone, no audio leaves it. With a service you chose, audio goes from your phone to that service and nowhere else.</li>
-    <li><strong>Your code and your agents&rsquo; messages.</strong> They stay on your computer. The model that writes the one-sentence version is called from your computer, with your own login or key. Nothing of it passes through airband&rsquo;s servers.</li>
-    <li><strong>API keys.</strong> A key you enter is tested once, stored encrypted on the device that uses it, sent only to the service it is for, and never shown again.</li>
-    <li><strong>Secrets in messages.</strong> Keys and tokens an agent prints are masked before they reach your phone.</li>
-    <li><strong>No accounts, no analytics.</strong> There is nothing to sign in to, and the app reports nothing about you. A record of failed connections stays on the phone until you copy it yourself.</li>
-    <li><strong>Open source.</strong> All of it, the relay included, is <a href="https://github.com/lionpal/airband">on GitHub</a>. You do not have to take our word for any of this.</li>
+    <li><strong>Every app sees everything.</strong> The towers you paired show as one chat, each message marked with its computer. Your answer goes back to the computer that asked.</li>
+    <li><strong>Every app can do everything.</strong> Answer, approve, start an agent, stop one. Pick up whichever device is nearest.</li>
+    <li><strong>They keep in step.</strong> What you read or answer on one app stops waiting for you on the others.</li>
+    <li><strong>Each pairing stands alone.</strong> Add an app with <code>airband pair</code> on the computer. Cut one off with <code>airband unpair</code>, and nothing else changes.</li>
+    <li><strong>Each tower stands alone.</strong> It knows its own agents and its own apps. One computer being off takes nothing away from the others.</li>
   </ul>
-
-  <h2 id="models">Bring your own model</h2>
-  <p>airband uses a model for three jobs, and you choose what does each one. Nothing is resold: there is no airband subscription and no airband key. Either the model runs on your own device, or you use a login or key you already have, and the call goes straight from your device to that provider.</p>
-  <div class="scroll">
-  <table>
-    <tr><th>Job</th><th>What it is</th><th>Where it runs</th><th>What you can use</th></tr>
-    <tr><td><b>Reading</b></td><td>Turns an agent&rsquo;s long message into one sentence, and works out who your words are for</td><td>Your computer</td><td>The login you already have for Claude Code, Codex or OpenCode, with no key. Or a key for Anthropic, OpenAI, Google Gemini, Groq or OpenRouter. Or a model on your own machine: Qwen, or anything served by Ollama, LM Studio or llama.cpp. Or a command of your own.</td></tr>
-    <tr><td><b>Listening</b></td><td>Turns what you say into text</td><td>Your phone</td><td>Fermion Phonon 2.5 on the phone: free, and your voice never leaves it. Or a key for ElevenLabs, OpenAI, Google Gemini, Groq or Azure. Or a speech server on your network.</td></tr>
-    <tr><td><b>Speaking</b></td><td>Reads your agents aloud</td><td>Your phone</td><td>Gradium Phonon on the phone: free and ready as soon as it is downloaded. Or a key for ElevenLabs, OpenAI, Google Gemini or Azure. Or a voice server on your network.</td></tr>
-  </table>
-  </div>
-  <ul>
-    <li><strong>The free way.</strong> Your coding tool&rsquo;s own login for reading, and the two models on the phone for listening and speaking. No keys and no bills. The listening model takes about 15 minutes to get ready the first time.</li>
-    <li><strong>The fast way to start.</strong> A free ElevenLabs key for listening works the moment you paste it. <a href="/setup">Setup</a> walks through it.</li>
-    <li><strong>The private way.</strong> A model on your own machine for reading, the on-phone models for voice, and the relay off. Then nothing you say and nothing your agents write leaves your devices, apart from what your coding agents send their own providers.</li>
-  </ul>
-  <p>You pick the reading model on your computer with <code>airband model</code>, and listening and voice in the app&rsquo;s Settings. Change any of them whenever you like.</p>
-
-  <h2 id="car">Hands-free and in the car</h2>
-  <p>With the speaker on, airband works like a call with your agents. Each one speaks up when it needs something, and you answer out loud. In a car with CarPlay, the same thing is on the car&rsquo;s screen, with the car&rsquo;s microphone and speakers.</p>
+  <p>Towers do not talk to each other, unless you turn on the next part.</p>
 
   <h2 id="agents">Agents that work together <span class="exp">Experimental</span></h2>
-  <p>Once airband is on more than one of your computers, your agents can ask each other for help. The agent on your laptop can have the Mac mini run the tests and get the results back. You see every message between them on your phone. It is off until you turn it on.</p>
+  <p>With airband on more than one computer, your agents can ask each other for help. The agent on your laptop can have the Mac mini run the tests and get the results back. Every message between them shows in your chat.</p>
   <h3>Turn it on</h3>
-  <p>In the app, open Settings. Under Experimental, turn on <strong>Agents on your computers can message each other</strong>. All the computers paired with your phone are linked, and one you pair later joins by itself. To see what each computer can reach, run <code>airband peers</code>.</p>
+  <p>In the app, open Settings. Under Experimental, turn on <strong>Agents on your computers can message each other</strong>. Every computer paired with that app is linked, and one you pair later joins by itself. <code>airband peers</code> shows what each computer can reach.</p>
   <h3>What agents can do</h3>
   <ul>
     <li>See your other computers and the agents on each.</li>
@@ -391,19 +383,52 @@ strong { color: var(--ink); font-weight: 600; }
     <li>Start a new agent in a project on another computer.</li>
     <li>Check on a request, or take it back.</li>
   </ul>
-  <p>For example: &ldquo;Have the Mac mini run the full test suite and tell me what fails.&rdquo; Or your Mac agent asks the one on your Windows PC to build the app there and say what broke. Or a planning agent splits a big job and starts a helper on each computer.</p>
+  <p>So you can say &ldquo;have the Mac mini run the full test suite and tell me what fails&rdquo;. Or your Mac agent asks the one on your Windows PC to build the app there and say what broke. Or a planning agent splits a big job and starts a helper on each computer.</p>
   <h3>What keeps it safe</h3>
   <ul>
-    <li><strong>Your computers only.</strong> Only computers paired with your phone are linked. No outside agent can join.</li>
-    <li><strong>Encrypted between them.</strong> Your phone gives each two computers a key of their own. The relay passes sealed bytes it cannot read.</li>
-    <li><strong>You approve starts.</strong> When an agent wants a new agent started on another computer, your phone asks you first. To skip that, turn on <strong>Agents can start agents</strong>. Your chat still says each time one starts, and for whom.</li>
+    <li><strong>Your computers only.</strong> Your app introduces them, so only computers paired with it are linked. No outside agent can join.</li>
+    <li><strong>A key for each two.</strong> The app gives each two computers a key of their own. The relay cannot read what they say.</li>
+    <li><strong>You approve starts.</strong> When an agent wants a new agent started on another computer, you are asked first. To skip that, turn on <strong>Agents can start agents</strong>. Your chat still says each time one starts, and for whom.</li>
     <li><strong>A request, never your OK.</strong> An agent knows the message came from another agent. Permission prompts still come to you.</li>
     <li><strong>Loops stop.</strong> Work passed from agent to agent stops after three hops. Each two computers carry at most 20 messages in one conversation and 60 an hour.</li>
   </ul>
   <h3>Move a session to another computer</h3>
   <p>A second switch, <strong>Computers can take sessions from each other</strong>, lets you move a running agent from one computer to another. It carries on there with its whole conversation, and ends where it was only once it is in place. Its work in the project can come too, through git.</p>
   <h3>Turn it off</h3>
-  <p>Turn the switch off in Settings. Your computers stop talking to each other, open requests end, and your agents lose the tools to ask. To turn it off on one computer only, run <code>airband peers off</code> there.</p>
+  <p>Turn the switch off. Your computers stop talking to each other, open requests end, and your agents lose the tools to ask. For one computer only, run <code>airband peers off</code> there.</p>
+
+  <h2 id="secure">Why it is private</h2>
+  <p>Only your apps and your computers can read what your agents say and what you answer. Not us, not the relay, not Apple.</p>
+  <ul>
+    <li><strong>Pairing makes the key.</strong> The code your computer shows holds a random 32-byte secret. The app scans it off the screen, so it never crosses a network. Whoever has that code can talk to your agents: treat it like a password.</li>
+    <li><strong>Every message is sealed with it.</strong> ChaCha20-Poly1305, with keys made from that secret, on your own Wi-Fi as well as through the relay.</li>
+    <li><strong>The relay passes what it cannot open.</strong> It knows a random channel name and can check that a device belongs on it. It never has the secret. The <a href="/privacy">privacy page</a> lists exactly what it keeps.</li>
+    <li><strong>Notifications too.</strong> Apple delivers one it cannot read. Your phone opens it with the pairing key and only then shows the words.</li>
+    <li><strong>Your voice.</strong> With the models that run on the phone, no audio leaves it. With a service you chose, audio goes from your phone to that service and nowhere else.</li>
+    <li><strong>Your agents&rsquo; messages.</strong> The model that writes the one-sentence version is called from your computer, with your own login or key. Nothing passes through airband&rsquo;s servers but sealed messages.</li>
+    <li><strong>Secrets in messages.</strong> Keys and tokens an agent prints are masked before they reach an app.</li>
+    <li><strong>API keys.</strong> A key you enter is tested once, stored encrypted on the device that uses it, sent only to the service it is for, and never shown again.</li>
+    <li><strong>No analytics.</strong> The apps report nothing about you. A record of failed connections stays on the phone until you copy it yourself.</li>
+    <li><strong>Open source.</strong> All of it, the relay included, is <a href="https://github.com/lionpal/airband">on GitHub</a>. You do not have to take our word for it.</li>
+  </ul>
+
+  <h2 id="models">Bring your own model</h2>
+  <p>airband needs a model for three jobs, and sells you none of them. There is no airband subscription. Each job runs on your own device, or with a login or key you already have, called straight from your device.</p>
+  <div class="scroll">
+  <table>
+    <tr><th>Job</th><th>What it is</th><th>Runs on</th><th>What you can use</th></tr>
+    <tr><td><b>Reading</b></td><td>Turns an agent&rsquo;s long message into one sentence, and works out who your words are for</td><td>Your computer</td><td>The login you already have for Claude Code, Codex or OpenCode, with no key. Or a key for Anthropic, OpenAI, Google Gemini, Groq or OpenRouter. Or a model on your own machine: Qwen, or anything served by Ollama, LM Studio or llama.cpp. Or a command of your own.</td></tr>
+    <tr><td><b>Listening</b></td><td>Turns what you say into text</td><td>Your phone</td><td>Fermion Phonon 2.5 on the phone: free, and your voice never leaves it. Or a key for ElevenLabs, OpenAI, Google Gemini, Groq or Azure. Or a speech server on your network.</td></tr>
+    <tr><td><b>Speaking</b></td><td>Reads your agents aloud</td><td>Your phone</td><td>Gradium Phonon on the phone: free. Or a key for ElevenLabs, OpenAI, Google Gemini or Azure. Or a voice server on your network.</td></tr>
+  </table>
+  </div>
+  <p>Three ways to set it up:</p>
+  <ul>
+    <li><strong>Free.</strong> Your coding tool&rsquo;s own login for reading, and the two models on the phone. No keys, no bills. The listening model takes about 15 minutes to get ready the first time.</li>
+    <li><strong>Fast.</strong> A free ElevenLabs key for listening works the moment you paste it. <a href="/setup">Setup</a> walks through it.</li>
+    <li><strong>Sealed off.</strong> A model on your own machine for reading, the models on the phone, and the relay off. Then the only thing that leaves your devices is what your coding agents send their own providers.</li>
+  </ul>
+  <p>Choose the reading model with <code>airband model</code> on your computer, and listening and voice in the app&rsquo;s Settings.</p>
 
   <h2 id="extend">Add a tool or a model</h2>
   <p>Most additions are one data file. The files live in <code>catalog/</code> and are built into the app and the command. A newer signed copy is fetched from airband.dev, and a fetched copy cannot change a command that is run or where a key is sent.</p>
@@ -436,15 +461,15 @@ strong { color: var(--ink); font-weight: 600; }
 <nav class="toc" id="toc" aria-label="On this page">
   <b>On this page</b>
   <a href="#using">Using it</a>
-  <a href="#what">What it is</a>
+  <a href="#what">The problem it solves</a>
   <a href="#agents-you-run">Any agent, any tool</a>
   <a href="#pieces">The three pieces</a>
   <a href="#question">One question, start to finish</a>
-  <a href="#connect">Phone to computer</a>
+  <a href="#connect">How an app reaches a tower</a>
+  <a href="#everything">Every app, every computer</a>
+  <a href="#agents">Agents that work together</a>
   <a href="#secure">Why it is private</a>
   <a href="#models">Bring your own model</a>
-  <a href="#car">Hands-free and in the car</a>
-  <a href="#agents">Agents that work together</a>
   <a href="#extend">Add a tool or a model</a>
   <a href="#code">The code</a>
 </nav>
