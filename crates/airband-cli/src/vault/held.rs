@@ -67,12 +67,13 @@ pub(crate) fn offered() -> Option<Holder> {
 }
 
 /// Seal `plain` for him, as `bound` (what it is for: one thing sealed never opens as another).
+#[cfg_attr(not(any(test, windows, target_os = "linux")), allow(unused_variables, reason = "a system with no holder of its own seals nothing"))]
 pub(crate) fn hold(by: Holder, plain: &[u8], bound: &[u8]) -> Result<Vec<u8>, String> {
     #[cfg(test)]
     if tests_held::get().is_some_and(|stand| stand.refuses) {
         return Err(by.refused("seal", "the test has it refuse"));
     }
-    let held = match by {
+    let held: Result<Vec<u8>, String> = match by {
         #[cfg(windows)]
         Holder::Windows => dpapi::protect(plain, bound),
         #[cfg(target_os = "linux")]
@@ -86,12 +87,13 @@ pub(crate) fn hold(by: Holder, plain: &[u8], bound: &[u8]) -> Result<Vec<u8>, St
 }
 
 /// What [`hold`] sealed as `bound`.
+#[cfg_attr(not(any(test, windows, target_os = "linux")), allow(unused_variables, reason = "a system with no holder of its own seals nothing"))]
 pub(crate) fn open(by: Holder, held: &[u8], bound: &[u8]) -> Result<Vec<u8>, String> {
     #[cfg(test)]
     if tests_held::get().is_some_and(|stand| stand.refuses) {
         return Err(by.refused("open", "the test has it refuse"));
     }
-    let plain = match by {
+    let plain: Result<Vec<u8>, String> = match by {
         #[cfg(windows)]
         Holder::Windows => dpapi::unprotect(held, bound),
         #[cfg(target_os = "linux")]
