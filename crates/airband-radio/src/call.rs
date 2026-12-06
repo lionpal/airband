@@ -20,6 +20,8 @@ pub(crate) struct Dictate {
     pub(crate) capture: Arc<crate::takes::Capture>,
     pub(crate) mic: Arc<dyn Microphone>,
     pub(crate) done: Box<dyn FnOnce(Listened) + Send>,
+    /// His turn, begun as he handed it over: held until what he said has settled.
+    pub(crate) turn: Over,
 }
 
 /// What is said to him in the car once his computer has what he said: someone has his words.
@@ -29,28 +31,31 @@ const COPY_WAIT: Duration = Duration::from_secs(10);
 
 /// His turn on this radio: from the moment he opens the microphone until what he said has settled. Nothing is
 /// read to him while it lasts, so a message never talks over him, and the next one comes after he is told his
-/// words went.
+/// words went. It begins as his dictation is handed to the radio, not when its lane gets to it: a message that
+/// came in between was read over him. Counted, so a dictation waiting behind another keeps it his.
 #[derive(Default)]
 pub(crate) struct Turn {
-    his: Mutex<bool>,
+    his: Mutex<u32>,
     over: std::sync::Condvar,
 }
+/// One dictation's part of his turn: it ends when this is dropped.
+pub(crate) struct Over(Arc<Turn>);
+impl Drop for Over {
+    fn drop(&mut self) {
+        let mut his = self.0.his.lock().unwrap_or_else(|e| e.into_inner());
+        *his = his.saturating_sub(1);
+        self.0.over.notify_all();
+    }
+}
 impl Turn {
-    fn begin(self: &Arc<Self>) -> impl Drop {
-        struct Over(Arc<Turn>);
-        impl Drop for Over {
-            fn drop(&mut self) {
-                *self.0.his.lock().unwrap_or_else(|e| e.into_inner()) = false;
-                self.0.over.notify_all();
-            }
-        }
-        *self.his.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    pub(crate) fn begin(self: &Arc<Self>) -> Over {
+        *self.his.lock().unwrap_or_else(|e| e.into_inner()) += 1;
         Over(self.clone())
     }
     /// Wait while it is his turn, or until `give_up` says so.
     fn wait(&self, give_up: &dyn Fn() -> bool) {
         let mut his = self.his.lock().unwrap_or_else(|e| e.into_inner());
-        while *his && !give_up() {
+        while *his > 0 && !give_up() {
             his = self.over.wait_timeout(his, Duration::from_millis(200)).unwrap_or_else(|e| e.into_inner()).0;
         }
     }
@@ -59,13 +64,12 @@ impl Turn {
 /// The lane his own dictation is heard in, one at a time, apart from the radio's other jobs. It is his turn
 /// ([`Turn`]) until what he said has settled: in the car, until he is told his computer has it.
 pub(crate) fn dictation(asked: Receiver<Dictate>, with: Dictating) {
-    let Dictating { link, session, store, wake, host, stop, calling, senses, turn } = with;
+    let Dictating { link, session, store, wake, host, stop, calling, senses } = with;
     let ears = ears::Ears::new(senses.clone());
-    while let Ok(Dictate { capture, mic, done }) = asked.recv() {
+    while let Ok(Dictate { capture, mic, done, turn: _turn }) = asked.recv() {
         if stop.load(Ordering::SeqCst) {
             return;
         }
-        let _turn = turn.begin();
         let _here = still_here(&link, &calling);
         host.status(RadioStatus::Listening);
         let heard = ears.hear_captured(&*host, &capture, &*mic);
@@ -122,7 +126,6 @@ pub(crate) struct Dictating {
     pub(crate) stop: Arc<AtomicBool>,
     pub(crate) calling: Arc<AtomicBool>,
     pub(crate) senses: Arc<Senses>,
-    pub(crate) turn: Arc<Turn>,
 }
 
 /// Everything the polling thread is given to work with.
