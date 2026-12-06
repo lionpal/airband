@@ -19,11 +19,13 @@ mod attach_words;
 pub use attach_words::*;
 pub use agent_words::*;
 mod agents;
+mod began;
+pub(crate) use began::Began;
 mod car;
 mod client_release;
 pub(crate) mod colours;
 mod compose;
-pub use compose::{DeskComposer, DeskMicHint};
+pub use compose::{DeskComposer, DeskIntoBox, DeskMicHint, DeskSendTo};
 mod composer_words;
 pub use composer_words::*;
 mod computer_move;
@@ -301,6 +303,8 @@ impl Computer {
 struct Asking {
     message: Outgoing,
     guesses: Vec<String>,
+    /// His computer read the words as for every one of `guesses` and held them to check: he can send them to all.
+    all: bool,
     /// The computer the words reached, which has the files they took with them, by its id.
     at: StationId,
 }
@@ -322,6 +326,12 @@ pub(crate) struct State {
     demo_empty: bool,
     /// A turn he cancelled before its take was made: let go of as soon as it is ([`Desk::talk`]).
     cancelled_turn: Option<u64>,
+    /// A turn he moved to the keyboard while it recorded: its words go into the box he types in, not to an
+    /// agent ([`Desk::record_to_keyboard`]). Set until they are made out.
+    to_keyboard: Option<u64>,
+    /// Words of a turn he moved to the keyboard, made out, for the box; with their recording, kept until the
+    /// app says they are in the box ([`Desk::in_box`]).
+    into_box: Option<talk::IntoBox>,
     /// Whether the host's microphone is recording, and for what: the one thing the screens draw of it
     /// ([`State::mic_shown`]), whichever way it was opened.
     recording: talk::Recording,
@@ -364,6 +374,9 @@ pub(crate) struct State {
     slash: slash::Slash,
     /// The message he picked to answer, by id ([`Desk::pick`]).
     picked: Option<String>,
+    /// When he began the words in the box he types in, and the agent's message to him that was the newest then
+    /// ([`began`]). Nothing while the box is empty.
+    began: Option<Began>,
     /// A screen that chooses things is open ([`Desk::settings_open`]).
     settings: bool,
     /// When a newer catalogue was last asked for.
@@ -509,7 +522,7 @@ impl State {
     pub(super) fn shown(&self, computer: &Computer) -> DeskComputer {
         let shape = MachineShape::of(&computer.model);
         // his pick, else its shape, else a plain computer
-        let picture = self.read.marks.pictures.get(computer.id().as_str()).copied().unwrap_or_else(|| ComputerPicture::of(shape));
+        let picture = self.read.marks.picture(computer.id().as_str()).unwrap_or_else(|| ComputerPicture::of(shape));
         DeskComputer { id: computer.id().to_string(), name: self.computer_name(&computer.id()), shape, picture }
     }
     /// Every computer's radio with its id and what it is called.
@@ -581,7 +594,7 @@ impl State {
             .iter()
             .flat_map(|s| {
                 s.messages.iter().map(move |m| {
-                    ChatMessage {
+                    let mut line = ChatMessage {
                         answer_apart: apart(m),
                         station: several.then(|| s.id().to_string()),
                         computer_name: several.then(|| self.computer_name(&s.id())),
@@ -597,28 +610,78 @@ impl State {
                         // and those with no picture, by name and size
                         files: if m.his { uploads::files_of(self, &m.id) } else { None }.unwrap_or_else(|| m.files.clone()),
                         ..m.clone()
+                    };
+                    // of a message between agents, the end that is on this computer is on it, whatever else is
+                    // known of it: the end whose agent this computer said wrote it, or else the one written to
+                    if let Some(writer_here) = line.peer.as_ref().map(|p| p.writer.is_some()) {
+                        let here = if writer_here { Some(&mut line.writer) } else { line.reader.as_mut() };
+                        if let Some(end) = here {
+                            end.computer = several.then(|| s.id().to_string());
+                        }
                     }
+                    line
                 })
             })
             .collect();
         all.sort_by_key(|m| m.at);
         // a message between agents on two computers is on both, under the same id: shown once, in the chat of
         // the agent on each that asked or was asked
-        let mut peers: HashMap<String, Vec<String>> = HashMap::new();
+        // and who wrote it, as the computer that has its writer says
+        let mut peers: HashMap<String, (Vec<String>, Option<String>)> = HashMap::new();
         for (id, p) in all.iter().filter_map(|m| Some((&m.id, m.peer.as_ref()?))) {
-            let agents = peers.entry(id.clone()).or_default();
+            let (agents, writer) = peers.entry(id.clone()).or_default();
             agents.extend(p.agents.iter().filter(|a| !agents.contains(a)).cloned().collect::<Vec<_>>());
-        }
-        // one computer paired by two links (one through the relay, one straight to it) is still one computer:
-        // each of its messages is shown once
-        let mut seen = HashSet::new();
-        all.retain(|m| seen.insert(m.id.clone()));
-        for m in &mut all {
-            if let (Some(p), Some(agents)) = (m.peer.as_mut(), peers.remove(&m.id)) {
-                p.agents = agents;
+            if writer.is_none() {
+                *writer = p.writer.clone();
             }
         }
+        // one computer paired by two links (one through the relay, one straight to it) is still one computer:
+        // each of its messages is shown once. Of a message between agents, the copy a model summed up is the
+        // one shown, over a copy the other computer has as written.
+        let as_written = |m: &ChatMessage| m.marks.contains(&LineMark::Unjudged);
+        let mut shown: HashMap<String, usize> = HashMap::new();
+        for (at, m) in all.iter().enumerate() {
+            let kept = shown.entry(m.id.clone()).or_insert(at);
+            if as_written(&all[*kept]) && !as_written(m) {
+                *kept = at;
+            }
+        }
+        let mut at = 0;
+        all.retain(|m| {
+            at += 1;
+            shown.get(&m.id) == Some(&(at - 1))
+        });
+        for m in &mut all {
+            if let (Some(p), Some((agents, writer))) = (m.peer.as_mut(), peers.remove(&m.id)) {
+                p.agents = agents;
+                p.writer = writer;
+            }
+            self.head(m, &agents);
+        }
         all
+    }
+    /// Who a line's header shows, as the desk knows them now. A line not between agents is headed by whoever
+    /// said it. A message between agents, by the agent that wrote it and the one it was written to: each by
+    /// its id, from the computer that made the line, or else from what the computers that have the line say
+    /// (the one who wrote it, and the other of the agents it is about), drawn as that agent is now.
+    fn head(&self, m: &mut ChatMessage, agents: &[&ChatAgent]) {
+        let Some(p) = &m.peer else {
+            m.writer = m.said_by();
+            return;
+        };
+        // from a computer whose airband is older there are no ends: its words are all there is
+        if m.reader.is_none() {
+            return;
+        }
+        let writer = m.writer.agent.clone().or_else(|| p.writer.clone());
+        let reader = m.reader.as_ref().and_then(|r| r.agent.clone()).or_else(|| p.agents.iter().find(|a| Some(*a) != writer.as_ref()).cloned());
+        let several = self.computers.len() > 1;
+        let now = |id: Option<String>, was: ChatWho| match id.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)) {
+            Some(a) => ChatWho::agent(a, self.colours.of(&a.room), several.then(|| self.with_agent(&a.id).map(|c| c.id().to_string())).flatten().or(was.computer)),
+            None => ChatWho { agent: id, ..was },
+        };
+        m.writer = now(writer, std::mem::take(&mut m.writer));
+        m.reader = m.reader.take().map(|r| now(reader, r));
     }
     /// What every agent on every computer is called, short, worked out across all of them: its name of its own
     /// alone when that tells it apart ([`airband_core::routing::short_names`]). Done each time the agents

@@ -19,7 +19,7 @@ impl Desk {
         let waiting = self.shared.state.lock().unwrap().computers.iter().any(|s| s.radio.unsent().iter().any(|o| o.id == id));
         match self.shared.senses.takes.again(&id, waiting) {
             Again::Send { text, aim } => {
-                let _kept = deliver(&self.shared, text, None, aim.re, aim.room, aim.agent, Some(id), None);
+                let _kept = deliver(&self.shared, text, None, aim.re, aim.room, aim.agent, Some(id), None, aim.began);
             }
             Again::Hear { aim } => {
                 let shared = self.shared.clone();
@@ -44,7 +44,7 @@ fn hear_and_send(shared: &Arc<Shared>, id: &str, aim: crate::takes::Aim) {
     let heard = crate::ears::Ears::new(shared.senses.clone()).hear_again(&side, id);
     match heard {
         Listened::Said { text, take } => {
-            let _kept = deliver(shared, text, None, aim.re, aim.room, aim.agent, take, None);
+            let _kept = deliver(shared, text, None, aim.re, aim.room, aim.agent, take, None, aim.began);
         }
         Listened::Unheard { why, .. } if crate::ears::heard_when_back(&why) => hear_when_back(shared),
         Listened::Nothing | Listened::Cannot | Listened::Unheard { .. } => {}
@@ -126,7 +126,7 @@ fn hear_and_send_quietly(shared: &Arc<Shared>, id: &str, aim: crate::takes::Aim)
     let quiet = Quiet { shared: shared.clone() };
     let heard = crate::ears::Ears::new(shared.senses.clone()).hear_again(&quiet, id);
     if let Listened::Said { text, take } = heard {
-        let _kept = deliver(shared, text, None, aim.re, aim.room, aim.agent, take, None);
+        let _kept = deliver(shared, text, None, aim.re, aim.room, aim.agent, take, None, aim.began);
     }
     shared.host.changed();
 }

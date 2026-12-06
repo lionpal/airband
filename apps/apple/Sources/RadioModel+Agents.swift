@@ -198,7 +198,10 @@ extension RadioModel {
             if let id = now.attachment { desk.attachUnmade(id: id, why: unmade.why) }
             return
         }
-        change(item) { $0.thumb = made.2 }
+        change(item) { now in
+            now.thumb = made.2
+            now.photo = now.video || now.file != nil ? nil : made.0
+        }
         let video = now.video
         Task { @MainActor in
             let look = await Self.look(of: made.0, thumb: made.2, video: video)
@@ -225,6 +228,26 @@ extension RadioModel {
     }
 
     #if DEBUG
+    /// Development only (`-airband.devPeerLine`): the demo as if he had two computers, its agents on the first,
+    /// and the signup report written to an agent on the second.
+    static func peered(_ view: inout DeskView) {
+        guard var first = view.stations.first else { return }
+        first.picture = .mini
+        let pc = DeskComputer(id: "dev-pc", name: "PC", shape: first.shape, picture: .pc)
+        view.stations = [first, pc]
+        view.feed = view.feed.map { m in
+            var m = m
+            guard !m.his else { return m }
+            m.writer.computer = first.id
+            if m.id == "demo-line-signup" {
+                m.reader = ChatWho(agent: nil, name: "web one", badge: "W1", colour: 3, computer: pc.id)
+                m.peer = ChatPeer(thread: "dev-thread", agents: [], writer: m.agent)
+            }
+            return m
+        }
+        // last, so it is on screen with the questions above it
+        if let at = view.feed.firstIndex(where: { $0.peer != nil }) { view.feed.append(view.feed.remove(at: at)) }
+    }
     /// Development only: pictures of this shape (`upright` a phone screenshot, `wide` the same on its side, `two`
     /// two screenshots) on what he says, made ready as he would attach them, so his line takes its shape as it
     /// would from his phone.
@@ -283,7 +306,8 @@ extension RadioModel {
     /// Fetch what the agent actually wrote. The core keeps it, and says while it is on its way and why when it
     /// could not be had (`view.whole`); asked again only after a failure.
     func loadFull(_ m: ChatMessage) {
-        guard m.long else { return }
+        // one no model read is shown on one line: all of it, as it was laid out, is fetched too
+        guard m.long || m.marks.contains(.unjudged) else { return }
         desk.openWhole(messageId: m.id)
     }
 
@@ -476,6 +500,16 @@ extension RadioModel {
 
     /// He took back what he was saying: the microphone closes and nothing is sent. Returns what had been heard,
     /// for when he wants to finish it by hand.
+    /// The keyboard while he talks: the microphone closes, and what he said comes to the box once it is made
+    /// out (`view.composer.intoBox`). Nothing is sent, and his words show where they will go meanwhile.
+    @MainActor func recordToKeyboard() {
+        follow(desk.recordToKeyboard())
+    }
+    /// What he said is in the box: the core lets go of its recording.
+    func inBox(_ words: DeskIntoBox) {
+        desk.inBox(turn: words.turn)
+    }
+
     @discardableResult func cancelTalk() -> String {
         let heard = hearing
         desk.cancelTalk()
@@ -488,5 +522,10 @@ extension RadioModel {
     /// His words could not be placed and he has said who they are for, or let them go.
     func choose(_ choice: DeskChoice?) {
         if let choice { desk.choose(agent: choice.id) } else { desk.dropAsk() }
+    }
+
+    /// His held words go to every agent his computer read them as for (`DeskAsk.all`).
+    func chooseAll() {
+        desk.chooseAll()
     }
 }

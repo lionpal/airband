@@ -41,7 +41,7 @@ pub(in crate::tower) async fn set_reader(settings: &Settings, wanted: airband_co
             // a provider has one key here: a new one takes the place of the one before
             cfg.keep_key(&p.id, key);
         }
-        cfg.summarizer = using.clone();
+        cfg.choose_reader(using.clone());
     })?;
     // it has just answered: the last failure is over
     settings.asked(None);

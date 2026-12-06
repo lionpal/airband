@@ -2,7 +2,8 @@ import SwiftUI
 
 // Answering: who unplaced words are for, the answers under a question, and everything behind one question.
 
-/// His words could not be placed: who are they for? One tap sends them; the cross lets them go.
+/// His words could not be placed, or read as for several agents he did not call on together: who are they for?
+/// One tap sends them, to one agent or to all it offers; the cross lets them go.
 struct AskCard: View {
     @EnvironmentObject var model: RadioModel
     let ask: DeskAsk
@@ -22,6 +23,14 @@ struct AskCard: View {
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
+                    // read as for several he did not call on together: all of them is one tap, as is any one
+                    if ask.all > 1 {
+                        Button { model.chooseAll() } label: {
+                            Text("Send to all \(ask.all)").font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                                .padding(.horizontal, 12).frame(minHeight: 44).background(Palette.raised, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
                     ForEach(ask.choices, id: \.id) { choice in
                         Button { model.choose(choice) } label: {
                             HStack(spacing: 7) {
@@ -280,7 +289,8 @@ struct ContextView: View {
     private var page: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(model.fromAndComputer(m)).font(.system(size: 20, weight: .bold))
+                LineHead(m: m, size: 20, weight: .bold, colour: Palette.ink, badge: 28)
+                    .accessibilityElement(children: .ignore).accessibilityLabel(LineHead.spoken(m, model))
                 Spacer()
                 Button { dismiss() } label: {
                     RoundIcon("xmark", side: 34, glyph: 14, weight: .bold)

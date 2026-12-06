@@ -133,10 +133,27 @@ struct PictureViewer: View {
     @State var start: String
     /// How far he has dragged the picture away, up or down. The chat comes through behind as it goes.
     @State private var pull: CGFloat = 0
+    /// The file of the picture he is drawing on, once he turned the pen on.
+    @State private var marking: String?
     private var listening: Bool { model.listening }
     private var away: Double { min(abs(pull) / 260, 1) }
+    /// The file of the picture shown, when it is a picture (not a video) the phone has: the computer's copy, or
+    /// for one of his own the phone's.
+    private var drawable: String? {
+        guard let p = m.pictures.first(where: { $0.id == start }), p.video == nil else { return nil }
+        return model.pictureFiles[p.id] ?? p.onPhone
+    }
 
     var body: some View {
+        // with the pen on: that picture alone, drawn on; Done puts the picture with his lines in the tray
+        if let marking {
+            MarkupScreen(path: marking, drawing: true, close: { dismiss() }) { drawn in model.attach(drawn: drawn) }
+        } else {
+            viewer
+        }
+    }
+
+    private var viewer: some View {
         ZStack(alignment: .topTrailing) {
             Color.black.opacity(1 - 0.75 * away).ignoresSafeArea()
             #if os(iOS)
@@ -170,6 +187,11 @@ struct PictureViewer: View {
                     .frame(width: 52, height: 52)
             }
             .buttonStyle(.plain).padding(.trailing, 10).padding(.top, 4).accessibilityLabel("Close").tip("Close").opacity(1 - away)
+            if let drawable {
+                Button { marking = drawable } label: { ViewerGlyph(symbol: "pencil.tip") }
+                    .buttonStyle(.plain).padding(.leading, 10).padding(.top, 4).accessibilityLabel("Draw").tip("Draw").opacity(1 - away)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         // the talk button is here too: he looks at the picture and says what he thinks, and it goes to the agent
         // that sent it

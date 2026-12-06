@@ -87,12 +87,13 @@ struct AgentsMenu: View {
                             model.look(agent: was ? nil : agent.id)
                         }
                         // how far along its task list is, when it keeps one (tap for the list); which tool it is, and
-                        // which computer it is on when there are several
+                        // which computer it is on when there are several; then its pin
                         .overlay(alignment: .trailing) {
+                            // the pin last, at the edge, away from the marks a tap on the row passes over
                             HStack(spacing: 0) {
-                                PinToggle(agent: agent)
                                 TasksButton(tasks: list)
                                 AgentMarks(agent: agent).allowsHitTesting(false)
+                                PinToggle(agent: agent)
                             }
                             .padding(.trailing, 12)
                         }
@@ -116,7 +117,7 @@ struct AgentsMenu: View {
                             if !agent.cannotMove.isEmpty { Text(agent.cannotMove) }
                             // its whole session to another of his computers: asked first, with its work or without
                             ForEach(agent.moveToComputers, id: \.id) { c in
-                                Button { movingTo = ComputerMove(agent: agent, to: c) } label: { Label("Move to \(c.name)", systemImage: RadioModel.symbol(c.picture)) }
+                                Button { movingTo = ComputerMove(agent: agent, to: c) } label: { Label("Move to \(c.name)", glyph: RadioModel.glyph(c.picture)) }
                             }
                             Button { newTeam = ""; founding = agent } label: { Label("New team", systemImage: "plus") }
                             if !agent.held && !agent.beingTakenOver {

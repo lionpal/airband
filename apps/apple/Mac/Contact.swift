@@ -6,13 +6,14 @@ import SwiftUI
 /// A row that opens a new message to the person who makes airband, or nothing when this build names no one.
 struct ContactRow: View {
     let note: ContactNote?
-    /// Drawn as a row of a Settings list, not as a link under a list of cards.
-    var plain = false
+    /// Drawn as one of the buttons under Support in Settings, as wide as the one beside it (`SupportRow`), not as
+    /// a link under a list of cards.
+    var wide = false
 
     var body: some View {
         if let note {
-            if plain {
-                Button(note.label) { open(note) }
+            if wide {
+                Button { open(note) } label: { ContactLabel(text: note.label, wide: true) }
             } else {
                 Button(note.label) { open(note) }
                     .font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.quiet).buttonStyle(.plain)

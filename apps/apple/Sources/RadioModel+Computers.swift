@@ -1,26 +1,65 @@
-import Foundation
+import SwiftUI
+
+/// A mark drawn like a letter: one of the system's symbols, or one of the app's own in its asset catalogue
+/// (Resources/Assets.xcassets, the `.symbolset`s), which takes the font's size and weight the same way.
+enum Glyph: Hashable, Sendable {
+    case sf(String)
+    case asset(String)
+
+    var image: Image {
+        switch self {
+        case .sf(let name): Image(systemName: name)
+        case .asset(let name): Image(name)
+        }
+    }
+    #if os(iOS)
+    /// For UIKit's screens (the car's).
+    var uiImage: UIImage? {
+        switch self {
+        case .sf(let name): UIImage(systemName: name)
+        case .asset(let name): UIImage(named: name)
+        }
+    }
+    #endif
+}
+
+extension Label where Title == Text, Icon == Image {
+    init(_ title: String, glyph: Glyph) {
+        self.init { Text(title) } icon: { glyph.image }
+    }
+}
 
 /// His computers as the screens show them: the picture of each, and which is his main one.
 extension RadioModel {
-    /// The pictures a computer can have, in the order the picker shows them.
-    nonisolated static let computerPictures: [ComputerPicture] = [.laptop, .mini, .studio, .imac, .pro, .plain, .pc, .server, .chip]
+    /// The pictures a computer can have, with their names, in the order the picker shows them: computers, then
+    /// fun ones, as the core lists them.
+    nonisolated static var pictures: [PictureChoice] { computerPictures() }
 
-    /// The system symbol for a picture, as the core gives it.
-    nonisolated static func symbol(_ picture: ComputerPicture) -> String {
+    /// The mark for a picture, as the core gives it.
+    nonisolated static func glyph(_ picture: ComputerPicture) -> Glyph {
         switch picture {
-        case .laptop: "laptopcomputer"
-        case .mini: "macmini"
-        case .studio: "macstudio"
-        case .imac: "desktopcomputer"
-        case .pro: "macpro.gen3"
-        case .plain: "display"
-        case .pc: "pc"
-        case .server: "server.rack"
-        case .chip: "cpu"
+        case .laptop: .sf("laptopcomputer")
+        case .mini: .sf("macmini")
+        case .studio: .sf("macstudio")
+        case .imac: .sf("desktopcomputer")
+        case .pro: .sf("macpro.gen3")
+        case .plain: .sf("display")
+        case .pc: .sf("pc")
+        case .server: .sf("server.rack")
+        case .chip: .sf("cpu")
+        case .tower: .asset("computer.tower")
+        case .cat: .asset("face.cat")
+        case .alien: .asset("face.alien")
+        case .paw: .sf("pawprint")
+        case .game: .sf("gamecontroller")
+        case .flame: .sf("flame")
+        case .bolt: .sf("bolt")
+        case .star: .sf("star")
+        case .leaf: .sf("leaf")
         }
     }
-    /// The symbol for a computer, by its id.
-    func icon(of computer: String) -> String { Self.symbol(view.stations.first { $0.id == computer }?.picture ?? .plain) }
+    /// The mark for a computer, by its id.
+    func icon(of computer: String) -> Glyph { Self.glyph(view.stations.first { $0.id == computer }?.picture ?? .plain) }
     /// What the default computer is for, in the words used wherever he chooses it.
     nonisolated static let mainComputerNote = "New agents start here."
     func setMainComputer(_ computer: String) {

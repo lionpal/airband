@@ -111,7 +111,7 @@ pub(crate) fn model(cfg: Config, args: &[String]) -> Result<(), String> {
         if !chosen.key.is_empty() && now.key_of(&chosen.kind).as_ref() != Some(&chosen.key) {
             now.keep_key(&chosen.kind, chosen.key.clone());
         }
-        now.summarizer = chosen;
+        now.choose_reader(chosen);
         Ok(())
     })?;
     // the tower reads its settings again whenever the file changes

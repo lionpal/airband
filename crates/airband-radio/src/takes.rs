@@ -141,12 +141,15 @@ impl std::fmt::Debug for Stage {
 }
 
 /// Where his words go, as he aimed them when he spoke: the message he answered, the room and the agent he was
-/// looking at. Ids only.
+/// looking at, and the agent's message to him that was the newest when the microphone opened. Ids only.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Aim {
     pub(crate) re: Option<String>,
     pub(crate) room: Option<String>,
     pub(crate) agent: Option<String>,
+    /// Kept with the take, so words heard later (after the app was away, or heard again) still lean the same way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) began: Option<crate::LastToHim>,
 }
 
 /// One time he talked.

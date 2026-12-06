@@ -57,6 +57,8 @@ reads, one older than it reads, one newer, or not this protocol at all. A `schem
    | `reads`, `older` on `other_version` | ignored; it reads `speaks` | `speaks` alone is the one version that tower reads |
    | `who_for` on a pushed `Notice` (added within 9) | ignored: it shows `text`, which asks the same in words, and a reply typed under it is words of their own | not said: he is not woken to say who his words are for |
    | `stale_answer` on a reply (added within 9) | not sent | not said: `say` tells him |
+   | `ask_all` on a reply (added within 9) | not sent: he picks one agent of `ask` | ignored: he picks one agent of `ask`; his words are still held and asked about |
+   | `began_after` on an utterance (added within 9) | not sent by a radio of 8 | ignored: his words are read as before |
    | `multiple` on a message, `picks` on an utterance (added within 9) | not sent: he picks one answer | not said: he picks one answer; `picks` sent to it are passed over, and `text` says them all |
    | `POST peer` (added within 9) | a radio of 8 does not ask | refused as a route that tower does not have: it cannot be introduced |
    | `POST /v1/radio/clients/add`, `GET /v1/radio/clients`, `POST /v1/radio/clients/me`, `POST /v1/radio/clients/remove` (added within 9) | a radio of 8 does not ask | refused as a route that tower does not have: the client says to update airband on that computer |
@@ -276,13 +278,17 @@ retry: the tower takes each id once. `re` is the message he is answering, when h
 room he was in (the team's id). `label` is the button's words when it is a quick message. `attachments` are
 ids of files sent with `POST attachment`. `others` are the agents on his screen that another of his computers
 has, each `{ id, callsign, group, team, badge, said, ago }`. `to` is the agents he picked on his screen, by id;
-`act` is what a button did (see "What he says"); `answers` is the id of the `question` it answers. `picks`, added within `airband.radio/9`, are the positions of the answers he marked of a message with `multiple`; `text` is then their words, comma-separated, which is what the chat shows and what a tower that does not read `picks` passes on. `spoken: true` says he said it aloud: for one agent, a model reads whether it asks for one of that agent's commands that run from here (`GET commands`), and the agent is then given `/name` and what he said it takes. Typed words are passed on as they are.
+`act` is what a button did (see "What he says"); `answers` is the id of the `question` it answers. `picks`, added within `airband.radio/9`, are the positions of the answers he marked of a message with `multiple`; `text` is then their words, comma-separated, which is what the chat shows and what a tower that does not read `picks` passes on. `spoken: true` says he said it aloud: for one agent, a model reads whether it asks for one of that agent's commands that run from here (`GET commands`), and the agent is then given `/name` and what he said it takes. Typed words are passed on as they are. `began_after`, added within `airband.radio/9`, is `{ message, agent }`: the newest message an agent wrote him in the chat he was looking at when he began these words (his first keystroke in an empty box, or the moment the microphone opened); what came while he wrote does not count. It is sent only when the tower has to work out who his words are for.
 
-A `Reply` is `{ say, done, listen, ask, elsewhere, question, undelivered, request_over, pending, settles, effect, stale_answer }`.
+A `Reply` is `{ say, done, listen, ask, ask_all, elsewhere, question, undelivered, request_over, pending, settles, effect, stale_answer }`.
 `done` and `request_over` are one state (`Came`): at most one is set. `done` says that what he asked was done whole and
 `say` only confirms it: a radio with a screen already shows his words in the chat, so it shows `say` only when
 `done` is not set. `say` is spoken back and `listen` asks for the
-microphone again. `ask` lists the agents his words could be for when the tower could not tell. `elsewhere` is the id of one
+microphone again. `ask` lists the agents his words could be for when the tower could not tell. `ask_all`, added within
+`airband.radio/9`, says the tower read them as for every agent in `ask` and held them to check, because he did not
+call on those agents together outright (the routing model's typed `outright` answer): the radio offers to send them
+to all of these, beside picking one. Words he did call on several with (everyone, or a team by its name) go to them
+without asking. `elsewhere` is the id of one
 of `others`: the radio sends his words to that computer. `question` is the id of something the tower asked
 him back ("Which project is that for?"); what he says next carries it as `answers`. `undelivered` says, by kind,
 that his words did not reach everyone they were for: `{ "why": "missed", "missed": [{ agent, why }] }` with `why`
@@ -324,7 +330,7 @@ Chat mode and the rest:
 | `POST /v1/radio/teams` | `{ teams?: [{ key, name?, at }], moves?: [{ from, to, agent?, at }] }` → `Done` | New in `airband.radio/9`. His choices about his teams, the same for every computer, sent whole by his phone to each computer whenever one changes and again to one that was not reached, the way his other settings are (`intents.json`). `teams` is what he called each team, by its key; `moves` is where he put the agents opened in a project's folder (`from`, a key) — in the team whose key is `to` — with `agent` the one he moved. `at` is when he chose, in milliseconds since 1970. The tower keeps, for each key and for each `from`, the one with the latest `at` (at the same moment, the greater), so every computer comes to the same whatever order it is told in, and what two of his radios said is joined, not replaced; the newest 400 of each are kept. It renames every team of its own with that key (unless another team of his, here or on another computer, with another key has the name), and moves its agents whose folder has the key `from` to its team with the key `to`, making one (called what he called it, else by the key) when it has none: every such agent he did not place himself, and `agent` whatever he did with it, now and as each comes. A choice holds nothing he says in the log. A tower from before it answers not found, and the phone does not ask it again until his choices change. A team record keeps each choice as a field of its own, so more can be added the same way (how a team looks) without changing these. |
 | `POST /v1/radio/team` | `{ agent, to }` → `{ callsign, team, team_key? }`, or a refusal (`to` is `{ team: { id } }` or `{ new: { name } }`) | Put an agent in another team, one that exists or a new one. A name he gave the agent goes with it; a number is replaced by the next free one there. |
 | `POST /v1/radio/team/rename` | `{ team, to }` → `{ team }`, or a refusal | Rename one of his teams, by its id. `team` is the name as the tower writes it. |
-| `POST /v1/radio/agent/rename` | `{ agent, to }` → `{ callsign }`, or a refusal | New in `airband.radio/9`. Give an agent a name of its own: `to` is what follows its team's name, typed with the team's name in front or without (`Callsign::given`: letters and numbers, 32 at most; a number alone numbers it). Refused, with why, when another agent here or on another of his computers is called that. The roster carries the new name to every radio, and what he says reaches it by that name. The tower remembers it, so the agent is called it again when it comes back (a restart, a resumed session), until its tool gives its session a new title. |
+| `POST /v1/radio/agent/rename` | `{ agent, to }` → `{ callsign }`, or a refusal | New in `airband.radio/9`. Give an agent a name of its own: `to` is what follows its team's name, typed with the team's name in front or without (`Callsign::given`: letters and numbers, 32 at most; a number alone numbers it). Typed with it in front, the callsign has `with_team` and is shown so. Refused, with why, when another agent here or on another of his computers is called that. The roster carries the new name to every radio, and what he says reaches it by that name. The tower remembers it, so the agent is called it again when it comes back (a restart, a resumed session), until its tool gives its session a new title. |
 | `POST /v1/radio/folders` | `{ under }` → `{ path, shown, up, folders, team, has_team }`, or a refusal | The folders inside one on this computer, by name and without the hidden ones, for choosing where a new agent works. `under` empty is his home folder, where the walk starts; `up` is the folder above, and is left out at the top of the disk. `team` is the team that works in this folder, or the name a team there would have; `has_team` says one works there already, and a new agent joins it. Any folder can be walked to, on any disk. |
 | `GET /v1/radio/recent` | → `{ folders: [{ folder, shown, name, team, tools, at }], projects, projects_shown }` | The folders the coding tools on this computer have had sessions in, newest first, read from each tool's own records, then his teams no tool has a record of. `name` is the team an agent started there is in, `team` the id of the team that works there, if one does, `tools` the tools by id, `at` when the last session was. Folders that are gone, and ones in the temporary folders, are left out. `projects` is the folder new projects are made and cloned in (`~/airband` unless set with `airband projects`), whole, whether or not it is there yet: a `POST /v1/radio/project` with `make` and this folder makes it first. `projects_shown` is the same as he reads it. Both empty from an older tower. |
 | `POST /v1/radio/project` | `{ name, folder, make, tool }` → `{ say, team, id }`, or a refusal | Start an agent in a folder: in a new team of this name, or as another agent of the team that already works there. The name is written as a callsign is (letters and numbers, 24 at most); `make` makes the folder first; `team` is the name as the tower writes it, `id` the team's id. |
@@ -468,9 +474,14 @@ moment the message stops being news (heard, seen, a newer line, his answer, the 
 again then (its `rev` moves on), so a radio's own copy of what is news (the phone's dashboard tile) follows it.
 
 `peer`, added within `airband.radio/9`, is on a quiet line that is a message between agents on two of his
-computers (`airband.peer/1`): `{ thread, agent?, own_answer? }`. `thread` is the conversation (A2A's `contextId`),
+computers (`airband.peer/1`): `{ thread, agent?, own_answer?, wrote?, writer?, reader? }`. `thread` is the conversation (A2A's `contextId`),
 which `GET thread/{id}` has whole; `agent` the agent on this computer that asked or was asked; `own_answer` says it
-is that agent's answer, which its chat already has as its own line. The same message is a line on both computers
+is that agent's answer, which its chat already has as its own line; `wrote` that it is the one that asked, where
+otherwise it is the one asked. With either, `agent` is who wrote the line, and what he answers to the line on his
+phone goes to that agent, on the computer that has it. `writer` and `reader` are the agent that wrote it and the
+one it was written to, each `{ computer, agent, id?, here? }`: the computer as this one calls it, the agent's name
+there, its id there when this computer knows it, and `here` when it is on this computer. A radio draws the line's
+header from them; the line's `from` is the same in words, for what is said of it rather than drawn. The same message is a line on both computers
 under one id: the phone shows it once, in the chat of the agent on each that asked or was asked, and opens the
 conversation from it. Kept only while the tower runs, as the conversations are.
 
@@ -484,8 +495,12 @@ Nothing is decided by matching his words.
   agent, or says he wants a new one: "with fable high, find out why checkout is slow". Only a project the tower
   knows and names a launcher lists are taken from its answer. When it is not sure, the tower asks "Who is that
   for?" and gives the candidates in `ask`.
+- With `began_after`, the model is shown that agent first, marked as the last to write to him before he began,
+  and told to read his words as for it unless they name another agent or are plainly about something else; it
+  says which in its typed answer. When it is not sure and nothing points away from that agent, his words go to
+  it rather than asking him. Read as for several agents, he is still asked (`ask_all`).
 - When no model answers: with one agent running and no way to start another it is for that one; otherwise he
-  is asked.
+  is asked, with the agent of `began_after` offered first.
 
 What a button does is never sent as words. An utterance carries it in `act`, as what it is:
 
@@ -502,6 +517,10 @@ shows for a button: "/poke", "Allow" or "launch shop" typed or said are words fo
 
 A callsign is the project's folder name plus a number in order of arrival ("shop one"), unless he named the
 session himself: then it is the project plus that name ("shop 2" → shop two, "removals" → warehouse removals).
+As typed parts a callsign is `{ project, number, named, with_team? }`: `number` is what follows the project's name,
+`named` says it is a name and not a number the tower handed out, and `with_team` (new within `airband.radio/9`,
+left out while false and for a radio of 8) says he gave the name with the team's name in front ("ff pc" in team
+ff), so it is shown whole as he gave it and never by `number` alone. A reader without it shows a name of its own.
 For Claude Code the name is the one given to `/rename` or to `/remote-control <name>`. A session that holds a
 number someone's name asks for moves to the next free one.
 
