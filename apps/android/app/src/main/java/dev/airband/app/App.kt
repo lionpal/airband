@@ -103,7 +103,7 @@ fun App(radio: Radio) {
                 Header(radio, view, paired)
                 if (!paired) Unpaired(radio) else Below(radio, view!!)
             }
-            if (paired) Drawer(radio, view!!)
+            if (paired) Drawer(radio, view!!) { radio.tell("Settings comes next on Android.", NoteLevel.INFO) }
         }
     }
 }
@@ -438,35 +438,6 @@ private fun TypingRow(radio: Radio, view: DeskView, draft: String, onDraft: (Str
         val empty = draft.isBlank()
         Box(Modifier.size(54.dp).clip(CircleShape).background(if (empty) Palette.raised else Palette.ink).clickable(onClick = send), contentAlignment = Alignment.Center) {
             Icon(if (empty) Icons.Filled.Mic else Icons.Filled.ArrowUpward, if (empty) "Back to talking" else "Send", tint = if (empty) Palette.ink else Palette.ground, modifier = Modifier.size(26.dp))
-        }
-    }
-}
-
-/// The list of his agents as a drawer from the left: everyone, every team, and each agent in it (AgentsMenu.swift).
-@Composable
-private fun Drawer(radio: Radio, view: DeskView) {
-    if (!view.agentsOpen) return
-    Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)).clickable { radio.showAgents(false) })
-        Column(Modifier.fillMaxHeight().width(340.dp).background(Palette.card).verticalScroll(rememberScrollState()).padding(top = 16.dp)) {
-            Text("Everyone", color = Palette.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth().clickable { radio.look(); radio.showAgents(false) }.padding(horizontal = 18.dp, vertical = 12.dp))
-            view.rooms.forEach { room ->
-                Row(Modifier.fillMaxWidth().clickable { radio.look(room = room.id); radio.showAgents(false) }.padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StateDot(room.state, room.working)
-                    Text(room.name, color = Palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.underline(Palette.team(room.colour)).padding(bottom = 3.dp))
-                }
-                room.members.forEach { a ->
-                    Row(Modifier.fillMaxWidth().clickable { radio.look(room = room.id, agent = a.id); radio.showAgents(false) }.padding(start = 34.dp, end = 18.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Badge(a.badge, room.colour, 24.dp)
-                        Column(Modifier.weight(1f)) {
-                            Text(a.callsign, color = Palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                            a.doing?.let { Text(it, color = Palette.quiet, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                        }
-                        StateDot(a.state)
-                        Unread(a.unread)
-                    }
-                }
-            }
         }
     }
 }
