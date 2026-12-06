@@ -37,6 +37,19 @@ struct OnboardingView: View {
                 // already using airband on his phone: no choices here, only the code for the phone to scan
                 ScrollView {
                     JoinShow(role: .joiner) { joining = false; if model.paired { finish() } }.padding(.top, 24)
+                    #if os(macOS)
+                    // away from the Mac his phone can't scan it: the invitation his phone made, pasted, does the same
+                    if model.join?.stage == .showing {
+                        Button {
+                            wrong = model.pairPasted()
+                        } label: {
+                            Label(Words.pasteLink, systemImage: "doc.on.clipboard").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.ink)
+                                .frame(maxWidth: .infinity, minHeight: 44).background(Palette.raised, in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        .buttonStyle(.plain).keyboardShortcut("v").padding(.top, 18)
+                        if let wrong { Text(wrong).font(.footnote).foregroundStyle(.red).padding(.top, 6) }
+                    }
+                    #endif
                 }
                 .scrollIndicators(.hidden)
             } else if let run { screen(run) }
