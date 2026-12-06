@@ -124,6 +124,25 @@ class Radio private constructor(context: Context) : DeskHost {
         return back
     }
 
+    /// The big button: open the microphone, or send what he said. What he says answers the message he picked, if
+    /// he picked one; otherwise the tower works out who it is for. The core says whether the microphone opens or
+    /// closes, and opens the phone's audio itself (`recordStart`). Nothing is sent because he stopped talking.
+    fun talk() {
+        val v = view ?: return
+        // not while the core says it stays shut: the listening model he chose is getting ready
+        if (v.mic == uniffi.airband_radio.MicState.SHUT && !v.micOpens) return
+        val tap = desk.talk(null, v.focus.room, v.focus.agent)
+        if (tap == uniffi.airband_radio.MicTap.OPENED) { hearing = ""; sound.stopPlaying() }
+        refresh()
+    }
+
+    /// He took back what he was saying: the microphone closes and nothing is sent.
+    fun cancelTalk() {
+        desk.cancelTalk()
+        hearing = ""
+        refresh()
+    }
+
     fun tap(m: ChatMessage, tapped: Tapped) = call("It was not sent.") { desk.tap(m.id, tapped) }
     fun openWhole(m: ChatMessage) { desk.openWhole(m.id); refresh() }
     fun reconnect() = background { desk.reconnect() }

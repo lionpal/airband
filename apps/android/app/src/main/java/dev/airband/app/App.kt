@@ -22,6 +22,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Mic
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -149,24 +157,35 @@ private fun Line(radio: Radio, m: ChatMessage) {
     }
 }
 
-/// The answers a question offers: a tap sends one.
+/// The answers a question offers, as the core lays them out for every host: a tap sends one.
 @Composable
 private fun Options(radio: Radio, m: ChatMessage) {
     Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        m.options.forEachIndexed { i, option ->
-            val recommended = m.recommended?.toInt() == i
+        uniffi.airband_radio.answerButtons(m.permission, m.options, m.recommended).forEach { b ->
             Button(
-                onClick = { radio.tap(m, uniffi.airband_radio.Tapped.Option(i.toUInt())) },
-                colors = ButtonDefaults.buttonColors(containerColor = if (recommended) Palette.signal.copy(alpha = 0.25f) else Palette.raised, contentColor = Palette.ink),
-            ) { Text(option) }
+                onClick = { radio.tap(m, b.tapped) },
+                colors = ButtonDefaults.buttonColors(containerColor = if (b.recommended) Palette.signal.copy(alpha = 0.25f) else Palette.raised, contentColor = Palette.ink),
+            ) { Text(b.words) }
         }
     }
 }
 
-/// The box he types in, and its send button.
+/// The box he types in with its send button; while it is empty, the microphone.
 @Composable
 private fun Composer(radio: Radio, view: DeskView) {
     var text by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    // the phone's own leave to use the microphone, asked for the first time he taps it
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) radio.talk() }
+    val talking = view.mic != uniffi.airband_radio.MicState.SHUT
+    if (talking) {
+        Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { radio.cancelTalk() }) { Icon(Icons.Filled.Close, contentDescription = Words.feed.cancel, tint = Palette.soft) }
+            Text(radio.hearing.ifEmpty { "…" }, color = Palette.ink, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
+            Big(Palette.ask) { radio.talk() }
+        }
+        return
+    }
     Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
         TextField(
             text, { text = it },
@@ -174,8 +193,24 @@ private fun Composer(radio: Radio, view: DeskView) {
             modifier = Modifier.weight(1f).clip(RoundedCornerShape(22.dp)),
             colors = TextFieldDefaults.colors(focusedContainerColor = Palette.field, unfocusedContainerColor = Palette.field, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
         )
-        IconButton(onClick = { val back = radio.send(text); text = back ?: "" }, enabled = text.isNotBlank()) {
-            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = Words.feed.send, tint = if (text.isNotBlank()) Palette.signal else Palette.dim)
+        Spacer(Modifier.width(8.dp))
+        if (text.isNotBlank()) {
+            IconButton(onClick = { val back = radio.send(text); text = back ?: "" }) {
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = Words.feed.send, tint = Palette.signal)
+            }
+        } else {
+            Big(Palette.signal) {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) radio.talk()
+                else ask.launch(Manifest.permission.RECORD_AUDIO)
+            }
         }
+    }
+}
+
+/// The microphone button: green to start talking, amber while he talks (a tap sends what he said).
+@Composable
+private fun Big(colour: Color, onTap: () -> Unit) {
+    Box(Modifier.size(52.dp).clip(CircleShape).background(colour).clickable(onClick = onTap), contentAlignment = Alignment.Center) {
+        Icon(Icons.Filled.Mic, contentDescription = "Talk", tint = Color.Black)
     }
 }
