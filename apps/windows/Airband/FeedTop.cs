@@ -112,7 +112,9 @@ sealed partial class FeedPanel
         foreach (var m in view.Feed)
         {
             // he reads every message whole (Settings): a long one's whole text is fetched as it is shown
-            if (m.Long && ShowWhole.On && !view.Whole.ContainsKey(m.Id)) radio.Desk.OpenWhole(m.Id);
+            // he reads every message whole (Settings), or the core says it opens whole: a long one's whole text is
+            // fetched as it is shown
+            if (m.Long && (m.His ? ShowWhole.On : LineState.Opens(m)) && !view.Whole.ContainsKey(m.Id)) radio.Desk.OpenWhole(m.Id);
             var mine = latest?.Message == m.Id ? latest : null;
             var follows = following.Contains(m.Id);
             fresh.Add(Kept(m.Id, MessageCard.Shape(m, view, picked == m.Id, mine, follows), () => MessageCard.Build(radio, m, view, picked == m.Id, mine, follows)));

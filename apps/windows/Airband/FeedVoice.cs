@@ -71,15 +71,11 @@ sealed partial class FeedPanel
         aimedAt.Children.Add(aimedBadge);
         aimedAt.Children.Add(aimedName);
         // the composer's line of whom he answers: the badge goes before it, as on the Mac's status line
-        if (line.Parent is Panel said) said.Children.Insert(0, lineBadge);
+        lineRow.Children.Insert(0, lineBadge);
         AutomationProperties.SetName(heard, Spoken.EditHeard);
-        // a click on his words closes the microphone and puts them in the box, to finish by hand
-        heard.Click += (_, _) =>
-        {
-            box.Text = radio.CancelTalk();
-            box.Focus(FocusState.Programmatic);
-            box.SelectionStart = box.Text.Length;
-        };
+        // a click on his words closes the microphone and puts them in the box, once made out, to finish by hand
+        // (ComposerTo.cs): the keyboard button's way, so his last words are never lost there
+        heard.Click += (_, _) => ToKeyboard();
         micProblem.Message = "";
         var open = new Button { Content = Radio.SoundWording.OpenSettings };
         open.Click += async (_, _) =>
@@ -252,7 +248,7 @@ sealed partial class FeedPanel
             lineBadge.Child = badge is { } l ? Marks.Badge(l.Item1, l.Item2, 16) : null;
         }
         AutomationProperties.SetName(aimedAt, view.Composer.To is { } to ? $"to {to}" : "");
-        lineBadge.Visibility = view.Composer.ShowsTo && badge != null && view.Composer.Line != null && !hearing && !speaking ? Visibility.Visible : Visibility.Collapsed;
+        lineBadge.Visibility = view.Composer.ShowsTo && badge != null && view.Composer.Line != null && !hearing && !speaking && !SendToShown(view) ? Visibility.Visible : Visibility.Collapsed;
         catchingUp.Text = Spoken.CatchingUp;
         catchingUp.Visibility = hearing && radio.Behind != null ? Visibility.Visible : Visibility.Collapsed;
 
