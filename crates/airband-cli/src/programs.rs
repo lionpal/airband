@@ -310,7 +310,6 @@ pub(crate) fn missing(shell: &Path, unfound: &[Program]) -> String {
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     fn home(name: &str) -> PathBuf {
         let home = std::env::temp_dir().join(format!("airband-programs-{name}-{}-{}", std::process::id(), config::random_hex(4)));
         airband_io::files::make_folder(&home).unwrap();

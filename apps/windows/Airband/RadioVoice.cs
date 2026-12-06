@@ -186,9 +186,10 @@ sealed partial class Radio
         Voiced();
         Task.Run(() =>
         {
-            var wav = Desk.TakeSound(id);
+            // read a few seconds at a time as it plays, never whole: nothing when it is longer than a take can be
+            var take = Desk.TakeClip(id);
             // the speaker is set up here, off the window's thread
-            var refused = wav == null ? Sound.ClipRefused.Unreadable : Sound.PlayClip(wav, () => ui.TryEnqueue(() =>
+            var refused = take == null ? Sound.ClipRefused.Unreadable : Sound.PlayClip(take, (from, length) => Desk.TakeClipPart(id, from, length), () => ui.TryEnqueue(() =>
             {
                 if (PlayingTake == id) { PlayingTake = null; Voiced(); }
             }));

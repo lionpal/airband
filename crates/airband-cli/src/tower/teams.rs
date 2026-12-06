@@ -521,7 +521,7 @@ mod tests {
         let mut inner = Inner::default();
         inner.here = "mini".into();
         inner.check_in(&agent("b", &shop)).unwrap();
-        let theirs = Callsign { project: "shop".into(), number: "one".into(), named: false };
+        let theirs = Callsign { project: "shop".into(), number: "one".into(), named: false, with_team: false };
         let same = KeyedTeam { name: "shop".into(), key: TeamKey::Remote("github.com/him/shop".into()) };
         inner.taken_elsewhere(std::slice::from_ref(&theirs), std::slice::from_ref(&same));
         let team = inner.find("b").unwrap().team.clone();

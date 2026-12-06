@@ -22,6 +22,12 @@ pub(crate) fn use_account(harness: &str, id: &str) -> Result<std::thread::JoinHa
     (book(harness)?.switch)(id)
 }
 
+/// Saved logins sealed by this machine's id alone, sealed again under a secret of his own where this run has one
+/// (only Claude Code's are saved by airband). True when they were.
+pub(crate) fn strengthen_saved_logins() -> Result<bool, String> {
+    tools::claude_code::accounts::strengthen()
+}
+
 /// Where a tool row's identity sources are looked for on this computer, and how its tool's environment and
 /// keychain items are read. Tests give throwaway folders and stand-ins.
 pub(crate) struct Looking<'a> {
