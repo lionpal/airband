@@ -190,7 +190,7 @@ pub mod at {
         Folders: Post "/v1/radio/folders", Nothing, FoldersAsk => crate::radio::Folders;
         Recent: Get "/v1/radio/recent", Nothing, Nothing => crate::radio::Recent;
         Project: Post "/v1/radio/project", Nothing, NewProject => ProjectMade;
-        TakeOver: Post "/v1/radio/takeover", Nothing, crate::radio::TakeOver => Done;
+        TakeOver: Post "/v1/radio/takeover", Nothing, crate::radio::TakeOver => crate::radio::TakeOverAnswer;
         GiveBack: Post "/v1/radio/giveback", Nothing, crate::radio::GiveBack => crate::radio::GivenBack;
         Move: Post "/v1/radio/move", Nothing, crate::peer::local::Move => Done;
         Stop: Post "/v1/radio/stop", Nothing, StopAgent => Done;

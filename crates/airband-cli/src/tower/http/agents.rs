@@ -1,10 +1,12 @@
 //! What a radio does to one agent: take it over, stop it, end it, let a question go, answer a request.
 use super::*;
 
-/// He asked the tower to take over an agent he started in a terminal.
+/// He asked the tower to take over an agent he started in a terminal. Answered as soon as it is under way, or at
+/// once with why it cannot be: ending its terminal session and carrying it on here takes longer than a radio
+/// waits, so how that ends is said on the roster ([`held::take_over`]).
 pub(super) async fn takeover(State(app): State<Arc<App>>, Sent(to): Sent<at::TakeOver>) -> Answer<at::TakeOver> {
-    held::take_over(&app, &to.agent).await.map_err(|why| no(why.said()))?;
-    done()
+    held::take_over(&app, &to.agent).map_err(|why| no(why.said()))?;
+    Ok(Json(airband_core::radio::TakeOverAnswer { under_way: true }))
 }
 
 /// He asked for an agent airband runs back in a terminal of his own ([`held::give_back`]).

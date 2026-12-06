@@ -125,9 +125,10 @@ impl Radio {
     }
 
     /// Have the tower take over an agent he started in a terminal: that session ends there and carries on in a
-    /// process the tower holds. Blocks: call it off the main thread.
-    pub(crate) fn take_over(&self, agent: String) -> Result<(), RadioError> {
-        self.done::<at::TakeOver>(&airband_core::radio::TakeOver { agent: agent.into() })
+    /// process the tower holds. Blocks: call it off the main thread. Ok says whether it is only under way, with
+    /// how it ends to come on the roster; a tower from before that answered once it was done.
+    pub(crate) fn take_over(&self, agent: String) -> Result<airband_core::radio::TakeOverAnswer, RadioError> {
+        Ok(self.link.call::<at::TakeOver>(None, &Nothing {}, &airband_core::radio::TakeOver { agent: agent.into() })?)
     }
 
     /// Have the tower give an agent it runs back to a terminal of his own: what carries the session on there.

@@ -21,7 +21,7 @@ mod starting;
 #[cfg(test)]
 use carry::*;
 use starting::*;
-pub(super) use carry::{can_take_over, carried_as, carried_on, carry_on, carry_on_moved, holder_for, take_over};
+pub(super) use carry::{being_taken_over, can_take_over, carried_as, carried_on, carry_on, carry_on_moved, holder_for, kept_for_take_over, take_over};
 pub(super) use starting::start;
 pub(super) use back::{Report, end_copies, give_back, gives_back, pass_on, say_back, sorted};
 pub(super) use crate::hold::NotStarted;
@@ -128,10 +128,11 @@ pub(super) async fn flush(app: &Arc<App>, id: &str) {
         waiting
     };
     let words = waiting.iter().map(|q| q.words.as_str()).collect::<Vec<_>>().join("\n\n");
-    let told = tell(app, id, &words, &waiting.iter().map(|q| q.line.clone()).collect::<Vec<_>>()).await;
+    // through the tower's ways in, as his words to a held agent go when it is not busy ([`tell`] here)
+    let told = deliver::deliver(app, &Deliver::Held, id, &words, &waiting.iter().map(|q| q.line.clone()).collect::<Vec<_>>()).await;
     let mut inner = app.change();
     match told {
-        Ok(()) => {
+        Ok(_) => {
             for Queued { line, .. } in &waiting {
                 // a line said to several waits until the last of them has it
                 if inner.sessions.iter().any(|s| s.queue.iter().any(|q| q.line == *line)) {
@@ -434,13 +435,225 @@ mod tests {
         let roster = |app: &Arc<App>| app.read().roster_entries(&Holding::default()).into_iter().find(|r| r.id.as_str() == "a").and_then(|r| r.taking_over);
         assert_eq!(roster(&app), None);
         // no launcher here runs this tool's agents
-        assert_eq!(take_over(&app, "a").await, Err(TakeOverFailed::NoLauncher { tool: "no-such-tool".into() }));
+        assert_eq!(take_over(&app, "a"), Err(TakeOverFailed::NoLauncher { tool: "no-such-tool".into() }));
         assert_eq!(roster(&app), Some(TakingOver::Failed { why: TakeOverFailed::NoLauncher { tool: "no-such-tool".into() } }));
         // one that is not running is said as that
-        assert_eq!(take_over(&app, "gone").await, Err(TakeOverFailed::NotRunning));
+        assert_eq!(take_over(&app, "gone"), Err(TakeOverFailed::NotRunning));
         // under way, it says so
         app.change().taking_over.insert("a".into(), TakingOver::Taking);
         assert_eq!(roster(&app), Some(TakingOver::Taking));
+    }
+
+    /// What a take-over reads and starts, stood in for: it ran with nothing set, and its holder is there at once,
+    /// or never (`fails`).
+    struct StandIn {
+        fails: Option<String>,
+    }
+
+    impl Carrier for StandIn {
+        fn ran(&self, _agent: &Agent) -> crate::adapters::Ran {
+            use crate::adapters::Said;
+            crate::adapters::Ran { model: Said::Unset, effort: Said::Unset, mode: Said::Unset }
+        }
+        fn start<'a>(&'a self, _app: &'a Arc<App>, _kept: &'a Kept) -> edges::Boxed<'a, Result<Started, NotStarted>> {
+            Box::pin(async move {
+                match &self.fails {
+                    Some(why) => Err(why.clone().into()),
+                    None => Ok(Started { session: None, offers: Default::default() }),
+                }
+            })
+        }
+    }
+
+    fn stand_in() -> Arc<dyn Carrier> {
+        Arc::new(StandIn { fails: None })
+    }
+
+    /// A process that takes as long as the test likes to end once asked: alive until `gone`.
+    #[derive(Default)]
+    struct Slow {
+        asked: std::sync::atomic::AtomicBool,
+        gone: std::sync::atomic::AtomicBool,
+    }
+
+    impl edges::procs::Procs for Slow {
+        fn alive(&self, _pid: u32) -> bool {
+            !self.gone.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn terminate(&self, _pid: u32) {
+            self.asked.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        fn start_apart(&self, _run: edges::procs::Run) -> Result<(), String> {
+            Ok(())
+        }
+        fn run(&self, run: edges::procs::Run) -> edges::Boxed<'static, std::io::Result<std::process::Output>> {
+            edges::procs::FakeProcs::ending_after(Some(0)).run(run)
+        }
+        fn run_here(&self, _run: edges::procs::Run) -> bool {
+            true
+        }
+    }
+
+    /// A tower whose launcher "held" carries on agents of the test tool, with these processes and ways in, and
+    /// agent "a" running in a terminal of his in /w/shop, between turns.
+    fn terminal_agent(name: &str, procs: Arc<dyn edges::procs::Procs + Send>, ways: Option<Arc<dyn edges::deliver::Deliverer + Send>>) -> Arc<App> {
+        let held = serde_json::json!({ "harness": "test", "argv": ["true"], "held": { "by": "lines", "fresh": [], "resume": [], "line": "{text}", "stop": "{id}" } });
+        let app = crate::tower::http::tests::app_on(name, serde_json::json!({ "launchers": { "held": held } }), procs, ways);
+        let agent = airband_core::agent::Agent { cwd: Some("/w/shop".into()), pid: Some(42), deliver: Some(Deliver::Command { argv: vec!["never-run".into()] }), ..crate::adapters::agent_with("a", "test") };
+        app.change().check_in(&agent).unwrap();
+        app.change().session("a").unwrap().waiting = true;
+        app
+    }
+
+    fn taking(app: &Arc<App>) -> Option<airband_core::radio::TakingOver> {
+        app.read().roster_entries(&Holding::default()).into_iter().find(|r| r.id.as_str() == "a").and_then(|r| r.taking_over)
+    }
+
+    fn held_now(app: &Arc<App>) -> bool {
+        app.read().find("a").is_some_and(|s| s.agent.deliver == Some(Deliver::Held))
+    }
+
+    async fn until(what: impl Fn() -> bool) -> bool {
+        for _ in 0..500 {
+            if what() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        false
+    }
+
+    /// The case on his PC: a take-over whose terminal process is slow to end. He is answered as soon as it is
+    /// under way, and the roster says so before anything is ended, not once it is all over, by which time his
+    /// radio had stopped waiting. Once it has ended and is carried on, the roster says it is done.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_take_over_is_answered_before_a_slow_process_ends_and_the_roster_says_it_was_done() {
+        use airband_core::radio::TakingOver;
+        let procs = Arc::new(Slow::default());
+        let app = terminal_agent("take-over-slow", procs.clone(), None);
+        // what was said to the radios before this is let go of
+        drop(tokio::time::timeout(Duration::from_millis(10), app.kick.notified()).await);
+        let began = Instant::now();
+        assert_eq!(take_over_by(&app, "a", stand_in()), Ok(()));
+        assert!(began.elapsed() < Duration::from_secs(1), "answered at once");
+        // the roster says it is under way, and the radios are told, from the moment he asked: set before the
+        // slow part is set going
+        assert_eq!(taking(&app), Some(TakingOver::Taking));
+        assert!(tokio::time::timeout(Duration::from_secs(1), app.kick.notified()).await.is_ok(), "the radios were told");
+        assert!(until(|| procs.asked.load(std::sync::atomic::Ordering::SeqCst)).await, "asked to end");
+        assert_eq!(taking(&app), Some(TakingOver::Taking), "under way while it has not ended");
+        assert!(!held_now(&app));
+        // asked again meanwhile, it is still the one under way
+        assert_eq!(take_over_by(&app, "a", stand_in()), Ok(()));
+        procs.gone.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(until(|| taking(&app).is_none() && held_now(&app)).await, "done: held, and the roster says nothing more of it");
+        assert!(app.read().log.iter().any(|e| e.full == ON_AIRBAND), "the chat says it is on airband now");
+    }
+
+    /// What can be told at once is answered at once, with its reason, and on the roster too; what fails later
+    /// is said on the roster, with its reason.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_take_over_that_fails_says_why_at_once_or_on_the_roster() {
+        use airband_core::radio::{TakeOverFailed, TakingOver};
+        let app = terminal_agent("take-over-fails", Arc::new(edges::procs::FakeProcs::ending_after(Some(0))), None);
+        // in the middle of its work: not ended under it
+        app.change().session("a").unwrap().waiting = false;
+        app.change().session("a").unwrap().active_at = airband_core::clock::now_ms();
+        assert_eq!(take_over_by(&app, "a", stand_in()), Err(TakeOverFailed::Busy));
+        assert_eq!(taking(&app), Some(TakingOver::Failed { why: TakeOverFailed::Busy }));
+        // between turns, and its holder does not start: it ended, and could not be carried on
+        app.change().session("a").unwrap().waiting = true;
+        assert_eq!(take_over_by(&app, "a", Arc::new(StandIn { fails: Some("the program would not start".into()) })), Ok(()));
+        let failed = TakingOver::Failed { why: TakeOverFailed::NotCarriedOn { why: "the program would not start".into() } };
+        assert!(until(|| taking(&app) == Some(failed.clone())).await, "{:?}", taking(&app));
+        assert!(!held_now(&app));
+    }
+
+    /// One whose process will not end is not waited for without end: past the bound it did not end, and that is
+    /// its reason on the roster.
+    #[tokio::test(start_paused = true)]
+    async fn a_process_that_will_not_end_is_a_take_over_that_did_not_end() {
+        use airband_core::radio::{TakeOverFailed, TakingOver};
+        let app = terminal_agent("take-over-hung", Arc::new(edges::procs::FakeProcs::ending_after(None)), None);
+        let Ok(plan) = checked(&app.read(), &app.cfg(), "a") else { panic!("it can be taken over") };
+        let began = tokio::time::Instant::now();
+        let done = carry_over(&app, &plan, stand_in()).await;
+        assert_eq!(done, Err(TakeOverFailed::DidNotEnd));
+        assert!(began.elapsed() >= Duration::from_secs(20) && began.elapsed() < Duration::from_secs(25), "{:?}", began.elapsed());
+        said_how_it_ended(&app, "a", &done);
+        assert_eq!(taking(&app), Some(TakingOver::Failed { why: TakeOverFailed::DidNotEnd }));
+        assert!(!held_now(&app));
+    }
+
+    /// Asking him something is a place to stop it, as much as between turns: what take over and answer is for.
+    /// It is taken over, and his yes to what it asked in its terminal reaches it, in its turn, carried on here.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_agent_asking_in_its_terminal_is_taken_over_and_his_answer_reaches_it() {
+        let ways = Arc::new(edges::deliver::FakeWays::default());
+        let app = terminal_agent("take-over-asking", Arc::new(edges::procs::FakeProcs::ending_after(Some(0))), Some(ways.clone()));
+        {
+            let mut inner = app.change();
+            let s = inner.session("a").unwrap();
+            s.waiting = false;
+            let s = s.clone();
+            inner.record(Entry { own_session: true, ..Entry::said("q1".into(), &s, Some(Kind::NeedsYou), "Can I delete the old build?".into()) });
+            // stopped at its keyboard to ask, in the middle of its turn
+            assert!(inner.open_ids().contains("q1"));
+        }
+        assert_eq!(take_over_by(&app, "a", stand_in()), Ok(()));
+        assert!(until(|| held_now(&app) && taking(&app).is_none()).await);
+        let said = airband_core::radio::Utterance { text: airband_core::radio::ALLOW.into(), id: "u1".into(), re: Some("q1".into()), act: Some(airband_core::radio::Act::Verdict { allow: true }), ..Default::default() };
+        let reply = crate::tower::route::on_utterance(&app, "phone", airband_core::radio::ALLOW, &said).await;
+        assert!(until(|| crate::lock::held(&ways.0).iter().any(|(a, w)| a == "a" && w.contains("Yes, go ahead."))).await, "{reply:?}: {:?}", crate::lock::held(&ways.0));
+    }
+
+    /// A phone from before a take-over was answered while under way reads that answer as done, and sends his
+    /// answer at once, while the terminal session is still ending. It is kept, reaches nobody meanwhile, and
+    /// goes to the session carried on here once it is there: once.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_answer_sent_while_a_take_over_is_under_way_reaches_the_new_session_once() {
+        let procs = Arc::new(Slow::default());
+        let ways = Arc::new(edges::deliver::FakeWays::default());
+        let app = terminal_agent("take-over-answer-early", procs.clone(), Some(ways.clone()));
+        {
+            let mut inner = app.change();
+            let s = inner.find("a").unwrap().clone();
+            inner.record(Entry { own_session: true, ..Entry::said("q1".into(), &s, Some(Kind::NeedsYou), "Can I delete the old build?".into()) });
+        }
+        assert_eq!(take_over_by(&app, "a", stand_in()), Ok(()));
+        assert!(until(|| procs.asked.load(std::sync::atomic::Ordering::SeqCst)).await);
+        let said = airband_core::radio::Utterance { text: airband_core::radio::ALLOW.into(), id: "u1".into(), re: Some("q1".into()), act: Some(airband_core::radio::Act::Verdict { allow: true }), ..Default::default() };
+        let reply = crate::tower::route::on_utterance(&app, "phone", airband_core::radio::ALLOW, &said).await;
+        assert_ne!(reply.came, airband_core::radio::Came::RequestOver, "{reply:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(crate::lock::held(&ways.0).is_empty(), "nothing goes to the terminal session that is ending");
+        assert_eq!(app.read().find("a").unwrap().queue.len(), 1, "kept, where he can still take it back");
+        procs.gone.store(true, std::sync::atomic::Ordering::SeqCst);
+        let reached = || crate::lock::held(&ways.0).iter().filter(|(a, w)| a == "a" && w.contains("Yes, go ahead.")).count();
+        assert!(until(|| reached() == 1).await, "{:?}", crate::lock::held(&ways.0));
+        assert!(held_now(&app));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(reached(), 1, "once");
+        assert!(app.read().find("a").unwrap().queue.is_empty());
+    }
+
+    /// Words sent while a take-over is under way that then fails go the way they would have gone without it: to
+    /// its terminal session, once.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn words_sent_while_a_take_over_is_under_way_that_fails_go_to_its_terminal() {
+        let procs = Arc::new(Slow::default());
+        let ways = Arc::new(edges::deliver::FakeWays::default());
+        let app = terminal_agent("take-over-words-failed", procs.clone(), Some(ways.clone()));
+        assert_eq!(take_over_by(&app, "a", Arc::new(StandIn { fails: Some("no".into()) })), Ok(()));
+        let said = airband_core::radio::Utterance { text: "and the tests".into(), id: "u1".into(), to: vec!["a".into()], ..Default::default() };
+        crate::tower::route::on_utterance(&app, "phone", "and the tests", &said).await;
+        assert!(crate::lock::held(&ways.0).is_empty());
+        procs.gone.store(true, std::sync::atomic::Ordering::SeqCst);
+        let reached = || crate::lock::held(&ways.0).iter().filter(|(a, w)| a == "a" && w.contains("and the tests")).count();
+        assert!(until(|| reached() == 1).await, "{:?}", crate::lock::held(&ways.0));
+        assert!(!held_now(&app));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(reached(), 1);
     }
 
     #[test]

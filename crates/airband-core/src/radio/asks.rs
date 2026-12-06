@@ -226,7 +226,7 @@ pub struct ProjectMade {
 
 /// `POST takeover`: have the tower take over an agent he started in a terminal of his own. That terminal's
 /// session is ended and the same conversation carried on in a process the tower holds, so his words reach it
-/// as his own. The answer is `Done`, or a [`wire::Refusal`].
+/// as his own. The answer is a [`crate::radio::TakeOverAnswer`] once it is under way, or a [`wire::Refusal`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TakeOver {
     pub agent: crate::ids::AgentId,

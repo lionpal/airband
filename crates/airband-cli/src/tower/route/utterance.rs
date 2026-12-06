@@ -124,6 +124,9 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
 fn button_words(act: Option<&Act>) -> Option<&'static str> {
     match act {
         Some(Act::YourCall) => Some(airband_core::routing::YOUR_CALL),
+        // only one that reached here: an answer to an agent taken over to be answered (`answers_its_own_session`)
+        Some(Act::Verdict { allow: true }) => Some(GO_AHEAD),
+        Some(Act::Verdict { allow: false }) => Some(DO_NOT),
         _ => None,
     }
 }
@@ -157,9 +160,29 @@ async fn leave(app: &Arc<App>, radio: &str, text: &str, said: &airband_core::rad
     if let Some(reply) = permit::answer(app, text, &said.id, re, verdict, &said.picks, on) {
         return Some(reply);
     }
+    // a yes or a no to what it asked in its own session, given once it was taken over (take over and answer):
+    // that session's prompt went with its terminal, so the answer goes to it as words, in its turn
+    if answers_its_own_session(app, re) {
+        return None;
+    }
     // a yes or a no that answers no request for leave answers nothing
     matches!(said.act, Some(Act::Verdict { .. })).then(over)
 }
+
+/// Whether `re` is a line an agent asked in its own session or at its keyboard (its terminal's prompt, which only
+/// an answer there settles) and the tower holds that agent now, or is taking it over: it was taken over to be
+/// answered from here. Given while the take-over is under way, the answer waits for it to be over.
+fn answers_its_own_session(app: &Arc<App>, re: Option<&str>) -> bool {
+    use airband_core::radio::Note;
+    let inner = app.read();
+    let there = |e: &&Entry| e.own_session || matches!(e.note, Some(Note::AtKeyboard | Note::LeaveAtKeyboard));
+    let Some(asked) = re.and_then(|re| inner.log.iter().find(|e| e.id == re)).filter(there) else { return false };
+    asked.agent.as_deref().and_then(|a| inner.find(a)).is_some_and(|s| s.agent.deliver == Some(Deliver::Held) || held::being_taken_over(&inner, &s.agent.id))
+}
+
+/// What an agent taken over to be answered is told for a yes or a no to what it asked in its terminal.
+const GO_AHEAD: &str = "Yes, go ahead.";
+const DO_NOT: &str = "No, don't do that.";
 
 /// A new agent: the answer to "Which project?" asked about an idea just now, or one asked for from a radio's own
 /// screen, which names its team by id and needs no reading. `None` when this is not about a new agent.
