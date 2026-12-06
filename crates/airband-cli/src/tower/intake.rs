@@ -190,6 +190,9 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
         let disk = app.read().disk.clone();
         disk.real(cwd);
     }
+    // words that end a turn answering another computer's agent are its answer there: asked before the state is
+    // held, as the peers' state is never taken inside it
+    let to_peer = matches!(ev.event, Event::Said { .. }) && super::peers::answering(app, &ev.agent.id);
     let mut inner = app.change();
     let id = ev.agent.id.clone();
     if let Some((told, with, upto)) = typed {
@@ -291,7 +294,14 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
             if !with.is_empty() {
                 log(format!("{logged}: {} with what it says next", if with.len() == 1 { "1 picture".to_string() } else { format!("{} pictures", with.len()) }));
             }
-            enqueue_with(&mut inner, &id, false, text, kind.map(Into::into), with, sent.files, None);
+            // an answer to another agent is a note between agents from the start, never a question of his
+            let kind = if to_peer { Some(Kind::Fyi) } else { kind.map(Into::into) };
+            if let Some(line) = enqueue_with(&mut inner, &id, false, text, kind, with, sent.files, None)
+                && to_peer
+                && let Some(e) = inner.log.iter_mut().find(|e| e.id == line)
+            {
+                e.answers_peer = true;
+            }
         }
         Event::Picture { shown, .. } => {
             let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
@@ -396,8 +406,9 @@ pub(super) fn enqueue(inner: &mut Inner, agent_id: &str, notice: bool, full: Str
 
 /// The same, with files that have no picture, each a chip in the line he can open ([`sent`]).
 #[expect(clippy::too_many_arguments, reason = "enqueue's own, and the files")]
-pub(super) fn enqueue_with(inner: &mut Inner, agent_id: &str, notice: bool, full: String, kind: Option<Kind>, pictures: Vec<airband_core::radio::Picture>, files: Vec<airband_core::radio::SentFile>, note: Option<Note>) {
-    let Some(session) = inner.find(agent_id).cloned() else { return };
+/// Its line's id, when the agent is here to have one.
+pub(super) fn enqueue_with(inner: &mut Inner, agent_id: &str, notice: bool, full: String, kind: Option<Kind>, pictures: Vec<airband_core::radio::Picture>, files: Vec<airband_core::radio::SentFile>, note: Option<Note>) -> Option<String> {
+    let Some(session) = inner.find(agent_id).cloned() else { return None };
     // only the latest thing each agent said is worth hearing
     inner.supersede(agent_id, notice);
     log(format!("{}: {} queued ({} characters)", short_id(agent_id), if notice { "notice" } else { "message" }, full.chars().count()));
@@ -407,7 +418,8 @@ pub(super) fn enqueue_with(inner: &mut Inner, agent_id: &str, notice: bool, full
     inner.links.said(agent_id, &id, &full);
     // the line is its own place in the reading queue (a key in it is masked as it is recorded, so the copy a
     // model reads to shorten it has none either)
-    inner.record(Entry { pictures, files, short, notice, note, aloud: Aloud::Waiting, ..Entry::said(id, &session, kind, full) });
+    inner.record(Entry { pictures, files, short, notice, note, aloud: Aloud::Waiting, ..Entry::said(id.clone(), &session, kind, full) });
+    Some(id)
 }
 
 #[cfg(test)]

@@ -323,6 +323,7 @@ impl Store {
                 files: read_json(seq, "files", column("files")?).unwrap_or_default(),
                 // a conversation between computers is kept only while the tower runs
                 peer: None,
+                answers_peer: false,
             })
         });
         let Some(rows) = Self::warn("reading messages", rows) else { return Vec::new() };

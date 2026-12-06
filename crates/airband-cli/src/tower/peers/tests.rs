@@ -270,6 +270,42 @@ async fn a_request_to_start_an_agent_puts_his_card_while_he_has_not_let_agents_s
     let _ = std::fs::remove_dir_all(folder.parent().unwrap());
 }
 
+/// pc bb airband 2 answering airband 1, the Mac's agent: the words that end its turn go back to airband 1 as its
+/// answer. Its own line in his chat is a note between agents from the start, whatever its tool called it, and
+/// stays one once read: never a question of his, so never something his words are taken to answer. What it says
+/// in the turn after, its own, is an ordinary line to him.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agents_answer_to_another_computers_agent_is_a_note_never_a_question_to_him() {
+    use airband_core::agent::{AgentEvent, Attention, Event};
+    let (app, ways) = tower("peer-answer-note");
+    agent(&app, "a2", "/w/airband");
+    let t = sent_task(&app, send("airband", 1, "Can you run the Windows build?", "th1")).await;
+    until(|| !crate::lock::held(&ways.0).is_empty() && answering(&app, "a2")).await;
+    let a2 = app.read().find("a2").unwrap().agent.clone();
+    let said = |id: &str, text: &str| AgentEvent { id: id.into(), ..AgentEvent::new(a2.clone(), Event::Said { text: text.into(), kind: Some(Attention::NeedsYou), turn: None }) };
+    crate::tower::intake::take(&app, said("e1", "Build passed. Want me to publish it?")).unwrap();
+    let line = |words: &str| app.read().log.iter().find(|e| e.full == words).map(|e| (e.kind, e.answers_peer, e.id.clone())).unwrap();
+    let (kind, between, id) = line("Build passed. Want me to publish it?");
+    assert_eq!((kind, between), (Some(Kind::Fyi), true));
+    assert!(!app.read().open_ids().contains(&id), "not a question of his");
+    // what is made of it is a note, as a message between agents is
+    let read = judge::Judged { kind: Kind::NeedsYou, say: "Publish?".into(), cut: false, options: vec!["Yes".into(), "No".into()], recommended: None, read: None, background: false, own_session: false, whole: false };
+    app.change().fill(&id, &read);
+    assert_eq!(line("Build passed. Want me to publish it?").0, Some(Kind::Fyi));
+    {
+        let inner = app.read();
+        assert!(inner.item(inner.entry(&id).unwrap()).peer, "the judge is told it is between agents");
+    }
+    // the task is answered with them
+    let (_, body) = inbound::answer(&app, &pair(), &call(Method::Post, "/v1/peer/a2a", serde_json::to_value(a2a::Request::new("r2", a2a::Call::GetTask(a2a::GetTaskRequest { id: t.id.clone(), history_length: None }))).unwrap())).await;
+    let done: a2a::Task = serde_json::from_value::<a2a::Response>(body).unwrap().read().unwrap();
+    assert_eq!(done.status.message.unwrap().words(), "Build passed. Want me to publish it?");
+    // its next turn is its own: a line to him
+    crate::tower::intake::take(&app, said("e2", "Should I tag 0.9.31?")).unwrap();
+    let (kind, between, _) = line("Should I tag 0.9.31?");
+    assert_eq!((kind, between), (Some(Kind::NeedsYou), false));
+}
+
 async fn until(what: impl Fn() -> bool) {
     for _ in 0..250 {
         if what() {

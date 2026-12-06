@@ -960,6 +960,131 @@ mod tests {
         assert!(latest[2].starts_with("- 1. ") && latest[2].ends_with("143 adds the Settings fix; I'll upload it next."), "{latest:?}");
     }
 
+    /// A routing model that answers `answer`, and writes the question it was asked into `asked`: a program every
+    /// system the tower runs on can start.
+    fn stand_in(asked: &std::path::Path, answer: &str) -> Vec<String> {
+        #[cfg(unix)]
+        {
+            vec!["sh".into(), "-c".into(), format!("cat > '{}'; echo '{answer}'", asked.display())]
+        }
+        // A batch file of its own, as cmd reads quotes in a command line as nothing else does. It says it was
+        // asked, not what: what the question holds is looked at where `sh` reads it whole.
+        #[cfg(windows)]
+        {
+            let (answers, script) = (asked.with_extension("answer"), asked.with_extension("cmd"));
+            std::fs::write(&answers, answer).unwrap();
+            std::fs::write(&script, format!("@echo asked> \"{}\"\r\n@type \"{}\"\r\n", asked.display(), answers.display())).unwrap();
+            vec![script.display().to_string()]
+        }
+    }
+
+    /// What he was answered, what reached whom, and the routing model's question (empty when it was never asked),
+    /// for what he said to a tower with these agents (id and folder) and whatever else `setup` puts there.
+    async fn routed(name: &str, answer: &str, agents: &[(&str, &str)], setup: impl FnOnce(&mut Inner), said: airband_core::radio::Utterance) -> (Reply, Vec<(String, String)>, String) {
+        let asked = std::env::temp_dir().join(format!("airband-{name}-{}.txt", crate::config::random_hex(6)));
+        let reader = serde_json::json!({ "summarizer": { "kind": "command", "offer": "own", "argv": stand_in(&asked, answer) } });
+        let ways = Arc::new(crate::tower::edges::deliver::FakeWays::default());
+        let app = crate::tower::http::tests::app_on(name, reader, Arc::new(crate::tower::edges::procs::SystemProcs), Some(ways.clone()));
+        {
+            let mut inner = app.change();
+            for (id, folder) in agents {
+                let a = airband_core::agent::Agent { cwd: Some((*folder).into()), deliver: Some(airband_core::agent::Deliver::Command { argv: vec!["never-run".into()] }), ..crate::adapters::agent_with(*id, "test") };
+                inner.check_in(&a).unwrap();
+            }
+            setup(&mut inner);
+        }
+        let text = said.text.clone();
+        let reply = on_utterance(&app, "radio", &text, &said).await;
+        let reached = ways.0.lock().unwrap().clone();
+        let question = std::fs::read_to_string(&asked).unwrap_or_default();
+        for made in [asked.clone(), asked.with_extension("answer"), asked.with_extension("cmd")] {
+            let _ = std::fs::remove_file(made);
+        }
+        (reply, reached, question)
+    }
+
+    /// One agent's message to another on two of his computers, as the chat records it ([`crate::tower::peers`]):
+    /// a quiet note about the agent here, `a`.
+    fn between(id: &str, a: &str, own_answer: bool, words: &str) -> Entry {
+        let peer = airband_core::radio::PeerLine { thread: "th1".into(), agent: Some(a.into()), own_answer, wrote: !own_answer, writer: None, reader: None };
+        Entry { id: id.into(), from: "mac · airband 1 → pc-bb · pc bb airband 2".into(), kind: Some(Kind::Fyi), full: words.into(), peer: Some(peer), ..Entry::default() }
+    }
+    const ASKED: &str = "Can you run the Windows build of 0.9.31?";
+    const ANSWERED: &str = "Build passed on Windows. Want me to publish it?";
+    const QUESTION: &str = "Ship 0.9.31 to TestFlight now?";
+    /// A routing model that would send his words to the second agent listed, sure of it.
+    const SECOND: &str = r#"{"to":[2],"all":false,"sure":true,"outright":false,"not_for_marked":true,"new":null}"#;
+
+    /// What happened to him on 0.9.30: airband 1, on the Mac, asked pc bb airband 2 (on the PC) about the Windows
+    /// build and was answered, then asked him "Ship 0.9.31 to TestFlight now?" on a card. His "No" from the
+    /// card's own microphone or its own keyboard carries the card (`re`, the message he picked by answering it),
+    /// so it goes to airband 1 on the computer that has the card, and no model is asked who it is for.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_answer_from_a_question_card_goes_to_its_asker_and_no_model_is_asked() {
+        let setup = |inner: &mut Inner| {
+            inner.record(between("p1", "a1", false, ASKED));
+            inner.record(between("p2", "a1", false, ANSWERED));
+            let s = inner.find("a1").unwrap().clone();
+            inner.record(Entry { options: vec!["Yes".into(), "No".into()], ..Entry::said("q1".into(), &s, Some(Kind::NeedsYou), QUESTION.into()) });
+        };
+        // from the card's microphone, then from its keyboard
+        for spoken in [true, false] {
+            let said = airband_core::radio::Utterance { text: "No".into(), id: "u1".into(), re: Some("q1".into()), spoken, ..Default::default() };
+            let (reply, reached, question) = routed("route-card", SECOND, &[("a1", "/x/airband"), ("b", "/x/shop"), ("c", "/x/shop")], setup, said).await;
+            assert_eq!(reached.iter().map(|(a, _)| a.as_str()).collect::<Vec<_>>(), ["a1"], "{}", reply.say);
+            assert!(reached[0].1.ends_with("No"), "{reached:?}");
+            assert!(question.is_empty(), "no model is asked: {question}");
+        }
+    }
+
+    /// The same, on the computer his words go to with nobody picked (the PC, which has pc bb airband 2 and not
+    /// airband 1): typed in the box at the bottom, with the card still open. The routing model decides, as for
+    /// anything he types there, and what the two agents said to each other is nowhere in what it is shown: not
+    /// the message, not pc bb airband 2's answer (its own line, which its tool called a question), so neither
+    /// can be taken for something he is answering. Unsure, it leans to airband 1, the one he began after.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn typed_in_the_box_with_a_card_open_the_router_decides_and_never_sees_what_agents_said_to_each_other() {
+        let setup = |inner: &mut Inner| {
+            inner.record(between("p1", "a2", false, ASKED));
+            let s = inner.find("a2").unwrap().clone();
+            inner.record(Entry { answers_peer: true, ..Entry::said("p-said".into(), &s, Some(Kind::NeedsYou), ANSWERED.into()) });
+            inner.record(between("p2", "a2", true, ANSWERED));
+        };
+        let airband_1 = airband_core::radio::Other { id: "a1".into(), callsign: "airband 1".into(), group: "airband".into(), team: airband_core::ids::TeamId::new("/mini/airband"), badge: "A1".into(), said: QUESTION.into(), ago: 30 };
+        let line = airband_core::radio::RecentLine { agent: Some("a1".into()), his: false, to: Vec::new(), said: QUESTION.into(), ago: 30 };
+        let agents = [("a2", "/x/airband"), ("b", "/x/shop"), ("c", "/x/shop")];
+        let unsure = r#"{"to":[],"all":false,"sure":false,"outright":false,"not_for_marked":false,"new":null}"#;
+        let said = airband_core::radio::Utterance { text: "No".into(), id: "u1".into(), others: vec![airband_1.clone()], began_after: Some(airband_core::radio::BeganAfter { message: "q1".into(), agent: "a1".into() }), recent: vec![line], ..Default::default() };
+        let (reply, reached, question) = routed("route-box", unsure, &agents, setup, said).await;
+        assert!(!question.is_empty(), "the router decides");
+        assert_eq!(reply.elsewhere.as_ref().map(|a| a.as_str()), Some("a1"), "{}: {question}", reply.say);
+        assert!(reached.is_empty());
+        assert!(question.contains(QUESTION) && !question.contains(ASKED) && !question.contains(ANSWERED), "{question}");
+        // a radio that sends no lines of its own: this computer's last lines have none of theirs either
+        let said = airband_core::radio::Utterance { text: "No".into(), id: "u2".into(), others: vec![airband_1.clone()], ..Default::default() };
+        let (_, _, question) = routed("route-box-own", unsure, &agents, setup, said).await;
+        assert!(!question.is_empty() && !question.contains(ASKED) && !question.contains(ANSWERED), "{question}");
+        // nor is pc bb airband 2's answer what he began after, though a radio took it for a line to him
+        let said = airband_core::radio::Utterance { text: "No".into(), id: "u3".into(), others: vec![airband_1], began_after: Some(airband_core::radio::BeganAfter { message: "p-said".into(), agent: "a2".into() }), ..Default::default() };
+        let (_, _, question) = routed("route-box-began", unsure, &agents, setup, said).await;
+        assert!(!question.contains(ANSWERED) && !question.contains("wrote to the user last"), "{question}");
+    }
+
+    /// An agent he picked in the box is whom his words go to, card open or not: nothing is read.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_pick_in_the_box_wins_with_a_card_open() {
+        let setup = |inner: &mut Inner| {
+            let s = inner.find("a1").unwrap().clone();
+            inner.record(between("p1", "a1", false, ASKED));
+            inner.record(Entry { options: vec!["Yes".into(), "No".into()], ..Entry::said("q1".into(), &s, Some(Kind::NeedsYou), QUESTION.into()) });
+        };
+        let said = airband_core::radio::Utterance { text: "No".into(), id: "u1".into(), to: vec!["b".into()], ..Default::default() };
+        let (reply, reached, question) = routed("route-pick", SECOND, &[("a1", "/x/airband"), ("b", "/x/shop"), ("c", "/x/shop")], setup, said).await;
+        assert_eq!(reached.iter().map(|(a, _)| a.as_str()).collect::<Vec<_>>(), ["b"], "{}", reply.say);
+        assert!(question.is_empty(), "{question}");
+    }
+
     #[test]
     fn a_button_that_hands_the_question_back_is_worded_by_the_tower_and_no_other_is() {
         assert_eq!(button_words(Some(&Act::YourCall)), Some(airband_core::routing::YOUR_CALL));

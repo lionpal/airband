@@ -484,6 +484,12 @@ pub(in crate::tower) struct ToolsTold {
     said: Vec<String>,
 }
 
+/// The words that end this agent's turn now go to an agent on another computer as its answer: a message from
+/// there that it has is still being worked on, which is what [`turn_ended`] answers with them.
+pub(super) fn answering(app: &App, agent: &str) -> bool {
+    app.peers.look(|st| st.inbound.values().any(|t| t.agent.as_deref() == Some(agent) && t.state == TaskState::Working))
+}
+
 /// His radio's own words started a turn of this agent's: that turn is not a peer's.
 pub(super) fn his_turn(app: &App, agent: &str) {
     app.peers.with(|st| st.turns.remove(agent));

@@ -208,7 +208,8 @@ fn scene(app: &App, radio: &str, re: Option<&str>, room: Option<&str>, began: Op
     }
     let since = inner.log.iter().rposition(|e| e.his).map(|i| i + 1).unwrap_or(0);
     let mut spoken: Vec<(Session, Entry)> = Vec::new();
-    for e in inner.log[since..].iter().rev().filter(|e| e.kind != Some(Kind::Fyi)) {
+    // what agents said to each other is never something he answers: an agent is listed by what it said to him
+    for e in inner.log[since..].iter().rev().filter(|e| e.kind != Some(Kind::Fyi) && !between_agents(e)) {
         if let Some(s) = inner.sender(e).filter(|s| within(s))
             && !spoken.iter().any(|(have, _)| have.agent.id == s.agent.id) {
                 spoken.push((s.clone(), e.clone()));
@@ -236,7 +237,9 @@ fn scene(app: &App, radio: &str, re: Option<&str>, room: Option<&str>, began: Op
     }
     // the agent he began his words after, when it is one he can mean here; its message, when it is this
     // computer's and that agent's
-    let began = began.and_then(|b| {
+    // A line between agents his radio took for one to him (a radio that cannot tell an agent's answer to another
+    // computer's agent from a line to him) is not what he began after.
+    let began = began.filter(|b| !inner.log.iter().any(|e| e.id == b.message.as_str() && between_agents(e))).and_then(|b| {
         let s = all.iter().find(|s| s.agent.id.as_str() == b.agent.as_str())?;
         let said = inner.log.iter().rev().find(|e| e.id == b.message.as_str() && !e.his && inner.sender(e).is_some_and(|by| by.agent.id == s.agent.id));
         Some((s.clone(), said.cloned()))
@@ -249,6 +252,12 @@ fn scene(app: &App, radio: &str, re: Option<&str>, room: Option<&str>, began: Op
 /// How many of the last lines in front of him the model is shown.
 const RECENT_LINES: usize = 8;
 
+/// A line one agent wrote another, on two of his computers: the message itself, or an agent's own words that
+/// answered one. Never one of his to answer, so never what his words are read against.
+fn between_agents(e: &Entry) -> bool {
+    e.peer.is_some() || e.answers_peer
+}
+
 /// This computer's last lines in the room (or everyone's), oldest first, for a radio that did not send its own:
 /// his and its agents' to him; not routine ones, not those between agents.
 fn own_recent(inner: &Inner, room: Option<&str>) -> Vec<airband_core::radio::RecentLine> {
@@ -258,7 +267,7 @@ fn own_recent(inner: &Inner, room: Option<&str>) -> Vec<airband_core::radio::Rec
         .log
         .iter()
         .rev()
-        .filter(|e| e.kind != Some(Kind::Fyi) && e.peer.is_none())
+        .filter(|e| e.kind != Some(Kind::Fyi) && !between_agents(e))
         .filter_map(|e| {
             let agent = e.agent.as_deref().filter(|a| !e.his && in_room(a));
             let his = e.his && (room.is_none() || e.to_agents.iter().any(|a| in_room(a)));

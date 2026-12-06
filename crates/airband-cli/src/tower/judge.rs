@@ -428,7 +428,7 @@ pub(super) async fn detail_by(app: &Arc<App>, model: &dyn Model, id: &str) -> Op
     if let Some(d) = entry.detail {
         return Some(d);
     }
-    let item = Item { notice: false, full: entry.full.clone(), kind: entry.kind, say: entry.short.clone(), asked: None, answers: false, peer: entry.peer.is_some() };
+    let item = Item { notice: false, full: entry.full.clone(), kind: entry.kind, say: entry.short.clone(), asked: None, answers: false, peer: entry.peer.is_some() || entry.answers_peer };
     match detail(model, &item).await {
         Ok(d) => {
             let mut inner = app.change();
