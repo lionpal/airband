@@ -81,7 +81,7 @@ impl Scratch {
     pub(crate) fn hold(&self, name: &str, made: &Value, golden: &str) {
         let mut made = made.clone();
         strings(&mut made, &|s| self.written_down(s));
-        // a hook a tool runs in PowerShell on Windows is written there as PowerShell calls a program
+        // a hook a tool starts with no shell on Windows is written there as its program and arguments apart
         // (`hooks::Shell`): held to the same golden file as the one a Mac's shell runs
         #[cfg(windows)]
         as_on_unix(&mut made);
@@ -188,18 +188,18 @@ pub(crate) fn folders(mut w: Vec<super::Worked>) -> Value {
     w.iter().map(|w| serde_json::json!({ "folder": w.folder, "at": w.at })).collect()
 }
 
-/// A hook written for PowerShell, as the same hook is written for a Mac's shell.
+/// A hook written to be started with no shell, as the same hook is written for a Mac's shell.
 #[cfg(windows)]
 fn as_on_unix(v: &mut Value) {
     match v {
         Value::Object(o) => {
-            if o.get("shell").and_then(Value::as_str) == Some("powershell") {
-                o.remove("shell");
-                if let Some(Value::String(c)) = o.get_mut("command")
-                    && let Some((program, rest)) = c.strip_prefix("& '").and_then(|c| c.split_once("' "))
-                {
-                    *c = format!("\"{}\" {rest}", program.replace("''", "'"));
-                }
+            if o.get("type").and_then(Value::as_str) == Some("command")
+                && let (Some(Value::String(program)), Some(Value::Array(args))) = (o.get("command"), o.get("args"))
+            {
+                let args: Vec<&str> = args.iter().filter_map(Value::as_str).collect();
+                let command = format!("\"{program}\" {}", args.join(" "));
+                o.remove("args");
+                o.insert("command".into(), command.into());
             }
             o.values_mut().for_each(as_on_unix);
         }
