@@ -37,6 +37,7 @@ fn full() -> Feed {
         note: Some(Note::Moved),
         peer: Some(PeerLine { thread: "c1".into(), agent: Some("a1".into()), own_answer: true, wrote: true, writer: Some(PeerEnd { computer: "mac".into(), agent: "shop one".into(), id: Some("a1".into()), here: true }), reader: Some(PeerEnd { computer: "pc".into(), agent: "web one".into(), id: None, here: false }) }),
         whole: true,
+        ended: Some(LeaveEnded { how: RequestEnded::Allowed, asked: "Wants to run `make`.".into(), on: Some(crate::join::ClientKind::Mac), harness: "claude-code".into() }),
     };
     let roster = RosterEntry {
         id: "a1".into(),
@@ -150,7 +151,7 @@ fn a_radio_of_version_8_is_never_sent_a_field_8_does_not_have() {
     // and what 9 added is sent to a radio of 9
     let mut nine = std::collections::BTreeSet::new();
     keys(&serde_json::to_value(full().in_version(9)).unwrap(), "", &mut nine);
-    for added in ["answers[].reply.effect", "answers[].reply.stale_answer", "answers[].reply.ask_all", "roster[].stops", "roster[].taking_over", "roster[].gives_back", "roster[].settings", "roster[].archived", "roster[].hidden", "roster[].renames", "roster[].takes_over", "roster[].callsign.with_team", "roster[].team_key", "roster[].team_key.remote", "roster[].folder_key", "roster[].folder_key.folder", "roster[].team_colour", "messages[].multiple", "messages[].peer", "messages[].peer.thread", "messages[].peer.agent", "messages[].peer.own_answer", "messages[].whole"] {
+    for added in ["answers[].reply.effect", "answers[].reply.stale_answer", "answers[].reply.ask_all", "roster[].stops", "roster[].taking_over", "roster[].gives_back", "roster[].settings", "roster[].archived", "roster[].hidden", "roster[].renames", "roster[].takes_over", "roster[].callsign.with_team", "roster[].team_key", "roster[].team_key.remote", "roster[].folder_key", "roster[].folder_key.folder", "roster[].team_colour", "messages[].multiple", "messages[].peer", "messages[].peer.thread", "messages[].peer.agent", "messages[].peer.own_answer", "messages[].whole", "messages[].ended", "messages[].ended.how", "messages[].ended.asked", "messages[].ended.on", "messages[].ended.harness"] {
         assert!(nine.contains(added), "a feed in version 9 leaves out {added}");
     }
 }

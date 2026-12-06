@@ -288,7 +288,7 @@ fn every_way_a_request_ends_closes_its_line_and_says_whether_the_agent_waits() {
     };
     // he answered: his answer waits to be collected, the line offers nothing more, and the agent goes on
     let line = open(&mut inner, "p1");
-    inner.close_permit("p1", permit::Ended::Answered { allow: true, reason: String::new(), picked: Vec::new() });
+    inner.close_permit("p1", permit::Ended::Answered { allow: true, reason: String::new(), picked: Vec::new(), on: None });
     assert_eq!(inner.permits["p1"].decided, Some(permit::Decided { allow: true, reason: String::new(), picked: Vec::new() }));
     assert!(card(&inner, &line).options.is_empty() && !card(&inner, &line).permission && inner.unheard().next().is_none() && !waits(&mut inner));
     assert_eq!(card(&inner, &line).text, "Wants to run `make`. Allowed.", "and says how he answered");
@@ -308,7 +308,7 @@ fn every_way_a_request_ends_closes_its_line_and_says_whether_the_agent_waits() {
     assert!(card(&inner, &line).options.is_empty() && !inner.permits.contains_key("p4") && inner.unheard().next().is_none() && !waits(&mut inner));
     assert_eq!(card(&inner, &line).text, "Wants to run `make`. It stopped waiting for your answer.", "never that it asks at the keyboard");
     // a request that is already over is not ended twice
-    inner.close_permit("p4", permit::Ended::Answered { allow: true, reason: String::new(), picked: Vec::new() });
+    inner.close_permit("p4", permit::Ended::Answered { allow: true, reason: String::new(), picked: Vec::new(), on: None });
     assert!(!inner.permits.contains_key("p4"));
 }
 
@@ -891,4 +891,75 @@ fn words_of_his_that_have_not_reached_the_agent_are_not_what_it_answers() {
     he_says(&mut inner, "b", "are you still working?");
     let line = queued(&mut inner, "a", Kind::Report, "Still going.");
     assert!(!inner.answers_him(&line));
+}
+
+/// Every way a request for leave stops waiting marks its line at once with how it ended, typed, and sends the
+/// line to every radio again (its change count moves on): it offers no answer, is never open, and says how it
+/// ended as data, what it asked beside it. Nothing here is ever a yes but his own Allow.
+#[test]
+fn a_request_that_stops_waiting_is_marked_how_it_ended_on_every_radio() {
+    use airband_core::join::ClientKind;
+    use airband_core::radio::{LeaveEnded, RequestEnded as How};
+    let mut inner = Inner::default();
+    joins(&mut inner, &agent("a", "/x/shop", None));
+    // asked, then ended by `end`: what every radio is sent of its line
+    fn ends(inner: &mut Inner, permit: &str, end: impl FnOnce(&mut Inner)) -> LeaveEnded {
+        let line = asks_leave(inner, "a", permit, "run `make`");
+        assert!(inner.open_ids().contains(&line) && card(inner, &line).permission, "open while it waits");
+        let before = inner.rev();
+        end(inner);
+        let c = card(inner, &line);
+        assert!(c.rev > before, "every radio is sent it again");
+        assert!(!c.permission && c.options.is_empty() && !c.multiple, "{c:?}");
+        assert!(!inner.open_ids().contains(&line), "it waits on nobody");
+        assert!(!inner.permits.get(permit).is_some_and(|p| p.decided.is_none()), "nothing of it is waiting");
+        c.ended.expect("how it ended, typed")
+    }
+    let answered = |allow: bool, on: Option<ClientKind>| move |inner: &mut Inner| inner.close_permit(if allow { "p1" } else { "p2" }, permit::Ended::Answered { allow, reason: String::new(), picked: Vec::new(), on });
+    // answered here, by him, on which device
+    let allowed = ends(&mut inner, "p1", answered(true, Some(ClientKind::Mac)));
+    assert_eq!((allowed.how, allowed.on, allowed.asked.as_str()), (How::Allowed, Some(ClientKind::Mac), "Wants to run `make`."));
+    let refused = ends(&mut inner, "p2", answered(false, Some(ClientKind::Phone)));
+    assert_eq!((refused.how, refused.on), (How::Refused, Some(ClientKind::Phone)));
+    // settled at the computer, in the tool itself; and every way the harness stops waiting
+    for (permit, end, how) in [
+        ("p3", permit::Ended::SettledThere, How::SettledThere),
+        ("p4", permit::Ended::RefusedByTool, How::RefusedByTool),
+        ("p5", permit::Ended::AtKeyboard, How::AtKeyboard),
+        ("p6", permit::Ended::RanOut, How::RanOut),
+        ("p7", permit::Ended::ToolLost, How::ToolLost),
+        ("p8", permit::Ended::Replaced, How::Replaced),
+        ("p9", permit::Ended::Gone, How::Gone),
+    ] {
+        let ended = ends(&mut inner, permit, |inner| inner.close_permit(permit, end));
+        assert_eq!((ended.how, ended.on), (how, None), "{permit}");
+    }
+    // the tool's hook timed out (the time it gave ran out), with no word from it: the sweep closes it at once
+    let ran_out = ends(&mut inner, "p10", |inner| {
+        inner.permits.get_mut("p10").unwrap().until = Some(airband_core::clock::now_secs().saturating_sub(1));
+        assert!(inner.close_unwaited());
+    });
+    assert_eq!(ran_out.how, How::RanOut);
+    // the agent moved on: its harness stopped asking after it
+    let moved_on = ends(&mut inner, "p11", |inner| {
+        inner.permits.get_mut("p11").unwrap().polled = Instant::now().checked_sub(Duration::from_secs(61)).unwrap();
+        assert!(inner.close_unwaited());
+    });
+    assert_eq!(moved_on.how, How::Gone);
+    assert!(!inner.close_unwaited(), "nothing left to close");
+    // the tower restarted while it waited
+    let restarted = ends(&mut inner, "p12", |inner| {
+        inner.permits.clear();
+        inner.log.iter_mut().for_each(|e| e.permit = None);
+        inner.close_requests_from_before();
+    });
+    assert_eq!(restarted.how, How::TowerRestarted);
+    // the agent ended: last, as it takes the agent away
+    let line = asks_leave(&mut inner, "a", "p13", "run `make`");
+    let before = inner.rev();
+    inner.remove("a");
+    let c = card(&inner, &line);
+    assert!(c.rev > before && !c.permission && c.options.is_empty() && inner.permits.is_empty());
+    assert_eq!(c.ended.map(|e| e.how), Some(How::AgentGone));
+    assert_eq!(c.text, "Wants to run `make`. The agent ended.", "and a radio that does not read `ended` has it in words");
 }

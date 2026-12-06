@@ -200,7 +200,11 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
     }
     {
         let app = on(app);
-        tasks.thread("permission records", every::PERMISSION_RECORDS, move || permit::look_at_records(&app));
+        tasks.thread("permission records", every::PERMISSION_RECORDS, move || {
+            permit::look_at_records(&app);
+            // a request whose tool stopped waiting is closed on every radio within a second, not at the next tidy
+            permit::close_unwaited(&app);
+        });
     }
     {
         let app = on(app);

@@ -44,7 +44,7 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
     if text.trim().is_empty() && said.attachments.is_empty() && said.act.is_none() && said.to.is_empty() {
         return Reply::default();
     }
-    if let Some(reply) = leave(app, text, said).await {
+    if let Some(reply) = leave(app, radio, text, said).await {
         return reply;
     }
     // files that came with his words: where each is on this computer, for whoever the words go to, and the
@@ -131,7 +131,7 @@ fn button_words(act: Option<&Act>) -> Option<&'static str> {
 /// An answer to a request for permission goes back to the harness that asked, not to the agent as a message. The
 /// buttons say yes or no outright. Anything else he says to a request for leave is read by a model, and only a
 /// plain yes allows it; if his words do not settle it, nothing is decided. `None` when this was not about leave.
-async fn leave(app: &Arc<App>, text: &str, said: &airband_core::radio::Utterance) -> Option<Reply> {
+async fn leave(app: &Arc<App>, radio: &str, text: &str, said: &airband_core::radio::Utterance) -> Option<Reply> {
     let re = said.re.as_deref();
     let over = || Reply { came: airband_core::radio::Came::RequestOver, ..say(airband_core::radio::rules::REQUEST_OVER.into()) };
     let verdict = match permit::asked_leave(app, re) {
@@ -152,7 +152,9 @@ async fn leave(app: &Arc<App>, text: &str, said: &airband_core::radio::Utterance
             None => return Some(Reply { effect: Some(Box::new(Effect::NeedsYesOrNo)), ..say("That one needs a yes or a no from you.".into()) }),
         },
     };
-    if let Some(reply) = permit::answer(app, text, &said.id, re, verdict, &said.picks) {
+    // where he answered it, so every radio's line can say so
+    let on = permit::client_kind(&app.cfg(), radio);
+    if let Some(reply) = permit::answer(app, text, &said.id, re, verdict, &said.picks, on) {
         return Some(reply);
     }
     // a yes or a no that answers no request for leave answers nothing
