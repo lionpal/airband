@@ -178,9 +178,36 @@ struct Answer {
     #[serde(default)]
     background: bool,
     #[serde(default)]
-    own_session: bool,
+    answer_in: AnswerIn,
     #[serde(default)]
     as_written: bool,
+}
+
+/// Where the model that read a message says the user's answer has to be given. The agent that wrote it is the one
+/// his answer goes to: a question it passes on from another agent, which that agent takes only in its own session,
+/// is still one this agent takes from his phone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+enum AnswerIn {
+    /// Anywhere: a message from his phone reaches the agent that wrote this, and counts.
+    #[default]
+    #[serde(rename = "here")]
+    Here,
+    /// The agent that wrote this says it takes the answer only from him in its own session or terminal.
+    #[serde(rename = "its-own-session")]
+    ItsOwnSession,
+    /// It passes on what another agent or session waits for, which only that one can be given: this agent still
+    /// takes his answer from the phone, so it is [`AnswerIn::Here`] for him.
+    #[serde(rename = "another-agent")]
+    AnotherAgent,
+}
+
+impl AnswerIn {
+    /// Every one, in the order the model is told of them.
+    const ALL: [AnswerIn; 3] = [AnswerIn::Here, AnswerIn::ItsOwnSession, AnswerIn::AnotherAgent];
+    /// Each as the model writes it.
+    fn words() -> Vec<String> {
+        AnswerIn::ALL.iter().filter_map(airband_core::encode::word).collect()
+    }
 }
 
 impl Shaped for Answer {
@@ -194,7 +221,7 @@ impl Shaped for Answer {
             ("recommended", number()),
             ("read", words_or_null()),
             ("background", flag()),
-            ("own_session", flag()),
+            ("answer_in", one_of(&AnswerIn::words())),
             ("as_written", flag()),
         ])
     }
@@ -254,10 +281,13 @@ fn reading(cfg: &Config, item: &Item) -> String {
          that thing in two or three words (\"the refund email\", \"the migration plan\"). The user is then \
          offered the whole message to read under that name. A line or two that says everything needs nothing to \
          read: null.\n\
-         \"own_session\": true only when the agent says it will not take the answer as a message passed on to \
-         it (relayed by another session, or sent from the user's phone), and the user must give it in the \
-         agent\'s own session or terminal. Then give no options, and say in \"say\" what it is waiting to be \
-         told, without telling the user to reply \"here\". Otherwise false.\n\
+         \"answer_in\": where the user has to give the answer, to the agent that wrote this message. \
+         \"its-own-session\" only when that agent says that it itself will not take the answer as a message passed \
+         on to it (relayed by another session, or sent from the user's phone), and the user must give it in its own \
+         session or terminal. Then give no options, and say in \"say\" what it is waiting to be told, without \
+         telling the user to reply \"here\". \"another-agent\" when it only passes on that some other agent or \
+         session is waiting for the user there (\"the agent on the PC needs your yes in its own session\"): this \
+         agent itself still takes the answer as a message, so give options as usual. Otherwise \"here\".\n\
          \"as_written\": true only when the whole message is already one or two short plain sentences that can \
          be shown to the user exactly as the agent wrote them, with nothing lost and nothing to cut: no list, no \
          code, no file path, no table. Then \"say\" is those words. Otherwise false.\n\
@@ -265,11 +295,12 @@ fn reading(cfg: &Config, item: &Item) -> String {
          will bring it back by itself (a build, a test run, a background agent or task it started): it is still \
          at work. Otherwise false.\n\n\
          {REPLY_WITH} \
-         {{\"kind\":{kinds},\"say\":\"...\",\"options\":[],\"recommended\":null,\"read\":null,\"background\":false,\"own_session\":false,\"as_written\":false}}\n\n\
+         {{\"kind\":{kinds},\"say\":\"...\",\"options\":[],\"recommended\":null,\"read\":null,\"background\":false,\"answer_in\":{places},\"as_written\":false}}\n\n\
          {between}{asked}<message>\n{msg}\n</message>",
         between = if item.peer { BETWEEN_AGENTS } else { "" },
         asked = item.asked.as_deref().map(|a| asked_block(a, item.answers)).unwrap_or_default(),
         kinds = Verdict::words().iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(" or "),
+        places = AnswerIn::words().iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(" or "),
         how = airband_core::summary::how(cfg.summary_brief.as_deref()),
         msg = airband_core::prose::tail(&item.full, MESSAGE_READ)
     )
@@ -309,7 +340,8 @@ fn judged(item: &Item, o: Answer) -> Judged {
     let kind = item.kind.unwrap_or(judged);
     // its answer to him is never routine, whatever the model called it
     let kind = if kind == Kind::Fyi && item.answers { Kind::Report } else { kind };
-    let own_session = o.own_session && kind == Kind::NeedsYou;
+    // only the writer's own refusal of a passed-on answer: another agent's, which it passes on, is not his to give it
+    let own_session = o.answer_in == AnswerIn::ItsOwnSession && kind == Kind::NeedsYou;
     // each kept answer with where the model had it, so the one it recommended is the one marked, whatever was dropped before it
     let kept: Vec<(usize, String)> = if kind == Kind::NeedsYou && !own_session { o.options.iter().map(|c| c.trim().to_string()).enumerate().filter(|(_, c)| !c.is_empty() && c.chars().count() <= OPTION_LONGEST).take(OPTIONS).collect() } else { Vec::new() };
     let recommended = o.recommended.and_then(|r| kept.iter().position(|(at, _)| *at == r as usize)).and_then(|i| u32::try_from(i).ok());
@@ -492,7 +524,7 @@ mod tests {
     #[tokio::test]
     async fn his_own_words_reach_the_model_and_the_answer_is_read_as_before() {
         let item = Item { notice: false, full: "I fixed the bug and pushed 4f2a1c.".into(), kind: None, say: None, asked: None, answers: false, peer: false };
-        let answer = r#"{"say":"Sir, the bug is fixed and pushed.","kind":"report","options":[],"recommended":null,"read":null,"background":false,"own_session":false,"as_written":false}"#;
+        let answer = r#"{"say":"Sir, the bug is fixed and pushed.","kind":"report","options":[],"recommended":null,"read":null,"background":false,"answer_in":"here","as_written":false}"#;
         let usual = crate::tower::http::tests::app("brief-usual").cfg().as_ref().clone();
         let his = Config { summary_brief: Some("Always call me sir. One sentence.".into()), ..usual.clone() };
         // his words stand where the usual ones did; what the answer holds and its shape are asked for as before
@@ -516,7 +548,7 @@ mod tests {
     async fn a_model_that_calls_a_message_unjudged_gave_no_verdict() {
         let item = Item { notice: false, full: "Done.".into(), kind: None, say: None, asked: None, answers: false, peer: false };
         let cfg = crate::tower::http::tests::app("unjudged").cfg().as_ref().clone();
-        let answer = |kind: &str| format!(r#"{{"say":"Done.","kind":"{kind}","options":[],"recommended":null,"read":null,"background":false,"own_session":false,"as_written":true}}"#);
+        let answer = |kind: &str| format!(r#"{{"say":"Done.","kind":"{kind}","options":[],"recommended":null,"read":null,"background":false,"answer_in":"here","as_written":true}}"#);
         assert!(summarize_by(&FakeModel::answers(Ok(&answer("unjudged"))), &cfg, &item).await.is_none());
         assert_eq!(summarize_by(&FakeModel::answers(Ok(&answer("fyi"))), &cfg, &item).await.map(|j| j.kind), Some(Kind::Fyi));
         assert_eq!(Answer::shape()["properties"]["kind"]["enum"], json!(["needs-you", "report", "stalled", "fyi"]));
@@ -535,7 +567,7 @@ mod tests {
         assert!(!before.contains("is its reply"));
         // one sentence more, and no other call: the time a summary takes is not changed by it
         assert!(after.len() < before.len() + 200, "{} then {} characters", before.len(), after.len());
-        let fyi = r#"{"say":"Still on the importer.","kind":"fyi","options":[],"recommended":null,"read":null,"background":true,"own_session":false,"as_written":false}"#;
+        let fyi = r#"{"say":"Still on the importer.","kind":"fyi","options":[],"recommended":null,"read":null,"background":true,"answer_in":"here","as_written":false}"#;
         let model = FakeModel::answers(Ok(fyi));
         let j = summarize_by(&model, &cfg, &reply).await.unwrap();
         assert_eq!(crate::lock::held(&model.heard).len(), 1, "one call to the model");
@@ -547,21 +579,46 @@ mod tests {
     #[test]
     fn the_answer_the_model_recommended_stays_marked_when_an_answer_before_it_is_dropped() {
         let item = Item { notice: false, full: "Which?".into(), kind: Some(Kind::NeedsYou), say: None, asked: None, answers: false, peer: false };
-        let answer = Answer { kind: Verdict::NeedsYou, say: "Which one?".into(), options: vec!["".into(), "Ship it".into(), "Wait".into()], recommended: Some(2), read: None, background: false, own_session: false, as_written: false };
+        let answer = Answer { kind: Verdict::NeedsYou, say: "Which one?".into(), options: vec!["".into(), "Ship it".into(), "Wait".into()], recommended: Some(2), read: None, background: false, answer_in: AnswerIn::Here, as_written: false };
         let j = judged(&item, answer);
         assert_eq!(j.options, vec!["Ship it".to_string(), "Wait".to_string()]);
         assert_eq!(j.recommended, Some(1), "\"Wait\" is the one recommended");
-        let dropped = Answer { kind: Verdict::NeedsYou, say: "Which one?".into(), options: vec!["a very long answer that is far too long".into(), "Wait".into()], recommended: Some(0), read: None, background: false, own_session: false, as_written: false };
+        let dropped = Answer { kind: Verdict::NeedsYou, say: "Which one?".into(), options: vec!["a very long answer that is far too long".into(), "Wait".into()], recommended: Some(0), read: None, background: false, answer_in: AnswerIn::Here, as_written: false };
         let dropped = judged(&item, dropped);
         assert_eq!(dropped.recommended, None, "the one recommended was dropped: nothing is marked");
         // whether there is more to read is the model's verdict: cut unless it said the words stand as written
         assert!(dropped.cut);
-        let whole = Answer { kind: Verdict::NeedsYou, say: "Which?".into(), options: Vec::new(), recommended: None, read: None, background: false, own_session: false, as_written: true };
+        let whole = Answer { kind: Verdict::NeedsYou, say: "Which?".into(), options: Vec::new(), recommended: None, read: None, background: false, answer_in: AnswerIn::Here, as_written: true };
         assert!(!judged(&item, whole).cut);
         // words the model would show as they are, laid out as a list: their one line leaves that out
         let listed = Item { full: "Two things:\n- the importer\n- the notes".into(), ..item.clone() };
-        let whole = Answer { kind: Verdict::NeedsYou, say: String::new(), options: Vec::new(), recommended: None, read: None, background: false, own_session: false, as_written: true };
+        let whole = Answer { kind: Verdict::NeedsYou, say: String::new(), options: Vec::new(), recommended: None, read: None, background: false, answer_in: AnswerIn::Here, as_written: true };
         assert!(judged(&listed, whole).cut);
+    }
+
+    /// Only the agent that wrote a question can take his answer away from the phone: one that passes on another
+    /// agent's wait for him in that agent's own session still takes his answer here, with its answers to tap. The
+    /// places are listed once: in the question, in the shape, and in what is read back.
+    #[test]
+    fn a_question_passed_on_from_another_agents_session_is_answered_here() {
+        let item = Item { notice: false, full: "The PC agent needs your yes in its own session.".into(), kind: None, say: None, asked: None, answers: false, peer: false };
+        let answer = |answer_in: AnswerIn| Answer { kind: Verdict::NeedsYou, say: "The PC agent needs your yes.".into(), options: vec!["Yes".into(), "No".into()], recommended: None, read: None, background: false, answer_in, as_written: false };
+        for here in [AnswerIn::Here, AnswerIn::AnotherAgent] {
+            let j = judged(&item, answer(here));
+            assert!(!j.own_session, "{here:?}");
+            assert_eq!(j.options, ["Yes", "No"], "{here:?}");
+        }
+        let own = judged(&item, answer(AnswerIn::ItsOwnSession));
+        assert!(own.own_session && own.options.is_empty());
+        // its own session is a question's alone: a report never takes the answer away
+        let report = Answer { kind: Verdict::Report, ..answer(AnswerIn::ItsOwnSession) };
+        assert!(!judged(&item, report).own_session);
+        assert_eq!(Answer::shape()["properties"]["answer_in"]["enum"], json!(["here", "its-own-session", "another-agent"]));
+        let cfg = crate::tower::http::tests::app("answer-in").cfg().as_ref().clone();
+        assert!(reading(&cfg, &item).contains(r#""answer_in":"here" or "its-own-session" or "another-agent""#));
+        // an answer that leaves it out is read as before: answered here
+        let left_out = r#"{"say":"Done.","kind":"needs-you","options":["Yes","No"],"recommended":null,"read":null,"background":false,"as_written":false}"#;
+        assert_eq!(json_of::<Answer>(left_out).map(|a| a.answer_in), Some(AnswerIn::Here));
     }
 
     /// With no summary, a message is its words on one line, and there is more to it exactly when that line leaves
@@ -581,7 +638,7 @@ mod tests {
     #[test]
     fn a_message_is_given_whole_only_by_the_models_verdict() {
         let item = Item { notice: false, full: "Done:\n- the importer\n- the notes".into(), kind: None, say: None, asked: None, answers: false, peer: false };
-        let answer = |as_written: bool| Answer { kind: Verdict::Report, say: "The importer and the notes are done.".into(), options: Vec::new(), recommended: None, read: None, background: false, own_session: false, as_written };
+        let answer = |as_written: bool| Answer { kind: Verdict::Report, say: "The importer and the notes are done.".into(), options: Vec::new(), recommended: None, read: None, background: false, answer_in: AnswerIn::Here, as_written };
         assert!(judged(&item, answer(true)).whole);
         assert!(!judged(&item, answer(false)).whole);
         assert!(!Judged::unread(&item).whole);

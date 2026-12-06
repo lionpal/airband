@@ -191,7 +191,9 @@ struct Answers: View {
     @State private var takingWith: AnswerButton?
 
     /// In place of the answers: why one from here will not do, and the answers to tap, each of which takes the
-    /// agent over first and then gives it. While it is being taken over, that is what it says.
+    /// agent over first and then gives it. While it is being taken over, that is what it says. Under them, as under
+    /// every question, his own words: they go to the agent as any message does, and reach it as one did before
+    /// he was asked.
     private func takeOver(_ agent: DeskMember) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(agent.takingOverLine ?? "Answer this on your computer, or take it over and answer here.")
@@ -208,6 +210,7 @@ struct Answers: View {
                     .buttonStyle(.plain)
                 }
             }
+            respond(wide: true)
         }
         .alert("Take over \(agent.callsign)?", isPresented: $takingWith.isSet()) {
             Button("Take over and answer") {

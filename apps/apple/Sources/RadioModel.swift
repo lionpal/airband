@@ -400,6 +400,16 @@ import AppKit
             // `-airband.devPeerLine YES` gives the demo a second computer and makes one of its lines a message
             // between agents on the two, so both kinds of header show in a screenshot
             if Dev.flag("devPeerLine"), now.demo { Self.peered(&now) }
+            // `-airband.devAnswerApart YES` makes the demo's question one its agent takes only in its own session, as
+            // the core marks it when the tower does not run that agent (the demo runs them all)
+            if Dev.flag("devAnswerApart"), now.demo {
+                now.feed = now.feed.map { m in
+                    guard m.open, m.needsYou, !m.permission else { return m }
+                    var m = m
+                    (m.ownSession, m.answerApart) = (true, true)
+                    return m
+                }
+            }
             #endif
             view = now
             #if os(macOS)

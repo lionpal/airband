@@ -593,3 +593,34 @@ final class LivePanelUITests: DemoTestCase {
         XCTAssert((box.value as? String ?? "").contains("Half a thought"), "what he typed is gone from the box")
     }
 }
+
+/// The answers under a question: whatever buttons it has, his own words, aloud or typed, are always there. A
+/// question only its agent's own session takes (`answer_apart`) once showed YOLO alone, with no way to answer
+/// in his own words.
+final class AnswerCardUITests: DemoTestCase {
+    /// The question's answer row: the microphone and the keyboard.
+    private func ownWords(_ why: String) {
+        XCTAssert(app.buttons["Answer by voice"].firstMatch.waitForExistence(timeout: 10), "\(why): no Answer by voice")
+        XCTAssert(app.buttons["Type an answer"].firstMatch.exists, "\(why): no Type an answer")
+    }
+
+    func testAQuestionOffersItsAnswersAndHisOwnWords() {
+        launch(["-airband.devLook", "demo-shop-2"])
+        XCTAssert(app.buttons["Merge them"].firstMatch.waitForExistence(timeout: 10), "the question's answers are not there")
+        ownWords("a question")
+    }
+
+    func testAQuestionAnsweredOnlyInItsOwnSessionStillTakesHisOwnWords() {
+        launch(["-airband.devAnswerApart", "YES", "-airband.devLook", "demo-shop-2"])
+        let why = app.staticTexts["Answer this on your computer, or take it over and answer here."].firstMatch
+        XCTAssert(why.waitForExistence(timeout: 10), "the line that says why an answer from here would not count is not there")
+        // its answers, each of which takes the agent over first, then his own words under them
+        XCTAssert(app.buttons["Merge them"].firstMatch.exists, "the answers that take it over are not there")
+        ownWords("a question answered only in its own session")
+        XCTAssertGreaterThan(app.buttons["Type an answer"].firstMatch.frame.minY, app.buttons["Merge them"].firstMatch.frame.minY, "his own words are not under the answers")
+        // typing an answer opens the text box for this question, with no take-over asked
+        app.buttons["Type an answer"].firstMatch.tap()
+        XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Type an answer did not bring up the keyboard")
+        XCTAssertFalse(app.alerts.firstMatch.exists, "typing an answer asked to take the agent over")
+    }
+}

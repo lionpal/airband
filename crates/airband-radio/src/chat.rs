@@ -226,8 +226,9 @@ pub struct ChatMessage {
     /// an answer from here will not count: say so, and offer to take it over.
     pub own_session: bool,
     /// It is `own_session`, and the tower does not run the agent that asked: an answer from here would reach
-    /// it as a passed-on message, and it would ask again. Show why in place of the answers, and offer to take
-    /// it over. A [`Desk`] fills this in; false otherwise.
+    /// it as a passed-on message, and it would ask again. Show why in place of the answers to tap, and offer to
+    /// take it over; his own words, spoken or typed, still go to it as any message does. A [`Desk`] fills this in;
+    /// false otherwise.
     pub answer_apart: bool,
     /// It is news: it deserves a notification and is still to be heard. False once it stops being news; its
     /// notification stays on his phone.
