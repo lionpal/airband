@@ -16,16 +16,23 @@ sealed partial class FirstRunPanel
     bool joining;
     /// The code drawn here, while there is one.
     JoinPanel? join;
+    /// What holds the code when it is the whole screen, as high as the screen.
+    Grid? middle;
     /// The card the code sits in beside Paste link.
     Border? joinBox;
     /// The code beside Paste link was scanned.
     bool met;
 
+    /// The buttons under the screens: gone while the code is the whole screen, which has its own Cancel.
+    StackPanel? foot;
+
     void SetUpJoin(StackPanel foot)
     {
+        this.foot = foot;
         already.Content = Radio.Joining.Already;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(already, Radio.Joining.Already);
         already.Click += (_, _) => StartJoining();
+        scroll.SizeChanged += (_, e) => { if (middle != null) middle.MinHeight = e.NewSize.Height; };
         // under Continue, as the second way on
         foot.Children.Insert(foot.Children.IndexOf(go) + 1, already);
     }
@@ -34,9 +41,12 @@ sealed partial class FirstRunPanel
     {
         joining = true;
         page.Children.Clear();
-        join = new JoinPanel(radio);
+        join = new JoinPanel(radio, centred: true) { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 24, 0, 24) };
         join.Closed += StopJoining;
-        page.Children.Add(join);
+        // the code is the whole screen: in the middle of it, as high as the screen is
+        middle = new Grid { MinHeight = scroll.ActualHeight };
+        middle.Children.Add(join);
+        page.Children.Add(middle);
         join.Draw(radio.Desk.JoinShow(Role.Joiner));
         Ways();
     }
@@ -45,7 +55,7 @@ sealed partial class FirstRunPanel
     void StopJoining()
     {
         joining = false;
-        join = null;
+        (join, middle) = (null, null);
         drawnAt = null;
         radio.Refresh();
         Draw();
@@ -100,6 +110,7 @@ sealed partial class FirstRunPanel
     {
         var first = radio.Settings?.FirstRun is { At: 0 };
         already.Visibility = first && !joining ? Visibility.Visible : Visibility.Collapsed;
+        if (foot != null) foot.Visibility = joining ? Visibility.Collapsed : Visibility.Visible;
         if (!joining) return;
         steps.Visibility = Visibility.Collapsed;
         go.Visibility = back.Visibility = paste.Visibility = demo.Visibility = Visibility.Collapsed;

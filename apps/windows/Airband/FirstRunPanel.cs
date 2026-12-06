@@ -221,7 +221,7 @@ sealed partial class FirstRunPanel : Grid
         catch (UnauthorizedAccessException) { }
         Open = false;
         LeaveJoin();
-        (joining, join) = (false, null);
+        (joining, join, middle) = (false, null, null);
         page.Children.Clear();
         (tools, picker, drawnAt) = (null, null, null);
         radio.Desk.FirstRunClose();

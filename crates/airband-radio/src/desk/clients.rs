@@ -63,8 +63,17 @@ fn kind_words(kind: Option<ClientKind>) -> (&'static str, &'static str) {
         Some(ClientKind::Phone) => ("phone", "Phone"),
         Some(ClientKind::Mac) => ("mac", "Mac"),
         Some(ClientKind::Pc) => ("pc", "PC"),
-        _ => ("other", "Device"),
+        Some(ClientKind::Other) => ("other", "Device"),
+        // paired before devices said what they are: each was a phone or a desktop app, and which is not known
+        None => ("other", "Phone or app"),
     }
+}
+
+/// What a client that never said its kind most likely is, by its name: one paired before clients said what they
+/// are was named by hand at `airband pair <name>`, and a phone's name mostly says so.
+fn guessed(name: &str) -> Option<ClientKind> {
+    let name = name.to_lowercase();
+    ["phone", "pixel", "android", "galaxy", "pad"].iter().any(|w| name.contains(w)).then_some(ClientKind::Phone)
 }
 
 /// Tell one computer which device this is, once per connection.
@@ -126,6 +135,9 @@ impl Desk {
                 made.kind = made.kind.or(kind);
                 *last = (*last).max(seen);
             }
+        }
+        for (_, made, _) in rows.iter_mut() {
+            made.kind = made.kind.or_else(|| guessed(&made.name));
         }
         let phones = rows.iter().filter(|(_, m, _)| m.kind == Some(ClientKind::Phone)).count();
         let mine: Vec<StationId> = rows.iter().filter(|(_, m, _)| m.you).flat_map(|(_, m, _)| m.pairings.iter().map(|(s, _, _)| s.clone())).collect();
@@ -201,5 +213,22 @@ impl Desk {
             (false, false) => format!("{} was disconnected from {}. {} couldn\u{2019}t be reached: try again.", made.name, super::joining::listed(&gone), super::joining::listed(&not)),
             _ => format!("Couldn\u{2019}t reach {}. Nothing was disconnected.", super::joining::listed(&not)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_client_that_never_said_its_kind_is_a_phone_when_its_name_says_so_and_else_a_phone_or_app() {
+        for name in ["phone", "Charles's iPhone", "pixel 9", "iPad"] {
+            assert_eq!(guessed(name), Some(ClientKind::Phone), "{name}");
+        }
+        for name in ["work", "PC", "studio mac"] {
+            assert_eq!(guessed(name), None, "{name}");
+        }
+        assert_eq!(kind_words(None).1, "Phone or app");
+        assert_eq!(kind_words(guessed("phone")), ("phone", "Phone"));
     }
 }

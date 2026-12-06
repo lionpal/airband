@@ -62,6 +62,10 @@ sealed partial class SettingsPanel : Grid
         scroll = new ScrollViewer { Content = column, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         SetRow(scroll, 1);
         Children.Add(scroll);
+        // The scroll's content is laid out at the width it asks for, then centred: a page whose rows ask for little
+        // (a list still loading, a few short lines) would be a narrow column set off to the right and overflowing it.
+        // The column is the page's width up to its most, whatever is on it.
+        scroll.SizeChanged += (_, e) => column.Width = Math.Min(column.MaxWidth, e.NewSize.Width);
     }
 
     /// Open it on its list, telling the core. In development, AIRBAND_DEV_PAGE opens one of its pages

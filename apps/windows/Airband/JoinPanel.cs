@@ -32,12 +32,18 @@ sealed partial class JoinPanel : StackPanel
     /// He closed it, or it ended and he said Done.
     public event Action? Closed;
 
-    public JoinPanel(Radio radio, double side = 300, double headline = 30)
+    /// `centred`: the whole screen's, as the first run shows it, every line and the code on one centre line.
+    public JoinPanel(Radio radio, double side = 300, double headline = 30, bool centred = false)
     {
         this.radio = radio;
         this.side = side;
         Spacing = 16;
         title = SettingsKit.Headline("", headline);
+        if (centred)
+        {
+            title.TextAlignment = body.TextAlignment = TextAlignment.Center;
+            foreach (var e in new FrameworkElement[] { qr, code, working, computers, copy, no }) e.HorizontalAlignment = HorizontalAlignment.Center;
+        }
         Children.Add(title);
         Children.Add(body);
         Children.Add(qr);
