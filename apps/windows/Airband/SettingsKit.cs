@@ -93,6 +93,14 @@ static class SettingsKit
         ComputerPicture.Game => "\uE7FC",
         ComputerPicture.Star => "\uE734",
         ComputerPicture.Bolt => "\uE945",
+        ComputerPicture.Heart => "\uEB51",
+        ComputerPicture.Smiley => "\uE76E",
+        ComputerPicture.Robot => "\uE99A",
+        ComputerPicture.Cloud => "\uE753",
+        ComputerPicture.Sun => "\uE706",
+        ComputerPicture.Moon => "\uE708",
+        ComputerPicture.Music => "\uEC4F",
+        ComputerPicture.Headphones => "\uE7F6",
         // the rest have no glyph in Windows' icons: a plain computer
         _ => "\uE7F4",
     };

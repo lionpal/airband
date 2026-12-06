@@ -63,10 +63,18 @@ static partial class AgentMarks
         ComputerPicture.Game => "\uE7FC",
         ComputerPicture.Star => "\uE734",
         ComputerPicture.Bolt => "\uE945",
-        // fun ones with no glyph in Windows' icons: a plain computer
-        ComputerPicture.Cat or ComputerPicture.Alien or ComputerPicture.Paw or ComputerPicture.Flame or ComputerPicture.Leaf => "\uE7F4",
+        ComputerPicture.Heart => "\uEB51",
+        ComputerPicture.Smiley => "\uE76E",
+        ComputerPicture.Robot => "\uE99A",
+        ComputerPicture.Cloud => "\uE753",
+        ComputerPicture.Sun => "\uE706",
+        ComputerPicture.Moon => "\uE708",
+        ComputerPicture.Music => "\uEC4F",
+        ComputerPicture.Headphones => "\uE7F6",
         // a box of a computer: a mini, a studio, a tower
-        _ => "\uE977",
+        ComputerPicture.Mini or ComputerPicture.Studio or ComputerPicture.Pro or ComputerPicture.Pc or ComputerPicture.Server or ComputerPicture.Tower => "\uE977",
+        // fun ones with no glyph in Windows' icons: a plain computer
+        _ => "\uE7F4",
     };
 
     /// The tool it is, and the computer it is on when the core names one (he has several).
