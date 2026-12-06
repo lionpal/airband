@@ -212,12 +212,35 @@ fn colour_teams(state: &mut State, station: &StationId) -> Option<crate::kept::S
     let aliases = was(computer);
     let kept = state.colours.alias(&aliases);
     let lost = state.colours.see(rooms).or(kept);
+    let lost = chosen_colours(state).or(lost);
     if !state.computers.iter().all(|c| c.answered_at.is_some()) {
         return lost;
     }
     let all: std::collections::BTreeSet<String> = state.computers.iter().flat_map(|c| c.agents.iter().map(|a| a.room.clone()).chain(c.messages.iter().map(|m| m.room.clone())).chain(was(c).into_iter().map(|(_, own)| own))).filter(|r| !r.is_empty()).collect();
     // the later save holds both changes
     state.colours.keep_only(&all).or(lost)
+}
+
+/// The colour he chose for a team, as his computers keep it with the team, is drawn over the one this device
+/// gave it: the first computer that says one, for a room on several. A team none says one for keeps this
+/// device's. Its save, when any changed.
+fn chosen_colours(state: &mut State) -> Option<crate::kept::Save> {
+    let count = state.colours.count();
+    if count == 0 {
+        return None;
+    }
+    let mut chosen: Vec<(String, u8)> = Vec::new();
+    for (room, colour) in state.computers.iter().flat_map(|c| c.agents.iter()).filter_map(|a| Some((a.room.clone(), a.team_colour?))) {
+        if !room.is_empty() && !chosen.iter().any(|(r, _)| *r == room) {
+            chosen.push((room, colour % count));
+        }
+    }
+    let mut save = None;
+    for (room, colour) in chosen {
+        let was = state.was(&room);
+        save = state.colours.choose(&room, &was, colour).or(save);
+    }
+    save
 }
 
 /// Once every paired computer has answered, where he read up to is let go for each agent none of them has, on

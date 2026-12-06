@@ -133,6 +133,8 @@ struct Chat {
     named: HashMap<AgentId, Callsign>,
     /// What he renamed teams to, by id.
     teams: HashMap<TeamId, String>,
+    /// The colours he chose for teams, by id.
+    colours: HashMap<TeamId, u8>,
     /// What came of each thing he said, by its id: said again, it is answered the same.
     outcomes: HashMap<String, Outcome>,
     /// What is still to be read out to him while he has reading aloud on.
@@ -241,7 +243,7 @@ impl DemoTower {
                 };
                 let project = chat.teams.get(&a.team).cloned().unwrap_or_else(|| a.project.clone());
                 let callsign = Callsign { project, ..chat.named.get(&a.id).cloned().unwrap_or_else(|| a.callsign()) };
-                RosterEntry { id: a.id.to_string().into(), callsign, team: a.team.clone(), harness: HARNESS.into(), waiting: asking, state, subagents: 0, doing, held: true, terminal: false, ends: false, model: None, effort: None, reach: Reach::Reaches, commands: 0, tasks: Vec::new(), stops: Some(stopping(state).is_ok()), taking_over: None, gives_back: None, settings: 0, archived: false, hidden: false, renames: Some(true), takes_over: None, team_key: None, folder_key: None }
+                RosterEntry { id: a.id.to_string().into(), callsign, team: a.team.clone(), harness: HARNESS.into(), waiting: asking, state, subagents: 0, doing, held: true, terminal: false, ends: false, model: None, effort: None, reach: Reach::Reaches, commands: 0, tasks: Vec::new(), stops: Some(stopping(state).is_ok()), taking_over: None, gives_back: None, settings: 0, archived: false, hidden: false, renames: Some(true), takes_over: None, team_key: None, folder_key: None, team_colour: chat.colours.get(&a.team).copied() }
             })
             .collect()
     }
@@ -521,6 +523,15 @@ impl Transport for DemoTower {
             .or_else(|| on::<at::Stop>(&asked, |_, stop| self.stop(&stop.agent)))
             .or_else(|| on::<at::RenameAgent>(&asked, |_, to| self.rename(to.agent.as_str(), &to.to)))
             .or_else(|| on::<at::RenameTeam>(&asked, |_, to| self.rename_team(&to.team, &to.to)))
+            .or_else(|| on::<at::RecolourTeam>(&asked, |_, to| {
+                if !self.script.agents.iter().any(|a| a.team == to.team) {
+                    return Err(Refusal::told(rules::GONE));
+                }
+                self.change(|c| {
+                    c.colours.insert(to.team.clone(), to.colour);
+                    c.changed();
+                })
+            }))
             .or_else(|| on::<at::Commands>(&asked, |_, _| Ok(airband_core::commands::Commands::default())))
             // its agents have no settings of their own tool's to change
             .or_else(|| on::<at::Settings>(&asked, |ask, _| Ok(airband_core::settings::AgentSettings { agent: ask.agent, settings: Vec::new() })))

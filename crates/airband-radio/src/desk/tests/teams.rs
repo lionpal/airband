@@ -168,7 +168,8 @@ fn a_team_keeps_its_colour_when_it_moves_into_its_projects_room_and_a_notificati
 #[test]
 fn a_colour_he_chooses_for_a_team_is_kept_and_everything_drawn_in_it_has_it() {
     let dir = temp("recolour");
-    let laptop = tower("laptop", vec![entry("a1", "shop", "/Users/him/shop", None, None), entry("a2", "garden", "/Users/him/garden", None, None)], vec![said("m1", 1, "a1", "/Users/him/shop")]);
+    let laptop = tower("laptop", vec![entry("a1", "shop", "/Users/him/shop", Some(shop()), Some(shop())), entry("a2", "garden", "/Users/him/garden", None, None)], vec![said("m1", 1, "a1", "/Users/him/shop")]);
+    laptop.answers::<at::RecolourTeam>(&Done {});
     let desk = desk_with(&dir, vec![(link(1), laptop.clone())]);
     desk.shared.state.lock().unwrap().colours = super::super::colours::Colours::open(dir.to_str().unwrap(), 6);
     desk.set_links(vec![link(1)]);
@@ -187,6 +188,9 @@ fn a_colour_he_chooses_for_a_team_is_kept_and_everything_drawn_in_it_has_it() {
     assert!(looked(&desk, Some(shop.id.clone()), Some("a1".into())).team_menu.is_none());
     desk.pin("a1".into());
     desk.recolour_team(shop.id.clone(), to).unwrap();
+    // its computer is asked to keep it with the team, and his choice for the project goes to every computer
+    let asked: Option<airband_core::radio::RecolourTeam> = laptop.bodies.lock().unwrap().iter().rev().find(|(p, _)| p == "/v1/radio/team/colour").map(|(_, b)| serde_json::from_value(b.clone()).unwrap());
+    let chosen = until(|| told(&laptop).is_some_and(|c| c.colour_of(&self::shop()) == Some(to)));
     let view = looked(&desk, None, None);
     let menu = looked(&desk, Some(shop.id.clone()), None).team_menu.unwrap();
     // a colour the host does not have, and a team that is not there, are refused
@@ -204,4 +208,52 @@ fn a_colour_he_chooses_for_a_team_is_kept_and_everything_drawn_in_it_has_it() {
     assert!(matches!(menu.items.as_slice(), [_, DeskTeamMenuItem::Colour { choices }, _] if choices.iter().filter(|c| c.chosen).map(|c| c.place).eq([to])));
     assert_eq!(kept, Some(to), "kept for when the app opens again");
     assert!(too_far.is_err() && gone.is_err());
+    assert_eq!(asked.map(|a| (a.team.to_string(), a.colour)), Some(("/Users/him/shop".to_string(), to)));
+    assert!(chosen, "every computer is told his choice for the project");
+}
+
+#[test]
+fn a_colour_his_computer_keeps_for_a_team_is_drawn_over_the_one_this_device_gave_it() {
+    let dir = temp("tower-colour");
+    // the shop's colour was chosen on another device of his: its computer says it; the garden's was not
+    let mut shop_entry = entry("a1", "shop", "/Users/him/shop", None, None);
+    shop_entry.team_colour = Some(4);
+    let laptop = tower("laptop", vec![shop_entry, entry("a2", "garden", "/Users/him/garden", None, None)], Vec::new());
+    let desk = desk_with(&dir, vec![(link(1), laptop.clone())]);
+    desk.shared.state.lock().unwrap().colours = super::super::colours::Colours::open(dir.to_str().unwrap(), 6);
+    desk.set_links(vec![link(1)]);
+    assert!(until(|| looked(&desk, None, None).rooms.iter().filter(|r| r.colour.is_some()).count() == 2));
+    let view = looked(&desk, None, None);
+    let colour = |name: &str| view.rooms.iter().find(|r| r.name == name).and_then(|r| r.colour);
+    let (shop, garden) = (colour("shop"), colour("garden"));
+    let shop_room = view.rooms.iter().find(|r| r.name == "shop").unwrap().id.clone();
+    // written once the round lets go of its lock
+    let kept = until(|| super::super::colours::Colours::open(dir.to_str().unwrap(), 6).of(&shop_room) == Some(4));
+    desk.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(shop, Some(4), "the colour his computer keeps, over this device's");
+    assert!(garden.is_some() && garden != shop, "one with none keeps this device's: {garden:?}");
+    assert!(kept, "and this device keeps it too, for a notification and for when the computer is away");
+}
+
+#[test]
+fn a_computer_older_than_team_colours_still_has_its_teams_drawn_and_one_he_chooses_kept_on_the_device() {
+    let dir = temp("old-colour");
+    // its roster says no colour, and it does not know `POST team/colour`
+    let laptop = tower("laptop", vec![entry("a1", "shop", "/Users/him/shop", None, None)], Vec::new());
+    let desk = desk_with(&dir, vec![(link(1), laptop.clone())]);
+    desk.shared.state.lock().unwrap().colours = super::super::colours::Colours::open(dir.to_str().unwrap(), 6);
+    desk.set_links(vec![link(1)]);
+    assert!(until(|| looked(&desk, None, None).rooms.iter().any(|r| r.colour.is_some())));
+    let room = looked(&desk, None, None).rooms[0].clone();
+    let to = (0..6).find(|c| Some(*c) != room.colour).unwrap();
+    let done = desk.recolour_team(room.id.clone(), to);
+    let asked = laptop.asked.lock().unwrap().iter().any(|(_, p)| p == "/v1/radio/team/colour");
+    // the next look at its feed, which says none, does not take it back
+    let still = until(|| { desk.shared.state.lock().unwrap().changing(); looked(&desk, None, None).rooms[0].colour == Some(to) });
+    desk.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(done.is_ok(), "{done:?}");
+    assert!(asked, "its computer was asked");
+    assert!(still);
 }

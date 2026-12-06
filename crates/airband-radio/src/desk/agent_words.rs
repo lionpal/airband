@@ -132,7 +132,7 @@ pub fn agent_words() -> DeskAgentWords {
         rename_agent_line: "Say this name to talk to it.".into(),
         rename_team: "Rename team".into(),
         rename_team_line: "Its agents keep working in it.".into(),
-        colour: "Colour".into(),
+        colour: "Color".into(),
         move_yes: "Move".into(),
         carry_on: "Carry it on in a terminal".into(),
         copy: "Copy".into(),

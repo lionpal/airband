@@ -511,6 +511,11 @@ pub struct RosterEntry {
     /// there goes where he put it ([`crate::radio::TeamMove`]). New in `airband.radio/9`, as `team_key` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_key: Option<crate::routing::TeamKey>,
+    /// The colour he chose for its team (`POST team/colour`, or his choices, `POST teams`): a place in a radio's
+    /// list of team colours, the same on every radio of his. Left out while he chose none, and by a tower from
+    /// before it: a radio then colours the team as it chooses. Added within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_colour: Option<u8>,
 }
 
 fn is_zero(n: &u64) -> bool {

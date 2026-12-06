@@ -1,7 +1,8 @@
 //! The menu on the chip of the team he is looking at: Rename, its colour (each of the host's team colours, the one
 //! it has checked), and a new agent in it. What it holds is decided here; the host only draws [`DeskTeamMenu`].
-//! A team's colour is his choice from then on, kept with the colours the phone gave ([`super::colours`]), so
-//! everything drawn in it (its chips, its badges, a peer's line, the car, a notification) has the one he chose.
+//! A team's colour is his choice from then on: kept by its computer with the team, as its name is, so every
+//! device of his draws it the same, and on this device with the colours it gave ([`super::colours`]), which is
+//! what everything drawn in it reads (its chips, its badges, a peer's line, the car, a notification).
 use super::*;
 
 /// The menu for one team.
@@ -58,7 +59,7 @@ impl State {
         Some(menu(&room.id, self.colours.of(&room.id), self.colours.count(), online))
     }
     /// The ids a room had before teams were keyed, on each computer: they show the room's colour.
-    fn was(&self, room: &str) -> Vec<String> {
+    pub(super) fn was(&self, room: &str) -> Vec<String> {
         self.computers.iter().flat_map(|c| c.agents.iter().filter(|a| a.room == room && a.team_key.is_some()).map(|a| c.own_room(&a.team))).collect()
     }
 }
@@ -66,33 +67,45 @@ impl State {
 #[uniffi::export]
 impl Desk {
     /// Draw one of his teams in another colour: `room` is its room on his screen ([`DeskRoom::id`]), `colour` a
-    /// place in the host's list of team colours. Kept on this device, over the colour it was given, for
-    /// everything drawn in it. Fails for a team no agent is in, or a colour the host does not have.
+    /// place in the host's list of team colours. Drawn so on this device at once, for everything drawn in it,
+    /// and kept by its computer with the team, so every device of his draws it the same; a team of a project his
+    /// other computers have too is that colour on every one of them, each told now or when it is reached. A
+    /// computer older than team colours keeps none: this device still draws it so. Fails for a team no agent is
+    /// in, or a colour the host does not have. Blocks: call it off the main thread.
     pub fn recolour_team(&self, room: String, colour: u8) -> Result<(), RadioError> {
-        let lost = {
+        let (lost, (radio, team, _), key) = {
             let mut state = self.shared.state.lock().unwrap();
-            if state.room(&room).is_none() {
-                return Err(crate::choices::told(NO_TEAM));
-            }
+            let there = state.room(&room).ok_or(crate::choices::told(NO_TEAM))?;
             if colour >= state.colours.count() {
                 return Err(crate::choices::told(NO_COLOUR));
             }
+            let key = state.computers.iter().flat_map(|c| c.agents.iter()).find(|a| a.room == room).and_then(|a| a.team_key.clone());
             let was = state.was(&room);
             let save = state.colours.choose(&room, &was, colour);
+            // shown as its computers will have it, so the next look at a feed does not take it back
+            for a in state.computers_mut().flat_map(|c| c.agents.iter_mut()).filter(|a| a.room == room) {
+                a.team_colour = Some(colour);
+            }
             // the chat's lines carry their agents' colours
             state.changed();
-            save
+            (save, there, key)
         };
         if let Some(lost) = lost.and_then(|s| s.write(self.shared.chooser.kind())) {
             self.shared.host.note(lost);
         }
         self.shared.host.changed();
+        if let Some(key) = key {
+            self.want(|i| i.want_team_colour(key, colour));
+        }
+        // its own computer keeps it with the team; one away or older than team colours does not, and this device
+        // draws it so all the same: nothing he is told would change what he sees
+        radio.recolour_team(team, colour).ok();
         Ok(())
     }
 }
 
 /// A colour the host does not draw teams with.
-const NO_COLOUR: &str = "That colour is not one of the team colours.";
+const NO_COLOUR: &str = "That color is not one of the team colors.";
 
 #[cfg(test)]
 mod tests {

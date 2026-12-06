@@ -239,7 +239,7 @@ final class TeamMenuUITests: DemoTestCase {
         menu.tap()
         let rename = app.buttons["Rename team"]
         XCTAssert(rename.waitForExistence(timeout: 5), "the menu has no Rename team")
-        XCTAssert(app.buttons["Colour"].exists, "the menu has no Colour")
+        XCTAssert(app.buttons["Color"].exists, "the menu has no Color")
         XCTAssert(app.buttons["New agent"].exists, "the menu has no New agent")
         rename.tap()
         let alert = app.alerts["Rename team"]
@@ -254,9 +254,9 @@ final class TeamMenuUITests: DemoTestCase {
         let was = menu.value as? String ?? ""
         let to = ["Green", "Blue"].first { $0 != was }!
         menu.tap()
-        app.buttons["Colour"].tap()
+        app.buttons["Color"].tap()
         let pick = app.buttons[to]
-        XCTAssert(pick.waitForExistence(timeout: 5), "Colour offers no \(to)")
+        XCTAssert(pick.waitForExistence(timeout: 5), "Color offers no \(to)")
         if let shots = ProcessInfo.processInfo.environment["AIRBAND_UI_SHOTS"] {
             try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: shots + "/team-menu.png"))
         }
@@ -389,9 +389,9 @@ final class PenUITests: DemoTestCase {
     func testDrawOnATrayPictureKeepsOnePicture() {
         launch(["-airband.devTray", "YES"])
         open()
-        XCTAssertFalse(app.buttons["Colour"].exists, "the colour button shows with the pen off")
+        XCTAssertFalse(app.buttons["Color"].exists, "the colour button shows with the pen off")
         app.buttons["Draw"].tap()
-        let colour = app.buttons["Colour"]
+        let colour = app.buttons["Color"]
         XCTAssert(colour.waitForExistence(timeout: 3), "the pen on shows no colour button")
         XCTAssertEqual(colour.value as? String, "Pink", "the pen does not start pink")
         XCTAssert(app.buttons["Undo"].exists, "the pen on shows no Undo")
