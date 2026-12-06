@@ -408,7 +408,7 @@ pub(super) fn enqueue(inner: &mut Inner, agent_id: &str, notice: bool, full: Str
 #[expect(clippy::too_many_arguments, reason = "enqueue's own, and the files")]
 /// Its line's id, when the agent is here to have one.
 pub(super) fn enqueue_with(inner: &mut Inner, agent_id: &str, notice: bool, full: String, kind: Option<Kind>, pictures: Vec<airband_core::radio::Picture>, files: Vec<airband_core::radio::SentFile>, note: Option<Note>) -> Option<String> {
-    let Some(session) = inner.find(agent_id).cloned() else { return None };
+    let session = inner.find(agent_id).cloned()?;
     // only the latest thing each agent said is worth hearing
     inner.supersede(agent_id, notice);
     log(format!("{}: {} queued ({} characters)", short_id(agent_id), if notice { "notice" } else { "message" }, full.chars().count()));
