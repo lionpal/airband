@@ -54,11 +54,6 @@ struct SetupView: View {
                 } footer: {
                     Text("Messages read aloud stay short.")
                 }
-                #if os(macOS)
-                Section {
-                    OpenAtLogin()
-                }
-                #endif
                 if !model.computers.isEmpty && !model.view.demo {
                     Section {
                         // off until he turns it on; on, his computers are introduced to each other
@@ -93,7 +88,7 @@ struct SetupView: View {
                                     Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.secondary)
                                         .frame(width: 28, height: 28).background(Color(.tertiarySystemFill), in: Circle())
                                 }
-                                .buttonStyle(.borderless).accessibilityLabel("Forget \(c.name)").tip("Forget \(c.name)")
+                                .buttonStyle(.borderless).accessibilityLabel("Forget \(c.name)")
                             }
                         }
                     }
