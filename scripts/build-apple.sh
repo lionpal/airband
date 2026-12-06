@@ -39,11 +39,14 @@ cargo run -q -p uniffi-bindgen -- generate --library "$rust/debug/libairband_rad
 cat apps/apple/Generated/*FFI.modulemap > apps/apple/Generated/module.modulemap
 rm apps/apple/Generated/*FFI.modulemap
 (cd apps/apple && xcodegen generate --quiet)
+# Core AI (iOS 27, macOS 27) is linked weakly, but only an SDK that has it can link it at all: an older Xcode,
+# such as CI's, builds without it (the Swift that uses it is left out there by `canImport(CoreAI)`)
+coreai() { [ -d "$(xcrun --sdk "$1" --show-sdk-path)/System/Library/Frameworks/CoreAI.framework" ] || echo "AIRBAND_WEAK_COREAI="; }
 if [ "$1" = "--device" ]; then
   # by SDK, not by destination: this works on a Mac that has the iOS SDK but not the device platform download
-  (cd apps/apple && xcodebuild -project Airband.xcodeproj -target Airband -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" AIRBAND_RUST_TARGET="$rust" build)
+  (cd apps/apple && xcodebuild -project Airband.xcodeproj -target Airband -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" AIRBAND_RUST_TARGET="$rust" $(coreai iphoneos) build)
 elif [ "$1" = "--mac" ]; then
-  (cd apps/apple && xcodebuild -project Airband.xcodeproj -target AirbandMac -configuration "${AIRBAND_MAC_CONFIGURATION:-Debug}" -sdk macosx ARCHS=arm64 CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" AIRBAND_RUST_TARGET="$rust" build)
+  (cd apps/apple && xcodebuild -project Airband.xcodeproj -target AirbandMac -configuration "${AIRBAND_MAC_CONFIGURATION:-Debug}" -sdk macosx ARCHS=arm64 CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" AIRBAND_RUST_TARGET="$rust" $(coreai macosx) build)
 elif [ "$1" = "--simulator" ]; then
   (cd apps/apple && xcodebuild -project Airband.xcodeproj -target Airband -configuration Debug -sdk iphonesimulator ARCHS=arm64 CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" AIRBAND_RUST_TARGET="$rust" build)
 fi
