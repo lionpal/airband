@@ -574,7 +574,7 @@ mod tests {
     async fn a_process_that_will_not_end_is_a_take_over_that_did_not_end() {
         use airband_core::radio::{TakeOverFailed, TakingOver};
         let app = terminal_agent("take-over-hung", Arc::new(edges::procs::FakeProcs::ending_after(None)), None);
-        let plan = checked(&app.read(), &app.cfg(), "a").ok().expect("it can be taken over");
+        let Ok(plan) = checked(&app.read(), &app.cfg(), "a") else { panic!("it can be taken over") };
         let began = tokio::time::Instant::now();
         let done = carry_over(&app, &plan, stand_in()).await;
         assert_eq!(done, Err(TakeOverFailed::DidNotEnd));
