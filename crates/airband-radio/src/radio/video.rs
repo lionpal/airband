@@ -55,7 +55,16 @@ impl Radio {
 
     /// Fetch what route `E` has under `id`, `bytes` long, in parts, into `kept`: written beside it first, and put
     /// in its place only once all of it has come. `what` names it in what he is told.
-    fn fetch<E>(&self, id: &str, bytes: u64, kept: &std::path::Path, what: &str, mut got: impl FnMut(u64)) -> Result<(), RadioError>
+    fn fetch<E>(&self, id: &str, bytes: u64, kept: &std::path::Path, what: &str, got: impl FnMut(u64)) -> Result<(), RadioError>
+    where
+        E: airband_core::wire::Endpoint<Query = wire::PartQuery, Body = Nothing, Answer = airband_core::radio::PicturePart>,
+    {
+        self.fetch_after::<E>(id, bytes, None, kept, what, got)
+    }
+
+    /// [`Radio::fetch`], with the first part already come when there is one (`first`, its bytes), so the rest is
+    /// asked for from where it ends.
+    pub(super) fn fetch_after<E>(&self, id: &str, bytes: u64, first: Option<&[u8]>, kept: &std::path::Path, what: &str, mut got: impl FnMut(u64)) -> Result<(), RadioError>
     where
         E: airband_core::wire::Endpoint<Query = wire::PartQuery, Body = Nothing, Answer = airband_core::radio::PicturePart>,
     {
@@ -64,6 +73,14 @@ impl Radio {
         let mut out = airband_io::files::for_writing(&partial).map_err(unkept)?;
         let part = airband_core::radio::PICTURE_PART as u64;
         let mut from = 0u64;
+        if let Some(first) = first {
+            if let Err(e) = std::io::Write::write_all(&mut out, first) {
+                drop(out);
+                airband_io::files::remove(&partial).ok();
+                return Err(unkept(e));
+            }
+            from = first.len() as u64;
+        }
         let fetched = 'parts: loop {
             // the next few parts at once, the first always, then those inside what the tower said its length is
             let starts: Vec<u64> = (0..AT_ONCE as u64).map(|k| from + k * part).filter(|s| *s == from || *s < bytes).collect();

@@ -215,7 +215,7 @@ pub const NOTICE_MOST: usize = 400;
 pub const PICTURE_PART: usize = 120 * 1024;
 
 /// A picture that goes with a message: one the agent looked at or made for him. The tower holds a compressed
-/// copy (JPEG, 1600 pixels at most on its long side); `picture/<id>` has it.
+/// copy (JPEG, 4096 pixels at most on its long side); `picture/<id>` has it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Picture {
     pub id: String,
@@ -260,6 +260,11 @@ pub struct PicturePart {
     pub data: String,
     pub next: u32,
     pub done: bool,
+    /// How long the whole file is, in bytes, so a radio that asked for the first part can ask for the rest
+    /// several at once. Added within `airband.radio/9`; left out by an older tower, whose parts are asked for
+    /// one after another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
 }
 
 /// One line in the chat: something an agent said, cut down, or something he said.
