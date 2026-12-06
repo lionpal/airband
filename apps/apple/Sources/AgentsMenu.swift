@@ -5,6 +5,8 @@ import SwiftUI
 struct AgentsMenu: View {
     @EnvironmentObject var model: RadioModel
     @Environment(\.dismiss) private var dismiss
+    /// Where the list was scrolled to, kept by the screen that opens it, so it opens there again.
+    let place: MenuPlace
     let openSetup: () -> Void
     @State private var makingTeam = false
     /// The team an agent is being held over, while he drags one.
@@ -31,6 +33,8 @@ struct AgentsMenu: View {
     @State private var hiddenOpen = false
     /// The agent he is about to move to another of his computers, and which.
     @State private var movingTo: ComputerMove?
+    /// Where the list is scrolled to, while it is open.
+    @State private var position = ScrollPosition(idType: MenuRow.self)
 
     struct ComputerMove {
         let agent: DeskMember
@@ -62,12 +66,25 @@ struct AgentsMenu: View {
         return true
     }
 
+    /// The rows that can be at the top of the list, in order, as it shows them now.
+    private var rows: [MenuRow] {
+        var rows: [MenuRow] = [.all]
+        for room in model.view.listed {
+            rows.append(.room(room.id))
+            rows += room.members.map { .agent($0.id) }
+        }
+        if archivedOpen { rows += model.view.archived.map { .agent($0.id) } }
+        if hiddenOpen { rows += model.view.hidden.map { .agent($0.id) } }
+        return rows
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 row(dot: nil, title: "all agents", strong: true, on: model.room == nil && model.only == nil, inset: 0) {
                     model.look()
                 }
+                .id(MenuRow.all)
                 ForEach(model.view.listed, id: \.id) { room in
                     row(dot: room.state, title: room.name, strong: true, on: model.room == room.id && model.only == nil, inset: 0, colour: room.colour) {
                         // a second tap on the one he is looking at goes back to everyone
@@ -80,6 +97,7 @@ struct AgentsMenu: View {
                     .overlay(alignment: .trailing) { NewAgentButton(room: room).padding(.trailing, 6) }
                     .dropDestination(for: String.self) { ids, _ in drop(ids, on: room.id) } isTargeted: { over = $0 ? room.id : (over == room.id ? nil : over) }
                     .padding(.top, 4)
+                    .id(MenuRow.room(room.id))
                     ForEach(room.members, id: \.id) { agent in
                         let list = tasks(of: agent)
                         row(dot: agent.state, title: agent.callsign, strong: false, on: model.only == agent.id, inset: 22, reserve: (agent.station == nil ? 24 : 46) + (list.isEmpty ? 0 : 24) + 24, colour: room.colour, badge: agent.badge, lead: agent.model, engine: under(agent), doing: agent.takingOverLine ?? agent.doing) {
@@ -137,6 +155,7 @@ struct AgentsMenu: View {
                                 Button(role: .destructive) { ending = agent } label: { Label("End this agent", systemImage: "xmark.circle") }
                             }
                         }
+                        .id(MenuRow.agent(agent.id))
                     }
                 }
                 if model.view.online {
@@ -169,6 +188,7 @@ struct AgentsMenu: View {
                                 model.look(agent: agent.id)
                             }
                             .opacity(0.55)
+                            .id(MenuRow.agent(agent.id))
                         }
                     }
                 }
@@ -191,12 +211,19 @@ struct AgentsMenu: View {
                                 model.look(agent: agent.id)
                             }
                             .opacity(0.55)
+                            .id(MenuRow.agent(agent.id))
                         }
                     }
                 }
             }
             .padding(.horizontal, 12).padding(.top, 18).padding(.bottom, 10)
+            .scrollTargetLayout()
         }
+        // opened again, it is where he left it, put there before its first frame
+        .scrollPosition($position, anchor: .top)
+        .onAppear { if let top = place.opening(in: rows) { position.scrollTo(id: top, anchor: .top) } }
+        .onChange(of: position.viewID(type: MenuRow.self)) { _, top in if let top { place.top = top } }
+        .onDisappear { place.left(rows) }
         .sheet(isPresented: $makingTeam) { NewAgentSheet().environmentObject(model).windowButtons() }
         // Settings stays at the bottom, whatever the list above it is scrolled to
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -301,5 +328,37 @@ struct AgentsMenu: View {
         .buttonStyle(.plain)
         .accessibilityLabel(title + engine.map { ", " + $0 }.joined() + (dot.map { ", " + RadioModel.spoken(state: $0) } ?? ""))
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// A row of the list of agents, by what it is: where the list is scrolled to is kept as the one at its top.
+enum MenuRow: Hashable {
+    case all
+    case room(String)
+    case agent(String)
+}
+
+/// Where the list of agents was scrolled to, kept while the app runs by the screen that opens it: the list is made
+/// anew each time it opens, and opens here. Kept as the row at its top, not a distance, so it holds as rows come
+/// and go.
+@Observable final class MenuPlace {
+    /// The row at the top of the list as he left it; none, the top of the list.
+    var top: MenuRow?
+    /// The rows as the list last showed them, in order: for the nearest one still there, once his is gone.
+    @ObservationIgnored private var order: [MenuRow] = []
+
+    /// The list closed, showing `rows`.
+    func left(_ rows: [MenuRow]) { order = rows }
+
+    /// The row to open at, of `rows`: the one he left at the top; when it is gone, the nearest of those around it
+    /// that is still there; when none is, the top.
+    func opening(in rows: [MenuRow]) -> MenuRow? {
+        guard let top, !rows.contains(top) else { return top }
+        guard let at = order.firstIndex(of: top) else { return nil }
+        let present = Set(rows)
+        for step in 1..<max(order.count, 1) {
+            for i in [at - step, at + step] where order.indices.contains(i) && present.contains(order[i]) { return order[i] }
+        }
+        return nil
     }
 }
