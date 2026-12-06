@@ -3,7 +3,7 @@
 //! private key in PKCS#8; a token is a JWT signed with it (ES256).
 use airband_core::encode::base64_url;
 use ring::rand::SystemRandom;
-use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
+use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, RSA_PKCS1_SHA256, RsaKeyPair};
 use serde::Serialize;
 
 /// Why a `.p8` file's text is not a key the relay can sign with.
@@ -41,6 +41,22 @@ pub(crate) fn es256<H: Serialize, C: Serialize>(key: &EcdsaKeyPair, head: &H, cl
     let signed = format!("{}.{}", part(head), part(claims));
     let signature = key.sign(&SystemRandom::new(), signed.as_bytes()).map_err(|_| CannotSign)?;
     Ok(format!("{signed}.{}", base64_url(signature.as_ref())))
+}
+
+/// The RSA key a PEM's text holds (PKCS#8, as a Google service account's `private_key` is), however its lines
+/// were kept.
+pub(crate) fn rsa(text: &str) -> Result<RsaKeyPair, &'static str> {
+    let text = text.replace("\\n", "\n");
+    let der = rustls_pemfile::pkcs8_private_keys(&mut text.as_bytes()).next().and_then(Result::ok).ok_or("it is not a PKCS#8 key's text")?;
+    RsaKeyPair::from_pkcs8(der.secret_pkcs8_der()).map_err(|_| "it is not an RSA key")
+}
+
+/// A JWT of these two parts, signed with an RSA `key` (RS256), as Google's token service asks.
+pub(crate) fn rs256<H: Serialize, C: Serialize>(key: &RsaKeyPair, head: &H, claims: &C) -> Result<String, CannotSign> {
+    let signed = format!("{}.{}", part(head), part(claims));
+    let mut signature = vec![0; key.public().modulus_len()];
+    key.sign(&RSA_PKCS1_SHA256, &SystemRandom::new(), signed.as_bytes(), &mut signature).map_err(|_| CannotSign)?;
+    Ok(format!("{signed}.{}", base64_url(&signature)))
 }
 
 /// One of a token's two JSON parts, as it is sent.

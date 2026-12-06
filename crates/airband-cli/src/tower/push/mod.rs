@@ -143,6 +143,10 @@ impl Wake {
 
 /// A radio says where it can be woken, or (with no token) that it no longer can.
 pub(super) fn register(app: &App, radio: &str, target: PushTarget) {
+    // a service this tower does not know (a newer phone's) is never kept: no relay of its time could send to it
+    if target.provider == airband_core::relay::PushService::Unknown {
+        return;
+    }
     if !(target.token.is_empty() || airband_core::relay::push_address(&target.token)) {
         return;
     }

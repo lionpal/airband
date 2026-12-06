@@ -631,3 +631,20 @@ async fn fewer_waiting_on_him_brings_the_badge_down_with_a_quiet_count() {
     let opened: Pushed = serde_json::from_slice(&keys.open(Direction::Push, &airband_core::encode::unbase64(&ask.sealed).unwrap()).unwrap()).unwrap();
     assert_eq!(opened, Pushed::Count { asking: 0 });
 }
+
+/// An Android phone's address is kept by its service as an iPhone's is; one at a service this tower does not
+/// know (a newer phone's) is never kept, as no relay of its time could send to it.
+#[tokio::test]
+async fn an_android_phones_address_is_kept_and_one_at_an_unknown_service_is_not() {
+    use airband_core::relay::PushService;
+    let app = crate::tower::http::tests::app_with("push-services", serde_json::json!({}));
+    let at = |provider, token: &str| PushTarget { provider, token: token.into() };
+    register(&app, "phone", at(PushService::Unknown, "ab12"));
+    assert!(crate::lock::held(&app.push.targets).get("phone").is_none());
+    register(&app, "phone", at(PushService::Fcm, "fcm-token:APA91b_x"));
+    register(&app, "phone", at(PushService::Hms, "hms0token1"));
+    assert_eq!(crate::lock::held(&app.push.targets).get("phone"), Some(&vec![at(PushService::Fcm, "fcm-token:APA91b_x"), at(PushService::Hms, "hms0token1")]));
+    // taken away by its service alone
+    register(&app, "phone", at(PushService::Fcm, ""));
+    assert_eq!(crate::lock::held(&app.push.targets).get("phone"), Some(&vec![at(PushService::Hms, "hms0token1")]));
+}
