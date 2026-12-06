@@ -54,6 +54,8 @@ pub(super) struct Inbound {
 pub(super) struct Outbound {
     pair: String,
     to: peer::Address,
+    /// The agent it went to, by its id on its computer, when that was known as it went.
+    to_id: Option<String>,
     thread: String,
     /// The agent here that sent it.
     asker: String,
@@ -183,9 +185,16 @@ fn here_name(inner: &Inner, agent: &str) -> Option<String> {
 
 /// A quiet line in the chat for a message between computers: under its A2A id, in the team it is about, read by
 /// nobody aloud and waking nobody, and carrying its conversation, so his phone opens all of it from there.
-fn line(inner: &mut access::Changing<'_>, id: &str, team: Option<TeamId>, words: &str, peer: PeerLine) {
+fn line(inner: &mut access::Changing<'_>, id: &str, team: Option<TeamId>, words: &str, mut peer: PeerLine) {
     if inner.entry(id).is_some() {
         return;
+    }
+    // each end that is an agent here, in the badge and team colour it is drawn in now: what his phone shows for
+    // it once it has ended and no computer has it
+    for end in [peer.writer.as_mut(), peer.reader.as_mut()].into_iter().flatten().filter(|e| e.here) {
+        if let Some(s) = end.id.as_ref().and_then(|a| inner.find(a.as_str())) {
+            (end.badge, end.colour) = (Some(inner.called(s).badge), inner.colour_of(&s.team));
+        }
     }
     // who it is from and to, in words, for what is said of it rather than drawn
     let from = match (&peer.writer, &peer.reader) {
@@ -203,13 +212,13 @@ fn peer_line(thread: &str, agent: Option<&str>, own_answer: bool, writer: PeerEn
 
 /// An agent here, as one end of a line: this computer, what the agent is called, and its id once there is one.
 fn here_end(station: &str, name: &str, agent: Option<&str>) -> PeerEnd {
-    PeerEnd { computer: station.into(), agent: name.into(), id: agent.map(Into::into), here: true }
+    PeerEnd { computer: station.into(), agent: name.into(), id: agent.map(Into::into), here: true, ..PeerEnd::default() }
 }
 
 /// An agent on the other computer, as one end of a line: that computer's name, what the agent is called there,
 /// and its id there when this computer was told it.
 fn there_end(computer: &str, name: &str, agent: Option<&str>) -> PeerEnd {
-    PeerEnd { computer: computer.into(), agent: name.into(), id: agent.map(Into::into), here: false }
+    PeerEnd { computer: computer.into(), agent: name.into(), id: agent.map(Into::into), here: false, ..PeerEnd::default() }
 }
 
 /// How a delivery to an agent here went.
