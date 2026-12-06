@@ -8,6 +8,16 @@ pub enum PushService {
     /// Apple's.
     #[serde(rename = "apns")]
     Apns,
+    /// Google's (Firebase Cloud Messaging): an Android phone with Google's services, from the Play Store.
+    #[serde(rename = "fcm")]
+    Fcm,
+    /// Huawei's (Push Kit): a Huawei phone, which has no Google services, from AppGallery.
+    #[serde(rename = "hms")]
+    Hms,
+    /// One this build does not know, named by a newer phone or tower: read, so nothing else it came with is
+    /// lost, and never sent to (a relay answers that it has no such service).
+    #[serde(rename = "unknown", other)]
+    Unknown,
 }
 
 /// `POST /v1/channels/<channel>/push`, from the channel's tower: have a push service wake the phone. The relay
@@ -155,3 +165,22 @@ impl std::fmt::Display for NotPushed {
 
 /// The largest sealed notification, in bytes before base64: what fits in one push with room for the rest.
 pub const PUSH_MOST: usize = 2400;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each service by the name on the wire; one a newer phone names is read as one this build does not know,
+    /// never as a request that is not one, so an older tower keeps the rest of what the phone sent.
+    #[test]
+    fn a_push_service_is_read_by_its_name_and_one_unknown_is_kept_as_unknown() {
+        for (service, name) in [(PushService::Apns, "apns"), (PushService::Fcm, "fcm"), (PushService::Hms, "hms")] {
+            assert_eq!(serde_json::to_string(&service).unwrap(), format!("\"{name}\""));
+            assert_eq!(serde_json::from_str::<PushService>(&format!("\"{name}\"")).unwrap(), service);
+        }
+        assert_eq!(serde_json::from_str::<PushService>("\"pigeon\"").unwrap(), PushService::Unknown);
+        let target: crate::radio::PushTarget = serde_json::from_str(r#"{"provider":"pigeon","token":"ab12"}"#).unwrap();
+        assert_eq!(target.provider, PushService::Unknown);
+    }
+}
+

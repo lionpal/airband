@@ -2,8 +2,9 @@
 //! and can read nothing of what it passes on; what the phone's owner sees before his phone has opened it is the
 //! same few words for every notification.
 //!
-//! One push service so far, Apple's. Another is a struct beside [`Apns`] with a `send` of its own and an arm
-//! in [`Push::send`]; nothing outside this file knows which services there are.
+//! Apple's, here, and Android's two in [`android`]: Google's, and Huawei's for phones without Google. Another
+//! is a struct beside [`Apns`] with a `send` of its own and an arm in [`Push::send`]; nothing outside this
+//! module knows which services there are. Each is set up by all its settings or none.
 //!
 //!   APNS_KEY       Apple's .p8 signing key, as the file's text
 //!   APNS_KEY_ID    the key's id
@@ -11,6 +12,8 @@
 //!   APNS_TOPIC     the app's bundle id
 //!   APNS_HOST      where to send (default https://api.push.apple.com; a development build needs the sandbox)
 #![expect(clippy::disallowed_macros, reason = "Apple's own token and notification shapes")]
+mod android;
+
 use airband_core::relay::{PushRequest, PushService};
 use ring::signature::EcdsaKeyPair;
 use crate::held;
@@ -79,6 +82,8 @@ impl std::fmt::Display for Unsent {
 #[derive(Default)]
 pub(crate) struct Push {
     apns: Option<Apns>,
+    fcm: Option<android::Fcm>,
+    hms: Option<android::Hms>,
 }
 
 use super::var;
@@ -91,33 +96,64 @@ impl Push {
         Push::from_settings(var)
     }
     fn from_settings(setting: impl Fn(&str) -> Option<String>) -> Result<Push, String> {
-        let names = ["APNS_KEY", "APNS_KEY_ID", "APNS_TEAM_ID", "APNS_TOPIC"];
-        let apns = match names.map(&setting) {
-            [Some(key), Some(key_id), Some(team), Some(topic)] => {
+        let apns = match all_or_none(&setting, "Apple's", ["APNS_KEY", "APNS_KEY_ID", "APNS_TEAM_ID", "APNS_TOPIC"])? {
+            Some([key, key_id, team, topic]) => {
                 let host = setting("APNS_HOST").unwrap_or_else(|| "https://api.push.apple.com".into());
                 Some(Apns::new(&key, &key_id, &team, &topic, &host).map_err(|e| format!("Apple's push key cannot be used: {e}"))?)
             }
-            [None, None, None, None] => None,
-            set => {
-                let missing: Vec<&str> = names.iter().zip(&set).filter(|(_, v)| v.is_none()).map(|(n, _)| *n).collect();
-                return Err(format!("Apple's push service is half set up: set {} too, or none of its settings", missing.join(", ")));
-            }
+            None => None,
         };
-        Ok(Push { apns })
+        let fcm = match setting("FCM_SERVICE_ACCOUNT") {
+            Some(account) => {
+                let host = setting("FCM_HOST").unwrap_or_else(|| "https://fcm.googleapis.com".into());
+                Some(android::Fcm::new(&account, &host).map_err(|e| format!("Google's push service account cannot be used: {e}"))?)
+            }
+            None => None,
+        };
+        let hms = all_or_none(&setting, "Huawei's", ["HMS_APP_ID", "HMS_CLIENT_SECRET"])?.map(|[app, secret]| {
+            let host = setting("HMS_HOST").unwrap_or_else(|| "https://push-api.cloud.huawei.com".into());
+            let token_url = setting("HMS_TOKEN_URL").unwrap_or_else(|| "https://oauth-login.cloud.huawei.com/oauth2/v3/token".into());
+            android::Hms::new(&app, &secret, &host, &token_url)
+        });
+        Ok(Push { apns, fcm, hms })
     }
     #[cfg(test)]
     pub(crate) fn with_apns(apns: Apns) -> Push {
-        Push { apns: Some(apns) }
+        Push { apns: Some(apns), ..Push::default() }
     }
-    pub(crate) fn describe(&self) -> &'static str {
-        if self.apns.is_some() { "can wake iPhones (Apple's push service)" } else { "has no push service: phones are not woken" }
+    pub(crate) fn describe(&self) -> String {
+        let can: Vec<&str> = [
+            self.apns.as_ref().map(|_| "iPhones (Apple's push service)"),
+            self.fcm.as_ref().map(|_| "Android phones (Google's)"),
+            self.hms.as_ref().map(|_| "Huawei phones (Huawei's)"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if can.is_empty() { "has no push service: phones are not woken".into() } else { format!("can wake {}", can.join(", ")) }
     }
     /// Hand a sealed notification to the service an address belongs to. Nothing when this relay has no such service.
     pub(crate) async fn send(&self, ask: &PushRequest) -> Option<Outcome> {
         match ask.provider {
             PushService::Apns => Some(self.apns.as_ref()?.send(ask).await),
+            PushService::Fcm => Some(self.fcm.as_ref()?.send(ask).await),
+            PushService::Hms => Some(self.hms.as_ref()?.send(ask).await),
+            PushService::Unknown => None,
         }
     }
+}
+
+/// A service's settings, when all of them are set; none when none are; an error naming the rest when only some are.
+fn all_or_none<const N: usize>(setting: impl Fn(&str) -> Option<String>, whose: &str, names: [&str; N]) -> Result<Option<[String; N]>, String> {
+    let set = names.map(&setting);
+    if set.iter().all(Option::is_none) {
+        return Ok(None);
+    }
+    if set.iter().all(Option::is_some) {
+        return Ok(Some(set.map(Option::unwrap_or_default)));
+    }
+    let missing: Vec<&str> = names.iter().zip(&set).filter(|(_, v)| v.is_none()).map(|(n, _)| *n).collect();
+    Err(format!("{whose} push service is half set up: set {} too, or none of its settings", missing.join(", ")))
 }
 
 /// How long Apple keeps a notification for a phone that is off, in seconds: a question for a day, anything else
@@ -332,9 +368,13 @@ pub(crate) mod tests {
             let set: std::collections::HashMap<String, String> = set.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
             Push::from_settings(move |name| set.get(name).cloned()).map(|p| p.describe())
         };
-        assert_eq!(with(&[]), Ok("has no push service: phones are not woken"));
+        assert_eq!(with(&[]), Ok("has no push service: phones are not woken".into()));
         let all = [("APNS_KEY", key.as_str()), ("APNS_KEY_ID", "K"), ("APNS_TEAM_ID", "T"), ("APNS_TOPIC", "dev.example.app")];
-        assert_eq!(with(&all), Ok("can wake iPhones (Apple's push service)"));
+        assert_eq!(with(&all), Ok("can wake iPhones (Apple's push service)".into()));
+        let both = [("APNS_KEY", key.as_str()), ("APNS_KEY_ID", "K"), ("APNS_TEAM_ID", "T"), ("APNS_TOPIC", "t"), ("HMS_APP_ID", "1"), ("HMS_CLIENT_SECRET", "s")];
+        assert_eq!(with(&both), Ok("can wake iPhones (Apple's push service), Huawei phones (Huawei's)".into()));
+        assert!(with(&[("HMS_APP_ID", "1")]).unwrap_err().contains("Huawei's push service is half set up: set HMS_CLIENT_SECRET"));
+        assert!(with(&[("FCM_SERVICE_ACCOUNT", "{}")]).unwrap_err().contains("Google's"));
         let half = with(&all[..2]).unwrap_err();
         assert!(half.contains("APNS_TEAM_ID, APNS_TOPIC"), "{half}");
         assert!(with(&[("APNS_KEY", "not a key"), ("APNS_KEY_ID", "K"), ("APNS_TEAM_ID", "T"), ("APNS_TOPIC", "t")]).is_err());
