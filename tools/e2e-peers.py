@@ -299,8 +299,7 @@ with Suite("peers-e2e") as s:
         error, text = tool(mac, "m1", "send_to_agent", {"to": "win/reports", "text": "Run the checks and send the report"})
         asked = json.loads(text or "{}") if not error else {}
         s.must("a message to it is sent", asked.get("id"), text)
-        s.check("it attaches the report to its answer", until(lambda: given(w2), 30) and "error" not in json.dumps(given(w2)[0].get("attached") or {"error": 1}).lower()
-                and given(w2)[0]["attached"].get("isError") is False, given(w2))
+        s.check("it attaches the report to its answer", until(lambda: given(w2), 30) and (given(w2)[0].get("attached") or {}).get("isError") is False, given(w2))
         done = task(mac, asked["id"], wait=True)
         came = done.get("files") or []
         s.check("its answer comes back with the file, kept on this computer", done.get("state") == "TASK_STATE_COMPLETED" and len(came) == 1 and open(came[0]).read() == REPORT, done)
