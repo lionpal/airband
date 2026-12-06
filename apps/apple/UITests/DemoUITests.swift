@@ -327,3 +327,54 @@ final class PictureUITests: DemoTestCase {
         XCTAssertLessThanOrEqual(picture.maxY, words.minY + 1, "the pictures \(picture) are not over his words \(words)")
     }
 }
+
+/// A picture in the tray opens full screen, and he draws on it: the pen on, a line drawn, Done, and the tray
+/// still has the one picture, now with his line. The X closes it, and so does a swipe down.
+final class PenUITests: DemoTestCase {
+    private var thumb: XCUIElement { app.descendants(matching: .any).matching(identifier: "tray picture").firstMatch }
+    private var markup: XCUIElement { app.descendants(matching: .any).matching(identifier: "markup").firstMatch }
+
+    /// The tray's picture tapped until it opens: it opens once the phone has made it ready.
+    private func open() {
+        XCTAssert(thumb.waitForExistence(timeout: 20), "the tray has no picture")
+        for _ in 0..<10 where !markup.exists {
+            thumb.tap()
+            _ = markup.waitForExistence(timeout: 2)
+        }
+        XCTAssert(markup.exists, "tapping the tray's picture did not open it full screen")
+    }
+
+    func testDrawOnATrayPictureKeepsOnePicture() {
+        launch(["-airband.devTray", "YES"])
+        open()
+        XCTAssertFalse(app.buttons["Colour"].exists, "the colour button shows with the pen off")
+        app.buttons["Draw"].tap()
+        let colour = app.buttons["Colour"]
+        XCTAssert(colour.waitForExistence(timeout: 3), "the pen on shows no colour button")
+        XCTAssertEqual(colour.value as? String, "Pink", "the pen does not start pink")
+        XCTAssert(app.buttons["Undo"].exists, "the pen on shows no Undo")
+        markup.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.45))
+            .press(forDuration: 0.1, thenDragTo: markup.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.55)))
+        let done = app.buttons["Done"]
+        XCTAssert(done.waitForExistence(timeout: 3), "a line drawn shows no Done")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "picture pen"
+        shot.lifetime = .keepAlways
+        add(shot)
+        done.tap()
+        XCTAssert(markup.waitForNonExistence(timeout: 5), "Done did not close the picture")
+        let pictures = app.descendants(matching: .any).matching(identifier: "tray picture")
+        XCTAssert(steady(3) { pictures.count == 1 }, "the tray has \(pictures.count) pictures, not one, after drawing")
+
+        // the X closes it
+        open()
+        app.buttons["Close"].tap()
+        XCTAssert(markup.waitForNonExistence(timeout: 5), "the X did not close the picture")
+
+        // and a swipe down does, the pen off
+        open()
+        markup.swipeDown(velocity: .fast)
+        XCTAssert(markup.waitForNonExistence(timeout: 5), "a swipe down did not close the picture")
+        XCTAssertEqual(pictures.count, 1, "the tray lost its picture")
+    }
+}

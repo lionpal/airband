@@ -133,6 +133,8 @@ import AppKit
         if Dev.flag("devDemo") && !Dev.flag("devEmptyDemo") {
             if case .found(let links) = kept, !links.isEmpty {} else { DispatchQueue.main.async { self.tryDemo() } }
         }
+        // `-airband.devTray YES`: a photo in the tray once the demo is open
+        if Dev.flag("devTray") { DispatchQueue.main.async { self.attachDevPhoto() } }
         // `-airband.devEmptyDemo YES` opens the demo with no agents and nothing said: a paired computer with no agents
         if Dev.flag("devEmptyDemo") {
             if case .found(let links) = kept, !links.isEmpty {} else { DispatchQueue.main.async { self.desk.openEmptyDemo(); self.refresh() } }

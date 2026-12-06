@@ -38,6 +38,8 @@ struct TrayItem: Identifiable, Equatable {
     var source: URL?
     /// For a video: the part of it he kept, in seconds. Nothing means all of it.
     var kept: ClosedRange<Double>?
+    /// For a photo: the file made ready to send, to see full screen and draw on. Nothing until it is made.
+    var photo: URL?
     let number: Int
 }
 
@@ -298,6 +300,60 @@ extension RadioModel {
             get(item, from: url, kind: kind)
         }
     }
+
+    /// He drew on a picture in the tray: the picture with his lines takes its place. The new one is given its id
+    /// before the old one is let go of, so it goes to the same computer and the tray never loses a picture: when
+    /// the desk will not take the new one, the old one stays as it was.
+    @MainActor func markUp(_ item: TrayItem, with drawn: Data) {
+        let (ident, number) = (item.id, item.number)
+        Task.detached(priority: .userInitiated) {
+            let made = Prepare.photo(drawn, number: number)
+            await MainActor.run { self.markedUp(ident, made) }
+        }
+    }
+    @MainActor private func markedUp(_ item: UUID, _ made: (URL, String, UIImage)?) {
+        guard let made else { return problem = Self.notDrawn }
+        // sent, or taken off, while it was made ready: the new one is not wanted
+        guard let i = tray.firstIndex(where: { $0.id == item }) else {
+            try? FileManager.default.removeItem(at: made.0)
+            return
+        }
+        let new: String
+        do { new = try desk.attachLater(re: nil, room: room, agent: only) } catch {
+            try? FileManager.default.removeItem(at: made.0)
+            return problem = Self.words(for: error, else: Self.notDrawn)
+        }
+        if let old = tray[i].attachment { desk.detach(id: old) }
+        tray[i].attachment = new
+        tray[i].why = nil
+        tray[i].making = UUID()
+        prepared(item, .success((made.0, made.1, made.2)), source: nil, making: tray[i].making)
+    }
+    private static let notDrawn = "The drawing could not be added."
+
+    /// A picture in the chat he drew on: in the tray as a new photo, for his next message.
+    func attach(drawn: Data) {
+        let item = newItem(video: false)
+        Task { await ready(item, photo: drawn) }
+    }
+
+    #if DEBUG
+    /// Development only: `-airband.devTray YES` puts a photo in the tray as one picked from his photos would be,
+    /// for a UI test (the photo picker runs apart from the app and cannot be driven).
+    func attachDevPhoto() {
+        let size = CGSize(width: 1200, height: 900)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        let drawn = UIGraphicsImageRenderer(size: size, format: format).image { c in
+            UIColor.systemTeal.setFill()
+            c.fill(CGRect(origin: .zero, size: size))
+            UIColor.white.setFill()
+            c.fill(CGRect(x: 120, y: 120, width: 960, height: 120))
+        }
+        let item = newItem(video: false)
+        Task { await ready(item, photo: drawn.pngData()) }
+    }
+    #endif
 
     /// One whose download failed, tried again: back to the spinner while the phone downloads it.
     @MainActor func getAgain(_ item: TrayItem) {
