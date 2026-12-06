@@ -760,4 +760,21 @@ final class AnswerCardUITests: DemoTestCase {
         XCTAssertFalse(merge.exists, "a tap on the answered question brought its answers back")
         XCTAssertFalse(app.buttons["Close"].exists, "a tap on the answered question opened what was behind it")
     }
+
+    /// A request for leave once answered is a line like any other, and its command still reads as code: the marks
+    /// around it are drawn, never shown as backticks.
+    func testAnAnsweredRequestShowsItsCommandAsCode() {
+        launch(["-airband.devLook", "demo-site-1"])
+        let allow = app.buttons["Allow"].firstMatch
+        XCTAssert(allow.waitForExistence(timeout: 10), "the request's Allow is not there")
+        allow.tap()
+        XCTAssert(allow.waitForNonExistence(timeout: 10), "Allow stayed once it was answered")
+        let line = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "rm -r build/old-photos")).firstMatch
+        XCTAssert(line.waitForExistence(timeout: 5), "the answered request is not in the chat")
+        XCTAssertFalse(line.label.contains("`"), "the answered request shows its backticks: \(line.label)")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "answered request"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
 }
