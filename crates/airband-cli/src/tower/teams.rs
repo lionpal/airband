@@ -85,11 +85,11 @@ impl Inner {
     /// Has a team on another of his computers this name, other than one of the project `key`? A name is taken
     /// unless every team there that has it is said to be of that project.
     fn taken_there(&self, name: &str, key: Option<&TeamKey>) -> bool {
-        if !self.elsewhere.iter().any(|c| c.project == name) {
+        if !self.elsewhere.callsigns.iter().any(|c| c.project == name) {
             return false;
         }
         let Some(key) = key else { return true };
-        let theirs: Vec<&airband_core::radio::KeyedTeam> = self.elsewhere_teams.iter().filter(|t| t.name == name).collect();
+        let theirs: Vec<&airband_core::radio::KeyedTeam> = self.elsewhere.teams.iter().filter(|t| t.name == name).collect();
         theirs.is_empty() || theirs.iter().any(|t| t.key != *key)
     }
     /// Can a team take this name: no other team of his, here (other than `except`, by id) or on another of his
@@ -154,12 +154,12 @@ impl Inner {
             None => self.new_team(name.as_str(), true),
         }
     }
-    /// A radio said which names his other computers use. A team here whose name a team there has takes another
-    /// unless he gave it the name, and any agent here given one of those callsigns by number takes the next free
-    /// number. Returns whether anything was renamed.
-    pub(super) fn taken_elsewhere(&mut self, there: &[Callsign], teams: &[airband_core::radio::KeyedTeam]) -> bool {
-        self.elsewhere = there.to_vec();
-        self.elsewhere_teams = teams.to_vec();
+    /// A radio said which names his other computers use. A team here whose name a team on a computer before
+    /// this one has takes another unless he gave it the name, and an agent here numbered the same as one there
+    /// takes the next free number when it is the one that gives way ([`Inner::gives_way`]). Returns whether
+    /// anything was renamed.
+    pub(super) fn taken_elsewhere(&mut self, taken: airband_core::radio::Taken) -> bool {
+        self.elsewhere = taken;
         let clashing_teams: Vec<TeamId> = self.teams.iter().filter(|(_, t)| !t.named && self.taken_there(t.name.as_str(), t.key.as_ref())).map(|(id, _)| id.clone()).collect();
         let mut renamed = false;
         for id in clashing_teams {
@@ -176,7 +176,7 @@ impl Inner {
                 None => log(format!("the team {} has the name of a team on another computer, and no other name is free for it: rename one of them", team_tag(&id))),
             }
         }
-        let clashing: Vec<String> = self.sessions.iter().filter(|s| s.callsign.numbered() && there.contains(&s.callsign)).map(|s| s.agent.id.clone()).collect();
+        let clashing: Vec<String> = self.sessions.iter().filter(|s| !s.archived && self.gives_way(s)).map(|s| s.agent.id.clone()).collect();
         for id in &clashing {
             let Some(project) = self.find(id).map(|s| s.callsign.project.clone()) else { continue };
             let free = self.next_free(&project, None, &[]);
@@ -547,13 +547,13 @@ mod tests {
         inner.check_in(&agent("b", &shop)).unwrap();
         let theirs = Callsign { project: "shop".into(), number: "one".into(), named: false, with_team: false };
         let same = KeyedTeam { name: "shop".into(), key: TeamKey::Remote("github.com/him/shop".into()) };
-        inner.taken_elsewhere(std::slice::from_ref(&theirs), std::slice::from_ref(&same));
+        inner.taken_elsewhere(airband_core::radio::Taken { callsigns: vec![theirs.clone()], teams: vec![same.clone()], ..Default::default() });
         let team = inner.find("b").unwrap().team.clone();
         assert_eq!(inner.team_name(&team), Some("shop"), "the same project is the same team");
         assert_ne!(inner.find("b").unwrap().callsign, theirs, "its agents are still numbered apart");
         // another project called the same on the other computer
         let other = KeyedTeam { name: "shop".into(), key: TeamKey::Remote("github.com/someone/shop".into()) };
-        assert!(inner.taken_elsewhere(std::slice::from_ref(&theirs), &[other]));
+        assert!(inner.taken_elsewhere(airband_core::radio::Taken { callsigns: vec![theirs.clone()], teams: vec![other], ..Default::default() }));
         assert_eq!(inner.team_name(&team), Some("mini shop"));
         let _ = airband_io::files::remove_folder(&mini);
     }
