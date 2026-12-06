@@ -12,9 +12,10 @@ fn line(id: &str, seq: u64, rev: u64, text: &str) -> Message {
     serde_json::from_value(serde_json::json!({ "seq": seq, "id": id, "at": 1_000 + seq, "from": "shop 1", "group": "shop", "agent": "a1", "kind": "report", "text": text, "rev": rev })).unwrap()
 }
 
-/// Until the view says so, for up to a few seconds.
+/// Until the view says so, for as long as a machine busy with other work takes.
 fn until(desk: &Desk, fact: impl Fn(&DeskView) -> bool) -> DeskView {
-    for _ in 0..300 {
+    let end = std::time::Instant::now() + Duration::from_secs(30);
+    while std::time::Instant::now() < end {
         let view = desk.view();
         if fact(&view) {
             return view;
@@ -75,10 +76,9 @@ fn the_chat_is_asked_for_before_the_computer_is_told_anything_it_is_owed() {
     // where the phone can be woken is owed to every computer: the first one paired is told it once reached
     desk.set_push(PushService::Apns, "where-to-wake-it".into());
     desk.set_links(vec![LINK.into()]);
-    for _ in 0..300 {
-        if tower.asked_on::<at::Push>() > 0 {
-            break;
-        }
+    // told once the computer is reached: on a machine busy with other work that can take a while
+    let end = std::time::Instant::now() + Duration::from_secs(30);
+    while tower.asked_on::<at::Push>() == 0 && std::time::Instant::now() < end {
         thread::sleep(Duration::from_millis(10));
     }
     desk.stop();
@@ -86,6 +86,39 @@ fn the_chat_is_asked_for_before_the_computer_is_told_anything_it_is_owed() {
     let asked: Vec<String> = tower.asked.lock().unwrap().iter().map(|(_, path)| path.split('?').next().unwrap_or_default().to_string()).filter(|p| p == <at::Feed as airband_core::radio::wire::Endpoint>::PATH || p == <at::Push as airband_core::radio::wire::Endpoint>::PATH).collect();
     assert_eq!(asked.first().map(String::as_str), Some(<at::Feed as airband_core::radio::wire::Endpoint>::PATH), "{asked:?}");
     assert!(asked.iter().any(|p| p == <at::Push as airband_core::radio::wire::Endpoint>::PATH), "and then told: {asked:?}");
+}
+
+#[test]
+fn a_computer_just_paired_is_told_nothing_it_is_owed_before_its_chat_has_come() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let tower = Arc::new(FakeTower::default());
+    // its first answer is slow: the chat is still on its way when where to wake the phone changes
+    let came = Arc::new(AtomicBool::new(false));
+    let (c, early) = (came.clone(), Arc::new(AtomicBool::new(false)));
+    tower.makes_by_query::<at::Feed>(move |_| {
+        thread::sleep(Duration::from_millis(300));
+        c.store(true, Ordering::SeqCst);
+        Ok(Feed { station: "studio".into(), rev: 1, ..Feed::default() })
+    });
+    let (c, e) = (came.clone(), early.clone());
+    tower.makes::<at::Push>(move |_| {
+        e.fetch_or(!c.load(Ordering::SeqCst), Ordering::SeqCst);
+        Ok(Done {})
+    });
+    let host = Arc::new(Watching(std::sync::atomic::AtomicBool::new(true)));
+    let t = tower.clone();
+    let dir = folder("unreached");
+    let desk = Desk::through(dir.to_str().unwrap(), host, move |_| t.clone());
+    desk.set_links(vec![LINK.into()]);
+    desk.set_push(PushService::Apns, "where-to-wake-it".into());
+    let end = std::time::Instant::now() + Duration::from_secs(30);
+    while tower.asked_on::<at::Push>() == 0 && std::time::Instant::now() < end {
+        thread::sleep(Duration::from_millis(10));
+    }
+    desk.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(tower.asked_on::<at::Push>() > 0, "it is told once reached");
+    assert!(!early.load(Ordering::SeqCst), "it was told before its chat came");
 }
 
 #[test]

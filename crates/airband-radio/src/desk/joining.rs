@@ -26,6 +26,10 @@ struct AtRelay;
 const NO_RELAY: &str = "Couldn\u{2019}t reach airband\u{2019}s relay. Check the connection and try again.";
 const OLD_RELAY: &str = "This relay can\u{2019}t add devices yet.";
 const GONE: &str = "The code ran out. Show a new one.";
+/// How long the side that shows a code is given to open its meeting at the relay, as long as its request may take.
+const OPENING: Duration = Duration::from_secs(15);
+/// How long a hello that came before its meeting rests before it is said again.
+const HELLO_AGAIN: Duration = Duration::from_millis(250);
 /// How long a waiting invitation rests after the relay could not be reached, before it listens again.
 #[cfg(not(test))]
 const LISTEN_AGAIN: Duration = Duration::from_secs(3);
@@ -49,7 +53,7 @@ impl AtRelay {
 impl Meet for AtRelay {
     fn open(&self, relay: &str, meeting: &str, until: u64) -> Result<(), String> {
         let ask = crate::net::Ask::put(Self::at(relay, meeting)).header(airband_core::join::UNTIL_HEADER, until.to_string());
-        match crate::net::Client::new(Duration::from_secs(15)).send(ask) {
+        match crate::net::Client::new(OPENING).send(ask) {
             Ok(r) if r.status().as_u16() == 404 => Err(OLD_RELAY.into()),
             res => Self::status(res).map(|_| ()),
         }
@@ -319,7 +323,7 @@ impl Desk {
                 Some(serde_json::to_string(&Message::hello(&j.me.public(), &key, &me)).unwrap_or_default())
             });
             if let Some(Some(hello)) = hello
-                && let Err(why) = meet.speak(&relay, &meeting, &hello)
+                && let Err(why) = self.hello_once_open(turn, &*meet, &relay, &meeting, &hello)
             {
                 self.with_joining(turn, |j| j.fail(why));
                 return;
@@ -347,6 +351,19 @@ impl Desk {
                     self.with_joining(turn, |j| j.fail(why));
                     return;
                 }
+            }
+        }
+    }
+
+    /// Say hello in the meeting of a code scanned or pasted here. The side that shows a code opens its meeting
+    /// once the code is up, and opening it is given a while, so a code used at once can come before its meeting:
+    /// one not there yet is tried again for as long as opening is given, and only then has the code run out.
+    fn hello_once_open(&self, turn: u64, meet: &dyn Meet, relay: &str, meeting: &str, hello: &str) -> Result<(), String> {
+        let since = std::time::Instant::now();
+        loop {
+            match meet.speak(relay, meeting, hello) {
+                Err(why) if why == GONE && since.elapsed() < OPENING && self.with_joining_quiet(turn, |j| !j.done && j.failed.is_none()).unwrap_or(false) => thread::sleep(HELLO_AGAIN),
+                said => return said,
             }
         }
     }
