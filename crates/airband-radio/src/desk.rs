@@ -78,6 +78,8 @@ mod talk;
 pub use talk::{MicState, MicTap};
 use talk::Mic;
 mod station_host;
+mod take_clip;
+pub use take_clip::DeskTakeClip;
 mod takes;
 pub(crate) use takes::hear_held_back;
 mod takeover;

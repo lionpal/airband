@@ -80,7 +80,7 @@ sealed class VoiceOutlet : IOutlet
         using (var buffer = frame.LockBuffer(AudioBufferAccessMode.Write))
         using (var reference = buffer.CreateReference())
         {
-            FrameBytes.Write(reference, pcm, samples);
+            FrameBytes.Write(reference, Sound.Muted ? new byte[samples * 2] : pcm, samples);
         }
         input.AddFrame(frame);
         written += samples / channels;
