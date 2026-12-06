@@ -679,6 +679,7 @@ mod tests {
         (app, reply, reached)
     }
 
+    #[cfg(unix)]
     fn ids(of: &[&str]) -> Vec<airband_core::ids::AgentId> {
         of.iter().map(|&id| id.into()).collect()
     }
@@ -774,6 +775,7 @@ mod tests {
         (reply, reached, question)
     }
 
+    #[cfg(unix)]
     fn sent_to(reply: &Reply) -> Option<Vec<String>> {
         match reply.effect.as_deref() {
             Some(Effect::Sent { to }) => Some(to.clone()),
