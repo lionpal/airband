@@ -42,3 +42,10 @@ pub(super) async fn summary_brief(State(app): State<Arc<App>>, Sent(said): Sent<
     app.settings.change(|cfg| cfg.summary_brief = his).map_err(no)?;
     done()
 }
+
+/// A radio says his defaults for new agents as it holds them: the newer of each is kept here, and this computer
+/// answers with what it holds, the settings of each tool it starts, and where a new agent of the team it names
+/// would work (`defaults`).
+pub(super) async fn agent_defaults(State(app): State<Arc<App>>, Sent(ask): Sent<at::Defaults>) -> Answer<at::Defaults> {
+    defaults::asked(&app, ask).map(Json).map_err(no)
+}

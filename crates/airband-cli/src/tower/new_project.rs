@@ -175,7 +175,7 @@ pub(super) async fn cloned(app: &Arc<App>, named: &str) -> Result<Place, String>
 /// Make a folder of this name in the projects folder, or find it there, and the team that works in it.
 pub(super) async fn made(app: &Arc<App>, name: &str) -> Result<Place, String> {
     let projects = projects_ready(app).await?;
-    let (_, called, folder) = walk::team_for(app, &airband_core::radio::NewProject { name: name.to_string(), folder: projects.display().to_string(), make: true, tool: None })?;
+    let (_, called, folder) = walk::team_for(app, &airband_core::radio::NewProject { name: name.to_string(), folder: projects.display().to_string(), make: true, tool: None, settings: Default::default() })?;
     Ok(Place { name: called, folder: folder.display().to_string() })
 }
 

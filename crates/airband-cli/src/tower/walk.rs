@@ -98,7 +98,7 @@ pub(super) async fn new_team(app: &Arc<App>, new: NewProject) -> Result<ProjectM
         return Ok(ProjectMade { say: Say::ProjectReady(&name).said(), team: name, id, effect: None });
     }
     let place = Place { name: name.clone(), folder: at };
-    let reply = launch::launch(app, &place, &Idea { tool: new.tool.clone(), project: Some(place.clone()), ..Idea::default() }).await.unwrap_or_else(|refused| refused);
+    let reply = launch::launch(app, &place, &Idea { tool: new.tool.clone(), project: Some(place.clone()), settings: new.settings.clone(), ..Idea::default() }).await.unwrap_or_else(|refused| refused);
     Ok(ProjectMade { say: reply.say, team: name, id, effect: reply.effect })
 }
 
@@ -179,7 +179,7 @@ mod tests {
     #[tokio::test]
     async fn a_folder_that_could_not_be_made_is_said_without_the_systems_words() {
         let app = on_disk("walk-make", &["/work"]);
-        let new = NewProject { name: "shop".into(), folder: "/work".into(), make: true, tool: None };
+        let new = NewProject { name: "shop".into(), folder: "/work".into(), make: true, tool: None, settings: Default::default() };
         assert_eq!(new_team(&app, new).await.unwrap_err(), "That folder could not be made.");
     }
 
@@ -192,7 +192,7 @@ mod tests {
         let app = super::super::http::tests::app("walk-projects");
         let projects = crate::projects::folder(&app.cfg());
         assert!(!projects.exists());
-        let new = NewProject { name: "attic".into(), folder: projects.display().to_string(), make: true, tool: None };
+        let new = NewProject { name: "attic".into(), folder: projects.display().to_string(), make: true, tool: None, settings: Default::default() };
         let made = new_team(&app, new).await.expect("made");
         assert_eq!(made.team, "attic");
         assert!(home.join("airband").join("attic").is_dir());

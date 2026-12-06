@@ -196,6 +196,11 @@ pub struct NewProject {
     /// The coding tool its first agent is, by id; the tower's usual one when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool: Option<String>,
+    /// What its first agent is started with in place of his defaults (`crate::defaults`), by the setting's id
+    /// in the tool's row: a value as the tool calls it, or nothing to pass nothing. A setting left out has his
+    /// default. Added within `airband.radio/9`: an older tower leaves it out, and starts it with the tool's own.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub settings: std::collections::BTreeMap<String, Option<String>>,
 }
 
 /// What `POST team/rename` answers: the name the team now has, as the tower writes it.

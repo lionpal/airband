@@ -116,6 +116,11 @@ pub(crate) struct Config {
     /// `airband peers move on|off`, or his switch on the phone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) peers_move: bool,
+    /// His defaults for new agents airband starts, the same on each of his computers (`airband_core::defaults`):
+    /// chosen on his phone or a client, and passed between his computers, the newest of each winning. Never
+    /// written to a tool's own settings: a new agent is started with them (`tower::defaults`).
+    #[serde(default, skip_serializing_if = "airband_core::defaults::AgentDefaults::is_empty")]
+    pub(crate) agent_defaults: airband_core::defaults::AgentDefaults,
     /// Settings this build does not know, as the file has them (a newer build's, of the same version of the
     /// file): written back as they were, so a change made here never takes them away. A secret among them stays
     /// kept too (`file::render`).

@@ -235,17 +235,8 @@ sealed class AgentActions(Radio radio, Func<XamlRoot> root)
         var said = AirbandRadioMethods.NewAgentIn(room.Name);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(plus, said);
         ToolTipService.SetToolTip(plus, said);
-        if (radio.OnlyTool != null || radio.UsedTools.Length == 0) plus.Click += (_, _) => radio.NewAgent(room.Id);
-        else
-        {
-            var menu = new MenuFlyout();
-            foreach (var tool in radio.UsedTools)
-            {
-                var t = tool;
-                menu.Items.Add(Item(t.Name, "", () => radio.NewAgent(room.Id, t)));
-            }
-            plus.Flyout = menu;
-        }
+        // the New agent card, with the team's computer, its tool and its folder in place, and his defaults
+        plus.Click += (_, _) => NewAgentDialog.Open(radio, this, room.Id);
         return plus;
     }
 

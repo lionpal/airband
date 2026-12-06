@@ -229,6 +229,10 @@ pub mod at {
         ClientMe: Post "/v1/radio/clients/me", Nothing, crate::join::ClientMe => Done;
         /// Added within `airband.radio/9`: unpair another client from this computer. Taken only sealed.
         RemoveClient: Post "/v1/radio/clients/remove", Nothing, crate::join::RemoveClient => Done;
+        /// Added within `airband.radio/9`: his defaults for new agents as this device holds them, answered with the
+        /// computer's, the settings of each tool it starts, and where a new agent of a team would work
+        /// ([`crate::defaults`]).
+        Defaults: Post "/v1/radio/defaults", Nothing, crate::defaults::DefaultsAsk => crate::defaults::DefaultsHere;
     }
 }
 

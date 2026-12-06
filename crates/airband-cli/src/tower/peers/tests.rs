@@ -593,3 +593,30 @@ async fn following_a_task_that_has_ended_is_answered_at_once() {
     let a2a::StreamResponse::Task(done) = serde_json::from_value::<a2a::Response>(body).unwrap().read().unwrap();
     assert_eq!(done.status.state, TaskState::Completed);
 }
+
+/// An agent airband started here (from his phone's New agent, held by the tower, with nothing to do yet) is on
+/// the list another computer sees, in its team, as one he started in a terminal is.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_airband_launched_is_on_the_list_another_computer_sees() {
+    let (mbp, _) = tower_linked("launched-list-mbp", "mbp-ll", "pc-ll", "a");
+    let (pc, _) = tower_linked("launched-list-pc", "pc-ll", "mbp-ll", "b");
+    outbound::in_process::link("mbp-ll", &mbp);
+    let folder = std::env::temp_dir().join(format!("airband-launched-list-{}", config::random_hex(4))).join("airband");
+    std::fs::create_dir_all(&folder).unwrap();
+    let folder = folder.display().to_string();
+    // as `held::start` takes in one started with no task: its team made for its folder, and it checked in held
+    {
+        let mut inner = mbp.change();
+        let team = inner.folder_team(&folder).expect("a team for its folder");
+        inner.held.push(held::Kept { id: "launched-1".into(), cwd: folder.clone(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None });
+        inner.check_in(&airband_core::agent::Agent { id: "launched-1".into(), harness: "claude-code".into(), cwd: Some(folder.clone()), name: None, title: None, pid: None, deliver: Some(Deliver::Held), meta: Default::default() }).expect("taken in");
+        if let Some(s) = inner.session("launched-1") {
+            s.waiting = true;
+        }
+        assert_eq!(inner.find("launched-1").map(|s| s.team.clone()), Some(team));
+    }
+    let list = list(&pc, None).await;
+    let there = list.computers.iter().find(|c| c.name == "mbp-ll").and_then(|c| c.agents.clone()).expect("the other computer answered");
+    let card = there.iter().find(|c| c.agent == "launched-1").expect("the launched agent is listed");
+    assert_eq!(card.team, "airband");
+}
