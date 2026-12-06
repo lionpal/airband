@@ -218,7 +218,7 @@ const COMMANDS: &[Listed] = &[
     Listed { command: Command::Unpair, names: &["unpair"], usage: "unpair <name>", does: "cut a paired radio off", catalogue: Catalogue::Kept },
     Listed { command: Command::Quick, names: &["quick"], usage: "quick [add | remove]", does: "the quick messages a phone offers", catalogue: Catalogue::Kept },
     Listed { command: Command::Accounts, names: &["accounts"], usage: "accounts", does: "the logins of a coding tool, and which one its agents run under", catalogue: Catalogue::Kept },
-    Listed { command: Command::Catalog, names: &["catalog"], usage: "catalog ...", does: "the catalogue built into this program: export, sign, check, stamp", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Catalog, names: &["catalog"], usage: "catalog ...", does: "the catalog built into this program: export, sign, check, stamp", catalogue: Catalogue::BuiltIn },
     Listed { command: Command::Release, names: &["release"], usage: "release ...", does: "the signed list of a release's files: list, sign, key, check (scripts/sign-release.sh)", catalogue: Catalogue::BuiltIn },
     Listed { command: Command::Radio, names: &["radio"], usage: "radio [--link <pairing link>]", does: "a radio in this terminal: transmissions are printed, typed lines are replies (it makes no sound: voice is the phone's)", catalogue: Catalogue::Kept },
     Listed { command: Command::Feed, names: &["feed"], usage: "feed [--team <team> | --agent \"<callsign>\"] [--once] [--json]", does: "the chat in this terminal: every message, cut to a line or two (`--json`: one message a line, as data)", catalogue: Catalogue::Kept },

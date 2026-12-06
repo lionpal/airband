@@ -189,7 +189,7 @@ impl Inner {
         let t = self.teams.get_mut(team).ok_or_else(|| Say::TeamGone.said())?;
         if t.colour != Some(colour) {
             t.colour = Some(colour);
-            log(format!("the team {} has the colour he chose", team_tag(team)));
+            log(format!("the team {} has the color he chose", team_tag(team)));
         }
         Ok(())
     }

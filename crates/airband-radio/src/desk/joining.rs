@@ -395,8 +395,8 @@ impl Desk {
                 }
                 Inner::No { .. } => {
                     j.fail(match j.role {
-                        Role::Joiner => "It was cancelled on the other device. Nothing was paired.",
-                        Role::Inviter => "It was cancelled on the new device. Nothing was paired.",
+                        Role::Joiner => "It was canceled on the other device. Nothing was paired.",
+                        Role::Inviter => "It was canceled on the new device. Nothing was paired.",
                     });
                     Then::Nothing
                 }
