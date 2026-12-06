@@ -1211,6 +1211,7 @@ mod agent_words;
 mod attach_words;
 mod alerts;
 mod bound;
+mod client_release;
 mod composer_words;
 mod computer_move;
 mod demo;

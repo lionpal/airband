@@ -78,6 +78,19 @@ update (the client says when a new version is ready, and its Update does that fo
 link `airband pair` prints. It is not signed yet: PowerShell's download is not stopped by SmartScreen, but a browser's
 would be, so there is no link to the zip.
 
+Each release's list of files is signed with airband's release key, which airband.dev never holds, and the install
+lines and the client's own updates take a download only when that signature holds and the list names it
+([docs/release-signing.md](docs/release-signing.md): from the first release after the key is made). The install script itself comes from airband.dev all the
+same; to check it against the one on GitHub before running it:
+
+```sh
+curl -fsSL https://airband.dev/install.sh -o install.sh
+curl -fsSL https://raw.githubusercontent.com/lionpal/airband/main/site/install.sh | cmp - install.sh && sh install.sh
+```
+
+Every file the Release workflow builds is attested, so you can tie a download to the commit and the run that built
+it: `gh attestation verify <file> --repo lionpal/airband --signer-workflow lionpal/airband/.github/workflows/release.yml`.
+
 
 `airband start` connects the coding tools it finds, asks whether airband starts at login (return: yes; macOS,
 Linux with systemd, and Windows through its task scheduler) and shows a QR code for your phone's camera. Run with

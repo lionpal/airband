@@ -79,7 +79,7 @@ reads, one older than it reads, one newer, or not this protocol at all. A `schem
    the status a tower asks for in 2; every other line is still written in 1, so a holder from before 2 still
    takes it, and one asked to change a setting says it does not read 2 (the setting is then shown as not
    changeable until that agent is started again). The
-   pairing link (`schema=airband.pair/1`), the join code and what is said at a meeting (`airband.join/1`), the catalogue document (`airband.catalog/1`, apart from `rev`) and
+   pairing link (`schema=airband.pair/1`), the join code and what is said at a meeting (`airband.join/1`), the catalogue document (`airband.catalog/1`, apart from `rev`), a release's signed list of files (`airband.release/1`, docs/release-signing.md) and
    the record a notification carries from the extension to the app (`airband.notice-carry/1`; one with no
    version is read in the keys from before) say theirs too.
 7. A release is never made of a tower that cannot answer a live app. `apps/apple/live-builds.json` lists the

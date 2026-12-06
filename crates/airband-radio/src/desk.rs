@@ -20,6 +20,7 @@ pub use attach_words::*;
 pub use agent_words::*;
 mod agents;
 mod car;
+mod client_release;
 pub(crate) mod colours;
 mod compose;
 pub use compose::{DeskComposer, DeskMicHint};

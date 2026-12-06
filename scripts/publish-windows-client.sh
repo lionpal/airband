@@ -4,10 +4,12 @@
 #   BUCKET=<the site's bucket> scripts/publish-windows-client.sh <version>
 # (without BUCKET, the site's bucket is found as scripts/aws.sh finds it). As publish-release.sh does for the tower:
 # nothing goes until every zip of the version is in dist/ with a checksum that matches it, each checksum goes before
-# its file, and a file already published is never replaced (a copy installed from it checks it against that
-# checksum). Then each file is checked as airband.dev serves it, and only then does
+# its file, and a file already published is never replaced. Then each file is checked as airband.dev serves it, the
+# version's list of files is signed with airband's release key and published beside them (scripts/sign-release.sh:
+# install-client.ps1 and the client's own Update take a zip only when that signed list names it), and only then does
 # releases/client/windows/latest.json name the version, which install-client.ps1 installs and the client's own
-# update check compares itself with. It never names an older version than the one it names already.
+# update check compares itself with. It never names an older version than the one it names already. Before a
+# release key was pinned (crates/airband-core/src/release.key says unset) nothing is signed, and it says so.
 #
 # The files live under releases/, which the site's deploy leaves alone (`exclude` in infra/cdk.mjs): the site
 # deploying from main never deletes a version that copies were installed from.
@@ -56,6 +58,13 @@ for name in $names; do
   [ "$got" = "$(tr -d '\r\n' < "$here/sum")" ] || { echo "$name: what is served does not match its checksum; latest.json was left as it is" >&2; exit 1; }
   echo "served: $at  $got"
 done
+
+# the signed list, from these zips as they are here and served: the key stays on this computer
+if grep -qx unset crates/airband-core/src/release.key; then
+  echo "No release key is pinned yet: $version is published unsigned, checked by its checksums alone."
+else
+  BUCKET="$BUCKET" scripts/sign-release.sh client "$version" || { echo "the list of $version's files was not signed; latest.json was left as it is" >&2; exit 1; }
+fi
 
 named=$(curl -fsS "https://airband.dev/$base/latest.json" 2>/dev/null | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["version"])' 2>/dev/null || true)
 if [ -n "$named" ] && [ "$(printf '%s\n%s\n' "$named" "$version" | sort -V | tail -n1)" != "$version" ]; then

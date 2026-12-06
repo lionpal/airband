@@ -35,7 +35,8 @@ itself, `install.ps1`, on each computer the agents run on), and does not replace
 
     irm https://airband.dev/install-client.ps1 | iex
 
-which downloads the current version, checks its checksum, and installs it as `scripts\install-windows.ps1` does (that
+which downloads the current version, checks it against the version's list of files signed with airband's release
+key (`docs/release-signing.md`), and installs it as `scripts\install-windows.ps1` does (that
 script runs the same installer, `site\install-client.ps1`, on a build made here). Run again, it updates; `-Version`
 installs another, `-To` another folder (with no Start menu entry), `-NoOpen` leaves it closed:
 `& ([scriptblock]::Create((irm https://airband.dev/install-client.ps1))) -To $env:TEMP\client -NoOpen`.
@@ -44,10 +45,13 @@ To release a version: `scripts\package-windows-client.ps1` builds it into
 `dist\airband-client-<version>-windows-x64.zip` (and arm64, where this computer can build for it), with its
 checksum beside it, at the Store's version (`scripts\windows-version.ps1`: the Apple app's version and build); then
 `scripts/publish-windows-client.sh <version>` puts it under `airband.dev/releases/client/windows/<version>/` and,
-once each file is served whole and matches, names it in `releases/client/windows/latest.json`. A published version
+once each file is served whole and matches, signs the version's list of files (`scripts/sign-release.sh client`, with
+the release key this PC keeps) and names it in `releases/client/windows/latest.json`. A published version
 is never replaced: raise the build to publish another. A copy installed this way carries its version and asks
-`latest.json` at start (`Update.cs`); when a newer one is there, a bar says so, and its Update runs the installer for
-the copy's own folder. A copy built here or by the Store has no version stamped in it and never asks.
+`latest.json` at start (`Update.cs`); when a newer one is there, a bar says so. Its Update downloads that version's
+signed list and the zip it names for this PC, has the core check both against the key built into it
+(`desk/client_release.rs`), unpacks it, and installs it with the `install-client.ps1` that came inside its own zip:
+nothing airband.dev serves is run. A copy built here or by the Store has no version stamped in it and never asks.
 
 Nothing is signed yet (no code-signing certificate): a file PowerShell downloads carries no mark that it came from
 the internet, so SmartScreen does not stop it, where a browser's download would be stopped. So the site gives the
