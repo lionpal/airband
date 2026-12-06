@@ -21,7 +21,8 @@ static class DevSamples
         Seq: 0, Id: id, At: now - (ulong)minutesAgo * 60_000, From: from, His: false, Group: "demo shop", Team: "demo-shop", Room: "", To: [], ToAgents: [],
         NeedsYou: false, Fyi: false, Stalled: false, Marks: [], Text: text, Long: false, Queued: false, HeldThere: false, Seen: null, Options: [],
         Recommended: null, Multiple: false, Permission: false, Pictures: [], Files: [], Links: [], Agent: "dev-" + id, Station: null, ComputerName: null,
-        Open: false, Badge: "S1", Colour: 0, Read: null, OwnSession: false, AnswerApart: false, News: false, Sending: false, Peer: null);
+        Open: false, Badge: "S1", Colour: 0, Read: null, OwnSession: false, AnswerApart: false, News: false, Sending: false, Peer: null,
+        Writer: new ChatWho(Agent: "dev-" + id, Name: from, Team: null, Badge: "S1", Colour: 0, Computer: null), Reader: null, Starts: Fold.Open);
 
     const string Formatted = "## Duplicate charges\n\nThe bug is fixed in `payments/webhook.ts`. **14 customers** were charged twice, and *none* ~~three~~ twice over.\n\n" +
         "- Found the retry that ran without checking the charge id\n- Added the check, with two tests\n  - one for a retry inside a minute\n- [x] All 63 payment tests pass\n- [ ] Refunds not sent yet\n\n" +
@@ -42,7 +43,7 @@ static class DevSamples
             Line("dev-prose", "demo shop one", "Fixed the duplicate charges; 14 customers, refunds next.", 30) with { Long = true, Links = [new ChatLink("https://github.com/you/shop/pull/42", "Pull request", "arrow.triangle.pull", "Stop charging twice on a retry", "github.com"), new ChatLink("https://example.com/run/1", "", "", "", "example.com")] },
             Line("dev-unjudged", "demo site two", string.Concat(Enumerable.Repeat("The photos on the signup page are now served at the size they are shown, from the same folder as before. ", 5)), 28) with { Marks = [new LineMark.Unjudged()], Badge = "S2", Colour = 2 },
             Line("dev-media", "demo site two", "Here is the new header, and a clip of it loading.", 26) with { Badge = "S2", Colour = 2, Pictures = [new ChatPicture("dev-pic", 1024, 1024, Path.Combine(AppContext.BaseDirectory, "Assets", "airband-256.png"), null, null, null), new ChatPicture("dev-vid", 1280, 720, null, 14.5, null, new ChatVideo("dev-video", 2_400_000, null))], Files = [new ChatFile("signup-report.pdf", 184_000, null, "dev-file")] },
-            Line("dev-peer", "demo shop one", "Asked the site agent on the Mac mini for the new header sizes.", 20) with { Peer = new ChatPeer("dev-thread", []) },
+            Line("dev-peer", "demo shop one", "Asked the site agent on the Mac mini for the new header sizes.", 20) with { Peer = new ChatPeer("dev-thread", [], null) },
             Line("dev-several", "demo shop two", "Which of these should go in the release notes?", 12) with { NeedsYou = true, Open = true, Multiple = true, Options = ["Tax on totals", "Faster signup", "Merged accounts"], Recommended = 1, Badge = "S2", Colour = 0 },
             Line("dev-apart", "demo site one", "Run the database migration now?", 8) with { NeedsYou = true, Open = true, Options = ["Yes", "Later"], OwnSession = true, AnswerApart = true, Agent = "demo-site-1", Badge = "S1", Colour = 1 },
             Line("dev-leave", "demo shop one", "Run this command?\n\n" + string.Join("\n", Enumerable.Range(1, 18).Select(i => $"psql staging -c \"update orders set refunded = true where batch = {i}\"")), 7) with { NeedsYou = true, Open = true, Permission = true, Options = ["Allow", "Deny"] },
