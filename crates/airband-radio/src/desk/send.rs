@@ -224,7 +224,9 @@ impl Desk {
             }
             let label = super::poke::line(&stalled.iter().map(|a| a.callsign.clone()).collect::<Vec<_>>());
             let radios: Vec<(Arc<Radio>, Option<String>)> = state.computers.iter().filter_map(|s| s.agents.iter().find(|a| a.state == AgentState::Stalled && room.as_ref().is_none_or(|r| a.room == *r)).map(|a| (s.radio.clone(), room.as_ref().map(|_| a.team.clone())))).collect();
-            let ids: Vec<String> = radios.iter().map(|_| random_hex(12)).collect();
+            // one id on every computer, as words sent to several are: one line in his chat, not one per computer
+            let id = random_hex(12);
+            let ids: Vec<String> = radios.iter().map(|_| id.clone()).collect();
             state.poke = Some(super::poke::Poke { ids: ids.clone() });
             radios.into_iter().zip(ids).map(|((r, team), id)| (r, team, id, label.clone())).collect::<Vec<_>>()
         };

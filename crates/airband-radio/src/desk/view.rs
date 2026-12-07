@@ -240,8 +240,11 @@ impl Desk {
         }
         // the ones he hid, and the ones he put away, are each listed apart, and left out of everything else
         let (hidden, followed): (Vec<&ChatAgent>, Vec<&ChatAgent>) = state.everyone().into_iter().partition(|a| a.hidden);
-        let (archived, agents): (Vec<&ChatAgent>, Vec<&ChatAgent>) = followed.into_iter().partition(|a| a.archived);
-        let put_away: HashSet<&str> = archived.iter().chain(hidden.iter()).map(|a| a.id.as_str()).collect();
+        let (archived, followed): (Vec<&ChatAgent>, Vec<&ChatAgent>) = followed.into_iter().partition(|a| a.archived);
+        // a worker of an agent team is its lead's: left out of the list and the chips, and its lines out of the
+        // chat of everyone and its team's, as one put away is. Its own chat opens as any other's
+        let (workers, agents): (Vec<&ChatAgent>, Vec<&ChatAgent>) = followed.into_iter().partition(|a| a.reports_to.is_some());
+        let put_away: HashSet<&str> = archived.iter().chain(hidden.iter()).chain(workers.iter()).map(|a| a.id.as_str()).collect();
         let unfollowed: HashSet<&str> = hidden.iter().map(|a| a.id.as_str()).collect();
         // his own messages belong to the room or agent they went to
         let here = |m: &ChatMessage| {
