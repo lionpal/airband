@@ -1,0 +1,20 @@
+[package]
+name = "airband-ohos"
+description = "The radio core for HarmonyOS: the core's C functions and the host's vtables, reached from ArkTS through Node-API"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+# Built only for HarmonyOS (scripts/build-harmony.sh); on any other system the crate is empty, so the workspace's
+# linter reads it everywhere without the generated glue (apps/harmony/Generated/ffi.rs) or the system's libraries.
+[target.'cfg(target_env = "ohos")'.dependencies]
+airband-radio = { path = "../airband-radio", default-features = false }
+uniffi.workspace = true
+
+[features]
+# the phone's own voice (ptts), as the other phones have it
+phonon = ["airband-radio/phonon"]
