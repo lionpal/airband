@@ -29,5 +29,5 @@
     ]
   ],
   "credit": "Phonon-2.5 English by Fermion Research, from NVIDIA's Parakeet TDT 0.6B v3. CC BY 4.0.",
-  "with": {"form_of": "phonon-2.5-en", "prepare": "Getting it ready", "prepare_minutes": 1, "download_part": 0.95, "min_os": {"windows": 10}}
+  "with": {"form_of": "phonon-2.5-en", "prepare": "Getting it ready", "prepare_minutes": 1, "download_part": 0.95, "min_os": {"windows": 10, "android": 26, "harmonyos": 5}}
 }

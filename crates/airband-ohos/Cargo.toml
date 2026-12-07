@@ -18,3 +18,6 @@ uniffi.workspace = true
 [features]
 # the phone's own voice (ptts), as the other phones have it
 phonon = ["airband-radio/phonon"]
+# the listening model on the phone's CPU (ONNX Runtime, linked in whole): there is no ONNX Runtime to download for
+# HarmonyOS, so scripts/build-onnxruntime-harmony.sh builds one and scripts/build-harmony.sh links it (ORT_OHOS)
+phonon-onnx = ["airband-radio/phonon-onnx"]

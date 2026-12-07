@@ -38,7 +38,8 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["directm
 [features]
 default = ["phonon"]
 phonon = ["dep:ptts"]
-# built for Windows by scripts/build-windows.ps1; never for the phone or the Mac, which run the model with Core ML
+# built for Windows by scripts/build-windows.ps1 and for HarmonyOS by scripts/build-harmony.sh (with ORT_OHOS);
+# never for the iPhone or the Mac, which run the model with Core ML
 phonon-onnx = ["dep:ort"]
 # the end-to-end suites' stand-ins for the services a phone reaches; never in a build he installs
 stand-ins = ["airband-io/stand-ins"]

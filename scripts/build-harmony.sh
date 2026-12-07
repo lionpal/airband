@@ -4,6 +4,8 @@
 # with ArkUI.
 #   scripts/build-harmony.sh            the core and its ArkTS module, then the app if hvigor is there
 #   scripts/build-harmony.sh --core     the core and its ArkTS module alone
+#   ORT_OHOS=<folder> scripts/build-harmony.sh ...   with the listening model on the phone's CPU (Fermion Phonon
+#                                       2.5, ONNX Runtime linked in whole; see scripts/build-onnxruntime-harmony.sh)
 # Needs: Rust with the aarch64-unknown-linux-ohos target, and the OpenHarmony SDK's native part (OHOS_NDK_HOME:
 # its `native` folder, with llvm and sysroot). The app itself is built with DevEco Studio's hvigor.
 set -e
@@ -44,9 +46,19 @@ case "$(uname -s)" in
     done
     cc="$wrap/clang"; cxx="$wrap/clang++"; ar="$ndk/llvm/bin/llvm-ar" ;;
 esac
+features=phonon
+if [ -n "$ORT_OHOS" ]; then
+  # ORT_OHOS=<folder made by scripts/build-onnxruntime-harmony.sh>: the listening model, linked against that ONNX
+  # Runtime. Its C++ runtime goes in whole too (the SDK's libc++_static, which has libc++abi in it), so the app
+  # ships no libc++_shared.so beside the core.
+  ORT_LIB_PATH="$ORT_OHOS/arm64-v8a/Release"
+  case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ORT_LIB_PATH="$(cygpath -m "$ORT_LIB_PATH")" ;; esac
+  export ORT_LIB_PATH ORT_CXX_STDLIB=c++_static
+  features=phonon,phonon-onnx
+fi
 CC_aarch64_unknown_linux_ohos="$cc" CXX_aarch64_unknown_linux_ohos="$cxx" AR_aarch64_unknown_linux_ohos="$ar" \
   CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_LINKER="$cc" \
-  cargo build -q --release --target aarch64-unknown-linux-ohos -p airband-ohos --features phonon
+  cargo build -q --release --target aarch64-unknown-linux-ohos -p airband-ohos --features $features
 libs=apps/harmony/entry/libs/arm64-v8a
 mkdir -p "$libs"
 cp "$rust/aarch64-unknown-linux-ohos/release/libairband_ohos.so" "$libs/"
