@@ -96,7 +96,7 @@ import uniffi.airband_radio.labelWords
 
 @Composable
 fun App(radio: Radio) {
-    MaterialTheme(colorScheme = darkColorScheme(background = Palette.ground, surface = Palette.card, primary = Palette.signal, onBackground = Palette.ink, onSurface = Palette.ink)) {
+    MaterialTheme(colorScheme = darkColorScheme(background = Palette.ground, surface = Palette.card, primary = Palette.signal, onBackground = Palette.ink, onSurface = Palette.ink), typography = InterType) {
         val view = radio.view
         val paired = view != null && (view.paired || view.demo)
         val context = LocalContext.current
@@ -455,7 +455,7 @@ private fun TypingRow(radio: Radio, view: DeskView, draft: String, onDraft: (Str
         }
         Box(Modifier.weight(1f).heightIn(min = 54.dp).frosted(RoundedCornerShape(27.dp), 0.8f).padding(horizontal = 14.dp, vertical = 14.dp), contentAlignment = Alignment.CenterStart) {
             if (draft.isEmpty()) Text(view.composer.placeholder, color = Palette.quiet, fontSize = 17.sp)
-            BasicTextField(draft, onDraft, Modifier.fillMaxWidth().focusRequester(focus), textStyle = TextStyle(color = Palette.ink, fontSize = 17.sp), cursorBrush = SolidColor(Palette.signal), maxLines = 4)
+            BasicTextField(draft, onDraft, Modifier.fillMaxWidth().focusRequester(focus), textStyle = TextStyle(color = Palette.ink, fontSize = 17.sp, fontFamily = Inter), cursorBrush = SolidColor(Palette.signal), maxLines = 4)
         }
         val empty = draft.isBlank()
         Box(Modifier.size(54.dp).clip(CircleShape).background(if (empty) Palette.raised else Palette.ink).clickable(onClick = send), contentAlignment = Alignment.Center) {

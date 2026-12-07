@@ -41,3 +41,24 @@ object Words {
     val feed = feedWords()
     val join = uniffi.airband_radio.joinWords(uniffi.airband_radio.DeviceKind.PHONE)
 }
+
+/// The app's typeface: Inter, the nearest free font to the iPhone's system font (SF Pro, which only Apple's systems
+/// may carry), in the weights the screens use. Glyphs it lacks come from the phone's own fonts.
+val Inter = androidx.compose.ui.text.font.FontFamily(
+    androidx.compose.ui.text.font.Font(R.font.inter_regular, androidx.compose.ui.text.font.FontWeight.Normal),
+    androidx.compose.ui.text.font.Font(R.font.inter_medium, androidx.compose.ui.text.font.FontWeight.Medium),
+    androidx.compose.ui.text.font.Font(R.font.inter_semibold, androidx.compose.ui.text.font.FontWeight.SemiBold),
+    androidx.compose.ui.text.font.Font(R.font.inter_bold, androidx.compose.ui.text.font.FontWeight.Bold),
+)
+
+/// Every style of the theme in Inter.
+val InterType: androidx.compose.material3.Typography = androidx.compose.material3.Typography().let { t ->
+    fun androidx.compose.ui.text.TextStyle.inter() = copy(fontFamily = Inter)
+    t.copy(
+        displayLarge = t.displayLarge.inter(), displayMedium = t.displayMedium.inter(), displaySmall = t.displaySmall.inter(),
+        headlineLarge = t.headlineLarge.inter(), headlineMedium = t.headlineMedium.inter(), headlineSmall = t.headlineSmall.inter(),
+        titleLarge = t.titleLarge.inter(), titleMedium = t.titleMedium.inter(), titleSmall = t.titleSmall.inter(),
+        bodyLarge = t.bodyLarge.inter(), bodyMedium = t.bodyMedium.inter(), bodySmall = t.bodySmall.inter(),
+        labelLarge = t.labelLarge.inter(), labelMedium = t.labelMedium.inter(), labelSmall = t.labelSmall.inter(),
+    )
+}

@@ -111,7 +111,7 @@ fun ChoiceCard(title: String, subtitle: String, chosen: Boolean, open: Boolean =
 fun Field(value: String, onValue: (String) -> Unit, hint: String, secret: Boolean = false, modifier: Modifier = Modifier) {
     Box(modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp)).background(Palette.field).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
         if (value.isEmpty()) Text(hint, color = Palette.quiet, fontSize = 16.sp)
-        BasicTextField(value, onValue, Modifier.fillMaxWidth(), singleLine = true, textStyle = TextStyle(color = Palette.ink, fontSize = 16.sp), cursorBrush = SolidColor(Palette.signal),
+        BasicTextField(value, onValue, Modifier.fillMaxWidth(), singleLine = true, textStyle = TextStyle(color = Palette.ink, fontSize = 16.sp, fontFamily = Inter), cursorBrush = SolidColor(Palette.signal),
             visualTransformation = if (secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None)
     }
 }
