@@ -36,6 +36,9 @@ android {
     }
 
     buildTypes {
+        // `-PsecondCopy`: a debug build installed beside the first, with its own pairings, to try the demo on a
+        // phone that is paired already
+        getByName("debug") { if (project.hasProperty("secondCopy")) applicationIdSuffix = ".second" }
         getByName("release") {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

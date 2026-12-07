@@ -122,6 +122,10 @@ fun Report(radio: Radio, m: ChatMessage) {
 @Composable
 fun Question(radio: Radio, m: ChatMessage) {
     val picked = radio.view?.composer?.picked == m.id
+    var showContext by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    if (showContext) androidx.compose.ui.window.Dialog({ showContext = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        ContextPage(radio, m) { showContext = false }
+    }
     val size = if (m.open) 18.sp else 16.sp
     val shape = RoundedCornerShape(24.dp)
     Box(
@@ -150,7 +154,7 @@ fun Question(radio: Radio, m: ChatMessage) {
         if (m.open) {
             // more about it, and beside it the way to let it go unanswered
             Row(Modifier.align(Alignment.TopEnd).padding(end = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.size(38.dp, 44.dp).clickable { radio.pick(m.id) }, contentAlignment = Alignment.Center) { RoundIcon(Icons.Filled.Info, 28.dp, 15.dp, Palette.soft, "More about this question") }
+                Box(Modifier.size(38.dp, 44.dp).clickable { showContext = true }, contentAlignment = Alignment.Center) { RoundIcon(InfoGlyph, 28.dp, 13.dp, Palette.soft, "More about this question") }
                 Box(Modifier.size(38.dp, 44.dp).clickable { radio.dismiss(m) }, contentAlignment = Alignment.Center) { RoundIcon(Icons.Filled.Close, 28.dp, 14.dp, Palette.soft, "Ignore this question") }
             }
         }

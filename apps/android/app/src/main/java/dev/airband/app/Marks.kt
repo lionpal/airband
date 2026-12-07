@@ -145,3 +145,13 @@ fun Modifier.underline(colour: Color): Modifier = drawBehind {
 
 @Suppress("unused")
 private val unusedStroke = Stroke(1f)
+
+/// The plain "i" of the iPhone's `info` symbol: a dot over a stem with a foot, no circle round it.
+val InfoGlyph: androidx.compose.ui.graphics.vector.ImageVector by lazy {
+    androidx.compose.ui.graphics.vector.ImageVector.Builder("info", 24.dp, 24.dp, 24f, 24f).apply {
+        addPath(androidx.compose.ui.graphics.vector.PathParser().parsePathString(
+            "M12,2.2a2.3,2.3 0,1 1,0 4.6a2.3,2.3 0,1 1,0 -4.6z" +
+            "M8.4,9.2h5.6v10.2h2.2v2.4h-8v-2.4h2.4v-7.8h-2.2z"
+        ).toNodes(), fill = androidx.compose.ui.graphics.SolidColor(Color.Black))
+    }.build()
+}
