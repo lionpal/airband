@@ -275,7 +275,7 @@ extension RadioModel {
         }
         return m
     }
-    private static let devPictures: [String: [DeskLook]] = {
+    static let devPictures: [String: [DeskLook]] = {
         func made(_ width: CGFloat, _ height: CGFloat, _ color: UIColor = .systemTeal) -> DeskLook? {
             let format = UIGraphicsImageRendererFormat.default()
             format.scale = 1
@@ -297,6 +297,12 @@ extension RadioModel {
     }()
     /// Development only (`-airband.devAgentPicture <agent id>`): the newest line of that agent in the demo comes
     /// with a screenshot, as one an agent sent: fetched from his computer (`pictureFiles`), none of it his phone's.
+    #if os(iOS)
+    /// Development only: the busy day's screenshots, as if fetched from his computer.
+    func busyPictures() {
+        for (id, path) in DevBusy.pictureFiles(view, screenshot: Self.devPictures["screenshot"]?.first?.still) where pictureFiles[id] == nil { pictureFiles[id] = path }
+    }
+    #endif
     static func agentPictured(_ feed: [ChatMessage], _ agent: String) -> ([ChatMessage], [String: String]) {
         guard let at = feed.lastIndex(where: { !$0.his && $0.agent == agent }), feed[at].pictures.isEmpty, let shot = devPictures["screenshot"]?.first else { return (feed, [:]) }
         var feed = feed

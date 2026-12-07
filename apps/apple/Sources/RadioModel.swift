@@ -143,6 +143,12 @@ import AppKit
         if let stage = Dev.text("devJoin") {
             if case .found(let links) = kept, !links.isEmpty {} else { DispatchQueue.main.async { self.desk.demoJoin(stage: stage); self.refresh() } }
         }
+        #if os(iOS)
+        // `AIRBAND_DEV_METER=<file>`: how busy the main thread is, written there for a UI test; `-airband.devBusy YES`:
+        // the demo on a busy day (DevBusy.swift)
+        MainMeter.shared.start()
+        if DevBusy.on { DevBusy.run(self) }
+        #endif
         // `-airband.devTray YES`: a photo in the tray once the demo is open
         if Dev.flag("devTray") { DispatchQueue.main.async { self.attachDevPhoto() } }
         // `-airband.devEmptyDemo YES` opens the demo with no agents and nothing said: a paired computer with no agents
@@ -406,6 +412,10 @@ import AppKit
             // `-airband.devPeerLine YES` gives the demo a second computer and makes one of its lines a message
             // between agents on the two, so both kinds of header show in a screenshot
             if Dev.flag("devPeerLine"), now.demo { Self.peered(&now) }
+            #if os(iOS)
+            // `-airband.devBusy YES`: the demo on a busy day, for timing the chat (DevBusy.swift)
+            if DevBusy.on, now.demo { DevBusy.apply(&now, tick: DevBusy.tick) }
+            #endif
             // `-airband.devAnswerApart YES` makes the demo's question one its agent takes only in its own session, as
             // the core marks it when the tower does not run that agent (the demo runs them all)
             if Dev.flag("devAnswerApart"), now.demo {
@@ -418,6 +428,9 @@ import AppKit
             }
             #endif
             view = now
+            #if DEBUG && os(iOS)
+            if DevBusy.on { busyPictures() }
+            #endif
             #if os(macOS)
             // what the phone is told by its notifications and its icon, a Mac says itself (Mac/Notices.swift)
             syncNotices()
