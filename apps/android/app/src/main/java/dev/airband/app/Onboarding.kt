@@ -146,8 +146,8 @@ fun Onboarding(radio: Radio, close: () -> Unit) {
             if (run.go == FirstRunGo.SCAN) Icon(Icons.Filled.QrCodeScanner, null, tint = Palette.ground, modifier = Modifier.size(22.dp))
             Text(if (run.go == FirstRunGo.SCAN) "Scan the code" else "Continue", color = Palette.ground, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
         }
-        // he has airband on another device already: it adds this one, with no setup here
-        if (run.at == 0u) Box(
+        // he has airband on another device already: it adds this one, and only what is this phone's own is chosen
+        if (run.page is FirstRunPage.Tools) Box(
             Modifier.padding(top = 10.dp).fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(18.dp)).background(Palette.raised).clickable { scan() },
             contentAlignment = Alignment.Center,
         ) { Text(Words.join.already, color = Palette.ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold) }
@@ -159,11 +159,12 @@ fun Onboarding(radio: Radio, close: () -> Unit) {
             })
         }
     }
-    // paired from the first screen, by a code another of his devices showed: the choices are left as they are
+    // paired from the first screen, by a code another of his devices showed: on to what is this phone's own to
+    // choose, what listens and what speaks
     if (scanning) ScanSheet(radio) {
         scanning = false
         val v = radio.view
-        if (v != null && v.paired && !v.demo && run?.done != true) finish()
+        if (v != null && v.paired && !v.demo && run?.done != true) { radio.desk.firstRunJoined(); radio.refresh() }
     }
     downloads?.let { ask ->
         AlertDialog({ downloads = null; leave(null) }, { TextButton({ downloads = null; fetch() }) { Text(ask.button, color = Palette.ink) } },
