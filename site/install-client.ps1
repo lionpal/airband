@@ -115,7 +115,7 @@ function Install-AirbandClient {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     # the public half of airband's release key (docs/release-signing.md), written here by scripts/release-key.sh;
     # unset before there was one
-    $releaseKey = 'unset'
+    $releaseKey = '8HeTpnIQnw2iEOwgSyqGGXffsReRsGz2EnNu0IPF4s8='
 
     $installed = Join-Path $env:LOCALAPPDATA 'Programs\airband'
     if (-not $To) { $To = $installed }

@@ -27,8 +27,14 @@ pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), Refused> {
     // how it ended, for a message from another computer that it was answering
     let turn_end = match &ev.event {
         Event::Said { text, .. } => Some(peers::TurnEnd::Said(text.clone())),
-        Event::Stopped { why, .. } => Some(peers::TurnEnd::Stopped { failed: why.as_deref().is_some_and(|w| !w.trim().is_empty()) }),
+        Event::Stopped { why, ended, .. } => Some(peers::TurnEnd::Stopped { failed: why.as_deref().is_some_and(|w| !w.trim().is_empty()) || *ended == Some(airband_core::agent::TurnEnded::Failed) }),
         _ => None,
+    };
+    // and for a schedule's run it started
+    let (said, failed_why) = match &ev.event {
+        Event::Said { text, .. } => (Some(text.clone()), None),
+        Event::Stopped { why, .. } => (None, why.clone().filter(|w| !w.trim().is_empty())),
+        _ => (None, None),
     };
     let id = ev.id.clone();
     let ev_agent = ev.agent.id.clone();
@@ -55,12 +61,14 @@ pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), Refused> {
         let app2 = app.clone();
         app.tasks.now("ending held copies of agents taken back", async move { held::end_copies(&app2).await });
     }
-    if app.read().find(&agent).is_some_and(|s| !s.queue.is_empty() && s.agent.deliver.as_ref().is_some_and(|d| *d != Deliver::Held)) {
+    // and what waited while it was on a choice at its keyboard goes once it has moved on, never into the choice
+    if app.read().find(&agent).is_some_and(|s| !s.queue.is_empty() && s.at_keyboard.is_none() && s.agent.deliver.as_ref().is_some_and(|d| *d != Deliver::Held)) {
         let (app2, agent) = (app.clone(), agent.clone());
         app.tasks.now("words that waited for an agent taken back", async move { held::pass_on(&app2, &agent).await });
     }
     if let (Some(id), Some(end)) = (&ended, turn_end) {
         peers::turn_ended(app, id, end);
+        schedules::turn_ended(app, id, said.as_deref(), failed_why.as_deref());
     }
     if let Some(id) = &ended {
         // one the tower runs has stopped: what he said to it meanwhile goes to it now
@@ -190,6 +198,9 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
         let disk = app.read().disk.clone();
         disk.real(cwd);
     }
+    // words that end a turn answering another computer's agent are its answer there: asked before the state is
+    // held, as the peers' state is never taken inside it
+    let to_peer = matches!(ev.event, Event::Said { .. }) && super::peers::answering(app, &ev.agent.id);
     let mut inner = app.change();
     let id = ev.agent.id.clone();
     if let Some((told, with, upto)) = typed {
@@ -226,6 +237,10 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
         && let Some(s) = inner.session(&id)
     {
         s.active_at = now_ms();
+    }
+    // a step, or its turn ending, shows it is past a choice it was on at its keyboard
+    if moved_on(&ev.event) {
+        inner.off_keyboard(&id);
     }
     match ev.event {
         Event::Working => {
@@ -291,7 +306,14 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
             if !with.is_empty() {
                 log(format!("{logged}: {} with what it says next", if with.len() == 1 { "1 picture".to_string() } else { format!("{} pictures", with.len()) }));
             }
-            enqueue_with(&mut inner, &id, false, text, kind.map(Into::into), with, sent.files, None);
+            // an answer to another agent is a note between agents from the start, never a question of his
+            let kind = if to_peer { Some(Kind::Fyi) } else { kind.map(Into::into) };
+            if let Some(line) = enqueue_with(&mut inner, &id, false, text, kind, with, sent.files, None)
+                && to_peer
+                && let Some(e) = inner.log.iter_mut().find(|e| e.id == line)
+            {
+                e.answers_peer = true;
+            }
         }
         Event::Picture { shown, .. } => {
             let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
@@ -323,8 +345,8 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
         Event::Notice { text, leave: true } => enqueue(&mut inner, &id, true, text, Some(Kind::NeedsYou), Vec::new(), Some(Note::LeaveAtKeyboard)),
         Event::Notice { text, leave: false } => enqueue(&mut inner, &id, true, text, Some(Kind::NeedsYou), Vec::new(), Some(Note::AtKeyboard)),
         // its turn is over with nothing said: it is waiting, like after anything it says. A turn that failed
-        // is something he must know, in the tool's own words.
-        Event::Stopped { why, ended } => {
+        // is something he must know, even when nothing says why (`failure::line`).
+        Event::Stopped { why, ended, failure, resets } => {
             let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
             s.waiting = true;
             s.doing = None;
@@ -334,10 +356,19 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
             if let Some(ended) = ended {
                 log(format!("{logged}: its turn ended with nothing said ({ended:?})"));
             }
-            if let Some(why) = why.map(|w| w.trim().to_string()).filter(|w| !w.is_empty()) {
+            let why = why.map(|w| w.trim().to_string()).filter(|w| !w.is_empty());
+            if why.is_some() || ended == Some(airband_core::agent::TurnEnded::Failed) {
                 // the tool's words can quote his: the log has their length only
-                log(format!("{logged}: its turn failed ({} characters said why)", why.chars().count()));
-                enqueue(&mut inner, &id, true, why, Some(Kind::NeedsYou), Vec::new(), Some(Note::TurnFailed));
+                log(format!("{logged}: its turn failed ({} characters said why, {failure:?})", why.as_deref().map_or(0, |w| w.chars().count())));
+                let now = airband_core::clock::now_secs();
+                let line = airband_core::failure::line(failure, why.as_deref(), resets.as_ref(), |at| airband_core::failure::when(at, now, crate::platform::zone_offset(at)));
+                let said = enqueue_with(&mut inner, &id, true, line, Some(Kind::NeedsYou), Vec::new(), Vec::new(), Some(Note::TurnFailed));
+                // one that is the account's is marked, so a radio puts his accounts a tap away
+                if let (Some(said), Some(account)) = (said, failure.and_then(airband_core::failure::Failure::account))
+                    && let Some(e) = inner.log.iter_mut().rev().find(|e| e.id == said)
+                {
+                    e.account = Some(account);
+                }
             }
         }
         Event::Took { receipt } => {
@@ -359,6 +390,13 @@ pub(super) fn shows_work(event: &Event) -> bool {
         Event::Working | Event::Activity { .. } | Event::Picture { .. } | Event::Made { .. } | Event::Subagent { .. } | Event::Tasks { .. } | Event::Took { .. } => true,
         Event::Checkin | Event::Said { .. } | Event::Notice { .. } | Event::Helpers { .. } | Event::Model { .. } | Event::Stopped { .. } | Event::Commands { .. } | Event::Signoff => false,
     }
+}
+
+/// Whether an event shows its agent is no longer stopped on a choice at its keyboard ([`Session::at_keyboard`]):
+/// anything that shows work, or its turn ending. Not what the tower or a tool's listing says of it as it stands,
+/// its helpers in the background, nor its tool's notices, which are about the choice itself.
+fn moved_on(event: &Event) -> bool {
+    shows_work(event) || matches!(event, Event::Said { .. } | Event::Stopped { .. })
 }
 
 /// Copies of the pictures an event brings: one the agent sent him, or ones its words show. Shrinking one takes a
@@ -396,8 +434,9 @@ pub(super) fn enqueue(inner: &mut Inner, agent_id: &str, notice: bool, full: Str
 
 /// The same, with files that have no picture, each a chip in the line he can open ([`sent`]).
 #[expect(clippy::too_many_arguments, reason = "enqueue's own, and the files")]
-pub(super) fn enqueue_with(inner: &mut Inner, agent_id: &str, notice: bool, full: String, kind: Option<Kind>, pictures: Vec<airband_core::radio::Picture>, files: Vec<airband_core::radio::SentFile>, note: Option<Note>) {
-    let Some(session) = inner.find(agent_id).cloned() else { return };
+/// Its line's id, when the agent is here to have one.
+pub(super) fn enqueue_with(inner: &mut Inner, agent_id: &str, notice: bool, full: String, kind: Option<Kind>, pictures: Vec<airband_core::radio::Picture>, files: Vec<airband_core::radio::SentFile>, note: Option<Note>) -> Option<String> {
+    let session = inner.find(agent_id).cloned()?;
     // only the latest thing each agent said is worth hearing
     inner.supersede(agent_id, notice);
     log(format!("{}: {} queued ({} characters)", short_id(agent_id), if notice { "notice" } else { "message" }, full.chars().count()));
@@ -407,7 +446,8 @@ pub(super) fn enqueue_with(inner: &mut Inner, agent_id: &str, notice: bool, full
     inner.links.said(agent_id, &id, &full);
     // the line is its own place in the reading queue (a key in it is masked as it is recorded, so the copy a
     // model reads to shorten it has none either)
-    inner.record(Entry { pictures, files, short, notice, note, aloud: Aloud::Waiting, ..Entry::said(id, &session, kind, full) });
+    inner.record(Entry { pictures, files, short, notice, note, aloud: Aloud::Waiting, ..Entry::said(id.clone(), &session, kind, full) });
+    Some(id)
 }
 
 #[cfg(test)]
@@ -449,6 +489,47 @@ mod taken_tests {
         super::take(&app, ev("e2", serde_json::json!({ "type": "stopped", "why": "could not do the secret plan" }))).unwrap();
         let lines = crate::tower::logged::take();
         assert!(lines.iter().any(|l| l.contains("turn failed")) && lines.iter().all(|l| !l.contains("secret plan")), "{lines:?}");
+    }
+
+    /// Every failed turn reaches him as a line that needs him, even with nothing said of why; one that is the
+    /// account's is marked so.
+    #[test]
+    fn every_failed_turn_reaches_him_and_one_that_is_the_accounts_is_marked() {
+        use airband_core::failure::AccountProblem;
+        use airband_core::radio::{Kind, Note};
+        let app = crate::tower::http::tests::app("turn-failed-told");
+        let agent = airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a", "test") };
+        let ev = |id: &str, event: serde_json::Value| -> airband_core::agent::AgentEvent { serde_json::from_value(serde_json::json!({ "schema": airband_core::agent::SCHEMA, "id": id, "agent": agent, "event": event })).unwrap() };
+        super::take(&app, ev("e1", serde_json::json!({ "type": "checkin" }))).unwrap();
+        let last = || {
+            let inner = app.read();
+            inner.log.last().map(|e| inner.message(e)).unwrap()
+        };
+        let failed = |id: &str, more: serde_json::Value| {
+            let mut event = serde_json::json!({ "type": "stopped", "ended": "failed" });
+            event.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            super::take(&app, ev(id, event)).unwrap();
+            let m = last();
+            assert_eq!((m.kind, m.note), (Some(Kind::NeedsYou), Some(Note::TurnFailed)), "{id}");
+            (m.text, m.account)
+        };
+        // a code and nothing said
+        assert_eq!(failed("e2", serde_json::json!({ "failure": "usage-limit" })), ("Its turn failed, and it has stopped. It hit its usage limit.".into(), Some(AccountProblem::UsageLimit)));
+        assert_eq!(failed("e3", serde_json::json!({ "failure": "sign-in" })), ("Its turn failed, and it has stopped. It needs signing in again.".into(), Some(AccountProblem::SignIn)));
+        assert_eq!(failed("e4", serde_json::json!({ "failure": "billing", "why": "Credit balance is too low" })), ("Its turn failed, and it has stopped. Its account has a billing problem.".into(), Some(AccountProblem::Billing)));
+        // with when it resets, as its adapter read it from the tool's words: a phrase as it is, a moment in his time
+        let (text, account) = failed("e5", serde_json::json!({ "failure": "usage-limit", "why": "You've hit your limit, resets 3pm", "resets": "3pm" }));
+        assert_eq!((text.as_str(), account), ("Its turn failed, and it has stopped. It hit its usage limit. It resets 3pm.", Some(AccountProblem::UsageLimit)));
+        let (text, _) = failed("e5b", serde_json::json!({ "failure": "usage-limit", "why": "Usage limit reached", "resets": airband_core::clock::now_secs() + 3600 }));
+        assert!(text.starts_with("Its turn failed, and it has stopped. It hit its usage limit. It resets ") && text.ends_with("m."), "{text}");
+        // not the account's: the tool's words, unmarked
+        assert_eq!(failed("e6", serde_json::json!({ "failure": "service", "why": "API Error: 529 Overloaded" })), ("Its turn failed, and it has stopped. API Error: 529 Overloaded".into(), None));
+        // nothing to go on at all
+        assert_eq!(failed("e7", serde_json::json!({})), (format!("Its turn failed, and it has stopped. {}", airband_core::failure::UNSAID), None));
+        // a turn he stopped is not one that failed
+        let lines = app.read().log.len();
+        super::take(&app, ev("e8", serde_json::json!({ "type": "stopped", "ended": "interrupted" }))).unwrap();
+        assert_eq!(app.read().log.len(), lines);
     }
 
     #[test]

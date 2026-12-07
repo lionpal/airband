@@ -162,6 +162,11 @@ pub struct PermissionAsk {
     /// on the phone however the hook that asked ended. Nothing for a tool that writes no such record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settled_in: Option<CallRecord>,
+    /// The call it asks leave to make, typed, when its tool's row has no words of its own for it: a radio draws
+    /// the call itself (`tool_call`), and `what` and `detail` say it in words. Nothing for a call put in its row's
+    /// words, and from an adapter from before this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<crate::tool_call::ToolCall>,
 }
 
 /// A tool call as its tool writes it down: the file it is written in, and the tool and input it was made with.
@@ -318,6 +323,16 @@ pub enum Event {
         /// that does not say, or from one older than this field.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ended: Option<TurnEnded>,
+        /// Why it failed, typed, when its tool says by a code its row names (`crate::failure`): what tells a
+        /// failure that is the account's from any other. `why` is then the tool's own words, if it has any, and
+        /// the tower makes his line from both. Nothing from a harness that does not say.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failure: Option<crate::failure::Failure>,
+        /// When the account's allowance comes back, as its tool's adapter read it from the tool's own words: a
+        /// moment in seconds since 1970, or the tool's own short phrase ("3pm", "in 2 hours"). `why` is then
+        /// the words with a moment taken out of them, and a phrase left in. Nothing when they do not say.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resets: Option<crate::failure::Resets>,
     },
     /// The commands and skills its tool says this session takes, in the tool's own words: sent by a tool that
     /// lists them for a session (one held through the Agent Client Protocol), when it opens and again when the
@@ -482,8 +497,10 @@ pub mod at {
         PermissionWithdraw: Delete "/v1/agent/permission/{id}", WithdrawQuery, Nothing => Done;
         /// A message for an agent on another of his computers ([`crate::peer`]): answered at once with its task.
         Send: Post "/v1/agent/send", Nothing, crate::peer::local::Send => crate::peer::local::TaskView;
-        /// The computers this one is linked to, and their agents.
+        /// The computers this one is linked to, and their agents, with this computer's own first.
         Peers: Get "/v1/agent/peers", Nothing, Nothing => crate::peer::local::Peers;
+        /// The same, as the agent that asks sees them: this computer's agents but itself.
+        Agents: Post "/v1/agent/agents", Nothing, crate::peer::local::Sender => crate::peer::local::Peers;
         /// A task this computer's agents asked for: held open up to `wait` seconds until it changes.
         Task: Get "/v1/agent/task/{id}", crate::peer::local::TaskQuery, Nothing => crate::peer::local::TaskView;
         /// Cancel a task this computer's agents asked for.
@@ -492,6 +509,20 @@ pub mod at {
         Move: Post "/v1/agent/move", Nothing, crate::peer::local::Move => crate::peer::local::Moved;
         /// Files an agent sends him on purpose ([`Share`]).
         Share: Post "/v1/agent/share", Nothing, super::Share => super::Shared;
+        /// Files to go back with the answer an agent here is writing to another agent's task.
+        AnswerFiles: Post "/v1/agent/answer-files", Nothing, crate::peer::files::AnswerFiles => crate::peer::files::AnswerTaken;
+        /// An event published to every one of his computers ([`crate::engine`]).
+        PublishEvent: Post "/v1/agent/event", Nothing, crate::engine::Publish => crate::engine::Published;
+        /// Memory and the newest events searched.
+        Recall: Post "/v1/agent/recall", Nothing, crate::engine::Recall => crate::engine::Recalled;
+        /// The agents defined in memory, their triggers and runs, and the newest events.
+        Engine: Get "/v1/agent/engine", Nothing, Nothing => crate::engine::EngineListed;
+        /// An agent defined in memory run now.
+        RunAgent: Post "/v1/agent/engine/run", Nothing, crate::engine::RunNow => crate::engine::Ran;
+        /// A question put to him on purpose, as a card; his answer comes back to the agent.
+        Ask: Post "/v1/agent/ask", Nothing, crate::schedule::Ask => crate::schedule::Question;
+        /// Where a question stands, and his answer.
+        Asked: Get "/v1/agent/ask/{id}", Nothing, Nothing => crate::schedule::Question;
     }
 }
 

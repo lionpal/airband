@@ -105,7 +105,7 @@ pub struct Notice {
     /// held on his computer until he says, and the agents they could be for. Then `id` is the id they are held
     /// under, and no agent's line is about it. Added within `airband.radio/9`: a phone that does not read it
     /// shows `text`, which asks the same in words.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::radio::tolerant::or_none")]
     pub who_for: Option<WhoFor>,
     /// How many of this computer's agents wait on him as this is sent (the roster's `asking`, archived ones
     /// left out): the phone adds it to the last count of each of his other computers for its icon badge. Added
@@ -215,7 +215,7 @@ pub const NOTICE_MOST: usize = 400;
 pub const PICTURE_PART: usize = 120 * 1024;
 
 /// A picture that goes with a message: one the agent looked at or made for him. The tower holds a compressed
-/// copy (JPEG, 1600 pixels at most on its long side); `picture/<id>` has it.
+/// copy (JPEG, 4096 pixels at most on its long side); `picture/<id>` has it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Picture {
     pub id: String,
@@ -260,6 +260,11 @@ pub struct PicturePart {
     pub data: String,
     pub next: u32,
     pub done: bool,
+    /// How long the whole file is, in bytes, so a radio that asked for the first part can ask for the rest
+    /// several at once. Added within `airband.radio/9`; left out by an older tower, whose parts are asked for
+    /// one after another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
 }
 
 /// One line in the chat: something an agent said, cut down, or something he said.
@@ -334,12 +339,12 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub permission: bool,
     /// Pictures that go with it, the ones the agent meant him to see first.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::radio::tolerant::list")]
     pub pictures: Vec<Picture>,
     /// The files that went with it that have no picture, each by its name and size: ones he attached to
     /// something he said, or ones an agent sent him (which carry an id to fetch them by). Added within
     /// `airband.radio/9`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::radio::tolerant::list")]
     pub files: Vec<SentFile>,
     /// The agent that said it: the same id as in the roster, and the same for as long as that agent runs.
     /// `from` is only what it is called, which can change and can later belong to another agent.
@@ -351,14 +356,14 @@ pub struct Message {
     pub rev: u64,
     /// The web addresses that go with it: ones the agent wrote, and things its tool said it made (an artifact,
     /// a pull request). The short version leaves them out, so a client shows each as a card.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::radio::tolerant::list")]
     pub links: Vec<crate::links::Link>,
     /// It needs him and nothing has answered it yet: the agent is still stopped, he has not replied, and the
     /// agent has said nothing since. These are what an inbox shows, and what he is reminded of.
     #[serde(default)]
     pub open: bool,
     /// It was to be read out to him while he had reading aloud on, and was not: why. A client marks the line.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::radio::tolerant::or_none")]
     pub not_read: Option<NotRead>,
     /// It is news: something of an agent's that deserves a notification and is still to be heard. False from
     /// the moment it stops being news (heard, superseded, answered, let go, the request over, its agent gone),
@@ -367,11 +372,11 @@ pub struct Message {
     pub news: bool,
     /// What airband says about the agent in its own voice, with the tool's words after it: the agent is held at
     /// its keyboard, or its turn failed. `text` already starts with it; a client may mark the line.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::radio::tolerant::or_none")]
     pub note: Option<Note>,
     /// It is a message between agents on two of his computers: the conversation it is part of, which
     /// `thread/{id}` has whole, and the agent here it is about. New within `airband.radio/9`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::radio::tolerant::or_none")]
     pub peer: Option<PeerLine>,
     /// The model that read it chose to give him all of it as the agent wrote it, rather than a summary: a
     /// client shows it whole from the start (`full` form has it as written). Never true of a line no model
@@ -382,8 +387,26 @@ pub struct Message {
     /// (`options` empty, `permission` false, never `open`); a client draws it folded, as what was asked and how
     /// it ended, in its own words. `text` says the same in the tower's words, for a client that does not read
     /// this. New within `airband.radio/9`; left out by a tower from before it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::radio::tolerant::or_none")]
     pub ended: Option<LeaveEnded>,
+    /// It is a message between agents (or an answer) that carried files: who sent what to whom, a secret one
+    /// marked. New within `airband.radio/9`; left out by a tower from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::radio::tolerant::or_none")]
+    pub transfer: Option<crate::peer::files::PeerTransfer>,
+    /// It is the card that asks him to let one secret file go to another agent: which, from whom, to whom, and
+    /// why. Its `permission`, options and answers are a request for leave's. New within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::radio::tolerant::or_none")]
+    pub secret_send: Option<crate::peer::files::SecretSend>,
+    /// The call a request for leave asks to make, typed, when its tool's row has no words for it: a client draws
+    /// the call itself (`tool_call`), and `text` says it in the tower's words for a client that does not read
+    /// this. Kept on the line once the request is over. New within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::radio::tolerant::or_none")]
+    pub call: Option<crate::tool_call::ToolCall>,
+    /// It tells him of a failure that is his account's (its usage limit, its sign-in, its bill), which switching
+    /// to another account fixes: a client puts the accounts of the computer it came from a tap away. `text` says
+    /// what went wrong. New within `airband.radio/9`; left out by a tower from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::radio::tolerant::or_none")]
+    pub account: Option<crate::failure::AccountProblem>,
 }
 
 /// A request for leave that is over, as its line carries it ([`Message::ended`]).
@@ -469,7 +492,9 @@ pub enum AgentState {
     Asking,
     /// It stopped without finishing or asking: a poke sets it going again.
     Stalled,
-    /// It finished and reported.
+    /// It finished and reported. A state a later tower knows and this build does not reads as this: nothing
+    /// for him to do about it.
+    #[serde(other)]
     Idle,
 }
 
@@ -529,11 +554,11 @@ pub struct RosterEntry {
     pub commands: u64,
     /// Its task list, in order, when its tool keeps one: a radio shows how far along it is. Empty when there is
     /// none. A radio that does not know this field leaves it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::radio::tolerant::list")]
     pub tasks: Vec<crate::agent::Task>,
     /// A take-over he asked for that is under way, or the last one, when it failed. Nothing once it is done
     /// (the agent is then held), and nothing from a tower older than this field.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::radio::tolerant::or_none")]
     pub taking_over: Option<crate::radio::TakingOver>,
     /// How many times its settings have been changed from a radio: a radio that holds them asks for them again
     /// when this changes (`GET settings`). New in `airband.radio/9`.
@@ -560,17 +585,23 @@ pub struct RosterEntry {
     /// Which project its team is, the same on every computer of his ([`crate::routing::TeamKey`]): a radio shows
     /// the agents of every computer whose teams have the same key in one room. New in `airband.radio/9`; not said
     /// by a tower from before it, and then its team is that computer's alone.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::radio::tolerant::or_none")]
     pub team_key: Option<crate::routing::TeamKey>,
     /// Which project the folder it was opened in is: what a radio names when he moves it, so every agent opened
     /// there goes where he put it ([`crate::radio::TeamMove`]). New in `airband.radio/9`, as `team_key` is.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::radio::tolerant::or_none")]
     pub folder_key: Option<crate::routing::TeamKey>,
     /// The colour he chose for its team (`POST team/colour`, or his choices, `POST teams`): a place in a radio's
     /// list of team colours, the same on every radio of his. Left out while he chose none, and by a tower from
     /// before it: a radio then colours the team as it chooses. Added within `airband.radio/9`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team_colour: Option<u8>,
+    /// When it was given the number it goes by, in milliseconds since 1970 by its computer's clock: given once,
+    /// when it first appeared, and kept while it runs. Of two agents on his computers given one number before
+    /// either knew of the other, the one that had it first keeps it ([`crate::radio::Taken`]). Nothing for an
+    /// agent with a name of its own, and from a tower from before it. Added within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub numbered_at: Option<u64>,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -585,7 +616,9 @@ pub struct Feed {
     /// means the tower's log was reset, and the client should start again from nothing.
     #[serde(default)]
     pub rev: u64,
+    #[serde(deserialize_with = "crate::radio::tolerant::list")]
     pub messages: Vec<Message>,
+    #[serde(deserialize_with = "crate::radio::tolerant::list")]
     pub roster: Vec<RosterEntry>,
     /// The log's latest position, whether or not this scope had anything new.
     pub seq: u64,
@@ -611,11 +644,11 @@ pub struct Feed {
     pub reads: String,
     /// Why what reads could not, the last time it was asked. Nothing while it works. Until it does again he
     /// gets each message as it was written.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::radio::tolerant::or_none")]
     pub reads_failed: Option<crate::providers::Trouble>,
     /// What reads, by its ids: what a radio tells by that what reads there has changed. New in
     /// `airband.radio/9`: a tower that speaks only 8 does not say, and then it is not known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::radio::tolerant::or_none")]
     pub reading: Option<crate::radio::Reading>,
     /// The ids of every message that needs him and is still unanswered, whether or not it is in `messages`:
     /// the whole inbox, current as of this answer.
@@ -627,8 +660,14 @@ pub struct Feed {
     pub roster_rev: u64,
     /// What has come of things this radio said, since the change count it asked from: each under its
     /// utterance's id. One may be told more than once; a radio that has dealt with an id ignores it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::radio::tolerant::list")]
     pub answers: Vec<Settled>,
+    /// The id of the chat this tower keeps, made once with the file it keeps it in. A radio that sees it change
+    /// is following another chat than the one it holds lines of (the file was made again, or replaced), and
+    /// starts again from nothing, as when `rev` goes back. Empty from a tower that does not say. 147 passes over
+    /// it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub log: String,
 }
 
 /// Where something he said stands on its way to the agents it is for. One of four, never two.

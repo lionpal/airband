@@ -229,7 +229,7 @@ extension FeedView {
             Image("Mark").resizable().frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 15))
                 .accessibilityHidden(true)
             Text(Hints.noAgents).font(.system(size: 19, weight: .semibold)).multilineTextAlignment(.center)
-            Button { showNewAgent = true } label: {
+            Button { model.askNewAgent(in: model.room) } label: {
                 Label(Hints.newAgent, systemImage: "plus").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.ground)
                     .padding(.horizontal, 24).frame(minHeight: 52).background(Palette.ink, in: RoundedRectangle(cornerRadius: 16))
             }

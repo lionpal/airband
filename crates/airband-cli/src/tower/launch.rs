@@ -21,12 +21,15 @@ pub(super) struct Idea {
     pub(super) repo: Option<String>,
     /// The name of a new project he asked for: its folder is made in the projects folder and started in.
     pub(super) name: Option<String>,
+    /// What he chose for this one agent in place of his defaults, by the setting's id in its tool's row: a
+    /// value, or nothing to pass nothing (`defaults::for_new`).
+    pub(super) settings: std::collections::BTreeMap<String, Option<String>>,
 }
 
 /// The task, a repo's address and a project's name are his: never in a Debug form, their lengths only.
 impl std::fmt::Debug for Idea {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Idea").field("tool", &self.tool).field("project", &self.project).field("model", &self.model).field("effort", &self.effort).field("task", &crate::unshown(&self.task)).field("repo", &self.repo.as_deref().map(crate::unshown)).field("name", &self.name.as_deref().map(crate::unshown)).finish()
+        f.debug_struct("Idea").field("tool", &self.tool).field("project", &self.project).field("model", &self.model).field("effort", &self.effort).field("task", &crate::unshown(&self.task)).field("repo", &self.repo.as_deref().map(crate::unshown)).field("name", &self.name.as_deref().map(crate::unshown)).field("settings", &self.settings).finish()
     }
 }
 
@@ -259,14 +262,19 @@ pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Op
     };
     let launcher_id = LauncherId::new(named.as_str());
     let chosen = |asked: Option<&Pick>, choices: &[airband_core::tools::Choice]| chosen(asked, &launcher_id, choices, agent_says);
+    // what he chose for this one agent, else his defaults for its tool: a model or an effort he named in words or
+    // on the screen comes first
+    let new = defaults::for_launcher(app, &named, launcher, &idea.settings).map_err(|why| not_launched(NotLaunched::Refused, format!("Could not launch in {project}: {why}")))?;
+    let by_default = |id: Option<String>| id.map(|id| if agent_says { Pick::Said(id) } else { Pick::Id(id) });
+    let (asked_model, asked_effort) = (idea.model.clone().or_else(|| by_default(new.model.clone())), idea.effort.clone().or_else(|| by_default(new.effort.clone())));
     let not_offered = |setting: Setting, asked: String, choices: &[airband_core::tools::Choice], said: String| {
         not_launched(NotLaunched::NotOffered { setting, asked, can_be: choices.iter().map(|c| c.id.clone()).collect() }, said)
     };
-    let model = match chosen(idea.model.as_ref(), &menu.models) {
+    let model = match chosen(asked_model.as_ref(), &menu.models) {
         Ok(model) => model,
         Err(m) => return Err(not_offered(Setting::Model, m.clone(), &menu.models, format!("I cannot start one on {m}. {}", offers("a model", &menu.models)))),
     };
-    let effort = match chosen(idea.effort.as_ref(), &menu.efforts) {
+    let effort = match chosen(asked_effort.as_ref(), &menu.efforts) {
         Ok(effort) => effort,
         Err(e) => return Err(not_offered(Setting::Effort, e.clone(), &menu.efforts, format!("I cannot start one at {e} effort. {}", offers("an effort", &menu.efforts)))),
     };
@@ -286,7 +294,8 @@ pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Op
     // the chat line the task is written as, named before the agent is told it, so its taking it in marks that line
     let line = config::random_hex(8);
     if launcher.held.is_some() {
-        return match held::start(app, &named, &cwd, model_id.clone(), effort_id.clone(), task, &line).await {
+        let started_with = held::New { model: model_id.clone(), effort: effort_id.clone(), mode: new.mode.clone(), set: new.set.clone() };
+        return match held::start(app, &named, &cwd, started_with, task, &line).await {
             Ok(id) if task.is_empty() => {
                 log(format!("started {} by {named}{with}, held by the tower, with nothing to do yet", short_id(&id)));
                 Ok(launching(format!("A new agent is ready in {project}{with}.")))
@@ -306,7 +315,9 @@ pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Op
     let session = format!("airband-{}-{stamp}", project.replace(' ', "-"));
     // one pass: a task with "{project}" in it stays as he said it
     let fill = |a: &String| airband_core::template::filled(a, &[("cwd", &cwd), ("task", task), ("project", project), ("session", &session)]);
-    let argv = launcher.command(model_id.as_deref(), effort_id.as_deref(), fill);
+    // the permission mode it starts in, when one was chosen or is his default and this launcher has it
+    let mode = new.mode.as_deref().and_then(|m| launcher.in_mode(m).ok()).unwrap_or_default();
+    let argv = launcher.command_in(model_id.as_deref(), effort_id.as_deref(), mode, fill);
     let Some((program, args)) = argv.split_first() else { return Err(not_launched(NotLaunched::NoLauncher, "The launcher command is empty.".into())) };
     // AIRBAND_INTERNAL must not leak in: the new agent has to report to the tower
     // A launcher hands the agent off and ends: its ending is what says how it went, waited for as long as it
@@ -414,7 +425,7 @@ mod tests {
     async fn a_held_agent_in_a_folder_no_team_could_hold_is_refused_in_airbands_own_words() {
         let held = serde_json::json!({ "by": "lines", "fresh": [], "resume": [], "line": "{text}" });
         let app = crate::tower::http::tests::app_with("held-refused", serde_json::json!({ "launchers": { "l": { "harness": "tool-one", "argv": ["true"], "held": held } } }));
-        assert!(matches!(held::start(&app, "l", "/", None, None, "", "line").await, Err(held::NotStarted::Told(_))));
+        assert!(matches!(held::start(&app, "l", "/", held::New::default(), "", "line").await, Err(held::NotStarted::Told(_))));
     }
 
     /// What the routing model heard: one name, offered by each of these launchers under its own id.

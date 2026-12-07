@@ -25,7 +25,7 @@ with Suite("pull-e2e") as s:
     project, got = s.folder("shop"), os.path.join(s.work, "got.txt")
     phone_home = s.folder("phone")
     os.makedirs(os.path.join(phone_home, ".airband"))
-    phone_env = dict(os.environ, HOME=phone_home)
+    phone_env = dict(os.environ, HOME=phone_home, USERPROFILE=phone_home)
     first = s.tower("first", relay=relay.base, lan=False).start()
 
     def send(text, timeout=180):

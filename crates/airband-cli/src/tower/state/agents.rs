@@ -30,7 +30,7 @@ impl Inner {
     }
     /// What every agent he can see is called, short: worked out again only when their callsigns changed.
     pub(in crate::tower) fn names(&self) -> airband_core::routing::Names {
-        let all: Vec<Callsign> = self.sessions.iter().map(|s| s.callsign.clone()).chain(self.elsewhere.iter().cloned()).collect();
+        let all: Vec<Callsign> = self.sessions.iter().map(|s| s.callsign.clone()).chain(self.elsewhere.callsigns.iter().chain(&self.elsewhere.later).cloned()).collect();
         let mut names = self.names.borrow_mut();
         if !names.of_these(&all) {
             *names = airband_core::routing::Names::new(&all);
@@ -99,6 +99,11 @@ impl Inner {
     /// whether that work is still running.
     pub(in crate::tower) fn state_at(&self, s: &Session, open: &HashSet<String>, now: u64) -> AgentState {
         let lately = |at: u64| at != 0 && now.saturating_sub(at) < ACTIVE_FOR_MS;
+        // stopped on a choice of its tool's at the keyboard, which was on his phone: it waits on him there, however
+        // its line now reads, until its tool shows it has moved on
+        if s.at_keyboard.is_some() {
+            return AgentState::Asking;
+        }
         if !s.waiting {
             // the tower runs the turn of one it holds, so it knows the turn is going until the turn says it is over
             let held = s.agent.deliver == Some(Deliver::Held);
@@ -160,11 +165,11 @@ impl Inner {
             Some(_) => Reach::Reaches,
             None => Reach::NoWayIn { take_over: crate::tower::held::can_take_over(self, s, &holding.carried) },
         };
-        self.sessions.iter().map(|s| (s, self.state_of(s, &open))).map(|(s, state)| RosterEntry { reach: reach(s), id: s.agent.id.as_str().into(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), waiting: s.waiting, state, subagents: self.subagents_at(s, state, now_ms()), doing: s.doing.clone().filter(|_| state == AgentState::Working), held: s.agent.deliver == Some(Deliver::Held), terminal: matches!(s.agent.deliver, Some(Deliver::Keys { .. } | Deliver::Socket { .. })), ends: match &s.agent.deliver { Some(Deliver::Held) => true, Some(Deliver::Harness { name, .. }) => crate::adapters::puts_away(name), _ => false }, model: s.model.clone(), effort: s.effort.clone(), commands: s.tool_commands_rev.now(), tasks: s.tasks.clone(), stops: Some(crate::tower::held::stops(self, s, holding).is_ok()), taking_over: self.taking_over.get(&s.agent.id).cloned(), gives_back: Some(crate::tower::held::gives_back(self, holding, s)), settings: s.settings_rev.now(), archived: s.archived, hidden: self.is_hidden(Some(&s.agent.id)), renames: Some(true), takes_over: Some(s.agent.deliver.is_some() && crate::tower::held::can_take_over(self, s, &holding.carried)), team_key: self.key_of(&s.team).cloned(), folder_key: s.agent.cwd.as_deref().and_then(|c| self.disk.project_key(c)), team_colour: self.colour_of(&s.team) })
+        self.sessions.iter().map(|s| (s, self.state_of(s, &open))).map(|(s, state)| RosterEntry { reach: reach(s), id: s.agent.id.as_str().into(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), waiting: s.waiting, state, subagents: self.subagents_at(s, state, now_ms()), doing: s.doing.clone().filter(|_| state == AgentState::Working), held: s.agent.deliver == Some(Deliver::Held), terminal: matches!(s.agent.deliver, Some(Deliver::Keys { .. } | Deliver::Socket { .. })), ends: match &s.agent.deliver { Some(Deliver::Held) => true, Some(Deliver::Harness { name, .. }) => crate::adapters::puts_away(name), _ => false }, model: s.model.clone(), effort: s.effort.clone(), commands: s.tool_commands_rev.now(), tasks: s.tasks.clone(), stops: Some(crate::tower::held::stops(self, s, holding).is_ok()), taking_over: self.taking_over.get(&s.agent.id).cloned(), gives_back: Some(crate::tower::held::gives_back(self, holding, s)), settings: s.settings_rev.now(), archived: s.archived, hidden: self.is_hidden(Some(&s.agent.id)), renames: Some(true), takes_over: Some(s.agent.deliver.is_some() && crate::tower::held::can_take_over(self, s, &holding.carried)), team_key: self.key_of(&s.team).cloned(), folder_key: s.agent.cwd.as_deref().and_then(|c| self.disk.project_key(c)), team_colour: self.colour_of(&s.team), numbered_at: s.callsign.numbered().then_some(s.numbered_at).flatten() })
             // and the ones he put away that have ended since: listed for him to find, and nothing more
-            .chain(self.archived.iter().filter(|a| self.find(&a.id).is_none()).map(|a| RosterEntry { reach: Reach::NoWayIn { take_over: false }, id: a.id.as_str().into(), callsign: a.callsign.clone(), team: a.team.clone(), harness: a.harness.clone(), waiting: false, state: AgentState::Idle, subagents: 0, doing: None, held: false, terminal: false, ends: false, model: a.model.clone(), effort: None, commands: 0, tasks: Vec::new(), stops: Some(false), taking_over: None, gives_back: Some(false), settings: 0, archived: true, hidden: false, renames: Some(false), takes_over: None, team_key: self.key_of(&a.team).cloned(), folder_key: None, team_colour: self.colour_of(&a.team) }))
+            .chain(self.archived.iter().filter(|a| self.find(&a.id).is_none()).map(|a| RosterEntry { reach: Reach::NoWayIn { take_over: false }, id: a.id.as_str().into(), callsign: a.callsign.clone(), team: a.team.clone(), harness: a.harness.clone(), waiting: false, state: AgentState::Idle, subagents: 0, doing: None, held: false, terminal: false, ends: false, model: a.model.clone(), effort: None, commands: 0, tasks: Vec::new(), stops: Some(false), taking_over: None, gives_back: Some(false), settings: 0, archived: true, hidden: false, renames: Some(false), takes_over: None, team_key: self.key_of(&a.team).cloned(), folder_key: None, team_colour: self.colour_of(&a.team), numbered_at: None }))
             // and the ones he hid that have ended since: listed so he can follow them again
-            .chain(self.hidden.iter().filter(|a| self.find(&a.id).is_none() && !self.is_archived(Some(&a.id))).map(|a| RosterEntry { reach: Reach::NoWayIn { take_over: false }, id: a.id.as_str().into(), callsign: a.callsign.clone(), team: a.team.clone(), harness: a.harness.clone(), waiting: false, state: AgentState::Idle, subagents: 0, doing: None, held: false, terminal: false, ends: false, model: a.model.clone(), effort: None, commands: 0, tasks: Vec::new(), stops: Some(false), taking_over: None, gives_back: Some(false), settings: 0, archived: false, hidden: true, renames: Some(false), takes_over: None, team_key: self.key_of(&a.team).cloned(), folder_key: None, team_colour: self.colour_of(&a.team) }))
+            .chain(self.hidden.iter().filter(|a| self.find(&a.id).is_none() && !self.is_archived(Some(&a.id))).map(|a| RosterEntry { reach: Reach::NoWayIn { take_over: false }, id: a.id.as_str().into(), callsign: a.callsign.clone(), team: a.team.clone(), harness: a.harness.clone(), waiting: false, state: AgentState::Idle, subagents: 0, doing: None, held: false, terminal: false, ends: false, model: a.model.clone(), effort: None, commands: 0, tasks: Vec::new(), stops: Some(false), taking_over: None, gives_back: Some(false), settings: 0, archived: false, hidden: true, renames: Some(false), takes_over: None, team_key: self.key_of(&a.team).cloned(), folder_key: None, team_colour: self.colour_of(&a.team), numbered_at: None }))
             .collect()
     }
     /// Put an agent away (`archived`), or bring it back. One that is on the radio is marked; it is also kept
@@ -175,6 +180,11 @@ impl Inner {
         self.archived.retain(|a| a.id != id);
         if let Some(s) = self.session(id) {
             s.archived = archived;
+        }
+        // its number was free while it was put away: one brought back that finds it taken takes the next free one
+        if let Some(s) = self.find(id).filter(|s| !archived && s.callsign.numbered() && !self.number_free(&s.callsign, id)) {
+            let free = self.next_free(&s.callsign.project.clone(), Some(id), &[]);
+            self.rename(id, free);
         }
         if archived && let Some(snapshot) = snapshot {
             self.archived.push(snapshot);

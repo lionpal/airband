@@ -42,6 +42,13 @@ pub struct PeerEnd {
     /// It is on the computer that made the line.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub here: bool,
+    /// Its two characters, as that computer drew it when it made the line: what a client shows for an agent
+    /// none of his computers has any more. Nothing for an agent on another computer, or from an older airband.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
+    /// The colour he chose for its team, as `team_colour` in the roster then, likewise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour: Option<u8>,
 }
 
 impl PeerLine {
@@ -57,6 +64,7 @@ impl PeerLine {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeerThread {
     pub id: String,
+    #[serde(deserialize_with = "crate::radio::tolerant::list")]
     pub turns: Vec<PeerTurn>,
 }
 
@@ -76,7 +84,8 @@ pub struct PeerTurn {
     pub answer: bool,
     /// Its words, whole.
     pub text: String,
-    /// Where its task stands now.
+    /// Where its task stands now. A state a later tower knows and this build does not reads as under way.
+    #[serde(deserialize_with = "under_way_if_not_known")]
     pub state: PeerState,
 }
 
@@ -86,6 +95,13 @@ pub struct PeerTurn {
 pub struct PeerParty {
     pub computer: String,
     pub agent: String,
+}
+
+/// A [`PeerState`], or [`PeerState::Working`] for one this build does not know. Read here rather than marked on
+/// the enum: `#[serde(other)]` would have to move it to the end, and its order is part of the app's bindings.
+fn under_way_if_not_known<'de, D: serde::Deserializer<'de>>(d: D) -> Result<PeerState, D::Error> {
+    let said = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(said).unwrap_or(PeerState::Working))
 }
 
 /// Where a task between two computers stands, as his phone says it.

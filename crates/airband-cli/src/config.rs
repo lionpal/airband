@@ -116,6 +116,21 @@ pub(crate) struct Config {
     /// `airband peers move on|off`, or his switch on the phone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) peers_move: bool,
+    /// His defaults for new agents airband starts, the same on each of his computers (`airband_core::defaults`):
+    /// chosen on his phone or a client, and passed between his computers, the newest of each winning. Never
+    /// written to a tool's own settings: a new agent is started with them (`tower::defaults`).
+    #[serde(default, skip_serializing_if = "airband_core::defaults::AgentDefaults::is_empty")]
+    pub(crate) agent_defaults: airband_core::defaults::AgentDefaults,
+    /// The engine, an experimental feature (docs/design/agents.md): on, memory is kept and passed between his
+    /// computers, events go between them, the agents defined in memory that he allowed run here when this
+    /// computer holds them, and agents here have the tools for it and to put questions to him. Off (as on a new
+    /// install), none of that happens and the tools are not listed; memory is kept. `airband engine on|off`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) engine_on: bool,
+    /// He turned off the tower updating itself (`airband update off`): on unless written off, so it is on for a
+    /// new install and for one from before it could.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) updates_off: bool,
     /// Settings this build does not know, as the file has them (a newer build's, of the same version of the
     /// file): written back as they were, so a change made here never takes them away. A secret among them stays
     /// kept too (`file::render`).

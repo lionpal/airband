@@ -102,6 +102,18 @@ fn packaged_exe(installer: &airband_core::catalog::Installer, real: &Path) -> Op
     let lasting = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim_end_matches('\n'));
     Some(in_lasting(installer, &lasting, real))
 }
+/// Where the tower is installed, when this binary is it: the copy `airband install` put in `~/.airband/bin`, or a
+/// package manager's, by its lasting path. None for any other copy (a build, a test's or a scratch copy), which
+/// then leaves what the installed one writes in his coding tools' settings as it is.
+pub(crate) fn as_installed() -> Option<PathBuf> {
+    let real = airband_io::files::real_path(&std::env::current_exe().ok()?).ok()?;
+    let installed = installed_exe();
+    if airband_io::files::real_path(&installed).is_ok_and(|i| i == real) {
+        return Some(installed);
+    }
+    airband_core::catalog::installers().into_iter().find_map(|i| packaged_exe(&i, &real).filter(|lasting| airband_io::files::real_path(lasting).is_ok_and(|to| to == real)))
+}
+
 /// This binary's place under the package manager's lasting folder.
 fn in_lasting(installer: &airband_core::catalog::Installer, lasting: &Path, real: &Path) -> PathBuf {
     lasting.join(&installer.bin).join(real.file_name().unwrap_or_default())
@@ -203,7 +215,7 @@ impl Start {
 /// The new copy takes the place of the one there. On Windows a program that is running (the tower, a hook) cannot
 /// be written over or removed, but it can be renamed: it is moved aside, to be removed the next time this runs,
 /// when nothing runs it any more.
-fn put_in_place(new: &Path, exe: &Path) -> Result<(), String> {
+pub(crate) fn put_in_place(new: &Path, exe: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
         let dir = exe.parent().unwrap_or(Path::new("."));
@@ -221,6 +233,15 @@ fn put_in_place(new: &Path, exe: &Path) -> Result<(), String> {
         airband_io::files::move_to(exe, &aside).map_err(|e| format!("cannot move the copy of airband that is running out of the way ({}): {e}", exe.display()))?;
     }
     airband_io::files::move_to(new, exe).map_err(|e| e.to_string())
+}
+
+/// What an update or an install moved aside while it ran (`put_in_place`, on Windows): gone once nothing runs it.
+pub(crate) fn clear_aside(dir: &Path) {
+    for old in airband_io::files::entries(dir).unwrap_or_default() {
+        if old.file_name().is_some_and(|n| n.to_string_lossy().contains(".old-")) {
+            airband_io::files::remove(&old).ok();
+        }
+    }
 }
 
 /// Text as it is written inside an XML element: a folder or PATH with `&` or `<` in it stays what it is.
@@ -281,7 +302,7 @@ fn start_at_login(start: &Start) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
-const UNIT: &str = "airband.service";
+pub(crate) const UNIT: &str = "airband.service";
 #[cfg(target_os = "linux")]
 fn unit_path() -> PathBuf {
     let own = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
@@ -289,7 +310,7 @@ fn unit_path() -> PathBuf {
 }
 /// Run systemd's control for this account's own services. What it said is the reason when it would not.
 #[cfg(target_os = "linux")]
-fn systemctl(args: &[&str]) -> Result<(), String> {
+pub(crate) fn systemctl(args: &[&str]) -> Result<(), String> {
     let mut cmd = airband_io::child::command(crate::platform::SYSTEMCTL);
     // over ssh or su the session may not name the folder the account's manager listens in: it is always this one
     if std::env::var_os("XDG_RUNTIME_DIR").is_none() {
@@ -346,8 +367,28 @@ fn start_at_login(start: &Start) -> Result<(), String> {
 #[cfg(windows)]
 const LAUNCHER: &str = "airbandw.exe";
 /// The task Windows' task scheduler keeps the tower in.
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 const TASK: &str = "airband";
+
+/// The task's name. A build with the stand-ins (the suites' build) never touches his own: it is told a name of the
+/// suite's own in AIRBAND_STAND_IN_TASK, and refuses to make or take out a task without one, or with his name, so
+/// a suite run on his computer cannot end or delete the tower he signs in with. A release reads no such name.
+#[cfg(windows)]
+fn task() -> Result<String, String> {
+    if !cfg!(feature = "stand-ins") {
+        return Ok(TASK.into());
+    }
+    suites_task(crate::adapters::stand_in("AIRBAND_STAND_IN_TASK"))
+}
+
+/// The name a suite gave, unless it is none or his (`airband` and `\airband` are one task to the task scheduler).
+#[cfg(any(windows, test))]
+fn suites_task(given: Option<String>) -> Result<String, String> {
+    match given.map(|name| name.trim().to_string()) {
+        Some(name) if !name.trim_start_matches('\\').is_empty() && !name.trim_start_matches('\\').eq_ignore_ascii_case(TASK) => Ok(name),
+        _ => Err(format!("this build has the stand-ins in it, so it keeps its task under a name of its own: set AIRBAND_STAND_IN_TASK to one that is not {TASK}")),
+    }
+}
 
 /// The task that starts airband each time he signs in to Windows, as the task scheduler reads it: started by his
 /// own sign-in (unless `at_login` is false: then only when `airband start` runs it), as him, with no more rights
@@ -411,15 +452,16 @@ fn start_at_login(start: &Start) -> Result<(), String> {
     bytes.extend(xml.encode_utf16().flat_map(u16::to_le_bytes));
     let file = config::dir().join(format!("task-{}.xml", config::random_hex(4)));
     airband_io::files::write_atomic(&file, bytes).map_err(|e| e.to_string())?;
-    let made = schtasks(&["/Create", "/F", "/TN", TASK, "/XML", &file.display().to_string()]);
+    let task = task()?;
+    let made = schtasks(&["/Create", "/F", "/TN", &task, "/XML", &file.display().to_string()]);
     airband_io::files::remove(&file).ok();
     made.map_err(|why| format!("airband could not be put in the task scheduler: {why}"))?;
     /// How long the one stopped is given to end before the new one starts.
     const ENDING: std::time::Duration = std::time::Duration::from_millis(500);
     // the one running is stopped (its launcher, and with it the tower), and the one just put in place started
-    schtasks(&["/End", "/TN", TASK]).ok();
+    schtasks(&["/End", "/TN", &task]).ok();
     std::thread::sleep(ENDING);
-    schtasks(&["/Run", "/TN", TASK]).map_err(|why| format!("airband is in the task scheduler, but did not start now: {why}"))?;
+    schtasks(&["/Run", "/TN", &task]).map_err(|why| format!("airband is in the task scheduler, but did not start now: {why}"))?;
     said_running(start.at_login, "when you sign in to Windows", &log);
     Ok(())
 }
@@ -466,9 +508,10 @@ fn stop_at_login() -> Result<(), String> {
 }
 #[cfg(windows)]
 fn stop_at_login() -> Result<(), String> {
-    if schtasks(&["/Query", "/TN", TASK]).is_ok() {
-        schtasks(&["/End", "/TN", TASK]).ok();
-        schtasks(&["/Delete", "/TN", TASK, "/F"]).map_err(|why| format!("airband could not be taken out of what starts when you sign in: {why}"))?;
+    let task = task()?;
+    if schtasks(&["/Query", "/TN", &task]).is_ok() {
+        schtasks(&["/End", "/TN", &task]).ok();
+        schtasks(&["/Delete", "/TN", &task, "/F"]).map_err(|why| format!("airband could not be taken out of what starts when you sign in: {why}"))?;
     }
     Ok(())
 }
@@ -566,6 +609,14 @@ mod xml_tests {
         let xml = super::task_xml(std::path::Path::new(r"C:\a\airbandw.exe"), "S-1", std::path::Path::new(r"C:\a"), false);
         assert!(xml.contains("<LogonTrigger><Enabled>false</Enabled>"), "{xml}");
         assert!(xml.contains("<AllowStartOnDemand>true</AllowStartOnDemand>"), "`airband start` still runs it");
+    }
+
+    #[test]
+    fn a_suites_build_keeps_its_task_under_a_name_of_its_own_never_his() {
+        assert_eq!(super::suites_task(Some("airband-test-1a2b".into())), Ok("airband-test-1a2b".into()));
+        for his in [None, Some(""), Some("  "), Some("airband"), Some("AirBand"), Some(r"\airband"), Some(" airband ")] {
+            assert!(super::suites_task(his.map(String::from)).is_err(), "{his:?}");
+        }
     }
 }
 

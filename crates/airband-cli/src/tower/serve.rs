@@ -35,17 +35,26 @@ pub(crate) fn run(cfg: Config) -> Result<(), String> {
         let writer = app.clone();
         tokio::select! {
             served = serve(app, router, port) => served,
-            _ = told_to_stop() => {
+            code = stop_asked() => {
                 // what changed in the last moment is written before the tower goes
                 writer.flush();
                 writer.tasks.stop();
                 writer.replies.close().await;
-                log("stopping");
+                log(if code == 0 { "stopping" } else { "stopping, to start again as the version put in place" });
                 // as the signal would have: nothing else waits to be finished
-                std::process::exit(0)
+                std::process::exit(code)
             }
         }
     })
+}
+
+/// What the tower exits with when it is told to stop (0), or asked to start again from an update put in place
+/// ([`crate::update::RESTART`], which every service manager it runs under starts it again after).
+async fn stop_asked() -> i32 {
+    tokio::select! {
+        _ = told_to_stop() => 0,
+        _ = crate::update::restart_asked() => crate::update::RESTART,
+    }
 }
 
 /// When the system asks the tower to stop (launchd and systemd send SIGTERM; a terminal, an interrupt).
@@ -178,6 +187,8 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
     tasks.run("notes on the way", progress_loop(on(app)));
     tasks.run("what agents are doing", activity_loop(on(app)));
     tasks.run("turns that ended unsaid", settle_loop(on(app)));
+    tasks.run("defaults for new agents", peers::defaults::share_loop(on(app)));
+    tasks.run("engine: telling the other computers", engine::sync::share_loop(on(app)));
     held::carry_on(app).await;
     watch_tools(app);
     {
@@ -185,6 +196,11 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
         tasks.thread("worked folders", every::WORKED, move || read_worked_folders(&app));
     }
     {
+        // what hooks that were ended part way left in the folder long ago goes, once, as the tower starts
+        match crate::adapters::sweep_spool() {
+            0 => {}
+            left => log(format!("spool: {left} reports left half written more than a day ago were removed")),
+        }
         let (app, runtime) = (on(app), tokio::runtime::Handle::current());
         tasks.thread("spool", every::SPOOL, move || drain_spool(&app, &runtime));
     }
@@ -221,8 +237,19 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
             }
         });
     }
+    {
+        let app = on(app);
+        tasks.every("engine", schedules::LOOK_EVERY, move || {
+            let app = app.clone();
+            async move {
+                engine::tick(&app).await;
+                schedules::tick(&app).await;
+            }
+        });
+    }
     tasks.run("lines no longer news", push::forget_ended(on(app)));
     tasks.run("the icon badge brought down", push::badge_drops(on(app)));
+    updates::start(app);
     log(format!("running: {}", tasks.names().join(", ")));
 }
 
@@ -232,8 +259,10 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
     let (saved, entries) = store.load(LOG_KEEP)?;
     let (seq, rev) = store.last_counts()?;
     let mut inner = Inner::default();
-    (inner.sessions, inner.teams, inner.here, inner.held, inner.menus, inner.tools, inner.placed, inner.log, inner.archived, inner.hidden, inner.given, inner.team_choices) = (saved.sessions, saved.teams, config::station(&cfg), saved.held, saved.menus, saved.tools, saved.placed, entries, saved.archived, saved.hidden, saved.given, saved.team_choices);
+    (inner.sessions, inner.teams, inner.here, inner.held, inner.menus, inner.tools, inner.placed, inner.log, inner.archived, inner.hidden, inner.given, inner.team_choices, inner.elsewhere) = (saved.sessions, saved.teams, config::station(&cfg), saved.held, saved.menus, saved.tools, saved.placed, entries, saved.archived, saved.hidden, saved.given, saved.team_choices, saved.elsewhere);
+    inner.numbers_from_before();
     inner.counted_before(seq, rev);
+    inner.log_id = store.log_id()?;
     inner.teams_at_start(&cfg.projects);
     inner.links = links::Book::settled(saved.links);
     let looked = Looked::now(&inner);
@@ -248,13 +277,14 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
     }
     pictures::prune();
     attachments::prune();
+    peers::files::prune();
     inner.settle_reading();
     let saver = saver::Saver::start(store.clone());
     let push = push::Wake::load(&store, saver.keeper())?;
     let reached = reached::Reached::load(&store, saver.keeper())?;
     SAVER.set(saver.flusher()).ok();
     let procs: Arc<dyn edges::procs::Procs + Send> = Arc::new(edges::procs::SystemProcs);
-    let app = Arc::new(App { push, reached, settings: Settings::new(cfg), store, saver, inner: Mutex::new(inner), worked: Default::default(), events_taken: Default::default(), readers: Default::default(), kick: Notify::new(), changed: tokio::sync::watch::channel(0).0, said: Mutex::new(HashMap::new()), accounts: accounts::Kept::default(), commands: Default::default(), served: Default::default(), trail: Default::default(), reviving: Default::default(), tasks: Default::default(), watching: Default::default(), attachments: attachments::Attachments::new(procs.clone()), procs, deliverer: None, listening: Default::default(), replies: Default::default(), peers: Default::default() });
+    let app = Arc::new(App { push, reached, settings: Settings::new(cfg), store, saver, inner: Mutex::new(inner), worked: Default::default(), events_taken: Default::default(), readers: Default::default(), kick: Notify::new(), changed: tokio::sync::watch::channel(0).0, said: Mutex::new(HashMap::new()), accounts: accounts::Kept::default(), commands: Default::default(), served: Default::default(), trail: Default::default(), reviving: Default::default(), tasks: Default::default(), watching: Default::default(), attachments: attachments::Attachments::new(procs.clone()), procs, deliverer: None, listening: Default::default(), replies: Default::default(), peers: Default::default(), schedules: Default::default(), engine: Default::default() });
     // what was changed while starting (a credential masked in a kept message) is written now, not at the next
     // thing an agent says
     drop(app.change());

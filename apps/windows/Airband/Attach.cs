@@ -57,20 +57,20 @@ sealed class Tray(Radio radio)
 
     /// The core gives it its id at once, while it is made ready here: from now on it goes with whatever he sends
     /// next, ready or not.
-    void Reserve(TrayItem item)
+    void Reserve(TrayItem item, string? re = null)
     {
         var focus = radio.View?.Focus;
-        try { item.Attachment = radio.Desk.AttachLater(null, focus?.Room, focus?.Agent); }
+        try { item.Attachment = radio.Desk.AttachLater(re, focus?.Room, focus?.Agent); }
         catch (uniffi.airband_radio.UniffiException e) { item.Why = Radio.Wrong(e, "It was not sent."); }
         // drawn now, so the tray shows it from the core's own list at once
         radio.Refresh();
     }
 
-    TrayItem NewItem(bool video, (string, ulong)? file = null, string? picked = null)
+    TrayItem NewItem(bool video, (string, ulong)? file = null, string? picked = null, string? re = null)
     {
         var item = new TrayItem { Number = NextNumber, Video = video, File = file, Picked = picked };
         Items.Add(item);
-        Reserve(item);
+        Reserve(item, re);
         Changed?.Invoke();
         return item;
     }
@@ -95,10 +95,12 @@ sealed class Tray(Radio radio)
         }
     }
 
-    /// A picture that is not a file of his: pasted, or dragged from another program. Made ready as a photo.
-    public async void Picture(Func<Task<byte[]?>> read)
+    /// A picture that is not a file of his: pasted, dragged from another program, or one from the chat. Made ready
+    /// as a photo. `re`: the message it came from, whose computer it goes to unless the tray holds something for
+    /// another already.
+    public async void Picture(Func<Task<byte[]?>> read, string? re = null)
     {
-        var item = NewItem(false);
+        var item = NewItem(false, re: re);
         var data = await read();
         var made = data == null ? Made.Not(Radio.Composing.Unread) : await Task.Run(() => Prepare.Photo(data, item.Number));
         Prepared(item, made, null, item.Making);
@@ -170,6 +172,38 @@ sealed class Tray(Radio radio)
         Prepared(item, made, source, making);
     }
 
+    /// A photo in the tray, to see full size and draw on: the file made ready from it. Nothing for a video or a file.
+    public static string? Drawable(TrayItem item) => !item.Video && item.File == null && item.Made is { } made && System.IO.File.Exists(made) ? made : null;
+
+    /// He drew on a photo in the tray: the picture with his lines takes its place. The new one is given its id
+    /// before the old one is let go of, so it goes to the same computer and the tray never loses a picture: when
+    /// the core will not take the new one, the old one stays as it was.
+    public async void MarkUp(TrayItem item, byte[] drawn)
+    {
+        var made = await Task.Run(() => Prepare.Photo(drawn, item.Number));
+        if (!Items.Contains(item) || made.Failed)
+        {
+            Prepare.Remove(made.Failed ? null : made.File);
+            if (Items.Contains(item)) radio.Show(AirbandRadioMethods.InkWords().NotAdded);
+            return;
+        }
+        var focus = radio.View?.Focus;
+        string fresh;
+        try { fresh = radio.Desk.AttachLater(null, focus?.Room, focus?.Agent); }
+        catch (uniffi.airband_radio.UniffiException e)
+        {
+            Prepare.Remove(made.File);
+            radio.Show(Radio.Wrong(e, AirbandRadioMethods.InkWords().NotAdded));
+            return;
+        }
+        if (item.Attachment is { } old) radio.Desk.Detach(old);
+        item.Attachment = fresh;
+        item.Seen = false;
+        item.Why = null;
+        item.Making = Guid.NewGuid();
+        Prepared(item, made, null, item.Making);
+    }
+
     /// Made ready (or not): handed to the core under the id it gave when he picked it. It goes with the message he
     /// sent it with, or, still in the tray, with his next one. One a newer trim replaced is thrown away.
     void Prepared(TrayItem item, Made made, string? source, Guid making)
@@ -196,7 +230,9 @@ sealed class Tray(Radio radio)
         item.Made = made.File;
         if (item.Attachment is { } id)
         {
-            var look = made.Still is { } still ? new DeskLook(still, made.Width, made.Height, item.Video ? made.Seconds : null, item.Video) : null;
+            // a photo: the photo itself, as large as it was sent; anything else its small picture
+            var look = made.Whole is { } whole ? new DeskLook(whole.Path, whole.Width, whole.Height, null, false)
+                : made.Still is { } still ? new DeskLook(still, made.Width, made.Height, item.Video ? made.Seconds : null, item.Video) : null;
             try { radio.Desk.AttachMade(id, made.File, made.Name, look); }
             catch (uniffi.airband_radio.UniffiException e) { item.Why = Radio.Wrong(e, "It was not sent."); }
         }

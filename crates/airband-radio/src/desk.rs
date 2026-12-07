@@ -12,10 +12,16 @@ pub(crate) use airband_core::ids::StationId;
 mod agent_menu;
 mod team_menu;
 pub use team_menu::*;
+mod team_menus;
+pub use team_menus::*;
+mod host_words;
+pub use host_words::*;
 mod alerts;
 mod presence;
 pub use presence::*;
 pub use alerts::*;
+mod account_fix;
+pub use account_fix::*;
 mod agent_words;
 mod attach_words;
 pub use attach_words::*;
@@ -23,9 +29,13 @@ pub use agent_words::*;
 mod agents;
 mod began;
 pub(crate) use began::Began;
+mod call_card;
+pub use call_card::*;
 mod car;
 mod client_release;
 pub(crate) mod colours;
+mod command_pile;
+pub use command_pile::{DeskCommandAgent, DeskCommandRow};
 mod compose;
 pub use compose::{DeskComposer, DeskIntoBox, DeskMicHint, DeskSendTo};
 mod composer_words;
@@ -41,6 +51,8 @@ mod fanout;
 mod feed;
 pub use feed::*;
 mod follow;
+mod ink;
+pub use ink::*;
 mod ids;
 mod intents;
 mod joining;
@@ -56,6 +68,7 @@ pub(crate) use lock::not_held;
 mod looking;
 pub use kept_shared::DeskTile;
 mod mention;
+mod new_agents;
 mod notice;
 mod notices;
 mod opening;
@@ -64,6 +77,8 @@ pub use opened::*;
 mod paste;
 pub use paste::DeskPasted;
 mod peers;
+mod peer_files;
+pub use peer_files::*;
 mod pins;
 mod pairing;
 pub use pairing::{KeptLinks, LinksNow};
@@ -71,6 +86,7 @@ mod reading;
 mod reading_back;
 pub use reading_back::*;
 mod recent;
+mod removed;
 mod records;
 mod rules;
 mod send;
@@ -81,6 +97,8 @@ pub use settings_words::*;
 mod slash;
 mod speaking;
 pub use speaking::*;
+mod spoken;
+pub use spoken::*;
 pub use mention::{MentionOffer, MentionsView};
 pub use slash::{AgentPick, CommandOffer, CommandsView};
 mod talk;
@@ -371,12 +389,17 @@ pub(crate) struct State {
     demo: KeptDemo,
     /// The agents he pinned to the top of the view of everyone ([`Desk::pin`]).
     pins: pins::KeptPins,
+    /// The lines he deleted from his chat on this phone ([`Desk::delete_line`]).
+    removed: removed::KeptRemoved,
     /// What he pasted to go with his next message, and whether the clipboard holds something to paste ([`Desk::paste`]).
     paste: paste::KeptPaste,
     /// The box he types in, as far as the commands it can offer go.
     slash: slash::Slash,
-    /// The message he picked to answer, by id ([`Desk::pick`]).
+    /// The message he picked to answer, by id ([`Desk::pick`]). It stays picked after he sends, until he lets go
+    /// of it.
     picked: Option<String>,
+    /// His words have gone to the message he picked already: what he sends next goes to its agent.
+    pick_used: bool,
     /// When he began the words in the box he types in, and the agent's message to him that was the newest then
     /// ([`began`]). Nothing while the box is empty.
     began: Option<Began>,
@@ -415,6 +438,9 @@ pub(crate) struct State {
     files: HashMap<String, DeskVideo>,
     /// Each agent's settings as last fetched ([`agent_menu`]).
     fetched: agent_menu::Fetched,
+    /// What his computers last said of the settings a new agent can be started with, and the question put
+    /// before a default lets new agents do everything ([`new_agents`]).
+    new_agents: new_agents::Held,
     /// The live panel's lines, while it is open ([`Desk::show_live`]). Nothing while it is shut.
     live: Option<live::Live>,
     /// Every computer's messages merged, as [`State::merged`] last made them: kept until something they are
@@ -457,6 +483,7 @@ impl State {
         {
             self.focus.agent = None;
         }
+        self.keep_picked();
     }
     /// Every computer's radio, in the computers' order.
     fn radios(&self) -> Vec<Arc<Radio>> {
@@ -596,7 +623,8 @@ impl State {
             .computers
             .iter()
             .flat_map(|s| {
-                s.messages.iter().map(move |m| {
+                // a line he deleted on this phone is not shown, whichever computer has it
+                s.messages.iter().filter(|m| !self.removed.has(&m.id)).map(move |m| {
                     let mut line = ChatMessage {
                         answer_apart: apart(m),
                         station: several.then(|| s.id().to_string()),
@@ -627,6 +655,14 @@ impl State {
             })
             .collect();
         all.sort_by_key(|m| m.at);
+        // the badge and team colour each agent at an end of a line between agents was drawn in when its tower
+        // made the line, from any copy: what is shown for one no computer he has knows any more
+        let mut marked: HashMap<String, (String, Option<u8>)> = HashMap::new();
+        for who in all.iter().filter(|m| m.peer.is_some()).flat_map(|m| std::iter::once(&m.writer).chain(m.reader.as_ref())) {
+            if let (Some(id), false) = (&who.agent, who.badge.is_empty()) {
+                marked.entry(id.clone()).or_insert_with(|| (who.badge.clone(), who.colour));
+            }
+        }
         // a message between agents on two computers is on both, under the same id: shown once, in the chat of
         // the agent on each that asked or was asked
         // and who wrote it, as the computer that has its writer says
@@ -659,15 +695,17 @@ impl State {
                 p.agents = agents;
                 p.writer = writer;
             }
-            self.head(m, &agents);
+            self.head(m, &agents, &marked);
         }
         all
     }
     /// Who a line's header shows, as the desk knows them now. A line not between agents is headed by whoever
     /// said it. A message between agents, by the agent that wrote it and the one it was written to: each by
     /// its id, from the computer that made the line, or else from what the computers that have the line say
-    /// (the one who wrote it, and the other of the agents it is about), drawn as that agent is now.
-    fn head(&self, m: &mut ChatMessage, agents: &[&ChatAgent]) {
+    /// (the one who wrote it, and the other of the agents it is about), drawn as that agent is now. One no
+    /// computer he has knows any more is drawn in the badge and colour a copy of the line was made with
+    /// (`marked`, by id), when one was.
+    fn head(&self, m: &mut ChatMessage, agents: &[&ChatAgent], marked: &HashMap<String, (String, Option<u8>)>) {
         let Some(p) = &m.peer else {
             m.writer = m.said_by(agents);
             // his own line to one agent names it as a header does
@@ -683,7 +721,11 @@ impl State {
         let reader = m.reader.as_ref().and_then(|r| r.agent.clone()).or_else(|| p.agents.iter().find(|a| Some(*a) != writer.as_ref()).cloned());
         let now = |id: Option<String>, was: ChatWho| match id.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)) {
             Some(a) => self.who(a, was.computer),
-            None => ChatWho { agent: id, ..was },
+            None => {
+                let (badge, colour) = id.as_ref().and_then(|id| marked.get(id)).cloned().unwrap_or_default();
+                let count = self.colours.count();
+                ChatWho { agent: id, badge, colour: colour.filter(|_| count > 0).map(|c| c % count), ..was }
+            }
         };
         m.writer = now(writer, std::mem::take(&mut m.writer));
         m.reader = m.reader.take().map(|r| now(reader, r));
@@ -823,7 +865,7 @@ impl Desk {
         let on = device.kind;
         // what an error says this device is, wherever it is made
         crate::link::runs_on(on);
-        let mut state = State { read: ReadMarks::load(&data_dir), colours: Colours::open(&data_dir, device.team_colours), intents: intents::KeptIntents::open(&data_dir), demo: KeptDemo::open(&data_dir), pins: pins::KeptPins::open(&data_dir), paste: paste::KeptPaste::open(&data_dir), slash: slash::Slash::open(&data_dir), ..State::default() };
+        let mut state = State { read: ReadMarks::load(&data_dir), colours: Colours::open(&data_dir, device.team_colours), intents: intents::KeptIntents::open(&data_dir), demo: KeptDemo::open(&data_dir), pins: pins::KeptPins::open(&data_dir), removed: removed::KeptRemoved::open(&data_dir), paste: paste::KeptPaste::open(&data_dir), slash: slash::Slash::open(&data_dir), ..State::default() };
         let chooser = crate::choices::Chooser::open(&data_dir, device);
         // a file of his that could not be read is told once, as the app opens
         let damaged = [state.read.file.opened.take(), state.colours.file.opened.take(), state.intents.file.opened.take(), state.demo.file.opened.take(), state.pins.file.opened.take(), state.paste.file.opened.take()];

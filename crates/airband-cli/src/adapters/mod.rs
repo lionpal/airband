@@ -22,6 +22,7 @@ pub(crate) mod leave;
 pub(crate) mod lines;
 pub(crate) mod mcp_servers;
 pub(crate) mod report;
+pub(crate) mod resets;
 pub(crate) mod socket;
 pub(crate) mod words;
 mod tools;
@@ -135,7 +136,14 @@ pub(crate) struct Permission {
     /// says once the prompt has been settled at the tool, and how. Nothing where the tool writes nothing of it;
     /// then the request stands until he answers or the time runs out.
     pub(crate) settled: Option<fn(&airband_core::agent::CallRecord) -> Watch>,
+    /// How long, in seconds, the tool lets its permission hook run before it ends it with no word: the hook stops
+    /// waiting on him a little before that, however many questions are still to put, and says the prompt is
+    /// asked at the keyboard now. Ended by the tool first, it could say nothing.
+    pub(crate) runs_for: u64,
 }
+
+/// How long before its tool ends a permission hook the hook stops waiting on him, so it can still say so.
+const HOOK_ENDS_SAY_SO: Duration = Duration::from_secs(20);
 
 /// What a tool's own record says of its sessions.
 pub(crate) struct Sessions {
@@ -209,9 +217,38 @@ pub(crate) struct Record {
     /// Where its latest turn stands, by what the tool's record says last: for a turn whose end the tool sent no
     /// word of. Read only of one thought at work that has written nothing for a while.
     pub(crate) turn: fn(&Agent) -> Turn,
+    /// What its latest turn said as it ended, by the tool's record: for a turn that ended with no word from its
+    /// tool. Nothing for a turn still going, one that ended any other way, or one that said nothing.
+    pub(crate) closing: fn(&Agent) -> Option<Closing>,
     /// When its record and its helpers' records were last written, and whether a tool call in it is open now:
     /// what says whether it is doing anything, for a turn whose tool sends no word as it goes.
     pub(crate) heard: fn(&Agent) -> Heard,
+    /// What its latest turn's record says of why it failed: for a turn that failed with no word from its tool.
+    pub(crate) failed: fn(&Agent) -> Failed,
+}
+
+/// What a tool says of a turn that failed ([`Record::failed`]): why, typed, by a code its row names, its own
+/// words for it, and when the account's allowance comes back if they say ([`resets::read`]). Any can be missing;
+/// the tower tells him all the same (`airband_core::failure::line`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Failed {
+    pub(crate) failure: Option<airband_core::failure::Failure>,
+    pub(crate) words: Option<String>,
+    pub(crate) resets: Option<airband_core::failure::Resets>,
+}
+
+impl Failed {
+    /// A tool's code and words for a failed turn, with when it resets read out of the words by its row.
+    pub(crate) fn read(tool: &str, failure: Option<airband_core::failure::Failure>, words: Option<String>) -> Failed {
+        let (words, resets) = resets::read(tool, words);
+        Failed { failure, words, resets }
+    }
+}
+
+/// What a tool's code for a failure is, by its row in the catalogue in use (`failures`), so a code a tool adds
+/// later is read once a later copy names it.
+pub(crate) fn failure(tool: &str, code: &str) -> Option<airband_core::failure::Failure> {
+    airband_core::catalog::current().tools.iter().find(|t| t.id == tool).and_then(|t| airband_core::failure::of(t, code))
 }
 
 /// What an agent's record says of whether it is doing anything now ([`Record::heard`]).
@@ -263,6 +300,16 @@ pub(crate) enum Turn {
     Ended(airband_core::agent::TurnEnded),
     /// The record does not say: none, or it ends part way through a line.
     Unsaid,
+}
+
+/// What a turn said as it ended, as its tool's record has it ([`Record::closing`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Closing {
+    /// Its last answer, whole.
+    pub(crate) text: String,
+    /// The record's own id for that answer, when it gives one. The tool's word of the same turn's end carries
+    /// it too, so whichever comes second is known for the same turn.
+    pub(crate) turn: Option<String>,
 }
 
 /// What a tool held through the Agent Client Protocol reads in a way of its own.
@@ -503,6 +550,16 @@ pub(crate) fn heard(agent: &Agent) -> Heard {
 /// Where this agent's latest turn stands, if its harness's adapter can tell.
 pub(crate) fn turn(agent: &Agent) -> Turn {
     harness(&agent.harness).and_then(|h| h.record).map(|r| (r.turn)(agent)).unwrap_or(Turn::Unsaid)
+}
+
+/// What this agent's latest turn said as it ended, if its harness's adapter can read that from its record.
+pub(crate) fn closing(agent: &Agent) -> Option<Closing> {
+    harness(&agent.harness).and_then(|h| h.record).and_then(|r| (r.closing)(agent))
+}
+
+/// What this agent's latest turn's record says of why it failed, if its harness's adapter can read that.
+pub(crate) fn failed(agent: &Agent) -> Failed {
+    harness(&agent.harness).and_then(|h| h.record).map(|r| (r.failed)(agent)).unwrap_or_default()
 }
 
 /// What he has typed to this agent at its keyboard since `from`, if its harness's adapter can tell.
@@ -753,17 +810,19 @@ pub(crate) fn hook(name: Option<&str>) -> Result<(), String> {
     // the harness is about to ask for permission at the keyboard: ask him on the radio first
     if let Some((permission, mut request)) = adapter.permission.and_then(|p| Some((p, (p.ask)(&notification)?))) {
         as_held(&mut request.agent);
+        // the tool ends this hook at its own time, however many of his answers are still to come
+        let by = std::time::Instant::now() + Duration::from_secs(permission.runs_for).saturating_sub(HOOK_ENDS_SAY_SO);
         // several questions in one prompt: each is put to him on its own, and his answers go back together
         let questions = permission.questions.map(|q| q(&notification)).unwrap_or_default();
         if request.question.is_some() && questions.len() > 1 {
             // a hook gives the tool one reply: his answers together
-            if let Some(answers) = ask_each(&request, &questions) {
+            if let Ok(answers) = ask_each_by(&request, &questions, None, Some(by)) {
                 println!("{}", hooks::decision(false, &one_reply(&questions, &answers), true));
             }
             return Ok(());
         }
         // a prompt settled at the tool meanwhile is seen by the tower, which takes the question back
-        if let Some((allow, reason)) = ask_him(&request) {
+        if let Some((allow, reason)) = ask_him_by(&request, by) {
             println!("{}", hooks::decision(allow, &reason, request.question.is_some()));
         }
         // no answer in time, or nobody there: print nothing, and the harness asks in its own way

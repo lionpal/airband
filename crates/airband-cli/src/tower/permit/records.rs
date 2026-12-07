@@ -36,7 +36,8 @@ pub(super) fn watch_settled(app: Arc<App>, id: String, entry: String, watch: cra
 pub(super) fn still_open(app: &App, request: &str, line: &str) -> Open {
     let inner = app.read();
     let on_phone = inner.permits.get(request).is_some_and(|p| p.decided.is_none());
-    let at_keyboard = || inner.log.iter().any(|e| e.id == line && e.leave.as_ref().is_some_and(|r| r.ended == Some(RequestEnded::AtKeyboard)));
+    // a question of the agent's has no request for leave in its line: its agent being on it at its keyboard says
+    let at_keyboard = || inner.sessions.iter().any(|s| s.at_keyboard.as_deref() == Some(line)) || inner.log.iter().any(|e| e.id == line && e.leave.as_ref().is_some_and(|r| r.ended == Some(RequestEnded::AtKeyboard)));
     Open { on_phone, watched: on_phone || at_keyboard() }
 }
 
@@ -65,6 +66,11 @@ pub(in crate::tower) fn look_at_records(app: &Arc<App>) {
                 let mut inner = app.change();
                 log(format!("{}: settled at its tool after it moved to the keyboard: {}", short_id(&id), if how == Settled::RefusedByTool { "its tool refused it" } else { "at the keyboard" }));
                 inner.close_line(&entry, ended);
+                // its agent has moved on from it: what he said to it meanwhile goes now
+                let agent = inner.sessions.iter().find(|s| s.at_keyboard.as_deref() == Some(entry.as_str())).map(|s| s.agent.id.clone());
+                if let Some(agent) = agent.filter(|a| inner.off_keyboard(a)) {
+                    super::super::held::after_keyboard(app, &inner, &agent);
+                }
                 inner.tell();
             }
             Open { on_phone: false, watched: false } => {}

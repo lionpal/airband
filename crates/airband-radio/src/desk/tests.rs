@@ -23,7 +23,7 @@ pub(super) fn looked(desk: &Desk, room: Option<String>, agent: Option<String>) -
     desk.view()
 }
 pub(super) fn msg(id: &str, seq: u64, from: &str, group: &str, needs: bool) -> ChatMessage {
-    ChatMessage { seq, id: id.into(), at: seq, his: from == "you", from: from.into(), group: group.into(), team: group.into(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: needs, fyi: false, marks: Vec::new(), stalled: false, text: id.into(), long: false, queued: false, held_there: false, seen: None, options: Vec::new(), recommended: None, multiple: false, permission: false, pictures: Vec::new(), files: Vec::new(), links: Vec::new(), agent: Some(from.into()), station: None, computer_name: None, open: needs, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false, sending: false, peer: None, writer: ChatWho::default(), reader: None, starts: if needs { Fold::Open } else { Fold::Folded } }
+    ChatMessage { seq, id: id.into(), at: seq, his: from == "you", from: from.into(), group: group.into(), team: group.into(), room: String::new(), to: Vec::new(), to_agents: Vec::new(), needs_you: needs, fyi: false, marks: Vec::new(), stalled: false, text: id.into(), long: false, queued: false, held_there: false, seen: None, options: Vec::new(), recommended: None, multiple: false, permission: false, pictures: Vec::new(), files: Vec::new(), links: Vec::new(), agent: Some(from.into()), station: None, computer_name: None, open: needs, badge: String::new(), colour: None, read: None, own_session: false, answer_apart: false, news: false, sending: false, peer: None, writer: ChatWho::default(), reader: None, starts: if needs { Fold::Open } else { Fold::Folded }, call: None, account: None }
 }
 pub(super) fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: Vec<ChatMessage>) -> Computer {
     let link = format!("airband://pair?url=http%3A%2F%2F127.0.0.1%3A{port}&token=t&name=Mac");
@@ -44,7 +44,7 @@ pub(super) fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: 
         failing_since: None,
         reading: None,
         reads_failed: None,
-        agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { renames: true, taking_over: None, settings: 0, archived: false, hidden: false, gives_back: false, id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false, with_team: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, with_team: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new(), team_key: None, folder_key: None, team_colour: None }).collect(),
+        agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { renames: true, taking_over: None, settings: 0, archived: false, hidden: false, gives_back: false, id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false, with_team: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, with_team: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new(), team_key: None, folder_key: None, team_colour: None, numbered_at: None }).collect(),
         open: messages.iter().filter(|m| m.needs_you).map(|m| m.id.clone()).collect(),
         epoch: 0,
         was_waiting: Vec::new(),
@@ -211,7 +211,7 @@ fn a_button_is_sent_as_what_it_stands_for_and_never_as_words_to_be_read() {
             ("Leave".to_string(), Some("q1".to_string()), act(Act::Option { index: 1 }), vec![]),
             ("Do whatever you think is best.".to_string(), Some("q1".to_string()), act(Act::YourCall), vec![]),
             ("Keep going.".to_string(), None, act(Act::Control { control: airband_core::routing::Control::Poke }), vec![]),
-            ("New agent in shop".to_string(), None, act(Act::Launch(airband_core::radio::Launch { team: TeamId::new("shop"), tool: None, model: None, effort: None, task: String::new() })), vec![]),
+            ("New agent in shop".to_string(), None, act(Act::Launch(airband_core::radio::Launch { team: TeamId::new("shop"), tool: None, model: None, effort: None, task: String::new(), settings: Default::default() })), vec![]),
             ("ship it".to_string(), None, None, vec!["shop two".to_string()]),
         ]
     );
@@ -1207,12 +1207,15 @@ fn an_account_on_two_computers_is_never_taken_for_one_by_what_it_is_called() {
     assert_eq!(laptop.problem.as_deref(), Some("Could not read it."));
 }
 
+mod account_fix;
 mod agent_words;
 mod attach_words;
 mod alerts;
 mod began;
 mod bound;
+mod call_card;
 mod client_release;
+mod command_pile;
 mod composer_words;
 mod computer_move;
 mod demo;
@@ -1221,6 +1224,7 @@ mod desktop_sound;
 mod device_words;
 mod fake;
 mod heads;
+mod ink;
 mod feed;
 mod host_decides;
 mod intents;
@@ -1230,7 +1234,10 @@ mod kept_files;
 mod live;
 mod lifetimes;
 mod mic;
+mod new_agents;
+mod numbers;
 mod speaking;
+mod spoken;
 mod opening;
 mod opened;
 mod paste;
@@ -1243,6 +1250,8 @@ mod scope;
 mod sending;
 mod settings_words;
 mod teams;
+mod team_menus;
+mod host_words;
 mod unreachable;
 mod voice_host;
 
@@ -2589,4 +2598,22 @@ fn an_agent_moves_to_his_other_computers_that_are_there_only_while_his_computers
     // and an agent is not moved to the computer it is on
     let moved = desk.move_to_computer("shop two".into(), mini, false);
     assert!(matches!(&moved, Err(RadioError::Told { reason }) if reason == "It's on that computer already."), "{moved:?}");
+}
+
+#[test]
+fn a_line_he_deletes_leaves_his_chat_on_this_phone_and_stays_gone() {
+    let mut state = two();
+    state.computers[0].messages.push(msg("lost", 9, "shop one", "shop", true));
+    state.computers[0].messages.push(msg("kept", 10, "shop one", "shop", false));
+    let desk = desk_of(state);
+    let shown = |desk: &Desk| desk.view().feed.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+    assert!(shown(&desk).contains(&"lost".to_string()));
+    desk.delete_line("lost".into());
+    assert!(!shown(&desk).contains(&"lost".to_string()));
+    assert!(shown(&desk).contains(&"kept".to_string()));
+    // the computer's own chat still has it: only this phone's view leaves it out
+    assert!(desk.shared.state.lock().unwrap().computers[0].messages.iter().any(|m| m.id == "lost"));
+    // deleted twice is deleted once
+    desk.delete_line("lost".into());
+    assert!(!shown(&desk).contains(&"lost".to_string()));
 }

@@ -336,3 +336,18 @@ fn the_demos_pretend_adding_and_clients_say_what_a_real_one_says() {
     assert_eq!(desk.clients().rows.len(), 2);
     drop(std::fs::remove_dir_all(&dir));
 }
+
+#[test]
+fn the_demos_agents_list_commands_and_one_team_shares_its_own() {
+    let dir = temp("commands");
+    let desk = opened(&dir);
+    in_demo(&desk);
+    desk.typing("/".into(), None);
+    until(&desk, "every agent's list", |v| v.commands.as_ref().is_some_and(|c| !c.asking));
+    let rows = desk.command_rows().unwrap();
+    let pile = |name: &str, team: &str| rows.iter().find(|r| r.name == name && r.team == team).map(|r| r.agents.iter().map(|a| a.id.as_str()).collect::<Vec<_>>());
+    assert_eq!(pile("design", "demo shop"), Some(vec!["demo-shop-1", "demo-shop-2"]));
+    assert_eq!(pile("design", "demo site"), Some(vec!["demo-site-1", "demo-site-2"]));
+    assert_eq!(pile("refunds", "demo shop"), Some(vec!["demo-shop-1"]));
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -21,12 +21,13 @@ extension RadioModel {
 
     /// Start an agent in a folder on a computer: in the team that works there, or a new one of this name.
     /// Calls back with the team's room id ([`DeskRoom.id`]), or with what is wrong.
-    func newTeam(_ name: String, on computer: String, folder: String, make: Bool, tool: String?, done: @escaping (String?, String?) -> Void) {
-        ask("The agent did not start.", { try self.desk.newTeam(computer: computer, name: name, folder: folder, make: make, tool: tool) }, then: done)
+    func newTeam(_ name: String, on computer: String, folder: String, make: Bool, tool: String?, settings: [String: String] = [:], done: @escaping (String?, String?) -> Void) {
+        ask("The agent did not start.", { try self.desk.newTeamSet(computer: computer, name: name, folder: folder, make: make, tool: tool, settings: settings) }, then: done)
     }
 
-    /// He picked a message to answer, by id, or let go of the one he picked (nil). The core keeps it, and lets
-    /// go of it once it is answered, sent to or no longer in view.
+    /// He picked a message to answer, by id, or let go of the one he picked (nil). The core keeps it through his
+    /// sends, so he can send its agent several in a row, until he taps it off, picks another, looks elsewhere or
+    /// its agent ends or is put away.
     func pick(_ message: String?) {
         desk.pick(message: message)
         refresh()
@@ -74,6 +75,11 @@ extension RadioModel {
         tell("It was not changed.") { try self.desk.setSetting(agent: agent, setting: setting, value: value, confirmed: confirmed) }
     }
     /// Pin an agent to the top of the view of everyone, or unpin it. Kept on the phone.
+    /// Delete a line from his chat on this phone. His computers keep it.
+    func deleteLine(_ id: String) {
+        if picked == id { pick(nil) }
+        desk.deleteLine(id: id)
+    }
     func pin(_ agent: String, _ pinned: Bool) {
         if pinned { desk.pin(agent: agent) } else { desk.unpin(agent: agent) }
     }
@@ -106,11 +112,25 @@ extension RadioModel {
         tell("It did not end.", { try self.desk.endAgent(agent: agent.id) }) { if self.only == agent.id { self.look(room: self.room) } }
     }
 
+    /// Open the New agent card, filled from `room` (a team's [`DeskRoom.id`]) when he is in one.
+    func askNewAgent(in room: String?) {
+        newAgentAsk = NewAgentAsk(room: room)
+    }
+
+    /// The settings a new agent of `tool` on `computer` starts with, his defaults chosen, in the shape the
+    /// agent's own menu has them ([`DeskSetting`]). Calls back on the main thread.
+    func agentDefaults(on computer: String, tool: String, done: @escaping ([DeskSetting]) -> Void) {
+        ask("", { try self.desk.agentDefaults(computer: computer, tool: tool) }) { found, _ in done(found ?? []) }
+    }
+
     /// Start a new agent in a team. It appears in the list at once, with nothing to do until he speaks to it.
-    /// `tool` is one of the coding tools he uses; nothing is the one he uses when there is only one.
-    func newAgent(in room: String, tool: CodingTool? = nil) {
+    /// `tool` is one of the coding tools he uses; nothing is the one he uses when there is only one. Calls back
+    /// with what is wrong, or nothing once it was sent.
+    /// `settings` is what he chose on the card, by setting id, in place of his defaults (a choice's id, or empty
+    /// to pass nothing); a setting left out has his default.
+    func startAgent(in room: String, tool: CodingTool?, settings: [String: String] = [:], done: @escaping (String?) -> Void) {
         let tool = tool ?? onlyTool
-        tell("The agent did not start.") { try self.desk.newAgent(room: room, tool: tool) }
+        ask("The agent did not start.", { try self.desk.newAgentSet(room: room, tool: tool, settings: settings) }) { _, wrong in done(wrong) }
     }
 
     /// The coding tools he uses, as the catalogue describes them, the one he uses most first.
@@ -219,12 +239,27 @@ extension RadioModel {
     /// frame), its shape, and for a video how long it is. His line shows it so from the moment he sends it.
     /// Nothing when the phone has no picture of it.
     static func look(of file: URL, thumb: UIImage?, video: Bool) async -> DeskLook? {
-        guard let thumb, let data = thumb.jpegData(compressionQuality: 0.8) else { return nil }
+        guard let thumb else { return nil }
+        // a photo: the photo itself, as large as it was sent. The tray's small picture, kept here before, was all
+        // the viewer had of one he sent, and showed it blurred
+        if !video { return photoLook(of: file) }
+        guard let data = thumb.jpegData(compressionQuality: 0.8) else { return nil }
         let still = file.appendingPathExtension("still.jpg")
         guard (try? data.write(to: still)) != nil else { return nil }
         let (width, height) = (thumb.size.width * thumb.scale, thumb.size.height * thumb.scale)
         let seconds = video ? (try? await AVURLAsset(url: file).load(.duration)).map(CMTimeGetSeconds) : nil
         return DeskLook(still: still.path, width: UInt32(width), height: UInt32(height), seconds: seconds.flatMap { $0.isFinite ? $0 : nil }, video: video)
+    }
+
+    /// A photo made ready to send, as his line and the viewer show it: the same photo, kept beside it under a name
+    /// of its own (the file sent may be let go of once it is on his computer), and its size in pixels.
+    nonisolated static func photoLook(of file: URL) -> DeskLook? {
+        let still = file.appendingPathExtension("still.jpg")
+        try? FileManager.default.removeItem(at: still)
+        // a second name for the same file where the disk allows it, so nothing is copied; a copy where not
+        guard (try? FileManager.default.linkItem(at: file, to: still)) != nil || (try? FileManager.default.copyItem(at: file, to: still)) != nil,
+              let size = PictureLoader.pixels(still.path) else { return nil }
+        return DeskLook(still: still.path, width: UInt32(size.width), height: UInt32(size.height), seconds: nil, video: false)
     }
 
     #if DEBUG
@@ -260,24 +295,34 @@ extension RadioModel {
         return m
     }
     private static let devPictures: [String: [DeskLook]] = {
-        func made(_ width: CGFloat, _ height: CGFloat) -> DeskLook? {
+        func made(_ width: CGFloat, _ height: CGFloat, _ color: UIColor = .systemTeal) -> DeskLook? {
             let format = UIGraphicsImageRendererFormat.default()
             format.scale = 1
             let drawn = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format).image { c in
-                UIColor.systemTeal.setFill()
+                color.setFill()
                 c.fill(CGRect(x: 0, y: 0, width: width, height: height))
                 UIColor.white.setFill()
                 c.fill(CGRect(x: width * 0.1, y: height * 0.1, width: width * 0.8, height: height * 0.12))
             }
-            guard let data = drawn.pngData(), let photo = Prepare.photo(data, number: 1), let jpeg = photo.2.jpegData(compressionQuality: 0.8) else { return nil }
-            let (file, thumb) = (photo.0, photo.2)
-            let still = file.appendingPathExtension("still.jpg")
-            guard (try? jpeg.write(to: still)) != nil else { return nil }
-            return DeskLook(still: still.path, width: UInt32(thumb.size.width * thumb.scale), height: UInt32(thumb.size.height * thumb.scale), seconds: nil, video: false)
+            guard let data = drawn.pngData(), let photo = Prepare.photo(data, number: 1) else { return nil }
+            return photoLook(of: photo.0)
         }
         let upright = made(739, 1600), wide = made(1600, 739)
-        return ["upright": [upright].compactMap { $0 }, "wide": [wide].compactMap { $0 }, "two": [upright, upright].compactMap { $0 }]
+        // four, each its own color, as an agent sends a few screenshots at once: to swipe from one to the next
+        let four = [UIColor.systemTeal, .systemOrange, .systemPurple, .systemGreen].compactMap { made(739, 1600, $0) }
+        // a phone's screenshot at its full size, as an agent sends one
+        let screenshot = made(1179, 2556, .systemIndigo)
+        return ["upright": [upright].compactMap { $0 }, "wide": [wide].compactMap { $0 }, "two": [upright, upright].compactMap { $0 }, "four": four, "screenshot": [screenshot].compactMap { $0 }]
     }()
+    /// Development only (`-airband.devAgentPicture <agent id>`): the newest line of that agent in the demo comes
+    /// with a screenshot, as one an agent sent: fetched from his computer (`pictureFiles`), none of it his phone's.
+    static func agentPictured(_ feed: [ChatMessage], _ agent: String) -> ([ChatMessage], [String: String]) {
+        guard let at = feed.lastIndex(where: { !$0.his && $0.agent == agent }), feed[at].pictures.isEmpty, let shot = devPictures["screenshot"]?.first else { return (feed, [:]) }
+        var feed = feed
+        let id = "\(feed[at].id)-picture-0"
+        feed[at].pictures = [ChatPicture(id: id, width: shot.width, height: shot.height, onPhone: nil, seconds: nil, sent: nil, video: nil)]
+        return (feed, [id: shot.still])
+    }
     #endif
 
     /// Stop sending something that is on its way, without taking it out of the tray.
@@ -350,6 +395,11 @@ extension RadioModel {
 
     /// Read every computer's accounts. `fresh` asks each tower to check the allowances again now.
     func loadAccounts(fresh: Bool) {
+        #if DEBUG
+        // development only: `-airband.devAccounts 1` (or 2, for two computers) shows pretend accounts, for a
+        // screenshot
+        if Dev.number("devAccounts") > 0 { accounts = Self.devAccounts(Dev.number("devAccounts")); return }
+        #endif
         guard paired, !accountsLoading else { return }
         accountsLoading = true
         fetch.async {
@@ -532,4 +582,34 @@ extension RadioModel {
     func chooseAll() {
         desk.chooseAll()
     }
+}
+
+#if DEBUG
+extension RadioModel {
+    /// Development only: pretend accounts on the demo's computers, for a screenshot of the accounts page.
+    static func devAccounts(_ count: Int) -> [StationAccounts] {
+        let computers = Array([("demo-mini", "Mac mini"), ("demo-laptop", "MacBook Air")].prefix(count))
+        let soon = UInt64(Date().addingTimeInterval(3 * 3600).timeIntervalSince1970 * 1000)
+        let later = UInt64(Date().addingTimeInterval(4 * 86400).timeIntervalSince1970 * 1000)
+        func limits(_ day: Double, _ week: Double) -> [AccountLimit] {
+            [AccountLimit(name: "5 hours", used: day, resetsAt: soon), AccountLimit(name: "week", used: week, resetsAt: later)]
+        }
+        func entry(_ id: String, _ harness: String, _ label: String, live: Bool, _ l: [AccountLimit]) -> AccountEntry {
+            AccountEntry(id: id, harness: harness, label: label, who: .known, live: live, limits: l, problem: nil, limitsFrom: nil)
+        }
+        return computers.enumerated().map { i, c in
+            StationAccounts(station: c.0, name: c.1, accounts: [
+                entry("work", "claude-code", "work@example.com", live: i == 0, limits(0.42, 0.81)),
+                entry("home", "claude-code", "home@example.com", live: i != 0, limits(0.08, 1)),
+                entry("codex", "codex", "home@example.com", live: true, limits(0.15, 0.3)),
+            ], note: nil, checkedAt: 0)
+        }
+    }
+}
+#endif
+
+/// What opened the New agent card: the team it was opened from, by its room id, or nothing.
+struct NewAgentAsk: Identifiable {
+    let id = UUID()
+    let room: String?
 }

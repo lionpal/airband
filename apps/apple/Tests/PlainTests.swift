@@ -1,4 +1,5 @@
 // The phone's own small rules (Sources/Plain.swift) and the tray's trims, on the simulator.
+import UIKit
 import XCTest
 @testable import Airband
 
@@ -79,5 +80,28 @@ import XCTest
         XCTAssertEqual(RadioModel.shared.pairPasted(from: board), RadioModel.shared.desk.pair(link: "not a link").told)
         board.string = nil
         XCTAssertNotNil(RadioModel.shared.pairPasted(from: board))
+    }
+
+    /// A photo he attaches keeps its size: made no larger than the core's long side, never the tray's small
+    /// picture, and his line and the viewer show that same photo. Before, his line kept only the tray's small
+    /// picture of it, and the viewer showed that, blurred.
+    func testAnAttachedPhotoKeepsItsSize() async throws {
+        let long = Int(Prepare.rules.photoLongSide)
+        for (width, height) in [(1500, 2000), (3000, 4000)] {
+            let format = UIGraphicsImageRendererFormat.default()
+            format.scale = 1
+            let png = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format).pngData { c in
+                UIColor.systemTeal.setFill()
+                c.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            }
+            let made = try XCTUnwrap(Prepare.photo(png, number: 1))
+            let scale = min(1, Double(long) / Double(max(width, height)))
+            let sent = try XCTUnwrap(PictureLoader.pixels(made.0.path))
+            XCTAssertEqual(sent, CGSize(width: (Double(width) * scale).rounded(), height: (Double(height) * scale).rounded()), "a \(width) by \(height) photo was sent as \(sent)")
+            let looked = await RadioModel.look(of: made.0, thumb: made.2, video: false)
+            let look = try XCTUnwrap(looked)
+            XCTAssertEqual(PictureLoader.pixels(look.still), sent, "his line shows \(look.still), not the photo sent")
+            XCTAssertEqual(CGSize(width: Int(look.width), height: Int(look.height)), sent)
+        }
     }
 }

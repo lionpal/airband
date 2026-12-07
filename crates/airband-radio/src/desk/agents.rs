@@ -48,7 +48,7 @@ impl Desk {
             Some(tool) => format!("New {} agent in {name}", tool.name),
             None => format!("New agent in {name}"),
         };
-        let launch = airband_core::radio::Launch { team: airband_core::ids::TeamId::new(team), tool: tool.map(|t| t.id), model: None, effort: None, task: String::new() };
+        let launch = airband_core::radio::Launch { team: airband_core::ids::TeamId::new(team), tool: tool.map(|t| t.id), model: None, effort: None, task: String::new(), settings: Default::default() };
         radio.queue_as(Outgoing::of(shown).with_act(Some(&Act::Launch(launch))), Carry::Nothing);
         Ok(())
     }
@@ -252,7 +252,7 @@ impl Desk {
         let radio = self.radio_of(&message_id).ok_or_else(|| RadioError::gone("message"))?;
         let hid = {
             let mut state = self.shared.state.lock().unwrap();
-            state.unpick(&message_id);
+            state.answered_picked(&message_id);
             state.answered.insert(message_id.clone())
         };
         self.shared.host.changed();

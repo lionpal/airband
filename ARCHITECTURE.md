@@ -142,6 +142,31 @@ started under the id the tower gave it, that id (`AIRBAND_HELD_ID`) (`tower/held
 in `vars.rs`). `airband hook` then puts the `held` delivery on every event, drops a title the tool made up, and
 reports under that id (`adapters/mod.rs`, `as_held`).
 
+## The engine
+
+An experimental feature, off until `airband engine on` (docs/design/agents.md). Nothing of the work is modelled:
+an agent that keeps going is one markdown file in memory, `agents/<name>.md`, its settings (TOML between `+++`
+lines: name, folder, home computer and those that take it over, coding tool, session, triggers) and then its
+charter in the user's words. Agents write these with their own file tools when asked; the tower puts each new
+or changed version to the user on a card, and only that version, once allowed, runs.
+
+- **Memory** (`tower/engine/memory.rs`): the markdown in `~/.airband/memory`, looked at every fifteen seconds; each
+  change is a version, and the newest version of a file wins on every computer. Searched with SQLite's full-text
+  search (`recall`).
+- **Events** (`tower/engine/bus.rs`): a topic and words, from the tower (`run.done`, `run.failed`), an agent
+  (`publish_event`) or a script (`airband engine event`); kept three days on every computer.
+- **Agents** (`tower/engine/agents.rs`): each held by one computer at a time, its home or, while that one is
+  away, the next in its list that is there, by a lease renewed every minute; given back when its home returns.
+- **Between computers** (`tower/engine/sync.rs`): memory, events, the user's allows and leases on each pair's
+  sealed channel (`/v1/peer/sync`), after each change and every minute, each side keeping its place in the
+  other's logs.
+- **Runs** (`tower/schedules/`): the computer that holds an agent runs its triggers (a cron, every so often, a
+  moment, an event, or being asked): the gate first (a command that says whether there is work), then the
+  charter when its session has not had it, the trigger's words, the events and what the gate printed, to its
+  session, carried on, held, when it has ended, or started when it has none. A run is a record until that turn
+  ends; one that fails is a line that notifies the user. `ask_user` puts a question as a card, and the answer goes
+  back to the agent that asked under the question's id, kept for `get_answer`.
+
 ## Sound
 
 The phone owns sound. What listens to him and what speaks to him are chosen on the phone and run by the
@@ -317,8 +342,9 @@ Each computer runs its own tower and has its own pairing link. The app runs one 
 as one inbox, each message labelled with its computer's name (the tower's `station`, by default the short host
 name). An answer goes back through the radio its question came from. On a call only one computer has the floor
 at a time. Apart from his agents asking each other (below), towers do not talk to each other; the radio
-carries what they need. It tells the later of two towers which numbered names the other uses (`POST taken`), so
-no two agents on his screen are called the same. It sends the agents of his other computers with what he says
+carries what they need. It tells each tower which names the others use, and when each numbered agent there was
+given its number (`POST taken`), so no two agents on his screen are called the same, and an agent's number,
+given once, does not move when another agent appears. It sends the agents of his other computers with what he says
 (`others`), so a tower can answer that his words are for one of those (`elsewhere`).
 
 Agents on one of his computers can ask agents on another (`airband.peer/1`, docs/protocols.md), an
@@ -445,9 +471,11 @@ a cookie whose token the relay keeps only as a hash.
 ## What is kept
 
 `~/.airband/airband.db` (SQLite) holds the chat log, every agent event as it arrived (credentials masked), a
-receipt for every utterance the tower has taken, and every attempt to deliver his words. An utterance has a
+receipt for every utterance the tower has taken, every attempt to deliver his words, and the engine's memory,
+events, allows, triggers and runs, and the questions agents put to him on purpose (`tower/engine`,
+`tower/schedules`). An utterance has a
 receipt before it is routed, and an event is recorded before it is acted on, which makes a retry safe across a
-restart. Events, receipts and deliveries go after a month; the newest 5,000 messages stay.
+restart. Events, receipts, deliveries, runs and questions go after a month; the newest 5,000 messages stay.
 
 Everything the tower keeps says its version. The database says it as `pragma user_version` (1; a file with
 none is from before versions and is stamped); a newer build's database is not opened, and the tower does not

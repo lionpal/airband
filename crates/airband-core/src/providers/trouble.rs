@@ -23,7 +23,9 @@ pub enum Trouble {
     Program,
     /// It took longer than it is given.
     TooSlow,
-    /// Nothing is chosen, or what is chosen is not something this version can use.
+    /// Nothing is chosen, or what is chosen is not something this version can use. A reason a later build knows
+    /// and this one does not reads as this.
+    #[serde(other)]
     NotSet,
 }
 

@@ -66,6 +66,13 @@ crate::row_keys! {
         /// How its own user-level settings list the MCP servers its agents can call, so airband's can be put
         /// there and taken out (`adapters/mcp_servers.rs` reads its shape).
         McpServers = "mcp_servers",
+        /// How it names the ways a turn fails, each as airband's kind of failure (`crate::failure::Failure`): a
+        /// code it adds later is read once a later catalogue names it.
+        Failures = "failures",
+        /// Where its words for a failed turn say when the account's allowance comes back: a moment after a
+        /// mark at their end (`moment_after`), or a phrase after words of its own (`resets`). Read by the
+        /// adapters (`adapters/resets.rs`), so no code holds how one tool writes them.
+        FailureWords = "failure_words",
     }
 }
 

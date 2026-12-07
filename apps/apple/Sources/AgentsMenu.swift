@@ -8,7 +8,6 @@ struct AgentsMenu: View {
     /// Where the list was scrolled to, kept by the screen that opens it, so it opens there again.
     let place: MenuPlace
     let openSetup: () -> Void
-    @State private var makingTeam = false
     /// The team an agent is being held over, while he drags one.
     @State private var over: String?
     /// The agent a new team is being named for.
@@ -93,7 +92,7 @@ struct AgentsMenu: View {
                     }
                     .contextMenu { Button { newName = room.name; renaming = room } label: { Label("Rename team", systemImage: "pencil") } }
                     .overlay { if over == room.id { RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.team(room.colour), lineWidth: 2) } }
-                    // a new agent for this team: one tap starts it where the team's others run
+                    // a new agent for this team: the New agent card, filled in as the team has it
                     .overlay(alignment: .trailing) { NewAgentButton(room: room).padding(.trailing, 6) }
                     .dropDestination(for: String.self) { ids, _ in drop(ids, on: room.id) } isTargeted: { over = $0 ? room.id : (over == room.id ? nil : over) }
                     .padding(.top, 4)
@@ -129,15 +128,22 @@ struct AgentsMenu: View {
                             if agent.renames {
                                 Button { newName = agent.callsign; naming = agent } label: { Label("Rename", systemImage: "pencil") }
                             }
-                            ForEach(model.view.rooms.filter { agent.moveTo.contains($0.id) }, id: \.id) { other in
-                                Button("Move to \(other.name)") { model.moveAgent(agent, to: .room(room: other.id)) }
-                            }
-                            if !agent.cannotMove.isEmpty { Text(agent.cannotMove) }
-                            // its whole session to another of his computers: asked first, with its work or without
-                            ForEach(agent.moveToComputers, id: \.id) { c in
-                                Button { movingTo = ComputerMove(agent: agent, to: c) } label: { Label("Move to \(c.name)", glyph: RadioModel.glyph(c.picture)) }
-                            }
-                            Button { newTeam = ""; founding = agent } label: { Label("New team", systemImage: "plus") }
+                            // the teams and computers it can go to, in one submenu so the menu stays short
+                            Menu {
+                                ForEach(model.view.rooms.filter { agent.moveTo.contains($0.id) }, id: \.id) { other in
+                                    Button(other.name) { model.moveAgent(agent, to: .room(room: other.id)) }
+                                }
+                                Button { newTeam = ""; founding = agent } label: { Label("New team", systemImage: "plus") }
+                                // its whole session to another of his computers: asked first, with its work or without
+                                if !agent.moveToComputers.isEmpty {
+                                    Section("To another computer") {
+                                        ForEach(agent.moveToComputers, id: \.id) { c in
+                                            Button { movingTo = ComputerMove(agent: agent, to: c) } label: { Label(c.name, glyph: RadioModel.glyph(c.picture)) }
+                                        }
+                                    }
+                                }
+                                if !agent.cannotMove.isEmpty { Text(agent.cannotMove) }
+                            } label: { Label("Move to", systemImage: "arrow.right.square") }
                             if !agent.held && !agent.beingTakenOver {
                                 Button { taking = agent } label: { Label("Take over from the terminal", systemImage: "arrow.down.to.line") }
                             }
@@ -159,7 +165,7 @@ struct AgentsMenu: View {
                     }
                 }
                 if model.view.online {
-                    Button { makingTeam = true } label: {
+                    Button { model.askNewAgent(in: model.room) } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "plus").font(.system(size: 15, weight: .semibold))
                             Text("New agent").font(.system(size: 16, weight: .medium))
@@ -224,7 +230,6 @@ struct AgentsMenu: View {
         .onAppear { if let top = place.opening(in: rows) { position.scrollTo(id: top, anchor: .top) } }
         .onChange(of: position.viewID(type: MenuRow.self)) { _, top in if let top { place.top = top } }
         .onDisappear { place.left(rows) }
-        .sheet(isPresented: $makingTeam) { NewAgentSheet().environmentObject(model).windowButtons() }
         // Settings stays at the bottom, whatever the list above it is scrolled to
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Button(action: openSetup) {
@@ -271,6 +276,7 @@ struct AgentsMenu: View {
         .alert(notMoved ?? "", isPresented: $notMoved.isSet()) {
             Button("OK", role: .cancel) { notMoved = nil }
         }
+        .selectsAllWhenEditing(renaming != nil || naming != nil)
         .alert("Rename team", isPresented: $renaming.isSet()) {
             TextField("Name", text: $newName).textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Rename") { if let room = renaming { model.renameTeam(room, to: newName) }; renaming = nil }

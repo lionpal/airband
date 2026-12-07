@@ -9,6 +9,35 @@ private struct Speaker: View {
     let m: ChatMessage
 
     var body: some View {
+        if m.peer != nil, let reader = m.reader {
+            // between agents: each name opens that agent's own chat, as a header does; the arrow, the conversation
+            HStack(spacing: 6) {
+                end(m.writer)
+                Button { model.openThread(m) } label: {
+                    Image(systemName: "arrow.right").font(.system(size: 10.4, weight: .semibold)).foregroundStyle(Palette.dim)
+                }
+                .buttonStyle(.plain).accessibilityLabel("See the whole conversation").tip("See the whole conversation")
+                end(reader)
+                ForEach(m.marks.indices, id: \.self) { i in
+                    Image(systemName: LineMenu.symbol(m.marks[i])).font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.dim)
+                        .accessibilityLabel(markWords(mark: m.marks[i]))
+                }
+            }
+            .lineLimit(1)
+        } else {
+            speaker
+        }
+    }
+
+    /// One end of a message between agents: its agent's chat, or the conversation when the agent is not known here.
+    private func end(_ who: ChatWho) -> some View {
+        Button { if let agent = who.agent, model.member(agent) != nil { model.look(agent: agent) } else { model.openThread(m) } } label: {
+            LineHead.Who(who: who, size: 13, weight: .semibold, colour: Palette.quiet, badge: 20)
+        }
+        .buttonStyle(.plain).accessibilityLabel("\(LineHead.spoken(who, model)). Show only this agent.")
+    }
+
+    private var speaker: some View {
         Button { if m.peer != nil { model.openThread(m) } else { model.look(agent: m.agent) } } label: {
             HStack(spacing: 7) {
                 LineHead(m: m)
@@ -32,13 +61,17 @@ struct Report: View {
     private var picked: Bool { model.picked == m.id }
     /// Showing everything it wrote, and not the short form: his own choice for it, else how the core says it
     /// starts, else whether he reads everything.
-    private var whole: Bool { chosen ?? (m.starts == .open || model.showWhole) }
+    /// A request for leave that is over is worth a glance, however long its command, even when he reads
+    /// everything: its first lines, and the button beside them for the rest.
+    private var whole: Bool { chosen ?? (m.permission ? false : m.starts == .open || model.showWhole) }
     /// No model could shorten it, so its line is all it wrote, on one line: a long one, or one laid out in
     /// paragraphs, lists or code (`long`), is cut to a few lines all the same, unless he reads everything, and
     /// the button beside it opens all of it as it was laid out.
     private var unshortened: Bool { m.marks.contains(.unjudged) && (m.long || m.text.count > Self.unshortenedLong) }
     private static let unshortenedLong = 280
-    private var cut: Bool { unshortened && !whole }
+    /// Cut to its first lines: a line the core says runs long (`long`), whose text is its whole, and one no
+    /// model could shorten.
+    private var cut: Bool { (unshortened || m.long) && !whole }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -52,8 +85,13 @@ struct Report: View {
                 Button { if m.peer != nil { model.openThread(m) } else { model.pick(picked ? nil : m.id) } } label: {
                     // words are laid out once for their width and never moved by an animation: a change to them
                     // (opened, closed, made shorter) is drawn at once, never word by word across the line
-                    Prose(text: whole ? model.whole(m) : m.text, plain: !whole).rewritten(whole ? "" : m.text)
-                        .lineLimit(cut ? 5 : nil)
+                    if let call = m.shownCall {
+                        // a call it asked leave to make, answered: the call itself, never its input as JSON
+                        CallCard(m: m, call: call)
+                    } else {
+                        Prose(text: whole ? model.whole(m) : m.text, plain: !whole).rewritten(whole ? "" : m.text)
+                            .lineLimit(cut ? (m.permission ? 3 : 5) : nil)
+                    }
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint(m.peer != nil ? "See the whole conversation" : picked ? "Stop answering this one" : "Answer this agent: what you say or type next goes to it")
@@ -88,6 +126,9 @@ struct Report: View {
             if !m.pictures.isEmpty { PictureStrip(m: m, height: 150).padding(.top, 3) }
             if !m.files.isEmpty { AgentFiles(m: m).padding(.top, 3) }
             if !m.links.isEmpty { LinkRow(m: m).padding(.top, 3) }
+            // files that went between agents, and the way to his accounts from a failure that is the account's
+            if let t = m.transfer(model) { TransferLine(t: t) }
+            AccountLink(m: m)
         }
         .padding(.horizontal, 6)
         // picked: a card drawn round it, reaching past its edges, so nothing in it or around it moves or wraps
@@ -108,6 +149,7 @@ private struct LineMenu: View {
         } else {
             Section(m.marks.map { markWords(mark: $0) }.joined(separator: " ")) { copy }
         }
+        DeleteLine(m: m)
     }
     /// The mark a line carries for each thing true of it.
     static func symbol(_ mark: LineMark) -> String {
@@ -120,8 +162,16 @@ private struct LineMenu: View {
         Button { UIPasteboard.general.string = model.whole(m) } label: { Label("Copy", systemImage: "doc.on.doc") }
     }
 }
-/// A question. While it is open it has an amber edge and its answers as buttons; once answered it folds down to
-/// the question alone. Tap the sentence to pick it: what he says or types next is then its answer. The button in
+/// Delete a line from his chat on this phone: his computers keep it (`Desk.deleteLine`).
+struct DeleteLine: View {
+    @EnvironmentObject var model: RadioModel
+    let m: ChatMessage
+    var body: some View {
+        Button(role: .destructive) { model.deleteLine(m.id) } label: { Label("Delete", systemImage: "trash") }
+    }
+}
+/// A question. While it is open it has an amber edge and its answers as buttons; once answered the chat draws it
+/// as a [`Report`], a line like any other, whose tap picks its agent. Tap the sentence to pick it: what he says or types next is then its answer. The button in
 /// the corner opens everything behind the question.
 struct Question: View {
     @EnvironmentObject var model: RadioModel
@@ -132,7 +182,7 @@ struct Question: View {
     @State private var tall = false
     @State private var opened = false
     private let leaveCap: CGFloat = 200
-    private var capped: Bool { m.permission && m.open && tall && !opened }
+    private var capped: Bool { m.permission && m.open && tall && !opened && m.shownCall == nil }
     /// A request for leave, or any long question, already answered is worth a glance, no more: three lines, and
     /// a tap shows it all. Long is told by its height, as for one still open: what he answered may come back
     /// without its mark as a request for leave.
@@ -144,7 +194,7 @@ struct Question: View {
     /// The question in its styles. Code is set a little smaller than the words around it: a monospaced letter is
     /// wider than a plain one, and at the same size it looks larger.
     private var text: AttributedString {
-        var out = (try? AttributedString(markdown: m.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(m.text)
+        var out = Prose.marked(m.text)
         for run in out.runs where run.inlinePresentationIntent?.contains(.code) == true {
             out[run.range].font = .system(size: size - 3, weight: m.open ? .medium : .regular, design: .monospaced)
         }
@@ -156,14 +206,21 @@ struct Question: View {
             Speaker(m: m)
             Button {
                 // a long command opens and closes under his finger; Allow and Deny are buttons of their own below
-                if m.permission && m.open && tall { withAnimation(.snappy(duration: 0.25)) { opened.toggle() } }
+                if m.permission && m.open && tall && m.shownCall == nil { withAnimation(.snappy(duration: 0.25)) { opened.toggle() } }
                 else if m.open { model.pick(picked ? nil : m.id) } else { showContext = true }
             } label: {
-                Text(text)
+                Group {
+                    if let call = m.shownCall {
+                        // a call it asks leave to make: the call itself, never its input as JSON
+                        CallCard(m: m, call: call, size: size, weight: m.open ? .semibold : .regular, colour: m.open ? Palette.ink : Palette.soft, saidInset: m.open ? 72 : 0)
+                    } else {
+                        Text(text)
+                    }
+                }
                     .font(.system(size: size, weight: m.open ? .semibold : .regular)).tracking(m.open ? -0.2 : 0)
                     .foregroundStyle(m.open ? Palette.ink : Palette.soft)
                     .lineSpacing(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.trailing, m.open ? 72 : 0)
+                    .padding(.trailing, m.open && m.shownCall == nil ? 72 : 0)
                     .lineLimit(settled ? 3 : nil)
                     .fixedSize(horizontal: false, vertical: true)
                     .onGeometryChange(for: Bool.self) { $0.size.height > leaveCap + 40 } action: { long in
@@ -183,7 +240,7 @@ struct Question: View {
             .buttonStyle(.plain)
             .accessibilityHint(m.permission && m.open && tall ? (opened ? "Show less" : "Show the whole command") : m.open ? (picked ? "Stop answering this one" : "Answer this one: what you say or type next goes to it") : "Show what was behind this question")
             .accessibilityAddTraits(picked ? .isSelected : [])
-            if m.permission && m.open && tall {
+            if m.permission && m.open && tall && m.shownCall == nil {
                 Button { withAnimation(.snappy(duration: 0.25)) { opened.toggle() } } label: {
                     Label(opened ? "Show less" : "Show all", systemImage: opened ? "chevron.up" : "chevron.down")
                         .font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.soft).frame(minHeight: 32)
@@ -193,6 +250,9 @@ struct Question: View {
             if !m.pictures.isEmpty { PictureStrip(m: m, height: m.open ? 150 : 96) }
             if !m.files.isEmpty { AgentFiles(m: m) }
             if !m.links.isEmpty { LinkRow(m: m) }
+            // a request to send secret files: what it would send, from whom, to whom and why, above Allow and Deny
+            if m.open, let secret = m.secretSend(model) { SecretSendCard(s: secret) }
+            AccountLink(m: m)
             if m.open { Answers(m: m) }
         }
         .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, m.open ? 14 : 12)
@@ -322,6 +382,7 @@ struct Mine: View {
                         Button(agent.callsign) { model.resend(m, to: agent) }
                     }
                 } label: { Label("Send to someone else", systemImage: "arrowshape.turn.up.right") }
+                DeleteLine(m: m)
             }
             .onTapGesture {
                 guard long else { return }
@@ -408,6 +469,10 @@ struct Unsent: View {
                 Text("Waiting for your computer.").font(.system(size: 13)).foregroundStyle(Palette.quiet).multilineTextAlignment(.trailing)
             } else if let trying = o.trying {
                 Text([o.tryingSince.map { "Trying since \(Date(timeIntervalSince1970: Double($0) / 1000).formatted(date: .omitted, time: .shortened))." } ?? "Trying.", trying].joined(separator: " ")).font(.system(size: 13)).foregroundStyle(Palette.quiet).multilineTextAlignment(.trailing)
+                // one that has been tried for a while can be given up on: it stops being tried and leaves the chat
+                Button("Delete") { model.discardUnsent(o) }
+                    .font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.quiet).buttonStyle(.plain)
+                    .accessibilityLabel("Stop sending it and delete it")
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)

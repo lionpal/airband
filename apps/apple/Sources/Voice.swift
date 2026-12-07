@@ -77,7 +77,10 @@ final class Voice: NSObject, @unchecked Sendable {
             guard self.isRecording, !self.recEngine.isRunning else { return }
             self.recEngine.prepare()
             do { try self.recEngine.start() } catch {
+                // left as it was, every read after this is silence and the core waits on a take that never ends,
+                // and his next press finds it still recording: it ends here, with what was caught kept
                 NSLog("airband: the microphone did not start again after its input changed: \(error.localizedDescription)")
+                self.halt()
             }
         }
     }
@@ -140,6 +143,7 @@ final class Voice: NSObject, @unchecked Sendable {
             case .idle where car:
                 // nothing to say or hear: the car has its music back
                 keepAlive?.stop()
+                playEngine.stop()
                 do { try session.setActive(false, options: .notifyOthersOnDeactivation) } catch {
                     // a closing beep is still sounding: let it finish, then give the audio back
                     audio.asyncAfter(deadline: .now() + 0.8) { [weak self] in
@@ -232,6 +236,9 @@ final class Voice: NSObject, @unchecked Sendable {
     /// Queue a part of a clip. Returns once it is queued, except on the last part, when it returns as the clip
     /// ends. Called from the core's threads.
     func play(rate: UInt32, pcm: Data, last: Bool) {
+        // his turn: nothing is read over him while the microphone is open, and setting the audio for speaking
+        // would take the microphone from under him. The line waits, on the core's own thread, until he is done
+        holdWhileHeTalks()
         let ends = audio.sync { queue(rate: rate, pcm: pcm) }
         guard last else { return }
         // wait for what is queued to be heard, off the audio queue, then give the music back
@@ -239,8 +246,23 @@ final class Voice: NSObject, @unchecked Sendable {
         if wait > 0 { Thread.sleep(forTimeInterval: min(wait + 0.12, 60)) }
         audio.sync {
             stopPlayback()
-            set(.idle)
+            if !talking { set(.idle) }
         }
+    }
+
+    /// Wait while he has the microphone open, or it is on its way open: at most two minutes, so a line is never
+    /// held for ever by a microphone left open. Off the audio queue.
+    private func holdWhileHeTalks() {
+        let until = Date().addingTimeInterval(120)
+        while talking && Date() < until { Thread.sleep(forTimeInterval: 0.1) }
+    }
+
+    /// The microphone is open, or on its way open: not what he said waiting to be read (`micBusy`), which a
+    /// line need not wait for.
+    private var talking: Bool {
+        recLock.lock()
+        defer { recLock.unlock() }
+        return opening || recording
     }
 
     /// Hand a part of a clip to the speaker. When what is queued so far will have been heard. On the audio queue.
@@ -253,7 +275,8 @@ final class Voice: NSObject, @unchecked Sendable {
                 NSLog("airband: a clip at \(rate) Hz cannot be played")
                 return queuedUntil
             }
-            set(.speaking)
+            // never while he talks: speaking's audio cannot record
+            if !isRecording { set(.speaking) }
             if playFormat != format || !playEngine.isRunning {
                 playEngine.stop()
                 if player.engine == nil {
@@ -462,6 +485,8 @@ final class Voice: NSObject, @unchecked Sendable {
 
     private func start(handsFree: Bool, pressed: DispatchTime, his: Bool) -> Bool {
         halt()
+        // what was being read stops as he starts to talk; the rest of it waits until he is done (play)
+        stopPlayback()
         capture += 1
         recLock.lock(); captured.removeAll(); recLock.unlock()
         set(.listening(handsFree: handsFree, pressed: his))

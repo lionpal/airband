@@ -122,7 +122,18 @@ fn withdrawn_for(heard: Still, ran_out: bool) -> airband_core::agent::LeaveWithd
 /// had: no tower, no radio there to ask, or he did not answer in the time the tower allows. Then the harness
 /// asks at the keyboard as it always has. Waiting never turns into a yes.
 pub(crate) fn ask_him(request: &PermissionAsk) -> Option<(bool, String)> {
-    match ask_him_while(request, None) {
+    answered(ask_him_while(request, None))
+}
+
+/// The same, waiting no later than `by`: for a hook its tool ends at a time of its own. Past `by` the question
+/// is taken back as asked at the keyboard, while the hook can still say so.
+pub(crate) fn ask_him_by(request: &PermissionAsk, by: std::time::Instant) -> Option<(bool, String)> {
+    answered(ask_him_until(request, None, Some(by)))
+}
+
+/// His answer to one request, as yes or no and his words: nothing when there was none.
+fn answered(came: Answer) -> Option<(bool, String)> {
+    match came {
         Answer::Said(allow, reason) => Some((allow, reason)),
         // a tool that takes words takes several picked as one line of them
         Answer::Picked(picked) => Some((false, Answered::Picked(picked).said())),
@@ -144,7 +155,13 @@ pub(crate) fn ask_each(request: &PermissionAsk, questions: &[airband_core::agent
 /// `ask_him_while`: `still` is asked whether the tool still waits. Why it stopped when it did not get all his
 /// answers (never `Answer::Said`): nobody there, unanswered or settled elsewhere, or the tool no longer heard.
 pub(crate) fn ask_each_while(request: &PermissionAsk, questions: &[airband_core::agent::Asked], still: Option<&dyn Fn() -> Still>) -> Result<Vec<Answered>, Answer> {
-    ask_each_with(request, questions, |one| ask_him_while(one, still))
+    ask_each_by(request, questions, still, None)
+}
+
+/// The same, all of them waited on no later than `by`, when its tool gives the asking that long: the time left
+/// for the questions after the first is what the ones before left, not a wait of its own each.
+pub(crate) fn ask_each_by(request: &PermissionAsk, questions: &[airband_core::agent::Asked], still: Option<&dyn Fn() -> Still>, by: Option<std::time::Instant>) -> Result<Vec<Answered>, Answer> {
+    ask_each_with(request, questions, |one| ask_him_until(one, still, by))
 }
 
 /// The same, with the way one question is put to him given: the tower, or a stand-in in a test.
@@ -211,6 +228,15 @@ pub(crate) fn one_reply(questions: &[airband_core::agent::Asked], answers: &[Ans
 /// `still` is asked every few seconds whether the tool is still waiting, and when it is not the question is
 /// taken back. When the tool could no longer be heard the answer is [`Answer::Lost`], never a settled request.
 pub(crate) fn ask_him_while(request: &PermissionAsk, still: Option<&dyn Fn() -> Still>) -> Answer {
+    ask_him_until(request, still, None)
+}
+
+/// The same, waiting no later than `by` when given: then he did not answer in time, and it is asked at the
+/// keyboard.
+fn ask_him_until(request: &PermissionAsk, still: Option<&dyn Fn() -> Still>, by: Option<std::time::Instant>) -> Answer {
+    if by.is_some_and(|by| std::time::Instant::now() >= by) {
+        return Answer::Unanswered;
+    }
     let Ok(Some(reach)) = config::reach() else { return Answer::Nobody };
     /// How long the tower has to answer one call: longer than any one wait asked of it here.
     const TOWER_WITHIN: Duration = Duration::from_secs(40);
@@ -225,6 +251,8 @@ pub(crate) fn ask_him_while(request: &PermissionAsk, still: Option<&dyn Fn() -> 
     }
     // the tower's wait already ends no later than the tool's own time for it
     let until = std::time::Instant::now() + Duration::from_secs(asked.wait_seconds.max(1));
+    // and never past the time its hook is given
+    let until = by.map_or(until, |by| until.min(by));
     let mut heard = Still::Waiting;
     while std::time::Instant::now() < until {
         if let Some(still) = still {
@@ -278,7 +306,7 @@ mod tests {
     fn several() -> (PermissionAsk, Vec<airband_core::agent::Asked>) {
         let asked = |text: &str, choices: &[&str]| airband_core::agent::Asked { text: text.into(), choices: choices.iter().map(|c| c.to_string()).collect(), multiple: false };
         let questions = vec![asked("Which disk?", &["The NAS", "The internal disk"]), asked("How often?", &["Daily", "Weekly"])];
-        let request = PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: crate::adapters::agent_with("a1", "test"), what: "ask you something".into(), detail: String::new(), question: Some(asked("Which disk?\n\nHow often?", &[])), until: None, settled_in: None };
+        let request = PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: crate::adapters::agent_with("a1", "test"), what: "ask you something".into(), detail: String::new(), question: Some(asked("Which disk?\n\nHow often?", &[])), until: None, settled_in: None, call: None };
         (request, questions)
     }
 
@@ -317,6 +345,15 @@ mod tests {
         assert_eq!(answers[1].each(), ["Daily", "Weekly"]);
         // a tool that takes words gets them comma-separated, as Claude Code's own screen gives a multiSelect answer
         assert_eq!(one_reply(&questions, &answers), "\"Which disk?\": The NAS\n\"How often?\": Daily, Weekly");
+    }
+
+    #[test]
+    fn past_the_time_its_tool_gives_the_hook_nothing_more_is_put_to_him_and_the_rest_is_asked_at_the_keyboard() {
+        let (request, questions) = several();
+        // the hook's time is up before a question is put: none is, and the tool asks all of them itself
+        let gone = std::time::Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
+        assert!(matches!(ask_him_until(&request, None, Some(gone)), Answer::Unanswered));
+        assert!(matches!(ask_each_by(&request, &questions, None, Some(gone)), Err(Answer::Unanswered)));
     }
 
     #[test]

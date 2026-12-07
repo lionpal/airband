@@ -114,9 +114,13 @@ enum Prepare {
     struct Unmade: Error {
         let why: String
         static let notSmaller = "This video could not be made small enough to send."
+        #if os(iOS)
         static let unread = "This could not be read on the phone."
-        static let notDownloaded = "This could not be downloaded from iCloud. Tap to try again."
-        static let notOpened = "This could not be opened. Tap to try again."
+        #else
+        static let unread = "This could not be read on this Mac."
+        #endif
+        static let notDownloaded = "This could not be downloaded from iCloud. \(Words.tap) to try again."
+        static let notOpened = "This could not be opened. \(Words.tap) to try again."
     }
 
     /// A file he picked from Files (or, on a Mac, an open panel), copied into a folder of the app's own so it can
@@ -256,8 +260,8 @@ extension RadioModel {
 
     /// The desk gives it its id at once, while the phone makes it ready: from now on it goes with whatever he
     /// sends next, ready or not.
-    func reserve(_ item: inout TrayItem) {
-        do { item.attachment = try desk.attachLater(re: nil, room: room, agent: only) } catch { item.why = Self.words(for: error, else: "It was not sent.") }
+    func reserve(_ item: inout TrayItem, re: String? = nil) {
+        do { item.attachment = try desk.attachLater(re: re, room: room, agent: only) } catch { item.why = Self.words(for: error, else: "It was not sent.") }
     }
 
     /// The number the next thing he attaches is called by: one past the highest in the tray, so a removal
@@ -331,10 +335,20 @@ extension RadioModel {
     }
     private static let notDrawn = "The drawing could not be added."
 
-    /// A picture in the chat he drew on: in the tray as a new photo, for his next message.
-    func attach(drawn: Data) {
-        let item = newItem(video: false)
-        Task { await ready(item, photo: drawn) }
+    /// A picture in the chat, as he drew on it or as it is: in the tray as a new photo, for his next message, made
+    /// ready as one picked from his photos is. `re`: the message it is from, whose computer it goes to unless the
+    /// tray holds something for another already.
+    func attach(picture: Data, re: String?) {
+        let item = newItem(video: false, re: re)
+        Task { await ready(item, photo: picture) }
+    }
+    /// The same, from the picture's file on the phone, read off the main thread.
+    func attach(pictureAt path: String, re: String?) {
+        let item = newItem(video: false, re: re)
+        Task {
+            let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: URL(fileURLWithPath: path)) }.value
+            await ready(item, photo: data)
+        }
     }
 
     #if DEBUG
@@ -418,11 +432,11 @@ extension RadioModel {
     }
 
     /// A new item in the tray, shown at once while it is made ready.
-    private func newItem(video: Bool, file: Picked? = nil, picked: URL? = nil) -> TrayItem {
+    private func newItem(video: Bool, file: Picked? = nil, picked: URL? = nil, re: String? = nil) -> TrayItem {
         var item = TrayItem(video: video, number: nextNumber)
         item.file = file
         item.picked = picked
-        reserve(&item)
+        reserve(&item, re: re)
         tray.append(item)
         return item
     }

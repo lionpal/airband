@@ -423,7 +423,9 @@ impl Ears {
     fn hear_by(&self, host: &dyn RadioHost, way: Mic, manual: bool, capture: &crate::takes::Capture, mic: &dyn crate::Microphone) -> Listened {
         let tape = capture.tape(mic);
         if !tape.record_start(RATE) {
-            host.told("The microphone could not be opened. Check that airband may use it, in Settings.".into());
+            // not that it is not allowed: that is asked, and said, before the microphone is opened at all (the app's
+            // own authorize). It did not start: the audio was taken by something else, or was not ready
+            host.told("The microphone could not start. Tap to try again.".into());
             // begun, with nothing recorded in it
             self.chosen.takes.discard(&capture.id);
             return Listened::Cannot;

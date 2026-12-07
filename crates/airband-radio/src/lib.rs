@@ -110,6 +110,12 @@ pub fn prose(text: String) -> Vec<prose::ProseBlock> {
     prose::blocks(&text)
 }
 
+/// The short line of a message, as words in their styles and its line breaks, with nothing made a block.
+#[uniffi::export]
+pub fn prose_line(text: String) -> Vec<prose::ProseSpan> {
+    prose::line(&text)
+}
+
 /// What he chose to listen and speak with on this device itself, and the models loaded for it; and what he
 /// said, kept until his computer has it. A desk has one, and every radio of the desk's uses it; nothing of it
 /// is kept in the process at large.
@@ -391,6 +397,10 @@ pub struct Outgoing {
     /// that message: sent only when his computer works out who they are for, which leans towards it.
     #[serde(default)]
     pub began_after: Option<LastToHim>,
+    /// The last lines of the chat he was looking at when he sent it, oldest first, each with who said it: sent
+    /// with `began_after`, for his computer to read his words against.
+    #[serde(default)]
+    pub recent: Vec<airband_core::radio::RecentLine>,
     /// How many times it has been tried.
     #[serde(default)]
     pub tries: u32,
@@ -441,7 +451,7 @@ pub struct SentFrom {
 pub enum NotDelivered {
     /// Half an hour of trying did not get it to his computer. How the last try went is its `trail`.
     Expired,
-    /// His computer took it and in half an hour did not say what came of it.
+    /// His computer took it and in five minutes did not say what came of it.
     NeverSettled,
     /// His computer was away for longer than the relay keeps a message.
     AwayTooLong,
@@ -540,14 +550,20 @@ pub enum Stage {
     /// His computer handed it over, and the tool of an agent it went to has yet to say whether it lets it in: it
     /// may hold it at his computer for him to let in there, or turn it away ([`airband_core::radio::Reply::pending`]).
     /// It holds up nothing behind it, and is never sent again: it leaves the list when his computer says every
-    /// one has it, or is not delivered if one turned it away.
+    /// one has it, or is not delivered if one turned it away; or, when the tool never says, once it has been asked
+    /// after for a few minutes ([`Outgoing::handed_long_ago`]), as handed over.
     Handed,
 }
 
 impl Outgoing {
     /// Something he has just said, not yet tried.
     pub(crate) fn new(id: String, text: String, re: Option<String>, scope: Option<String>, label: Option<String>, attachments: Vec<String>, others: Vec<airband_core::radio::Other>) -> Outgoing {
-        Outgoing { id, text, re, at: now_ms(), scope, label, attachments, others, to: Vec::new(), act: None, answers: None, tries: 0, last_tried: 0, trail: Vec::new(), undelivered: None, sent_from: SentFrom::default(), stage: Stage::Trying, taken_at: None, spoken: false, picks: Vec::new(), began_after: None }
+        Outgoing { id, text, re, at: now_ms(), scope, label, attachments, others, to: Vec::new(), act: None, answers: None, tries: 0, last_tried: 0, trail: Vec::new(), undelivered: None, sent_from: SentFrom::default(), stage: Stage::Trying, taken_at: None, spoken: false, picks: Vec::new(), began_after: None, recent: Vec::new() }
+    }
+    /// His computer handed it over long enough ago ([`store::HANDED_FOR_MS`]) that asking after it again is
+    /// only told the same answer again: it is settled as handed over, and leaves the list.
+    pub(crate) fn handed_long_ago(&self, now: u64) -> bool {
+        self.stage == Stage::Handed && self.undelivered.is_none() && now.saturating_sub(self.taken_at.unwrap_or(self.at)) > store::HANDED_FOR_MS
     }
     /// Words to send, under a new id, with nothing else yet: the rest is set by whoever sends them.
     pub(crate) fn of(text: String) -> Outgoing {
@@ -576,7 +592,7 @@ impl Outgoing {
     }
     /// What the tower is sent for it: the one place an utterance is made from something he said.
     pub(crate) fn utterance(&self) -> Utterance {
-        Utterance { text: self.text.clone(), id: self.id.as_str().into(), re: self.re.as_deref().map(Into::into), scope: self.scope.as_deref().map(Into::into), label: self.label.clone(), attachments: self.attachments.clone(), others: self.others.clone(), to: self.to.iter().map(Into::into).collect(), act: self.act.clone(), answers: self.answers.clone().map(airband_core::ids::QuestionId::new), spoken: self.spoken, picks: self.picks.clone(), began_after: self.began_after.as_ref().map(|b| airband_core::radio::BeganAfter { message: b.message.as_str().into(), agent: b.agent.as_str().into() }) }
+        Utterance { text: self.text.clone(), id: self.id.as_str().into(), re: self.re.as_deref().map(Into::into), scope: self.scope.as_deref().map(Into::into), label: self.label.clone(), attachments: self.attachments.clone(), others: self.others.clone(), to: self.to.iter().map(Into::into).collect(), act: self.act.clone(), answers: self.answers.clone().map(airband_core::ids::QuestionId::new), spoken: self.spoken, picks: self.picks.clone(), began_after: self.began_after.as_ref().map(|b| airband_core::radio::BeganAfter { message: b.message.as_str().into(), agent: b.agent.as_str().into() }), recent: self.recent.clone() }
     }
 }
 

@@ -6,7 +6,7 @@ use crate::tower::http::tests::app_on;
 use airband_core::radio::wire::{Method, Refusal, at as radio_at};
 use airband_core::relay::Call;
 
-const SECRET: &str = "5ec0000000000000000000000000000000000000000000000000000000000005";
+pub(super) const SECRET: &str = "5ec0000000000000000000000000000000000000000000000000000000000005";
 const WORDS: &str = "secret-plan-k7 for the release";
 
 fn tower(name: &str) -> (Arc<App>, Arc<FakeWays>) {
@@ -16,17 +16,17 @@ fn tower(name: &str) -> (Arc<App>, Arc<FakeWays>) {
     (app, ways)
 }
 
-fn pair() -> String {
+pub(super) fn pair() -> String {
     peer::pair_of(SECRET).unwrap()
 }
 
 /// An agent here, checked in with a way to reach it that the stand-in takes.
-fn agent(app: &App, id: &str, cwd: &str) {
+pub(super) fn agent(app: &App, id: &str, cwd: &str) {
     let mut inner = app.change();
     inner.check_in(&airband_core::agent::Agent { cwd: Some(cwd.into()), deliver: Some(Deliver::Command { argv: vec!["true".into()] }), ..crate::adapters::agent_with(id, "test") }).unwrap();
 }
 
-fn call(method: Method, path: &str, body: Value) -> Call {
+pub(super) fn call(method: Method, path: &str, body: Value) -> Call {
     Call { t: now_ms(), id: config::random_hex(6), method, path: path.into(), body, schema: peer::SCHEMA.into(), presence: Default::default() }
 }
 
@@ -61,12 +61,12 @@ async fn a_peer_reaches_no_radio_route_and_no_route_but_its_own() {
     // every route a radio has: utterances, cards' answers, settings, starting agents, taking over, accounts
     for (name, method, path) in radio_at::ALL {
         let (status, body) = inbound::answer(&app, &pair(), &call(*method, path, Value::Null)).await;
-        assert_eq!(serde_json::from_value::<Refusal>(body).ok(), Some(Refusal::NotAllowed), "{name}");
-        assert_eq!(status, Refusal::NotAllowed.status(), "{name}");
+        assert_eq!(serde_json::from_value::<Refusal>(body).ok(), Some(crate::tower::Shut::NotForPeers.refusal()), "{name}");
+        assert_eq!(status, 403, "{name}");
     }
     for (method, path) in [(Method::Get, "/v1/peer/a2a"), (Method::Post, "/v1/peer/cards"), (Method::Post, "/v1/agent/send"), (Method::Post, "/v1/agent/report"), (Method::Get, "/v1/status")] {
         let (_, body) = inbound::answer(&app, &pair(), &call(method, path, Value::Null)).await;
-        assert_eq!(serde_json::from_value::<Refusal>(body).ok(), Some(Refusal::NotAllowed), "{path}");
+        assert_eq!(serde_json::from_value::<Refusal>(body).ok(), Some(crate::tower::Shut::NotForPeers.refusal()), "{path}");
     }
 }
 
@@ -143,7 +143,7 @@ async fn off_by_default_nothing_is_answered_or_introduced() {
     assert!(!app.cfg().peers_on);
     for c in [send("shop", 1, WORDS, "th"), call(Method::Get, "/v1/peer/cards", Value::Null)] {
         let (_, body) = inbound::answer(&app, &pair(), &c).await;
-        assert_eq!(serde_json::from_value::<Refusal>(body).ok(), Some(Refusal::NotAllowed));
+        assert_eq!(serde_json::from_value::<Refusal>(body).ok(), Some(crate::tower::Shut::PeersOff.refusal()));
     }
     assert_eq!(send_local(&app, "a1").await.note.refused, Some(Refused::Off));
     assert!(crate::lock::held(&ways.0).is_empty());
@@ -151,7 +151,7 @@ async fn off_by_default_nothing_is_answered_or_introduced() {
     let router = crate::tower::http::router(app.clone());
     let intro = serde_json::json!({ "change": "introduce", "secret": "ab".repeat(32), "side": "b", "name": "linux" });
     let introduce = |body: serde_json::Value| radio_post(router.clone(), body);
-    assert_eq!(introduce(intro.clone()).await, Refusal::NotAllowed.status());
+    assert_eq!(introduce(intro.clone()).await, 403);
     assert_eq!(introduce(serde_json::json!({ "change": "switch", "on": true })).await, 200);
     assert!(app.cfg().peers_on);
     assert_eq!(introduce(intro).await, 200);
@@ -169,7 +169,7 @@ async fn turned_off_what_waits_is_let_go_and_the_agent_that_asked_is_told() {
     // a message from the other computer at work here, and one an agent here waits on an answer to
     let t = sent_task(&app, send("shop", 1, WORDS, "th")).await;
     until(|| !crate::lock::held(&ways.0).is_empty()).await;
-    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), thread: "th2".into(), asker: "a1".into(), line: None, state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 }));
+    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), to_id: None, thread: "th2".into(), asker: "a1".into(), line: None, state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 }));
     app.settings.change(|cfg| cfg.peers_on = false).unwrap();
     turned_off(&app);
     assert_eq!(app.peers.look(|st| st.inbound[&t.id].state), TaskState::Canceled);
@@ -180,12 +180,12 @@ async fn turned_off_what_waits_is_let_go_and_the_agent_that_asked_is_told() {
     assert!(told.ends_with(crate::teammates::OFF), "{told}");
     // and nothing more comes in or goes out
     let (_, body) = inbound::answer(&app, &pair(), &send("shop", 1, WORDS, "th3")).await;
-    assert_eq!(serde_json::from_value::<Refusal>(body).ok(), Some(Refusal::NotAllowed));
+    assert_eq!(serde_json::from_value::<Refusal>(body).ok(), Some(crate::tower::Shut::PeersOff.refusal()));
     assert_eq!(send_local(&app, "a1").await.note.refused, Some(Refused::Off));
 }
 
 async fn send_local(app: &Arc<App>, from: &str) -> peer::local::TaskView {
-    let ask = peer::local::Send { from: peer::local::Sender { held: None, agent: Some(from.into()), ancestors: Vec::new() }, to: peer::Address::parse("windows/airband").unwrap(), text: WORDS.into(), thread: None, start: false };
+    let ask = peer::local::Send { from: peer::local::Sender { held: None, agent: Some(from.into()), ancestors: Vec::new() }, to: peer::Address::parse("windows/airband").unwrap(), text: WORDS.into(), thread: None, start: false, files: Vec::new(), reason: None, secret: false };
     outbound::send(app, ask).await
 }
 
@@ -270,7 +270,43 @@ async fn a_request_to_start_an_agent_puts_his_card_while_he_has_not_let_agents_s
     let _ = std::fs::remove_dir_all(folder.parent().unwrap());
 }
 
-async fn until(what: impl Fn() -> bool) {
+/// pc bb airband 2 answering airband 1, the Mac's agent: the words that end its turn go back to airband 1 as its
+/// answer. Its own line in his chat is a note between agents from the start, whatever its tool called it, and
+/// stays one once read: never a question of his, so never something his words are taken to answer. What it says
+/// in the turn after, its own, is an ordinary line to him.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agents_answer_to_another_computers_agent_is_a_note_never_a_question_to_him() {
+    use airband_core::agent::{AgentEvent, Attention, Event};
+    let (app, ways) = tower("peer-answer-note");
+    agent(&app, "a2", "/w/airband");
+    let t = sent_task(&app, send("airband", 1, "Can you run the Windows build?", "th1")).await;
+    until(|| !crate::lock::held(&ways.0).is_empty() && answering(&app, "a2")).await;
+    let a2 = app.read().find("a2").unwrap().agent.clone();
+    let said = |id: &str, text: &str| AgentEvent { id: id.into(), ..AgentEvent::new(a2.clone(), Event::Said { text: text.into(), kind: Some(Attention::NeedsYou), turn: None }) };
+    crate::tower::intake::take(&app, said("e1", "Build passed. Want me to publish it?")).unwrap();
+    let line = |words: &str| app.read().log.iter().find(|e| e.full == words).map(|e| (e.kind, e.answers_peer, e.id.clone())).unwrap();
+    let (kind, between, id) = line("Build passed. Want me to publish it?");
+    assert_eq!((kind, between), (Some(Kind::Fyi), true));
+    assert!(!app.read().open_ids().contains(&id), "not a question of his");
+    // what is made of it is a note, as a message between agents is
+    let read = judge::Judged { kind: Kind::NeedsYou, say: "Publish?".into(), cut: false, options: vec!["Yes".into(), "No".into()], recommended: None, read: None, background: false, own_session: false, whole: false };
+    app.change().fill(&id, &read);
+    assert_eq!(line("Build passed. Want me to publish it?").0, Some(Kind::Fyi));
+    {
+        let inner = app.read();
+        assert!(inner.item(inner.entry(&id).unwrap()).peer, "the judge is told it is between agents");
+    }
+    // the task is answered with them
+    let (_, body) = inbound::answer(&app, &pair(), &call(Method::Post, "/v1/peer/a2a", serde_json::to_value(a2a::Request::new("r2", a2a::Call::GetTask(a2a::GetTaskRequest { id: t.id.clone(), history_length: None }))).unwrap())).await;
+    let done: a2a::Task = serde_json::from_value::<a2a::Response>(body).unwrap().read().unwrap();
+    assert_eq!(done.status.message.unwrap().words(), "Build passed. Want me to publish it?");
+    // its next turn is its own: a line to him
+    crate::tower::intake::take(&app, said("e2", "Should I tag 0.9.31?")).unwrap();
+    let (kind, between, _) = line("Should I tag 0.9.31?");
+    assert_eq!((kind, between), (Some(Kind::NeedsYou), false));
+}
+
+pub(super) async fn until(what: impl Fn() -> bool) {
     for _ in 0..250 {
         if what() {
             return;
@@ -315,17 +351,23 @@ fn his_coding_tools_are_given_airbands_server_and_keep_it_while_messages_between
     config::tests_home::set(home.clone());
     let (app, _) = tower("peer-tools");
     let server = || serde_json::from_str::<Value>(&std::fs::read_to_string(home.join(".claude.json")).unwrap()).unwrap()["mcpServers"]["airband"].clone();
+    // a copy that is not the installed one (a build, a scratch copy) leaves his settings as they are
+    let mut not = ToolsTold::default();
+    tell_tools_as(&mut not, None);
+    assert_eq!(std::fs::read_to_string(home.join(".claude.json")).unwrap(), "{\"numStartups\":1}");
+    let me = std::env::current_exe().ok();
     let mut was = ToolsTold::default();
-    tell_tools(&app, &mut was);
+    tell_tools_as(&mut was, me.clone());
     assert_eq!(server()["args"], serde_json::json!(["mcp", crate::adapters::hooks::OURS]));
     assert_eq!(server()["command"].as_str().map(std::path::PathBuf::from), std::env::current_exe().ok());
     // his switch for other computers changes what the server lists, not whether it is there: sending him files stays
     app.settings.change(|cfg| cfg.peers_on = false).unwrap();
-    tell_tools(&app, &mut was);
+    tell_tools_as(&mut was, me.clone());
     assert_eq!(server()["args"], serde_json::json!(["mcp", crate::adapters::hooks::OURS]));
     // nothing more is done once it is there
     std::fs::write(home.join(".claude.json"), "{}").unwrap();
     tell_tools(&app, &mut was);
+    tell_tools_as(&mut was, me);
     assert_eq!(std::fs::read_to_string(home.join(".claude.json")).unwrap(), "{}");
     let _ = std::fs::remove_dir_all(home);
 }
@@ -362,9 +404,9 @@ async fn his_phone_reads_a_conversation_whole_who_asked_whom_in_order_with_each_
     // then it asks back in the same conversation, and is still waiting on the answer
     {
         let mut inner = app.change();
-        line(&mut inner, "m-out", None, "Did the build pass?", peer_line("th1", Some("a1"), false, here_end("mac", "shop", Some("a1")), there_end("windows", "airband", None)));
+        line_with(&mut inner, "m-out", None, "Did the build pass?", peer_line("th1", Some("a1"), false, here_end("mac", "shop", Some("a1")), there_end("windows", "airband", None)), None, Vec::new());
     }
-    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), thread: "th1".into(), asker: "a1".into(), line: Some("m-out".into()), state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 }));
+    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), to_id: None, thread: "th1".into(), asker: "a1".into(), line: Some("m-out".into()), state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 }));
     // and a conversation of its own, which is not in it
     sent_task(&app, send("shop", 1, "elsewhere", "th2")).await;
 
@@ -387,9 +429,13 @@ async fn his_phone_reads_a_conversation_whole_who_asked_whom_in_order_with_each_
     let asked = peer_of(thread.turns[0].id.as_str()).unwrap();
     assert_eq!((asked.thread.as_str(), asked.agent.as_ref().map(|a| a.as_str()), asked.own_answer), ("th1", Some("a1"), false));
     assert!(peer_of(thread.turns[1].id.as_str()).unwrap().own_answer);
-    // and who wrote it to whom, as typed ends: the agent there by the id it sent, the agent here by its own
-    let a1 = here_name(&app.read(), "a1").unwrap();
-    let (there, here) = (there_end("windows", "airband one", Some("w1")), here_end("mac", &a1, Some("a1")));
+    // and who wrote it to whom, as typed ends: the agent there by the id it sent, the agent here by its own, in
+    // the badge it is drawn in
+    let (a1, badge) = {
+        let inner = app.read();
+        (here_name(&inner, "a1").unwrap(), inner.find("a1").map(|s| inner.called(s).badge))
+    };
+    let (there, here) = (there_end("windows", "airband one", Some("w1")), PeerEnd { badge, ..here_end("mac", &a1, Some("a1")) });
     assert_eq!((asked.writer.as_ref(), asked.reader.as_ref()), (Some(&there), Some(&here)), "asked from there");
     let answered = peer_of(thread.turns[1].id.as_str()).unwrap();
     assert_eq!((answered.writer.as_ref(), answered.reader.as_ref()), (Some(&here), Some(&there)), "answered from here");
@@ -407,6 +453,156 @@ async fn his_phone_reads_a_conversation_whole_who_asked_whom_in_order_with_each_
     assert!(!log.iter().any(|l| l.contains("secret-plan") || l.contains("Shipped") || l.contains("build pass")), "{log:?}");
 }
 
+/// A tower called `station` linked to one other computer called `other`, with deliveries kept.
+pub(super) fn tower_linked(name: &str, station: &str, other: &str, side: &str) -> (Arc<App>, Arc<FakeWays>) {
+    let ways = Arc::new(FakeWays::default());
+    let settings = serde_json::json!({ "station": station, "peers_on": true, "peers": [{ "name": other, "side": side, "secret": SECRET }] });
+    (app_on(name, settings, Arc::new(edges::procs::SystemProcs), Some(ways.clone())), ways)
+}
+
+pub(super) fn as_agent(id: &str) -> peer::local::Sender {
+    peer::local::Sender { held: None, agent: Some(id.into()), ancestors: Vec::new() }
+}
+
+async fn send_to(app: &Arc<App>, from: &str, to: peer::Address, words: &str) -> peer::local::TaskView {
+    outbound::send(app, peer::local::Send { from: as_agent(from), to, text: words.into(), thread: None, start: false, files: Vec::new(), reason: None, secret: false }).await
+}
+
+/// The agents on this computer are listed first, marked as here, without the agent that asks; his other
+/// computers after, as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_list_has_this_computers_agents_marked_here_but_not_the_one_asking() {
+    let (app, _) = tower_linked("own-list", "mac", "pc-aa", "a");
+    agent(&app, "a1", "/w/airband");
+    agent(&app, "a2", "/w/airband");
+    let two = here_name(&app.read(), "a2").unwrap();
+    let listed = outbound::list(&app, Some(&as_agent("a1"))).await;
+    assert!(!listed.off);
+    let here = &listed.computers[0];
+    assert_eq!((here.name.as_str(), here.here), ("mac", true));
+    let agents: Vec<(&str, &str)> = here.agents.as_ref().unwrap().iter().map(|c| (c.agent.as_str(), c.callsign.as_str())).collect();
+    assert_eq!(agents, vec![("a2", two.as_str())]);
+    assert_eq!((listed.computers[1].name.as_str(), listed.computers[1].here), ("pc-aa", false));
+    assert_eq!(serde_json::to_value(&listed).unwrap()["computers"][0]["here"], true, "marked as data");
+    assert!(serde_json::to_value(&listed).unwrap()["computers"][1].get("here").is_none(), "another computer reads as before");
+    // asked by nobody it knows (his own terminal), every agent here
+    assert_eq!(outbound::list(&app, None).await.computers[0].agents.as_ref().unwrap().len(), 2);
+    // off, nothing here is listed: the rule for agents here is the switch's, as between computers
+    app.settings.change(|c| c.peers_on = false).unwrap();
+    let off = outbound::list(&app, Some(&as_agent("a1"))).await;
+    assert!(off.off && off.computers.iter().all(|c| !c.here && c.agents.is_none()), "{off:?}");
+}
+
+/// A message to an agent on this computer is delivered here, by the tower's own delivery, as one from another
+/// agent; its answer comes back to the agent that asked; the hop and the line in his chat are as between computers.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_to_an_agent_here_is_delivered_here_and_its_answer_comes_back() {
+    let (app, ways) = tower_linked("own-send", "mac", "pc-ab", "a");
+    agent(&app, "a1", "/w/airband");
+    agent(&app, "a2", "/w/airband");
+    let (one, two) = {
+        let inner = app.read();
+        (here_name(&inner, "a1").unwrap(), here_name(&inner, "a2").unwrap())
+    };
+    let t = send_to(&app, "a1", peer::Address::parse(&format!("mac/{two}")).unwrap(), WORDS).await;
+    assert_eq!((t.note.refused.as_ref(), t.to.computer.as_str(), t.to.agent.as_str()), (None, "mac", two.as_str()), "{t:?}");
+    until(|| !crate::lock::held(&ways.0).is_empty()).await;
+    let (to, words) = crate::lock::held(&ways.0)[0].clone();
+    assert_eq!(to, "a2");
+    assert!(words.starts_with(&format!("From {one} on mac, another agent.")) && words.ends_with(WORDS), "{words}");
+    // the turn it starts is the asking agent's message's: what it sends now is one hop further
+    assert_eq!(app.peers.look(|st| st.hop_for("a2")), 2);
+    // one line in his chat, the asking agent's
+    let line_id = app.peers.look(|st| st.outbound.get(&t.id).and_then(|o| o.line.clone())).unwrap();
+    let said = {
+        let inner = app.read();
+        inner.entry(&line_id).and_then(|e| inner.message(e).peer)
+    }
+    .unwrap();
+    assert_eq!((said.agent.as_ref().map(|a| a.as_str()), said.wrote), (Some("a1"), true));
+    // its answer ends the task, and goes to the agent that asked
+    turn_ended(&app, "a2", TurnEnd::Said("Tests pass".into()));
+    until(|| crate::lock::held(&ways.0).iter().any(|(to, w)| to == "a1" && w.ends_with("Tests pass"))).await;
+    let done = outbound::view(&app, &t.id, 0).await.unwrap();
+    assert_eq!((done.state, done.reply.as_deref()), (TaskState::Completed, Some("Tests pass")));
+    // his phone reads it once, each line once
+    let thread = thread(&app, &t.thread).unwrap();
+    assert_eq!(thread.turns.iter().map(|t| (t.text.as_str(), t.answer)).collect::<Vec<_>>(), vec![(WORDS, false), ("Tests pass", true)]);
+    // an agent's name alone finds it here too; its own name finds nobody
+    let t = send_to(&app, "a1", peer::Address::anywhere(&two), "again").await;
+    assert_eq!((t.note.refused, t.to.computer.as_str()), (None, "mac"));
+    let t = send_to(&app, "a1", peer::Address::parse(&format!("mac/{one}")).unwrap(), "me").await;
+    assert_eq!(t.note.refused, Some(Refused::NoSuchAgent { names: vec![format!("mac/{two}")] }));
+}
+
+/// A message between two agents on this computer names both ends by id, the one written to as well as the
+/// one that wrote, on the asking line and on its answer: a radio draws each end's badge from its id.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_between_agents_here_names_both_ends_by_id() {
+    let (app, ways) = tower_linked("own-ends", "mac", "pc-ad", "a");
+    agent(&app, "a1", "/w/airband");
+    agent(&app, "a2", "/w/airband");
+    let two = here_name(&app.read(), "a2").unwrap();
+    let t = send_to(&app, "a1", peer::Address::parse(&format!("mac/{two}")).unwrap(), WORDS).await;
+    let ends = |id: &str| {
+        let inner = app.read();
+        let p = inner.entry(id).and_then(|e| inner.message(e).peer).unwrap();
+        (p.writer.and_then(|w| w.id).map(|a| a.into_string()), p.reader.and_then(|r| r.id).map(|a| a.into_string()))
+    };
+    let asked = app.peers.look(|st| st.outbound.get(&t.id).and_then(|o| o.line.clone())).unwrap();
+    assert_eq!(ends(&asked), (Some("a1".into()), Some("a2".into())), "the asking line names the agent it went to by id");
+    until(|| !crate::lock::held(&ways.0).is_empty()).await;
+    turn_ended(&app, "a2", TurnEnd::Said("Tests pass".into()));
+    until(|| thread(&app, &t.thread).is_some_and(|th| th.turns.len() == 2)).await;
+    let answer = thread(&app, &t.thread).unwrap().turns[1].id.as_str().to_string();
+    assert_eq!(ends(&answer), (Some("a2".into()), Some("a1".into())), "its answer names the agent that wrote it by id");
+    // and each end here carries the badge it is drawn in now, for once it has ended
+    let badges = {
+        let inner = app.read();
+        let p = inner.entry(&asked).and_then(|e| inner.message(e).peer).unwrap();
+        let badge = |id: &str| inner.find(id).map(|s| inner.called(s).badge);
+        ((p.writer.unwrap().badge, p.reader.unwrap().badge), (badge("a1"), badge("a2")))
+    };
+    assert!(badges.0.0.as_deref().is_some_and(|b| !b.is_empty()), "{badges:?}");
+    assert_eq!(badges.0, badges.1);
+}
+
+/// A name more than one agent answers to, here and on another computer, sends nothing: the agent is told who it
+/// could be, as `<computer>/<agent>`, to ask him which.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_more_than_one_agent_answers_to_sends_nothing_and_names_them() {
+    let (mac, mac_ways) = tower_linked("own-several-mac", "mac", "pc-ac", "a");
+    let (pc, pc_ways) = tower_linked("own-several-pc", "pc-ac", "mac", "b");
+    outbound::in_process::link("pc-ac", &pc);
+    agent(&mac, "a1", "/w/shop");
+    agent(&mac, "a2", "/w/airband");
+    agent(&pc, "p1", "/w/airband");
+    agent(&pc, "p2", "/w/site");
+    let two = here_name(&mac.read(), "a2").unwrap();
+    let (there, only_there) = {
+        let inner = pc.read();
+        (here_name(&inner, "p1").unwrap(), here_name(&inner, "p2").unwrap())
+    };
+    let t = send_to(&mac, "a1", peer::Address::anywhere("airband"), WORDS).await;
+    assert_eq!(t.state, TaskState::Rejected);
+    let Some(Refused::Several { mut names }) = t.note.refused else { panic!("{t:?}") };
+    names.sort();
+    assert_eq!(names, vec![format!("mac/{two}"), format!("pc-ac/{there}")]);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(crate::lock::held(&mac_ways.0).is_empty() && crate::lock::held(&pc_ways.0).is_empty(), "nothing was delivered");
+    // the same callsign on both (each team counts its own) is as ambiguous as a team's name
+    let t = send_to(&mac, "a1", peer::Address::anywhere(&there), WORDS).await;
+    assert!(matches!(t.note.refused, Some(Refused::Several { .. })), "{t:?}");
+    // a name only the other computer's agent has finds it there
+    let t = send_to(&mac, "a1", peer::Address::anywhere(&only_there), WORDS).await;
+    assert_eq!((t.note.refused.as_ref(), t.to.computer.as_str()), (None, "pc-ac"), "{t:?}");
+    until(|| crate::lock::held(&pc_ways.0).iter().any(|(to, _)| to == "p2")).await;
+    // and one nobody has finds nobody, and says who there is
+    let t = send_to(&mac, "a1", peer::Address::anywhere("nobody"), WORDS).await;
+    let Some(Refused::NoSuchAgent { names }) = t.note.refused else { panic!("{t:?}") };
+    assert!(names.contains(&format!("mac/{two}")) && names.contains(&format!("pc-ac/{there}")), "{names:?}");
+}
+
 /// A message between agents is recorded as a quiet note that is still to be summed up like an agent's report:
 /// its line is the opening, folded, until the model has read it, and the judge is told it is between agents.
 #[tokio::test(flavor = "multi_thread")]
@@ -415,7 +611,7 @@ async fn a_message_between_agents_is_a_quiet_note_still_to_be_summed_up() {
     let long = format!("{WORDS}. Merged the importer. The tests pass. {}", "Then the notes for the release, and the site. ".repeat(12));
     {
         let mut inner = app.change();
-        line(&mut inner, "m-out", None, &long, peer_line("th1", Some("a1"), false, here_end("mac", "shop", Some("a1")), there_end("windows", "airband", None)));
+        line_with(&mut inner, "m-out", None, &long, peer_line("th1", Some("a1"), false, here_end("mac", "shop", Some("a1")), there_end("windows", "airband", None)), None, Vec::new());
     }
     let inner = app.read();
     let e = inner.entry("m-out").unwrap();
@@ -423,4 +619,46 @@ async fn a_message_between_agents_is_a_quiet_note_still_to_be_summed_up() {
     assert!(inner.item(e).peer, "summed up as a message between agents");
     let m = inner.message(e);
     assert!(m.long && m.text.chars().count() < long.chars().count() && !m.news, "folded until summed up");
+}
+
+/// A task that ended between two of the asking computer's follows is answered at once when it follows again,
+/// not after a whole hold: else the answer reaches the agent that asked only a hold later.
+#[tokio::test(flavor = "multi_thread")]
+async fn following_a_task_that_has_ended_is_answered_at_once() {
+    let (app, ways) = tower("peer-ended-follow");
+    agent(&app, "a1", "/w/shop");
+    let t = sent_task(&app, send("shop", 1, WORDS, "th-end")).await;
+    until(|| !crate::lock::held(&ways.0).is_empty()).await;
+    turn_ended(&app, "a1", TurnEnd::Said("Shipped".into()));
+    let follow = call(Method::Post, "/v1/peer/a2a", serde_json::to_value(a2a::Request::new("r3", a2a::Call::SubscribeToTask(a2a::TaskIdRequest { id: t.id.clone() }))).unwrap());
+    let (_, body) = tokio::time::timeout(Duration::from_secs(2), inbound::answer(&app, &pair(), &follow)).await.expect("answered at once, not after a hold");
+    let a2a::StreamResponse::Task(done) = serde_json::from_value::<a2a::Response>(body).unwrap().read().unwrap();
+    assert_eq!(done.status.state, TaskState::Completed);
+}
+
+/// An agent airband started here (from his phone's New agent, held by the tower, with nothing to do yet) is on
+/// the list another computer sees, in its team, as one he started in a terminal is.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_airband_launched_is_on_the_list_another_computer_sees() {
+    let (mbp, _) = tower_linked("launched-list-mbp", "mbp-ll", "pc-ll", "a");
+    let (pc, _) = tower_linked("launched-list-pc", "pc-ll", "mbp-ll", "b");
+    outbound::in_process::link("mbp-ll", &mbp);
+    let folder = std::env::temp_dir().join(format!("airband-launched-list-{}", config::random_hex(4))).join("airband");
+    std::fs::create_dir_all(&folder).unwrap();
+    let folder = folder.display().to_string();
+    // as `held::start` takes in one started with no task: its team made for its folder, and it checked in held
+    {
+        let mut inner = mbp.change();
+        let team = inner.folder_team(&folder).expect("a team for its folder");
+        inner.held.push(held::Kept { id: "launched-1".into(), cwd: folder.clone(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None });
+        inner.check_in(&airband_core::agent::Agent { id: "launched-1".into(), harness: "claude-code".into(), cwd: Some(folder.clone()), name: None, title: None, pid: None, deliver: Some(Deliver::Held), meta: Default::default() }).expect("taken in");
+        if let Some(s) = inner.session("launched-1") {
+            s.waiting = true;
+        }
+        assert_eq!(inner.find("launched-1").map(|s| s.team.clone()), Some(team));
+    }
+    let list = list(&pc, None).await;
+    let there = list.computers.iter().find(|c| c.name == "mbp-ll").and_then(|c| c.agents.clone()).expect("the other computer answered");
+    let card = there.iter().find(|c| c.agent == "launched-1").expect("the launched agent is listed");
+    assert_eq!(card.team, "airband");
 }

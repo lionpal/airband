@@ -77,7 +77,16 @@ fn write_as(path: &Path, bytes: &[u8], leave: Leave, taking: Taking) -> std::io:
         options.mode(0o600);
     }
     let written = options.open(&part).and_then(|mut f| {
+        // the same on Windows, where who may read a file is its access list, which a new one takes from its folder
+        #[cfg(windows)]
+        if was.is_some() || leave != Leave::AsItWas {
+            access::only_me(&part)?;
+        }
         f.write_all(bytes)?;
+        #[cfg(windows)]
+        if was.is_some() && leave != Leave::Private {
+            access::copy(path, &part)?;
+        }
         if let (Some(was), true) = (was, leave != Leave::Private) {
             f.set_permissions(was)?;
         }
@@ -95,6 +104,166 @@ fn write_as(path: &Path, bytes: &[u8], leave: Leave, taking: Taking) -> std::io:
     }
     // the new name itself is on the disk only once the folder holding it is
     written.and_then(|_| sync_folder(path))
+}
+
+/// Who may read a file on Windows: its access list. A new file takes its list from the folder it is made in, so
+/// one written beside the file it replaces would leave behind the list that file had (one he made his alone,
+/// say), and a private one would be as open as its folder. The new file is given the list of the one it
+/// replaces, or one that lets only this account and the system in, before anything is written to it: what a
+/// file's mode does on unix.
+#[cfg(windows)]
+mod access {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, HANDLE, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW};
+    use windows_sys::Win32::Security::{ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorControl, GetSecurityDescriptorDacl, GetTokenInformation, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SE_DACL_PROTECTED, TOKEN_QUERY, TOKEN_USER, TokenUser, UNPROTECTED_DACL_SECURITY_INFORMATION};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    fn wide(path: &Path) -> Vec<u16> {
+        path.as_os_str().encode_wide().chain([0]).collect()
+    }
+
+    /// A security descriptor Windows made, given back to it when done with.
+    struct Descriptor(PSECURITY_DESCRIPTOR);
+    impl Drop for Descriptor {
+        fn drop(&mut self) {
+            // SAFETY: made by Windows, and given back once
+            unsafe { LocalFree(self.0) };
+        }
+    }
+
+    /// Give `to` the access list `from` has, kept from its folder's or not as `from`'s is.
+    pub(super) fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: the path ends in a nul; what Windows hands back is freed by `Descriptor`
+        let err = unsafe { GetNamedSecurityInfoW(wide(from).as_ptr(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, std::ptr::null_mut(), std::ptr::null_mut(), &mut dacl, std::ptr::null_mut(), &mut sd) };
+        if err != 0 {
+            return kept_none(err);
+        }
+        let sd = Descriptor(sd);
+        let (mut control, mut revision) = (0u16, 0u32);
+        // SAFETY: the descriptor is the one just read
+        if unsafe { GetSecurityDescriptorControl(sd.0, &mut control, &mut revision) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let kept = if control & SE_DACL_PROTECTED != 0 { PROTECTED_DACL_SECURITY_INFORMATION } else { UNPROTECTED_DACL_SECURITY_INFORMATION };
+        set(to, dacl, kept)
+    }
+
+    /// Let only this account and the system open `path`, whatever its folder lets.
+    pub(super) fn only_me(path: &Path) -> std::io::Result<()> {
+        let sid = user_sid()?;
+        let sddl: Vec<u16> = format!("D:P(A;;FA;;;{sid})(A;;FA;;;SY)").encode_utf16().chain([0]).collect();
+        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: the text ends in a nul; the descriptor Windows makes is freed by `Descriptor`
+        if unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut sd, std::ptr::null_mut()) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let sd = Descriptor(sd);
+        let (mut present, mut dacl, mut defaulted) = (0, std::ptr::null_mut(), 0);
+        // SAFETY: the descriptor was just made, with a list
+        if unsafe { GetSecurityDescriptorDacl(sd.0, &mut present, &mut dacl, &mut defaulted) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        set(path, dacl, PROTECTED_DACL_SECURITY_INFORMATION)
+    }
+
+    fn set(path: &Path, dacl: *const ACL, kept: u32) -> std::io::Result<()> {
+        // SAFETY: the path ends in a nul, and the list is alive while this runs
+        let err = unsafe { SetNamedSecurityInfoW(wide(path).as_ptr(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | kept, std::ptr::null_mut(), std::ptr::null_mut(), dacl, std::ptr::null()) };
+        if err != 0 {
+            return kept_none(err);
+        }
+        Ok(())
+    }
+
+    /// A disk that keeps no access lists (FAT, some shares) lets anyone read what is on it, as a unix disk mounted
+    /// without modes does: there is nothing to keep or give there. Anything else that went wrong is an error.
+    fn kept_none(err: u32) -> std::io::Result<()> {
+        match err {
+            ERROR_NOT_SUPPORTED | ERROR_INVALID_FUNCTION => Ok(()),
+            err => Err(std::io::Error::from_raw_os_error(err as i32)),
+        }
+    }
+
+    /// This account's security id, as text: read once.
+    fn user_sid() -> std::io::Result<String> {
+        static SID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        if let Some(sid) = SID.get() {
+            return Ok(sid.clone());
+        }
+        let sid = read_user_sid()?;
+        Ok(SID.get_or_init(|| sid).clone())
+    }
+    fn read_user_sid() -> std::io::Result<String> {
+        // SAFETY: this process's token is opened, read into a buffer large enough for it, and closed
+        unsafe {
+            let mut token: HANDLE = std::ptr::null_mut();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let mut size = 0u32;
+            GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut size);
+            // as many u64s as it takes, so the record read into it is aligned
+            let mut buf = vec![0u64; (size as usize).div_ceil(8)];
+            let read = GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), size, &mut size);
+            let why = std::io::Error::last_os_error();
+            CloseHandle(token);
+            if read == 0 {
+                return Err(why);
+            }
+            let user = &*(buf.as_ptr() as *const TOKEN_USER);
+            let mut text: *mut u16 = std::ptr::null_mut();
+            if ConvertSidToStringSidW(user.User.Sid, &mut text) == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let mut len = 0;
+            while *text.add(len) != 0 {
+                len += 1;
+            }
+            let said = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
+            LocalFree(text.cast());
+            Ok(said)
+        }
+    }
+
+    /// A file's access list as SDDL text, for the tests to read.
+    #[cfg(test)]
+    pub(super) fn sddl(path: &Path) -> String {
+        use windows_sys::Win32::Security::Authorization::ConvertSecurityDescriptorToStringSecurityDescriptorW;
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: as in `copy`; the text Windows makes is read up to its nul and given back
+        unsafe {
+            assert_eq!(GetNamedSecurityInfoW(wide(path).as_ptr(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, std::ptr::null_mut(), std::ptr::null_mut(), &mut dacl, std::ptr::null_mut(), &mut sd), 0);
+            let sd = Descriptor(sd);
+            let mut text: *mut u16 = std::ptr::null_mut();
+            assert_ne!(ConvertSecurityDescriptorToStringSecurityDescriptorW(sd.0, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &mut text, std::ptr::null_mut()), 0);
+            let mut len = 0;
+            while *text.add(len) != 0 {
+                len += 1;
+            }
+            let said = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
+            LocalFree(text.cast());
+            said
+        }
+    }
+    /// Give a folder an access list from SDDL text, for the tests (`{me}` is this account).
+    #[cfg(test)]
+    pub(super) fn set_sddl(path: &Path, sddl: &str) {
+        let sddl: Vec<u16> = sddl.replace("{me}", &user_sid().unwrap()).encode_utf16().chain([0]).collect();
+        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: as in `only_me`
+        unsafe {
+            assert_ne!(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut sd, std::ptr::null_mut()), 0);
+            let sd = Descriptor(sd);
+            let (mut present, mut dacl, mut defaulted) = (0, std::ptr::null_mut(), 0);
+            assert_ne!(GetSecurityDescriptorDacl(sd.0, &mut present, &mut dacl, &mut defaulted), 0);
+            set(path, dacl, UNPROTECTED_DACL_SECURITY_INFORMATION).unwrap();
+        }
+    }
 }
 
 /// Put what the folder holding `path` says (which file has which name) on the disk. Unix only: Windows puts a
@@ -456,6 +625,42 @@ mod tests {
         }
         make_folder(&dir.join("z")).unwrap();
         assert!(dir.join("z").is_dir());
+    }
+
+    // Windows' own: who may read a file is its access list, which a file made beside another takes from its folder
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_a_private_file_is_its_owners_and_a_replaced_one_keeps_the_list_it_had_in_a_folder_everyone_reads() {
+        use super::access::{only_me, sddl, set_sddl};
+        let dir = folder();
+        // a folder every user of the computer can read, and whatever is made in it
+        set_sddl(&dir, "D:(A;OICI;FA;;;{me})(A;OICI;FA;;;SY)(A;OICI;FR;;;BU)");
+        let open_to_users = |f: &std::path::Path| sddl(f).contains(";BU)");
+        let only_owner = |f: &std::path::Path| sddl(f).starts_with("D:P") && !open_to_users(f);
+        // a file of its own: as open as its folder
+        write_atomic(&dir.join("notes"), "x").unwrap();
+        assert!(open_to_users(&dir.join("notes")), "{}", sddl(&dir.join("notes")));
+        // a secret, new or written over an open one: its owner's alone
+        write_private(&dir.join("key"), "x").unwrap();
+        assert!(only_owner(&dir.join("key")), "{}", sddl(&dir.join("key")));
+        write_private(&dir.join("notes"), "y").unwrap();
+        assert!(only_owner(&dir.join("notes")), "{}", sddl(&dir.join("notes")));
+        // a tool's own login, new: its owner's alone; and one he made his alone stays so, written either way
+        write_keeping(&dir.join("login"), "x").unwrap();
+        assert!(only_owner(&dir.join("login")), "{}", sddl(&dir.join("login")));
+        std::fs::write(dir.join("his"), "x").unwrap();
+        only_me(&dir.join("his")).unwrap();
+        write_keeping(&dir.join("his"), "y").unwrap();
+        assert!(only_owner(&dir.join("his")), "{}", sddl(&dir.join("his")));
+        write_atomic(&dir.join("his"), "z").unwrap();
+        assert!(only_owner(&dir.join("his")), "{}", sddl(&dir.join("his")));
+        assert_eq!(read_text(&dir.join("his")).unwrap().as_deref(), Some("z"));
+        // one as open as its folder stays as it was, and is not made private
+        write_keeping(&dir.join("shared"), "x").unwrap();
+        set_sddl(&dir.join("shared"), "D:(A;;FA;;;{me})(A;;FR;;;BU)");
+        write_keeping(&dir.join("shared"), "y").unwrap();
+        assert!(open_to_users(&dir.join("shared")), "{}", sddl(&dir.join("shared")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // on every system the tower runs on: Windows locks by the handle (LockFileEx) as Unix does by the open file

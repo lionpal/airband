@@ -107,10 +107,26 @@ pub(super) struct Entry {
     /// What airband says about the agent around the tool's words (`full`), when it says something.
     #[serde(default)]
     pub(super) note: Option<airband_core::radio::Note>,
+    /// It tells him of a failed turn that is the account's, which switching accounts fixes.
+    #[serde(default)]
+    pub(super) account: Option<airband_core::failure::AccountProblem>,
     /// It is a message between agents on two of his computers: its conversation and the agent here it is about.
     /// Kept only while the tower runs, as the conversations themselves are (`peers::State`).
     #[serde(default, skip)]
     pub(super) peer: Option<airband_core::radio::PeerLine>,
+    /// The files a message between agents carried, who sent them and to whom (`peers::files`). Kept only while the
+    /// tower runs, as the line's conversation is.
+    #[serde(default, skip)]
+    pub(super) transfer: Option<airband_core::peer::files::PeerTransfer>,
+    /// It is the card that asks him to let one secret file go to another agent: what it names, typed.
+    #[serde(default, skip)]
+    pub(super) secret_send: Option<airband_core::peer::files::SecretSend>,
+    /// Its agent's own words that ended a turn answering an agent on another of his computers: they go back to
+    /// that agent as its answer ([`super::peers::turn_ended`]). Between agents, so a note to him, never a
+    /// question of his to answer or a line his words can be read as answering. Kept only while the tower runs,
+    /// as `peer` is; what the judge made of it (a note) is kept.
+    #[serde(default, skip)]
+    pub(super) answers_peer: bool,
 }
 /// Where a line stands, as the `waiting` column keeps it.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -234,7 +250,7 @@ impl Inner {
 
     /// What the judge reads of a line.
     pub(super) fn item(&self, e: &Entry) -> Item {
-        Item { asked: e.agent.as_deref().and_then(|a| self.last_instruction(a)), answers: self.answers_him(&e.id), notice: e.notice, full: e.said_whole(), kind: e.kind, say: e.short.clone(), peer: e.peer.is_some() }
+        Item { asked: e.agent.as_deref().and_then(|a| self.last_instruction(a)), answers: self.answers_him(&e.id), notice: e.notice, full: e.said_whole(), kind: e.kind, say: e.short.clone(), peer: e.peer.is_some() || e.answers_peer }
     }
     /// The agent has taken in what was delivered under `receipt`: the lines that delivery carried are marked read,
     /// and a tool that had yet to say whether it lets it in has.
@@ -342,7 +358,10 @@ impl Inner {
         // His question is never left unanswered on his screen: what the agent said back to him is at least a
         // report, whatever the model made of it (a "yes, still at it" reads as routine on its own). The chat and
         // the feed leave routine lines out.
-        let kind = if j.kind == Kind::Fyi && self.answers_him(id) { Kind::Report } else { j.kind };
+        // Words that answered another computer's agent are a note, whatever was made of them: even one that
+        // could not be read stays one, never a question of his.
+        let between = self.log.iter().any(|e| e.id == id && e.answers_peer);
+        let kind = if between { Kind::Fyi } else if j.kind == Kind::Fyi && self.answers_him(id) { Kind::Report } else { j.kind };
         if let Some(e) = self.log.iter_mut().find(|e| e.id == id) {
             e.kind = Some(kind);
             e.short = Some(airband_core::redact::redact(&j.say));
@@ -434,6 +453,10 @@ impl Inner {
             whole: e.whole,
             // a request for leave that is over: how it ended, typed, for every radio to fold it
             ended: e.leave.as_ref().and_then(|r| r.over()),
+            transfer: e.transfer.clone(),
+            secret_send: e.secret_send.clone(),
+            call: e.leave.as_ref().and_then(|r| r.call.clone()),
+            account: e.account,
         }
     }
     /// Does this line belong in one team's view (`team`), or one agent's (`agent`, its id)? With neither, every

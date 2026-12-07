@@ -15,6 +15,9 @@ struct Phone {
     stops: Mutex<u32>,
     /// How much sound it has given, in bytes.
     given: Mutex<usize>,
+    /// Opened, and nothing read off it yet: what it heard from its start is there to read, however late the
+    /// core comes for it, even once he has closed it.
+    fresh: Mutex<bool>,
     notes: Mutex<Vec<String>>,
     /// Its listening model hears "ship it" in anything.
     hears: bool,
@@ -40,13 +43,15 @@ impl DeskHost for Phone {
     fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
     fn record_start(&self, _: u32) -> bool {
         *self.starts.lock().unwrap() += 1;
+        *self.fresh.lock().unwrap() = true;
         *self.open.lock().unwrap() = true;
         self.moved.notify_all();
         true
     }
     fn record_read(&self) -> Vec<u8> {
         let open = self.open.lock().unwrap();
-        if !*open {
+        let fresh = std::mem::take(&mut *self.fresh.lock().unwrap());
+        if !*open && !fresh {
             return Vec::new();
         }
         // a tenth of a second of him talking
@@ -826,7 +831,8 @@ fn backup_fails_at_once_while_he_talks(desk: &Desk, phone: &Arc<Phone>) {
     assert_eq!(model, "Tiny");
     // whole: every sample the microphone gave
     assert_eq!(desk.shared.senses.takes.replay(&kept[0].id).map(|pcm| pcm.len()), Some(*phone.given.lock().unwrap()));
-    assert_eq!(desk.view().composer.line, None);
+    // nothing said of the microphone: only, when he picked a line, whom his words go to, which stays picked
+    assert!(matches!(desk.view().composer.line.as_deref(), None | Some("to shop two \u{b7} tap to deselect")), "{:?}", desk.view().composer.line);
     assert!(waiting(desk).is_empty());
 }
 
@@ -948,7 +954,9 @@ fn the_hint_names_one_of_his_agents_only_while_his_words_are_for_nobody_in_parti
     assert_eq!(desk.talk(Some("d1".into()), None, None), MicTap::Opened);
     assert_eq!(desk.view().composer.hint, None, "a hint while he talks about a picture");
     over(&desk, &phone);
-    // and a turn for nobody in particular
+    // the question stays picked through his turns until he lets go of it; then a turn for nobody in particular
+    assert_eq!(desk.view().composer.picked.as_deref(), Some("q1"));
+    desk.pick(None);
     assert_eq!(desk.talk(None, None, None), MicTap::Opened);
     assert!(desk.view().composer.hint.is_some(), "no hint while his words are for nobody in particular");
     over(&desk, &phone);
@@ -1033,6 +1041,31 @@ fn over(desk: &Desk, phone: &Phone) {
     desk.cancel_talk();
     phone.close();
     assert_eq!(until(desk, MicState::Shut), MicState::Shut);
+}
+
+#[test]
+fn talking_follows_the_line_he_picked_turn_after_turn_until_he_lets_go_of_it() {
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone::default());
+    let desk = agents_desk(phone.clone(), &dir.path());
+    let aim = |desk: &Desk| {
+        let take = desk.shared.state.lock().unwrap().turn_take.clone().expect("a turn").1;
+        desk.shared.senses.takes.aim(&take).map(|a| (a.re, a.agent))
+    };
+    // on everyone's chat he taps shop two's line: his first turn answers it, the next goes to shop two
+    desk.pick(Some("q1".into()));
+    assert_eq!(desk.talk(None, None, None), MicTap::Opened);
+    assert_eq!(aim(&desk), Some((Some("q1".into()), None)));
+    over(&desk, &phone);
+    assert_eq!(desk.talk(None, None, None), MicTap::Opened);
+    assert_eq!(aim(&desk), Some((None, Some("shop two".into()))));
+    over(&desk, &phone);
+    assert_eq!(desk.view().composer.picked.as_deref(), Some("q1"), "the line was let go of after he talked");
+    // let go of it: his words go where the tower works out
+    desk.pick(None);
+    assert_eq!(desk.talk(None, None, None), MicTap::Opened);
+    assert_eq!(aim(&desk), Some((None, None)));
+    over(&desk, &phone);
 }
 
 #[test]

@@ -30,6 +30,35 @@ enum PictureLoader {
         cache.setObject(image, forKey: key, cost: cg.bytesPerRow * cg.height)
         return image
     }
+
+    /// The picture's size in pixels, turned the way it is seen, read from the file's header alone.
+    static func pixels(_ path: String) -> CGSize? {
+        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int
+        else { return nil }
+        // orientations 5 to 8 are a quarter turn: width and height swap
+        let turned = ((properties[kCGImagePropertyOrientation] as? Int) ?? 1) >= 5
+        return turned ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+    }
+
+    /// Of two files of the same picture, the one with more pixels; either, when there is only one.
+    static func sharper(_ a: String?, _ b: String?) -> String? {
+        guard let a, let b else { return a ?? b }
+        func long(_ path: String) -> CGFloat { pixels(path).map { max($0.width, $0.height) } ?? 0 }
+        return long(b) > long(a) ? b : a
+    }
+
+    /// The long side a picture is decoded at full screen: as large as it was sent, up to this.
+    static let fullSide: CGFloat = 4096
+}
+
+extension RadioModel {
+    /// The sharpest file of this picture on the phone: the photo he sent from here, or the copy fetched from his
+    /// computer. Reads the files' headers: for a tap, not for drawing.
+    func pictureFile(_ p: ChatPicture) -> String? {
+        PictureLoader.sharper(p.onPhone, pictureFiles[p.id])
+    }
 }
 
 /// One picture at a given size: grey until it has been fetched and decoded.
@@ -40,6 +69,8 @@ struct PictureImage: View {
     /// The long side to decode at, in pixels.
     let side: CGFloat
     var fill = true
+    /// Full screen: the sharpest copy there is, the phone's or his computer's (`pictureFile`).
+    var full = false
     @State private var image: UIImage?
 
     var body: some View {
@@ -51,12 +82,15 @@ struct PictureImage: View {
                 Image(systemName: "photo").font(.system(size: 20)).foregroundStyle(Palette.quiet)
             }
         }
-        // one of his own: the phone's picture of it, from the first frame; otherwise fetched from his computer
-        .onAppear { if p.onPhone == nil { model.loadPicture(m, p) } }
-        .task(id: p.onPhone ?? model.pictureFiles[p.id]) {
-            guard let path = p.onPhone ?? model.pictureFiles[p.id] else { return }
-            let side = side
-            image = await Task.detached(priority: .userInitiated) { PictureLoader.image(path, side: side) }.value
+        // one of his own: the phone's picture of it, from the first frame; otherwise fetched from his computer.
+        // Full screen, his computer's copy is fetched too, and the sharper of the two shown
+        .onAppear { if p.onPhone == nil || full { model.loadPicture(m, p) } }
+        .task(id: [p.onPhone, model.pictureFiles[p.id]]) {
+            let (here, fetched, side, full) = (p.onPhone, model.pictureFiles[p.id], side, full)
+            guard here != nil || fetched != nil else { return }
+            image = await Task.detached(priority: .userInitiated) {
+                (full ? PictureLoader.sharper(here, fetched) : here ?? fetched).flatMap { PictureLoader.image($0, side: side) }
+            }.value
         }
     }
 }
@@ -125,7 +159,9 @@ struct PictureStrip: View {
 }
 
 /// Full screen: swipe between a message's pictures, pinch or double-tap to zoom, drag to move around; a tap, or a
-/// swipe up or down, closes it.
+/// swipe up or down, closes it. Its buttons are in bars of their own above and below the picture, never over it:
+/// a screenshot has buttons of its own. Above, Close and the pen; below, the microphone and the keyboard, each of
+/// which puts the picture (with his lines, when he drew) in the tray and starts his message about it.
 struct PictureViewer: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var model: RadioModel
@@ -135,35 +171,103 @@ struct PictureViewer: View {
     @State private var pull: CGFloat = 0
     /// The file of the picture he is drawing on, once he turned the pen on.
     @State private var marking: String?
-    private var listening: Bool { model.listening }
+    /// How far he has dragged the pictures sideways, and how wide one is: a phone's pages.
+    @State private var slide: CGFloat = 0
+    @State private var width: CGFloat = 0
+    private var index: Int { m.pictures.firstIndex { $0.id == start } ?? 0 }
     private var away: Double { min(abs(pull) / 260, 1) }
-    /// The file of the picture shown, when it is a picture (not a video) the phone has: the computer's copy, or
-    /// for one of his own the phone's.
-    private var drawable: String? {
-        guard let p = m.pictures.first(where: { $0.id == start }), p.video == nil else { return nil }
-        return model.pictureFiles[p.id] ?? p.onPhone
+    /// The picture shown, when it is a picture (not a video) the phone has a file of.
+    private var drawable: ChatPicture? {
+        guard let p = m.pictures.first(where: { $0.id == start }), p.video == nil, p.onPhone != nil || model.pictureFiles[p.id] != nil else { return nil }
+        return p
+    }
+
+    /// Which of the message's pictures is shown, for VoiceOver and the UI test: "2 of 4".
+    private var place: String {
+        "\(index + 1) of \(m.pictures.count)"
     }
 
     var body: some View {
         // with the pen on: that picture alone, drawn on; Done puts the picture with his lines in the tray
         if let marking {
-            MarkupScreen(path: marking, drawing: true, close: { dismiss() }) { drawn in model.attach(drawn: drawn) }
+            MarkupScreen(path: marking, drawing: true, close: { dismiss() }, done: { drawn in model.attach(picture: drawn, re: m.id) },
+                         reply: ViewerReply(to: m) { way, drawn in reply(way, drawn: drawn) })
         } else {
             viewer
         }
     }
 
+    /// The microphone or the keyboard: the picture in the tray as an upload, as he would pick it from his photos
+    /// (`drawn`, with his lines, when he drew), the viewer closed, and the microphone open or the box up. Nothing
+    /// is sent until he sends. An agent's picture: his words answer its line, as a reply to it does. One of his
+    /// own: they go where his pick says.
+    private func reply(_ way: ViewerReply.Way, drawn: Data? = nil) {
+        if let drawn {
+            model.attach(picture: drawn, re: m.id)
+        } else if let path = marking ?? drawable.flatMap(model.pictureFile) {
+            model.attach(pictureAt: path, re: m.id)
+        }
+        let re = m.his ? nil : m.id
+        dismiss()
+        switch way {
+        case .talk: Task { await model.talk(re: re) }
+        case .type:
+            if let re { model.pick(re) }
+            // once the viewer has gone: the box takes the keyboard only when nothing covers it
+            Task {
+                try? await Task.sleep(for: .milliseconds(400))
+                model.typeNow = true
+            }
+        }
+    }
+
     private var viewer: some View {
-        ZStack(alignment: .topTrailing) {
-            Color.black.opacity(1 - 0.75 * away).ignoresSafeArea()
-            #if os(iOS)
-            TabView(selection: $start) {
-                ForEach(m.pictures, id: \.id) { p in
-                    page(p).tag(p.id)
+        VStack(spacing: 0) {
+            ViewerTopBar(close: { dismiss() }) {
+                if let drawable {
+                    Button { marking = model.pictureFile(drawable) } label: { ViewerGlyph(symbol: "pencil.tip") }
+                        .buttonStyle(.plain).accessibilityLabel("Draw").tip("Draw")
                 }
             }
-            .tabViewStyle(.page(indexDisplayMode: m.pictures.count > 1 ? .automatic : .never))
-            .ignoresSafeArea()
+            .opacity(1 - away)
+            pages
+            ViewerReplyBar(reply: ViewerReply(to: m) { way, _ in reply(way) }, dots: m.pictures.count > 1 ? (m.pictures.count, index) : nil)
+                .opacity(1 - away)
+        }
+        .presentationBackground(.clear)
+        // on a Mac, Escape closes it
+        .closesOnEscape { dismiss() }
+        .preferredColorScheme(.dark)
+        #if os(macOS)
+        // a sheet over the window, which would otherwise shrink to the picture's least size: as big as the drawing
+        // screen the pen turns it into, so it does not jump when he draws
+        .frame(minWidth: 720, minHeight: 560)
+        #endif
+    }
+
+    /// The pictures, between the bars and inside them only.
+    private var pages: some View {
+        ZStack {
+            Color.black.opacity(1 - 0.75 * away)
+            #if os(iOS)
+            // the pictures side by side, the one shown filling the space. Not a paged TabView: its scrolling gave
+            // way to the drag that closes the viewer and moves a zoomed picture, so a swipe sideways did nothing
+            // (141). The pages' own drag moves them along instead (`swipe`).
+            GeometryReader { geo in
+                HStack(spacing: 0) {
+                    ForEach(Array(m.pictures.enumerated()), id: \.element.id) { i, p in
+                        Group {
+                            // the one shown and those either side, ready to slide in; the rest wait
+                            if abs(i - index) <= 1 { page(p) } else { Color.clear }
+                        }
+                        .frame(width: geo.size.width, height: geo.size.height).accessibilityHidden(i != index)
+                    }
+                }
+                .frame(width: geo.size.width, alignment: .leading)
+                .offset(x: -CGFloat(index) * geo.size.width + slide)
+                .onAppear { width = geo.size.width }
+                .onChange(of: geo.size.width) { _, now in width = now }
+            }
             #else
             // a Mac has no pages to swipe: the one he opened, and the arrows to the ones beside it
             if let p = m.pictures.first(where: { $0.id == start }) ?? m.pictures.first {
@@ -181,45 +285,39 @@ struct PictureViewer: View {
                 .padding(.horizontal, 18).frame(maxHeight: .infinity)
             }
             #endif
-            Button { dismiss() } label: {
-                Image(systemName: "xmark").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
-                    .frame(width: 38, height: 38).background(.white.opacity(0.18), in: Circle())
-                    .frame(width: 52, height: 52)
-            }
-            .buttonStyle(.plain).padding(.trailing, 10).padding(.top, 4).accessibilityLabel("Close").tip("Close").opacity(1 - away)
-            if let drawable {
-                Button { marking = drawable } label: { ViewerGlyph(symbol: "pencil.tip") }
-                    .buttonStyle(.plain).padding(.leading, 10).padding(.top, 4).accessibilityLabel("Draw").tip("Draw").opacity(1 - away)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
         }
-        // the talk button is here too: he looks at the picture and says what he thinks, and it goes to the agent
-        // that sent it
-        .overlay(alignment: .bottom) {
-            VStack(spacing: 8) {
-                Text(listening ? (model.hearing.isEmpty ? "listening" : model.hearing) : "tell \(m.from)").font(.system(size: 14, weight: .medium)).foregroundStyle(.white.opacity(0.7))
-                    .lineLimit(2).truncationMode(.head).multilineTextAlignment(.center).padding(.horizontal, 24)
-                Button { Task { await model.talk(about: m) } } label: {
-                    Image(systemName: listening ? "arrow.up" : "mic.fill").font(.system(size: 28, weight: .semibold)).foregroundStyle(Palette.ground)
-                        .frame(width: 76, height: 76).background(listening ? Palette.signal : Palette.ink, in: Circle())
-                }
-                .buttonStyle(.plain).accessibilityLabel(listening ? "Send what you said" : "Talk to \(m.from) about this picture").tip(listening ? "Send what you said" : "Talk to \(m.from) about this picture")
-            }
-            .padding(.bottom, 26).opacity(1 - away)
-        }
-        .presentationBackground(.clear)
-        // on a Mac, Escape closes it
-        .closesOnEscape { dismiss() }
-        .preferredColorScheme(.dark)
+        // the pages beside the one shown, and a zoomed picture, stop at the bars
+        .clipped()
+        .accessibilityElement(children: .contain).accessibilityIdentifier("viewer").accessibilityValue(place)
     }
 
-    /// One picture or video, as big as the screen.
+    /// One picture or video, as big as the space between the bars.
     @ViewBuilder private func page(_ p: ChatPicture) -> some View {
         if let video = p.video {
-            VideoPage(m: m, p: p, video: video, current: start == p.id, pull: $pull, close: { dismiss() })
+            VideoPage(m: m, p: p, video: video, current: start == p.id, pull: $pull, swipe: swipe, close: { dismiss() })
         } else {
-            Zoomable(m: m, p: p, pull: $pull, close: { dismiss() })
+            Zoomable(m: m, p: p, current: start == p.id, pull: $pull, swipe: swipe, close: { dismiss() })
         }
+    }
+
+    /// A drag sideways on a phone: the pictures follow his finger, held back past the first and the last, and let
+    /// go a fifth of the way across, or flicked, the next or previous one comes in. A Mac moves by its arrows.
+    private var swipe: Swipe {
+        #if os(iOS)
+        Swipe(moved: { dx in
+            let edge = (index == 0 && dx > 0) || (index == m.pictures.count - 1 && dx < 0)
+            slide = edge ? dx / 3 : dx
+        }, ended: { dx, flung in
+            let by = dx < -width * 0.2 || flung < -width * 0.5 ? 1 : dx > width * 0.2 || flung > width * 0.5 ? -1 : 0
+            let to = min(max(index + by, 0), m.pictures.count - 1)
+            withAnimation(.snappy) {
+                start = m.pictures[to].id
+                slide = 0
+            }
+        })
+        #else
+        Swipe(moved: { _ in }, ended: { _, _ in })
+        #endif
     }
 
     #if os(macOS)
@@ -231,10 +329,97 @@ struct PictureViewer: View {
     #endif
 }
 
+/// What the microphone and the keyboard under a picture do: start his message about it, to whom it was from.
+struct ViewerReply {
+    enum Way { case talk, type }
+    /// Who sent the picture: the microphone says it to VoiceOver.
+    let to: ChatMessage
+    /// `drawn`: the picture with his lines, when he drew on it; nothing for the picture as it is.
+    let start: (Way, _ drawn: Data?) -> Void
+    init(to: ChatMessage, _ start: @escaping (Way, Data?) -> Void) {
+        (self.to, self.start) = (to, start)
+    }
+}
+
+/// The bar above a picture shown full screen: a solid strip of its own, so its buttons are never taken for the
+/// picture's. Close on the left, the picture's tools on the right.
+struct ViewerTopBar<Tools: View>: View {
+    let close: () -> Void
+    @ViewBuilder let tools: Tools
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button(action: close) { ViewerGlyph(symbol: "xmark") }
+                .buttonStyle(.plain).accessibilityLabel("Close").tip("Close")
+            Spacer(minLength: 8)
+            tools
+        }
+        .padding(.horizontal, 8).padding(.vertical, 2)
+        .frame(maxWidth: .infinity)
+        .background(Palette.ground.ignoresSafeArea(edges: .top))
+        .overlay(alignment: .bottom) { Rectangle().fill(Palette.raised).frame(height: 1) }
+    }
+}
+
+/// The bar under a picture shown full screen: the microphone, and the keyboard to its right. With several
+/// pictures, which one is shown, above them.
+struct ViewerReplyBar: View {
+    @EnvironmentObject var model: RadioModel
+    let reply: ViewerReply
+    /// How many pictures, and which is shown.
+    var dots: (count: Int, shown: Int)?
+    /// The listening model he chose is getting ready and nothing else can hear him: it opens nothing, and looks it.
+    private var waiting: Bool { !model.micOpens && !model.listening }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            if let dots {
+                HStack(spacing: 7) {
+                    ForEach(0..<dots.count, id: \.self) { i in
+                        Circle().fill(Palette.ink.opacity(i == dots.shown ? 0.9 : 0.3)).frame(width: 7, height: 7)
+                    }
+                }
+                .accessibilityHidden(true)
+            }
+            HStack(spacing: 22) {
+                // as wide as the keyboard, so the microphone is in the middle
+                Color.clear.frame(width: 56, height: 56)
+                Button { reply.start(.talk, nil) } label: {
+                    Image(systemName: "mic.fill").font(.system(size: 28, weight: .semibold)).foregroundStyle(waiting ? Palette.soft : Palette.ground)
+                        .frame(width: 76, height: 76).background(waiting ? Palette.raised : Palette.ink, in: Circle())
+                }
+                .buttonStyle(.plain).disabled(waiting).accessibilityIdentifier("viewer-mic")
+                .accessibilityLabel(reply.to.his ? labelWords(label: .talk) : "Talk to \(reply.to.from) about this picture")
+                .tip(reply.to.his ? labelWords(label: .talk) : "Talk to \(reply.to.from) about this picture")
+                Button { reply.start(.type, nil) } label: {
+                    Image(systemName: "keyboard").font(.system(size: 20, weight: .semibold)).foregroundStyle(Palette.ink)
+                        .frame(width: 56, height: 56).background(Palette.raised, in: Circle())
+                }
+                .buttonStyle(.plain).accessibilityIdentifier("viewer-type").accessibilityLabel("Type").tip("Type")
+            }
+        }
+        .padding(.top, 12).padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
+        .background(Palette.ground.ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) { Rectangle().fill(Palette.raised).frame(height: 1) }
+    }
+}
+
+/// What a page does with a drag sideways: hands it to the viewer, which moves the pages along.
+struct Swipe {
+    /// How far across, so far.
+    let moved: (CGFloat) -> Void
+    /// Let go: how far it went, and how far it would have gone at the speed it was let go.
+    let ended: (_ moved: CGFloat, _ flung: CGFloat) -> Void
+}
+
 private struct Zoomable: View {
     let m: ChatMessage
     let p: ChatPicture
+    /// It is the page shown: once it is not, it is back to its whole size.
+    let current: Bool
     @Binding var pull: CGFloat
+    let swipe: Swipe
     let close: () -> Void
     /// Which way this drag started: up or down takes the picture away, sideways is left to the page swipe.
     @State private var upDown: Bool?
@@ -244,7 +429,7 @@ private struct Zoomable: View {
     @State private var rested: CGSize = .zero
 
     var body: some View {
-        PictureImage(m: m, p: p, side: 1600, fill: false)
+        PictureImage(m: m, p: p, side: PictureLoader.fullSide, fill: false, full: true)
             .scaleEffect(scale).offset(offset)
             .offset(y: pull).scaleEffect(1 - min(abs(pull) / 1600, 0.12))
             .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
@@ -253,15 +438,21 @@ private struct Zoomable: View {
                 if scale == 1 { withAnimation(.snappy) { offset = .zero }; rested = .zero }
             })
             // zoomed in, a drag moves the picture. Not zoomed, a drag up or down takes it away and closes the
-            // viewer; a sideways one belongs to the page swipe and is left alone
+            // viewer, and a sideways one goes to the next or previous picture
             .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { g in
                 if scale > 1 {
+                    // a pinch that began as a sideways drag: the pages back where they were
+                    if upDown == false { swipe.moved(0) }
                     offset = CGSize(width: rested.width + g.translation.width, height: rested.height + g.translation.height)
                 } else {
                     if upDown == nil { upDown = abs(g.translation.height) > abs(g.translation.width) }
-                    if upDown == true { pull = g.translation.height }
+                    if upDown == true { pull = g.translation.height } else { swipe.moved(g.translation.width) }
                 }
             }.onEnded { g in
+                if upDown == false {
+                    upDown = nil
+                    swipe.ended(scale > 1 ? 0 : g.translation.width, scale > 1 ? 0 : g.predictedEndTranslation.width)
+                }
                 if scale > 1 { rested = offset; return }
                 let going = upDown == true && (abs(pull) > 110 || abs(g.predictedEndTranslation.height) > 500)
                 upDown = nil
@@ -277,6 +468,13 @@ private struct Zoomable: View {
             }
             // one tap anywhere closes it; SwiftUI waits a moment first to see whether it is the first of two
             .onTapGesture { close() }
+            .onChange(of: current) { _, now in
+                guard !now else { return }
+                scale = 1
+                settled = 1
+                offset = .zero
+                rested = .zero
+            }
     }
 }
 
@@ -292,6 +490,7 @@ private struct VideoPage: View {
     /// It is the page he is on: only that one plays.
     let current: Bool
     @Binding var pull: CGFloat
+    let swipe: Swipe
     let close: () -> Void
     @State private var upDown: Bool?
     @State private var player: AVPlayer?
@@ -335,11 +534,16 @@ private struct VideoPage: View {
         }
         .offset(y: pull).scaleEffect(1 - min(abs(pull) / 1600, 0.12))
         .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
-        // a drag up or down takes it away and closes the viewer; a sideways one belongs to the page swipe
+        // a drag up or down takes it away and closes the viewer; a sideways one goes to the next or previous
         .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { g in
             if upDown == nil { upDown = abs(g.translation.height) > abs(g.translation.width) }
-            if upDown == true { pull = g.translation.height }
+            if upDown == true { pull = g.translation.height } else { swipe.moved(g.translation.width) }
         }.onEnded { g in
+            if upDown == false {
+                upDown = nil
+                swipe.ended(g.translation.width, g.predictedEndTranslation.width)
+                return
+            }
             let going = upDown == true && (abs(pull) > 110 || abs(g.predictedEndTranslation.height) > 500)
             upDown = nil
             if going { close() } else { withAnimation(.snappy) { pull = 0 } }
@@ -363,7 +567,7 @@ private struct VideoPage: View {
                     }
                     Text(time(length)).font(.system(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(.white.opacity(0.8))
                 }
-                .padding(.horizontal, 16).padding(.bottom, 150).opacity(1 - min(abs(pull) / 260, 1))
+                .padding(.horizontal, 16).padding(.bottom, 12).opacity(1 - min(abs(pull) / 260, 1))
             }
         }
         .onAppear {

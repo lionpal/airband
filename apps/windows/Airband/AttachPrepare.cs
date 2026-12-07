@@ -16,6 +16,9 @@ namespace Airband;
 /// why not, in words for him.
 sealed record Made(string File, string Name, string? Still, uint Width, uint Height, double? Seconds, string? Why = null)
 {
+    /// A photo: the photo itself, kept beside it under a name of its own, and its size in pixels. His line and the
+    /// viewer show it, as sharp as it was sent; the small picture alone showed it blurred full size.
+    public (string Path, uint Width, uint Height)? Whole { get; init; }
     public static Made Not(string why) => new("", "", null, 0, 0, null, why);
     public bool Failed => Why != null;
 }
@@ -67,7 +70,10 @@ static class Prepare
         var file = Path.Combine(Folder, $"{Guid.NewGuid():N}-{name}");
         await File.WriteAllBytesAsync(file, shrunk.Jpeg);
         var (still, width, height) = await Still(file, shrunk.Thumb);
-        return new Made(file, name, still, width, height, null);
+        var whole = file + ".photo.jpg";
+        await File.WriteAllBytesAsync(whole, shrunk.Jpeg);
+        var (w, h) = await Size(shrunk.Jpeg);
+        return new Made(file, name, still, width, height, null) { Whole = w > 0 ? (whole, w, h) : null };
     }
 
     /// A video made smaller, to the size the core says; `kept` is the part to send, in seconds (nothing sends all
@@ -202,17 +208,24 @@ static class Prepare
     {
         var still = file + ".still.jpg";
         await File.WriteAllBytesAsync(still, jpeg);
+        var (width, height) = await Size(jpeg);
+        return (still, width, height);
+    }
+
+    /// A picture's size in pixels, upright: nothing when it cannot be read.
+    static async Task<(uint, uint)> Size(byte[] jpeg)
+    {
         try
         {
             using var stream = new InMemoryRandomAccessStream();
             await stream.WriteAsync(jpeg.AsBuffer());
             stream.Seek(0);
             var decoder = await BitmapDecoder.CreateAsync(stream);
-            return (still, decoder.OrientedPixelWidth, decoder.OrientedPixelHeight);
+            return (decoder.OrientedPixelWidth, decoder.OrientedPixelHeight);
         }
         catch (Exception e) when (e is System.Runtime.InteropServices.COMException or ArgumentException)
         {
-            return (still, 0, 0);
+            return (0, 0);
         }
     }
 
@@ -301,6 +314,7 @@ static class Prepare
             {
                 File.Delete(path);
                 File.Delete(path + ".still.jpg");
+                File.Delete(path + ".photo.jpg");
             }
         }
         catch (IOException) { }

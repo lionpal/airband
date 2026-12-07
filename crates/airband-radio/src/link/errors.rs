@@ -51,8 +51,9 @@ use airband_core::schema::Older;
 use crate::engines::DeviceKind;
 
 /// The kind of device the app runs on, as its desk was opened ([`runs_on`]): what it is called where an error
-/// names it ("pair this PC again"). An error is made far from any desk, and an app runs one desk, so it is kept
-/// for the whole app. A phone until a desk says otherwise.
+/// names it ("pair this PC again"), and whether the line above a desktop's buttons says tap or click. An error
+/// is made far from any desk, and an app runs one desk, so it is kept for the whole app. A phone until a desk
+/// says otherwise.
 static THIS_DEVICE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// This app runs on `kind`: errors name it so from now on.
@@ -63,7 +64,7 @@ pub(crate) fn runs_on(kind: DeviceKind) {
     }
 }
 
-fn this_device() -> DeviceKind {
+pub(crate) fn this_device() -> DeviceKind {
     match THIS_DEVICE.load(std::sync::atomic::Ordering::Relaxed) {
         x if x == DeviceKind::Mac as u8 => DeviceKind::Mac,
         x if x == DeviceKind::Pc as u8 => DeviceKind::Pc,
@@ -170,7 +171,9 @@ impl LinkError {
             LinkError::Refused(Refusal::NotNow { reason }) => format!("your computer could not do it just now: {reason}"),
             LinkError::Refused(Refusal::TooBig) => "it is more than your computer takes in one message".into(),
             LinkError::Refused(Refusal::Gone) => "your computer no longer has what it names".into(),
-            LinkError::Refused(Refusal::NotAllowed) => format!("your computer does not let {this} do that"),
+            // a tower from before the words gave none
+            LinkError::Refused(Refusal::NotAllowed { reason }) if reason.is_empty() => format!("your computer does not let {this} do that"),
+            LinkError::Refused(Refusal::NotAllowed { reason }) => format!("your computer does not let {this} do that: {reason}"),
             LinkError::Refused(Refusal::NotPaired) => format!("your computer no longer knows {this}; pair it again"),
             // trouble of its own, which may pass: not a no
             LinkError::Trouble(status @ 500..=599) => format!("your computer ran into trouble with it ({status})"),

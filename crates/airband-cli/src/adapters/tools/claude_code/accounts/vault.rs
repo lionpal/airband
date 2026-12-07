@@ -198,7 +198,7 @@ impl Vault for Files {
             let file = self.login_file(item)?;
             // whole or not at all, and as private as it was; a new one private to him
             let written = if file.exists() { airband_io::files::write_keeping(&file, data) } else { config::write_private(&file, data) };
-            written.map_err(|e| format!("{}: {e}", file.display()))?;
+            written.map_err(|e| held_open(&file, &e).unwrap_or_else(|| format!("{}: {e}", file.display())))?;
         }
         match self.read(item, account)? {
             Some(back) if back == data => Ok(()),
@@ -216,6 +216,13 @@ impl Vault for Files {
         let file = self.login_file(item)?;
         airband_io::files::remove(&file).map_err(|e| format!("{}: {e}", file.display()))
     }
+}
+
+/// On Windows a file another program holds open without sharing its deletion (an editor, a backup or a scanner;
+/// Claude Code itself shares it) cannot be replaced, and Windows says only that access is denied: he is told what
+/// most likely holds it and what to do. Nothing for any other trouble.
+fn held_open(file: &std::path::Path, e: &std::io::Error) -> Option<String> {
+    (cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied).then(|| format!("another program has {} open, or it may not be written ({e}). Close what has it open and switch again.", file.display()))
 }
 
 /// Logins kept in memory, for the tests.

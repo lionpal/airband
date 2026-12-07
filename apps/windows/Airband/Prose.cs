@@ -1,8 +1,8 @@
 // What an agent wrote, drawn: the core reads the Markdown (`prose`, the one reader every app uses) and this lays
 // its blocks out. `Blocks` draws everything as the Mac's Prose.swift does: headings, lists inside lists, tasks,
 // tables, quotes, rules and code (inside a line, on a raised ground), a wide table or block of code scrolling
-// sideways by itself. `Block` is the compact form a small box draws (the grid's), one RichTextBlock cut to a few
-// lines; `Plain` is the short version of a line.
+// sideways by itself. `Block` is the compact form a question draws, one RichTextBlock cut to a few lines; `Line`
+// is the short version of a line (a chat row's, a grid tile's), in its styles, and `Plain` the same with none.
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -140,6 +140,27 @@ static class ProseView
         IsTextSelectionEnabled = true,
         Foreground = Palette.Brush(colour),
     };
+
+    /// The short version of a line, as the Mac draws it: code, bold, italic, struck out and links in their styles,
+    /// its line breaks kept, and nothing made a block (the core's `prose_line`). Cut to `maxLines` with an ellipsis.
+    public static RichTextBlock Line(string text, double size, Windows.UI.Color colour, int maxLines = 0, bool select = true)
+    {
+        var block = new RichTextBlock
+        {
+            FontSize = size,
+            LineHeight = size * 1.4,
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = maxLines,
+            TextTrimming = maxLines > 0 ? TextTrimming.CharacterEllipsis : TextTrimming.None,
+            IsTextSelectionEnabled = select,
+            Foreground = Palette.Brush(colour),
+        };
+        var p = new Paragraph();
+        var code = Into(p.Inlines, AirbandRadioMethods.ProseLine(text), size);
+        block.Blocks.Add(p);
+        Rewritten.RaiseCode(block, code);
+        return block;
+    }
 
     public static FrameworkElement Blocks(string text, double size = 15, Windows.UI.Color? colour = null) =>
         Of(AirbandRadioMethods.Prose(text), size, colour ?? Palette.Soft, 0, 12);
@@ -284,6 +305,16 @@ static class ProseView
         var block = new RichTextBlock { FontSize = size, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Foreground = Palette.Brush(colour), LineHeight = size * 1.42 };
         if (weight is { } w) block.FontWeight = w;
         var p = new Paragraph();
+        var code = Into(p.Inlines, spans, size);
+        block.Blocks.Add(p);
+        // on a raised ground (Rewritten.cs)
+        Rewritten.RaiseCode(block, code);
+        return block;
+    }
+
+    /// Words in their styles added to `into`; what of them is code, for a ground to be raised under it.
+    static List<Run> Into(InlineCollection into, IEnumerable<ProseSpan> spans, double size)
+    {
         var code = new List<Run>();
         foreach (var s in spans)
         {
@@ -297,13 +328,10 @@ static class ProseView
                 a.Foreground = Palette.Brush(Link);
                 a.UnderlineStyle = UnderlineStyle.Single;
                 a.Inlines.Add(run);
-                p.Inlines.Add(a);
+                into.Add(a);
             }
-            else p.Inlines.Add(run);
+            else into.Add(run);
         }
-        block.Blocks.Add(p);
-        // on a raised ground (Rewritten.cs)
-        Rewritten.RaiseCode(block, code);
-        return block;
+        return code;
     }
 }

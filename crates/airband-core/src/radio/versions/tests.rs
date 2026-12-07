@@ -3,7 +3,7 @@ use crate::ids::{QuestionId, TeamId};
 
 /// A feed with every field said and every list holding one, so its JSON shows every key a tower can send. Each
 /// type is written whole, with no `..`: a new field does not build until it is said here.
-fn full() -> Feed {
+pub(crate) fn full() -> Feed {
     let message = Message {
         seq: 1,
         id: "m1".into(),
@@ -35,9 +35,13 @@ fn full() -> Feed {
         not_read: Some(NotRead::Routine),
         news: true,
         note: Some(Note::Moved),
-        peer: Some(PeerLine { thread: "c1".into(), agent: Some("a1".into()), own_answer: true, wrote: true, writer: Some(PeerEnd { computer: "mac".into(), agent: "shop one".into(), id: Some("a1".into()), here: true }), reader: Some(PeerEnd { computer: "pc".into(), agent: "web one".into(), id: None, here: false }) }),
+        peer: Some(PeerLine { thread: "c1".into(), agent: Some("a1".into()), own_answer: true, wrote: true, writer: Some(PeerEnd { computer: "mac".into(), agent: "shop one".into(), id: Some("a1".into()), here: true, badge: Some("S1".into()), colour: Some(2) }), reader: Some(PeerEnd { computer: "pc".into(), agent: "web one".into(), id: None, here: false, ..PeerEnd::default() }) }),
         whole: true,
         ended: Some(LeaveEnded { how: RequestEnded::Allowed, asked: "Wants to run `make`.".into(), on: Some(crate::join::ClientKind::Mac), harness: "claude-code".into() }),
+        transfer: Some(crate::peer::files::PeerTransfer { from: PeerParty { computer: "mac".into(), agent: "shop one".into() }, to: PeerParty { computer: "pc".into(), agent: "web one".into() }, count: 1, files: vec![crate::peer::files::TransferFile { name: "notes.txt".into(), bytes: 1, kind: crate::peer::files::FileKind::File }], secret: true, answer: true }),
+        secret_send: Some(crate::peer::files::SecretSend { approval: "ap1".into(), files: vec![crate::peer::files::SecretFile { name: "env".into(), bytes: 1, sha256: "00".into() }], marked: true, from: PeerParty { computer: "mac".into(), agent: "shop one".into() }, to: PeerParty { computer: "pc".into(), agent: "web one".into() }, reason: "r".into(), expires: 1 }),
+        call: Some(crate::tool_call::ToolCall::new(Some("db"), "drop", serde_json::json!({ "table": "orders" }))),
+        account: Some(crate::failure::AccountProblem::UsageLimit),
     };
     let roster = RosterEntry {
         id: "a1".into(),
@@ -66,6 +70,7 @@ fn full() -> Feed {
         team_key: Some(crate::routing::TeamKey::Remote("github.com/him/shop".into())),
         folder_key: Some(crate::routing::TeamKey::Folder("work/shop".into())),
         team_colour: Some(2),
+        numbered_at: Some(7),
     };
     let reply = Reply {
         say: "x".into(),
@@ -97,6 +102,7 @@ fn full() -> Feed {
         open: vec!["m1".into()],
         roster_rev: 1,
         answers: vec![Settled { id: "u1".into(), outcome: Outcome::Answered { reply } }],
+        log: "a1b2c3d4e5f60718".into(),
     }
 }
 
@@ -151,7 +157,7 @@ fn a_radio_of_version_8_is_never_sent_a_field_8_does_not_have() {
     // and what 9 added is sent to a radio of 9
     let mut nine = std::collections::BTreeSet::new();
     keys(&serde_json::to_value(full().in_version(9)).unwrap(), "", &mut nine);
-    for added in ["answers[].reply.effect", "answers[].reply.stale_answer", "answers[].reply.ask_all", "roster[].stops", "roster[].taking_over", "roster[].gives_back", "roster[].settings", "roster[].archived", "roster[].hidden", "roster[].renames", "roster[].takes_over", "roster[].callsign.with_team", "roster[].team_key", "roster[].team_key.remote", "roster[].folder_key", "roster[].folder_key.folder", "roster[].team_colour", "messages[].multiple", "messages[].peer", "messages[].peer.thread", "messages[].peer.agent", "messages[].peer.own_answer", "messages[].whole", "messages[].ended", "messages[].ended.how", "messages[].ended.asked", "messages[].ended.on", "messages[].ended.harness"] {
+    for added in ["answers[].reply.effect", "answers[].reply.stale_answer", "answers[].reply.ask_all", "roster[].stops", "roster[].taking_over", "roster[].gives_back", "roster[].settings", "roster[].archived", "roster[].hidden", "roster[].renames", "roster[].takes_over", "roster[].callsign.with_team", "roster[].team_key", "roster[].team_key.remote", "roster[].folder_key", "roster[].folder_key.folder", "roster[].team_colour", "messages[].multiple", "messages[].peer", "messages[].peer.thread", "messages[].peer.agent", "messages[].peer.own_answer", "messages[].peer.writer.badge", "messages[].peer.writer.colour", "messages[].whole", "messages[].ended", "messages[].ended.how", "messages[].ended.asked", "messages[].ended.on", "messages[].ended.harness", "messages[].call", "messages[].call.server", "messages[].call.tool", "messages[].call.input", "messages[].account"] {
         assert!(nine.contains(added), "a feed in version 9 leaves out {added}");
     }
 }

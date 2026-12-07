@@ -139,3 +139,66 @@ fn a_team_unknown_or_the_agents_own_name_is_not_shown() {
     let own = feed.iter().find(|m| m.id == "own").unwrap();
     assert_eq!((own.writer.name.as_str(), own.writer.team.as_deref()), ("mcat", None), "never \"mcat · mcat\"");
 }
+
+/// One end of a line between agents with the badge and team colour the tower gave it when it wrote the line.
+fn marked(computer: &str, agent: &str, id: &str, here: bool, badge: &str, colour: u8) -> serde_json::Value {
+    serde_json::json!({ "computer": computer, "agent": agent, "id": id, "here": here, "badge": badge, "colour": colour })
+}
+
+/// Two agents on one computer: the line one wrote to the other, as that computer's tower writes it now, names
+/// both by id, and each end is headed by its badge on its team's colour. (Its answer is the other agent's own
+/// line, which its chat already has.)
+#[test]
+fn a_line_between_two_agents_on_one_computer_has_both_badges() {
+    let asked = wire("ask", "mini · shop one → mini · web one", None, Some(serde_json::json!({ "thread": "th", "agent": "shop one", "wrote": true, "writer": end("mini", "shop one", Some("shop one"), true), "reader": end("mini", "web one", Some("web one"), true) })));
+    let desk = coloured(vec![station("mini", 1, &[("shop one", "shop"), ("web one", "web")], vec![asked])]);
+    let m = looked(&desk, None, None).feed.into_iter().find(|m| m.id == "ask").unwrap();
+    let reader = m.reader.unwrap();
+    assert!(!m.writer.badge.is_empty() && m.writer.colour.is_some(), "its writer's badge");
+    assert_eq!((reader.agent.as_deref(), reader.badge.is_empty(), reader.colour.is_some()), (Some("web one"), false, true), "its reader's badge");
+}
+
+/// An agent at either end that is archived or hidden on a computer he has is still known: its badge and its
+/// team's colour, as for any agent the desk has.
+#[test]
+fn an_archived_or_hidden_agent_at_an_end_keeps_its_badge() {
+    let line = wire("ask", "mini · shop one → win · web one", None, Some(serde_json::json!({ "thread": "th", "agent": "shop one", "wrote": true, "writer": end("mini", "shop one", Some("shop one"), true), "reader": end("win", "web one", Some("web one"), false) })));
+    let desk = coloured(vec![station("mini", 1, &[("shop one", "shop")], vec![line]), station("win", 2, &[("web one", "web")], Vec::new())]);
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        for a in state.computers_mut().flat_map(|s| s.agents.iter_mut()) {
+            (a.archived, a.hidden) = (a.id == "shop one", a.id == "web one");
+        }
+        state.changed();
+    }
+    let m = looked(&desk, None, None).feed.into_iter().find(|m| m.id == "ask").unwrap();
+    let reader = m.reader.unwrap();
+    assert!(!m.writer.badge.is_empty() && m.writer.colour.is_some(), "the archived writer");
+    assert!(!reader.badge.is_empty() && reader.colour.is_some(), "the hidden reader");
+}
+
+/// An agent no computer he has knows any more (it ended long ago) is headed by the badge and team colour its
+/// tower gave it on the line, from whichever copy of the line carries them. One no copy marks has none.
+#[test]
+fn an_agent_long_gone_is_headed_by_the_badge_its_line_carries() {
+    // the lab computer's agent ended: the mini's copy has only its id, the lab's copy its badge and colour
+    let on_mini = wire("ask", "lab · data one → mini · shop one", None, Some(serde_json::json!({ "thread": "th", "agent": "shop one", "writer": end("lab", "data one", Some("data one"), false), "reader": end("mini", "shop one", Some("shop one"), true) })));
+    let on_lab = wire("ask", "lab · data one → mini · shop one", None, Some(serde_json::json!({ "thread": "th", "agent": "data one", "wrote": true, "writer": marked("lab", "data one", "data one", true, "D1", 3), "reader": end("mini", "shop one", None, false) })));
+    let desk = coloured(vec![station("mini", 1, &[("shop one", "shop")], vec![on_mini.clone()]), station("lab", 2, &[], vec![on_lab.clone()])]);
+    let m = looked(&desk, None, None).feed.into_iter().find(|m| m.id == "ask").unwrap();
+    assert_eq!((m.writer.agent.as_deref(), m.writer.name.as_str(), m.writer.badge.as_str(), m.writer.colour), (Some("data one"), "data one", "D1", Some(3)));
+    assert!(!m.reader.unwrap().badge.is_empty(), "the agent the desk has, as it is now");
+    // the lab's copy alone
+    let desk = coloured(vec![station("mini", 1, &[("shop one", "shop")], Vec::new()), station("lab", 2, &[], vec![on_lab])]);
+    let m = looked(&desk, None, None).feed.into_iter().find(|m| m.id == "ask").unwrap();
+    assert_eq!((m.writer.badge.as_str(), m.writer.colour), ("D1", Some(3)));
+    // a colour past the end of this device's list counts round
+    let far = wire("far", "lab · data one → mini · shop one", None, Some(serde_json::json!({ "thread": "th", "agent": "shop one", "writer": marked("lab", "data one", "data one", false, "D1", 9), "reader": end("mini", "shop one", Some("shop one"), true) })));
+    let desk = coloured(vec![station("mini", 1, &[("shop one", "shop")], vec![far])]);
+    let m = looked(&desk, None, None).feed.into_iter().find(|m| m.id == "far").unwrap();
+    assert_eq!(m.writer.colour, Some(3));
+    // the mini's copy alone, which marks nothing: a name and no badge
+    let desk = coloured(vec![station("mini", 1, &[("shop one", "shop")], vec![on_mini])]);
+    let m = looked(&desk, None, None).feed.into_iter().find(|m| m.id == "ask").unwrap();
+    assert_eq!((m.writer.badge.as_str(), m.writer.colour), ("", None));
+}

@@ -9,6 +9,14 @@ use on_disk::{Chat, Outbox};
 /// A typed message that has not got through after this long is dropped and he is told. An instruction that
 /// arrives hours late, after things have moved on, is worse than one that never arrives.
 pub(crate) const OUTBOX_EXPIRY_MS: u64 = 30 * 60 * 1000;
+/// Something his computer has taken and has not said what came of in this long is not delivered: it answers what
+/// he says in a second or two, and in a minute when a model has to work out who it is for.
+pub(crate) const UNSETTLED_FOR_MS: u64 = 5 * 60 * 1000;
+/// Something his computer handed to an agent's tool is asked after this long at most. By then his computer has
+/// answered it, and answered it again each time it was asked, with the same answer: the tool has yet to say.
+/// What it says still reaches his line in the chat (held at the computer, turned away), which is where the rest
+/// of it shows; the phone stops asking, and the line stops showing as on its way.
+pub(crate) const HANDED_FOR_MS: u64 = 5 * 60 * 1000;
 /// How many chat messages are kept on the device, to show at once when the app opens with no connection.
 pub(crate) const HISTORY_KEEP: usize = 300;
 
@@ -38,6 +46,9 @@ pub(crate) struct Saved {
     /// Where the computer last said it can be reached without the relay: tried from the first request after a
     /// launch, alongside the relay, so a phone on its network is answered straight from the start.
     pub(crate) direct: Vec<String>,
+    /// Which chat the computer keeps, as it last said (`Feed::log`): another one means the lines kept here are
+    /// not its own. Empty until a tower says.
+    pub(crate) log: String,
 }
 
 /// What it costs him when what he sends (`outbox`), the chat (`chat`) or both could not be kept.
@@ -85,6 +96,9 @@ impl crate::kept::Rejoin for Saved {
         if !since.direct.is_empty() {
             self.direct = since.direct;
         }
+        if !since.log.is_empty() {
+            self.log = since.log;
+        }
     }
 }
 
@@ -114,6 +128,9 @@ impl Store {
         let (outbox, mut outbox_file) = crate::kept::File::<Outbox>::open(data_dir, "outbox.json", "What you sent that has not gone yet", "");
         tell(outbox_file.opened.take().map(|d| d.told(on)));
         let mut saved = Saved { outbox: outbox.into_outgoing(), ..Saved::default() };
+        // a build before this one asked after what it handed over for as long as the app ran: what it kept
+        // that is long since handed over is settled now, so no line of his shows as on its way for hours
+        saved.outbox.retain(|o| !o.handed_long_ago(now_ms()));
         // what a build from before kept of his words beside the chat comes over first, so the chat alone is at
         // stake when a line of it cannot be read
         let (before, done, damaged) = on_disk::before(data_dir, on);
@@ -217,8 +234,8 @@ mod tests {
     fn what_he_said_while_the_file_could_not_be_read_still_goes_once_it_reads() {
         let said = |id: &str| Outgoing::new(id.into(), id.into(), None, None, None, Vec::new(), Vec::new());
         let line = |id: &str, seq: u64, text: &str| -> airband_core::radio::Message { serde_json::from_value(serde_json::json!({ "seq": seq, "id": id, "at": seq, "from": "a", "group": "g", "text": text })).unwrap() };
-        let mut found = Saved { outbox: vec![said("before")], history: vec![line("m1", 1, "old"), line("m2", 2, "kept")], after: 2, rev: 4, radio: "radio-kept".into(), computer: "studio".into(), model: String::new(), relay_knew: false, direct: Vec::new() };
-        let since = Saved { outbox: vec![said("meanwhile"), said("before")], history: vec![line("m1", 1, "new"), line("m3", 3, "since")], after: 3, rev: 6, radio: "radio-new".into(), computer: String::new(), model: String::new(), relay_knew: true, direct: vec!["http://192.168.1.20:7777".into()] };
+        let mut found = Saved { outbox: vec![said("before")], history: vec![line("m1", 1, "old"), line("m2", 2, "kept")], after: 2, rev: 4, radio: "radio-kept".into(), computer: "studio".into(), model: String::new(), relay_knew: false, direct: Vec::new(), log: String::new() };
+        let since = Saved { outbox: vec![said("meanwhile"), said("before")], history: vec![line("m1", 1, "new"), line("m3", 3, "since")], after: 3, rev: 6, radio: "radio-new".into(), computer: String::new(), model: String::new(), relay_knew: true, direct: vec!["http://192.168.1.20:7777".into()], log: String::new() };
         found.rejoin(since);
         assert_eq!(found.outbox.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), ["before", "meanwhile"]);
         assert_eq!(found.history.iter().map(|m| (m.id.as_str(), m.text.as_str())).collect::<Vec<_>>(), [("m1", "new"), ("m2", "kept"), ("m3", "since")]);
@@ -298,6 +315,25 @@ mod tests {
     }
 
     #[test]
+    fn words_a_build_before_kept_as_handed_over_long_ago_are_settled_as_it_opens() {
+        // as 0.9.30 left them on his phone: handed over hours ago, asked after every minute since, and shown as
+        // on their way all that time
+        let dir = folder();
+        let store = Store::open(dir.to_str().unwrap(), None);
+        let hours_ago = now_ms() - 6 * 3600 * 1000;
+        store.change(|s| {
+            s.outbox.push(Outgoing { stage: Stage::Handed, at: hours_ago, ..Outgoing::new("stuck".into(), "Yes".into(), None, None, None, Vec::new(), Vec::new()) });
+            s.outbox.push(Outgoing { stage: Stage::Handed, ..Outgoing::of("handed just now".into()) });
+            s.outbox.push(Outgoing { stage: Stage::Trying, at: hours_ago, ..Outgoing::of("still to go".into()) });
+        });
+        drop(store);
+        let again = Store::open(dir.to_str().unwrap(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+        // the one handed long ago is gone; one just handed is still asked after, and one still to go is kept
+        assert_eq!(waiting(&again).iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>(), ["handed just now", "still to go"]);
+    }
+
+    #[test]
     fn an_outbox_a_newer_build_kept_is_left_exactly_as_it_is() {
         let dir = folder();
         let newer = br#"{"schema":"airband.kept.outbox/2","outbox":{"a":"new shape"}}"#;
@@ -316,12 +352,13 @@ mod tests {
     fn the_outbox_is_kept_in_the_shape_outgoing_has_always_had() {
         use airband_core::radio::{Act, Launch, Missed, NotReachable, Other, Undelivered};
         let mut o = Outgoing::new("id1".into(), "words".into(), Some("re".into()), Some("team".into()), Some("label".into()), vec!["file".into()], vec![Other { id: "a".into(), callsign: "Ace".into(), group: "g".into(), team: airband_core::ids::TeamId::new("t"), badge: "AC".into(), said: "hi".into(), ago: 3 }]);
-        o.act = Some(Act::Launch(Launch { team: airband_core::ids::TeamId::new("t"), tool: Some("tool".into()), model: None, effort: Some("high".into()), task: "do it".into() }));
+        o.act = Some(Act::Launch(Launch { team: airband_core::ids::TeamId::new("t"), tool: Some("tool".into()), model: None, effort: Some("high".into()), task: "do it".into(), settings: Default::default() }));
         o.undelivered = Some(NotDelivered::Agents { why: Undelivered::Missed { missed: vec![Missed { agent: "a".into(), why: NotReachable::TurnedAway }] } });
         o.to = vec!["a".into()];
         o.taken_at = Some(9);
         o.picks = vec![0, 2];
         o.began_after = Some(crate::LastToHim { message: "m1".into(), agent: "a".into() });
+        o.recent = vec![airband_core::radio::RecentLine { agent: Some("a".into()), his: false, to: Vec::new(), said: "142 is up".into(), ago: 30 }, airband_core::radio::RecentLine { agent: None, his: true, to: vec!["a".into()], said: "ok".into(), ago: 5 }];
         let kept = Outbox::of(std::slice::from_ref(&o));
         assert_eq!(serde_json::to_value(&kept.outbox[0]).unwrap(), serde_json::to_value(&o).unwrap());
         let back = kept.into_outgoing().remove(0);

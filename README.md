@@ -2,7 +2,7 @@
 
 <h1 align="center">airband</h1>
 
-<p align="center"><b>Voice-first squad comms for your coding agents.</b><br>Voice channels to manage all your agent teams.</p>
+<p align="center"><b>Voice-first squad comms for your coding agents.</b><br>They reach you on your phone the moment they need you. Just answer out loud.</p>
 
 <p align="center"><a href="https://airband.dev">airband.dev</a> · <a href="https://airband.dev/architecture">How it works</a></p>
 
@@ -10,43 +10,122 @@
   <img src="docs/assets/app.gif" width="360" alt="The feed: agents with short names report one line each, two questions come in with their answers as buttons and one gets answered, and a row of tiles at the bottom shows which agents are working">
 </p>
 
-**Your agent is waiting on you.** It asked a question at 4pm. You answer at 4:01.
+Coding agents work for a while and then stop: with a question, a permission prompt, or a report. Until you look
+at that terminal, nothing moves. Run several and you spend the day checking windows.
 
-**It wrote you a wall of text.** airband shows you the one question in it.
+airband turns that around. Think of air traffic control radio: every agent is on one channel, speaks up when it
+needs you, and you talk back. Its question reaches your phone as one sentence. You answer with a tap or out loud,
+and it carries on. You can be on a walk, in the car, or at your desk with twelve of them going.
 
-**Say your answer out loud.** It goes to the agent it's for.
+- **Never keep an agent waiting.** Its question reaches your phone the moment it asks.
+- **Skip the wall of text.** airband shows you the one thing it needs from you. The whole message is a tap away.
+- **Just say your answer.** It goes to the right agent, without you naming it.
+- **Runs on the plans you already pay for.** Your Claude, ChatGPT or Gemini subscription does the work. airband
+  has no subscription of its own, and no accounts.
+- **Every account and every computer, one chat.** No switching logins, no reconnecting each session.
 
-**Works with Claude Code, Codex, OpenCode and Antigravity CLI.** Keep using them as you do. airband runs next to them.
+It works with Claude Code, Codex, OpenCode and Antigravity CLI (Gemini). You start them the way you always do, in
+your own terminal. The ones you already have running show up.
 
-## What it does
+## Try it
 
-- One feed for every agent on every project: what each one reported, and what each one needs from you.
-- A question arrives as one sentence with its answers as buttons. Tap one, or say it.
-- A report gives the news first and names what was shipped: the commit, the pull request, the build.
-- Talk without naming anyone. Your words go to the agent they are about.
-- Start a new agent by saying what you want: "with Fable high, find out why checkout is slow".
-- Approve or refuse a permission prompt from your phone.
-- See each team's state at a glance, and what each agent is doing right now.
-- An agent long at work gets a one-line note when it does something you would look for.
-- Pictures an agent sends you come with its message. Keys and tokens in a message are masked.
-- Several Claude accounts: see how much of each is used, and switch every running session with one tap.
-- Read aloud when you can't look, with the speaker button beside the microphone.
+1. On your Mac or Linux computer, in a terminal: `curl -fsSL https://airband.dev/install.sh | sh`
+   (on Windows, in PowerShell: `irm https://airband.dev/install.ps1 | iex`)
+2. On your iPhone or iPad, get [the app](https://apps.apple.com/app/id6836560813).
+3. Scan the code your computer shows.
+
+The details, and the other ways to install, are [further down](#install).
+
+## What you can do with it
+
+- **Answer a question.** It arrives as one sentence with its answers as buttons. Tap one, or say it.
+- **Approve a command.** "May I run this?" reaches you with Allow and Deny.
+- **Talk to one agent, or to all of them.** Tap a message and what you say next goes to the agent that wrote it.
+  With nothing picked, airband works out who you mean, and asks when it can't tell.
+- **Start a new agent.** Say what you want done and in which project: "with Fable high, find out why checkout is
+  slow".
+- **Poke.** One tap tells every agent that stopped halfway to keep going.
+- **Listen instead of looking.** Turn on the speaker and it works like a call with your agents: each speaks up
+  when it needs something. With CarPlay it is on the car's screen, hands-free.
+- **Use several Claude accounts.** See how much of each is used, and move every running session to another with
+  one tap.
+- **Use several computers.** Pair the app with each one and they show as one chat, each message marked with its
+  computer. Your answer goes back to the computer that asked.
+- **Let your agents ask each other.** With airband on more than one computer, the agent on your laptop can have
+  the Mac mini run the tests and get the results back. This is experimental and off until you turn it on. Every
+  message between them shows in your chat, and a permission prompt still comes to you.
 
 ## How it works
 
-A small program, airband, runs on your computer next to your agents. It hears from them through
-the ways each coding tool already has of reporting, decides what is worth your attention, and cuts it to a
-line. Your phone pairs with it.
+There are three pieces.
 
-Messages between the two are end-to-end encrypted. On the same network the phone talks to your computer
-directly. Anywhere else it goes through airband's relay, which cannot read them. You can turn the relay off
-and pair the phone directly with your computer.
+| Piece | Where it runs | What it does |
+|---|---|---|
+| The tower (the `airband` command) | Each computer your agents run on | Hears from your coding tools through the hooks each of them already has, writes the short version of each message, keeps the chat, and hands your answers to the right agent. |
+| The app | Your iPhone or iPad, your Mac, your Windows PC | Shows the chat, listens to you and speaks to you. |
+| The relay | relay.airband.dev, or your own | Carries sealed messages between an app and a tower when they are not on the same network. Optional. |
 
-It is one Rust program and uses about 22 MB of memory.
+The tower is one file of about 15 MB and uses about 22 MB of memory, however many agents you run. It does not sit
+between you and your agents: quit it and they keep working exactly as before. You just stop hearing from them.
+
+One question, start to finish:
+
+1. The agent stops. Its coding tool tells the tower.
+2. The tower reads it. A small, fast model turns a screen of text into one sentence and decides whether it needs
+   you or is only news.
+3. It reaches your phone. If the app is closed, as a notification.
+4. You answer. Tap a button, type, or talk. Speech becomes text on the phone.
+5. The agent gets your words as your turn, in its own session, as if you had typed them there.
+
+[How it works](https://airband.dev/architecture) on the website has the drawings and the rest.
+
+## Private by design
+
+Only your apps and your computers can read what your agents say and what you answer. Not us, not the relay, not
+Apple. You choose how they connect when you pair.
+
+**With the relay.** It works anywhere, and you get notifications. At home the app connects directly to your
+computer. Away, messages go through the relay, end-to-end encrypted, so it carries what it cannot open.
+Notifications come through Apple sealed the same way.
+
+**Without the relay.** Nothing of yours goes through our servers. The app only ever connects directly to your
+computer: on the same Wi-Fi, or anywhere if both are on Tailscale. There are no notifications this way, since
+those need the relay to reach Apple. Run `airband relay off` before you pair.
+
+Either way:
+
+- The code you scan holds a random 32-byte secret, and every message is sealed with keys made from it. It never
+  crosses a network. Treat it like a password.
+- With the speech models that run on the phone, your voice never leaves it.
+- Keys and tokens an agent prints are masked before they reach an app.
+- There are no accounts and no analytics.
+- It is all here, the relay included. You can run the relay yourself.
+
+### Using it at work
+
+Whether a phone may reach a work computer at all is your company's decision. What airband adds to that picture is
+small: one program on the computer, run as you, that sends sealed messages to the apps you paired and to nothing
+else. The strictest setup is `airband relay off`, a reading model on the computer itself (`airband setup`), and the
+speech models that run on the phone. Then the only thing that leaves your devices is what your coding agents send
+their own providers. The full list for a security review is at
+[airband.dev/architecture#work](https://airband.dev/architecture#work).
+
+## Bring your own model
+
+airband needs a model for three jobs, and sells you none of them.
+
+| Job | Runs on | What you can use |
+|---|---|---|
+| Reading: turns an agent's long message into one sentence | Your computer | The login you already have for Claude Code, Codex or OpenCode, with no key. Or a key for Anthropic, OpenAI, Google Gemini, Groq or OpenRouter. Or a model on your own machine: Qwen, or anything served by Ollama, LM Studio or llama.cpp. |
+| Listening: turns what you say into text | Your phone | A model on the phone: free, and your voice never leaves it. Or a key for ElevenLabs, OpenAI, Google Gemini, Groq or Azure. |
+| Speaking: reads your agents aloud | Your phone | A model on the phone: free. Or a key for ElevenLabs, OpenAI, Google Gemini or Azure. |
+
+With Claude Code you need no keys at all: until you choose otherwise, airband reads with Claude Haiku, the small,
+cheap model, through the Claude login you already have.
 
 ## Install
 
-You need a Mac, Linux or Windows computer with Claude Code, Codex, OpenCode or Antigravity CLI, and an iPhone. On macOS or Linux:
+You need a Mac, Linux or Windows computer with Claude Code, Codex, OpenCode or Antigravity CLI, and an iPhone or iPad. On macOS or Linux:
 
 ```sh
 curl -fsSL https://airband.dev/install.sh | sh
@@ -80,8 +159,10 @@ would be, so there is no link to the zip.
 
 Each release's list of files is signed with airband's release key, which airband.dev never holds, and the install
 lines and the client's own updates take a download only when that signature holds and the list names it
-([docs/release-signing.md](docs/release-signing.md): from the first release after the key is made). The install script itself comes from airband.dev all the
-same; to check it against the one on GitHub before running it:
+([docs/release-signing.md](docs/release-signing.md): from the first release after the key is made). From then on airband
+also updates itself, about once a day and only once no agent is busy, putting the version before back if the new one
+does not come up (`airband update off` turns that off; [docs/compatibility.md](docs/compatibility.md)). The install
+script itself comes from airband.dev all the same; to check it against the one on GitHub before running it:
 
 ```sh
 curl -fsSL https://airband.dev/install.sh -o install.sh
@@ -197,7 +278,26 @@ airband report --id "$SESSION" --harness codex --terminal tmux --pane "$TMUX_PAN
 
 A deeper integration is one file. See [ARCHITECTURE.md](ARCHITECTURE.md).
 
-## More
+## The code
+
+The rules are written once in Rust. Each app is a thin layer that draws them.
+
+| Folder | What is in it |
+|---|---|
+| `crates/airband-core` | The message formats, pairing and encryption, and the catalog reader. |
+| `crates/airband-io` | Files, the network client and fetching the catalog, so the core touches neither disk nor network. |
+| `catalog` | The data that describes each coding tool, terminal and speech model. Adding one is usually a file here, not code. |
+| `crates/airband-cli` | The `airband` command: the tower and the adapters for each coding tool. Mac, Linux and Windows. |
+| `crates/airband-radio` | Everything an app does that is not drawing: the chat's rules, sending and retrying, listening and speaking. |
+| `apps/apple` | The iPhone, iPad and CarPlay app in Swift, with the Mac app in `apps/apple/Mac`. |
+| `apps/windows` | The Windows app, drawn with WinUI 3. |
+| `crates/airband-relay` | The relay. Run your own with `airband relay <address>`. |
+| `infra`, `site`, `scripts`, `tools` | Hosting, the website and install scripts, and the checks, releases and end-to-end tests. |
+
+airband was built on airband. The agents that wrote it, on a Mac and a Windows PC, were run from a phone, mostly
+by voice, and passed work to each other the way this page describes.
+
+More to read:
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): what each part owns, and where a new thing goes.
 - [docs/protocols.md](docs/protocols.md): the three protocols, in full.
@@ -209,4 +309,4 @@ A deeper integration is one file. See [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ---
 
-airband is not affiliated with Anthropic. Claude is a trademark of Anthropic.
+airband is not affiliated with Anthropic, OpenAI, OpenCode or Google. Claude is a trademark of Anthropic; Codex is a trademark of OpenAI.

@@ -17,6 +17,8 @@ mod projects;
 mod providers;
 mod release;
 mod teammates;
+mod engine;
+mod update;
 mod mcp;
 mod terminal;
 mod tower;
@@ -167,11 +169,13 @@ enum Command {
     Hold,
     Catalog,
     Release,
+    Update,
     Triage,
     Progress,
     Version,
     Wire,
     Peers,
+    Engine,
     Task,
     Cancel,
     Move,
@@ -220,6 +224,7 @@ const COMMANDS: &[Listed] = &[
     Listed { command: Command::Accounts, names: &["accounts"], usage: "accounts", does: "the logins of a coding tool, and which one its agents run under", catalogue: Catalogue::Kept },
     Listed { command: Command::Catalog, names: &["catalog"], usage: "catalog ...", does: "the catalog built into this program: export, sign, check, stamp", catalogue: Catalogue::BuiltIn },
     Listed { command: Command::Release, names: &["release"], usage: "release ...", does: "the signed list of a release's files: list, sign, key, check (scripts/sign-release.sh)", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Update, names: &["update"], usage: "update [status | on | off | now]", does: "whether airband updates itself here (on unless turned off), and how the last look went; now: look now", catalogue: Catalogue::BuiltIn },
     Listed { command: Command::Radio, names: &["radio"], usage: "radio [--link <pairing link>]", does: "a radio in this terminal: transmissions are printed, typed lines are replies (it makes no sound: voice is the phone's)", catalogue: Catalogue::Kept },
     Listed { command: Command::Feed, names: &["feed"], usage: "feed [--team <team> | --agent \"<callsign>\"] [--once] [--json]", does: "the chat in this terminal: every message, cut to a line or two (`--json`: one message a line, as data)", catalogue: Catalogue::Kept },
     Listed { command: Command::Send, names: &["send"], usage: "send \"@shop2 ...\" [--keep-trying [--json]]", does: "say something; @group and @all work too (`--keep-trying --json`: what came of it, as data)", catalogue: Catalogue::Kept },
@@ -227,6 +232,7 @@ const COMMANDS: &[Listed] = &[
     Listed { command: Command::Task, names: &["task"], usage: "task <task> [--wait] [--json]", does: "run by an agent: how a task it sent stands, and its answer", catalogue: Catalogue::BuiltIn },
     Listed { command: Command::Cancel, names: &["cancel"], usage: "cancel <task>", does: "run by an agent: take back a task it sent", catalogue: Catalogue::BuiltIn },
     Listed { command: Command::Peers, names: &["peers"], usage: "peers [off | on | start off | start on | move off | move on] [--json]", does: "your other computers and their agents; off stops messages between this computer and them; start on lets their agents start agents here without asking; move on lets them take sessions from here", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Engine, names: &["engine"], usage: "engine [on | off | run <agent> [words] | event <topic> [words] | recall <words>] [--json]", does: "the agents in airband's memory and their runs; on lets agents defined in memory run (you allow each on your phone)", catalogue: Catalogue::BuiltIn },
     Listed { command: Command::Move, names: &["move"], usage: "move <computer>/<agent> [--workspace] [--into <folder>] [--json]", does: "bring a session here from another of your computers: it carries on here and ends there (--workspace: its branch and uncommitted work come too)", catalogue: Catalogue::BuiltIn },
     Listed { command: Command::Mcp, names: &["mcp"], usage: "mcp", does: "run by a coding tool: the same as tools an agent calls (MCP, on standard input and output)", catalogue: Catalogue::BuiltIn },
     Listed { command: Command::Launch, names: &["launch"], usage: "launch <team> [--tool <id>] [--model <name>] [--effort <name>] [task…]", does: "start a new agent in one of your teams that has an agent here (`airband status` lists them)", catalogue: Catalogue::Kept },
@@ -300,6 +306,7 @@ fn main() {
         Command::Keys => setup::keys(rest),
         Command::Catalog => catalog::command(rest),
         Command::Release => release::command(rest),
+        Command::Update => update::command(rest),
         Command::Setup => words("setup", rest, &[], &["--no-start", install::START_FLAGS[0], install::START_FLAGS[1]]).and_then(|w| install::start_flag(&w).and_then(|at_login| cfg().and_then(|cfg| setup::setup(cfg, !w.is_on("no-start"), at_login)))),
         Command::Model => cfg().and_then(|cfg| commands::model(cfg, rest)),
         Command::Radio => cfg().and_then(|cfg| terminal::run(&cfg, rest)),
@@ -314,6 +321,7 @@ fn main() {
         Command::Cancel => cfg().and_then(|cfg| teammates::cancel(&cfg, rest)),
         Command::Peers => cfg().and_then(|cfg| teammates::peers(cfg, rest)),
         Command::Move => cfg().and_then(|cfg| teammates::move_command(&cfg, rest)),
+        Command::Engine => cfg().and_then(|cfg| engine::command(cfg, rest)),
         Command::Mcp => words("mcp", rest, &[], &[crate::adapters::hooks::OURS]).and_then(|_| cfg().and_then(|cfg| mcp::run(&cfg))),
         Command::Wire => words("wire", rest, &[], &[]).map(|_| println!("{}", wire())),
     };

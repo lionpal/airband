@@ -46,6 +46,8 @@ pub(super) enum Say<'a> {
     FileUnread,
     /// Who his words reached, and who they did not, by name.
     SentTo { sent: &'a [String], failed: &'a [String] },
+    /// His words wait for agents on a choice at their own keyboard (by name), and did not reach others.
+    HeldAtKeyboard { held: &'a [String], failed: &'a [String] },
     /// What to say to start an agent with work to do: in this project, or with none named.
     HowToLaunch(Option<&'a str>),
     /// A project he made is ready, and how to start an agent in it.
@@ -113,10 +115,16 @@ impl Say<'_> {
             Say::VideoUnread => "airband could not read that video.".into(),
             Say::FileUnread => "airband could not read that file.".into(),
             Say::SentTo { sent, failed } => airband_core::radio::rules::sent_to(sent, failed),
+            Say::HeldAtKeyboard { held, failed } => {
+                let waits = format!("Held: {} {} on a choice at the computer. It goes once that\u{2019}s answered.", airband_core::radio::rules::list(held), if held.len() == 1 { "is" } else { "are" });
+                if failed.is_empty() { waits } else { format!("{waits} Could not reach {}.", airband_core::radio::rules::list(failed)) }
+            }
             Say::HowToLaunch(Some(project)) => format!("What should it do? Say launch {project}, then the task."),
             Say::HowToLaunch(None) => "What should it do? Say launch, then the task.".into(),
             Say::ProjectReady(name) => format!("{name} is ready. Say launch {name}, then what it should do."),
             Say::Leave { what, ended } => format!("{}{}", Say::Asked { what }.said(), leave_ending(ended)),
+            // words that end a sentence of their own (a message it would send) take no second stop
+            Say::Asked { what } if what.ends_with(['.', '?', '!', '\u{2026}']) => format!("Wants to {what}"),
             Say::Asked { what } => format!("Wants to {what}."),
             Say::Answered { allow } => airband_core::radio::rules::answered(allow).into(),
             Say::SentToIt => "Sent to it.".into(),
@@ -126,6 +134,50 @@ impl Say<'_> {
                 airband_core::radio::Stale::NotHeld => "Those words are no longer here. Say them again.".into(),
             },
         }
+    }
+}
+
+/// Why the tower does not allow something, said after "your computer does not let this phone do that: " on his
+/// radio (`airband-radio`'s `LinkError`), so in lower case and with no stop, and in the log line that says it
+/// was refused. Never a bare "not allowed": he cannot do anything about a no that does not say why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Shut {
+    /// A route kept per radio, asked by a caller that names none: the tower's own token, without the radio header.
+    NoRadioNamed,
+    /// Adding or removing a client, asked other than sealed with a paired client's key.
+    ClientsSealedOnly,
+    /// Asked with a channel no pairing on this computer has (one unpaired while the request was on its way).
+    NotAClient,
+    /// Introducing his computers to each other, with that turned off here.
+    PeersOff,
+    /// Another computer of his asked for something other than what computers ask of each other.
+    NotForPeers,
+    /// Another computer's request, kept by the relay while this one was away: a computer waits for its answer.
+    NotKeptForPeers,
+    /// A paired radio's sealed request for a route that is not a radio's.
+    NotARadioRoute,
+    /// A request at an address on a network that is not a paired radio's sealed one.
+    SealedOnlyHere,
+}
+
+impl Shut {
+    /// The words.
+    pub(crate) fn said(self) -> &'static str {
+        match self {
+            Shut::NoRadioNamed => "the request did not say which phone or computer it is from",
+            Shut::ClientsSealedOnly => "devices are added and disconnected only from a device paired with this computer",
+            Shut::NotAClient => "this computer is no longer paired with the device that asked",
+            Shut::PeersOff => "linking your computers is turned off on this one",
+            Shut::NotForPeers => "another of your computers can only send messages to agents here, and move sessions when you let it",
+            Shut::NotKeptForPeers => "another computer's request is never kept for later",
+            Shut::NotARadioRoute => "that is only for airband on this computer",
+            Shut::SealedOnlyHere => "on this network airband takes only a paired device's sealed requests",
+        }
+    }
+
+    /// Refused with these words.
+    pub(crate) fn refusal(self) -> airband_core::radio::wire::Refusal {
+        airband_core::radio::wire::Refusal::not_allowed(self.said())
     }
 }
 

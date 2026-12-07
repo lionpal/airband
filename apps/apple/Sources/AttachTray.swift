@@ -130,7 +130,7 @@ private struct TrayFile: View {
                 TrayProgress(item: item, upload: upload, side: 24)
             }
             .frame(width: 30)
-            FileLabel(file: file, below: item.retries ? "Tap to try again" : nil)
+            FileLabel(file: file, below: item.retries ? "\(Words.tap) to try again" : nil)
         }
         .padding(.leading, 12).padding(.trailing, 18)
         .frame(maxWidth: 220, minHeight: 68, maxHeight: 68)
@@ -230,6 +230,8 @@ struct AgentFiles: View {
     /// The file he tapped, while it is fetched: opened once the core has it on the phone.
     @State private var opening: String?
     @State private var shown: URL?
+    /// A Markdown file he opened: QuickLook on a phone cannot draw one, so it is drawn here as the chat draws words.
+    @State private var markdown: (url: URL, name: String)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -268,18 +270,52 @@ struct AgentFiles: View {
         .onChange(of: model.view.files) { _, now in
             guard let id = opening, case .here(let path) = now[id] else { return }
             opening = nil
-            shown = URL(fileURLWithPath: path)
+            show(URL(fileURLWithPath: path), name: m.files.first { $0.id == id }?.name ?? "")
         }
         .quickLookPreview($shown)
+        .sheet(isPresented: Binding(get: { markdown != nil }, set: { if !$0 { markdown = nil } })) {
+            if let markdown { MarkdownFile(url: markdown.url, name: markdown.name) }
+        }
+    }
+
+    /// Markdown in its own page; anything else (a PDF, a picture, a document) as QuickLook draws it.
+    private func show(_ url: URL, name: String) {
+        if ["md", "markdown", "mdown"].contains(url.pathExtension.lowercased()) { markdown = (url, name) } else { shown = url }
     }
 
     private func open(_ file: ChatFile) {
         guard let id = file.id else { return }
         if case .here(let path) = model.view.files[id] {
-            shown = URL(fileURLWithPath: path)
+            show(URL(fileURLWithPath: path), name: file.name)
             return
         }
         opening = id
         model.openFile(m, file)
+    }
+}
+
+/// A Markdown file, drawn as the chat draws an agent's words, with its name above and a way to share it.
+struct MarkdownFile: View {
+    let url: URL
+    let name: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Prose(text: (try? String(contentsOf: url, encoding: .utf8)) ?? "This file could not be read.", size: 16, colour: Palette.ink)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(18)
+                    .textSelection(.enabled)
+            }
+            .background(Palette.ground.ignoresSafeArea())
+            .navigationTitle(name.isEmpty ? url.lastPathComponent : name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) { ShareLink(item: url) }
+            }
+            .closesOnEscape { dismiss() }
+        }
+        .preferredColorScheme(.dark)
     }
 }

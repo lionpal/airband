@@ -27,7 +27,7 @@ fn hex(id: &str) -> bool {
     airband_core::encode::is_hex(id, 8..=40)
 }
 /// A file name that cannot leave its folder or surprise a shell: letters, digits, dot, dash and underscore.
-fn safe(name: &str) -> String {
+pub(super) fn safe(name: &str) -> String {
     let base = std::path::Path::new(name).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let clean: String = base.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '-' }).collect();
     let clean = clean.trim_matches(['.', '-']).to_string();
@@ -41,7 +41,7 @@ pub(super) enum What {
     Other,
 }
 /// What a file is, by what its own first bytes say it is. Its name says nothing.
-fn what(path: &Path) -> What {
+pub(super) fn what(path: &Path) -> What {
     match infer::get_from_path(path).ok().flatten().map(|kind| kind.matcher_type()) {
         Some(infer::MatcherType::Image) => What::Image,
         Some(infer::MatcherType::Video) => What::Video,
@@ -445,7 +445,7 @@ mod tests {
         put(&arriving, "clip.mp4", &video[..100], false);
         put(&other, "note.txt", b"just words", true);
         let first = kept.video_part(&id, 0).unwrap();
-        assert_eq!((first.next as usize, first.done), (PICTURE_PART, false));
+        assert_eq!((first.next as usize, first.done, first.total), (PICTURE_PART, false, Some(video.len() as u64)), "each part says how long the whole is");
         let last = kept.video_part(&id, first.next as usize).unwrap();
         assert!(last.done);
         let got: Vec<u8> = [first.data, last.data].iter().flat_map(|d| airband_core::encode::unbase64(d).unwrap()).collect();

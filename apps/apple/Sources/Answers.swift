@@ -141,14 +141,14 @@ struct Answers: View {
         }
     }
 
-    private func yourCall(_ button: AnswerButton) -> some View {
-        Button { model.tap(m, button.tapped); after() } label: {
+    private func yourCall(_ button: AnswerButton, tapped: (() -> Void)? = nil) -> some View {
+        Button { if let tapped { tapped() } else { model.tap(m, button.tapped); after() } } label: {
             Text(button.stacked ?? button.words).font(.system(size: 13, weight: .heavy, design: .rounded)).tracking(1).lineSpacing(-2)
                 .multilineTextAlignment(.center).foregroundStyle(Palette.ink)
                 .frame(width: 46, height: 46)
                 .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
         }
-        .buttonStyle(.plain).accessibilityLabel(button.heard)
+        .buttonStyle(.plain).accessibilityLabel(button.heard).tip(button.heard)
     }
 
     /// Answer in his own words. It picks this question and opens the ordinary microphone at the bottom, which is
@@ -191,14 +191,16 @@ struct Answers: View {
     @State private var takingWith: AnswerButton?
 
     /// In place of the answers: why one from here will not do, and the answers to tap, each of which takes the
-    /// agent over first and then gives it. While it is being taken over, that is what it says.
+    /// agent over first and then gives it. While it is being taken over, that is what it says. Under them, as under
+    /// every question, his own words: they go to the agent as any message does, and reach it as one did before
+    /// he was asked.
     private func takeOver(_ agent: DeskMember) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(agent.takingOverLine ?? "Answer this on your computer, or take it over and answer here.")
                 .font(.system(size: 14)).foregroundStyle(Palette.soft).fixedSize(horizontal: false, vertical: true)
             if !agent.beingTakenOver {
-                ForEach(row.indices, id: \.self) { i in
-                    let button = row[i]
+                ForEach(buttons.indices, id: \.self) { i in
+                    let button = buttons[i]
                     Button { takingWith = button } label: {
                         Text(button.words).font(.system(size: 15, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.8)
                             .multilineTextAlignment(.center).padding(.horizontal, 12).padding(.vertical, 6)
@@ -207,6 +209,12 @@ struct Answers: View {
                     }
                     .buttonStyle(.plain)
                 }
+            }
+            // his own words, wide, with the keyboard and the hand-back as small squares beside them, as under any
+            // other question
+            HStack(spacing: 10) {
+                respond(wide: true)
+                if !agent.beingTakenOver, let back = handBack { yourCall(back) { takingWith = back } }
             }
         }
         .alert("Take over \(agent.callsign)?", isPresented: $takingWith.isSet()) {
@@ -277,8 +285,7 @@ struct ContextView: View {
     var body: some View {
         page
             #if os(iOS)
-            // away with the thumb: the half button on his edge, or a swipe in from it
-            .overlay { EdgeBack(label: "Close") { dismiss() } }
+            // away with the thumb: a swipe in from either edge
             .swipeInToClose { dismiss() }
             #else
             // on a Mac, Escape

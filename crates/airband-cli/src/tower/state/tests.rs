@@ -83,11 +83,11 @@ fn a_folder_whose_name_another_computer_has_takes_this_computers_name_in_front()
     let theirs = |team: &str| Callsign { project: team.into(), number: "one".into(), named: false, with_team: false };
     let mut inner = Inner { here: "Laptop".into(), ..Inner::default() };
     // told first: a new folder's team keeps off the name
-    inner.taken_elsewhere(&[theirs("shop")], &[]);
+    inner.taken_elsewhere(airband_core::radio::Taken { callsigns: vec![theirs("shop")], teams: vec![], ..Default::default() });
     assert_eq!(joins(&mut inner, &agent("a", "/x/shop", None)).text(), "laptop shop one");
     // told after: a team here that has the name is renamed, and its agents go with it
     assert_eq!(joins(&mut inner, &agent("b", "/x/garden", None)).text(), "garden one");
-    assert!(inner.taken_elsewhere(&[theirs("shop"), theirs("garden")], &[]));
+    assert!(inner.taken_elsewhere(airband_core::radio::Taken { callsigns: vec![theirs("shop"), theirs("garden")], teams: vec![], ..Default::default() }));
     assert_eq!(names(&inner), ["laptop shop one", "laptop garden one"]);
     let garden = inner.team_at("/x/garden").unwrap();
     assert_eq!(inner.team_name(&garden), Some("laptop garden"));
@@ -95,7 +95,7 @@ fn a_folder_whose_name_another_computer_has_takes_this_computers_name_in_front()
     assert!(inner.rename_team(&garden, "garden").is_err());
     // a name he gave a team is his: it stays, and only numbers that clash move
     inner.rename_team(&garden, "orchard").unwrap();
-    assert!(inner.taken_elsewhere(&[theirs("shop"), theirs("garden"), theirs("orchard")], &[]));
+    assert!(inner.taken_elsewhere(airband_core::radio::Taken { callsigns: vec![theirs("shop"), theirs("garden"), theirs("orchard")], teams: vec![], ..Default::default() }));
     assert_eq!(names(&inner), ["laptop shop one", "orchard two"]);
 }
 
@@ -106,7 +106,7 @@ fn a_team_whose_every_name_is_taken_keeps_none_that_clashes() {
     joins(&mut inner, &agent("a", "/x/shop", None));
     let shop = inner.team_at("/x/shop").unwrap();
     // every name its folder could have, with or without this computer's name, is a team elsewhere
-    inner.taken_elsewhere(&[theirs("shop"), theirs("x shop"), theirs("laptop shop"), theirs("laptop x shop")], &[]);
+    inner.taken_elsewhere(airband_core::radio::Taken { callsigns: vec![theirs("shop"), theirs("x shop"), theirs("laptop shop"), theirs("laptop x shop")], teams: vec![], ..Default::default() });
     assert_eq!(inner.team_name(&shop), Some("shop"));
     // no name is free for its folder: none is made up
     assert!(inner.name_for_folder("/x/shop").is_none());
@@ -168,7 +168,7 @@ fn a_renamed_team_keeps_its_lines_its_folder_and_its_id() {
     joins(&mut inner, &agent("b", "/x/garden", None));
     let garden = inner.team_at("/x/garden").unwrap();
     let theirs = Callsign { project: "garden".into(), number: "one".into(), named: false, with_team: false };
-    assert!(inner.taken_elsewhere(&[theirs], &[]));
+    assert!(inner.taken_elsewhere(airband_core::radio::Taken { callsigns: vec![theirs], teams: vec![], ..Default::default() }));
     let b = inner.find("b").unwrap();
     assert_eq!((b.team.as_str(), b.callsign.project.as_str()), (garden.as_str(), "laptop garden"));
     assert_eq!(inner.roster_entries(&Default::default())[0].team, garden);
@@ -264,13 +264,14 @@ fn a_request_for_leave_offers_an_answer_only_while_the_harness_waits() {
     joins(&mut inner, &agent("a", "/x/shop", None));
     let line = asks_leave(&mut inner, "a", "p1", "run `make`");
     assert!(card(&inner, &line).permission && card(&inner, &line).options.len() == 2);
-    // the harness stopped asking after it: the next sweep closes it, and the line says where it went
+    // the harness stopped asking after it (its tool ended it, and shows its own prompt): the next sweep closes
+    // it, and the line says where it went
     inner.permits.get_mut("p1").unwrap().polled = Instant::now().checked_sub(Duration::from_secs(61)).unwrap();
     let looked = Looked::now(&inner);
     inner.reap(&looked);
     let over = card(&inner, &line);
     assert!(!over.permission && over.options.is_empty() && inner.permits.is_empty());
-    assert_eq!(over.text, "Wants to run `make`. It stopped waiting for your answer.");
+    assert_eq!(over.text, "Wants to run `make`. It's asking at the keyboard now.");
     // it is still known as a request for leave, so a late answer is not taken for words to the agent
     assert!(inner.log.iter().any(|e| e.id == line && e.leave.is_some()));
 }
@@ -328,21 +329,25 @@ fn a_request_from_before_the_tower_started_is_over() {
 }
 
 #[test]
-fn numbers_in_order_and_a_name_he_gave_takes_its_number() {
+fn numbers_in_order_and_a_name_that_reads_as_a_taken_number_takes_none_from_its_agent() {
     let mut inner = Inner::default();
     joins(&mut inner, &agent("a", "/x/shop", None));
     joins(&mut inner, &agent("b", "/x/shop", None));
     assert_eq!(names(&inner), ["shop one", "shop two"]);
-    // he named a third session "shop 2": it takes two, and the one that had it by arrival moves on
+    // a third session called "shop 2" in its tool: two is b's, given when b appeared, so the new one takes the
+    // next free number and b keeps its own
     joins(&mut inner, &agent("c", "/x/shop", Some("shop 2")));
-    assert_eq!(names(&inner), ["shop one", "shop three", "shop two"]);
+    let called = |inner: &Inner, id: &str| inner.find(id).unwrap().callsign.text();
+    assert_eq!((called(&inner, "b"), called(&inner, "c")), ("shop two".to_string(), "shop three".to_string()));
     // the same name again changes nothing; a new name renames
     joins(&mut inner, &agent("c", "/x/shop", Some("shop 2")));
+    assert_eq!(called(&inner, "c"), "shop three");
     joins(&mut inner, &agent("c", "/x/shop", Some("questions")));
-    assert_eq!(names(&inner), ["shop one", "shop three", "shop questions"]);
-    // a name another session was given by him is not taken from it
+    assert_eq!(names(&inner), ["shop one", "shop two", "shop questions"]);
+    // a name another session has is not taken from it: the newcomer takes the lowest free number
     joins(&mut inner, &agent("d", "/x/shop", Some("shop questions")));
-    assert_eq!(names(&inner)[3], "shop two");
+    assert_eq!(called(&inner, "d"), "shop three");
+    assert_eq!(called(&inner, "c"), "shop questions");
 }
 
 #[test]
@@ -652,7 +657,7 @@ fn an_agent_started_under_a_name_comes_back_to_its_team_after_he_renames_it() {
 
 #[test]
 fn a_name_an_agent_is_started_under_keeps_team_names_distinct_and_short() {
-    let mut inner = Inner { here: "Laptop".into(), elsewhere: vec![Callsign { project: "garden".into(), number: "one".into(), named: false, with_team: false }], ..Inner::default() };
+    let mut inner = Inner { here: "Laptop".into(), elsewhere: airband_core::radio::Taken { callsigns: vec![Callsign { project: "garden".into(), number: "one".into(), named: false, with_team: false }], ..Default::default() }, ..Inner::default() };
     let mut a = agent("a", "/x/shop", None);
     a.name = Some("garden".into());
     let _ = inner.check_in(&a);
@@ -668,7 +673,7 @@ fn a_clash_with_another_computer_that_no_name_settles_is_not_said_to_be_a_rename
     let mut inner = Inner { here: "Laptop".into(), ..Inner::default() };
     let shop = inner.folder_team("/shop").unwrap();
     let theirs = |t: &str| Callsign { project: t.into(), number: "nine".into(), named: false, with_team: false };
-    assert!(!inner.taken_elsewhere(&[theirs("shop"), theirs("laptop shop")], &[]));
+    assert!(!inner.taken_elsewhere(airband_core::radio::Taken { callsigns: vec![theirs("shop"), theirs("laptop shop")], teams: vec![], ..Default::default() }));
     assert_eq!(inner.team_name(&shop), Some("shop"));
 }
 
@@ -700,7 +705,7 @@ fn a_start_keeps_the_name_the_tower_gave_a_configured_team_to_stay_distinct() {
     let listed: BTreeMap<String, String> = [("shop".to_string(), "/x/shop".to_string())].into();
     let mut inner = Inner { here: "Laptop".into(), ..Inner::default() };
     inner.configure_teams(&listed);
-    assert!(inner.taken_elsewhere(&[Callsign { project: "shop".into(), number: "one".into(), named: false, with_team: false }], &[]));
+    assert!(inner.taken_elsewhere(airband_core::radio::Taken { callsigns: vec![Callsign { project: "shop".into(), number: "one".into(), named: false, with_team: false }], teams: vec![], ..Default::default() }));
     assert_eq!(inner.team_name(&TeamId::new(real("/x/shop"))), Some("laptop shop"));
     // the next start knows nothing of the other computer yet: the name it was given stays
     let mut next = Inner { here: "Laptop".into(), teams: inner.teams.clone(), ..Inner::default() };
@@ -940,12 +945,12 @@ fn a_request_that_stops_waiting_is_marked_how_it_ended_on_every_radio() {
         assert!(inner.close_unwaited());
     });
     assert_eq!(ran_out.how, How::RanOut);
-    // the agent moved on: its harness stopped asking after it
+    // its harness stopped asking after it with no word: its tool ended the hook, and asks at its keyboard
     let moved_on = ends(&mut inner, "p11", |inner| {
         inner.permits.get_mut("p11").unwrap().polled = Instant::now().checked_sub(Duration::from_secs(61)).unwrap();
         assert!(inner.close_unwaited());
     });
-    assert_eq!(moved_on.how, How::Gone);
+    assert_eq!(moved_on.how, How::AtKeyboard);
     assert!(!inner.close_unwaited(), "nothing left to close");
     // the tower restarted while it waited
     let restarted = ends(&mut inner, "p12", |inner| {

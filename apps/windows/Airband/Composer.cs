@@ -18,6 +18,8 @@ sealed partial class FeedPanel
     static ComposerWords Said => Radio.Composing;
 
     Tray tray = null!;
+    /// The line over the box: whom his words go to, and what a click there does.
+    readonly StackPanel lineRow = new() { Orientation = Orientation.Horizontal, Spacing = 4 };
     /// Above the box: who unplaced words are for, an agent they cannot reach, the tray, what he pasted.
     readonly StackPanel above = new() { Spacing = 8 };
     readonly Grid row = new() { ColumnSpacing = 8 };
@@ -49,7 +51,7 @@ sealed partial class FeedPanel
         composer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         composer.Children.Add(above);
 
-        var said = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        var said = lineRow;
         said.Children.Add(line);
         said.Children.Add(letGo);
         letGo.Click += (_, _) => radio.Pick(null);
@@ -86,7 +88,8 @@ sealed partial class FeedPanel
         row.Children.Add(box);
         Grid.SetColumn(talkSlot, 2);
         row.Children.Add(talkSlot);
-        send.Content = new FontIcon { Glyph = "", FontSize = 16 };
+        send.Content = new FontIcon { Glyph = "", FontSize = 16 };
+        send.CornerRadius = new CornerRadius(20);
         send.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
         ToolTipService.SetToolTip(send, $"{Said.Send} (Enter)");
         AutomationName(send, Said.Send);
@@ -140,6 +143,7 @@ sealed partial class FeedPanel
         Clipboard.ContentChanged += (_, _) => radio.Ui.TryEnqueue(radio.CheckClipboard);
         Loaded += (_, _) => radio.CheckClipboard();
         ListSetup();
+        HookSendTo();
         return composer;
     }
 
@@ -349,7 +353,6 @@ sealed partial class FeedPanel
     /// The composer as the view says.
     void DrawComposer(DeskView view)
     {
-        box.PlaceholderText = view.Composer.Placeholder;
         line.Text = view.Composer.Line ?? "";
         line.Visibility = view.Composer.Line is null ? Visibility.Collapsed : Visibility.Visible;
         letGo.Visibility = view.Composer.Picked is null ? Visibility.Collapsed : Visibility.Visible;
@@ -382,6 +385,9 @@ sealed partial class FeedPanel
         DrawSend();
         DrawAbove(view);
         DrawLists(view);
+        // who his words go to, over the box, and what he said on its way into it (ComposerTo.cs)
+        DrawSendTo(view);
+        DrawKeyboard(view);
     }
 
     void DrawSend()
@@ -394,9 +400,11 @@ sealed partial class FeedPanel
             BoxSend.Going => going,
             BoxSend.There => new FontIcon { Glyph = "", FontSize = 16 },
             BoxSend.Failed => new FontIcon { Glyph = "", FontSize = 16 },
-            _ => new FontIcon { Glyph = "", FontSize = 16 },
+            // the plain round arrow, as the Mac's: who it goes to is the bubble over the box (ComposerTo.cs)
+            _ => new FontIcon { Glyph = "", FontSize = 16 },
         };
-        var name = shows switch { BoxSend.Going => Said.Sending, BoxSend.Failed => Said.NotSent, _ => Said.Send };
+        // who it goes to, when the core says that is settled, for a screen reader: the bubble over the box shows it
+        var name = shows switch { BoxSend.Going => Said.Sending, BoxSend.Failed => Said.NotSent, _ => view.Composer.SendTo is { } to ? AirbandRadioMethods.SendToWords(to).Button : Said.Send };
         AutomationName(send, name);
         ToolTipService.SetToolTip(send, shows == BoxSend.None ? $"{Said.Send} (Enter)" : name);
         send.IsEnabled = shows == BoxSend.Failed || CanSend(view);
@@ -410,7 +418,7 @@ sealed partial class FeedPanel
     /// drawn again only when what it shows changed.
     void DrawAbove(DeskView view, bool force = false)
     {
-        var shape = string.Join("\u0001", view.Asking?.Text, string.Join(",", view.Asking?.Choices.Select(c => c.Id + c.Callsign) ?? []), view.NoWayIn?.Line, view.NoWayIn?.TakeOver,
+        var shape = string.Join("\u0001", view.Asking?.Text, string.Join(",", view.Asking?.Choices.Select(c => c.Id + c.Callsign) ?? []), view.Asking?.All, view.NoWayIn?.Line, view.NoWayIn?.TakeOver,
             view.NoWayIn is { } n ? radio.Member(n.Agent)?.agent.TakingOver?.ToString() : null, view.Composer.Pasted?.Shown, view.Composer.Pasted?.Link);
         var trayNow = TrayShape(view);
         if (!force && shape == aboveShape && trayNow == trayShape) return;
@@ -465,6 +473,15 @@ sealed partial class FeedPanel
         head.Children.Add(drop);
         card.Children.Add(head);
         var choices = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        // read as for several he did not call on together: all of them is one click, as is any one
+        if (ask.All > 1)
+        {
+            var all = AirbandRadioMethods.SendToAll(ask.All);
+            var every = new Button { Content = new TextBlock { Text = all, FontSize = 14, FontWeight = FontWeights.SemiBold }, MinHeight = 40, Padding = new Thickness(14, 4, 14, 4), CornerRadius = new CornerRadius(20) };
+            AutomationName(every, all);
+            every.Click += (_, _) => radio.ChooseAll();
+            choices.Children.Add(every);
+        }
         foreach (var choice in ask.Choices)
         {
             var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };

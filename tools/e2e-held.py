@@ -469,8 +469,10 @@ with Suite("held") as s:
         say(at + "ask")
         card = until(lambda: [m for m in feed()["messages"] if m.get("permission") and m.get("open")], 8)
         s.must("its request for leave is put to him", card, feed()["messages"][-3:])
-        # a tool with no row in the catalogue: its own title with what it was given, nothing guessed
-        s.check("as its own title with what it was given", (tower.leave(card[0]["id"]) or {}).get("what") == 'deploy the shop {"command":"make deploy"}' and card[0]["options"] == ["Allow", "Deny"], (card, tower.leave(card[0]["id"])))
+        # a tool with no row in the catalogue: its own title with what it was given as short rows, never as JSON,
+        # nothing guessed; the call itself goes with it typed, for the radio to draw
+        s.check("as its own title with what it was given", (tower.leave(card[0]["id"]) or {}).get("what") == "deploy the shop with command: make deploy"
+                and card[0].get("call") == {"tool": "Deploy the shop", "input": {"command": "make deploy"}} and card[0]["options"] == ["Allow", "Deny"], (card, tower.leave(card[0]["id"])))
         s.check("Allow is his yes", effect("Allow", re=card[0]["id"], act={"kind": "verdict", "allow": True}) == {"effect": "leave", "allow": True})
         s.check("his yes picks the agent's own choice for this once, never the one for always", until(lambda: "answer this-once" in noted(), 8), noted())
         until(lambda: one()["state"] != "working")
@@ -512,7 +514,9 @@ with Suite("held") as s:
         until(lambda: not holder(second["id"]), 5)
         mark = len(noted())
         s.check("carried on, it is set to them again", effect("@" + second["callsign"].replace(" ", "") + " say still two") == sent(second["id"]) and until(lambda: since()[:4] == ["load ses-stand-in", "set model stand-in-2", "set effort mid", "prompt say still two"], 10), since())
-        # archived, one airband runs is ended, and still listed for him, put away
+        # archived, one airband runs is ended, and still listed for him, put away; while it is working it is not put
+        # away, so its turn is let finish first
+        until(lambda: one()["state"] != "working", 8)
         s.check("archived, it is ended and stays listed as archived", call("Archive", {"agent": second["id"], "archived": True})[1] == {} and until(lambda: not holder(second["id"]), 8) and until(lambda: (one() or {}).get("archived") and not one().get("held"), 8), one())
         s.check("brought back once it has ended, it leaves the list", call("Archive", {"agent": second["id"], "archived": False})[1] == {} and until(lambda: one() is None), feed()["roster"])
         mark = len(noted())

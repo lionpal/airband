@@ -14,12 +14,45 @@ struct Prose: View {
 
     var body: some View {
         if plain {
-            Text(text).font(.system(size: size)).lineSpacing(3).foregroundStyle(colour)
+            Text(Self.inline(text, size: size)).font(.system(size: size)).lineSpacing(3).foregroundStyle(colour)
                 .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
         } else {
             ProseBlocks(blocks: Self.read(text), size: size, colour: colour, depth: 0)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    /// The short version's marks within its line: inline code, bold, italics and links, with the line breaks as
+    /// they stand. Code is set a little smaller, as a monospaced letter looks larger. A line that is no Markdown
+    /// comes back as it was written.
+    static func inline(_ text: String, size: CGFloat) -> AttributedString {
+        var out = marked(text)
+        for run in out.runs where run.inlinePresentationIntent?.contains(.code) == true {
+            out[run.range].font = .system(size: size - 2, design: .monospaced)
+        }
+        return out
+    }
+
+    /// A line's inline marks read, its line breaks kept: inside code too, where Markdown would make each a space
+    /// and run a command of several lines into one. A break inside a pair of backticks is carried through as a
+    /// line separator, which draws as a new line.
+    static func marked(_ text: String) -> AttributedString {
+        var kept = ""
+        var rest = Substring(text)
+        while let open = rest.firstIndex(of: "`"), let close = rest[rest.index(after: open)...].firstIndex(of: "`") {
+            kept += rest[..<open]
+            kept += rest[open...close].replacingOccurrences(of: "\n", with: "\u{2028}")
+            rest = rest[rest.index(after: close)...]
+        }
+        // a short version cut inside a span of code keeps its opening mark and loses its closing one: closed
+        // here, so what was cut still reads as code, not as words with a stray backtick (not inside a fence)
+        if let open = rest.firstIndex(of: "`"), !rest[open...].hasPrefix("```") {
+            kept += rest[..<open]
+            kept += rest[open...].replacingOccurrences(of: "\n", with: "\u{2028}") + "`"
+            rest = ""
+        }
+        kept += rest
+        return (try? AttributedString(markdown: kept, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
     }
 
     /// Reading a long message takes a moment and a view is drawn many times: each text is read once.

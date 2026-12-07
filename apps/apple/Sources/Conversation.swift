@@ -8,7 +8,7 @@ extension View {
     /// Shows the conversation he opened while the core has one open, and closes it when he puts it away.
     func conversationSheet(_ model: RadioModel) -> some View {
         sheet(isPresented: Binding(get: { model.view.thread != nil }, set: { if !$0 { model.closeThread() } })) {
-            Conversation().environmentObject(model)
+            Conversation().joinSheet().environmentObject(model)
         }
     }
 }

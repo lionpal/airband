@@ -113,11 +113,11 @@ fn events(hook: &Value) -> Vec<AgentEvent> {
 /// What a stopped turn came to: its error in its own words, nothing for one he stopped, else its last answer.
 fn ended(hook: &Hook) -> Event {
     match hook.termination_reason {
-        Some(Stopped::Error) => Event::Stopped { why: hook.error.clone().filter(|e| !e.trim().is_empty()), ended: Some(airband_core::agent::TurnEnded::Failed) },
-        Some(Stopped::UserCanceled) => Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted) },
+        Some(Stopped::Error) => Event::Stopped { why: hook.error.clone().filter(|e| !e.trim().is_empty()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None, resets: None },
+        Some(Stopped::UserCanceled) => Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted), failure: None, resets: None },
         Some(Stopped::NoToolCall | Stopped::Other) | None => match hook.transcript_path.as_deref().and_then(last_answer) {
             Some(text) => Event::Said { text, kind: None, turn: None },
-            None => Event::Stopped { why: None, ended: None },
+            None => Event::Stopped { why: None, ended: None, failure: None, resets: None },
         },
     }
 }
@@ -335,8 +335,9 @@ fn acp_leave(request: &Value, agent: &Agent) -> Option<Box<PermissionAsk>> {
     let call = &request["toolCall"];
     let input = &call["rawInput"];
     let tool = call["name"].as_str().filter(|t| !t.is_empty())?;
-    let what = crate::adapters::leave::what(NAME, tool, input, Some(crate::adapters::leave::as_given(tool, input)))?;
-    crate::adapters::leave::ask(agent.clone(), tool, what, input, crate::adapters::leave::Rest::Unsaid, None).map(Box::new)
+    let call = crate::adapters::leave::call(tool, input, "");
+    let what = crate::adapters::leave::what(NAME, tool, input, Some(call.asks()))?;
+    crate::adapters::leave::ask(agent.clone(), tool, what, input, crate::adapters::leave::Rest::Unsaid, None, crate::adapters::leave::unworded(NAME, tool, call)).map(Box::new)
 }
 
 /// What a session runs with, as far as Antigravity says: the model its hooks name. Its effort and its agent
@@ -356,7 +357,7 @@ fn glance(agent: &Agent) -> crate::adapters::Glance {
 static HOOKS: &[(HookEvent, On)] = &[
     (HookEvent::SessionStart, crate::adapters::hooks::on("SessionStart", 5)),
     (HookEvent::PreInvocation, crate::adapters::hooks::on("PreInvocation", 5)),
-    (HookEvent::Stop, crate::adapters::hooks::on("Stop", 5)),
+    (HookEvent::Stop, crate::adapters::hooks::on("Stop", crate::adapters::hooks::NOT_TO_LOSE)),
 ];
 
 /// What Antigravity CLI can do: report through hooks, list its open conversations, read a request for leave
@@ -424,13 +425,13 @@ mod tests {
         std::fs::write(&t, include_str!("fixtures/transcript.jsonl")).unwrap();
         let stop = |reason: &str, error: &str| events(&hook("Stop", json!({ "terminationReason": reason, "error": error, "transcriptPath": t, "fullyIdle": true })))[0].event.clone();
         assert_eq!(stop("NO_TOOL_CALL", ""), Event::Said { text: "finished".into(), kind: None, turn: None });
-        assert_eq!(stop("ERROR", "The model could not be reached."), Event::Stopped { why: Some("The model could not be reached.".into()), ended: Some(airband_core::agent::TurnEnded::Failed) });
-        assert_eq!(stop("USER_CANCELED", ""), Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted) });
+        assert_eq!(stop("ERROR", "The model could not be reached."), Event::Stopped { why: Some("The model could not be reached.".into()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None, resets: None });
+        assert_eq!(stop("USER_CANCELED", ""), Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted), failure: None, resets: None });
         assert_eq!(stop("MAX_INVOCATIONS", ""), Event::Said { text: "finished".into(), kind: None, turn: None });
         assert!(waiting(&t));
         // his next prompt is in, and nothing has been answered since: it has nothing to say for that turn
         std::fs::write(&t, format!("{}{}\n", include_str!("fixtures/transcript.jsonl"), json!({ "step_index": 9, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "content": "more" }))).unwrap();
-        assert_eq!(stop("NO_TOOL_CALL", ""), Event::Stopped { why: None, ended: None });
+        assert_eq!(stop("NO_TOOL_CALL", ""), Event::Stopped { why: None, ended: None, failure: None, resets: None });
         assert!(!waiting(&t));
         // an event it has that is not read here, and one that names no conversation, say nothing
         assert!(events(&hook("PostToolUse", json!({}))).is_empty());
@@ -489,7 +490,7 @@ mod tests {
         let request = json!({ "sessionId": "s", "toolCall": { "toolCallId": "call_1", "name": "run_command", "kind": "execute", "title": "echo airband-probe > made.txt", "rawInput": { "CommandLine": "echo airband-probe > made.txt", "WaitMsBeforeAsync": 5000, "toolSummary": "Write airband-probe to made.txt" } }, "options": [{ "optionId": "allow", "kind": "allow_once" }, { "optionId": "deny", "kind": "reject_once" }] });
         let Some(ask) = acp_leave(&request, &me) else { panic!("not read as a command") };
         assert_eq!(ask.what, "run `echo airband-probe > made.txt`");
-        assert!(ask.detail.starts_with("run_command\n") && ask.detail.contains("Write airband-probe to made.txt"));
+        assert!(ask.detail.starts_with("run command\n") && ask.detail.contains("Write airband-probe to made.txt"));
         let write = json!({ "toolCall": { "name": "write_file", "kind": "edit", "title": "File note.txt", "rawInput": { "Content": "hello", "Overwrite": true, "Path": "/x/shop/note.txt" } } });
         let Some(ask) = acp_leave(&write, &me) else { panic!("not read as a file") };
         assert_eq!(ask.what, "write the file /x/shop/note.txt");
@@ -499,9 +500,11 @@ mod tests {
         let edit = json!({ "toolCall": { "name": "edit_file", "kind": "edit", "title": "File notes.txt", "rawInput": { "Path": "/x/shop/notes.txt", "Replacement": "ALPHA\nBETA", "Target": "alpha\nbeta" } } });
         let Some(ask) = acp_leave(&edit, &me) else { panic!("not read as a file") };
         assert_eq!(ask.what, "edit the file /x/shop/notes.txt");
-        // a tool its row has no words for is put as itself, with exactly what it was given, never by its title
+        // a tool its row has no words for is put as itself, by its name with what it was given, never by its
+        // title, and never as JSON: the call goes with it typed
         let Some(ask) = acp_leave(&json!({ "toolCall": { "name": "send_command_input", "title": "Input", "rawInput": { "Input": "y\n" } } }), &me) else { panic!("not put as itself") };
-        assert_eq!(ask.what, r#"send_command_input {"Input":"y\n"}"#);
+        assert_eq!(ask.what, "use send command input with Input: y");
+        assert_eq!(ask.call.as_ref().map(|c| c.tool.as_str()), Some("send_command_input"));
         // one that does not name its tool is not asked: no name is made up for it
         assert!(acp_leave(&json!({ "toolCall": { "title": "File note.txt", "rawInput": {} } }), &me).is_none());
     }

@@ -94,14 +94,20 @@ pub fn mic_refused(os: String) -> String {
 
 /// The one quiet line above the buttons: who he is answering, as the composer says ([`DeskComposer::line`]); else
 /// what the radio is doing (`status`, as [`DeskHost::status`] last said); else how far the listening model he
-/// chose has got ([`DeskView::mic_readying`]). Nothing when there is nothing to say.
+/// chose has got ([`DeskView::mic_readying`]). Nothing when there is nothing to say. A phone's says tap, a
+/// computer's click, by the kind of device the app's desk was opened on.
 #[uniffi::export]
 pub fn voice_line(composer_line: Option<String>, status: RadioStatus, readying: Option<Readying>) -> Option<String> {
+    voice_line_on(crate::link::this_device(), composer_line, status, readying)
+}
+
+/// [`voice_line`], on this kind of device.
+pub(crate) fn voice_line_on(on: DeviceKind, composer_line: Option<String>, status: RadioStatus, readying: Option<Readying>) -> Option<String> {
     if composer_line.is_some() {
         return composer_line;
     }
     match status {
-        RadioStatus::Listening => Some("listening \u{b7} tap to send".into()),
+        RadioStatus::Listening => Some(format!("listening \u{b7} {} to send", on.tap())),
         RadioStatus::Sending => Some("sending".into()),
         RadioStatus::Speaking { callsign, .. } => Some(callsign.unwrap_or_else(|| "airband".into())),
         RadioStatus::Offline | RadioStatus::Idle => readying.map(|r| r.line),

@@ -20,7 +20,7 @@ pub(super) async fn peer_change(State(app): State<Arc<App>>, Sent(change): Sent<
             log(format!("giving sessions to his other computers turned {} from his phone", if on { "on" } else { "off" }));
         }
         // off, as it is until he turns it on: not introduced to anything
-        Change::Introduce(_) if !app.cfg().peers_on => return Err(No(Refusal::NotAllowed)),
+        Change::Introduce(_) if !app.cfg().peers_on => return Err(No(Shut::PeersOff.refusal())),
         Change::Introduce(intro) => {
             let pair = airband_core::peer::pair_of(&intro.secret).ok_or_else(|| bad("a pair's secret is 64 hex characters"))?;
             let name = intro.name.trim().to_string();
@@ -47,7 +47,8 @@ pub(super) async fn peer_change(State(app): State<Arc<App>>, Sent(change): Sent<
 
 /// An agent here sends a message to an agent on another of his computers: answered at once with its task.
 pub(super) async fn agent_send(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::Send>) -> Answer<agent::at::Send> {
-    if ask.text.trim().is_empty() {
+    // words, files or both: a message with files needs no words
+    if ask.text.trim().is_empty() && ask.files.is_empty() {
         return Err(bad("there is nothing to send"));
     }
     Ok(Json(super::super::peers::send(&app, ask).await))
@@ -61,9 +62,23 @@ pub(super) async fn agent_share(State(app): State<Arc<App>>, Sent(ask): Sent<age
     Ok(Json(super::super::sent::share(&app, ask).await))
 }
 
-/// His other computers and their agents.
+/// Files to go back with the answer an agent here is writing to another agent's task
+/// ([`crate::tower::peers::files`]).
+pub(super) async fn agent_answer_files(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::AnswerFiles>) -> Answer<agent::at::AnswerFiles> {
+    if ask.files.is_empty() {
+        return Err(bad("name at least one file to send"));
+    }
+    Ok(Json(super::super::peers::files::answer_files(&app, ask).await))
+}
+
+/// This computer and his other computers, and their agents.
 pub(super) async fn agent_peers(State(app): State<Arc<App>>) -> Answer<agent::at::Peers> {
-    Ok(Json(super::super::peers::list(&app).await))
+    Ok(Json(super::super::peers::list(&app, None).await))
+}
+
+/// The same, as the agent that asks sees them: not itself among this computer's agents.
+pub(super) async fn agent_agents(State(app): State<Arc<App>>, Sent(asking): Sent<agent::at::Agents>) -> Answer<agent::at::Agents> {
+    Ok(Json(super::super::peers::list(&app, Some(&asking)).await))
 }
 
 /// Bring a session here from another of his computers: answered once it runs here, or with why not.

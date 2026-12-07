@@ -113,9 +113,12 @@ pub(crate) fn glance(agent: &Agent) -> crate::adapters::Glance {
 pub(crate) fn permission(hook: &Value) -> Option<PermissionAsk> {
     let (tool, input) = crate::adapters::hooks::permission_hook(HOOKS, hook)?;
     // the row's words for one of Codex's own tools; any other says what it is doing itself
-    let what = crate::adapters::leave::what(NAME, tool, input, Some(text(input, "description").unwrap_or_else(|| crate::adapters::leave::as_given(tool, input))))?;
+    // its row names no mark for a server's tool: any other tool is Codex's by its own name, carried typed for a
+    // radio to draw as itself
+    let call = crate::adapters::leave::call(tool, input, "");
+    let what = crate::adapters::leave::what(NAME, tool, input, Some(text(input, "description").unwrap_or_else(|| call.asks())))?;
     // one too long to put in front of him whole is not asked on the phone: Codex asks at its keyboard
-    crate::adapters::leave::ask(agent_of(hook)?, tool, what, input, crate::adapters::leave::Rest::AtKeyboard, None)
+    crate::adapters::leave::ask(agent_of(hook)?, tool, what, input, crate::adapters::leave::Rest::AtKeyboard, None, crate::adapters::leave::unworded(NAME, tool, call))
 }
 
 /// His words into that session as a turn of his own, by Codex's own queue.
@@ -249,13 +252,25 @@ fn turn_event(turn: &Value) -> Option<Event> {
             let said = turn["items"].as_array().into_iter().flatten().rev().filter(|item| item["type"] == "agentMessage").find_map(|item| item["text"].as_str().map(str::trim).filter(|t| !t.is_empty()));
             match said {
                 Some(text) => Event::Said { text: text.to_string(), kind: None, turn: Some(id.to_string()) },
-                None => Event::Stopped { why: None, ended: None },
+                None => Event::Stopped { why: None, ended: None, failure: None, resets: None },
             }
         }
-        "failed" => Event::Stopped { why: turn["error"]["message"].as_str().map(String::from), ended: Some(airband_core::agent::TurnEnded::Failed) },
-        "interrupted" => Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted) },
+        "failed" => {
+            // its words, with when its usage limit resets read out of them by its row (`failure_words`)
+            let told = crate::adapters::Failed::read(NAME, failure(&turn["error"]), turn["error"]["message"].as_str().map(String::from));
+            Event::Stopped { why: told.words, ended: Some(airband_core::agent::TurnEnded::Failed), failure: told.failure, resets: told.resets }
+        }
+        "interrupted" => Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted), failure: None, resets: None },
         _ => return None,
     })
+}
+
+/// Why a turn failed, typed, by the code Codex gives its error (`codexErrorInfo`), read by its row's `failures`: a
+/// word, or an object whose one key is the word (`{ "httpConnectionFailed": { "httpStatusCode": 502 } }`).
+fn failure(error: &Value) -> Option<airband_core::failure::Failure> {
+    let info = &error["codexErrorInfo"];
+    let code = info.as_str().or_else(|| info.as_object().and_then(|o| o.keys().next()).map(String::as_str))?;
+    crate::adapters::failure(NAME, code)
 }
 
 /// What a thread is stopped at, as the server describes it, or what of it is put to him from here: a request for
@@ -341,7 +356,7 @@ fn leave_of(agent: Agent, request: &Value) -> Option<PermissionAsk> {
     // in its row's words for a command its shell runs
     let input = Value::Object(input);
     let what = crate::adapters::leave::what(NAME, SHELL, &input, None)?;
-    crate::adapters::leave::ask(agent, SHELL, what, &input, crate::adapters::leave::Rest::AtKeyboard, None)
+    crate::adapters::leave::ask(agent, SHELL, what, &input, crate::adapters::leave::Rest::AtKeyboard, None, None)
 }
 
 /// Put a session's pending request to him, of the kinds `wanted` (leave, its agent's questions), and give Codex his
@@ -538,6 +553,9 @@ fn worked_in(codex: &std::path::Path) -> Vec<crate::adapters::Worked> {
 
 // ---- setting Codex up to report: its hooks, in its own hooks file ----
 
+/// How long, in seconds, the tool is let run its permission hook: as long as he is given to answer on his phone
+/// when his settings do not say. The hook stops waiting a little before ([`crate::adapters::Permission::runs_for`]).
+const PERMISSION_HOOK_RUNS: u64 = 900;
 static HOOKS: &[(Hook, On)] = &[
     (Hook::SessionStart, on("SessionStart", 5)),
     (Hook::UserPromptSubmit, on("UserPromptSubmit", 5)),
@@ -545,7 +563,7 @@ static HOOKS: &[(Hook, On)] = &[
     (Hook::SubagentStart, on("SubagentStart", 5)),
     (Hook::SubagentStop, on("SubagentStop", 5)),
     (Hook::SessionEnd, on("SessionEnd", 2)),
-    (Hook::PermissionRequest, on("PermissionRequest", 900)),
+    (Hook::PermissionRequest, on("PermissionRequest", PERMISSION_HOOK_RUNS as u32)),
 ];
 
 /// Codex's hook events, as this adapter reads them; their names are in `HOOKS`.
@@ -586,7 +604,7 @@ fn home() -> PathBuf {
 /// hook's `additionalContext`) and put its permission prompts to him, be watched through its own
 /// server, list its open threads and take his words into them.
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
-    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: true, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: None, settled: None }) }),
+    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: true, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: None, settled: None, runs_for: PERMISSION_HOOK_RUNS }) }),
     watch: Some(watch),
     sessions: Some(&crate::adapters::Sessions { open: |_| open().map(crate::adapters::Listing::whole), worked: || worked_in(&home()) }),
     reach: Some(&crate::adapters::Reach { deliver, put_away: None }),
@@ -707,11 +725,18 @@ mod tests {
         // its hook says the same turn by the same id
         let hooked = events(&json!({ "session_id": "t1", "hook_event_name": "Stop", "turn_id": "turn-7", "last_assistant_message": "Two boxes." })).remove(0).event;
         assert_eq!(hooked, Event::Said { text: "Two boxes.".into(), kind: None, turn: Some("turn-7".into()) });
-        assert_eq!(turn_event(&turn("completed", json!([]))), Some(Event::Stopped { why: None, ended: None }));
-        assert_eq!(turn_event(&turn("interrupted", json!([]))), Some(Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted) }));
+        assert_eq!(turn_event(&turn("completed", json!([]))), Some(Event::Stopped { why: None, ended: None, failure: None, resets: None }));
+        assert_eq!(turn_event(&turn("interrupted", json!([]))), Some(Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted), failure: None, resets: None }));
         let mut failed = turn("failed", json!([]));
         failed["error"] = json!({ "message": "The model could not be reached." });
-        assert_eq!(turn_event(&failed), Some(Event::Stopped { why: Some("The model could not be reached.".into()), ended: Some(airband_core::agent::TurnEnded::Failed) }));
+        assert_eq!(turn_event(&failed), Some(Event::Stopped { why: Some("The model could not be reached.".into()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None, resets: None }));
+        // its usage limit, by the code Codex gives it: the account's, in Codex's own words for when it comes back
+        failed["error"] = json!({ "message": "You've hit your usage limit. Try again at 3:05 PM.", "codexErrorInfo": "usageLimitExceeded" });
+        assert_eq!(turn_event(&failed), Some(Event::Stopped { why: Some("You've hit your usage limit. Try again at 3:05 PM.".into()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: Some(airband_core::failure::Failure::UsageLimit), resets: Some(airband_core::failure::Resets::Said("at 3:05 PM".into())) }));
+        failed["error"] = json!({ "message": "unauthorized", "codexErrorInfo": "unauthorized" });
+        assert!(matches!(turn_event(&failed), Some(Event::Stopped { failure: Some(airband_core::failure::Failure::SignIn), .. })));
+        failed["error"] = json!({ "message": "502", "codexErrorInfo": { "httpConnectionFailed": { "httpStatusCode": 502 } } });
+        assert!(matches!(turn_event(&failed), Some(Event::Stopped { failure: None, .. })), "a code its row does not name");
         assert_eq!(turn_event(&turn("something new", json!([]))), None);
     }
 

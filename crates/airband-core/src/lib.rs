@@ -24,8 +24,10 @@ pub mod audio;
 pub mod catalog;
 pub mod clock;
 pub mod commands;
+pub mod defaults;
 pub mod encode;
 pub mod facts;
+pub mod failure;
 pub mod identity;
 pub mod ids;
 pub mod join;
@@ -39,12 +41,16 @@ pub mod redact;
 pub mod relay;
 pub mod release;
 pub mod routing;
+pub mod schedule;
+pub mod engine;
 pub mod schema;
 pub mod settings;
 pub mod summary;
 pub mod template;
 pub mod token;
+pub mod tool_call;
 pub mod tools;
+pub mod update;
 pub mod wire;
 
 /// How long a request that waits for something new is held open before it is answered with nothing, wherever

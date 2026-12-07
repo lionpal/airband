@@ -139,6 +139,8 @@ sealed partial class Radio
     /// Read every computer's accounts. `fresh` asks each computer to check the allowances again now.
     public void LoadAccounts(bool fresh)
     {
+        // development only: pretend accounts (DevSamples.cs)
+        if (DevSamples.Accounts() is { } dev) { Accounts = dev; Changed?.Invoke(); return; }
         if (View?.Paired != true || AccountsLoading) return;
         AccountsLoading = true;
         Changed?.Invoke();

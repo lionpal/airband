@@ -78,6 +78,61 @@ pub fn blocks(text: &str) -> Vec<ProseBlock> {
     reader.blocks()
 }
 
+/// The short line of a message, as words in their styles: code, bold, italic, struck out and links, by the same
+/// reader as [`blocks`], with the line breaks as written. Nothing in it makes a block: a heading's `#`, a list's
+/// `-`, a quote's `>` or a fence's backticks are shown as the text they are, as the Mac's inline-only reading
+/// shows them. A line is a line, so each is read alone; style never runs from one line into the next.
+pub fn line(text: &str) -> Vec<ProseSpan> {
+    let options = Options::ENABLE_STRIKETHROUGH;
+    let mut out: Vec<ProseSpan> = Vec::new();
+    let mut put = |span: ProseSpan| match out.last_mut() {
+        Some(last) if ProseSpan { text: String::new(), ..last.clone() } == ProseSpan { text: String::new(), ..span.clone() } => last.text.push_str(&span.text),
+        _ => out.push(span),
+    };
+    for (i, row) in text.split('\n').enumerate() {
+        let row = row.strip_suffix('\r').unwrap_or(row);
+        if i > 0 {
+            put(ProseSpan { text: "\n".into(), ..ProseSpan::default() });
+        }
+        // the indent is kept as it stands: read, it would make a block of code
+        let words = row.trim_start();
+        let indent = &row[..row.len() - words.len()];
+        if !indent.is_empty() {
+            put(ProseSpan { text: indent.into(), ..ProseSpan::default() });
+        }
+        let words = unblocked(words);
+        let mut reader = Reader { events: Parser::new_ext(&words, options).collect(), at: 0 };
+        while reader.at < reader.events.len() {
+            let spans = reader.spans();
+            if spans.is_empty() {
+                reader.at += 1; // a paragraph's start or end: no words of its own
+            }
+            spans.into_iter().for_each(&mut put);
+        }
+    }
+    out.retain(|span| !span.text.is_empty());
+    out
+}
+
+/// One line with whatever would start a block taken as text: its first mark escaped, so the reader sees words.
+fn unblocked(row: &str) -> String {
+    let spaced = |at: usize| row[at..].chars().next().is_none_or(char::is_whitespace);
+    let marks: String = row.chars().filter(|c| !c.is_whitespace()).collect();
+    let rule = marks.len() >= 3 && ["-", "*", "_"].iter().any(|c| marks.chars().all(|m| m.to_string() == *c));
+    let digits = row.chars().take_while(char::is_ascii_digit).count();
+    match row.chars().next() {
+        Some('#' | '>') => format!("\\{row}"),
+        Some('-' | '+' | '*') if spaced(1) || rule => format!("\\{row}"),
+        Some('_') if rule => format!("\\{row}"),
+        _ if row.starts_with("```") || row.starts_with("~~~") => format!("\\{row}"),
+        // a link's address written apart (`[name]: where`), which the reader would take away
+        Some('[') if row.find(']').is_some_and(|end| row[end + 1..].starts_with(':')) => format!("\\{row}"),
+        // a numbered item: the mark after the number
+        Some('0'..='9') if digits <= 9 && row[digits..].starts_with(['.', ')']) && spaced(digits + 1) => format!("{}\\{}", &row[..digits], &row[digits..]),
+        _ => row.to_string(),
+    }
+}
+
 struct Reader<'a> {
     events: Vec<Event<'a>>,
     at: usize,
@@ -332,7 +387,43 @@ pub fn clip(text: &str, most: usize) -> String {
     if text.chars().count() <= most {
         return text.to_string();
     }
-    format!("{}\u{2026}", text.chars().take(most.saturating_sub(1)).collect::<String>().trim_end())
+    closed(most, |room| text.chars().take(room.saturating_sub(1)).collect::<String>().trim_end().to_string() + "\u{2026}")
+}
+
+/// What closes the code a cut text leaves open: a block whose fence was kept and its closing one cut, or a
+/// `span` cut before its closing mark. Without it, everything after the opening mark is drawn as plain text and
+/// the mark itself is shown. Nothing when no code is left open.
+fn closer(kept: &str) -> &'static str {
+    let fences = kept.lines().filter(|l| l.trim_start().starts_with("```")).count();
+    if fences % 2 == 1 {
+        return "\n```";
+    }
+    // the backticks of spans: those outside fenced blocks, and not part of a fence
+    let mut inside = false;
+    let mut marks = 0;
+    for line in kept.lines() {
+        if line.trim_start().starts_with("```") {
+            inside = !inside;
+            continue;
+        }
+        if !inside {
+            marks += line.matches('`').count();
+        }
+    }
+    if marks % 2 == 1 { "`" } else { "" }
+}
+
+/// A text cut to fit `most` characters by `cut_to` (given the room it has), with any code it leaves open closed:
+/// the room is taken back by what closes it, so the whole still fits.
+fn closed(most: usize, cut_to: impl Fn(usize) -> String) -> String {
+    let first = cut_to(most);
+    let close = closer(&first);
+    if close.is_empty() {
+        return first;
+    }
+    let kept = cut_to(most.saturating_sub(close.chars().count()));
+    let close = closer(&kept);
+    kept + close
 }
 
 /// At most `most` characters of a text, cut cleanly where it does not fit: after its last whole sentence that
@@ -342,6 +433,10 @@ pub fn cut(text: &str, most: usize) -> String {
     if text.chars().count() <= most {
         return text.to_string();
     }
+    closed(most, |room| cut_plain(text, room))
+}
+
+fn cut_plain(text: &str, most: usize) -> String {
     // room for the mark after it, and the space before it
     let room: String = text.chars().take(most.saturating_sub(2)).collect();
     let ends = |i: usize, c: char| text[i + c.len_utf8()..].starts_with(char::is_whitespace);
@@ -366,6 +461,26 @@ mod cut_tests {
         for (text, most) in [("é tout à fait. Ça marche très bien aujourd'hui.", 20), ("a b c d e f g h i j k", 7)] {
             assert!(cut(text, most).chars().count() <= most, "{text}");
         }
+    }
+
+    #[test]
+    fn code_a_cut_leaves_open_is_closed_and_the_whole_still_fits() {
+        use super::{clip, cut};
+        let asked = "Wants to run `cd D:/ff-target && for d in a b c; do rm -rf \"$d\"; done; rm -rf 'D:/ff-target$w'`. Allow?";
+        for shown in [clip(asked, 60), cut(asked, 60)] {
+            assert!(shown.starts_with("Wants to run `cd D:/ff-target"), "{shown}");
+            assert!(shown.ends_with("\u{2026}`"), "{shown}");
+            assert_eq!(shown.matches('`').count(), 2, "{shown}");
+            assert!(shown.chars().count() <= 60, "{shown}");
+        }
+        let block = format!("Here is the fix:\n```rust\n{}\n```\nDone.", "let x = 1;\n".repeat(20));
+        let shown = clip(&block, 80);
+        assert!(shown.ends_with("\n```"), "{shown}");
+        assert_eq!(shown.lines().filter(|l| l.starts_with("```")).count(), 2, "{shown}");
+        assert!(shown.chars().count() <= 80, "{shown}");
+        // closed spans, and text with no code, are cut as before
+        assert_eq!(clip("Ran `make` and `make test`, and both passed in the end.", 30), "Ran `make` and `make test`, a\u{2026}");
+        assert_eq!(cut("The deploy is waiting on you to approve it.", 20), "The deploy is\u{2026}");
     }
 }
 
@@ -606,5 +721,45 @@ mod tests {
         for more in ["One.\n\nTwo.", "Waiting:\n- ending the test agent\n- unpairing", "# Done", "the shelves are **stocked**", "run `make`", "see [the doc](https://x.y/z)", "```\nmake\n```"] {
             assert!(!plain_is_whole(more), "{more}");
         }
+    }
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::*;
+
+    fn text(spans: &[ProseSpan]) -> String {
+        spans.iter().map(|s| s.text.as_str()).collect()
+    }
+
+    #[test]
+    fn a_short_line_keeps_its_styles_and_shows_code_as_code() {
+        let spans = line("Wants to run `rm -rf build`. Allowed on your phone.");
+        assert_eq!(spans.len(), 3);
+        assert_eq!(spans[1], ProseSpan { text: "rm -rf build".into(), code: true, ..ProseSpan::default() });
+        assert_eq!(text(&spans), "Wants to run rm -rf build. Allowed on your phone.");
+        let spans = line("**bold**, *italic*, ~~gone~~ and [the run](https://example.com/run/1)");
+        assert!(spans[0].strong && spans[2].emphasis && spans[4].strike);
+        assert_eq!(spans[6].link.as_deref(), Some("https://example.com/run/1"));
+        assert_eq!(text(&spans), "bold, italic, gone and the run");
+        assert_eq!(line("see https://example.com/x")[1].link.as_deref(), Some("https://example.com/x"));
+    }
+
+    #[test]
+    fn nothing_in_a_short_line_makes_a_block() {
+        for row in ["## Done", "> quoted", "- one", "* two", "+ three", "1. first", "2) second", "```sh", "~~~", "---", "***", "___", "    indented", "[a]: https://x.y", "| a | b |"] {
+            assert_eq!(text(&line(row)), row, "{row}");
+            assert!(line(row).iter().all(|s| !s.code && !s.strong && !s.emphasis), "{row}");
+        }
+        assert_eq!(text(&line("- the **tests** pass")), "- the tests pass");
+        assert!(line("- the **tests** pass")[1].strong);
+    }
+
+    #[test]
+    fn a_short_line_keeps_its_line_breaks() {
+        assert_eq!(text(&line("Run this?\n\n```sh\nmake test\n```")), "Run this?\n\n```sh\nmake test\n```");
+        assert_eq!(text(&line("one\r\ntwo `x`")), "one\ntwo x");
+        assert_eq!(line("a *b\nc* d").iter().filter(|s| s.emphasis).count(), 0);
+        assert!(line("").is_empty());
     }
 }

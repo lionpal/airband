@@ -15,6 +15,15 @@ from http.server import ThreadingHTTPServer
 
 import wire
 
+# What a suite prints (its checks, and a tower's or an agent's log when one fails) is UTF-8, and Windows' console
+# and a pipe there take only its own code page: a log with a character outside it stopped the suite with a
+# UnicodeEncodeError. So it is written as UTF-8, and anything that still cannot be is replaced, never fatal. The
+# Python programs a suite starts (stand-ins, and those the tower starts) run in UTF-8 mode too, as tools/suites.py
+# runs each suite.
+for _stream in (sys.stdout, sys.stderr):
+    _stream.reconfigure(encoding="utf-8", errors="replace")
+os.environ["PYTHONUTF8"] = "1"
+
 ROOT = wire.ROOT
 BIN, RELAY_BIN = wire.BIN, wire.RELAY_BIN
 
@@ -157,7 +166,7 @@ class Suite:
             for path in self._logs:
                 if os.path.exists(path):
                     print(f"--- the end of {os.path.basename(path)}", flush=True)
-                    with open(path, errors="replace") as f:
+                    with open(path, encoding="utf-8", errors="replace") as f:
                         print(f.read()[-3000:], flush=True)
         if self.keep:
             print(f"kept: {self.work}")

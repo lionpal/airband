@@ -16,15 +16,19 @@
         <!-- the logo opens Settings, and the sign by it says which computers are out of reach: both take clicks in the
              title bar (MainWindow.TitleBar.cs). The logo is not a tab stop, as a title bar's icon is not, so the window
              does not open with it in focus: Ctrl+, opens Settings from the keyboard, and a screen reader still has it -->
-        <Grid x:Name="TitleBar" Height="32" Padding="8,0,0,0">
+        <Grid x:Name="TitleBar" Height="32" Padding="0,0,0,0">
             <StackPanel x:Name="TitleItems" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" HorizontalAlignment="Left">
+                <!-- the list's menu button, left of the logo as Windows 11's own apps have it: the list is shown and hidden from here -->
+                <Button x:Name="PaneToggle" Click="PaneToggleClicked" Width="44" Height="32" Padding="0" Background="Transparent" BorderThickness="0">
+                    <FontIcon Glyph="&#xE700;" FontSize="16" />
+                </Button>
                 <Button x:Name="LogoButton" Click="LogoClicked" IsTabStop="False" Padding="6,4,8,4" Background="Transparent" BorderThickness="0">
                     <StackPanel Orientation="Horizontal" Spacing="10">
-                        <Grid Width="18" Height="18">
+                        <Grid Width="20" Height="20">
                             <Image x:Name="LogoMark" Source="Assets/airband-256.png" />
                             <Border x:Name="HomeMarkHost" CornerRadius="4" Visibility="Collapsed" />
                         </Grid>
-                        <TextBlock Text="airband" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+                        <TextBlock Text="airband" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
                 <Button x:Name="AwaySign" Padding="8,4" Background="Transparent" BorderThickness="0" Visibility="Collapsed">
@@ -49,22 +53,11 @@
             PaneDisplayMode="Left"
             IsBackButtonVisible="Collapsed"
             IsSettingsVisible="True"
-            IsPaneToggleButtonVisible="True"
+            IsPaneToggleButtonVisible="False"
             OpenPaneLength="290"
             IsTitleBarAutoPaddingEnabled="False"
             SelectionChanged="NavSelected"
             ItemInvoked="NavInvoked">
-            <NavigationView.PaneFooter>
-                <StackPanel Padding="4,0,4,8">
-                    <!-- pairing another computer is in Settings, under his computers: here it was a second "+" beside New agent -->
-                    <NavigationViewItem x:Name="LeaveDemoItem" Content="Leave the demo" Tapped="LeaveDemoTapped" Visibility="Collapsed">
-                        <NavigationViewItem.Icon>
-                            <FontIcon Glyph="&#xE89F;" />
-                        </NavigationViewItem.Icon>
-                    </NavigationViewItem>
-                </StackPanel>
-            </NavigationView.PaneFooter>
-
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />

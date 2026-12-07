@@ -150,15 +150,21 @@ mod tests {
     #[test]
     fn a_large_photo_is_made_no_larger_than_the_long_side_and_keeps_its_shape() {
         let rules = crate::attach_rules();
-        let photo = shrink_photo(jpeg(&halves(rules.photo_long_side + 600, 300), 95, None).unwrap()).unwrap();
-        assert_eq!((photo.width, photo.height), (rules.photo_long_side, 240));
+        let long = rules.photo_long_side;
+        let picked = jpeg(&halves(long * 2, 400), 95, None).unwrap();
+        let photo = shrink_photo(picked.clone()).unwrap();
+        assert_eq!((photo.width, photo.height), (long, 200));
         let (sent, _) = read(&photo.jpeg);
         assert_eq!(sent.dimensions(), (photo.width, photo.height));
         // the left is still red and the right blue
         assert!(sent.get_pixel(10, 100).0[0] > 200 && sent.get_pixel(sent.width() - 10, 100).0[2] > 200);
+        // made smoothly and kept at the rules' quality: the same bytes as that, made here
+        let (whole, _) = read(&picked);
+        let quality = (rules.photo_quality * 100.0).round() as u8;
+        assert_eq!(photo.jpeg, jpeg(&image::imageops::resize(&whole, long, 200, FilterType::CatmullRom), quality, None).unwrap());
         // the small picture: the same shape, its short side the rules'
         let (thumb, _) = read(&photo.thumb);
-        assert_eq!(thumb.dimensions(), (2000, rules.thumb_side));
+        assert_eq!(thumb.dimensions(), (long * rules.thumb_side / 200, rules.thumb_side));
     }
 
     #[test]

@@ -1,13 +1,18 @@
 import SwiftUI
 
-/// Start a new agent from the phone: the coding tool, and the folder it works in. The folders his coding tools
-/// have lately had sessions in are offered first; any other folder on the computer is reached by walking to
-/// it. The agent is started there with nothing to do yet.
+/// The New agent card: which computer, which coding tool, the folder it works in, and its settings, each a row
+/// that slides to its choices. Opened from a team, everything starts as that team has it; nothing starts until
+/// he presses Start.
 struct NewAgentSheet: View {
     /// How many recent folders are offered.
     private static let recentShown = 8
+    /// The coding tool he started his last new agent with, by id.
+    @AppStorage("airband.newAgent.tool") private var lastTool = ""
     @EnvironmentObject var model: RadioModel
     @Environment(\.dismiss) private var dismiss
+    /// The team it was opened from, by its room id: the agent joins it where it works, unless he picks elsewhere.
+    let room: String?
+    @State private var path: [Step] = []
     @State private var computer = ""
     @State private var tool = ""
     @State private var recent: [DeskRecent] = []
@@ -15,10 +20,17 @@ struct NewAgentSheet: View {
     @State private var projects = ""
     @State private var projectsShown = ""
     @State private var loading = false
+    /// A folder he chose. Nothing, from a team on its own computer, is the team's own folder.
     @State private var place: Place?
     @State private var name = ""
-    @State private var walking = false
+    /// The tool's settings for a new agent, with his defaults chosen, and what he changed of them (setting → choice).
+    @State private var settings: [DeskSetting] = []
+    @State private var picks: [String: String] = [:]
+    @State private var asking: (setting: String, choice: DeskSettingChoice, ask: DeskConfirm)?
     @State private var starting = false
+    /// Started: the team it was started in, by room id, and every agent there was before, by id. The card
+    /// stays, starting, until the new one shows up, and then opens its chat.
+    @State private var waiting: (room: String, before: Set<String>)?
     @State private var wrong: String?
 
     /// Where the agent is to work.
@@ -36,204 +48,266 @@ struct NewAgentSheet: View {
         var name = ""
     }
 
-    /// What the computer will call the team: the core names it by the computer's own rule.
-    private var team: String { teamName(written: name) }
-    /// Every choice made: a folder and a name, and the computer and the coding agent when there is more than one.
-    private var ready: Bool { place != nil && !team.isEmpty && !starting && (model.onlyComputer != nil || !computer.isEmpty) && (model.onlyTool != nil || !tool.isEmpty) }
-    /// A folder he walked to, when it is none of the recent ones: shown with them, chosen.
-    private var walked: Place? { place.flatMap { p in (recent.contains { $0.folder == p.folder } && !p.make) || inProjects(p) ? nil : p } }
-    /// A new folder in the projects folder: the first row.
+    /// The pages the card slides to.
+    enum Step: Hashable { case computer, tool, folder, walk, setting(String) }
+
+    private var team: DeskRoom? { room.flatMap { id in (model.view.listed + model.view.rooms).first { $0.id == id } } }
+    /// The computer the team is on: one of its agents' ([`DeskMember.station`]), or his only one.
+    private var teamComputer: String? { team.flatMap { $0.members.lazy.compactMap(\.station).first } ?? (team != nil ? model.onlyComputer : nil) }
+    /// The agent joins the team where it works: opened from a team, on its computer, with no other folder chosen.
+    private var inTeam: Bool { team != nil && place == nil && computer == teamComputer }
+    /// What the computer will call a new team: the core names it by the computer's own rule.
+    private var teamCalled: String { teamName(written: name) }
+    private var ready: Bool {
+        !starting && !computer.isEmpty && (model.usedTools.isEmpty || !tool.isEmpty) && (inTeam || (place != nil && !teamCalled.isEmpty))
+    }
     private func inProjects(_ p: Place) -> Bool { p.make && !projects.isEmpty && p.folder == projects }
     private var newInProjects: Place { Place(folder: projects, shown: projectsShown, make: true) }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if model.onlyComputer == nil {
-                        label("Computer")
-                        chips(model.view.stations.map { ($0.id, $0.name, .glyph(RadioModel.glyph($0.picture))) }, chosen: computer) { computer = $0; (place, name) = (nil, ""); load() }
+        NavigationStack(path: $path) {
+            Form {
+                Section {
+                    link(.computer, "Computer", value: model.view.stations.first { $0.id == computer }?.name, id: "new-agent-computer")
+                    if !model.usedTools.isEmpty {
+                        link(.tool, "Coding agent", value: model.usedTools.first { $0.id == tool }?.name, id: "new-agent-tool")
                     }
-                    if model.onlyTool == nil {
-                        label("Coding agent")
-                        chips(model.usedTools.map { ($0.id, $0.name, .asset(Marks.tool($0.id))) }, chosen: tool) { tool = $0 }
+                    link(.folder, "Folder", value: folderShown, id: "new-agent-folder", loading: loading && place == nil && !inTeam)
+                    if let place, !place.team {
+                        HStack {
+                            Text("Team")
+                            TextField("Name", text: $name).multilineTextAlignment(.trailing).foregroundStyle(Palette.soft)
+                                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        }
+                        .listRowBackground(Palette.card)
                     }
-                    label("Recent folders")
-                    VStack(spacing: 8) {
-                        if loading && recent.isEmpty { ProgressView().tint(Palette.quiet).frame(maxWidth: .infinity, minHeight: 52) }
-                        if !projects.isEmpty {
-                            row("New folder in \(projectsShown)", "", "", chosen: place.map(inProjects) ?? false) {
-                                place = newInProjects
-                                name = ""
-                            }
-                        }
-                        ForEach(recent.prefix(Self.recentShown), id: \.folder) { r in
-                            row(r.name.isEmpty ? r.shown : r.name, r.shown, meta(r), chosen: place?.folder == r.folder && place?.make == false) {
-                                place = Place(folder: r.folder, shown: r.shown, team: r.team)
-                                name = r.name
-                            }
-                        }
-                        if let walked {
-                            row(walked.make ? "New folder" : (walked.called ?? walked.shown), walked.make ? "Inside \(walked.shown)" : walked.shown, "", chosen: true) {}
-                        }
-                        if !loading && recent.isEmpty && walked == nil && projects.isEmpty {
-                            Text(computer.isEmpty ? "Pick a computer to see its folders." : "No coding agent has worked in a folder here yet.").font(.system(size: 15)).foregroundStyle(Palette.quiet)
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
-                        }
-                        Button { walking = true } label: {
-                            HStack(spacing: 12) {
-                                Text("Choose another folder").font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ink)
-                                Spacer()
-                                Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.dim)
-                            }
-                            .padding(.horizontal, 14).frame(minHeight: 52).background(Palette.card, in: RoundedRectangle(cornerRadius: 14)).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain).disabled(computer.isEmpty).opacity(computer.isEmpty ? 0.4 : 1)
-                    }
-                    if let place {
-                        label("Team")
-                        if place.team {
-                            Text(name).font(.system(size: 16)).foregroundStyle(Palette.soft).padding(.horizontal, 14)
-                                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).background(Palette.field, in: RoundedRectangle(cornerRadius: 12))
-                        } else {
-                            TextField("A short name, like shop", text: $name).textInputAutocapitalization(.never).autocorrectionDisabled()
-                                .font(.system(size: 16)).foregroundStyle(Palette.ink).padding(.horizontal, 14)
-                                .frame(minHeight: 48).background(Palette.field, in: RoundedRectangle(cornerRadius: 12))
-                        }
-                    }
-                    if let wrong { Text(wrong).font(.system(size: 14)).foregroundStyle(.red) }
                 }
-                .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 20)
-                .frame(maxWidth: 560).frame(maxWidth: .infinity)
-            }
-            .background(Palette.ground.ignoresSafeArea())
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                Button(action: start) {
-                    Group { if starting { ProgressView().tint(Palette.ground) } else { Text("Start").font(.system(size: 18, weight: .semibold)) } }
-                        .foregroundStyle(Palette.ground).frame(maxWidth: 520, minHeight: 56).frame(maxWidth: .infinity)
-                        .background(Palette.ink.opacity(ready || starting ? 1 : 0.35), in: RoundedRectangle(cornerRadius: 18))
+                // MARK: Settings: the core's defaults for a new agent of this tool on this computer
+                // (`RadioModel.agentDefaults`, from the PC's pc/agent-defaults). None are listed in Swift.
+                if !settings.isEmpty {
+                    Section {
+                        ForEach(settings, id: \.id) { s in
+                            link(.setting(s.id), s.name, value: chosen(in: s), id: "new-agent-setting-\(s.id)")
+                        }
+                    }
                 }
-                .buttonStyle(.plain).disabled(!ready).padding(.horizontal, 20).padding(.vertical, 12).frame(maxWidth: 560).frame(maxWidth: .infinity).background(Palette.ground)
+                if let wrong {
+                    Section { Text(wrong).foregroundStyle(.red).listRowBackground(Palette.card) }
+                }
             }
+            .formStyle(.grouped).scrollContentBackground(.hidden).background(Palette.ground.ignoresSafeArea())
+            .safeAreaInset(edge: .bottom, spacing: 0) { startButton }
             .navigationTitle("New agent").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.foregroundStyle(Palette.soft) } }
             #if os(iOS)
             .toolbarBackground(Palette.ground, for: .navigationBar)
             #endif
-            .navigationDestination(isPresented: $walking) {
-                FolderWalk(computer: computer) { chosen in
-                    place = chosen
-                    // a folder that is there gives the team its name; a new one is named by him
-                    name = chosen.name
-                    walking = false
-                }
-                .environmentObject(model)
-            }
+            .navigationDestination(for: Step.self) { step in page(step).environmentObject(model) }
         }
         .preferredColorScheme(.dark)
-        // on a wide screen, tall enough for the folders and the team's name together
         .presentationSizing(.page)
-        .onAppear {
-            // nothing is picked for him: the one there is, when there is only one; otherwise he picks
-            computer = model.onlyComputer ?? ""
-            tool = model.onlyTool?.id ?? ""
-            load()
-        }
-        // the computers can become known after the sheet opens: the only one is taken, as above
-        .onChange(of: model.view.stations) { _, _ in
-            if computer.isEmpty, let only = model.onlyComputer { computer = only; load() }
+        .onAppear(perform: fill)
+        // the computers and tools can become known after the card opens: filled then, as on opening
+        .onChange(of: model.view.stations) { _, _ in if computer.isEmpty { fill() } }
+        .onChange(of: model.view.rooms) { _, _ in arrived() }
+        .onChange(of: model.view.tools) { _, _ in if tool.isEmpty { tool = firstTool; loadSettings() } }
+        .confirmationDialog(asking?.ask.title ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), titleVisibility: .visible) {
+            if let asking { Button(asking.ask.yes) { picks[asking.setting] = asking.choice.id; path = [] } }
         }
     }
 
-    private func label(_ text: String) -> some View {
-        Text(text).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.quiet).padding(.top, 4)
+    // MARK: The card's rows
+
+    private var folderShown: String? {
+        if let place { return place.make ? "New folder in \(place.shown)" : place.shown }
+        return inTeam ? team?.name : nil
     }
 
-    /// A few choices side by side, one of them chosen: (what it is, what it is called, its mark).
-    /// A chip's picture: a mark drawn like a letter, or one of the app's own images when it has it.
-    private enum Mark { case glyph(Glyph), asset(String) }
+    /// A row that slides to its choices: what it is, and what is chosen.
+    private func link(_ step: Step, _ title: String, value: String?, id: String, loading: Bool = false) -> some View {
+        NavigationLink(value: step) {
+            HStack {
+                Text(title).foregroundStyle(Palette.ink)
+                Spacer(minLength: 12)
+                if loading { ProgressView().controlSize(.small) } else { Text(value ?? "Choose").foregroundStyle(value == nil ? Palette.quiet : Palette.soft).lineLimit(1).truncationMode(.head) }
+            }
+        }
+        .listRowBackground(Palette.card)
+        .accessibilityIdentifier(id).accessibilityValue(value ?? "")
+    }
 
-    private func chips(_ all: [(String, String, Mark)], chosen: String, pick: @escaping (String) -> Void) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(all, id: \.0) { id, called, mark in
-                    let on = id == chosen
-                    Button { pick(id) } label: {
-                        HStack(spacing: 8) {
-                            switch mark {
-                            case .glyph(let glyph): glyph.image.font(.system(size: 16, weight: .medium)).frame(width: 18, height: 18)
-                            case .asset(let name): if UIImage(named: name) != nil { Image(name).resizable().scaledToFit().frame(width: 18, height: 18) }
-                            }
-                            Text(called).font(.system(size: 15, weight: .semibold))
+    private var startButton: some View {
+        Button(action: start) {
+            Text(starting ? "Starting\u{2026}" : "Start").font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(Palette.ground).frame(maxWidth: 520, minHeight: 56).frame(maxWidth: .infinity)
+                .background(Palette.ink.opacity(ready || starting ? 1 : 0.35), in: RoundedRectangle(cornerRadius: 18))
+        }
+        .buttonStyle(.plain).disabled(!ready).accessibilityIdentifier("new-agent-start")
+        .padding(.horizontal, 20).padding(.vertical, 12).frame(maxWidth: 560).frame(maxWidth: .infinity).background(Palette.ground)
+    }
+
+    /// What a setting is set to: his change, or the default the core gave.
+    private func chosen(in s: DeskSetting) -> String {
+        if let pick = picks[s.id], let c = s.choices.first(where: { $0.id == pick }) { return c.name }
+        return s.now
+    }
+
+    // MARK: The pages it slides to
+
+    @ViewBuilder private func page(_ step: Step) -> some View {
+        switch step {
+        case .computer:
+            choices("Computer", model.view.stations.map { Choice(id: $0.id, name: $0.name, glyph: RadioModel.glyph($0.picture)) }, chosen: computer) { pick in
+                guard pick != computer else { return }
+                computer = pick
+                (place, name) = (nil, "")
+                load()
+            }
+        case .tool:
+            choices("Coding agent", model.usedTools.map { Choice(id: $0.id, name: $0.name, asset: Marks.tool($0.id)) }, chosen: tool) { pick in
+                guard pick != tool else { return }
+                tool = pick
+                loadSettings()
+            }
+        case .folder:
+            folders
+        case .walk:
+            FolderWalk(computer: computer) { chosen in
+                place = chosen
+                // a folder that is there gives the team its name; a new one is named by him
+                name = chosen.name
+                path = []
+            }
+        case .setting(let id):
+            if let s = settings.first(where: { $0.id == id }) {
+                let now = picks[s.id] ?? s.choices.first(where: \.chosen)?.id ?? ""
+                choices(s.name, s.choices.map { Choice(id: $0.id, name: $0.name) }, chosen: now) { pick in
+                    if let c = s.choices.first(where: { $0.id == pick }), let ask = c.asksFirst, pick != now { asking = (s.id, c, ask) } else { picks[s.id] = pick }
+                }
+            }
+        }
+    }
+
+    /// One of a few things to pick, with its mark.
+    struct Choice {
+        var id: String
+        var name: String
+        var glyph: Glyph?
+        var asset: String?
+    }
+
+    /// A page of choices, the chosen one checked: a tap picks it and slides back to the card.
+    private func choices(_ title: String, _ all: [Choice], chosen: String, pick: @escaping (String) -> Void) -> some View {
+        Form {
+            Section {
+                ForEach(all, id: \.id) { c in
+                    Button {
+                        pick(c.id)
+                        if asking == nil { path = [] }
+                    } label: {
+                        HStack(spacing: 12) {
+                            if let glyph = c.glyph { glyph.image.frame(width: 22) }
+                            if let asset = c.asset, UIImage(named: asset) != nil { Image(asset).resizable().scaledToFit().frame(width: 20, height: 20) }
+                            Text(c.name).foregroundStyle(Palette.ink)
+                            Spacer()
+                            if c.id == chosen { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.signal) }
                         }
-                        .foregroundStyle(on ? Palette.ink : Palette.soft).padding(.horizontal, 14).frame(minHeight: 44)
-                        .background(Palette.card, in: RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(on ? Palette.ink : Palette.raised, lineWidth: 2))
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+                    .buttonStyle(.plain).listRowBackground(Palette.card)
+                    .accessibilityAddTraits(c.id == chosen ? .isSelected : [])
                 }
             }
         }
+        .formStyle(.grouped).scrollContentBackground(.hidden).background(Palette.ground.ignoresSafeArea())
+        .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
     }
 
-    private func row(_ title: String, _ path: String, _ meta: String, chosen: Bool, tap: @escaping () -> Void) -> some View {
-        Button(action: tap) {
-            HStack(spacing: 12) {
-                Image(systemName: "folder").font(.system(size: 18)).foregroundStyle(chosen ? Palette.ink : Palette.quiet).frame(width: 24)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
-                    if !path.isEmpty { Text(path).font(.system(size: 13)).foregroundStyle(Palette.quiet).lineLimit(1).truncationMode(.head) }
+    /// Where it works: the team's own folder, the folders his coding tools worked in lately, a new one in the
+    /// projects folder, or any other, walked to.
+    private var folders: some View {
+        Form {
+            Section {
+                if let team, computer == teamComputer {
+                    folderRow(team.name, chosen: inTeam) { (place, name) = (nil, "") }
                 }
-                Spacer(minLength: 8)
-                if !meta.isEmpty { Text(meta).font(.system(size: 13)).foregroundStyle(Palette.quiet).multilineTextAlignment(.trailing).fixedSize() }
+                if !projects.isEmpty {
+                    folderRow("New folder in \(projectsShown)", chosen: place.map(inProjects) ?? false) { (place, name) = (newInProjects, "") }
+                }
+                ForEach(recent.prefix(Self.recentShown), id: \.folder) { r in
+                    folderRow(r.shown, chosen: place?.folder == r.folder && place?.make == false) {
+                        (place, name) = (Place(folder: r.folder, shown: r.shown, team: r.team), r.name)
+                    }
+                }
+                if loading && recent.isEmpty { ProgressView().frame(maxWidth: .infinity).listRowBackground(Palette.card) }
             }
-            .padding(.horizontal, 14).padding(.vertical, 11).frame(minHeight: 52)
-            .background(Palette.card, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(chosen ? Palette.ink : Color.clear, lineWidth: 2))
+            Section {
+                NavigationLink(value: Step.walk) { Text("Choose another folder").foregroundStyle(Palette.ink) }
+                    .listRowBackground(Palette.card).disabled(computer.isEmpty)
+            }
+        }
+        .formStyle(.grouped).scrollContentBackground(.hidden).background(Palette.ground.ignoresSafeArea())
+        .navigationTitle("Folder").navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func folderRow(_ title: String, chosen: Bool, tap: @escaping () -> Void) -> some View {
+        Button {
+            tap()
+            path = []
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "folder").foregroundStyle(Palette.quiet).frame(width: 22)
+                Text(title).foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.head)
+                Spacer()
+                if chosen { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.signal) }
+            }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).accessibilityAddTraits(chosen ? .isSelected : [])
+        .buttonStyle(.plain).listRowBackground(Palette.card).accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
-    /// Which coding tools worked there, and how long ago.
-    private func meta(_ r: DeskRecent) -> String {
-        var lines: [String] = []
-        if !r.tools.isEmpty { lines.append(r.tools.joined(separator: ", ")) }
-        if r.at > 0 { lines.append(RelativeDateTimeFormatter().localizedString(for: Date(ms: r.at), relativeTo: Date())) }
-        return lines.joined(separator: "\n")
+    // MARK: Filling it in
+
+    /// The tool he used last, when he still uses it; else the only one.
+    private var firstTool: String {
+        if model.usedTools.contains(where: { $0.id == lastTool }) { return lastTool }
+        return model.onlyTool?.id ?? ""
+    }
+
+    /// From where he opened it: the team's computer, else his only one; the tool he used last.
+    private func fill() {
+        computer = teamComputer ?? model.onlyComputer ?? ""
+        tool = firstTool
+        load()
+        loadSettings()
     }
 
     private func load() {
         // with no computer picked there is nowhere to list folders from yet
-        guard !computer.isEmpty else { (recent, projects, projectsShown, loading, wrong) = ([], "", "", false, nil); return }
-        (loading, wrong) = (true, nil)
+        guard !computer.isEmpty else { (recent, projects, projectsShown, loading) = ([], "", "", false); return }
+        loading = true
         let asked = computer
-        model.recentFolders(on: computer) { found, problem in
+        model.recentFolders(on: computer) { found, _ in
             guard asked == computer else { return }
             loading = false
-            if let found {
-                (recent, projects, projectsShown) = (found.folders, found.projects, found.projectsShown)
-                // nowhere he has worked yet: a new folder in the projects folder is chosen for him, and he names it
-                if found.folders.isEmpty && !found.projects.isEmpty && place == nil { (place, name) = (newInProjects, "") }
-            } else {
-                (recent, projects, projectsShown, wrong) = ([], "", "", problem)
-            }
+            // folders that cannot be read leave only the team's own and walking to one
+            (recent, projects, projectsShown) = found.map { ($0.folders, $0.projects, $0.projectsShown) } ?? ([], "", "")
+            // nowhere he has worked yet, and no team to join: a new folder in the projects folder, which he names
+            if let found, found.folders.isEmpty, !found.projects.isEmpty, place == nil, !inTeam { (place, name) = (newInProjects, "") }
             #if DEBUG
             // development only: `-airband.devNewAgent pick` chooses the first folder, `walk` opens the walk to
             // another, `start` chooses the first and starts an agent there. For a screenshot.
             let dev = Dev.text("devNewAgent")
-            if dev == "walk" { walking = true }
+            if dev == "walk" { path = [.folder, .walk] }
             if dev == "pick" || dev == "start", let first = recent.first {
-                place = Place(folder: first.folder, shown: first.shown, team: first.team)
-                name = first.name
+                (place, name) = (Place(folder: first.folder, shown: first.shown, team: first.team), first.name)
                 if dev == "start" { start() }
             }
             // `make` asks for a new folder in his home folder, called as the team is, and starts an agent there
             if dev == "make" {
                 model.folders(on: computer, under: "") { home, _ in
                     guard let home else { return }
-                    place = Place(folder: home.path, shown: home.shown, make: true)
-                    name = "attic"
+                    (place, name) = (Place(folder: home.path, shown: home.shown, make: true), "attic")
                     start()
                 }
             }
@@ -241,19 +315,52 @@ struct NewAgentSheet: View {
         }
     }
 
+    /// The tool's settings on that computer, with his defaults: changing the computer or the tool asks again.
+    private func loadSettings() {
+        picks = [:]
+        guard !computer.isEmpty, !tool.isEmpty else { settings = []; return }
+        let asked = (computer, tool)
+        model.agentDefaults(on: computer, tool: tool) { found in
+            guard asked == (computer, tool) else { return }
+            settings = found
+        }
+    }
+
     private func start() {
-        guard let place, ready else { return }
+        guard ready else { return }
         (starting, wrong) = (true, nil)
-        // the team's name as the core cleans it: also what a new folder is called
-        model.newTeam(team, on: computer, folder: place.folder, make: place.make, tool: tool.orNone) { made, problem in
-            starting = false
-            if made != nil {
+        if !tool.isEmpty { lastTool = tool }
+        let picked = model.usedTools.first { $0.id == tool }
+        let before = Set(model.view.rooms.flatMap(\.members).map(\.id))
+        if inTeam, let room {
+            model.startAgent(in: room, tool: picked, settings: picks) { problem in
+                if let problem { (starting, wrong) = (false, problem) } else { wait(in: room, before) }
+            }
+            return
+        }
+        guard let place else { return }
+        model.newTeam(teamCalled, on: computer, folder: place.folder, make: place.make, tool: tool.orNone, settings: picks) { made, problem in
+            if let made {
                 model.openMade()
-                dismiss()
+                wait(in: made, before)
             } else {
-                wrong = problem
+                (starting, wrong) = (false, problem)
             }
         }
+    }
+
+    private func wait(in room: String, _ before: Set<String>) {
+        waiting = (room, before)
+        arrived()
+    }
+
+    /// The agent it started has shown up in its team: its chat opens, and the card closes.
+    private func arrived() {
+        guard let waiting, let team = model.view.rooms.first(where: { $0.id == waiting.room }),
+              let agent = team.members.first(where: { !waiting.before.contains($0.id) }) else { return }
+        self.waiting = nil
+        model.look(agent: agent.id)
+        dismiss()
     }
 }
 

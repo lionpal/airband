@@ -16,6 +16,7 @@ mod clients;
 mod events;
 mod feed;
 mod peers;
+mod engine;
 mod settings;
 mod talk;
 mod teams;
@@ -25,6 +26,7 @@ pub(crate) use clients::Sealed;
 use events::*;
 use feed::*;
 use peers::*;
+use engine::*;
 use settings::*;
 use talk::*;
 use teams::*;
@@ -89,7 +91,7 @@ where
 impl<S: Send + Sync> FromRequestParts<S> for RadioId {
     type Rejection = Response;
     async fn from_request_parts(parts: &mut axum::http::request::Parts, _: &S) -> Result<Self, Response> {
-        parts.extensions.get::<RadioId>().cloned().ok_or_else(|| No(Refusal::NotAllowed).into_response())
+        parts.extensions.get::<RadioId>().cloned().ok_or_else(|| No(Shut::NoRadioNamed.refusal()).into_response())
     }
 }
 
@@ -243,6 +245,7 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::Push, _, _>(r, push_target);
     let r = serve::<at::Tools, _, _>(r, uses_tools);
     let r = serve::<at::Brief, _, _>(r, summary_brief);
+    let r = serve::<at::Defaults, _, _>(r, agent_defaults);
     let r = serve::<at::ForPhone, _, _>(r, for_phone);
     let r = serve::<at::Commands, _, _>(r, agent_commands);
     let r = serve::<at::Settings, _, _>(r, agent_settings);
@@ -257,10 +260,18 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::RemoveClient, _, _>(r, client_remove);
     let r = serve::<agent::at::Send, _, _>(r, agent_send);
     let r = serve::<agent::at::Peers, _, _>(r, agent_peers);
+    let r = serve::<agent::at::Agents, _, _>(r, agent_agents);
     let r = serve::<agent::at::Move, _, _>(r, agent_move);
     let r = serve::<agent::at::Task, _, _>(r, agent_task);
     let r = serve::<agent::at::Cancel, _, _>(r, agent_cancel);
     let r = serve::<agent::at::Share, _, _>(r, agent_share);
+    let r = serve::<agent::at::AnswerFiles, _, _>(r, agent_answer_files);
+    let r = serve::<agent::at::PublishEvent, _, _>(r, event_publish);
+    let r = serve::<agent::at::Recall, _, _>(r, recall);
+    let r = serve::<agent::at::Engine, _, _>(r, engine_list);
+    let r = serve::<agent::at::RunAgent, _, _>(r, agent_run);
+    let r = serve::<agent::at::Ask, _, _>(r, question_ask);
+    let r = serve::<agent::at::Asked, _, _>(r, question_asked);
     // the command line's page about the tower: its type is the command line's own, not part of the wire
     r.route(super::STATUS_PATH, get(status))
         .layer(middleware::from_fn_with_state(app.clone(), presence_said))
@@ -299,7 +310,7 @@ pub(super) mod tests {
         let saver = saver::Saver::start(store.clone());
         let push = push::Wake::load(&store, saver.keeper()).unwrap();
         let reached = reached::Reached::load(&store, saver.keeper()).unwrap();
-        Arc::new(App { push, reached, settings: Settings::held(cfg), store, saver, inner: Mutex::new(Inner::default()), worked: Default::default(), events_taken: Default::default(), readers: Default::default(), kick: Notify::new(), changed: tokio::sync::watch::channel(0).0, said: Mutex::new(HashMap::new()), accounts: accounts::Kept::default(), commands: Default::default(), served: Default::default(), trail: Default::default(), reviving: Default::default(), tasks: Default::default(), watching: Default::default(), attachments: attachments::Attachments::new(procs.clone()), procs, deliverer, listening: Default::default(), replies: Default::default(), peers: Default::default() })
+        Arc::new(App { push, reached, settings: Settings::held(cfg), store, saver, inner: Mutex::new(Inner::default()), worked: Default::default(), events_taken: Default::default(), readers: Default::default(), kick: Notify::new(), changed: tokio::sync::watch::channel(0).0, said: Mutex::new(HashMap::new()), accounts: accounts::Kept::default(), commands: Default::default(), served: Default::default(), trail: Default::default(), reviving: Default::default(), tasks: Default::default(), watching: Default::default(), attachments: attachments::Attachments::new(procs.clone()), procs, deliverer, listening: Default::default(), replies: Default::default(), peers: Default::default(), schedules: Default::default(), engine: Default::default() })
     }
 
     /// The tower answers the radio contract as the demo's computer does (the phone runs the same script against
@@ -622,7 +633,7 @@ pub(super) mod tests {
         let res = router(app.clone()).oneshot(req.body(axum::body::Body::empty()).unwrap()).await.unwrap();
         assert_eq!(res.status().as_u16(), 403);
         let body: Refusal = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
-        assert_eq!(body, Refusal::NotAllowed);
+        assert_eq!(body, Shut::NoRadioNamed.refusal(), "it says why");
     }
 
     /// A token left empty in the settings opens nothing: no header, and an empty one, are no token.

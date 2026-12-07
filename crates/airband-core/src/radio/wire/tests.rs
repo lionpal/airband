@@ -28,7 +28,7 @@ macro_rules! every {
 fn every_endpoints_query_reads_back_and_every_one_is_listed() {
     let n = every!(
         Next, Heard, Seen, Unheard, Presence, Ready, Utterance, Feed, Picture, Video, File, ReadsOffered, Reads, Message, Attachment, Accounts,
-        UseAccount, Team, RenameTeam, RecolourTeam, Folders, Recent, Project, TakeOver, GiveBack, Move, Stop, Unsend, Dismiss, Taken, End, Push, Tools, Brief,
+        UseAccount, Team, RenameTeam, RecolourTeam, Folders, Recent, Project, TakeOver, GiveBack, Move, Stop, Unsend, Dismiss, Taken, End, Push, Tools, Defaults, Brief,
         Commands, ForPhone, Settings, SetSetting, Archive, Hide, Peer, RenameAgent, Thread, Teams, AddClient, Clients, ClientMe, RemoveClient,
     );
     assert_eq!(n, at::ALL.len(), "an endpoint is missing from this test");
@@ -61,13 +61,32 @@ fn an_address_puts_the_id_in_its_place_and_the_query_after() {
 
 #[test]
 fn a_refusal_says_what_it_is_and_one_this_build_does_not_have_is_not_read() {
-    for r in [Refusal::told("no"), Refusal::BadAsk { reason: "x".into() }, Refusal::other_version("airband.radio/7"), Refusal::NotNow { reason: "later".into() }, Refusal::TooBig, Refusal::Gone, Refusal::NotAllowed, Refusal::NotPaired] {
+    for r in [Refusal::told("no"), Refusal::BadAsk { reason: "x".into() }, Refusal::other_version("airband.radio/7"), Refusal::NotNow { reason: "later".into() }, Refusal::TooBig, Refusal::Gone, Refusal::not_allowed("why"), Refusal::NotPaired] {
         assert_eq!(round(&r), r);
         // a no is a 4xx; "not now" is the one refusal that is not a no
         assert!((400..500).contains(&r.status()) || matches!(r, Refusal::NotNow { .. }) && r.status() == 503);
     }
     assert_eq!(serde_json::to_value(Refusal::told("no")).unwrap(), serde_json::json!({"refusal": "told", "reason": "no"}));
     assert!(serde_json::from_str::<Refusal>(r#"{"refusal":"something_new","x":1}"#).is_err());
+}
+
+/// "Not allowed" says why. A tower from before the words sent its tag alone, read as no words; and a radio from
+/// before them, whose "not allowed" was its tag alone, still reads one that carries them.
+#[test]
+fn not_allowed_carries_its_reason_and_reads_both_ways_across_versions() {
+    let said = Refusal::not_allowed("only a paired phone may ask that");
+    assert_eq!(serde_json::to_value(&said).unwrap(), serde_json::json!({"refusal": "not_allowed", "reason": "only a paired phone may ask that"}));
+    assert_eq!(said.reason(), Some("only a paired phone may ask that"));
+    let older: Refusal = serde_json::from_str(r#"{"refusal":"not_allowed"}"#).unwrap();
+    assert_eq!(older, Refusal::not_allowed(""));
+    assert_eq!(older.reason(), None);
+    // the shape a radio of then had
+    #[derive(Debug, PartialEq, serde::Deserialize)]
+    #[serde(tag = "refusal", rename_all = "snake_case")]
+    enum Then {
+        NotAllowed,
+    }
+    assert_eq!(serde_json::from_value::<Then>(serde_json::to_value(&said).unwrap()).unwrap(), Then::NotAllowed);
 }
 
 #[test]

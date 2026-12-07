@@ -202,7 +202,9 @@ struct JoinPage: View {
 }
 
 /// A code shown here, as the new device (`joiner`) or as the one inviting it (`inviter`): asked of the core when
-/// this appears, and cancelled when it goes. What it shows after is the adding's.
+/// this appears, and cancelled when it goes, but for an invitation still waiting for the new device (`waits`): he
+/// may leave to send its link, and once the new device comes the adding is drawn wherever he is (`joinSheet`). A
+/// new device's own code is scanned in front of it: nothing to leave for. What it shows after is the adding's.
 struct JoinShow: View {
     @EnvironmentObject var model: RadioModel
     let role: Role
@@ -221,9 +223,15 @@ struct JoinShow: View {
             }
         }
         .joinHeld()
-        // one shown already (by a development switch, for a screenshot) is drawn as it is
-        .onAppear { if model.join == nil { start() } }
+        // one shown already is drawn as it is: the invitation he left to send, or one a development switch showed.
+        // An invitation that ran out while he was away, or one in the way of a new device's code, gives way to a
+        // new code
+        .onAppear {
+            if let now = model.join, !(now.waits && (now.stage == .failed || role == .joiner)) { return }
+            start()
+        }
         .onDisappear {
+            if let now = model.join, now.waits, now.stage == .showing { return }
             model.desk.joinCancel()
             model.refresh()
         }
@@ -273,20 +281,60 @@ struct JoinShowPage: View {
 extension View {
     /// This screen draws the adding: the chat's own sheet for it stays away while it is up.
     func joinHeld() -> some View { modifier(JoinHeld()) }
+    /// An adding no screen up draws, as a sheet over this one while it is the top of those that can show it (the
+    /// chat, Settings, a conversation, a new agent): a device pasted or scanned on the chat's own screen, or the
+    /// new device come to an invitation he left to send it. `free`: nothing else covers this one.
+    func joinSheet(free: Bool = true) -> some View { modifier(JoinSheet(free: free)) }
 }
 private struct JoinHeld: ViewModifier {
     @EnvironmentObject var model: RadioModel
     func body(content: Content) -> some View {
         content
             .onAppear { model.joinHeld += 1 }
-            .onDisappear { model.joinHeld -= 1 }
+            .onDisappear {
+                model.joinHeld -= 1
+                model.joinScreenLeft()
+            }
+    }
+}
+private struct JoinSheet: ViewModifier {
+    @EnvironmentObject var model: RadioModel
+    let free: Bool
+    @State private var place = UUID()
+    func body(content: Content) -> some View {
+        content
+            .onAppear { model.joinTops.append(place) }
+            .onDisappear { model.joinTops.removeAll { $0 == place } }
+            .sheet(isPresented: Binding(get: { free && model.joinUp != nil && model.joinHeld == 0 && model.joinTops.last == place }, set: { if !$0 { model.desk.joinCancel(); model.refresh() } })) {
+                JoinPage {}.environmentObject(model).interactiveDismissDisabled()
+            }
+    }
+}
+
+extension RadioModel {
+    /// The adding to draw wherever he is: any but an invitation still waiting for the new device.
+    var joinUp: JoinView? { join.flatMap { $0.waits ? nil : $0 } }
+
+    /// A screen that draws the adding went.
+    func joinScreenLeft() {
+        #if DEBUG
+        // development only: `-airband.devArrive <seconds>`: that long after he leaves the demo's pretend invitation
+        // (`-airband.devJoin inviter-showing`), its new device comes, for the UI test
+        guard joinHeld == 0, join?.waits == true, let after = Dev.text("devArrive").flatMap(Double.init) else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + after) { [weak self] in
+            self?.desk.demoJoinArrives()
+            self?.refresh()
+        }
+        #endif
     }
 }
 
 /// Settings, Clients: every client paired with his computers, this one first, each with Disconnect but this one.
-/// Asked of each computer as the page opens, off the main thread.
+/// Asked of each computer as the page opens, off the main thread. `inline`: the rows alone, in Settings' own list,
+/// so he sees them without a page to open.
 struct ClientsPage: View {
     @EnvironmentObject var model: RadioModel
+    var inline = false
     @State private var list: ClientsView?
     @State private var loading = false
     /// The row he tapped Disconnect on, while he confirms.
@@ -297,6 +345,30 @@ struct ClientsPage: View {
     @State private var said: String?
 
     var body: some View {
+        if inline { rows } else { page }
+    }
+
+    /// The rows as Settings' list draws them, with what he is asked and told.
+    private var rows: some View {
+        Group {
+            if let list {
+                if list.rows.isEmpty { Text(list.empty).foregroundStyle(Palette.quiet) }
+                ForEach(list.rows, id: \.id) { row($0) }
+                if let note = list.note { Text(note).font(.system(size: 14)).foregroundStyle(Palette.quiet) }
+            } else {
+                HStack(spacing: 10) { ProgressView(); Text(Words.join.clients).foregroundStyle(Palette.quiet) }
+            }
+            if let said { Text(said).font(.system(size: 15)).foregroundStyle(Palette.soft).accessibilityIdentifier("clients-said") }
+        }
+        .confirmationDialog(asking?.disconnect?.title ?? "", isPresented: $asking.isSet(), titleVisibility: .visible, presenting: asking) { row in
+            if let d = row.disconnect { Button(d.confirm, role: .destructive) { disconnect(row, d) } }
+        } message: { row in
+            Text(row.disconnect?.message ?? "")
+        }
+        .onAppear { if list == nil { load() } }
+    }
+
+    private var page: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if let list {
@@ -345,10 +417,10 @@ struct ClientsPage: View {
                     .disabled(busy != nil).accessibilityIdentifier("disconnect-\(r.id)")
             }
         }
-        .padding(16)
+        .padding(inline ? 0 : 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(r.you ? Palette.signal.opacity(0.45) : .clear, lineWidth: 1))
+        .background(inline ? .clear : Palette.card, in: RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(r.you && !inline ? Palette.signal.opacity(0.45) : .clear, lineWidth: 1))
         .accessibilityElement(children: .contain)
     }
 

@@ -146,14 +146,14 @@ sealed partial class AgentGridPanel : Grid
         if (m.Open)
         {
             var question = new StackPanel { Spacing = 8 };
-            var words = Prose.Block(m.Text, 13, maxLines: 5);
+            var words = ProseView.Line(m.Text, 13, Palette.Ink, maxLines: 5, select: false);
             words.FontWeight = FontWeights.SemiBold;
             question.Children.Add(words);
             // a question that takes several answers is answered in its chat, where they can be marked
             if (!m.Multiple) question.Children.Add(Answers.Row(radio, m, small: true));
             return new Border { Child = question, Padding = new Thickness(10), CornerRadius = new CornerRadius(12), Background = Palette.Brush(Palette.Field), BorderBrush = Palette.Brush(Palette.Ask, 0.45), BorderThickness = new Thickness(1) };
         }
-        return Prose.Block(m.Text, 12.5, maxLines: 4, colour: m.NeedsYou ? Palette.Ink : Palette.Soft);
+        return ProseView.Line(m.Text, 12.5, m.NeedsYou ? Palette.Ink : Palette.Soft, maxLines: 4, select: false);
     }
 
     /// The border's slow pulse while it works.

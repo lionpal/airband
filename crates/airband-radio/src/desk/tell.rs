@@ -49,7 +49,7 @@ impl Desk {
     }
 
     /// Something every computer is to be told about this device has changed (`change` says whether it did):
-    /// it is kept, and whatever each computer that can be reached now is owed is sent to it.
+    /// it is kept, and whatever each computer reached now is owed is sent to it.
     pub(super) fn want(&self, change: impl FnOnce(&mut Intents) -> bool) {
         let (changed, save) = self.shared.state.lock().unwrap().intents.change(change);
         if let Some(lost) = save.write(self.shared.chooser.kind()) {
@@ -60,8 +60,10 @@ impl Desk {
             return;
         }
         let shared = self.shared.clone();
+        // only one already reached: one not reached yet (just paired, or the app just opened) is told once it is,
+        // after its chat has been asked for, never before
         thread::spawn(move || {
-            let connections: Vec<(StationId, u64, Arc<Radio>)> = shared.state.lock().unwrap().computers.iter().map(|s| (s.id(), s.epoch, s.radio.clone())).collect();
+            let connections: Vec<(StationId, u64, Arc<Radio>)> = shared.state.lock().unwrap().computers.iter().filter(|s| s.online).map(|s| (s.id(), s.epoch, s.radio.clone())).collect();
             for (station, epoch, radio) in &connections {
                 tell_owed(&shared, radio, station, *epoch);
             }
@@ -93,6 +95,7 @@ pub(super) fn tell_owed(shared: &Arc<Shared>, radio: &Arc<Radio>, station: &Stat
     super::peers::tell_peers(shared, radio, station, epoch);
     tell_teams(shared, radio, station, epoch);
     super::clients::tell_me(shared, radio, station, epoch);
+    super::new_agents::tell_defaults(shared, radio, station, epoch);
 }
 
 /// Tell one computer his choices about his teams, whole, if it has not taken them yet.

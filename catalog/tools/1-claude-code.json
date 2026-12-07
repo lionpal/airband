@@ -331,6 +331,28 @@
       "subagent",
       "workflow"
     ],
+    "failures": {
+      "rate_limit": "usage-limit",
+      "authentication_failed": "sign-in",
+      "oauth_org_not_allowed": "org-not-allowed",
+      "account_on_hold": "on-hold",
+      "billing_error": "billing",
+      "invalid_request": "bad-request",
+      "model_not_found": "no-model",
+      "server_error": "service",
+      "max_output_tokens": "too-long",
+      "cloud_credential_error": "cloud-credentials",
+      "unknown": "unknown"
+    },
+    "failure_words": {
+      "moment_after": "|",
+      "resets": [
+        {
+          "after": "resets ",
+          "drop": "at "
+        }
+      ]
+    },
     "account_id": [
       {
         "place": {
@@ -431,7 +453,8 @@
       ],
       "not_live": [
         "bypassPermissions"
-      ]
+      ],
+      "usual": "default"
     }
   ]
 }

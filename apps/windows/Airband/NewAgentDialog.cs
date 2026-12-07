@@ -1,7 +1,9 @@
 // Start a new agent, as NewAgent.swift on the Mac: the computer, the coding tool, and the folder it works in. The
 // folders his coding tools have lately had sessions in are offered first; any other folder on the computer is
-// reached by walking to it, in the same dialog. The agent is started there with nothing to do yet. Ctrl+N, the
-// "New agent" at the foot of the list, and the button on an empty chat open it.
+// reached by walking to it, in the same dialog. Under them, the tool's settings, from its catalog row as the core
+// gives them, with his defaults for new agents in place (Settings, "New agents"); what he changes here is for
+// this agent only. The agent is started there with nothing to do yet. Ctrl+N, the "New agent" at the foot of the
+// list, the button on an empty chat, and a team's "+" (its computer, tool and folder in place) open it.
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -36,6 +38,11 @@ sealed class NewAgentDialog
     bool starting;
     string? wrong;
 
+    // the tool's settings on that computer, with his defaults chosen, and what he changed for this agent
+    DeskSetting[] settings = [];
+    string settingsFor = "";
+    readonly Dictionary<string, string> picks = [];
+
     // walking to another folder
     bool walking;
     DeskFolders? here;
@@ -67,13 +74,25 @@ sealed class NewAgentDialog
     }
 
     /// Open it. Nothing is picked for him: the one computer and the one tool there are, when there is only one.
-    public static async void Open(Radio radio, AgentActions actions)
+    /// For a team (`room`), the card the core makes for it: its computer, its usual tool, and its folder.
+    public static async void Open(Radio radio, AgentActions actions, string? room = null)
     {
         var made = new NewAgentDialog(radio, actions);
         made.computer = radio.OnlyComputer ?? "";
         made.tool = radio.OnlyTool?.Id ?? "";
         made.Load();
         made.Draw();
+        if (room != null)
+            radio.Ask("Couldn’t reach your computers.", () => radio.Desk.NewAgentCard(room, null, null), (card, problem) =>
+            {
+                if (card == null) { made.wrong = problem; made.Draw(); return; }
+                if (card.Computer is { } c && c != made.computer) { made.computer = c; made.Load(); }
+                if (card.Tool is { } t) made.tool = t;
+                if (card.Folder is { } f) made.place = new Place(f.Path, f.Shown, Make: f.Make, Team: !f.Make, Name: f.Make ? f.Name : card.Team);
+                made.nameBox.Text = f2(card);
+                made.Settings();
+                made.Draw();
+            });
         // the computers can become known after it opens: the only one is taken, as above
         void Known()
         {
@@ -83,6 +102,25 @@ sealed class NewAgentDialog
         await actions.Show(made.dialog);
         radio.Changed -= Known;
     }
+
+    /// The agent it started, once it shows up in its team: its chat opens, as on the Mac. Given up on after a few
+    /// minutes, when it never came.
+    static void OpenWhenHere(Radio radio, string room, HashSet<string> before)
+    {
+        var until = DateTime.UtcNow.AddMinutes(3);
+        void Arrived()
+        {
+            if (DateTime.UtcNow > until) { radio.Changed -= Arrived; return; }
+            if (radio.View?.Rooms.FirstOrDefault(r => r.Id == room)?.Members.FirstOrDefault(m => !before.Contains(m.Id)) is not { } agent) return;
+            radio.Changed -= Arrived;
+            radio.Look(room, agent.Id);
+            GridShown.On = false;
+        }
+        radio.Changed += Arrived;
+        Arrived();
+    }
+
+    static string f2(DeskNewAgentCard card) => card.Folder is { Make: true } f ? f.Name : card.Team;
 
     /// What the computer will call the team: the core names it by the computer's own rule.
     string Team => AirbandRadioMethods.TeamName(place?.Team == true ? place.Name : nameBox.Text);
@@ -134,13 +172,14 @@ sealed class NewAgentDialog
                 place = null;
                 nameBox.Text = "";
                 Load();
+                Settings();
                 Draw();
             }));
         }
         if (radio.OnlyTool == null)
         {
             page.Children.Add(Label(W.CodingAgent));
-            page.Children.Add(Chips(radio.UsedTools.Select(t => (t.Id, t.Name, AgentMarks.Tool(t.Id, 18, Palette.Ink))), tool, id => { tool = id; Draw(); }));
+            page.Children.Add(Chips(radio.UsedTools.Select(t => (t.Id, t.Name, AgentMarks.Tool(t.Id, 18, Palette.Ink))), tool, id => { tool = id; Settings(); Draw(); }));
         }
 
         page.Children.Add(Label(W.RecentFolders));
@@ -180,8 +219,86 @@ sealed class NewAgentDialog
             else
                 page.Children.Add(nameBox);
         }
+        DrawSettings();
         if (starting) page.Children.Add(new ProgressBar { IsIndeterminate = true });
         if (wrong != null) page.Children.Add(Wrong(wrong));
+    }
+
+    /// The tool's settings, each a box whose first item is the tool's own default; his default for new agents is
+    /// chosen, and what he picks is for this agent only.
+    void DrawSettings()
+    {
+        if (settings.Length == 0) return;
+        page.Children.Add(Label(AirbandRadioMethods.NewAgentWords().Settings));
+        var grid = new Grid { ColumnSpacing = 12, RowSpacing = 8 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var row = 0;
+        foreach (var s in settings)
+        {
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var name = new TextBlock { Text = s.Name, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetRow(name, row);
+            grid.Children.Add(name);
+            var box = Picker(s);
+            Grid.SetRow(box, row);
+            Grid.SetColumn(box, 1);
+            grid.Children.Add(box);
+            row++;
+        }
+        page.Children.Add(grid);
+    }
+
+    ComboBox Picker(DeskSetting s)
+    {
+        var box = new ComboBox { MinWidth = 220 };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, s.Name);
+        var chosen = s.Choices.FirstOrDefault(c => c.Chosen)?.Id ?? "";
+        // the tool's own default: what "now" says when none of his is chosen
+        box.Items.Add(new ComboBoxItem { Content = chosen.Length == 0 ? s.Now : AirbandRadioMethods.NewAgentWords().Unset, Tag = "" });
+        foreach (var c in s.Choices) box.Items.Add(new ComboBoxItem { Content = c.Name, Tag = c.Id });
+        var now = picks.TryGetValue(s.Id, out var p) ? p : chosen;
+        box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == now);
+        box.SelectionChanged += async (_, _) =>
+        {
+            if (box.SelectedItem is not ComboBoxItem { Tag: string id } || id == now) return;
+            if (s.Choices.FirstOrDefault(c => c.Id == id)?.AsksFirst is { } ask)
+            {
+                // asked over this dialog: the dialog is put away, and shown again after
+                dialog.Hide();
+                var q = new ContentDialog { Title = ask.Title, PrimaryButtonText = ask.Yes, CloseButtonText = W.Cancel, DefaultButton = ContentDialogButton.Close };
+                var yes = await actions.Show(q) == ContentDialogResult.Primary;
+                if (yes) { picks[s.Id] = id; confirmed = true; }
+                Draw();
+                await actions.Show(dialog);
+                return;
+            }
+            picks[s.Id] = id;
+            now = id;
+        };
+        return box;
+    }
+
+    /// He said yes to a choice that lets this agent do everything.
+    bool confirmed;
+
+    /// Ask the computer for the tool's settings, with his defaults chosen, when the computer or tool changed.
+    void Settings()
+    {
+        var t = tool.Length > 0 ? tool : radio.OnlyTool?.Id ?? "";
+        var key = computer + "/" + t;
+        if (t.Length == 0 || computer.Length == 0 || key == settingsFor) return;
+        settingsFor = key;
+        picks.Clear();
+        confirmed = false;
+        settings = [];
+        var on = computer;
+        radio.Ask("Couldn’t read its settings.", () => radio.Desk.AgentDefaults(on, t), (found, _) =>
+        {
+            if (settingsFor != key) return;
+            settings = found ?? [];
+            if (!walking) Draw();
+        });
     }
 
     void DrawWalk()
@@ -348,7 +465,10 @@ sealed class NewAgentDialog
         (starting, wrong) = (true, null);
         Draw();
         // the team's name as the core cleans it: also what a new folder is called
-        radio.NewTeam(Team, computer, p.Folder, p.Make, tool, (made, problem) =>
+        // only what he changed for this agent: a setting left out is started with his default
+        var chosen = new Dictionary<string, string>(picks);
+        var before = (radio.View?.Rooms ?? []).SelectMany(r => r.Members).Select(m => m.Id).ToHashSet();
+        radio.Ask("The agent did not start.", () => radio.Desk.NewTeamSet(computer.Length == 0 ? null : computer, Team, p.Folder, p.Make, tool.Length == 0 ? null : tool, chosen), (string? made, string? problem) =>
         {
             starting = false;
             if (made != null)
@@ -356,6 +476,7 @@ sealed class NewAgentDialog
                 radio.OpenMade();
                 GridShown.On = false;
                 dialog.Hide();
+                OpenWhenHere(radio, made, before);
             }
             else
             {

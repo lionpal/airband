@@ -9,6 +9,9 @@ pub(crate) const LAUNCHCTL: &str = "/bin/launchctl";
 /// has no session (Linux).
 #[cfg(target_os = "linux")]
 pub(crate) const SYSTEMCTL: &str = "/usr/bin/systemctl";
+/// Starts a program as a service of its own, so it outlives the tower's (the update's watcher).
+#[cfg(target_os = "linux")]
+pub(crate) const SYSTEMD_RUN: &str = "/usr/bin/systemd-run";
 #[cfg(target_os = "linux")]
 pub(crate) const LOGINCTL: &str = "/usr/bin/loginctl";
 /// Process status: when a process started, to tell a process from a later one given the same number.
@@ -116,6 +119,23 @@ pub(crate) const EPOCH_AS_FILETIME: u64 = 116_444_736_000_000_000;
 pub(crate) fn schtasks() -> std::path::PathBuf {
     let root = std::env::var_os("SystemRoot").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"));
     root.join("System32").join("schtasks.exe")
+}
+
+/// How many seconds east of UTC this computer's clock is at moment `at` (seconds since 1970): for saying a moment
+/// in his time. Nought when it cannot be asked.
+#[cfg(unix)]
+pub(crate) fn zone_offset(at: u64) -> i64 {
+    let Ok(t) = libc::time_t::try_from(at) else { return 0 };
+    // SAFETY: `tm` is this frame's own, and filled in by the call
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    if unsafe { libc::localtime_r(&t, &mut tm) }.is_null() {
+        return 0;
+    }
+    tm.tm_gmtoff
+}
+#[cfg(windows)]
+pub(crate) fn zone_offset(at: u64) -> i64 {
+    crate::win::zone_offset(at)
 }
 
 /// A start time in the form `ps -o lstart=` gives it in the C locale at UTC (`Sun Nov 22 10:01:02 2026`), read

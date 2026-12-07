@@ -342,7 +342,7 @@ async fn an_address_on_a_network_serves_only_sealed_requests_and_this_computers_
         let res = on_a_network(app.clone()).oneshot(with_token(path, token)).await.unwrap();
         assert_eq!(res.status().as_u16(), 403, "{path}");
         let refusal: Refusal = serde_json::from_slice(&body(res).await).unwrap();
-        assert_eq!(refusal, Refusal::NotAllowed, "{path}");
+        assert_eq!(refusal, crate::tower::Shut::SealedOnlyHere.refusal(), "{path}");
     }
     // and a paired radio's sealed request is served
     let res = on_a_network(app.clone()).oneshot(sealed("on-a-network")).await.unwrap();
@@ -355,4 +355,173 @@ async fn an_address_on_a_network_serves_only_sealed_requests_and_this_computers_
     assert_eq!(res.status().as_u16(), 200);
     let res = here().oneshot(sealed("on-this-computer")).await.unwrap();
     assert_eq!(answered(&body(res).await, "on-this-computer"), Some(200));
+}
+
+/// A paired radio's request, sealed, sent both ways a radio sends one: straight over his network (the sealed
+/// route at an address on a network) and through the relay (as `answer` runs one the relay handed over). Each way's
+/// status and body. Every request goes under an id of its own: each is taken once.
+struct BothWays {
+    app: Arc<App>,
+    serve: Serve,
+    sent: std::sync::atomic::AtomicUsize,
+}
+
+impl BothWays {
+    fn new(app: &Arc<App>, secret: &str, router: axum::Router) -> BothWays {
+        let phone = crate::config::PairedRadio { name: "phone".into(), secret: secret.into() };
+        app.settings.change(|c| c.pairings.push(phone.clone())).unwrap();
+        let serve = Serve::new(app, None, &super::Wanted::Radio(phone), router, tokio::runtime::Handle::current()).unwrap();
+        app.served.insert(serve.keys.channel.clone(), serve.clone());
+        BothWays { app: app.clone(), serve, sent: Default::default() }
+    }
+
+    fn call(&self, method: airband_core::radio::wire::Method, path: &str, body: serde_json::Value) -> airband_core::relay::Call {
+        let id = format!("both-ways-{}", self.sent.fetch_add(1, Ordering::SeqCst));
+        airband_core::relay::Call { t: crate::tower::now_ms(), id, method, path: path.into(), body, schema: airband_core::radio::SCHEMA.into(), presence: Default::default() }
+    }
+
+    /// Over his network, as the phone sends it to a computer it can reach.
+    async fn straight(&self, method: airband_core::radio::wire::Method, path: &str, body: serde_json::Value) -> (u16, serde_json::Value) {
+        use tower::ServiceExt;
+        let call = self.call(method, path, body);
+        let req = axum::http::Request::builder().method("POST").uri(self.serve.keys.straight("")).body(axum::body::Body::from(self.serve.keys.seal_call(&call))).unwrap();
+        let res = on_a_network(self.app.clone()).oneshot(req).await.unwrap();
+        assert_eq!(res.status().as_u16(), 200, "a sealed request is answered sealed");
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let answer = self.serve.keys.open_answer(&bytes, &call.id).expect("an answer this pairing's key opens");
+        (answer.status, answer.body)
+    }
+
+    /// Through the relay: run as one the relay handed over is, just now.
+    async fn relayed(&self, method: airband_core::radio::wire::Method, path: &str, body: serde_json::Value) -> (u16, serde_json::Value) {
+        let call = self.call(method, path, body);
+        self.serve.dispatch(&call, crate::tower::status::Via::Relay, true).await
+    }
+}
+
+/// What reached the routes: who each request was from, and whether it was sealed. Kept by a layer around the
+/// router, so it is what every route is given.
+#[derive(Clone, Default)]
+struct Given(Arc<Mutex<Vec<Reached>>>);
+
+/// One request as the routes got it: its path, which radio it was from, and whether it was sealed.
+type Reached = (String, Option<String>, bool);
+
+impl Given {
+    fn around(&self, router: axum::Router) -> axum::Router {
+        let kept = self.0.clone();
+        router.layer(axum::middleware::from_fn(move |req: axum::extract::Request, next: axum::middleware::Next| {
+            let kept = kept.clone();
+            async move {
+                let radio = req.extensions().get::<crate::tower::http::RadioId>().map(|r| r.0.clone());
+                let sealed = req.extensions().get::<crate::tower::http::Sealed>().is_some();
+                crate::lock::held(&kept).push((req.uri().path().to_string(), radio, sealed));
+                next.run(req).await
+            }
+        }))
+    }
+    fn take(&self) -> Vec<Reached> {
+        std::mem::take(&mut *crate::lock::held(&self.0))
+    }
+}
+
+/// Every radio route, asked by a paired radio straight over his network and through the relay: each reaches the
+/// route with the same identity (which radio, sealed) and is answered the same either way. None is turned away
+/// at the door as not allowed: a route takes or refuses what it is asked, whichever way it came, whatever its
+/// method. (`PUT settings` was refused straight and through the relay alike, with no reason, as no route's own.)
+#[tokio::test]
+async fn every_radio_route_is_reached_the_same_way_straight_over_his_network_and_through_the_relay() {
+    use airband_core::radio::wire::{Method, Refusal};
+    let app = crate::tower::http::tests::app("both-ways-every-route");
+    let given = Given::default();
+    let both = BothWays::new(&app, &"44".repeat(32), given.around(crate::tower::http::router(app.clone())));
+    let channel = both.serve.keys.channel.clone();
+    // the routes that wait for something new wait with time paused
+    tokio::time::pause();
+    for (name, method, path) in airband_core::radio::wire::at::ALL {
+        let path = path.replace("{id}", "x");
+        let body = if *method == Method::Get { serde_json::Value::Null } else { serde_json::json!({}) };
+        let (straight, relayed) = (both.straight(*method, &path, body.clone()).await, both.relayed(*method, &path, body).await);
+        for (way, (status, body)) in [("straight", &straight), ("through the relay", &relayed)] {
+            let refusal = serde_json::from_value::<Refusal>(body.clone()).ok();
+            assert!(!matches!(refusal, Some(Refusal::NotAllowed { .. })), "{name} ({method} {path}) {way}: {status} {body}");
+        }
+        assert_eq!(straight.0, relayed.0, "{name} ({method} {path}): answered {} straight and {} through the relay", straight.1, relayed.1);
+        let reached = given.take();
+        assert_eq!(reached.len(), 2, "{name} ({method} {path}) reached the routes both ways");
+        for (at, radio, sealed) in reached {
+            assert_eq!((at.as_str(), radio.as_deref(), sealed), (path.as_str(), Some(channel.as_str()), true), "{name} ({method} {path})");
+        }
+    }
+    // and one that is not a radio's route is refused both ways, saying why
+    for (status, body) in [both.straight(Method::Get, crate::tower::STATUS_PATH, serde_json::Value::Null).await, both.relayed(Method::Get, crate::tower::STATUS_PATH, serde_json::Value::Null).await] {
+        assert_eq!((status, serde_json::from_value::<Refusal>(body).unwrap()), (403, crate::tower::Shut::NotARadioRoute.refusal()));
+    }
+}
+
+/// A stand-in for a held agent's holder, at the place the tower reaches it: it says the agent's permission mode
+/// is `default`, and takes every change.
+fn stand_in_holder(id: &str) {
+    use crate::hold::{HeldSetting, Line, State};
+    use std::io::{BufRead, Write};
+    let at = crate::tower::edges::holder::socket(id).display().to_string();
+    let ready = Line::written_in(2, State::Ready { session: None, offers: Default::default(), settings: vec![HeldSetting { id: "mode".into(), now: Some("default".into()), choices: Vec::new() }] });
+    let taken = Line::written_in(2, crate::hold::Answer::Taken);
+    #[cfg(unix)]
+    let listener = {
+        std::fs::create_dir_all(std::path::Path::new(&at).parent().unwrap()).unwrap();
+        let _ = std::fs::remove_file(&at);
+        std::os::unix::net::UnixListener::bind(&at).unwrap()
+    };
+    #[cfg(windows)]
+    let mut listener = crate::win::PipeListener::open(&at).unwrap();
+    std::thread::spawn(move || {
+        loop {
+            #[cfg(unix)]
+            let conn = listener.accept().map(|(c, _)| c);
+            #[cfg(windows)]
+            let conn = listener.accept();
+            let Ok(mut conn) = conn else { return };
+            let mut line = String::new();
+            let _read = std::io::BufReader::new(&mut conn).read_line(&mut line);
+            let answer = if line.contains("\"set\"") { &taken } else { &ready };
+            conn.write_all(format!("{answer}\n").as_bytes()).ok();
+        }
+    });
+}
+
+/// An agent of Claude Code's that airband runs, started from his phone, with its permission mode changed by
+/// line while it runs (as its launcher that comes with airband does).
+fn held_claude(app: &Arc<App>, id: &str) {
+    let settings = airband_core::tools::LinesSettings { set: [("mode".to_string(), "{value}".to_string())].into(), ..Default::default() };
+    let launcher = crate::config::Launcher { name: "held claude".into(), harness: "claude-code".into(), held: Some(crate::config::Held::Lines { fresh: Vec::new(), resume: Vec::new(), line: "{text}".into(), stop: None, settings }), ..Default::default() };
+    app.settings.change(|c| _ = c.launchers.insert("held claude".into(), launcher)).unwrap();
+    let agent = airband_core::agent::Agent { cwd: Some("/w/shop".into()), deliver: Some(airband_core::agent::Deliver::Held), ..crate::adapters::agent_with(id, "claude-code") };
+    let mut inner = app.change();
+    inner.check_in(&agent).expect("taken in");
+    inner.held.push(crate::tower::held::Kept { id: id.into(), cwd: "/w/shop".into(), launcher: "held claude".into(), model: None, effort: None, session: None, mode: None, back: None });
+}
+
+/// He changes a setting of an agent he started from his phone, from his phone on the same network as the
+/// computer: it is changed, as it is through the relay. And Bypass, which Claude Code takes only at the start,
+/// is refused both ways in words that say what to do, never a bare "not allowed".
+#[tokio::test(flavor = "current_thread")]
+async fn a_setting_is_changed_straight_over_his_network_as_through_the_relay_and_bypass_is_told_why_not() {
+    use airband_core::radio::wire::{Endpoint, Refusal, at};
+    let app = crate::tower::http::tests::app("both-ways-settings");
+    let id = format!("settings-{}", crate::config::random_hex(4));
+    stand_in_holder(&id);
+    held_claude(&app, &id);
+    let both = BothWays::new(&app, &"55".repeat(32), crate::tower::http::router(app.clone()));
+    let set = |value: &str, confirmed: bool| serde_json::to_value(airband_core::settings::SetSetting { agent: id.as_str().into(), setting: "mode".into(), value: value.into(), confirmed }).unwrap();
+    let (method, path) = (<at::SetSetting as Endpoint>::METHOD, <at::SetSetting as Endpoint>::PATH);
+    for (way, (status, body)) in [("straight", both.straight(method, path, set("acceptEdits", false)).await), ("through the relay", both.relayed(method, path, set("plan", false)).await)] {
+        assert_eq!(status, 200, "{way}: {body}");
+        let now: airband_core::settings::AgentSettings = serde_json::from_value(body).unwrap();
+        assert!(now.settings.iter().any(|s| s.id == "mode"), "{way}: answered with its settings as they now are");
+    }
+    let told = Refusal::told("It was started without Bypass. End it and start it again with Bypass to use it.");
+    for (way, (status, body)) in [("straight", both.straight(method, path, set("bypassPermissions", true)).await), ("through the relay", both.relayed(method, path, set("bypassPermissions", true)).await)] {
+        assert_eq!((status, serde_json::from_value::<Refusal>(body).unwrap()), (409, told.clone()), "{way}");
+    }
 }

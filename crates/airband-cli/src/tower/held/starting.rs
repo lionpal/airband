@@ -152,18 +152,28 @@ pub(super) async fn revive(app: &Arc<App>, kept: &Kept) -> Result<(), String> {
 /// Start a new held agent in `cwd` and give it its task. It returns once the agent is there, and not before:
 /// one that could not be started is an error that says why, and nothing is left on the radio. With no task it
 /// is left waiting for his first word, on the radio at once so he can see it and speak to it.
-/// `model` and `effort` are what he asked for it to be set to, as its tool takes them.
+/// `new` is what it is started with, as its tool takes each: what he asked for, else his defaults
+/// (`defaults::for_launcher`); nothing passes nothing.
 /// `line` is the chat line the task is written as, so the agent taking it in marks that line seen.
 /// Why it did not start is [`NotStarted`]: what he is told, and what only the log is.
-pub(in crate::tower) async fn start(app: &Arc<App>, launcher: &str, cwd: &str, model: Option<String>, effort: Option<String>, task: &str, line: &str) -> Result<String, NotStarted> {
+pub(in crate::tower) async fn start(app: &Arc<App>, launcher: &str, cwd: &str, new: New, task: &str, line: &str) -> Result<String, NotStarted> {
+    let New { model, effort, mode, set } = new;
     let harness = app.cfg().launchers.get(launcher).map(|l| l.harness.clone()).ok_or_else(|| format!("no launcher called {launcher} is configured"))?;
     // nothing is started that no team could hold: it would run with nobody able to speak to it
     if !a_team_can_hold(&app.read(), cwd) {
         return Err(NotStarted::Told("That folder has no name a team could have.".into()));
     }
-    let mut kept = Kept { id: new_id(), cwd: cwd.to_string(), launcher: launcher.to_string(), model, effort, session: None, mode: None, back: None };
+    let mut kept = Kept { id: new_id(), cwd: cwd.to_string(), launcher: launcher.to_string(), model, effort, session: None, mode, back: None };
     let started = spawn(app, &kept, true).await?;
     kept.session = started.session;
+    // the rest of what it starts with, set through its holder before it is given anything to do; one its tool
+    // will not take is left as its tool has it, and the log says which
+    for (setting, value) in &set {
+        let answer = edges::holder::set(&kept.id, setting, value).await;
+        if !matches!(answer, edges::holder::SetAnswer::Taken) {
+            log(format!("a new agent's {setting} was not set ({answer:?})"));
+        }
+    }
     let taken = {
         let mut inner = app.change();
         learn(app, &mut inner, launcher, started.offers);
@@ -186,4 +196,16 @@ pub(in crate::tower) async fn start(app: &Arc<App>, launcher: &str, cwd: &str, m
         return Err(NotStarted::Failed(why));
     }
     Ok(kept.id)
+}
+
+/// What a new held agent is started with, each as its tool takes it; nothing passes nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(in crate::tower) struct New {
+    pub(in crate::tower) model: Option<String>,
+    pub(in crate::tower) effort: Option<String>,
+    /// The permission mode it starts in: its launcher's `with_mode`, or for one that speaks the Agent Client
+    /// Protocol the mode it asks for.
+    pub(in crate::tower) mode: Option<String>,
+    /// Every other setting, by the id its holder knows it by, set once it is there.
+    pub(in crate::tower) set: Vec<(String, String)>,
 }

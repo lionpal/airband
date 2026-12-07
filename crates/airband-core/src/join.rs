@@ -477,6 +477,7 @@ pub struct ClientAdded {
 /// `GET clients`: every client paired with this computer.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Clients {
+    #[serde(deserialize_with = "crate::radio::tolerant::list")]
     pub clients: Vec<Client>,
 }
 

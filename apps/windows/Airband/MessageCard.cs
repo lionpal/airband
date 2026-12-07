@@ -23,6 +23,17 @@ static class LineState
     /// Whether a line shows all it said: every line does with "Show whole messages" on (Settings), and a line he
     /// turned is the other way round from that.
     public static bool Shown(string id) => ShowWhole.On != Whole.Contains(id);
+    /// An agent's line he opened or folded himself: that stands, however it would start, as long as the app runs.
+    static readonly Dictionary<string, bool> Chosen = [];
+    /// Whether a line shows all it said: his own choice for it, else how the core says it starts, else whether he
+    /// reads everything. His own lines as `Shown`.
+    public static bool Opens(ChatMessage m) => m.His ? Shown(m.Id) : Chosen.TryGetValue(m.Id, out var chosen) ? chosen : m.Starts == Fold.Open || ShowWhole.On;
+    /// He opened or folded an agent's line.
+    public static void Choose(ChatMessage m, bool open)
+    {
+        Chosen[m.Id] = open;
+        Changed?.Invoke();
+    }
     public static void Toggle(HashSet<string> set, string id)
     {
         if (!set.Remove(id)) set.Add(id);
@@ -44,42 +55,72 @@ static class MessageCard
             string.Join("\u0002", m.Options), m.Recommended, m.Permission, m.Multiple, m.NeedsYou, string.Join("\u0002", m.To), m.AnswerApart, taking, m.Peer?.Thread,
             string.Join("\u0002", m.Pictures.Select(p => p.Id + p.OnPhone + p.Sent + p.Video?.Id)), files,
             string.Join("\u0002", m.Links.Select(l => l.Address + l.Title + l.Kind)), whole, picked, latest?.ReadAt, latest?.Sending, follows, opened,
-            LineState.Shown(m.Id), LineState.Command.Contains(m.Id), string.Join("\u0002", m.Marks.Select(AirbandRadioMethods.MarkWords)));
+            LineState.Opens(m), LineState.Command.Contains(m.Id), LineHead.Shape(m), m.Starts, string.Join("\u0002", m.Marks.Select(AirbandRadioMethods.MarkWords)), CallCard.Shape(m), m.Account);
     }
 
     public static FrameworkElement Build(Radio radio, ChatMessage m, DeskView view, bool picked, DeskLatest? latest, bool follows)
     {
-        var line = m.His ? Mine(radio, m, latest, follows) : m.NeedsYou ? Question(radio, m, view, picked) : Report(radio, m, view, picked);
+        // a question once answered is a line like any other: no card, and a click picks its agent
+        var line = m.His ? Mine(radio, m, latest, follows) : m.NeedsYou && m.Open ? Question(radio, m, view, picked) : Report(radio, m, view, picked);
         // the message he opened from its notification
         if (view.Opening is { State: OpeningState.Here } o && o.Message == m.Id)
             return new Border { Child = line, Background = Palette.Brush(Palette.Ink, 0.08), CornerRadius = new CornerRadius(18), Padding = new Thickness(0, 6, 0, 6) };
         return line;
     }
 
-    /// Who said a line, as the small line above it, with a mark for each thing true of it beside its words. A click
-    /// shows only that agent; on a line between agents, their whole conversation.
+    /// Who said a line, as the small line above it (LineHead.cs), with a mark for each thing true of it beside its
+    /// words. A click shows only that agent; on a line between agents, their whole conversation. A line between
+    /// agents names both: each name opens that agent's own chat, and the arrow between them the conversation.
     static FrameworkElement Speaker(Radio radio, ChatMessage m)
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
-        if (m.Badge.Length > 0) row.Children.Add(Marks.Badge(m.Badge, m.Colour, 20));
-        row.Children.Add(new TextBlock { Text = Radio.FromAndComputer(m), FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Palette.Brush(Palette.Quiet), VerticalAlignment = VerticalAlignment.Center });
-        foreach (var mark in m.Marks)
+        if (m.Peer is { } between && m.Reader is { } reader)
         {
-            var sign = new FontIcon { Glyph = Glyph(mark), FontSize = 11, Foreground = Palette.Brush(Palette.Dim), VerticalAlignment = VerticalAlignment.Center };
-            var words = AirbandRadioMethods.MarkWords(mark);
-            ToolTipService.SetToolTip(sign, words);
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(sign, words);
-            row.Children.Add(sign);
+            var ends = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            ends.Children.Add(End(radio, m, m.Writer, between));
+            var arrow = new Button { Content = LineHead.Arrow(), Padding = new Thickness(2), Background = Palette.Clear, BorderThickness = new Thickness(0), VerticalAlignment = VerticalAlignment.Center };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(arrow, Radio.Feed.SeeConversation);
+            ToolTipService.SetToolTip(arrow, Radio.Feed.SeeConversation);
+            arrow.Click += (_, _) => radio.OpenThread(between.Thread);
+            ends.Children.Add(arrow);
+            ends.Children.Add(End(radio, m, reader, between));
+            foreach (var mark in m.Marks) ends.Children.Add(Mark(mark));
+            return ends;
         }
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+        row.Children.Add(LineHead.Of(radio, m));
+        foreach (var mark in m.Marks) row.Children.Add(Mark(mark));
         var button = new Button { Content = row, Padding = new Thickness(0), Background = Palette.Clear, BorderThickness = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Left };
         ToolTipService.SetToolTip(button, Marks.Time(m.At));
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, $"{m.From}. {(m.Peer != null ? Radio.Feed.SeeConversation : Radio.Feed.ShowOnlyAgent)}");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, $"{LineHead.Spoken(radio, m)}. {(m.Peer != null ? Radio.Feed.SeeConversation : Radio.Feed.ShowOnlyAgent)}");
         button.Click += (_, _) =>
         {
             if (m.Peer is { } peer) radio.OpenThread(peer.Thread);
             else if (m.Agent is { } agent) { radio.Look(radio.Member(agent)?.team.Id, agent); GridShown.On = false; }
         };
         return button;
+    }
+
+    /// One end of a line between agents: its agent's chat, or the conversation when the agent is not known here.
+    static Button End(Radio radio, ChatMessage m, ChatWho who, ChatPeer between)
+    {
+        var button = new Button { Content = LineHead.Who(radio, who), Padding = new Thickness(0), Background = Palette.Clear, BorderThickness = new Thickness(0) };
+        ToolTipService.SetToolTip(button, Marks.Time(m.At));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, $"{LineHead.Spoken(radio, who)}. {Radio.Feed.ShowOnlyAgent}");
+        button.Click += (_, _) =>
+        {
+            if (who.Agent is { } agent && radio.Member(agent) is { } known) { radio.Look(known.team.Id, agent); GridShown.On = false; }
+            else radio.OpenThread(between.Thread);
+        };
+        return button;
+    }
+
+    static FontIcon Mark(LineMark mark)
+    {
+        var sign = new FontIcon { Glyph = Glyph(mark), FontSize = 11, Foreground = Palette.Brush(Palette.Dim), VerticalAlignment = VerticalAlignment.Center };
+        var words = AirbandRadioMethods.MarkWords(mark);
+        ToolTipService.SetToolTip(sign, words);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(sign, words);
+        return sign;
     }
 
     /// The mark a line carries for each thing true of it: as the agent wrote it, or not read aloud.
@@ -118,7 +159,7 @@ static class MessageCard
     static FrameworkElement Report(Radio radio, ChatMessage m, DeskView view, bool picked)
     {
         var words = Radio.Feed;
-        var whole = LineState.Shown(m.Id);
+        var whole = LineState.Opens(m);
         var cut = AirbandRadioMethods.FeedCut(m) && !whole;
         view.Whole.TryGetValue(m.Id, out var fetched);
         var column = new StackPanel { Spacing = 5, Padding = new Thickness(6, 0, 6, 0) };
@@ -127,11 +168,12 @@ static class MessageCard
         var body = new Grid { ColumnSpacing = 6 };
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        FrameworkElement text = whole ? ProseView.Blocks(Radio.Whole(m, view), 16, Palette.Soft) : ProseView.Plain(m.Text, 16, Palette.Soft, cut ? 5 : 0);
+        FrameworkElement text = whole ? ProseView.Blocks(Radio.Whole(m, view), 16, Palette.Soft) : ProseView.Line(m.Text, 16, Palette.Soft, cut ? 5 : 0);
         // written again: the old words fade out as the new come in (Rewritten.cs)
-        text = Rewritten.Words(m.Id, whole ? "" : m.Text, text, was => ProseView.Plain(was, 16, Palette.Soft, cut ? 5 : 0));
-        body.Children.Add(text);
-        if (m.Long || AirbandRadioMethods.FeedCut(m))
+        text = Rewritten.Words(m.Id, whole ? "" : m.Text, text, was => ProseView.Line(was, 16, Palette.Soft, cut ? 5 : 0));
+        // a call it asked to make is drawn as the call itself (CallCard.cs), with all of it on the card
+        body.Children.Add(m.Call is { } call ? CallCard.Build(radio, m, call, false) : text);
+        if (m.Call == null && (m.Long || AirbandRadioMethods.FeedCut(m)))
         {
             // while all of it is on its way, the button says so in its own place
             object mark = whole && fetched is DeskWhole.Loading
@@ -144,12 +186,14 @@ static class MessageCard
             more.Click += (_, _) =>
             {
                 if (!whole) radio.LoadFull(m);
-                LineState.Toggle(LineState.Whole, m.Id);
+                LineState.Choose(m, !whole);
             };
             Grid.SetColumn(more, 1);
             body.Children.Add(more);
         }
         column.Children.Add(body);
+        // a failure that is the account's: his accounts a click away (AccountLink.cs)
+        if (AccountLink.Of(radio, m) is { } fix) column.Children.Add(fix);
         // all of it could not be had: why, and another try
         if (whole && fetched is DeskWhole.Failed failed)
         {
@@ -160,6 +204,8 @@ static class MessageCard
             row.Children.Add(again);
             column.Children.Add(row);
         }
+        // a line between agents that carried files: who sent what to whom (PeerFiles.cs)
+        PeerFiles.AddTransfer(radio, m, column);
         if (m.Pictures.Length > 0) { var strip = Pictures.Strip(radio, m, 150); strip.Margin = new Thickness(0, 3, 0, 0); column.Children.Add(strip); }
         if (m.Files.Length > 0) column.Children.Add(Pictures.AgentFiles(radio, m, view));
         if (m.Links.Length > 0) column.Children.Add(Pictures.Links(m));
@@ -186,7 +232,8 @@ static class MessageCard
     {
         var words = Radio.Feed;
         var size = m.Open ? 18 : 16;
-        var settled = m.Permission && !m.Open;
+        // folded, as the core says it starts once settled: a request for leave, or a long one, cut to its first lines
+        var settled = m.Starts == Fold.Folded && (m.Permission || m.Long);
         var column = new StackPanel { Spacing = m.Open ? 12 : 6 };
         column.Children.Add(Speaker(radio, m));
 
@@ -208,11 +255,14 @@ static class MessageCard
         // cut: it fades out at the foot, with the way to see the rest under it, so nothing is hidden unsaid
         var fade = new Microsoft.UI.Xaml.Shapes.Rectangle { Height = 56, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false, Visibility = Visibility.Collapsed, Fill = Fade(Palette.Card) };
         holder.Children.Add(fade);
-        column.Children.Add(holder);
+        // a call it asks to make is drawn as the call itself (CallCard.cs), in place of its words
+        column.Children.Add(m.Call is { } call ? CallCard.Build(radio, m, call, m.Open) : holder);
         var toggle = new HyperlinkButton { Padding = new Thickness(0), Visibility = Visibility.Collapsed, FontSize = 13 };
         toggle.Content = opened ? Radio.Wording.ShowLess : Radio.Wording.ShowAll;
         toggle.Click += (_, _) => LineState.Toggle(LineState.Command, m.Id);
         column.Children.Add(toggle);
+        // a failure that is the account's: his accounts a click away (AccountLink.cs)
+        if (AccountLink.Of(radio, m) is { } fix) column.Children.Add(fix);
         var tall = false;
         if (m.Permission && m.Open)
             text.SizeChanged += (_, e) =>
@@ -225,6 +275,8 @@ static class MessageCard
                 fade.Visibility = Visibility.Visible;
             };
 
+        // the card for a secret file to another agent: what it names (PeerFiles.cs)
+        PeerFiles.AddSecret(radio, m, column);
         if (m.Pictures.Length > 0) column.Children.Add(Pictures.Strip(radio, m, m.Open ? 150 : 96));
         if (m.Files.Length > 0) column.Children.Add(Pictures.AgentFiles(radio, m, view));
         if (m.Links.Length > 0) column.Children.Add(Pictures.Links(m));
@@ -305,11 +357,16 @@ static class MessageCard
         {
             var to = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, MinHeight = 26 };
             to.Children.Add(new TextBlock { Text = words.To, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Palette.Brush(Palette.Quiet), VerticalAlignment = VerticalAlignment.Center });
-            if (m.Badge.Length > 0) to.Children.Add(Marks.Badge(m.Badge, m.Colour, 16));
-            to.Children.Add(new TextBlock { Text = string.Join(", ", m.To), FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Palette.Brush(Palette.Quiet), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            // to one agent the core knows: drawn as every head draws an agent
+            if (m.Reader is { } reader) to.Children.Add(LineHead.Who(radio, reader, 12, 16));
+            else
+            {
+                if (m.Badge.Length > 0) to.Children.Add(Marks.Badge(m.Badge, m.Colour, 16));
+                to.Children.Add(new TextBlock { Text = string.Join(", ", m.To), FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Palette.Brush(Palette.Quiet), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            }
             // a click shows only that agent, so what he says next goes to it
             var button = new Button { Content = to, Padding = new Thickness(0), Background = Palette.Clear, BorderThickness = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Right };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, $"To {string.Join(", ", m.To)}. {words.ShowOnlyAgent}");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, $"To {(m.Reader is { } r ? LineHead.Spoken(radio, r) : string.Join(", ", m.To))}. {words.ShowOnlyAgent}");
             button.Click += (_, _) =>
             {
                 if (m.ToAgents.Length != 1) return;

@@ -47,6 +47,10 @@ pub struct RowSetting {
     /// Values its tool takes only when an agent is started with them, never while it runs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_live: Vec<String>,
+    /// The value its tool starts an agent with when it is passed none, when the tool always starts with the same
+    /// one: what an agent airband started with nothing for it is shown to have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usual: Option<String>,
 }
 
 /// The settings an agent of a tool with no row has, when it speaks the Agent Client Protocol: the kinds the
@@ -54,7 +58,7 @@ pub struct RowSetting {
 pub fn acp_without_a_row() -> Vec<RowSetting> {
     [("model", Role::Model, "Model"), ("thought_level", Role::Effort, "Effort"), ("mode", Role::Access, "Mode")]
         .into_iter()
-        .map(|(category, role, name)| RowSetting { id: category.into(), role, name: name.into(), acp: Some(category.into()), choices: Vec::new(), widest: Vec::new(), not_live: Vec::new() })
+        .map(|(category, role, name)| RowSetting { id: category.into(), role, name: name.into(), acp: Some(category.into()), choices: Vec::new(), widest: Vec::new(), not_live: Vec::new(), usual: None })
         .collect()
 }
 
@@ -118,7 +122,7 @@ pub struct SettingsQuery {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentSettings {
     pub agent: crate::ids::AgentId,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::radio::tolerant::list")]
     pub settings: Vec<Setting>,
 }
 
@@ -158,6 +162,10 @@ pub fn confirm_widest(callsign: &str) -> (String, &'static str) {
 
 /// What he is shown for a value that cannot be read.
 pub const NOT_KNOWN: &str = "Not known";
+
+/// What he is shown for a setting of an agent airband started with nothing passed for it, whose tool's row names
+/// no value it always starts with: the tool decided.
+pub const TOOLS_OWN: &str = crate::defaults::UNSET;
 
 #[cfg(test)]
 mod tests {

@@ -26,6 +26,7 @@ SUITES = [
     ("scenarios", ["e2e-scenarios.py"], ["unix"]),
     ("push", ["e2e-push.py"], ["unix"]),
     ("peers", ["e2e-peers.py"], ["unix"]),
+    ("engine", ["e2e-engine.py"], ["unix"]),
     # builds and runs the radio core's own test against the relay and towers it starts (cargo in PATH)
     ("join", ["e2e-join.py"], []),
     ("e2e", ["e2e.py", "--claude"], ["unix", "model", "claude"]),
@@ -33,11 +34,15 @@ SUITES = [
     ("phone", ["e2e-phone.py"], ["unix", "simulator"]),
     ("antigravity", ["e2e-antigravity.py"], ["unix", "gemini_key"]),
     ("windows", ["e2e-windows.py"], ["windows"]),
+    ("accounts-windows", ["e2e-accounts-windows.py"], ["windows"]),
 ]
 NEEDS = {"model", "claude", "gemini_key", "simulator", "unix", "windows"}
 # what the system itself is, never given
 SYSTEM = "windows" if os.name == "nt" else "unix"
 HERE = os.path.dirname(os.path.abspath(__file__))
+# Each suite runs in Python's UTF-8 mode, and what is printed here of its log is UTF-8 too: on Windows the code page
+# was the default, and a log with a character outside it stopped a suite, or this, with a UnicodeEncodeError.
+UTF8 = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8:replace"}
 
 
 def runnable(have):
@@ -54,7 +59,7 @@ def run(suites):
     started = []
     for name, script in suites:
         out = open(os.path.join(logs, f"{name}.log"), "w")
-        started.append((name, time.monotonic(), out.name, subprocess.Popen([sys.executable, os.path.join(HERE, script[0]), *script[1:]], stdout=out, stderr=subprocess.STDOUT)))
+        started.append((name, time.monotonic(), out.name, subprocess.Popen([sys.executable, os.path.join(HERE, script[0]), *script[1:]], stdout=out, stderr=subprocess.STDOUT, env=UTF8)))
     failed = False
     for name, start, log, proc in started:
         code = proc.wait()
@@ -62,13 +67,14 @@ def run(suites):
         print(f"{name:<12} {result:<6} {int(time.monotonic() - start):>4}s  {log}", flush=True)
         if code:
             failed = True
-            with open(log, errors="replace") as f:
+            with open(log, encoding="utf-8", errors="replace") as f:
                 print("".join(f.readlines()[-40:]), flush=True)
     print(f"all suites: {int(time.monotonic() - began)}s")
     return 1 if failed else 0
 
 
 def main(args):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     what, have = (args[0] if args else "list"), []
     if "--have" in args:
         have = [h for h in args[args.index("--have") + 1:] if not h.startswith("--")]

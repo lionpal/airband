@@ -36,6 +36,8 @@
 //!   his computer, let in, turned away)
 //! - `edges`: what the tower reaches outside itself through (the model, processes, folders, the ways to an
 //!   agent), each a trait
+//! - `defaults`: his defaults for new agents, kept the same on each of his computers and used when airband
+//!   starts one
 //! - `launch` and `held`: starting a new agent, and the ones the tower runs itself; `new_project`: a repo cloned,
 //!   or a folder made, in the projects folder for one to start in
 //! - `pump`: call mode's one-at-a-time queue
@@ -46,6 +48,10 @@
 //! - `saver`: the one writer of the state to the database, off the lock
 //! - `relay_link`: the outbound connection to the relay, one per paired radio, and one per other computer of his
 //!   it was introduced to
+//! - `engine`: memory kept on every one of his computers, events between them, and the agents defined in memory
+//!   that he allowed, each held by one computer (docs/design/agents.md)
+//! - `schedules`: running those agents' triggers, each run as it went, and the questions agents put to him on
+//!   purpose
 //! - `peers`: agents on his other computers asking agents here, and agents here asking them (`airband.peer/1`)
 //! - `push`: waking his phone with a sealed notification when a message deserves it and he is not looking
 //! - `tasks`: everything the tower keeps doing while it runs, each job by name and how often, started and
@@ -66,6 +72,7 @@ mod aloud;
 mod attachments;
 mod calls;
 mod commands;
+mod defaults;
 mod deliver;
 mod edges;
 mod entries;
@@ -93,6 +100,8 @@ mod sessions;
 mod state;
 mod saver;
 mod say;
+mod engine;
+mod schedules;
 mod store;
 mod teams;
 mod access;
@@ -103,6 +112,7 @@ mod settings;
 use settings::Settings;
 mod status;
 mod tasks;
+mod updates;
 mod walk;
 pub(crate) use probe::{progress, triage, try_model};
 pub(crate) use reached::unanswered;
@@ -124,7 +134,7 @@ use sessions::*;
 use teams::*;
 use state::*;
 use store::*;
-use say::{Say, Unteamed, Waiting};
+use say::{Say, Shut, Unteamed, Waiting};
 
 use crate::config::{self, Config, Summarizer};
 use axum::extract::{Path, Query, Request, State};
@@ -256,6 +266,10 @@ pub(crate) struct App {
     replies: edges::replies::Replies,
     /// What his other computers asked of agents here, and what agents here asked of them ([`peers::Peers`]).
     peers: peers::Peers,
+    /// The triggers run here, their runs, and the questions agents put to him on purpose ([`schedules::Book`]).
+    schedules: schedules::Book,
+    /// What the engine keeps while the tower runs: who of his other computers is there, leases, cards out.
+    engine: engine::Engine,
 }
 
 impl App {

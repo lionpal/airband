@@ -68,7 +68,7 @@ pub struct Limit {
 pub struct Accounts {
     /// The version of the radio protocol it is in.
     pub schema: crate::schema::Schema<Protocol>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::radio::tolerant::list")]
     pub accounts: Vec<Account>,
     /// Something he should know about the list as a whole: why it is empty, or why it cannot be switched here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -196,6 +196,11 @@ pub struct NewProject {
     /// The coding tool its first agent is, by id; the tower's usual one when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool: Option<String>,
+    /// What its first agent is started with in place of his defaults (`crate::defaults`), by the setting's id
+    /// in the tool's row: a value as the tool calls it, or nothing to pass nothing. A setting left out has his
+    /// default. Added within `airband.radio/9`: an older tower leaves it out, and starts it with the tool's own.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub settings: std::collections::BTreeMap<String, Option<String>>,
 }
 
 /// What `POST team/rename` answers: the name the team now has, as the tower writes it.
@@ -226,7 +231,7 @@ pub struct ProjectMade {
 
 /// `POST takeover`: have the tower take over an agent he started in a terminal of his own. That terminal's
 /// session is ended and the same conversation carried on in a process the tower holds, so his words reach it
-/// as his own. The answer is `Done`, or a [`wire::Refusal`].
+/// as his own. The answer is a [`crate::radio::TakeOverAnswer`] once it is under way, or a [`wire::Refusal`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TakeOver {
     pub agent: crate::ids::AgentId,
@@ -316,16 +321,38 @@ pub struct RenameAgent {
 }
 
 /// `POST taken`: the names agents go by on his other computers, as his radio shows them ("shop 1"). A tower
-/// gives none of its own agents a numbered name on this list, and moves one that already has one to the next
-/// free number, so two agents on his screen are never called the same. A radio tells only the later of two
-/// computers, so they do not both move. `{}`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// gives none of its own agents a numbered name on this list, so two agents on his screen are never called the
+/// same. When two computers gave the same number before either knew of the other, the agent that had it first
+/// keeps it and the other takes the next free one: never the older one, which is already known by it. `{}`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Taken {
+    /// The names on the computers before this one in his list. A radio from before `later` and `since` tells
+    /// only these, and only to the later computer, which then moves its own agent off a number they share.
     pub callsigns: Vec<crate::routing::Callsign>,
     /// The teams on those computers, each with which project it is: a team here of the same project may have the
     /// same name, since it is the same team. Not said by a radio from before it, and then every name is taken.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub teams: Vec<KeyedTeam>,
+    /// The names on the computers after this one in his list: kept off by a new number here like the others, but
+    /// no team here is renamed for them (the later computer's team is the one that gives way). Added within
+    /// `airband.radio/9`; a tower from before it does not read it, and is told nothing it did not hear before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub later: Vec<crate::routing::Callsign>,
+    /// When each numbered agent on those computers was given its number, where its computer said
+    /// ([`super::RosterEntry::numbered_at`]): what decides which of two agents with one number keeps it. Added
+    /// within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub since: Vec<NumberedSince>,
+}
+
+/// A numbered agent on another of his computers, and when it was given its number.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NumberedSince {
+    pub callsign: crate::routing::Callsign,
+    /// Its id: of two given their numbers in the same millisecond, the lower id keeps it.
+    pub agent: crate::ids::AgentId,
+    /// In milliseconds since 1970, by its computer's clock.
+    pub at: u64,
 }
 
 /// A team on another of his computers: what it is called, and which project it is.
@@ -537,9 +564,9 @@ pub struct ReadsOffered {
     #[serde(default)]
     pub now: Option<OfferName>,
     /// Why what reads now could not, the last time it was asked. Nothing while it works.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::radio::tolerant::or_none")]
     pub failed: Option<crate::providers::Trouble>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::radio::tolerant::list")]
     pub offers: Vec<ReadsOffer>,
 }
 

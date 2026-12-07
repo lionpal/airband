@@ -29,6 +29,18 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 pub(crate) struct Store {
     db: Mutex<Connection>,
+    /// Beside the database: what could not be written to it, kept until it can be ([`Store::unwritten`]).
+    spool: std::path::PathBuf,
+    /// What that file held when the tower started and could not be written then either: the writer starts with it.
+    pending: Mutex<Option<Batch>>,
+}
+
+/// What `-unwritten.json` holds: a change to the state the database refused, as the writer last held it.
+#[derive(Serialize, Deserialize)]
+struct Unwritten {
+    tables: Vec<(String, String)>,
+    messages: Vec<Entry>,
+    receipts: Vec<(String, airband_core::radio::Reply)>,
 }
 
 /// The shapes of the database this build reads and writes, as `pragma user_version`. 0 is a file from before the
@@ -85,7 +97,7 @@ enum Written {
 
 /// The columns of `messages`, each with how the table declares it and whether it is written again. The table is
 /// made, written and read from this one list.
-const MESSAGE_COLUMNS: [(&str, &str, Written); 29] = [
+const MESSAGE_COLUMNS: [(&str, &str, Written); 30] = [
     ("seq", "integer primary key", Written::Once),
     ("id", "text not null unique", Written::Once),
     ("at", "integer not null", Written::Always),
@@ -115,6 +127,7 @@ const MESSAGE_COLUMNS: [(&str, &str, Written); 29] = [
     ("background", "integer", Written::Always),
     ("files", "text", Written::Always),
     ("whole", "integer", Written::Always),
+    ("account", "text", Written::Always),
 ];
 
 /// The `messages` table, made from its columns.
@@ -137,7 +150,7 @@ static PUT_MESSAGE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
 });
 
 /// What a message writes under each of [`MESSAGE_COLUMNS`], by the column's name.
-fn message_values(e: &Entry) -> [(&'static str, rusqlite::types::Value); 29] {
+fn message_values(e: &Entry) -> [(&'static str, rusqlite::types::Value); 30] {
     use rusqlite::types::Value;
     let text = |t: Option<String>| t.map_or(Value::Null, Value::Text);
     let json = |v: String| Value::Text(v);
@@ -173,6 +186,7 @@ fn message_values(e: &Entry) -> [(&'static str, rusqlite::types::Value); 29] {
         ("background", flag(e.background)),
         ("files", if e.files.is_empty() { Value::Null } else { json(serde_json::to_string(&e.files).unwrap()) }),
         ("whole", flag(e.whole)),
+        ("account", text(e.account.as_ref().and_then(word))),
     ]
 }
 
@@ -213,14 +227,29 @@ impl Store {
              create table if not exists deliveries (n integer primary key autoincrement, at integer not null, message text not null, callsign text not null, ok integer not null, error text, utterance text, agent text);
              create table if not exists state (key text primary key, value text not null);
              create table if not exists replays (id text primary key, at integer not null);
-             create table if not exists tower_here (one integer primary key check (one = 1), id text not null, machine text not null);",
+             create table if not exists tower_here (one integer primary key check (one = 1), id text not null, machine text not null);
+             create table if not exists schedules (id text primary key, doc text not null);
+             create table if not exists runs (id text primary key, schedule text not null, at integer not null, doc text not null);
+             create table if not exists questions (id text primary key, at integer not null, doc text not null);
+             create table if not exists memory (path text primary key, body text not null, digest text not null, at integer not null, by text not null, gone integer not null, n integer not null);
+             create index if not exists memory_n on memory (n);
+             create table if not exists bus (n integer primary key autoincrement, id text not null unique, topic text not null, text text not null, src text not null, at integer not null);
+             create table if not exists allowed (path text not null, digest text not null, at integer not null, by text not null, refused integer not null default 0, primary key (path, digest));
+             create table if not exists synced (station text primary key, events_taken integer not null default 0, docs_taken integer not null default 0, events_told integer not null default 0, docs_told integer not null default 0);
+             create table if not exists bound (name text primary key, agent text not null);",
             messages = *CREATE_MESSAGES
         ))
         .map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
         // a file an older build made has the columns added since
         // (an added column keeps the version: an older build reads past it)
-        for (table, column, decl) in [("receipts", "intended", "text"), ("deliveries", "agent", "text"), ("receipts", "trail", "text"), ("messages", "files", "text"), ("messages", "whole", "integer")] {
+        for (table, column, decl) in [("receipts", "intended", "text"), ("deliveries", "agent", "text"), ("receipts", "trail", "text")] {
             Store::add_column(&db, table, column, decl).map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
+        }
+        // every column of `messages` that can be added later, from the one list the table is made, written and read
+        // from: a column added to that list is added to an older build's file by itself (0.9.32 added `account`
+        // there and not here, and a tower upgraded from 0.9.31 could neither read nor write its chat)
+        for (column, decl, _) in MESSAGE_COLUMNS.iter().filter(|(_, decl, _)| Store::addable(decl)) {
+            Store::add_column(&db, "messages", column, decl).map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
         }
         // made now, or from before the version was kept (which has this shape): stamped with the shape it has
         if version < DATABASE.newest {
@@ -228,7 +257,80 @@ impl Store {
         }
         // its log and index are there now that it has been written to
         Store::private(path)?;
-        Ok(Store { db: Mutex::new(db) })
+        let store = Store { db: Mutex::new(db), spool: airband_io::files::beside(path, "-unwritten.json"), pending: Mutex::new(None) };
+        store.recover();
+        Ok(store)
+    }
+
+    /// What could not be written to the database, kept in a file beside it, so a line a phone was shown is never
+    /// lost with the tower's memory: when a change is refused (0.9.32 could not write a chat its own build had
+    /// read, and every line from then on lived only in memory until the tower restarted), and gone once it is
+    /// written. The whole of what waits, each time, in place of what the file held.
+    pub(super) fn unwritten(&self, batch: &Batch) {
+        let kept = Unwritten {
+            tables: batch.tables.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
+            messages: batch.messages.clone(),
+            receipts: batch.receipts.iter().map(|a| (a.id.clone(), a.reply.clone())).collect(),
+        };
+        let written = serde_json::to_vec(&kept).map_err(|e| e.to_string()).and_then(|text| airband_io::files::write_private(&self.spool, text).map_err(|e| e.to_string()));
+        if let Err(e) = written {
+            log(format!("database: what could not be written could not be kept beside it either ({e})"));
+        }
+    }
+
+    /// What waited is written now: the file beside the database goes.
+    pub(super) fn written_all(&self) {
+        if airband_io::files::read_bytes(&self.spool).ok().flatten().is_some() {
+            airband_io::files::remove(&self.spool).ok();
+        }
+    }
+
+    /// What the file beside the database holds, written as the tower opens it, before anything is read, so its
+    /// lines and their numbers are the chat's again. What still cannot be written is left for the writer.
+    fn recover(&self) {
+        let Ok(Some(bytes)) = airband_io::files::read_bytes(&self.spool) else { return };
+        let kept: Unwritten = match serde_json::from_slice(&bytes) {
+            Ok(kept) => kept,
+            Err(e) => {
+                // never thrown away: set aside under another name, for someone to look at
+                let aside = airband_io::files::beside(&self.spool, &format!(".{}", now_ms()));
+                airband_io::files::move_to(&self.spool, &aside).ok();
+                return log(format!("database: what was kept unwritten does not read ({e}); it is set aside as {}", aside.display()));
+            }
+        };
+        let lines = kept.messages.len();
+        let batch = Batch {
+            // a table's name lives as long as the tower: these few are made once, as it starts
+            tables: kept.tables.into_iter().map(|(k, v)| (&*Box::leak(k.into_boxed_str()), v)).collect(),
+            messages: kept.messages,
+            receipts: kept.receipts.into_iter().map(|(id, reply)| super::state::Answered { id, reply }).collect(),
+        };
+        match self.write(&batch) {
+            Ok(()) => {
+                self.written_all();
+                log(format!("database: what could not be written before is written now ({lines} message{})", if lines == 1 { "" } else { "s" }));
+            }
+            Err(e) => {
+                log(format!("database: what was kept unwritten still cannot be written ({e}); it is kept and tried again"));
+                *crate::lock::held(&self.pending) = Some(batch);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn spooled(&self) -> bool {
+        self.spool.exists()
+    }
+
+    /// What the file beside the database held and could not be written as the tower started: for the writer.
+    pub(super) fn pending(&self) -> Option<Batch> {
+        crate::lock::held(&self.pending).take()
+    }
+
+    /// Whether a column so declared can be added to a table that has rows: SQLite adds none that is a key, unique,
+    /// or not null with no default.
+    fn addable(decl: &str) -> bool {
+        !["primary", "unique", "not null"].iter().any(|c| decl.contains(c))
     }
 
     /// Add a column, declared `decl`, to a table that does not have it yet.
@@ -278,6 +380,7 @@ impl Store {
             hidden: Self::kept(&db, "hidden")?,
             given: Self::kept(&db, "given")?,
             team_choices: Self::kept(&db, "team_choices")?,
+            elsewhere: Self::kept(&db, "elsewhere")?,
         };
         Ok((saved, Self::messages(&db, keep)))
     }
@@ -320,9 +423,13 @@ impl Store {
                 aloud: read_json(seq, "aloud", column("aloud")?).unwrap_or_default(),
                 notice: flag("notice")?,
                 note: read_word(seq, "note", column("note")?),
+                account: read_word(seq, "account", column("account")?),
                 files: read_json(seq, "files", column("files")?).unwrap_or_default(),
                 // a conversation between computers is kept only while the tower runs
                 peer: None,
+                transfer: None,
+                secret_send: None,
+                answers_peer: false,
             })
         });
         let Some(rows) = Self::warn("reading messages", rows) else { return Vec::new() };
@@ -420,9 +527,11 @@ impl Store {
     pub(super) fn prune(&self) {
         let before = now_ms().saturating_sub(KEPT_FOR.as_millis() as u64) as i64;
         let db = crate::lock::held(&self.db);
-        for table in ["events", "deliveries", "receipts"] {
+        for table in ["events", "deliveries", "receipts", "runs", "questions"] {
             Self::warn("dropping old records", db.execute(&format!("delete from {table} where at < ?1"), params![before]));
         }
+        let events_before = (now_ms() / 1000).saturating_sub(airband_core::engine::EVENTS_KEPT_SECS) as i64;
+        Self::warn("dropping old events", db.execute("delete from bus where at < ?1", params![events_before]));
         Self::warn("dropping old messages", db.execute(&format!("delete from messages where seq <= (select max(seq) from messages) - {MESSAGES_KEPT}"), []));
     }
 
@@ -538,6 +647,19 @@ impl Store {
         Ok(id)
     }
 
+    /// The id of the chat this file keeps, made the first time it is asked and kept in it: said to radios in each
+    /// feed (`log`), so one that holds lines of another chat (this file was made again, or replaced) starts over.
+    pub(super) fn log_id(&self) -> Result<String, String> {
+        let db = crate::lock::held(&self.db);
+        let kept: Option<String> = db.query_row("select value from state where key = 'log'", [], |r| r.get(0)).optional().map_err(|e| format!("the database could not say which chat it keeps ({e})"))?;
+        if let Some(id) = kept {
+            return Ok(id);
+        }
+        let id = airband_core::encode::random_hex(8);
+        db.execute("insert into state (key, value) values ('log', ?1)", params![id]).map_err(|e| format!("the database could not keep which chat it keeps ({e})"))?;
+        Ok(id)
+    }
+
     /// The agents an utterance is for, each by id with what it is called, written to its receipt before it is
     /// handed to any of them. An error says it could not be written, and then it is handed to none.
     pub(super) fn intend(&self, utterance: &str, agents: &[(String, String)]) -> Result<(), String> {
@@ -576,6 +698,12 @@ impl Store {
     /// The database held, as another writer would hold it: for tests of what does not wait on it.
     #[cfg(test)]
     pub(super) fn hold(&self) -> std::sync::MutexGuard<'_, Connection> {
+        crate::lock::held(&self.db)
+    }
+
+    /// The database, for a part of the tower that keeps tables of its own (`schedules`): held only for one
+    /// statement or two, off the runtime's threads (`App::db`).
+    pub(super) fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
         crate::lock::held(&self.db)
     }
 
@@ -677,7 +805,7 @@ mod tests {
         let picture = |id: &str| airband_core::radio::Picture { id: id.into(), width: 1, height: 1, bytes: 1, video: None };
         s.put_messages(&[Entry { seq: 1, id: "a".into(), to: vec!["Ada".into(), "Bo".into()], to_agents: vec!["ada".into(), "bo".into()], pictures: vec![picture("p1")], agent: Some("ada".into()), ..Entry::default() }]);
         // an agent turned his words away: it is no longer among those they went to, and the line is touched
-        let changed = Entry { seq: 1, id: "a".into(), to: vec!["Bo".into()], to_agents: vec!["bo".into()], pictures: vec![picture("p2")], files: vec![airband_core::radio::SentFile { name: "report.pdf".into(), bytes: 3, id: Some("ab".repeat(8)) }], agent: Some("bo".into()), note: Some(airband_core::radio::Note::TurnFailed), notice: true, his: true, rev: 2, ..Entry::default() };
+        let changed = Entry { seq: 1, id: "a".into(), to: vec!["Bo".into()], to_agents: vec!["bo".into()], pictures: vec![picture("p2")], files: vec![airband_core::radio::SentFile { name: "report.pdf".into(), bytes: 3, id: Some("ab".repeat(8)) }], agent: Some("bo".into()), note: Some(airband_core::radio::Note::TurnFailed), account: Some(airband_core::failure::AccountProblem::UsageLimit), notice: true, his: true, rev: 2, ..Entry::default() };
         s.put_messages(std::slice::from_ref(&changed));
         drop(s);
         let kept = Store::open(&path).unwrap().load(10).unwrap().1.remove(0);
@@ -745,6 +873,58 @@ mod tests {
         s.hold().execute("update receipts set at = 0 where id = 'u1'", []).unwrap();
         s.prune();
         assert_eq!(s.answered_lately(5).unwrap(), [one("u2")]);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A line the database refused is kept beside it and written as the tower opens it again, with its number, so
+    /// a restart never loses a line a phone was shown (0.9.32 lost a morning of them). A database that still
+    /// refuses keeps the file, for the writer.
+    #[test]
+    fn what_could_not_be_written_is_kept_beside_the_database_and_written_when_it_opens_again() {
+        let (s, path) = store("unwritten");
+        s.put_messages(&[Entry { seq: 1, id: "a".into(), ..Entry::default() }]);
+        let spool = airband_io::files::beside(&path, "-unwritten.json");
+        let lost = Batch { messages: vec![Entry { seq: 2, id: "b".into(), full: "Waiting on you.".into(), rev: 7, ..Entry::default() }], receipts: vec![super::super::state::Answered { id: "u1".into(), reply: Default::default() }], ..Batch::default() };
+        s.unwritten(&lost);
+        assert!(spool.exists());
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert!(!spool.exists(), "written, so the file goes");
+        assert!(s.pending().is_none());
+        let (_, lines) = s.load(10).unwrap();
+        assert_eq!(lines.iter().map(|e| (e.id.as_str(), e.seq)).collect::<Vec<_>>(), [("a", 1), ("b", 2)]);
+        assert_eq!(s.last_counts().unwrap(), (2, 7), "numbers carry on past the line that was kept");
+        // one that cannot be written as it opens either is left for the writer, the file with it
+        s.unwritten(&Batch { messages: vec![Entry { seq: 3, id: "c".into(), ..Entry::default() }], ..Batch::default() });
+        drop(s);
+        let held = Connection::open(&path).unwrap();
+        held.execute_batch("begin exclusive").unwrap();
+        let s = Store::open(&path);
+        drop(held);
+        if let Ok(s) = s {
+            assert!(spool.exists() && s.pending().is_some(), "kept for the writer while the database refused");
+        }
+        // a file that does not read is set aside, never thrown away
+        std::fs::write(&spool, "not json").unwrap();
+        drop(Store::open(&path).unwrap());
+        assert!(!spool.exists());
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// The chat's id is made once with the file and kept across restarts; a file made again has another.
+    #[test]
+    fn the_chat_keeps_one_id_for_as_long_as_its_file() {
+        let (s, path) = store("log-id");
+        let id = s.log_id().unwrap();
+        assert_eq!(id.len(), 16);
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.log_id().unwrap(), id);
+        drop(s);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(airband_io::files::beside(&path, "-wal"));
+        let (s, _) = store("log-id");
+        assert_ne!(s.log_id().unwrap(), id, "a chat made again is another chat");
         let _ = std::fs::remove_file(path);
     }
 
@@ -818,6 +998,28 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// A chat log an older build kept, with none of the columns added to `messages` since: every one is added as
+    /// the tower opens it, and a line is written and read back whole. (A tower upgraded from 0.9.31 to 0.9.32 could
+    /// neither, for want of `account`.)
+    #[test]
+    fn an_older_builds_chat_log_gets_every_column_added_since_and_is_written_and_read() {
+        let path = std::env::temp_dir().join(format!("airband-store-older-messages-{}.db", crate::config::random_hex(4)));
+        {
+            let kept: Vec<String> = MESSAGE_COLUMNS.iter().filter(|(_, decl, _)| !Store::addable(decl)).map(|(name, decl, _)| format!("{name} {decl}")).collect();
+            let db = Connection::open(&path).unwrap();
+            db.execute_batch(&format!("create table messages ({}); insert into messages (seq, id, at, sender, grp, recipients, full) values (1, 'old', 1, 'shop one', '', '[]', 'from before');", kept.join(", "))).unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        let (_, before) = s.load(10).unwrap();
+        assert_eq!(before.iter().map(|e| e.full.as_str()).collect::<Vec<_>>(), ["from before"]);
+        let line = Entry { seq: 2, id: "new".into(), from: "shop one".into(), full: "after".into(), account: Some(airband_core::failure::AccountProblem::UsageLimit), rev: 1, ..Entry::default() };
+        s.put_messages(std::slice::from_ref(&line));
+        let (_, after) = s.load(10).unwrap();
+        let new = after.iter().find(|e| e.id == "new").expect("written and read back");
+        assert_eq!((new.full.as_str(), new.account), ("after", line.account));
+        let _ = std::fs::remove_file(path);
+    }
+
     #[test]
     fn an_event_is_kept_as_it_came_without_the_way_to_reach_the_agent_or_any_secret() {
         let (s, path) = store("events");
@@ -852,6 +1054,40 @@ mod tests {
     /// each table is the same text, so no field of it is lost or read as something else on the way. (The 0.9.0
     /// upgrade set aside a whole kept state that an older build had written in another shape; nothing of the
     /// current shape may ever go that way.)
+    /// The numbers agents go by are kept with them, from when each was given: a tower that starts again calls
+    /// every agent what it was called, and gives a new one the lowest number nobody has, here or on his other
+    /// computers as a radio last said.
+    #[test]
+    fn agents_are_called_the_same_after_the_tower_starts_again() {
+        let (s, path) = store("numbers");
+        let mut inner = Inner::default();
+        let shop = |id: &str| airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with(id, "test") };
+        for id in ["a", "b", "c", "d"] {
+            inner.check_in(&shop(id)).unwrap();
+        }
+        inner.remove("b");
+        inner.rename_agent("c", "refunds").unwrap();
+        let far = Callsign { project: "shop".into(), number: "two".into(), named: false, with_team: false };
+        inner.taken_elsewhere(airband_core::radio::Taken { later: vec![far], ..Default::default() });
+        let before: Vec<(String, String, Option<u64>)> = inner.sessions.iter().map(|s| (s.agent.id.clone(), s.callsign.text(), s.numbered_at)).collect();
+        s.write(&inner.changes()).unwrap();
+        let (saved, _) = s.load(10).unwrap();
+        let mut again = Inner::default();
+        (again.sessions, again.teams, again.given, again.elsewhere) = (saved.sessions, saved.teams, saved.given, saved.elsewhere);
+        again.numbers_from_before();
+        let after: Vec<(String, String, Option<u64>)> = again.sessions.iter().map(|s| (s.agent.id.clone(), s.callsign.text(), s.numbered_at)).collect();
+        assert_eq!(after, before);
+        // they report in again, in another order: nothing changes
+        for id in ["d", "c", "a"] {
+            again.check_in(&shop(id)).unwrap();
+        }
+        assert_eq!(again.sessions.iter().map(|s| s.callsign.text()).collect::<Vec<_>>(), ["shop one", "shop refunds", "shop four"]);
+        // a new one keeps off two, in use on another computer, though no radio has said so since
+        again.check_in(&shop("e")).unwrap();
+        assert_eq!(again.find("e").unwrap().callsign.text(), "shop three");
+        let _ = std::fs::remove_file(path);
+    }
+
     #[test]
     fn every_kept_table_reads_back_as_this_build_wrote_it() {
         let (s, path) = store("round-trip");
@@ -884,7 +1120,7 @@ mod tests {
         s.write(&wrote).unwrap();
         let (saved, _) = s.load(10).unwrap();
         let mut again = Inner::default();
-        (again.sessions, again.teams, again.held, again.menus, again.tools, again.placed, again.links, again.archived, again.hidden, again.given, again.team_choices) = (saved.sessions, saved.teams, saved.held, saved.menus, saved.tools, saved.placed, saved.links, saved.archived, saved.hidden, saved.given, saved.team_choices);
+        (again.sessions, again.teams, again.held, again.menus, again.tools, again.placed, again.links, again.archived, again.hidden, again.given, again.team_choices, again.elsewhere) = (saved.sessions, saved.teams, saved.held, saved.menus, saved.tools, saved.placed, saved.links, saved.archived, saved.hidden, saved.given, saved.team_choices, saved.elsewhere);
         let read = again.changes();
         for (key, text) in &wrote.tables {
             let back = read.tables.iter().find(|(k, _)| k == key).map(|(_, t)| t.as_str());

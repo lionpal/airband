@@ -29,6 +29,13 @@ impl Method {
             Method::Delete => "DELETE",
         }
     }
+
+    /// Whether a request of this method carries its endpoint's body: every one but a question. A `PUT` takes one
+    /// as a `POST` does (`PUT settings`), and one sent without it is refused as no JSON at all. A `DELETE` names
+    /// what it takes away in its path and sends nothing.
+    pub fn sends_body(self) -> bool {
+        matches!(self, Method::Post | Method::Put)
+    }
 }
 
 impl std::fmt::Display for Method {
@@ -77,8 +84,14 @@ pub enum Refusal {
     /// What it names is not there (any more).
     Gone,
     /// Only a radio may ask this, or only the tower's own reporters; or it was asked at an address that serves
-    /// only a paired radio's sealed requests (every address of the tower's but the computer's own).
-    NotAllowed,
+    /// only a paired radio's sealed requests (every address of the tower's but the computer's own). `reason` says
+    /// which, in words for him: a refusal he cannot do anything about is no help without them. Empty from a tower
+    /// older than the words, which sent this with nothing beside its tag (and a radio of then reads it the same,
+    /// passing over the words).
+    NotAllowed {
+        #[serde(default)]
+        reason: String,
+    },
     /// The token opens nothing on this computer: the pairing is wrong or was undone, and the phone must be paired
     /// again. Not the same as a route this phone may not use.
     NotPaired,
@@ -87,6 +100,10 @@ pub enum Refusal {
 impl Refusal {
     pub fn told(reason: impl Into<String>) -> Self {
         Refusal::Told { reason: reason.into() }
+    }
+    /// Not allowed, and why.
+    pub fn not_allowed(reason: impl Into<String>) -> Self {
+        Refusal::NotAllowed { reason: reason.into() }
     }
     /// The status it is sent with. A reader goes by the body's tag, never by the status.
     pub fn status(&self) -> u16 {
@@ -97,7 +114,7 @@ impl Refusal {
             Refusal::NotNow { .. } => 503,
             Refusal::TooBig => 413,
             Refusal::Gone => 404,
-            Refusal::NotAllowed => 403,
+            Refusal::NotAllowed { .. } => 403,
             Refusal::NotPaired => 401,
         }
     }
@@ -105,6 +122,7 @@ impl Refusal {
     pub fn reason(&self) -> Option<&str> {
         match self {
             Refusal::Told { reason } | Refusal::BadAsk { reason } | Refusal::NotNow { reason } => Some(reason),
+            Refusal::NotAllowed { reason } if !reason.is_empty() => Some(reason),
             _ => None,
         }
     }
@@ -115,9 +133,11 @@ impl Refusal {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskStatus {
-    Todo,
     Active,
     Done,
+    /// Also what a status a later build knows and this one does not reads as: not done.
+    #[serde(other)]
+    Todo,
 }
 
 /// One task on an agent's list: its tool's id for it, what it is called, and where it stands.

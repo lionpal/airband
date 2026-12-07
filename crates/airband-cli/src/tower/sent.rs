@@ -35,16 +35,38 @@ impl Sending {
 /// one from its own folder `cwd`. Never one where his keys and secrets live ([`private`]), whoever asks and
 /// however it is named: the name it was given and the file it really is are both looked at.
 pub(super) fn fit(named: &Path, cwd: Option<&Path>, home: &Path, own: &Path) -> Result<PathBuf, NotShared> {
+    match look(named, cwd, home, own)? {
+        Looked::Plain(real) => Ok(real),
+        Looked::Secret(_) | Looked::Ours => Err(NotShared::Private),
+    }
+}
+
+/// What a file an agent named is, by the one rule [`fit`] keeps: one that may go, one from where his keys and
+/// secrets live (which goes to another agent only with his approval, `peers::files`), or one of airband's own,
+/// which never goes anywhere: its keys are what let his radio, and only his radio, approve anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Looked {
+    Plain(PathBuf),
+    Secret(PathBuf),
+    Ours,
+}
+
+/// Look at the file an agent named ([`Looked`]). One that is not there, or is a folder, is [`NotShared::NotThere`]
+/// (a dotfile that is not there is still [`NotShared::Private`], as it always was).
+pub(super) fn look(named: &Path, cwd: Option<&Path>, home: &Path, own: &Path) -> Result<Looked, NotShared> {
     let path = match cwd {
         _ if named.is_absolute() => named.to_path_buf(),
         Some(cwd) => cwd.join(named),
         None => return Err(NotShared::NotThere),
     };
-    if dotted(&path) {
-        return Err(NotShared::Private);
+    let Some(real) = airband_io::files::real_path(&path).ok().filter(|p| p.is_file()) else {
+        return Err(if dotted(&path) { NotShared::Private } else { NotShared::NotThere });
+    };
+    let real_or_as_is = |p: &Path| airband_io::files::real_path(p).unwrap_or_else(|_| p.to_path_buf());
+    if real.starts_with(real_or_as_is(own)) {
+        return Ok(Looked::Ours);
     }
-    let real = airband_io::files::real_path(&path).ok().filter(|p| p.is_file()).ok_or(NotShared::NotThere)?;
-    if private(&real, home, own, &pictures::temporary_folders()) { Err(NotShared::Private) } else { Ok(real) }
+    if dotted(&path) || private(&real, home, own, &pictures::temporary_folders()) { Ok(Looked::Secret(real)) } else { Ok(Looked::Plain(real)) }
 }
 
 /// A file whose name starts with a dot: `.env`, `.netrc`, `.npmrc`, `.pgpass`, the files that hold keys.
@@ -52,14 +74,24 @@ fn dotted(path: &Path) -> bool {
     path.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))
 }
 
-/// Whether a real path is where his keys and secrets live: a dotfile anywhere; anything inside a hidden folder
+/// The endings of files that are keys, wherever they are: a private key or certificate (`.pem`, `.key`, `.p8`,
+/// `.p12`, `.pfx`), a token kept as a file (`.token`), and a keychain.
+const KEY_ENDINGS: &[&str] = &["pem", "key", "p8", "p12", "pfx", "token", "keychain", "keychain-db"];
+
+/// A file that is a key by its ending ([`KEY_ENDINGS`]), in any case.
+fn a_key(path: &Path) -> bool {
+    path.extension().is_some_and(|e| KEY_ENDINGS.iter().any(|k| e.to_string_lossy().eq_ignore_ascii_case(k)))
+}
+
+/// Whether a real path is where his keys and secrets live: a dotfile anywhere; a key by its ending anywhere
+/// ([`KEY_ENDINGS`]); anything inside a hidden folder
 /// of his home folder (`~/.ssh`, `~/.aws`, `~/.config`, `~/.airband`), his `~/Library` (the Mac's keychains and
 /// every app's data) or `~/AppData` (Windows'); and anything inside airband's own folder `own`, wherever that is.
 /// The system's temporary folders, where agents write what they make for the moment, are not his secrets' place
 /// even where one sits inside such a folder (Windows keeps its own in `~/AppData`).
 fn private(real: &Path, home: &Path, own: &Path, temporary: &[PathBuf]) -> bool {
     let real_or_as_is = |p: &Path| airband_io::files::real_path(p).unwrap_or_else(|_| p.to_path_buf());
-    if dotted(real) || real.starts_with(real_or_as_is(own)) {
+    if dotted(real) || a_key(real) || real.starts_with(real_or_as_is(own)) {
         return true;
     }
     let home = real_or_as_is(home);
@@ -215,6 +247,7 @@ pub(super) mod tests {
         let appdata = put(home.join("AppData").join("Roaming").join("token.json"));
         let env = put(project.join(".env"));
         let config = put(own.join("config.json"));
+        let keys: Vec<PathBuf> = ["signing.p8", "ios.p12", "server.KEY", "github.token", "cert.pem"].iter().map(|k| put(project.join(k))).collect();
         let fit = |named: &Path, cwd: Option<&Path>| fit(named, cwd, &home, &own);
         // from its folder, by a path from there or a whole one; a hidden folder of the project's own is its work
         assert_eq!(fit(Path::new("out/chart.png"), Some(&project)), Ok(chart.clone()));
@@ -223,9 +256,17 @@ pub(super) mod tests {
         // a file in his home folder itself, named whole
         assert_eq!(fit(&notes, Some(&project)), Ok(notes));
         // never where his keys live, however it is named
-        for secret in [&key, &token, &keychain, &appdata, &env, &config] {
+        for secret in [&key, &token, &keychain, &appdata, &env, &config].into_iter().chain(&keys) {
             assert_eq!(fit(secret, Some(&project)), Err(NotShared::Private), "{}", secret.display());
         }
+        // looked at for another agent: a secret is found as one, by its real path, to go only with his approval;
+        // airband's own folder is never even that
+        assert_eq!(look(Path::new(".env"), Some(&project), &home, &own), Ok(Looked::Secret(env.clone())));
+        assert_eq!(look(&key, Some(&project), &home, &own), Ok(Looked::Secret(key.clone())));
+        assert_eq!(look(&keys[0], None, &home, &own), Ok(Looked::Secret(keys[0].clone())));
+        assert_eq!(look(&config, Some(&project), &home, &own), Ok(Looked::Ours));
+        assert_eq!(look(Path::new("out/chart.png"), Some(&project), &home, &own), Ok(Looked::Plain(chart.clone())));
+        assert_eq!(look(Path::new(".missing"), Some(&project), &home, &own), Err(NotShared::Private));
         assert_eq!(fit(Path::new("../../.ssh/id_ed25519"), Some(&project)), Err(NotShared::Private), "out by ..");
         assert_eq!(fit(Path::new(".env"), Some(&project)), Err(NotShared::Private));
         #[cfg(unix)]
@@ -331,7 +372,7 @@ pub(super) mod tests {
         // a turn that ends with nothing said sends what waits
         ALONE_AFTER.with(|d| d.set(Some(Duration::from_secs(600))));
         share(&app, asked(&["chart.png"], None)).await;
-        let ev = AgentEvent::new(app.read().find(&id).unwrap().agent.clone(), Event::Stopped { why: None, ended: None });
+        let ev = AgentEvent::new(app.read().find(&id).unwrap().agent.clone(), Event::Stopped { why: None, ended: None, failure: None, resets: None });
         intake::take(&app, ev).unwrap();
         let line = app.read().log.iter().rev().find(|e| e.agent.as_deref() == Some(id.as_str())).cloned().unwrap();
         assert_eq!(line.pictures.len(), 1);

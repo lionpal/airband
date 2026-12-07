@@ -109,7 +109,7 @@ function Install-Airband {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     # the public half of airband's release key (docs/release-signing.md), written here by scripts/release-key.sh;
     # unset before there was one
-    $releaseKey = 'unset'
+    $releaseKey = '8HeTpnIQnw2iEOwgSyqGGXffsReRsGz2EnNu0IPF4s8='
 
     # the chip Windows itself runs on: a 32-bit or emulated PowerShell says the chip it pretends to be, and the
     # real one is in PROCESSOR_ARCHITEW6432

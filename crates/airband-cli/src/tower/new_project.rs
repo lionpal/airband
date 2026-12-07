@@ -175,7 +175,7 @@ pub(super) async fn cloned(app: &Arc<App>, named: &str) -> Result<Place, String>
 /// Make a folder of this name in the projects folder, or find it there, and the team that works in it.
 pub(super) async fn made(app: &Arc<App>, name: &str) -> Result<Place, String> {
     let projects = projects_ready(app).await?;
-    let (_, called, folder) = walk::team_for(app, &airband_core::radio::NewProject { name: name.to_string(), folder: projects.display().to_string(), make: true, tool: None })?;
+    let (_, called, folder) = walk::team_for(app, &airband_core::radio::NewProject { name: name.to_string(), folder: projects.display().to_string(), make: true, tool: None, settings: Default::default() })?;
     Ok(Place { name: called, folder: folder.display().to_string() })
 }
 
@@ -283,7 +283,10 @@ mod tests {
         assert!(launched(&again), "{}", again.say);
         assert!(clone.join("mine").is_file() && started_in(&h) == Some(clone));
         let lines = crate::tower::logged::take();
-        assert!(!lines.is_empty() && lines.iter().all(|l| !l.contains("orchard") && !l.contains("file:") && !l.contains("secret")), "{lines:?}");
+        // other tests log, and take what is logged, at the same time: what is looked for is only what this one would
+        // have said (its throwaway home is in the repo's address and the clone's, and its names and task are its own)
+        let home = h.home.to_string_lossy().to_string();
+        assert!(lines.iter().all(|l| !l.contains("orchard") && !l.contains(&url) && !l.contains(&home) && !l.contains("secret sign-in")), "{lines:?}");
     }
 
     #[cfg(unix)]

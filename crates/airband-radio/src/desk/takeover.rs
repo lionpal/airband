@@ -2,9 +2,20 @@
 //! airband, which takes some seconds. From the moment he confirms, the desk says so on the agent
 //! ([`DeskTakeOver::Taking`]); when his computer has it, what he wanted to say to it goes, once, and his
 //! computer's chat says it is on airband now; when it does not, why replaces it on the agent and what he wanted
-//! to say stays where it was.
+//! to say stays where it was. His computer answers as soon as it is under way, and says how it ended on its
+//! roster; one that has said nothing of it after [`TAKE_OVER_WITHIN`] is said to have failed, in the desk's words
+//! ([`NOT_HEARD`]), so the agent never says it is being taken over for ever.
 use super::*;
-use airband_core::radio::TakingOver;
+use airband_core::radio::{TakeOverAnswer, TakingOver};
+use std::time::Instant;
+
+/// How long a take-over is given to be done or to fail, as his computer's roster says, before the desk says it
+/// failed. Longer than his computer takes at most: its terminal session is given 20 seconds to end, and the
+/// program that carries it on a little over two minutes to start.
+pub(crate) const TAKE_OVER_WITHIN: Duration = Duration::from_secs(240);
+
+/// Why a take-over failed when his computer said nothing of how it went in time.
+pub(crate) const NOT_HEARD: &str = "Its computer has not said whether it was taken over. Look at it there, then try again.";
 
 /// A take-over as the screens show it on the agent.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
@@ -66,20 +77,29 @@ impl TakeOvers {
             _ => None,
         }
     }
-    /// What his computer answered to take-over `n` of this agent. Ok is done; a no is a failure; when the
-    /// answer did not come (no connection, trouble that may pass) the roster says how it ended. Nothing to do
-    /// for an older one, or one that is over.
-    pub(super) fn answered(&mut self, agent: &str, n: u64, answer: Result<(), RadioError>) -> Option<Vec<Then>> {
+    /// What his computer answered to take-over `n` of this agent. Under way: the roster says how it ends. Ok
+    /// from a computer from before that is done; a no is a failure; when the answer did not come (no
+    /// connection, trouble that may pass) the roster says how it ended. Nothing to do for an older one, or one
+    /// that is over.
+    pub(super) fn answered(&mut self, agent: &str, n: u64, answer: Result<TakeOverAnswer, RadioError>) -> Option<Vec<Then>> {
         let a = self.by_agent.get_mut(agent).filter(|a| a.n == n && a.failed.is_none())?;
         a.answered = true;
         match answer {
-            Ok(()) => self.done(agent),
+            Ok(TakeOverAnswer { under_way: true }) => None,
+            Ok(TakeOverAnswer { under_way: false }) => self.done(agent),
             Err(e @ (RadioError::Told { .. } | RadioError::BadLink { .. })) => {
                 a.failed = Some(e.said());
                 None
             }
             Err(RadioError::Offline | RadioError::Trouble { .. }) => None,
         }
+    }
+    /// Take-over `n` of this agent has had [`TAKE_OVER_WITHIN`]: if nothing has said how it went, it failed, in
+    /// the desk's words. Whether that changed what is shown.
+    pub(super) fn timed_out(&mut self, agent: &str, n: u64) -> bool {
+        let Some(a) = self.by_agent.get_mut(agent).filter(|a| a.n == n && a.failed.is_none()) else { return false };
+        a.failed = Some(NOT_HEARD.into());
+        true
     }
     /// What a computer's roster says of its agents: one that is held now has been taken over; one whose
     /// take-over failed, once its computer has answered for this one, failed. Returns what is to go for each
@@ -146,11 +166,17 @@ impl Desk {
         };
         self.shared.host.changed();
         let desk = Desk::on(self.shared.clone());
+        let began = Instant::now();
         thread::spawn(move || {
             let answer = radio.take_over(agent.clone());
             let then = desk.shared.state.lock().unwrap().take_overs.answered(&agent, n, answer);
             desk.then(&agent, then);
             desk.shared.host.changed();
+            // what his computer says next is on its roster; if that says nothing in time, it is said here
+            thread::sleep(TAKE_OVER_WITHIN.saturating_sub(began.elapsed()));
+            if desk.shared.state.lock().unwrap().take_overs.timed_out(&agent, n) {
+                desk.shared.host.changed();
+            }
         });
         Ok(())
     }
@@ -180,10 +206,74 @@ mod tests {
     use super::*;
 
     fn agent(id: &str, held: bool, taking_over: Option<TakingOver>) -> ChatAgent {
-        ChatAgent { renames: false, settings: 0, archived: false, hidden: false, gives_back: false, id: id.into(), callsign: id.into(), badge: String::new(), group: String::new(), team: String::new(), room: String::new(), number: String::new(), named: false, with_team: false, number_kept: String::new(), harness: "h".into(), waiting: true, state: AgentState::Idle, subagents: 0, doing: None, held, terminal: true, ends: false, stops: None, model: None, effort: None, reaches: held, take_over: !held, commands: 0, tasks: Vec::new(), taking_over, team_key: None, folder_key: None, team_colour: None }
+        ChatAgent { renames: false, settings: 0, archived: false, hidden: false, gives_back: false, id: id.into(), callsign: id.into(), badge: String::new(), group: String::new(), team: String::new(), room: String::new(), number: String::new(), named: false, with_team: false, number_kept: String::new(), harness: "h".into(), waiting: true, state: AgentState::Idle, subagents: 0, doing: None, held, terminal: true, ends: false, stops: None, model: None, effort: None, reaches: held, take_over: !held, commands: 0, tasks: Vec::new(), taking_over, team_key: None, folder_key: None, team_colour: None, numbered_at: None }
     }
     fn send(id: &str) -> Then {
         Then::Send { outgoing: id.into() }
+    }
+    /// The answer of a computer from before a take-over was answered while under way: it was done.
+    fn done() -> TakeOverAnswer {
+        TakeOverAnswer { under_way: false }
+    }
+    const UNDER_WAY: TakeOverAnswer = TakeOverAnswer { under_way: true };
+
+    /// His computer answers as soon as it is under way: the agent says it is being taken over until the roster
+    /// says how it ended, and what he wanted to say goes only once it is held.
+    #[test]
+    fn a_take_over_under_way_shows_until_the_roster_says_it_is_held() {
+        let mut t = TakeOvers::default();
+        let n = t.start("a", vec![Then::Answer { message: "q1".into(), tapped: Tapped::Allow }]);
+        assert_eq!(t.shown("a"), Some(DeskTakeOver::Taking), "shown from the tap, before any answer");
+        assert_eq!(t.answered("a", n, Ok(UNDER_WAY)), None, "nothing goes while it is only under way");
+        assert_eq!(t.shown("a"), Some(DeskTakeOver::Taking));
+        assert!(t.roster(&[agent("a", false, Some(TakingOver::Taking))]).is_empty());
+        assert_eq!(t.shown("a"), Some(DeskTakeOver::Taking));
+        assert_eq!(t.roster(&[agent("a", true, None)]), vec![("a".to_string(), vec![Then::Answer { message: "q1".into(), tapped: Tapped::Allow }])]);
+        assert_eq!(t.shown("a"), None, "cleared once it is held");
+    }
+
+    /// The answer reads both ways across versions: a radio from before reads "under way" as the `Done` it
+    /// expected, and the `Done` of a computer from before reads as done, not under way.
+    #[test]
+    fn the_answer_to_a_take_over_reads_across_versions() {
+        let under_way = serde_json::to_string(&UNDER_WAY).unwrap();
+        assert!(serde_json::from_str::<airband_core::wire::Done>(&under_way).is_ok());
+        assert_eq!(serde_json::from_str::<TakeOverAnswer>("{}").unwrap(), done());
+    }
+
+    /// Under way, then failed: the roster's reason, in its words, and nothing goes.
+    #[test]
+    fn a_take_over_under_way_that_fails_says_the_rosters_reason() {
+        let mut t = TakeOvers::default();
+        let n = t.start("a", vec![send("o1")]);
+        t.answered("a", n, Ok(UNDER_WAY));
+        let why = airband_core::radio::TakeOverFailed::DidNotEnd;
+        assert!(t.roster(&[agent("a", false, Some(TakingOver::Failed { why: why.clone() }))]).is_empty());
+        assert_eq!(t.shown("a"), Some(DeskTakeOver::Failed { why: why.said() }));
+    }
+
+    /// When nothing says how it went in time, it failed in the desk's words; a later word changes nothing of
+    /// that, and a newer take-over is not timed out by an older one's clock.
+    #[test]
+    fn a_take_over_nothing_is_heard_of_times_out_to_a_failure() {
+        let mut t = TakeOvers::default();
+        let n = t.start("a", vec![send("o1")]);
+        t.answered("a", n, Err(RadioError::Offline));
+        assert!(t.timed_out("a", n));
+        assert_eq!(t.shown("a"), Some(DeskTakeOver::Failed { why: NOT_HEARD.into() }));
+        assert!(!t.timed_out("a", n), "said once");
+        // one that ended in time is not timed out
+        let n = t.start("b", Vec::new());
+        t.answered("b", n, Ok(UNDER_WAY));
+        assert_eq!(t.roster(&[agent("b", true, None)]), vec![("b".to_string(), Vec::new())]);
+        assert!(!t.timed_out("b", n));
+        assert_eq!(t.shown("b"), None);
+        // an older one's time running out is not the newer one's
+        let old = t.start("c", Vec::new());
+        let new = t.start("c", Vec::new());
+        assert!(!t.timed_out("c", old));
+        assert_eq!(t.shown("c"), Some(DeskTakeOver::Taking));
+        assert!(t.timed_out("c", new));
     }
 
     #[test]
@@ -196,11 +286,11 @@ mod tests {
         assert!(t.roster(&[agent("a", false, Some(TakingOver::Taking))]).is_empty());
         assert_eq!(t.shown("a"), Some(DeskTakeOver::Taking));
         // his computer says it is done: what was to go goes, and only then
-        assert_eq!(t.answered("a", n, Ok(())), Some(vec![send("o1"), Then::Answer { message: "q1".into(), tapped: Tapped::Allow }]));
+        assert_eq!(t.answered("a", n, Ok(done())), Some(vec![send("o1"), Then::Answer { message: "q1".into(), tapped: Tapped::Allow }]));
         assert_eq!(t.shown("a"), None);
         // the roster saying so after is not a second time
         assert!(t.roster(&[agent("a", true, None)]).is_empty());
-        assert_eq!(t.answered("a", n, Ok(())), None);
+        assert_eq!(t.answered("a", n, Ok(done())), None);
     }
 
     #[test]
@@ -237,9 +327,9 @@ mod tests {
         let mut t = TakeOvers::default();
         let old = t.start("a", vec![send("o1")]);
         let new = t.start("a", vec![send("o2")]);
-        assert_eq!(t.answered("a", old, Ok(())), None);
+        assert_eq!(t.answered("a", old, Ok(done())), None);
         assert_eq!(t.answered("a", old, Err(RadioError::Told { reason: "No.".into() })), None);
         assert_eq!(t.shown("a"), Some(DeskTakeOver::Taking));
-        assert_eq!(t.answered("a", new, Ok(())), Some(vec![send("o2")]));
+        assert_eq!(t.answered("a", new, Ok(done())), Some(vec![send("o2")]));
     }
 }

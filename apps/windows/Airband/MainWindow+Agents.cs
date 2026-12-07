@@ -24,6 +24,22 @@ public sealed partial class MainWindow
     /// opened from it stays open while the chat moves.
     readonly Dictionary<NavigationViewItem, string> rowShapes = [];
 
+    /// The list closed to its icons shows no team's "+", and open shows them again
+    void PlusesFollowPane()
+    {
+        Nav.PaneClosing += (_, _) => ShowPluses(false);
+        Nav.PaneOpening += (_, _) => ShowPluses(true);
+    }
+
+    void ShowPluses(bool show)
+    {
+        // each team row's "+" is the button in its second column, found on the rows as they are now
+        foreach (var team in Nav.MenuItems.OfType<NavigationViewItem>())
+            if (team.Content is Grid row)
+                foreach (var plus in row.Children.OfType<Button>().Where(b => Grid.GetColumn(b) == 1))
+                    plus.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     AppBarButton? agentMenuButton;
     AppBarElementContainer? pokeHolder;
     Button? pokeButton;
@@ -67,6 +83,8 @@ public sealed partial class MainWindow
         {
             var plus = Actions.PlusFor(room);
             Grid.SetColumn(plus, 1);
+            // with the list closed to its icons, a row's "+" is all that would show of it: it waits for the list to open
+            plus.Visibility = Nav.IsPaneOpen ? Visibility.Visible : Visibility.Collapsed;
             row.Children.Add(plus);
         }
         item.Content = row;
@@ -183,26 +201,34 @@ public sealed partial class MainWindow
         DrawFoot(DevSamples.Listed(view));
     }
 
-    /// The menu at the top of one agent's chat, the core's, in place of Stop (which is in it).
+    /// The menu at the top of one agent's chat, the core's, in place of Stop (which is in it); at the top of a
+    /// team's, the team's menu (its name, its colour and a new agent in it), as the Mac's chip of the team.
+    MenuFlyout? HeaderMenu()
+    {
+        if (radio.View?.AgentMenu is { } menu) return Actions.ChatMenu(menu);
+        if (radio.View is { TeamMenu: { } team } v && v.Rooms.FirstOrDefault(r => r.Id == team.Room) is { } room) return Actions.TeamMenu(team, room);
+        return null;
+    }
+
     void DrawChatMenu(DeskView view)
     {
         if (agentMenuButton == null)
         {
             agentMenuButton = new AppBarButton { Icon = new FontIcon { Glyph = "" }, LabelPosition = CommandBarLabelPosition.Collapsed };
-            agentMenuButton.Flyout = Live(() => radio.View?.AgentMenu is { } menu ? Actions.ChatMenu(menu) : null);
+            agentMenuButton.Flyout = Live(HeaderMenu);
             HeaderBar.PrimaryCommands.Insert(0, agentMenuButton);
             // the header itself, as the Mac's chip of the agent: a click or a right-click opens the same menu
             {
                 var head = HeaderWords;
-                head.ContextFlyout = Live(() => radio.View?.AgentMenu is { } menu ? Actions.ChatMenu(menu) : null);
+                head.ContextFlyout = Live(HeaderMenu);
                 head.Tapped += (_, _) =>
                 {
-                    if (radio.View?.AgentMenu != null) head.ContextFlyout.ShowAt(head);
+                    if (radio.View is { } v && (v.AgentMenu != null || v.TeamMenu != null)) head.ContextFlyout.ShowAt(head);
                 };
             }
         }
         var shown = view.AgentMenu is { } m && !GridShown.On && radio.Member(m.Agent) is { } found ? found.agent : null;
-        agentMenuButton.Visibility = view.AgentMenu != null && !GridShown.On ? Visibility.Visible : Visibility.Collapsed;
+        agentMenuButton.Visibility = (view.AgentMenu != null || view.TeamMenu != null) && !GridShown.On ? Visibility.Visible : Visibility.Collapsed;
         var name = AirbandRadioMethods.AgentNamed(shown?.Callsign ?? HeaderTitle.Text).Menu;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(agentMenuButton, name);
         ToolTipService.SetToolTip(agentMenuButton, name);

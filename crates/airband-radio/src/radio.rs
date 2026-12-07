@@ -38,6 +38,8 @@ pub struct Radio {
     pub(crate) jobs: Mutex<Sender<Job>>,
     /// His own dictation, heard in a lane of its own ([`call::dictation`]).
     pub(crate) dictations: Mutex<Sender<call::Dictate>>,
+    /// His turn: nothing is read to him while it lasts ([`call::Turn`]).
+    turn: Arc<call::Turn>,
     pub(crate) stop: Arc<AtomicBool>,
     pub(crate) calling: Arc<AtomicBool>,
     pub(crate) link: Arc<Link>,
@@ -196,6 +198,41 @@ pub fn answer_notice(outcome: Option<AnswerOutcome>, callsign: Option<String>, t
     Some(AnswerNotice { title, body: format!("{said}{why}") })
 }
 
+/// The tower says it keeps another chat than the one the lines kept here came from. Either not saying is not
+/// another: a tower from before `log`, or the first feed this phone has had of it.
+fn other_log(kept: &str, said: &str) -> bool {
+    !kept.is_empty() && !said.is_empty() && kept != said
+}
+
+/// Two lines under one number: the tower that gave both forgot the first.
+fn forgot<'a>(lines: impl Iterator<Item = (u64, &'a str)>) -> bool {
+    let mut by_seq: std::collections::HashMap<u64, &str> = std::collections::HashMap::new();
+    lines.into_iter().any(|(seq, id)| by_seq.insert(seq, id).is_some_and(|was| was != id))
+}
+
+#[cfg(test)]
+mod forgot_tests {
+    #[test]
+    fn a_number_given_to_two_lines_means_the_tower_forgot_the_first() {
+        use super::forgot;
+        assert!(!forgot([(1, "a"), (2, "b"), (3, "c")].into_iter()));
+        // the same line again, replaced by its current form, is not forgetting
+        assert!(!forgot([(1, "a"), (2, "b"), (2, "b")].into_iter()));
+        // lines 1654 on were kept in memory and lost; their numbers were given again
+        assert!(forgot([(1653, "x"), (1654, "lost"), (1655, "lost too"), (1654, "new")].into_iter()));
+    }
+
+    #[test]
+    fn another_chat_is_only_one_both_sides_name() {
+        use super::other_log;
+        assert!(other_log("a1", "b2"));
+        assert!(!other_log("a1", "a1"));
+        // a tower that does not say, and a phone that has not been told yet
+        assert!(!other_log("a1", ""));
+        assert!(!other_log("", "b2"));
+    }
+}
+
 #[cfg(test)]
 mod notice_tests {
     use super::*;
@@ -277,14 +314,14 @@ impl Radio {
         let (said, asked) = channel();
         {
             let (link, session, store, wake, host, stop, calling, senses) = (link.clone(), session.clone(), store.clone(), wake.clone(), host.clone(), stop.clone(), calling.clone(), senses.clone());
-            thread::spawn(move || call::dictation(asked, call::Dictating { link, session, store, wake, host, stop, calling, senses, turn }));
+            thread::spawn(move || call::dictation(asked, call::Dictating { link, session, store, wake, host, stop, calling, senses }));
         }
         store.prune_pictures();
         {
             let (link, session, store, host, stop, wake, senses) = (link.clone(), session.clone(), store.clone(), host.clone(), stop.clone(), wake.clone(), senses.clone());
             thread::spawn(move || deliver_outbox(link, session, store, host, stop, wake, senses));
         }
-        Arc::new(Radio { jobs: Mutex::new(tx), dictations: Mutex::new(said), stop, calling, link, session, store, host, wake, senses, roster: std::sync::atomic::AtomicU64::new(0), reading: std::sync::atomic::AtomicU64::new(0) })
+        Arc::new(Radio { jobs: Mutex::new(tx), dictations: Mutex::new(said), turn, stop, calling, link, session, store, host, wake, senses, roster: std::sync::atomic::AtomicU64::new(0), reading: std::sync::atomic::AtomicU64::new(0) })
     }
 
     /// What this radio keeps for him that outlasts it: the next radio started for this computer takes it over.
@@ -345,7 +382,9 @@ impl Radio {
     /// the host's microphone `mic`): this hears it from there. When this radio has stopped, `done` is let go of unrun, and whoever made it hears it another
     /// way.
     pub(crate) fn dictate(&self, capture: Arc<crate::takes::Capture>, mic: Arc<dyn Microphone>, done: Box<dyn FnOnce(Listened) + Send>) {
-        self.dictations.lock().unwrap().send(call::Dictate { capture, mic, done }).ok();
+        // his turn from now: nothing that comes while the lane gets to it is read over him
+        let turn = self.turn.begin();
+        self.dictations.lock().unwrap().send(call::Dictate { capture, mic, done, turn }).ok();
     }
 
     /// Put something in the outbox to go to the tower. What it takes with it is said by `carry`: his own next
@@ -417,11 +456,13 @@ impl Radio {
         }
         gone
     }
-    /// Let go of something that was not sent. Returns it, if it was there, so its words can be put back for
-    /// him to change.
+    /// Let go of something that was not sent, or that is stuck on its way: tried in vain a while (it shows how
+    /// the tries go, [`crate::desk::DeskOutgoing::trying`]), or handed over and still asked after. Returns it,
+    /// if it was there, so its words can be put back for him to change.
     pub(crate) fn discard(&self, id: &str) -> Option<Outgoing> {
+        let stuck = |o: &Outgoing| o.undelivered.is_some() || o.stage == crate::Stage::Handed || crate::desk::still_trying(o);
         let (gone, waiting) = self.store.change(|s| {
-            let gone = s.outbox.iter().position(|o| o.id == id && o.undelivered.is_some()).map(|i| s.outbox.remove(i));
+            let gone = s.outbox.iter().position(|o| o.id == id && stuck(o)).map(|i| s.outbox.remove(i));
             (gone, s.outbox.clone())
         });
         // with a note of nothing to say: it did not go, so it is not shown as on its way to the chat
@@ -481,9 +522,9 @@ impl Radio {
     /// The same, with what went wrong as it was: the desk tells a computer that refuses this phone from one
     /// it cannot reach.
     pub(crate) fn followed(&self, wait_seconds: u32) -> Result<Followed, LinkError> {
-        let (after, since) = {
+        let (after, since, log) = {
             let saved = self.store.saved.lock().unwrap();
-            (saved.after, saved.rev)
+            (saved.after, saved.rev, saved.log.clone())
         };
         let roster = self.roster.load(Ordering::SeqCst);
         // with an address of the tower's still to try, this request does not wait for news: it only finds out
@@ -506,13 +547,18 @@ impl Radio {
             self.wake.ring();
         }
         // the tower's log is behind ours: it was reset. Start over rather than wait for numbers that will not come.
-        let reset = feed.seq < after || feed.rev < since;
+        // or it keeps another chat than the one these lines came from (made again, or one that could not be
+        // read): its numbers may be ahead of ours and still name none of them. A tower that does not say, never
+        let reset = feed.seq < after || feed.rev < since || other_log(&log, &feed.log);
         self.store.change(|s| {
             s.relay_knew = self.link.relay_knew(s.relay_knew);
             s.direct = feed.direct.clone();
             if reset {
                 s.history.clear();
                 s.after = 0;
+            }
+            if !feed.log.is_empty() {
+                s.log = feed.log.clone();
             }
             // after a reset this answer held nothing (it was asked for changes since a count the tower has not
             // reached): ask again from the start, and the newest lines come at once
@@ -528,6 +574,14 @@ impl Radio {
             s.history.sort_by_key(|m| m.seq);
             let extra = s.history.len().saturating_sub(HISTORY_KEEP);
             s.history.drain(..extra);
+            // the tower forgot lines it had given (kept only in memory, then restarted) and gave their numbers
+            // to new ones: what is kept here is no longer its chat. Start over from what it has now, so lines it
+            // no longer has are not shown for ever, after everything else
+            if forgot(s.history.iter().map(|m| (m.seq, m.id.as_str()))) {
+                s.history.clear();
+                s.after = 0;
+                s.rev = 0;
+            }
         });
         let (reading, reads_failed) = (feed.reading.clone(), feed.reads_failed);
         Ok(Followed { chat: chat_feed(feed), reading, reads_failed })
@@ -562,7 +616,7 @@ impl Radio {
     /// one-line answer.
     pub fn launch(&self, team: String, tool: Option<String>, model: Option<String>, effort: Option<String>, task: String) -> Result<String, RadioError> {
         let shown = "New agent".to_string();
-        Ok(self.session.say(&self.link, &shown, None, None, Some(Act::Launch(airband_core::radio::Launch { team: airband_core::ids::TeamId::new(team), tool, model, effort, task })))?.said())
+        Ok(self.session.say(&self.link, &shown, None, None, Some(Act::Launch(airband_core::radio::Launch { team: airband_core::ids::TeamId::new(team), tool, model, effort, task, settings: Default::default() })))?.said())
     }
 
     /// These lines of the chat are on screen in front of him: the tower is told so, in the version of the

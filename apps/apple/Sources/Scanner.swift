@@ -48,7 +48,7 @@ struct ScanSheet: View {
 
     var body: some View {
         Group {
-            if model.join != nil {
+            if model.joinUp != nil {
                 JoinPage { dismiss() }
             } else {
                 camera
@@ -56,7 +56,7 @@ struct ScanSheet: View {
         }
         // closed from under it (the first run ending): nothing more is added from here
         .onDisappear {
-            if model.join != nil {
+            if model.joinUp != nil {
                 model.desk.joinCancel()
                 model.refresh()
             }
@@ -110,7 +110,7 @@ struct ScanSheet: View {
                 if let wrong { Text(wrong).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center) }
                 Button(Words.pasteLink) {
                     wrong = model.pairPasted()
-                    if wrong == nil && model.join == nil { dismiss() }
+                    if wrong == nil && model.joinUp == nil { dismiss() }
                 }
                 .font(.system(size: 15, weight: .medium)).foregroundStyle(.white)
                 .padding(.horizontal, 16).frame(minHeight: 44).background(.black.opacity(0.55), in: Capsule())

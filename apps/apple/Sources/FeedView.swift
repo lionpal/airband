@@ -6,6 +6,9 @@ import UIKit
 struct FeedView: View {
     @EnvironmentObject var model: RadioModel
     @State var draft = ""
+    /// What the box held when he closed the list of commands or agents with Escape: the list stays closed until
+    /// he types on.
+    @State var listsClosedAt: String?
     @State var showSetup = false
     /// His poke has just got where it was going: the button says so for a moment.
     @State var pokedNow = false
@@ -25,6 +28,13 @@ struct FeedView: View {
     @State var menuPlace = MenuPlace()
     /// How far his finger has pulled this team's or agent's chat to the right, on his way back to everyone's.
     @State var backDrag: CGFloat = 0
+    /// His finger is on the swipe from the left edge, or on the drawer's swipe closed: false again however the
+    /// swipe ends. iOS cancels a swipe without ending it (the chat starts scrolling under the finger as it moves
+    /// up or down, the app goes to the background, a sheet comes up), and a cancelled swipe is never told
+    /// `onEnded`: the chat was left pulled part way, with everyone's showing dimmed beside it. Each settles as it
+    /// goes false (`settleEdgeSwipe`, `settleDrawerSwipe`), fully one way or the other.
+    @GestureState var edgeSwiping = false
+    @GestureState var drawerSwiping = false
     /// Just moved to another chat: it is put at its end without a glide.
     @State var arriving = false
     /// How wide the chat is: how far a swipe back has to go.
@@ -53,6 +63,9 @@ struct FeedView: View {
     /// Where he was in each chat he scrolled back in, by what he is looking at (`chosen`): the message at the
     /// top of the screen. A chat he left at its end has none, and opens at its end again.
     @State private var places: [String: String] = [:]
+    /// The messages on screen now, by id: what is not among them is scrolled away. Watched by the bubble alone, so
+    /// the chat is not drawn again each time a line scrolls in or out.
+    @State private var onScreen = OnScreen()
     /// How tall the buttons over the bottom of the chat are now.
     @State private var barHeight: CGFloat = 0
     /// How tall the chat is between the teams and the bottom of what he can see (above the keyboard, when it is up).
@@ -62,14 +75,17 @@ struct FeedView: View {
     @State var joined = false
     @State var joinedNote = 0
     /// The sheet that starts a new agent, opened from the screen that has none yet.
-    @State var showNewAgent = false
     /// The hint from the speaker button is up ([`Hints.speaker`]); and it has been shown this run.
     @State var speakerHint = false
     @State var speakerHinted = false
     #if os(iOS)
-    @Environment(\.horizontalSizeClass) var width
-    /// A wide window (an iPad, a Mac): the teams and agents stay open down the left, and the chat has the rest.
-    var wide: Bool { width == .regular && model.paired }
+    /// How wide the window is, measured (not its size class): it changes as the phone turns or unfolds and as Split
+    /// View resizes the window, and the chat keeps its place, its draft and its pick through each change.
+    @State var windowWidth: CGFloat = 0
+    /// A wide window (an unfolded phone held wide, an iPad on its side, a Mac): the teams and agents stay open down
+    /// the left, and the chat has the rest. Narrower (a phone, the unfolded phone held tall, an iPad mini upright)
+    /// has the phone's layout, the list a drawer.
+    var wide: Bool { windowWidth >= Readable.sidebarFrom && model.paired }
     #else
     /// A Mac's window is always wide: the teams and agents stay open down the left, and the chat has the rest.
     var wide: Bool { model.paired }
@@ -93,6 +109,12 @@ struct FeedView: View {
             }
             column.onPreferenceChange(ChatRoom.self) { chatRoom = $0 }
         }
+        #if os(iOS)
+        .onGeometryChange(for: CGFloat.self) { g in g.size.width + g.safeAreaInsets.leading + g.safeAreaInsets.trailing } action: { windowWidth = $0 }
+        #endif
+        // the window grown wide with the drawer open (turned, unfolded): the list is down the left now, so the drawer
+        // is closed, and does not come back over the chat when it is narrow again
+        .onChange(of: wide) { _, now in if now && model.view.agentsOpen { model.showAgents(false) } }
         .overlay { if !wide && model.paired { drawer } }
         .overlay { live }
         .background(Palette.ground.ignoresSafeArea())
@@ -110,6 +132,18 @@ struct FeedView: View {
         }
         #endif
         .sheet(isPresented: $showSetup) { SetupView().environmentObject(model) }
+        // his accounts on one computer, from a line whose failure is the account's
+        .sheet(item: $model.accountsAsked) { asked in
+            NavigationStack {
+                AccountsView(opening: asked.station)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { model.accountsAsked = nil } } }
+            }
+            .environmentObject(model)
+            #if os(macOS)
+            // a Mac's sheet is only as big as what it holds asks: room for the accounts and their buttons
+            .frame(minWidth: 540, minHeight: 520)
+            #endif
+        }
         .fullScreenCover(isPresented: $onboarding) { OnboardingView().environmentObject(model) }
         // several computers and no default one chosen: he is asked once, before anything can be sent. Each is
         // named as the core names it to him.
@@ -120,16 +154,15 @@ struct FeedView: View {
             Text(RadioModel.mainComputerNote)
         }
         .fullScreenCover(isPresented: $showScan) { ScanSheet().environmentObject(model) }
-        // a device being added that no screen up draws (an invitation pasted on the chat's own screen, or a
-        // pairing that ended after the first run closed): a sheet of its own until it is over
-        .sheet(isPresented: Binding(get: { model.join != nil && model.joinHeld == 0 && !onboarding && !showSetup && !showScan }, set: { if !$0 { model.desk.joinCancel(); model.refresh() } })) {
-            JoinPage {}.environmentObject(model).interactiveDismissDisabled()
-        }
-        .sheet(isPresented: $showNewAgent) { NewAgentSheet().environmentObject(model).windowButtons() }
+        // a device being added that no screen up draws (an invitation pasted on the chat's own screen, a pairing
+        // that ended after the first run closed, the new device come to an invitation he left to send): a sheet of
+        // its own until it is over
+        .joinSheet(free: !onboarding && !showSetup && !showScan)
+        .sheet(item: $model.newAgentAsk) { ask in NewAgentSheet(room: ask.room).joinSheet().environmentObject(model).windowButtons() }
         .conversationSheet(model)
         #if os(macOS)
         // the menus' New Agent and Settings, while this window is in front (Mac/MacApp.swift)
-        .focusedSceneValue(\.feedActions, FeedActions(newAgent: { showNewAgent = true }, settings: { showSetup = true }))
+        .focusedSceneValue(\.feedActions, FeedActions(newAgent: { model.askNewAgent(in: model.room) }, settings: { showSetup = true }))
         #endif
         .stopAlert()
         .task { await ticker.run { model.view.working } }
@@ -160,10 +193,22 @@ struct FeedView: View {
             }
         }
         .animation(.snappy(duration: 0.3), value: liveOpen)
+        #if DEBUG
+        // development only: `-airband.devTypeOverLive YES` brings the keyboard up a moment after the panel opens,
+        // as a reply picked elsewhere does, for the UI test that it closes the panel
+        .task(id: liveOpen) {
+            guard liveOpen, Dev.flag("devTypeOverLive") else { return }
+            try? await Task.sleep(for: .seconds(3))
+            typingOpen = true
+            typing = true
+        }
+        #endif
     }
 
-    /// The core keeps the panel's lines only while it is up.
+    /// The core keeps the panel's lines only while it is up. Opened, it takes the keyboard's place: the keyboard
+    /// goes down (what he typed stays in the box), so all of the panel shows.
     func showLive(_ open: Bool) {
+        if open { typing = false }
         model.showLive(open)
         liveOpen = open
     }
@@ -190,6 +235,7 @@ struct FeedView: View {
                     blank
                     foot
                 }
+                .readable()
                 .background(GeometryReader { g in Color.clear.preference(key: ChatRoom.self, value: g.size.height) })
             } else {
                 // The chat runs on under the buttons: they sit over it, frosted, and it fades towards the bottom
@@ -218,7 +264,7 @@ struct FeedView: View {
                         }
                         foot
                     }
-                    .frame(maxWidth: .infinity)
+                    .readable()
                     .background(GeometryReader { g in Color.clear.preference(key: BarHeight.self, value: g.size.height) })
                     .background(alignment: .bottom) {
                         LinearGradient(stops: [.init(color: Palette.ground.opacity(0), location: 0), .init(color: Palette.ground.opacity(typingOpen || !model.tray.isEmpty ? 0.97 : 0.5), location: typingOpen || !model.tray.isEmpty ? 0.12 : 0.4), .init(color: Palette.ground.opacity(typingOpen || !model.tray.isEmpty ? 1 : 0.82), location: 1)], startPoint: .top, endPoint: .bottom)
@@ -261,7 +307,21 @@ struct FeedView: View {
             typingOpen = false
         }
         // the list of agents opens over the chat: the keyboard goes down, so all of the list shows
-        .onChange(of: model.view.agentsOpen) { _, open in if open { typing = false } }
+        .onChange(of: model.view.agentsOpen) { _, open in
+            if open { typing = false }
+            // opened or closed by anything (its button, the keyboard coming up): what a finger had pulled of it
+            // is over, or it would be drawn part way the next time it shows
+            drawerDrag = 0
+        }
+        // another chat, chosen however (the swipe back let go, a chip, a notification): nothing of a pull left
+        .onChange(of: chosen) { _, _ in backDrag = 0 }
+        // and the other way: the keyboard coming up, however it was brought up, closes what lies over the chat
+        // (the live panel, the list of agents), so the two are never on screen at once
+        .onChange(of: typing) { _, now in
+            guard now else { return }
+            if liveOpen { showLive(false) }
+            if model.view.agentsOpen { withAnimation(.snappy(duration: 0.25)) { model.showAgents(false) } }
+        }
         // a question's keyboard button: open the text box, for that question
         .onChange(of: model.typeNow) { _, now in
             guard now else { return }
@@ -274,12 +334,12 @@ struct FeedView: View {
         // development only: `-airband.devQuick 1` opens the quick messages, for a screenshot
         .onAppear {
             if Dev.flag("devQuick") { showQuick = true }
-            if Dev.flag("devAccounts") || Dev.text("devPage") != nil { showSetup = true }
+            if (Dev.number("devAccounts") > 0) || Dev.text("devPage") != nil { showSetup = true }
             if Dev.flag("devAgents") { model.showAgents(true) }
             // `-airband.devProse YES` opens a message with every kind of formatting in it
             if Dev.flag("devProse") { showProse = true }
-            // `-airband.devNewAgent YES` opens the sheet that starts a new agent, for a screenshot
-            if Dev.text("devNewAgent") != nil { showNewAgent = true }
+            // `-airband.devNewAgent YES` opens the card that starts a new agent, for a screenshot
+            if Dev.text("devNewAgent") != nil { model.askNewAgent(in: model.room) }
             // `-airband.devLive YES` slides up the live panel a moment after launch (`devLiveFlood` fills it)
             if Dev.flag("devLive") || Dev.flag("devLiveFlood") { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { showLive(true) } }
         }
@@ -311,8 +371,8 @@ struct FeedView: View {
         // and once his computers are reached, so it opens with them known
         .onChange(of: model.online) { _, online in
             if online, Dev.text("devNewAgent") != nil {
-                showNewAgent = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { showNewAgent = true }
+                model.newAgentAsk = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { model.askNewAgent(in: model.room) }
             }
         }
         .sheet(isPresented: $showProse) { ProseSample() }
@@ -321,12 +381,13 @@ struct FeedView: View {
 
     // MARK: the feed
 
+
     var feed: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 // At most FEED_SHOWN (80) messages: laid out whole, so every height is known and nothing is guessed
                 // and corrected on screen, which is what made the chat jump
-                FeedRows(ticker: ticker, openLive: { showLive(true) }).scrollTargetLayout()
+                FeedRows(ticker: ticker, openLive: { showLive(true) }).scrollTargetLayout().readable()
             }
             // back in a chat he had scrolled back in: where he was, from the first frame
             .scrollPosition(id: Binding(get: { places[chosen] }, set: { id in if scrolling || !atEnd { places[chosen] = id } }), anchor: .top)
@@ -366,34 +427,28 @@ struct FeedView: View {
                     if endShown { places[chosen] = nil }
                 }
             }
+            .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.3) { ids in
+                let now = Set(ids)
+                if onScreen.ids != now { onScreen.ids = now }
+            }
+            // questions and requests for leave still waiting on him, scrolled away: a bubble under the teams says
+            // how many, and each tap brings the nearest of them into view
+            .overlay(alignment: .top) {
+                NeedsYouAway(onScreen: onScreen) { id in
+                    withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo(id, anchor: .center) }
+                }
+            }
             .scrollDismissesKeyboard(.interactively)
             // the one swipe from the left edge: back, wherever there is a back arrow to go back with; on the view
             // of everyone, where there is none, it pulls the list of agents open under his finger (`drawer`)
-            .simultaneousGesture(DragGesture(minimumDistance: 20, coordinateSpace: .global).onChanged { g in
+            .simultaneousGesture(DragGesture(minimumDistance: 20, coordinateSpace: .global).updating($edgeSwiping) { _, on, _ in on = true }.onChanged { g in
                 guard g.startLocation.x < Drawer.edge, g.translation.width > abs(g.translation.height) || backDrag > 0 || drawerDrag > 0 else { return }
                 if team == nil { drawerDrag = max(0, g.translation.width) } else { backDrag = max(0, g.translation.width) }
             }.onEnded { g in
-                let (dx, dy) = (g.translation.width, g.translation.height)
-                if team == nil {
-                    guard g.startLocation.x < Drawer.edge, drawerDrag > 0 else { return }
-                    let open = Drawer.settlesOpen(moved: dx, flung: g.predictedEndTranslation.width - dx)
-                    withAnimation(.snappy(duration: 0.25)) {
-                        drawerDrag = 0
-                        if open { model.showAgents(true) }
-                    }
-                    return
-                }
-                guard g.startLocation.x < Drawer.edge, backDrag > 0 else { return }
-                _ = dy
-                // far enough, or flung: the chat goes off to the right and everyone's is there; else it springs back
-                if dx > chatWidth * Drawer.far || g.predictedEndTranslation.width - dx > Drawer.fling {
-                    // let go far enough: everyone's chat at once, top bar and all, as the half button does. Sliding the
-                    // rest of the way first left the top bar and the newest lines to pop in after it
-                    goBack()
-                } else {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { backDrag = 0 }
-                }
+                settleEdgeSwipe(flung: g.predictedEndTranslation.width - g.translation.width)
             })
+            // let go, or cancelled by iOS (which never calls `onEnded`): settled from how far it was pulled
+            .onChange(of: edgeSwiping) { _, on in if !on { settleEdgeSwipe(flung: 0) } }
             // opened from a notification: once the chat has it, that message is brought into view
             .onChange(of: model.view.opening) { _, opening in
                 guard let opening, opening.state == .here else { return }
@@ -437,6 +492,20 @@ struct FeedView: View {
 
 }
 
+/// The chat on a big screen: no wider than reads well, in the middle of its column. On a phone, all of it.
+enum Readable {
+    /// The widest the chat's lines, cards and the box he types in go.
+    static let width: CGFloat = 680
+    /// A window at least this wide keeps the list of agents open down its left (an iPad Air 11 upright, 820, does;
+    /// an iPad mini upright, 744 to 756, and the unfolded phone held tall, 669, have the drawer).
+    static let sidebarFrom: CGFloat = 800
+}
+
+extension View {
+    /// At most `Readable.width` wide, centered in the room it has.
+    func readable() -> some View { frame(maxWidth: Readable.width).frame(maxWidth: .infinity) }
+}
+
 /// The list of his agents as a drawer from the left, on a phone: open by its button or a swipe from the left
 /// edge on the view of everyone, closed by a swipe left on it or a tap beside it. It follows the finger, and
 /// settles open or closed by how far and how fast it was pulled. Whether it is open is the core's
@@ -471,16 +540,11 @@ extension FeedView {
                         .frame(width: width).background(Palette.card.ignoresSafeArea())
                         .offset(x: shown - width)
                         // a swipe left on it closes it, under his finger
-                        .simultaneousGesture(DragGesture(minimumDistance: 16).onChanged { d in
+                        .simultaneousGesture(DragGesture(minimumDistance: 16).updating($drawerSwiping) { _, on, _ in on = true }.onChanged { d in
                             guard open, d.translation.width < 0, abs(d.translation.width) > abs(d.translation.height) else { return }
                             drawerDrag = d.translation.width
                         }.onEnded { d in
-                            guard open, drawerDrag < 0 else { return }
-                            let close = Drawer.settlesOpen(moved: -d.translation.width, flung: d.translation.width - d.predictedEndTranslation.width)
-                            withAnimation(.snappy(duration: 0.25)) {
-                                drawerDrag = 0
-                                if close { model.showAgents(false) }
-                            }
+                            settleDrawerSwipe(flung: d.translation.width - d.predictedEndTranslation.width)
                         })
                         .transition(.move(edge: .leading))
                 }
@@ -488,6 +552,41 @@ extension FeedView {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
         .animation(.snappy(duration: 0.25), value: model.view.agentsOpen)
+        // let go, or cancelled by iOS (which never calls `onEnded`), or the drawer gone from under his finger
+        .onChange(of: drawerSwiping) { _, on in if !on { settleDrawerSwipe(flung: 0) } }
+    }
+
+    /// The swipe from the left edge is over, let go or cancelled: the chat goes all the way back to everyone's or
+    /// springs back into place, and the drawer opens or closes, by how far it was pulled and `flung` beyond.
+    /// Whatever it pulled is settled even if what it would pull is no longer there (a team's chat gone back to
+    /// everyone's under his finger).
+    func settleEdgeSwipe(flung: CGFloat) {
+        if backDrag > 0 {
+            // far enough, or flung: everyone's chat at once, top bar and all, as the half button does. Sliding
+            // the rest of the way first left the top bar and the newest lines to pop in after it
+            if team != nil && (backDrag > chatWidth * Drawer.far || flung > Drawer.fling) {
+                goBack()
+            } else {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { backDrag = 0 }
+            }
+        }
+        if drawerDrag > 0 {
+            let open = team == nil && Drawer.settlesOpen(moved: drawerDrag, flung: flung)
+            withAnimation(.snappy(duration: 0.25)) {
+                drawerDrag = 0
+                if open { model.showAgents(true) }
+            }
+        }
+    }
+
+    /// The swipe closed on the open drawer is over, let go or cancelled: it closes, or opens fully again.
+    func settleDrawerSwipe(flung: CGFloat) {
+        guard drawerDrag < 0 else { return }
+        let close = Drawer.settlesOpen(moved: -drawerDrag, flung: flung)
+        withAnimation(.snappy(duration: 0.25)) {
+            drawerDrag = 0
+            if close { model.showAgents(false) }
+        }
     }
 }
 
@@ -521,19 +620,74 @@ extension FeedView {
                     .shadow(color: .black.opacity(backDrag > 0 ? 0.35 : 0), radius: 12, x: -4)
                     .offset(x: backDrag)
             }
-            // back with one tap of the thumb holding the phone: half a button hanging off the middle of the left
-            // edge, see-through, so it covers almost nothing. It goes as a swipe back does
-            // A Mac has a pointer and keys instead: the way back is in the window's toolbar, and Command-[
-            #if os(iOS)
-            .overlay {
-                if team != nil && backDrag == 0 {
-                    EdgeBack(label: "Back") { goBack() }.transition(.opacity)
-                }
-            }
-            #endif
             .onAppear { chatWidth = g.size.width }
             .onChange(of: g.size.width) { _, w in chatWidth = w }
+            #if DEBUG
+            // development only: `-airband.devInterruptSwipe YES` opens Settings over the chat half a second into a
+            // swipe back, which iOS answers by cancelling the swipe under his finger, for the UI test that it settles
+            .onChange(of: backDrag > 0) { _, pulling in
+                guard pulling, Dev.flag("devInterruptSwipe") else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { if backDrag > 0 { showSetup = true } }
+            }
+            #endif
         }
+    }
+}
+
+/// Which messages are on screen, by id, as the chat last said.
+final class OnScreen: ObservableObject {
+    @Published var ids: Set<String> = []
+}
+
+/// The bubble when anything that waits on him is scrolled away, and nothing otherwise.
+private struct NeedsYouAway: View {
+    @EnvironmentObject var model: RadioModel
+    @ObservedObject var onScreen: OnScreen
+    let go: (String) -> Void
+
+    /// What waits on him (a question, a request for leave) and is not on screen: the nearest first, those above
+    /// what he is looking at before those below it. Nothing until the chat has said what is on screen.
+    private var away: [String] {
+        let feed = model.view.feed, seen = onScreen.ids
+        guard !seen.isEmpty else { return [] }
+        let shown = feed.indices.filter { seen.contains(feed[$0].id) }
+        guard let top = shown.first, let bottom = shown.last else { return [] }
+        let waiting = feed.indices.filter { feed[$0].needsYou && feed[$0].open && !seen.contains(feed[$0].id) }
+        return (waiting.filter { $0 < top }.sorted(by: >) + waiting.filter { $0 > bottom }.sorted()).map { feed[$0].id }
+    }
+
+    var body: some View {
+        let away = away
+        // its own animation only: nothing of the chat under it is animated by the bubble coming and going
+        ZStack {
+            if let nearest = away.first {
+                NeedsYouBubble(count: away.count) { go(nearest) }.padding(.top, 8).transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: away.isEmpty)
+    }
+}
+
+/// "3 need you": what waits on him and is scrolled away, in amber, floating under the teams. A tap goes to the
+/// nearest of them.
+private struct NeedsYouBubble: View {
+    let count: Int
+    let go: () -> Void
+
+    var body: some View {
+        Button(action: go) {
+            HStack(spacing: 6) {
+                Image(systemName: "hand.raised.fill").font(.system(size: 11, weight: .bold))
+                Text("\(count) need\(count == 1 ? "s" : "") you").font(.system(size: 13, weight: .semibold))
+            }
+            .foregroundStyle(Palette.ask).padding(.horizontal, 14).frame(height: 30)
+            .background(Palette.card.opacity(0.92), in: Capsule())
+            .overlay(Capsule().strokeBorder(Palette.ask, lineWidth: 1.5))
+            .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(count) need\(count == 1 ? "s" : "") you. Go to the nearest.")
+        .accessibilityIdentifier("needs-you-bubble")
     }
 }
 
@@ -545,10 +699,11 @@ private struct Behind: View {
         VStack(alignment: .leading, spacing: 14) {
             Spacer(minLength: 0)
             ForEach(lines, id: \.id) { m in
-                if m.his { Mine(m: m) } else if m.needsYou { Question(m: m) } else { Report(m: m) }
+                if m.his { Mine(m: m) } else if m.needsYou && m.open { Question(m: m) } else { Report(m: m) }
             }
         }
         .padding(.horizontal, 8).padding(.bottom, 10)
+        .readable()
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .clipped()
         .background(Palette.ground)
@@ -595,7 +750,8 @@ private struct FeedRows: View {
                 Group {
                     if m.his {
                         Mine(m: m, follows: following.contains(m.id)).padding(.top, following.contains(m.id) ? -9 : 0)
-                    } else if m.needsYou {
+                    // a question once answered is a line like any other: no card, and a tap picks its agent
+                    } else if m.needsYou && m.open {
                         Question(m: m)
                     } else {
                         Report(m: m)
@@ -637,6 +793,7 @@ private struct FeedRows: View {
                 WorkingFoot(workers: model.view.working, ticker: ticker)
                     .contentShape(Rectangle()).onTapGesture(perform: openLive)
                     .accessibilityAddTraits(.isButton).accessibilityAction { openLive() }
+                    .accessibilityIdentifier("working")
                     .transition(.opacity)
             }
         }

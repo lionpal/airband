@@ -31,6 +31,7 @@ mod thread;
 pub mod contract;
 pub mod rules;
 mod versions;
+pub mod tolerant;
 pub mod wire;
 pub use asks::*;
 pub use feed::*;
@@ -89,7 +90,8 @@ pub enum Kind {
     Stalled,
     /// No model read it, so nothing says what it is. Shown as the agent wrote it and marked so; he is told of
     /// it as he is of a report, since nothing says it is routine.
-    #[serde(rename = "unjudged")]
+    /// A kind a later tower knows and this build does not reads as this: shown as written, and told as a report.
+    #[serde(rename = "unjudged", other)]
     Unjudged,
 }
 
@@ -190,6 +192,38 @@ pub struct Utterance {
     /// about something else. Added within `airband.radio/9`; a tower that does not read it reads his words as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub began_after: Option<BeganAfter>,
+    /// The last lines of the chat he was looking at when he said these words, oldest first, each with who said
+    /// it: what the tower reads his words against, across every computer his screen shows ("why does 142 still…"
+    /// answers the agent that just told him about 142). Sent only with `began_after`'s conditions: no tag, no `re`,
+    /// nobody in `to`. Added within `airband.radio/9`; without it the tower reads its own chat's last lines.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent: Vec<RecentLine>,
+}
+
+/// A line of the chat he was looking at, one of the last few before he spoke ([`Utterance::recent`]).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentLine {
+    /// The agent that said it, by its id on the computer that has it. Nothing for his own line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<crate::ids::AgentId>,
+    /// He said it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub his: bool,
+    /// For his own line: the agents it went to, by id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub to: Vec<crate::ids::AgentId>,
+    /// What his screen shows it saying, in its short form, up to a few hundred characters.
+    pub said: String,
+    /// How long before he spoke it was said, in seconds.
+    #[serde(default)]
+    pub ago: u64,
+}
+
+/// What a line says (his own words among them) is left out of its debug form: its length only.
+impl std::fmt::Debug for RecentLine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RecentLine").field("agent", &self.agent).field("his", &self.his).field("to", &self.to).field("said", &crate::redact::Withheld(&self.said)).field("ago", &self.ago).finish()
+    }
 }
 
 /// An agent's message to him, the newest before he began what he says ([`Utterance::began_after`]).
@@ -217,6 +251,7 @@ impl std::fmt::Debug for Utterance {
             .field("spoken", &self.spoken)
             .field("picks", &self.picks)
             .field("began_after", &self.began_after)
+            .field("recent", &self.recent)
             .finish()
     }
 }
@@ -254,12 +289,17 @@ pub struct Launch {
     /// What it should do, in his words. Empty for one that waits for his first message.
     #[serde(default)]
     pub task: String,
+    /// What it is started with in place of his defaults (`crate::defaults`), by the setting's id in its tool's
+    /// row: a value as the tool calls it, or nothing to pass nothing. A setting left out has his default. Added
+    /// within `airband.radio/9`: an older tower leaves it out.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub settings: std::collections::BTreeMap<String, Option<String>>,
 }
 
 /// The task is in his words: its debug form says how long it is, never what it says.
 impl std::fmt::Debug for Launch {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Launch").field("team", &self.team).field("tool", &self.tool).field("model", &self.model).field("effort", &self.effort).field("task", &crate::redact::Withheld(&self.task)).finish()
+        f.debug_struct("Launch").field("team", &self.team).field("tool", &self.tool).field("model", &self.model).field("effort", &self.effort).field("task", &crate::redact::Withheld(&self.task)).field("settings", &self.settings).finish()
     }
 }
 
@@ -267,13 +307,15 @@ impl std::fmt::Debug for Launch {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Outcome {
-    /// The tower has it, written down under its id, and is working out what to do with it. Nothing waits on
-    /// that: what comes of it arrives in the feed.
-    Taken,
     /// This is what came of it.
     Answered { reply: Reply },
     /// The tower would not take it. Nothing was done with it.
     Rejected { why: Rejected },
+    /// The tower has it, written down under its id, and is working out what to do with it. Nothing waits on
+    /// that: what comes of it arrives in the feed. A state a later tower knows and this build does not reads as
+    /// this: what came of it is still to come.
+    #[serde(other)]
+    Taken,
 }
 
 /// Why the tower would not take something he said.
@@ -418,12 +460,12 @@ pub struct Reply {
     /// What came of it, as data: what `say` tells him in words. Nothing for an answer that only asks him
     /// something back (`ask`, `question`), hands his words to another computer (`elsewhere`) or is a control's.
     /// Boxed, as `undelivered` is.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::radio::tolerant::or_none")]
     pub effect: Option<Box<Effect>>,
     /// What he said answered a "Who is that for?" (`Utterance::answers`) whose words the tower no longer
     /// holds, and why: nothing was sent. Added within `airband.radio/9`; a radio that does not read it reads
     /// `say`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::radio::tolerant::or_none")]
     pub stale_answer: Option<StaleAnswer>,
 }
 
@@ -444,7 +486,8 @@ pub enum Stale {
     /// An earlier answer settled it without them: new words of his took their place, or a button did.
     LetGo,
     /// The tower holds nothing under that id: let go after newer questions, or the tower started again since.
-    /// Whether they went is not known.
+    /// Whether they went is not known. A reason a later tower knows and this build does not reads as this.
+    #[serde(other)]
     NotHeld,
 }
 
@@ -502,10 +545,12 @@ pub enum NotLaunched {
     /// A model or an effort he named is not one this way of starting it offers: what he asked for, and what it
     /// can be (nothing when it offers none).
     NotOffered { setting: Setting, asked: String, can_be: Vec<String> },
-    /// airband would not start it, for a reason of its own (no team to put it in).
-    Refused,
     /// Its program did not start, or stopped with an error. The computer's log says why.
     DidNotStart,
+    /// airband would not start it, for a reason of its own (no team to put it in). A reason a later tower knows
+    /// and this build does not reads as this.
+    #[serde(other)]
+    Refused,
 }
 
 /// A setting an agent is started on.
@@ -545,25 +590,29 @@ pub enum NotReachable {
     NoWayIn,
     /// It is not running any more.
     Gone,
-    /// There is a way in, and handing them over that way failed.
-    Failed,
     /// Its tool took them and then turned them away: held at his computer and not let in there (he said no, or
     /// nobody did in time), or refused or dropped by the session.
     TurnedAway,
     /// Its tool took them and was to say whether it let them in, and the tower restarted before it said: it is
     /// not known whether the agent has them.
     Untold,
+    /// There is a way in, and handing them over that way failed. A reason a later tower knows and this build
+    /// does not reads as this.
+    #[serde(other)]
+    Failed,
 }
 
 /// Whether his words can reach an agent, as its computer knows it now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Reach {
-    /// They do.
-    Reaches,
     /// airband has nowhere to send it messages. `take_over`: its computer can take it over (it ends where it
     /// runs and goes on run by airband), after which they reach it.
     NoWayIn { take_over: bool },
+    /// They do. A way a later tower knows and this build does not reads as this: his words are sent, and its
+    /// computer says what came of them.
+    #[serde(other)]
+    Reaches,
 }
 
 /// A take-over he asked for (`POST takeover`), as its computer knows it: under way, or failed and why. Once it
@@ -575,6 +624,17 @@ pub enum TakingOver {
     Taking,
     /// It was not taken over, and why.
     Failed { why: TakeOverFailed },
+}
+
+/// The answer to `POST takeover`. A computer answers as soon as the take-over is under way: ending a terminal
+/// session and carrying it on takes longer than a radio waits for an answer, so what came of it is said on the
+/// roster ([`TakingOver`]). Read as `Done` by a radio from before this, and from a computer from before it as
+/// `under_way: false`, which was an answer given once it was done.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TakeOverAnswer {
+    /// It is under way, and the roster says how it ends.
+    #[serde(default)]
+    pub under_way: bool,
 }
 
 /// Why an agent was not taken over.
@@ -681,9 +741,10 @@ mod tests {
     }
 
     #[test]
-    fn a_kind_or_an_agent_the_tower_does_not_say_in_full_is_not_read() {
-        let t: Result<Transmission, _> = serde_json::from_str(r#"{"id":"a","callsign":"shop one","kind":"celebration","say":"x"}"#);
-        assert!(t.is_err());
+    fn an_agent_the_tower_does_not_say_in_full_is_not_read_and_a_kind_from_a_later_tower_is_unjudged() {
+        // a kind a later tower knows and this build does not: read as one no model read, shown as written
+        let t: Transmission = serde_json::from_str(r#"{"id":"a","callsign":"shop one","kind":"celebration","say":"x"}"#).unwrap();
+        assert_eq!(t.kind, Kind::Unjudged);
         // an agent on the roster always has its team: one without is not made up
         let roster: Result<RosterEntry, _> = serde_json::from_str(r#"{"id":"a","callsign":{"project":"shop","number":"one"},"harness":"h","waiting":false,"state":"idle"}"#);
         assert!(roster.is_err());

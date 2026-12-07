@@ -46,13 +46,8 @@ sealed partial class Radio
     public void NewTeam(string name, string computer, string folder, bool make, string? tool, Action<string?, string?> then) =>
         Ask("The agent did not start.", () => Desk.NewTeam(computer, name, folder, make, string.IsNullOrEmpty(tool) ? null : tool), then);
 
-    /// Start a new agent in a team, on the computer the team is on. `tool` is one he uses; nothing is the one he
-    /// uses when there is only one.
-    public void NewAgent(string room, CodingTool? tool = null)
-    {
-        var chosen = tool ?? OnlyTool;
-        Tell("The agent did not start.", () => Desk.NewAgent(room, chosen));
-    }
+    /// Draw a team in another of the team colours (its place in the list): kept by its computer with the team.
+    public void RecolourTeam(string room, byte colour) => Tell("Its color did not change.", () => Desk.RecolourTeam(room, colour));
 
     /// A team he has just made: the desk already shows it, empty, until its first agent comes.
     public void OpenMade() { Desk.Pick(null); Refresh(); }

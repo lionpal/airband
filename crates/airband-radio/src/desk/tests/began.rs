@@ -105,3 +105,60 @@ fn words_put_back_in_the_box_are_still_begun_when_they_were() {
     assert_eq!(desk.send("ship it".into(), None, None, None), Some("ship it".into()));
     assert_eq!(desk.shared.state.lock().unwrap().began, was);
 }
+
+#[test]
+fn the_last_lines_in_front_of_him_go_with_words_his_computer_works_out_who_they_are_for() {
+    let desk = desk_main();
+    // his own line, a routine one and one agent's message to another, after the three agents' lines on both computers
+    arrives(&desk, ChatMessage { to_agents: vec!["ff one".into()], agent: None, ..msg("h1", 11, "you", "", false) });
+    arrives(&desk, ChatMessage { fyi: true, ..msg("f1", 12, "backoffice login fix", "backoffice", false) });
+    arrives(&desk, ChatMessage { peer: Some(crate::chat::ChatPeer { thread: "t".into(), agents: Vec::new(), writer: None }), ..msg("p1", 13, "backoffice login fix", "backoffice", false) });
+    assert_eq!(desk.send("why 142".into(), None, None, None), None);
+    let recent = sent(&desk).last().map(|o| o.utterance().recent).unwrap();
+    let who: Vec<(Option<&str>, bool, &str)> = recent.iter().map(|r| (r.agent.as_ref().map(|a| a.as_str()), r.his, r.said.as_str())).collect();
+    assert_eq!(who, [(Some("shop two"), false, "q1"), (Some("backoffice login fix"), false, "d1"), (Some("ff one"), false, "q2"), (None, true, "h1")]);
+    assert_eq!(recent[3].to.iter().map(|a| a.as_str()).collect::<Vec<_>>(), ["ff one"]);
+    // words already addressed go without them
+    assert_eq!(desk.send("@shop2 go".into(), None, None, None), None);
+    assert!(sent(&desk).last().is_some_and(|o| o.recent.is_empty()));
+    assert_eq!(desk.send("go".into(), None, None, Some("shop two".into())), None);
+    assert!(sent(&desk).last().is_some_and(|o| o.recent.is_empty()));
+}
+
+/// What happened to him on 0.9.30, on his phone: ff one (on the second computer) wrote shop two (on his main one)
+/// and was answered, then asked him a question on a card. A reply from the card's keyboard carries the card (its
+/// `re`), to the computer that has it, and nothing for a model to read; the card's microphone does the same
+/// (the take's aim, in `mic::responding_to_a_message_with_a_backup_that_fails_at_once_is_drawn_the_same_as_any_turn`). The box at the bottom with the card still open goes as ever: to his
+/// main computer, for its model to read with the lines in front of him, among which the two agents' lines are not.
+/// An agent he picked there wins.
+#[test]
+fn a_reply_from_a_question_card_carries_the_card_and_the_box_goes_as_ever_without_what_agents_said_to_each_other() {
+    let desk = desk_main();
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        let peer = Some(crate::chat::ChatPeer { thread: "t".into(), agents: vec!["shop two".into()], writer: Some("ff one".into()) });
+        let lines = [
+            ChatMessage { peer: peer.clone(), fyi: true, agent: None, ..msg("p1", 11, "ff one", "ff", false) },
+            ChatMessage { peer, fyi: true, agent: None, ..msg("p2", 12, "shop two", "shop", false) },
+            msg("q9", 13, "ff one", "ff", true),
+        ];
+        let room = state.computers[1].agents[0].room.clone();
+        state.changing().computers[1].messages.extend(lines.into_iter().map(|m| ChatMessage { room: room.clone(), ..m }));
+    }
+    let sent_on = |at: usize| desk.shared.state.lock().unwrap().computers[at].radio.unsent();
+    // the card's keyboard: it picks the card, and what he types answers it
+    desk.pick(Some("q9".into()));
+    assert_eq!(desk.send("No".into(), None, None, None), None);
+    let card = sent_on(1).last().cloned().expect("to the computer that has the card");
+    assert_eq!((card.re.as_deref(), card.to.as_slice(), card.recent.is_empty()), (Some("q9"), &[][..], true));
+    // the box, nothing picked: to his main computer for its model, with no line between agents in front of it
+    desk.pick(None);
+    assert_eq!(desk.send("No".into(), None, None, None), None);
+    let typed = sent_on(0).last().cloned().unwrap();
+    assert_eq!((typed.re.as_deref(), typed.to.as_slice()), (None, &[][..]));
+    let said: Vec<&str> = typed.recent.iter().map(|r| r.said.as_str()).collect();
+    assert!(said.contains(&"q9") && !said.contains(&"p1") && !said.contains(&"p2"), "{said:?}");
+    // an agent he picked: his words go to it
+    assert_eq!(desk.send("No".into(), None, None, Some("shop two".into())), None);
+    assert_eq!(sent_on(0).last().map(|o| o.to.clone()), Some(vec!["shop two".to_string()]));
+}

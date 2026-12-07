@@ -196,7 +196,7 @@ impl Turn {
                 state.into_box = Some(IntoBox { turn: self.n, text, take });
                 // what he answered is what he answers when he sends it from the box
                 if aim.re.is_some() {
-                    state.picked = aim.re;
+                    state.set_picked(aim.re);
                 }
             }
             self.heard();
@@ -277,7 +277,7 @@ impl Desk {
     pub fn talk(&self, re: Option<String>, room: Option<String>, agent: Option<String>) -> MicTap {
         // before the state is held: the chooser has locks of its own
         let waits = self.shared.mic_waits();
-        let (radio, n, re, began) = {
+        let (radio, n, re, agent, began) = {
             let mut state = self.shared.state.lock().unwrap();
             match state.mic {
                 Mic::Open(n) => {
@@ -310,8 +310,15 @@ impl Desk {
                 return MicTap::Nothing;
             }
             // the message he answers is answered when his words go (`deliver`), not when the microphone opens: he
-            // may say nothing, or take it back. The one he picked is what he answers now, and no longer picked
-            let re = re.or_else(|| state.take_picked());
+            // may say nothing, or take it back. The one he picked is what he answers now, or once answered its
+            // agent is whom he talks to; it stays picked
+            let (re, agent) = match re {
+                Some(re) => (Some(re), agent),
+                None => {
+                    let aim = state.aim_picked();
+                    (aim.re, aim.agent.or(agent))
+                }
+            };
             // any computer can do the listening, one that is there first; where the words go is worked out when
             // he sends them, and what he says is kept until then
             let pick = files_at(&state).or_else(|| pick_station(&state, "", re.as_deref(), room.as_deref(), agent.as_deref()));
@@ -325,7 +332,7 @@ impl Desk {
             state.recording.unheard = false;
             // he begins now: the agent's message to him that is the newest now is the one, whatever comes while
             // he speaks
-            (radio, n, re, state.last_to_him())
+            (radio, n, re, agent, state.last_to_him())
         };
         self.shared.host.changed();
         // what he says is on the phone from its first sample, whenever the listening comes for it

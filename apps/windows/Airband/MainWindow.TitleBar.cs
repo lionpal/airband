@@ -35,6 +35,8 @@ public sealed partial class MainWindow
             Root.XamlRoot.Changed += (_, _) => Passthrough();
         };
         ToolTipService.SetToolTip(LogoButton, Radio.Said.Settings + " (Ctrl+,)");
+        ToolTipService.SetToolTip(PaneToggle, Nav.IsPaneOpen ? "Hide the list" : "Show the list");
+        AutomationProperties.SetName(PaneToggle, "Show or hide the list");
         HomeMarkHost.Child = HomeMark();
 
         var escape = new KeyboardAccelerator { Key = VirtualKey.Escape };
@@ -94,7 +96,7 @@ public sealed partial class MainWindow
         if (Root.XamlRoot is not { } root) return;
         var scale = root.RasterizationScale;
         var rects = new List<Windows.Graphics.RectInt32>();
-        foreach (var part in new FrameworkElement[] { LogoButton, AwaySign })
+        foreach (var part in new FrameworkElement[] { PaneToggle, LogoButton, AwaySign })
         {
             if (part.Visibility != Visibility.Visible || part.ActualWidth == 0) continue;
             var at = part.TransformToVisual(null).TransformBounds(new Windows.Foundation.Rect(0, 0, part.ActualWidth, part.ActualHeight));
@@ -151,5 +153,13 @@ public sealed partial class MainWindow
     {
         justSelected = tag;
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => justSelected = null);
+    }
+
+    // the list is shown and hidden from the title bar's menu button, as NavigationView's own button is hidden
+    void PaneToggleClicked(object sender, RoutedEventArgs e)
+    {
+        Nav.IsPaneOpen = !Nav.IsPaneOpen;
+        ShowPluses(Nav.IsPaneOpen);
+        ToolTipService.SetToolTip(PaneToggle, Nav.IsPaneOpen ? "Hide the list" : "Show the list");
     }
 }

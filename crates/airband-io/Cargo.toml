@@ -18,7 +18,7 @@ libc = "0.2"
 
 # the PATH the system gives a new program, from the registry, and whether this process has a console (child.rs)
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Console", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Registry", "Win32_System_Console", "Win32_System_Threading"] }
 
 [features]
 # the end-to-end suites' stand-ins for the services a phone reaches (AIRBAND_STAND_IN_HOSTS); never in a build he

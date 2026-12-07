@@ -259,8 +259,8 @@ fn a_question_its_answers_and_its_reminder_say_the_chats_words() {
     let again = reminder(&mut inner, "car").expect("a reminder is owed");
     assert_eq!(again.id, q.id);
     assert_eq!(transmission(&inner, &again, Kind::NeedsYou, 0).say, read.say);
-    // a request for leave: the notification, the chat and the reading say the same, and its answers are
-    // the notification's own buttons, never words read out
+    // a request for leave: the notification and the chat say the same, and the reading says it by the opening
+    // of what it asks, without its backticks; its answers are the notification's own buttons, never words read out
     let request = permit::Request::waiting("run `ls`");
     inner.permits.insert("p".into(), permit::Permit { agent_id: s.agent.id.clone(), entry: "c".into(), decided: None, asked: Instant::now(), polled: Instant::now(), question: false, multiple: false, until: None, asker: None });
     inner.record(Entry { short: request.line(), options: vec![permit::ALLOW.into(), permit::DENY.into()], permit: Some("p".into()), leave: Some(request), aloud: Aloud::Waiting, ..Entry::said("c".into(), &s, Some(Kind::NeedsYou), "run `ls`".into()) });
@@ -268,7 +268,7 @@ fn a_question_its_answers_and_its_reminder_say_the_chats_words() {
     let (note, chat) = (notice(&inner, &c, "mini"), inner.message(&c));
     assert!(note.permission && note.options.is_empty());
     assert_eq!(note.text, chat.text);
-    assert_eq!(transmission(&inner, &c, Kind::NeedsYou, 0).say, callsign(&inner, &c) + &note.text);
+    assert_eq!(transmission(&inner, &c, Kind::NeedsYou, 0).say, callsign(&inner, &c) + "Wants to run ls. Allow?");
     crate::adapters::test_env::clear();
 }
 

@@ -140,6 +140,8 @@ pub(super) fn stand_in(state: &State, all: &[ChatMessage], o: &Opening) -> Optio
         writer: ChatWho::default(),
         reader: None,
         starts: Fold::Folded,
+        call: None,
+        account: None,
     };
     // who said it, drawn as every other line's header is
     Some(ChatMessage { writer: m.said_by(agent.as_slice()), ..m })
@@ -185,7 +187,7 @@ impl Desk {
             let ask = behind(&state, &all, &opening);
             state.opening = Some(opening);
             // he is on that message now: one he had picked before is let go
-            state.picked = None;
+            state.set_picked(None);
             ask
         };
         if ask {
