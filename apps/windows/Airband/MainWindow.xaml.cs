@@ -28,8 +28,8 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBar);
-        // as short as Windows draws a title bar, its buttons too: the chat starts right under it
-        AppWindow.TitleBar.PreferredHeightOption = Microsoft.UI.Windowing.TitleBarHeightOption.Standard;
+        // as tall as Windows draws a title bar holding a menu button, its buttons too
+        AppWindow.TitleBar.PreferredHeightOption = Microsoft.UI.Windowing.TitleBarHeightOption.Tall;
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "airband.ico"));
         FirstSize();
         // development only: pictures of the window drawn by the app itself (DevShot.cs)
