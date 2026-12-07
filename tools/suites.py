@@ -33,6 +33,7 @@ SUITES = [
     ("phone", ["e2e-phone.py"], ["unix", "simulator"]),
     ("antigravity", ["e2e-antigravity.py"], ["unix", "gemini_key"]),
     ("windows", ["e2e-windows.py"], ["windows"]),
+    ("accounts-windows", ["e2e-accounts-windows.py"], ["windows"]),
 ]
 NEEDS = {"model", "claude", "gemini_key", "simulator", "unix", "windows"}
 # what the system itself is, never given

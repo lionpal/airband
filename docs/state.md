@@ -95,8 +95,13 @@ documentation and from Claude Code's Windows build, and not yet run on a Windows
 - Switching Claude accounts on Linux and Windows swaps Claude Code's login file (`.credentials.json` in its folder,
   or where `CLAUDE_SECURESTORAGE_CONFIG_DIR` says); saved logins are sealed in `claude-code/logins.sealed` in
   airband's folder. Where Claude Code is set to keep its login in Windows' credential store instead, a switch is
-  refused. Tested by the unit tests only; Claude Code reading a swapped login file without a restart is not yet
-  seen on a real computer.
+  refused. On Windows CI and on a Windows 11 computer `tools/e2e-accounts-windows.py` runs a whole switch through
+  the phone's routes against made-up logins and a stand-in account service: both files written whole in Claude
+  Code's own form with the rest of each kept, the account's name held in place, a switch while the login file is
+  held open (it goes through when held the way Claude Code's runtime holds it, and is refused with nothing changed
+  when held by a program that shares no deleting), and a login file only he can read in a folder every user can.
+  Through 0.9.31 the swapped login file took its folder's access list: one he had made his alone became as open as
+  its folder. Claude Code reading a swapped login file without a restart is not yet seen on a real computer.
 
 To check on the first Windows computer: that a held agent outlives a restart of the tower under the task's job,
 that the task registers for a Microsoft account, that no console window flashes, whether Smart App Control
