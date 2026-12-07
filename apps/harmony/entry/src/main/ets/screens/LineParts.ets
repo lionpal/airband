@@ -521,8 +521,8 @@ export struct AccountLink {
       }
       .height(32)
       .accessibilityDescription(this.fix()!.help)
-      // this app has no accounts page yet: what to do is said instead
-      .onClick(() => this.radio!.tell(this.fix()!.help, NoteLevel.Warning))
+      // his accounts on the computer the line came from, in a sheet over the chat
+      .onClick(() => this.radio!.showAccounts(this.m!.station))
     }
   }
 }

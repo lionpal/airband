@@ -7,7 +7,7 @@ import {
   RadioStatus_Sending, NoteLevel, ChoiceJob, Vault, VaultRust, LinksFound, LinksFound_Found, LinksFound_Nothing,
   KeptLinks, KeptLinks_Found, KeptLinks_Nothing, KeptLinks_Unread, LinksNow, RadioStatus_Speaking, JoinView, loadCatalog, pairingLinks,
   keepPairingLinks, colours, RadioException, errorWords, MicState, MicTap, ChatMessage, ChatPicture, DeskWhole_Here, DeskMember,
-  DeskRoom, Tapped, DeskOutgoing, LineMark_Unjudged, isPairingLink, VoiceChoice
+  DeskRoom, Tapped, DeskOutgoing, LineMark_Unjudged, isPairingLink, VoiceChoice, DeskPoking_Failed
 } from './airband_radio';
 import { nativeVault, setWatching, stopPlaying, stopRecording, log } from 'libairband_ohos.so';
 import { fileIo } from '@kit.CoreFileKit';
@@ -123,6 +123,15 @@ class Host implements DeskHost {
   }
 }
 
+/** He asked for his accounts on one computer, by its id (nothing when he has only one): a sheet opens on them. */
+export class AccountsAsk {
+  station: string | null;
+
+  constructor(station: string | null) {
+    this.station = station;
+  }
+}
+
 let shared: Radio | null = null;
 
 @ObservedV2
@@ -173,6 +182,8 @@ export class Radio {
   @Trace behind: number | null = null;
   /** The live panel is up: what the agents say and do as it comes in. */
   @Trace liveOpen: boolean = false;
+  /** His accounts, asked for from a line whose failure is the account's: shown in a sheet over the chat. */
+  @Trace accountsAsked: AccountsAsk | null = null;
 
   private front: boolean = true;
   private refreshing: boolean = false;
@@ -302,6 +313,11 @@ export class Radio {
     }
     const change = this.desk.update();
     if (change.view !== null) {
+      // a poke that did not reach some of his computers: why, for each of those
+      const was = this.view;
+      if (change.view.poking instanceof DeskPoking_Failed && (was === null || !(was.poking instanceof DeskPoking_Failed))) {
+        this.tell((change.view.poking as DeskPoking_Failed).why.join(' '), NoteLevel.Error);
+      }
       this.view = change.view;
       this.letGoOfSent(change.view);
     }
@@ -488,6 +504,11 @@ export class Radio {
   typing(text: string, agent: string | null): void {
     this.desk.typing(text, agent);
     this.refresh();
+  }
+
+  /** His accounts on one computer (`station`), or on all of them: what an account's failure links to. */
+  showAccounts(station: string | null): void {
+    this.accountsAsked = new AccountsAsk(station);
   }
 
   showAgents(open: boolean): void {

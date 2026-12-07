@@ -14,6 +14,7 @@ import { CoreAsks } from '../screens/TakeOver';
 import { Lines } from '../core/Lines';
 import { ContextPage } from '../screens/Context';
 import { ConversationPage } from '../screens/Conversation';
+import { AccountsSheet } from '../screens/Accounts';
 
 @Entry
 @ComponentV2
@@ -181,6 +182,27 @@ struct Index {
         action.dismiss();
       },
       onDisappear: () => this.radio.closeNewAgent()
+    })
+    // his accounts on one computer, from a line whose failure is the account's
+    .bindSheet(this.radio.accountsAsked !== null, this.accountsSheet(), {
+      height: SheetSize.LARGE,
+      backgroundColor: Palette.sheet,
+      showClose: false,
+      dragBar: true,
+      onDisappear: () => {
+        this.radio.accountsAsked = null;
+      }
+    })
+  }
+
+  @Builder
+  accountsSheet() {
+    AccountsSheet({
+      radio: this.radio,
+      opening: this.radio.accountsAsked !== null ? this.radio.accountsAsked.station : null,
+      closed: () => {
+        this.radio.accountsAsked = null;
+      }
     })
   }
 }

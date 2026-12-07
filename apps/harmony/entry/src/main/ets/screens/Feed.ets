@@ -17,34 +17,53 @@ import { Bar } from './Bar';
 import { AgentMenuButton, PutAwayFoot, TeamMenuButton, putAway, scrollToChip } from './ChipMenus';
 import { PasteSheet } from './Onboarding';
 import { ZeroAgents } from './NewAgent';
+import { AwaySign, HeaderMark } from './Top';
 
 /** Poke: set going again whoever has stopped without finishing, with their badges in it. Faint until someone has. */
 @ComponentV2
 struct Poke {
   @Param radio: Radio | null = null;
   @Param view: DeskView | null = null;
+  /** Done: a tick for a moment, then the button as it was. */
+  @Local pokedNow: boolean = false;
+  private wasDone: boolean = false;
+
+  aboutToAppear(): void {
+    this.wasDone = this.view !== null && this.view.poking instanceof DeskPoking_Done;
+  }
+
+  @Monitor('view')
+  poking(): void {
+    const done = this.view !== null && this.view.poking instanceof DeskPoking_Done;
+    if (done && !this.wasDone) {
+      this.pokedNow = true;
+      setTimeout(() => {
+        this.pokedNow = false;
+      }, 1500);
+    }
+    this.wasDone = done;
+  }
 
   build() {
     if (this.view !== null) {
       Row({ space: 8 }) {
-        if (this.view.poked.length > 0 && !(this.view.poking instanceof DeskPoking_Done)) {
+        if (this.view.poked.length > 0 && !this.pokedNow) {
           BadgePile({ agents: this.view.poked, most: 3, step: 12, side: 20, ground: Palette.raised })
         }
         if (this.view.poking instanceof DeskPoking_Sending) {
           LoadingProgress().width(14).height(14).color(Palette.ink)
-        }
-        if (this.view.poking instanceof DeskPoking_Done) {
+        } else if (this.pokedNow) {
           Glyph($r('app.media.ic_check'), 15, Palette.signal)
         }
-        Text(this.view.poking instanceof DeskPoking_Done ? 'Poked' : 'Poke')
+        Text(this.pokedNow ? 'Poked' : 'Poke')
           .fontSize(15)
           .fontFamily(Inter.semibold)
-          .fontColor(alpha(Palette.ink, this.view.poked.length == 0 && !(this.view.poking instanceof DeskPoking_Done) ? 0.3 : 1))
+          .fontColor(alpha(Palette.ink, this.view.poked.length == 0 && !this.pokedNow ? 0.3 : 1))
       }
       .height(40)
-      .padding({ left: this.view.poked.length == 0 || this.view.poking instanceof DeskPoking_Done ? 16 : 10, right: 16 })
+      .padding({ left: this.view.poked.length == 0 || this.pokedNow ? 16 : 10, right: 16 })
       .borderRadius(13)
-      .backgroundColor(alpha(Palette.raised, this.view.poked.length == 0 && !(this.view.poking instanceof DeskPoking_Done) ? 0.3 : 1))
+      .backgroundColor(alpha(Palette.raised, this.view.poked.length == 0 && !this.pokedNow ? 0.3 : 1))
       .onClick(() => {
         if (this.view!.poked.length > 0 && !(this.view!.poking instanceof DeskPoking_Sending)) {
           this.radio!.poke();
@@ -71,10 +90,10 @@ struct Header {
         .accessibilityText('Agents')
         .onClick(() => this.radio!.showAgents(true))
       }
-      Image($r('app.media.mark')).width(30).height(30).borderRadius(7)
+      HeaderMark({ near: this.view !== null && this.view.near })
       Text('airband').fontSize(26).fontFamily(Inter.bold).fontColor(Palette.ink).letterSpacing(-0.6).maxLines(1)
       if (this.view !== null && this.view.unreachable instanceof DeskUnreachable_SomeAway) {
-        Text('⚠').fontSize(15).fontColor(Palette.ask).onClick(() => this.radio!.reconnect())
+        AwaySign({ radio: this.radio, view: this.view })
       }
       Blank()
       if (this.paired && this.view !== null && this.view.online) {
