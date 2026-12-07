@@ -220,8 +220,17 @@ private fun Below(radio: Radio, view: DeskView) {
     val density = LocalDensity.current
     Box(Modifier.fillMaxSize()) {
         val list = rememberLazyListState()
+        // at the newest unless he has scrolled back: a new message, or the bar under it growing, keeps it in view
+        var atNewest by remember { mutableStateOf(true) }
+        LaunchedEffect(list) {
+            androidx.compose.runtime.snapshotFlow { list.isScrollInProgress to list.canScrollForward }.collect { (moving, more) -> if (moving) atNewest = !more }
+        }
         LaunchedEffect(view.feed.lastOrNull()?.id, view.sending.size, view.takes.size, view.focus) {
-            list.scrollToItem(maxOf(0, list.layoutInfo.totalItemsCount - 1))
+            atNewest = true
+            list.scrollToItem(maxOf(0, list.layoutInfo.totalItemsCount - 1), Int.MAX_VALUE)
+        }
+        LaunchedEffect(barHeight) {
+            if (atNewest) list.scrollToItem(maxOf(0, list.layoutInfo.totalItemsCount - 1), Int.MAX_VALUE)
         }
         // his messages that follow another of his to the same agents within a few minutes: drawn close under it
         val following = remember(view.feed) {
