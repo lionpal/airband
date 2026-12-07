@@ -519,6 +519,8 @@ pub mod at {
         Engine: Get "/v1/agent/engine", Nothing, Nothing => crate::engine::EngineListed;
         /// An agent defined in memory run now.
         RunAgent: Post "/v1/agent/engine/run", Nothing, crate::engine::RunNow => crate::engine::Ran;
+        /// An agent that manages others makes, changes or retires one that reports to it.
+        SetWorker: Post "/v1/agent/engine/worker", Nothing, crate::engine::SetWorker => crate::engine::WorkerSet;
         /// A question put to him on purpose, as a card; his answer comes back to the agent.
         Ask: Post "/v1/agent/ask", Nothing, crate::schedule::Ask => crate::schedule::Question;
         /// Where a question stands, and his answer.

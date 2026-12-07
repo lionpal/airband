@@ -11,10 +11,8 @@ pub(super) async fn peer_change(State(app): State<Arc<App>>, Sent(change): Sent<
             app.settings.change(|cfg| cfg.peers_on = on).map_err(no)?;
             log(format!("messages between his computers turned {} from his phone", if on { "on" } else { "off" }));
         }
-        Change::Starts { on } => {
-            app.settings.change(|cfg| cfg.peers_start = on).map_err(no)?;
-            log(format!("agents starting agents turned {} from his phone", if on { "on" } else { "off" }));
-        }
+        // a radio from before agents always started agents: its switch is taken, and changes nothing
+        Change::Starts { .. } => log("a radio sent the old switch for agents starting agents, which is always on now"),
         Change::Moves { on } => {
             app.settings.change(|cfg| cfg.peers_move = on).map_err(no)?;
             log(format!("giving sessions to his other computers turned {} from his phone", if on { "on" } else { "off" }));

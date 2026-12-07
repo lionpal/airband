@@ -15,7 +15,9 @@ use airband_core::engine::{AgentListed, EngineListed, Event, Found, Lease, Ran, 
 pub(super) mod agents;
 pub(super) mod bus;
 pub(super) mod memory;
+pub(super) mod reporting;
 pub(super) mod sync;
+pub(super) mod workers;
 
 /// What an agent is told while the engine is off here.
 pub(crate) const OFF: &str = "The engine is off on this computer. The user turns it on with: airband engine on";

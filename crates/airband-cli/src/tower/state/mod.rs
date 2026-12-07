@@ -78,6 +78,15 @@ pub(super) struct Inner {
     /// The agents he hid, each as it was when he did: not followed at all until he follows it again, and still
     /// listed once it has ended.
     pub(super) hidden: Vec<sessions::Archived>,
+    /// The agents in memory that report to another (`reports_to`), by the id of the agent on the radio each runs
+    /// in: what each would tell him goes to the one it reports to, and its lines wake nobody
+    /// (`engine::reporting`). Set by the engine as it reads memory.
+    pub(super) reporting: HashMap<String, Reporting>,
+    /// The lines that were a run's words to its agent (`schedules::fire`), by id: what an agent says after one of
+    /// these is the record of a run it did on its own, not words to him (`engine::reporting::on_its_own`).
+    pub(super) run_lines: HashSet<String>,
+    /// Lines an agent sent him on purpose (`send_to_user`), by id: these reach him whoever started its turn.
+    pub(super) meant: HashSet<String>,
     /// Each radio that has been heard from, by the id it gives.
     pub(super) calls: HashMap<String, Call>,
     /// When each open message was last put in front of him on a call, and how many times: for reminders.
@@ -227,3 +236,10 @@ impl Inner {
 
 #[cfg(test)]
 mod tests;
+
+/// An agent in memory that reports to another: its name, and the name of the one it reports to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::tower) struct Reporting {
+    pub(in crate::tower) worker: String,
+    pub(in crate::tower) lead: String,
+}

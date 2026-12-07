@@ -206,9 +206,8 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
         line_with(&mut inner, &message.message_id, team, &words, peer_line(&thread, agent.as_deref(), false, writer, reader), transfer, Vec::new());
     }
     let callsign = agent.as_ref().and_then(|a| here_name(&app.read(), a));
-    // started by itself when he lets agents start agents; otherwise his card asks him first
-    let by_itself = app.cfg().peers_start;
-    let note = Note { hop: from.hop, agent: callsign, waiting: start.as_ref().filter(|_| !by_itself).map(|_| Waiting::StartCard), ..Note::default() };
+    // agents start agents, as any agent can start subagents of its own: a new one starts at once (`cards`)
+    let note = Note { hop: from.hop, agent: callsign, ..Note::default() };
     log(format!("{}: a message from another computer, task {} ({} characters, hop {}{})", tag(pair), short_id(&id), words.chars().count(), from.hop, files::count(&attached)));
     let t = task_of(&id, &thread, TaskState::Submitted, None, &note);
     app.peers.with(|st| {
@@ -226,11 +225,11 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
                 handed(&app2, &id2, how);
             });
         }
-        (None, Some((place, team))) if attached.is_empty() => cards::start_for(app, &id, cards::Start { place, team, by_itself }, &from, &thread, framed, message.message_id.clone()),
+        (None, Some((place, team))) if attached.is_empty() => cards::start_for(app, &id, cards::Start { place, team }, &from, &thread, framed, message.message_id.clone()),
         (None, Some((place, team))) => {
             app.tasks.now("a message from another computer, with files", async move {
                 let Some(framed) = with_files(&app2, &pair2, &id2, &attached, framed).await else { return };
-                cards::start_for(&app2, &id2, cards::Start { place, team, by_itself }, &from, &thread, framed, message.message_id.clone());
+                cards::start_for(&app2, &id2, cards::Start { place, team }, &from, &thread, framed, message.message_id.clone());
             });
         }
         (None, None) => {}

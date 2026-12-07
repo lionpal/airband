@@ -36,6 +36,11 @@ pub(super) async fn agent_run(State(app): State<Arc<App>>, Sent(ask): Sent<agent
     Ok(Json(super::super::engine::run_now(&app, ask).await))
 }
 
+/// An agent that manages others makes, changes or retires one that reports to it.
+pub(super) async fn worker_set(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::SetWorker>) -> Answer<agent::at::SetWorker> {
+    Ok(Json(super::super::engine::workers::set(&app, ask).await))
+}
+
 /// An agent puts a question to him: answered at once with the question as kept.
 pub(super) async fn question_ask(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::Ask>) -> Answer<agent::at::Ask> {
     Ok(Json(super::super::schedules::ask(&app, ask).await))

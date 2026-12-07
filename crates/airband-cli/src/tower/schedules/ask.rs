@@ -29,6 +29,21 @@ pub(in crate::tower) async fn ask(app: &Arc<App>, ask: Ask) -> Question {
         return q;
     };
     q.agent = agent.clone();
+    // one that reports to another agent asks that one: it decides whether this is put to him
+    let reporting = app.read().reporting.get(&agent).cloned();
+    if let Some(r) = reporting {
+        let mut text = q.question.clone();
+        if !ask.options.is_empty() {
+            text.push_str(&format!("\nIts answers: {}", ask.options.join(" / ")));
+        }
+        if let Some(d) = &q.detail {
+            text.push_str(&format!("\n\n{d}"));
+        }
+        crate::tower::engine::bus::tower_says(app, &airband_core::engine::needs_topic(&r.lead), format!("{} asks the user: {text}", r.worker), Some(&r.worker));
+        log(format!("question from {}: to {}, which it reports to", short_id(&agent), r.lead));
+        q.why = Some(format!("{} reports to {}, so your question went to it instead of the user: it answers you itself, or puts it to the user and tells you what they said", r.worker, r.lead));
+        return q;
+    }
     // answers that fit on a button are buttons; with one that does not, he answers in words
     let fits = ask.options.iter().all(|o| !o.trim().is_empty() && o.chars().count() <= Question::OPTION_LONGEST) && ask.options.len() <= Question::OPTIONS;
     q.options = if fits { ask.options.iter().map(|o| o.trim().to_string()).collect() } else { Vec::new() };

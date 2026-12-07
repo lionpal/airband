@@ -164,6 +164,13 @@ pub(super) async fn share(app: &Arc<App>, ask: Share) -> Shared {
     // the log has how many and how large, never what they are called or where they are
     log(format!("{}: sent {} pictures and {} files ({} KB), {refused} refused", short_id(&agent_id), taken.pictures.len(), taken.files.len(), bytes / 1024));
     if taken.pictures.is_empty() && taken.files.is_empty() {
+        // words alone, when it named no file: a message to him
+        if let Some(caption) = caption.filter(|_| ask.files.iter().all(|f| f.trim().is_empty())) {
+            let mut inner = app.change();
+            send_words(&mut inner, &agent_id, caption);
+            inner.tell();
+            return Shared::Taken { files: taken.outcomes, goes: ShareGoes::Now };
+        }
         return Shared::Taken { files: taken.outcomes, goes: ShareGoes::Nothing };
     }
     let mut inner = app.change();
@@ -211,7 +218,17 @@ pub(super) fn send_alone(inner: &mut Inner, agent_id: &str, caption: Option<Stri
         return;
     }
     let text = caption.unwrap_or_else(|| sending.files.iter().map(|f| f.name.clone()).collect::<Vec<_>>().join(", "));
-    intake::enqueue_with(inner, agent_id, false, text, Some(Kind::Report), sending.pictures, sending.files, None);
+    if let Some(id) = intake::enqueue_with(inner, agent_id, false, text, Some(Kind::Report), sending.pictures, sending.files, None) {
+        crate::tower::engine::reporting::remember(&mut inner.meant, &id);
+    }
+}
+
+/// Words an agent sends him on purpose, with no file: a line of their own, which reaches him whoever started its
+/// turn (`engine::reporting::on_its_own`).
+fn send_words(inner: &mut Inner, agent_id: &str, text: String) {
+    if let Some(id) = intake::enqueue_with(inner, agent_id, false, text, Some(Kind::Report), Vec::new(), Vec::new(), None) {
+        crate::tower::engine::reporting::remember(&mut inner.meant, &id);
+    }
 }
 
 #[cfg(test)]

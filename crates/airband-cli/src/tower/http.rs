@@ -270,6 +270,7 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<agent::at::Recall, _, _>(r, recall);
     let r = serve::<agent::at::Engine, _, _>(r, engine_list);
     let r = serve::<agent::at::RunAgent, _, _>(r, agent_run);
+    let r = serve::<agent::at::SetWorker, _, _>(r, worker_set);
     let r = serve::<agent::at::Ask, _, _>(r, question_ask);
     let r = serve::<agent::at::Asked, _, _>(r, question_asked);
     // the command line's page about the tower: its type is the command line's own, not part of the wire

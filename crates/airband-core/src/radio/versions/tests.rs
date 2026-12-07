@@ -71,6 +71,7 @@ pub(crate) fn full() -> Feed {
         folder_key: Some(crate::routing::TeamKey::Folder("work/shop".into())),
         team_colour: Some(2),
         numbered_at: Some(7),
+        reports_to: Some("lead".into()),
     };
     let reply = Reply {
         say: "x".into(),

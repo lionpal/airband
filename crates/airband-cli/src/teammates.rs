@@ -11,10 +11,6 @@ use std::time::Duration;
 /// What an agent is told while messages between computers are off here (as they are until he turns them on).
 pub(crate) const OFF: &str = "Messages between computers are off. Turn them on in airband's Settings, under Experimental.";
 
-/// What `airband peers start on` says: agents on his other computers can start agents here without asking.
-const STARTS_ON: &str = "When an agent on another of your computers asks, airband starts an agent here without asking you, and your chat says so. This is experimental: airband peers start off turns it off.";
-/// And `airband peers start off`.
-const STARTS_OFF: &str = "When an agent on another of your computers asks for an agent here, your phone asks you first.";
 
 /// What `airband peers move on` says: his other computers can take sessions from this one.
 const MOVES_ON: &str = "Your other computers can take a session from this one (airband move on that computer): it carries on there and ends here. This is experimental: airband peers move off turns it off.";
@@ -264,13 +260,8 @@ pub(crate) fn peers(cfg: Config, args: &[String]) -> Result<(), String> {
             println!("{}", if off { OFF } else { "Agents here can message agents on your other computers. This is experimental: airband peers off turns it off." });
             Ok(())
         }
-        ["start", switch @ ("off" | "on")] => {
-            let on = *switch == "on";
-            crate::config::change(|c| {
-                c.peers_start = on;
-                Ok(())
-            })?;
-            println!("{}", if on { STARTS_ON } else { STARTS_OFF });
+        ["start", "off" | "on"] => {
+            println!("Agents always start agents now, as any agent can start subagents of its own: there is no switch for it. When an agent on another of your computers asks for one here, it starts at once and your chat says so.");
             Ok(())
         }
         ["move", switch @ ("off" | "on")] => {

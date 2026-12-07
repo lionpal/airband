@@ -6,6 +6,8 @@ use airband_core::schedule::Gate;
 
 /// How long a run waits for its agent to be between turns before it fails.
 pub(super) const BUSY_WAIT: Duration = Duration::from_secs(30 * 60);
+/// How soon a trigger runs again when what its gate printed could not reach its agent.
+pub(super) const RETRY: Duration = Duration::from_secs(2 * 60);
 /// How often it looks meanwhile.
 const BUSY_LOOK: Duration = Duration::from_secs(5);
 /// How much of what a gate printed goes to the agent.
@@ -118,21 +120,30 @@ pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run, events: Vec<
         run.why = why;
         run
     };
+    // what its gate printed for earlier runs that could not reach its agent
+    let carried = app.schedules.with(|k| k.carried.remove(&s.id)).unwrap_or_default();
+    let keep = |printed: Vec<String>| app.schedules.with(|k| k.carried.insert(s.id.clone(), printed));
     let gated = match &s.gate {
         None => None,
         Some(g) => match gate(g, &s.cwd).await {
             Gated::Wake(said) => Some(said),
-            Gated::Quiet => {
+            Gated::Quiet if carried.is_empty() => {
                 log(format!("trigger {}: nothing to do", short_id(&s.id)));
                 return save_run(app, end(run, RunState::Quiet, None)).await;
             }
+            Gated::Quiet => None,
             Gated::Failed(why) => {
+                if !carried.is_empty() {
+                    keep(carried);
+                }
                 let run = end(run, RunState::Failed, Some(why));
                 failed(app, &run).await;
                 return save_run(app, run).await;
             }
         },
     };
+    let printed: Vec<String> = carried.into_iter().chain(gated).filter(|p| !p.trim().is_empty()).collect();
+    let gated = (!printed.is_empty()).then(|| printed.join("\n\n"));
     // the charter goes to a session that has not had it, or not as it is now
     let new_session = s.fresh || s.agent.is_none();
     let charter = charter(app, &s).await;
@@ -145,8 +156,14 @@ pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run, events: Vec<
         app.schedules.with(|k| k.told.insert(file.clone(), digest.clone()));
     }
     if let Err(why) = got {
+        // what its gate printed is not lost: it goes with a run of this trigger soon
+        if let Some(p) = &gated {
+            keep(vec![p.clone()]);
+            app.schedules.with(|k| k.next.insert(s.id.clone(), Some(now_secs() + RETRY.as_secs())));
+            log(format!("trigger {}: what its check printed is kept for a run in {} minutes", short_id(&s.id), RETRY.as_secs() / 60));
+        }
         let run = end(run, RunState::Failed, Some(why));
-        failed(app, &run).await;
+        failed_with(app, &run, gated.as_deref()).await;
         save_run(app, run).await;
     }
 }
@@ -156,6 +173,7 @@ fn line(app: &App, s: &Schedule, team: Option<TeamId>, agent: Option<&str>, word
     let id = config::random_hex(8);
     let mut inner = app.change();
     inner.record(Entry { id: id.clone(), from: s.callsign.clone(), team, kind: Some(Kind::Fyi), short: Some(format!("{}: {}", s.callsign, s.when.said())), more: true, full: words.to_string(), to_agents: agent.map(|a| vec![a.to_string()]).unwrap_or_default(), ..Entry::default() });
+    crate::tower::engine::reporting::remember(&mut inner.run_lines, &id);
     inner.tell();
     id
 }

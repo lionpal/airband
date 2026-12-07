@@ -309,7 +309,8 @@ impl Inner {
         e.scrub();
         self.unsaved.borrow_mut().insert(e.id.clone());
         // nothing an agent he hid says is for his ears: it is not read out, on a call or after
-        if self.is_hidden(e.agent.as_deref()) && e.aloud.unheard() {
+        // nor anything an agent that reports to another says, unless it is answering him
+        if (self.is_hidden(e.agent.as_deref()) || crate::tower::engine::reporting::not_aloud(self, &e)) && e.aloud.unheard() {
             e.aloud = Aloud::dropped(super::aloud::Dropped::Routine);
         }
         // an agent he put away that asks him something is back, so nothing waiting on him is hidden

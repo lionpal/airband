@@ -12,6 +12,33 @@ use serde::{Deserialize, Serialize};
 /// The topic of the trigger every agent in memory has besides its own: being asked to run now
 /// (`/v1/agent/engine/run`). No event can be published under it, as it is not a topic that reads.
 pub const ASKED: &str = "(asked)";
+/// The topic on which what an agent that reports to another would have told the user goes to that one, when it
+/// is something only he could act on: `needs.<lead>`. It runs the lead at once.
+pub const NEEDS: &str = "needs.";
+/// The topic of an agent's other reports to the one it reports to: `reports.<lead>`. They run nothing by
+/// themselves, and go with the lead's next run, whatever runs it.
+pub const REPORTS: &str = "reports.";
+
+/// What `lead` is told on, by the two kinds above: its name as one word of a topic.
+pub fn needs_topic(lead: &str) -> String {
+    format!("{NEEDS}{}", topic_word(lead))
+}
+pub fn reports_topic(lead: &str) -> String {
+    format!("{REPORTS}{}", topic_word(lead))
+}
+
+/// A name as one word of a topic: lower case, with anything but letters, digits, `-` and `_` made `-`.
+pub fn topic_word(name: &str) -> String {
+    let word: String = name.trim().to_lowercase().chars().map(|c| if c.is_alphanumeric() || c == '_' { c } else { '-' }).collect();
+    let word = word.split('-').filter(|w| !w.is_empty()).collect::<Vec<_>>().join("-");
+    if word.is_empty() { "-".into() } else { word }
+}
+
+/// Whether events of this topic go with the next run rather than starting one.
+pub fn rides_along(topic: &str) -> bool {
+    topic.starts_with(REPORTS)
+}
+
 /// Where agents' files are kept in memory: `agents/<name>.md`.
 pub const AGENTS_FOLDER: &str = "agents";
 /// How long events are kept, on every computer: long enough for one that was away to catch up.
@@ -190,6 +217,15 @@ pub struct AgentHead {
     /// Nothing runs while it is paused.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
+    /// The agent in memory it works for, by name: what it would tell the user goes to that one instead, which
+    /// decides what reaches him. Its lines stay in his chat, quietly: they wake nobody and are not read out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reports_to: Option<String>,
+    /// It may make, change and retire the agents that report to it (`set_worker`): what it writes for them runs
+    /// without the user's card, as his Allow of this file says. Never so for its own file, nor for a worker that
+    /// would manage others.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manages: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<Trigger>,
 }
@@ -264,6 +300,12 @@ pub struct AgentListed {
     /// The agent on the radio its runs go to, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+    /// The agent in memory it reports to, by name (`AgentHead::reports_to`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reports_to: Option<String>,
+    /// It manages the agents that report to it (`AgentHead::manages`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manages: bool,
     #[serde(default)]
     pub triggers: Vec<Listed>,
 }
@@ -289,6 +331,25 @@ pub struct RunNow {
     pub prompt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<Sender>,
+}
+
+/// `POST /v1/agent/engine/worker`: an agent that manages others (`AgentHead::manages`) makes, changes or retires
+/// one that reports to it: its whole file, or nothing to retire it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetWorker {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Sender>,
+}
+
+/// What came of a [`SetWorker`]: where its file is, and that it runs; or why not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "set", rename_all = "snake_case")]
+pub enum WorkerSet {
+    Done { path: String },
+    Refused { why: String },
 }
 
 /// What came of a [`RunNow`]: the run, or why not.
@@ -346,6 +407,14 @@ pub struct Recalled {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lead_is_told_on_topics_that_read() {
+        assert_eq!(needs_topic("Shops lead"), "needs.shops-lead");
+        assert_eq!(reports_topic("  shops’s  lead "), "reports.shops-s-lead");
+        assert!(topic_reads(&needs_topic("a / b")) && topic_reads(&reports_topic("lead")));
+        assert!(rides_along(&reports_topic("lead")) && !rides_along(&needs_topic("lead")));
+    }
 
     #[test]
     fn topics_match_exactly_under_a_dot_star_or_all() {

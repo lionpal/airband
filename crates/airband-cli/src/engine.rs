@@ -26,6 +26,11 @@ pub(crate) fn run(cfg: &Config, name: &str, prompt: Option<String>, by_agent: bo
     read(tower(cfg).call::<at::RunAgent>(None, &Default::default(), Some(&ask)))
 }
 
+pub(crate) fn set_worker(cfg: &Config, name: &str, file: Option<String>) -> Result<airband_core::engine::WorkerSet, String> {
+    let ask = airband_core::engine::SetWorker { name: name.to_string(), file, from: Some(sender()) };
+    read(tower(cfg).call::<at::SetWorker>(None, &Default::default(), Some(&ask)))
+}
+
 pub(crate) fn publish(cfg: &Config, topic: &str, text: &str, by_agent: bool) -> Result<Published, String> {
     let ask = Publish { topic: topic.to_string(), text: text.to_string(), from: by_agent.then(sender) };
     read(tower(cfg).call::<at::PublishEvent>(None, &Default::default(), Some(&ask)))
@@ -63,11 +68,21 @@ pub(crate) fn command(cfg: Config, args: &[String]) -> Result<(), String> {
     match rest.as_slice() {
         [switch @ ("on" | "off")] => {
             let on = *switch == "on";
+            // agent teams stand on messages between his computers (memory and events go by them): turned on with
+            // it, and left on after
+            let mut peers = false;
             crate::config::change(|c| {
                 c.engine_on = on;
+                if on {
+                    peers = !c.peers_on;
+                    c.peers_on = true;
+                }
                 Ok(())
             })?;
             println!("{}", if on { ON } else { OFF_SAID });
+            if peers {
+                println!("It needs messages between your computers, so that is on now too.");
+            }
             if on {
                 println!("Agents see its tools once their coding tool starts airband's tools again (a new session, or /mcp).");
             }
