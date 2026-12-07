@@ -46,7 +46,7 @@ case "$(uname -s)" in
 esac
 CC_aarch64_unknown_linux_ohos="$cc" CXX_aarch64_unknown_linux_ohos="$cxx" AR_aarch64_unknown_linux_ohos="$ar" \
   CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_LINKER="$cc" \
-  cargo build -q --release --target aarch64-unknown-linux-ohos -p airband-ohos
+  cargo build -q --release --target aarch64-unknown-linux-ohos -p airband-ohos --features phonon
 libs=apps/harmony/entry/libs/arm64-v8a
 mkdir -p "$libs"
 cp "$rust/aarch64-unknown-linux-ohos/release/libairband_ohos.so" "$libs/"
