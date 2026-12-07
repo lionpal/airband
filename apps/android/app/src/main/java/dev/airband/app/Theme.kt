@@ -53,7 +53,7 @@ val Inter = androidx.compose.ui.text.font.FontFamily(
 
 /// Every style of the theme in Inter.
 val InterType: androidx.compose.material3.Typography = androidx.compose.material3.Typography().let { t ->
-    fun androidx.compose.ui.text.TextStyle.inter() = copy(fontFamily = Inter)
+    fun androidx.compose.ui.text.TextStyle.inter() = copy(fontFamily = Inter, letterSpacing = androidx.compose.ui.unit.TextUnit.Unspecified)
     t.copy(
         displayLarge = t.displayLarge.inter(), displayMedium = t.displayMedium.inter(), displaySmall = t.displaySmall.inter(),
         headlineLarge = t.headlineLarge.inter(), headlineMedium = t.headlineMedium.inter(), headlineSmall = t.headlineSmall.inter(),

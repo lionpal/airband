@@ -79,6 +79,7 @@ private sealed interface Asking {
     data class End(val agent: DeskMember) : Asking
     data class MoveTo(val agent: DeskMember, val to: DeskComputer) : Asking
     data class GivenBack(val given: DeskGivenBack) : Asking
+    data class TakeOver(val agent: DeskMember) : Asking
 }
 
 @Composable
@@ -219,7 +220,7 @@ private fun AgentRow(radio: Radio, view: DeskView, room: DeskRoom, agent: DeskMe
             // its whole session to another of his computers: asked first, with its work or without
             agent.moveToComputers.forEach { c -> item("Move to ${c.name}", Palette.ink) { ask(Asking.MoveTo(agent, c)) } }
             item("New team", Palette.ink) { ask(Asking.NewTeam(agent)) }
-            if (!agent.held && agent.takingOver == null) item("Take over from the terminal", Palette.ink) { radio.call("It was not taken over.") { desk.takeOver(agent.id) } }
+            if (!agent.held && agent.takingOver == null) item("Take over from the terminal", Palette.ink) { ask(Asking.TakeOver(agent)) }
             if (agent.canStop) item("Stop what it is doing", Palette.ink) { radio.call("It was not stopped.") { desk.askStop(agent.id) } }
             if (agent.givesBack) item("Give back to the terminal", Palette.ink) { radio.call("It was not given back.") { val given = desk.giveBack(agent.id); android.os.Handler(android.os.Looper.getMainLooper()).post { ask(Asking.GivenBack(given)) } } }
             if (agent.archives) {
@@ -276,6 +277,7 @@ private fun Ask(radio: Radio, asking: Asking, done: () -> Unit) {
             }, dismissButton = cancel, title = { Text("Move ${asking.agent.callsign} to ${asking.to.name}?") },
                 text = { Text("It carries on there and ends on $from once it's running. Its work is its branch and what isn't committed yet.") }, containerColor = Palette.card)
         }
+        is Asking.TakeOver -> TakeOverAsk(radio, asking.agent, done)
         is Asking.GivenBack -> AlertDialog(done, { button("Copy", Palette.ink) { clipboard.setText(AnnotatedString(asking.given.command)) } }, dismissButton = { TextButton(done) { Text("Done", color = Palette.soft) } },
             title = { Text("Carry it on in a terminal") }, text = { Text(asking.given.command) }, containerColor = Palette.card)
     }

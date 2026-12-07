@@ -58,6 +58,13 @@ class Radio private constructor(context: Context) : DeskHost {
     val chosenWhole = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
     /// He reads everything each agent wrote, not the short form, unless he closes one.
     var showWhole by mutableStateOf(false)
+    /// What he has attached and not yet sent, in the order he picked it (Attach.kt).
+    val tray = androidx.compose.runtime.mutableStateListOf<TrayItem>()
+    /// The tray's files that went with a message, until the desk lets go of them.
+    private val sentFiles = mutableListOf<String>()
+    fun trayChange(id: String, edit: (TrayItem) -> TrayItem) { tray.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.let { tray[it] = edit(tray[it]) } }
+    /// Run on the main thread.
+    fun post(block: () -> Unit) { main.post(block) }
 
     init {
         val dir = File(context.filesDir, "radio").apply { mkdirs() }
@@ -100,7 +107,19 @@ class Radio private constructor(context: Context) : DeskHost {
     fun refresh() {
         // what the screen shows is in front of him: read, before it is drawn
         if (front) desk.shown()
-        desk.update().view?.let { view = it }
+        desk.update().view?.let { view = it; letGoOfSent(it) }
+    }
+
+    /// What went with a message is that message's, as the desk says: it leaves the tray at once. Its files stay on
+    /// the phone while the desk still holds it for that message, and are deleted after.
+    private fun letGoOfSent(v: DeskView) {
+        if (tray.isEmpty() && sentFiles.isEmpty()) return
+        val sent = tray.filter { item -> v.uploads.none { it.id == item.id } }
+        if (sent.isNotEmpty()) { tray.removeAll(sent); sentFiles += sent.map { it.id } }
+        val done = sentFiles.filter { it !in v.held }
+        if (done.isEmpty()) return
+        sentFiles -= done.toSet()
+        background { done.forEach { File(AirbandApp.instance.cacheDir, "attach/$it").deleteRecursively() } }
     }
 
     /// The app came forward, or went away.

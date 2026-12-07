@@ -8,6 +8,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -111,6 +112,7 @@ fun App(radio: Radio) {
                 if (!paired) Unpaired(radio) else Below(radio, view!!)
             }
             if (paired) Drawer(radio, view!!) { radio.tell("Settings comes next on Android.", NoteLevel.INFO) }
+            StopAsk(radio)
         }
     }
 }
@@ -326,6 +328,9 @@ private fun Unpaired(radio: Radio) {
 private fun Bar(radio: Radio, view: DeskView) {
     var typingOpen by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
+    // the + panel: the way to attach, and the commands
+    var showQuick by remember { mutableStateOf(false) }
+    fun redraft(text: String) { draft = text; radio.typing(text, view.composer.agent) }
     val context = LocalContext.current
     val allowed = { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
     var afterAllowed by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -353,6 +358,23 @@ private fun Bar(radio: Radio, view: DeskView) {
             )
         }
         view.asking?.let { AskCard(radio, it) }
+        if (radio.tray.isNotEmpty()) Tray(radio, sends = !listening && !typingOpen)
+        if (showQuick) QuickPanel(radio, draft, close = { showQuick = false }) {
+            // the commands: as if he had typed "/"
+            showQuick = false
+            redraft("/")
+            typingOpen = true
+        }
+        // the commands and skills of the agent his words go to, while the box holds "/" and the start of a name
+        if (typingOpen) view.commands?.let { list ->
+            CommandList(radio, list) { picked ->
+                // one of another agent's: his words go to that agent now
+                picked.agent?.let { a -> if (a.id != view.composer.agent) radio.look(a.room, a.id) }
+                redraft(picked.insert)
+            }
+        }
+        // the agents he can send to, while the word he types starts with "@"
+        if (typingOpen) view.mentions?.let { list -> MentionList(list) { picked -> redraft(picked.insert) } }
         if (typingOpen) {
             view.composer.sendTo?.let { to ->
                 Row(
@@ -366,9 +388,11 @@ private fun Bar(radio: Radio, view: DeskView) {
                     to.undo?.let { Text("· $it", color = Palette.soft, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1) }
                 }
             }
-            TypingRow(radio, view, draft, { draft = it; radio.typing(it, view.composer.agent) }) {
-                if (draft.isBlank()) typingOpen = false
-                else { val back = radio.send(draft); draft = back ?: "" }
+            TypingRow(radio, view, draft, ::redraft, showQuick, { showQuick = !showQuick }) {
+                showQuick = false
+                // with nothing typed there is still something to send when files are attached
+                if (draft.isBlank() && radio.tray.isEmpty()) typingOpen = false
+                else { val back = radio.send(draft); redraft(back ?: "") }
             }
         } else {
             TalkingStatus(radio, view)
@@ -376,10 +400,10 @@ private fun Bar(radio: Radio, view: DeskView) {
                 // +: attach; while he talks, the way out: a cross that closes the microphone and sends nothing
                 val cancellable = view.mic != MicState.SHUT
                 Box(
-                    Modifier.size(56.dp).then(if (cancellable) Modifier.clip(CircleShape).background(Palette.ink) else Modifier.frosted(CircleShape))
-                        .clickable { if (cancellable) radio.cancelTalk() else radio.tell("Attaching comes next on Android.", NoteLevel.INFO) },
+                    Modifier.size(56.dp).then(if (cancellable || showQuick) Modifier.clip(CircleShape).background(Palette.ink) else Modifier.frosted(CircleShape))
+                        .clickable { if (cancellable) radio.cancelTalk() else showQuick = !showQuick },
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Filled.Add, if (cancellable) "Cancel" else "Attach", tint = if (cancellable) Palette.ground else Palette.ink, modifier = Modifier.size(28.dp).rotate(if (cancellable) 45f else 0f)) }
+                ) { Icon(Icons.Filled.Add, if (cancellable) "Cancel" else "Attach", tint = if (cancellable || showQuick) Palette.ground else Palette.ink, modifier = Modifier.size(28.dp).rotate(if (cancellable || showQuick) 45f else 0f)) }
                 Spacer(Modifier.weight(1f))
                 // reading aloud, hands free: as large as the microphone beside it. Green while it is on
                 Box(Modifier.size(96.dp, 112.dp), contentAlignment = Alignment.Center) {
@@ -402,7 +426,7 @@ private fun Bar(radio: Radio, view: DeskView) {
                     if (listening) Box(Modifier.size(104.dp).clip(CircleShape).background(Palette.signal.copy(alpha = 0.25f)))
                     Box(
                         Modifier.size(88.dp).clip(CircleShape).background(if (listening) Palette.signal else if (waiting) Palette.raised else Palette.ink)
-                            .clickable(enabled = !waiting) { if (listening) radio.talk() else withMic { radio.talk() } },
+                            .clickable(enabled = !waiting) { showQuick = false; if (listening) radio.talk() else withMic { radio.talk() } },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(if (listening) Icons.Filled.ArrowUpward else Icons.Filled.Mic, if (listening) "Send what you said" else labelWords(ButtonWords.TALK), tint = if (waiting) Palette.soft else Palette.ground, modifier = Modifier.size(38.dp))
@@ -446,20 +470,31 @@ private fun TalkingStatus(radio: Radio, view: DeskView) {
 
 /// The box he types in, with the way to attach and the button that sends; empty, it is the way back to talking.
 @Composable
-private fun TypingRow(radio: Radio, view: DeskView, draft: String, onDraft: (String) -> Unit, send: () -> Unit) {
+private fun TypingRow(radio: Radio, view: DeskView, draft: String, onDraft: (String) -> Unit, plusOpen: Boolean, plus: () -> Unit, send: () -> Unit) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.size(54.dp).clip(CircleShape).background(Palette.field).clickable { radio.tell("Attaching comes next on Android.", NoteLevel.INFO) }, contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.Add, "Attach", tint = Palette.ink, modifier = Modifier.size(24.dp))
+        Box(Modifier.size(54.dp).clip(CircleShape).background(if (plusOpen) Palette.ink else Palette.field).clickable(onClick = plus), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.Add, "Attach", tint = if (plusOpen) Palette.ground else Palette.ink, modifier = Modifier.size(24.dp).rotate(if (plusOpen) 45f else 0f))
         }
         Box(Modifier.weight(1f).heightIn(min = 54.dp).frosted(RoundedCornerShape(27.dp), 0.8f).padding(horizontal = 14.dp, vertical = 14.dp), contentAlignment = Alignment.CenterStart) {
             if (draft.isEmpty()) Text(view.composer.placeholder, color = Palette.quiet, fontSize = 17.sp)
             BasicTextField(draft, onDraft, Modifier.fillMaxWidth().focusRequester(focus), textStyle = TextStyle(color = Palette.ink, fontSize = 17.sp, fontFamily = Inter), cursorBrush = SolidColor(Palette.signal), maxLines = 4)
         }
-        val empty = draft.isBlank()
+        val empty = draft.isBlank() && radio.tray.isEmpty()
         Box(Modifier.size(54.dp).clip(CircleShape).background(if (empty) Palette.raised else Palette.ink).clickable(onClick = send), contentAlignment = Alignment.Center) {
             Icon(if (empty) Icons.Filled.Mic else Icons.Filled.ArrowUpward, if (empty) "Back to talking" else "Send", tint = if (empty) Palette.ink else Palette.ground, modifier = Modifier.size(26.dp))
         }
+    }
+}
+
+/// What the + opens above the buttons: the way to attach, and the commands. The commands are there while the box
+/// is empty or names one: what is in the box would be lost to a "/".
+@Composable
+private fun QuickPanel(radio: Radio, draft: String, close: () -> Unit, commands: () -> Unit) {
+    BackHandler(onBack = close)
+    Column(Modifier.padding(horizontal = 8.dp).fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Palette.card).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        AttachTiles(radio, done = close)
+        if (draft.isBlank() || draft.startsWith("/")) radio.view?.composer?.commandsTitle?.takeIf { it.isNotEmpty() }?.let { CommandsTile(it, commands) }
     }
 }
