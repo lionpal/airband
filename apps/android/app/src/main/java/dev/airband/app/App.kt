@@ -117,6 +117,7 @@ fun App(radio: Radio) {
         }
         var settings by remember { mutableStateOf(false) }
         if (settings) {
+            BackHandler { settings = false }
             Settings(radio) { settings = false }
             return@MaterialTheme
         }
@@ -124,6 +125,17 @@ fun App(radio: Radio) {
             // a wide screen (an unfolded phone, a tablet): the teams and agents stay open down the left, and the
             // chat has the rest, as on an iPad
             val wide = paired && maxWidth >= 600.dp
+            // back, the swipe from the screen's edge, as the iPhone's swipe from the left: it closes the list of
+            // agents; in a team or with one agent, back to everyone; on the view of everyone it opens the list of
+            // agents (always open on a wide screen). It never puts the app away: the swipe up from the bottom does
+            BackHandler(enabled = paired) {
+                val v = radio.view ?: return@BackHandler
+                when {
+                    v.agentsOpen -> radio.showAgents(false)
+                    v.focus.room != null || v.focus.agent != null -> radio.look(null, null)
+                    !wide -> radio.showAgents(true)
+                }
+            }
             Row(Modifier.fillMaxSize()) {
                 if (wide) {
                     AgentsPanel(radio, view!!, { settings = true }, pinned = true)
