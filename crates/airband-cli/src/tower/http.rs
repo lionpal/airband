@@ -252,6 +252,9 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::SetSetting, _, _>(r, set_setting);
     let r = serve::<at::Archive, _, _>(r, archive);
     let r = serve::<at::Hide, _, _>(r, hide);
+    let r = serve::<at::Agents, _, _>(r, phone_agents);
+    let r = serve::<at::AgentFile, _, _>(r, phone_agent_file);
+    let r = serve::<at::PauseAgent, _, _>(r, phone_agent_pause);
     let r = serve::<at::Peer, _, _>(r, peer_change);
     let r = serve::<at::Thread, _, _>(r, peer_thread);
     let r = serve::<at::AddClient, _, _>(r, client_add);

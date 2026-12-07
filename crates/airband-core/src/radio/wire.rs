@@ -223,6 +223,12 @@ pub mod at {
         /// Added within `airband.radio/9`: make a pairing for a new client, sealed to its one-time key
         /// (docs/pairing-from-phone.md). Taken only sealed with a pairing's key.
         AddClient: Post "/v1/radio/clients/add", Nothing, crate::join::AddClient => crate::join::ClientAdded;
+        /// Added within `airband.radio/9`: the agents defined in memory, with their triggers and runs.
+        Agents: Get "/v1/radio/agents", Nothing, Nothing => crate::engine::EngineListed;
+        /// Added within `airband.radio/9`: one agent's file, whole, and its notes.
+        AgentFile: Get "/v1/radio/agent/file", crate::engine::AgentFileQuery, Nothing => crate::engine::AgentFile;
+        /// Added within `airband.radio/9`: pause an agent defined in memory, or let it run again.
+        PauseAgent: Post "/v1/radio/agent/pause", Nothing, crate::engine::PauseAgent => Done;
         /// Added within `airband.radio/9`: every client paired with this computer.
         Clients: Get "/v1/radio/clients", Nothing, Nothing => crate::join::Clients;
         /// Added within `airband.radio/9`: which device the asking client is.

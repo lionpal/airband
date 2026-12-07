@@ -375,3 +375,33 @@ async fn a_lead_that_manages_others_makes_and_retires_its_own_workers_and_nothin
     tick(&app).await;
     assert!(list(&app).await.agents.iter().all(|a| a.name != "inbox"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn his_phone_lists_an_agent_with_its_purpose_and_card_shows_its_file_and_notes_and_pauses_it_without_a_second_card() {
+    let (app, _) = tower("engine-phone", serde_json::json!({}));
+    write(&app, "watchdog/ledger.md", "- promised the shop a reply by Friday\n").await;
+    write(&app, "agents/watchdog.md", &file("watchdog", "keep", "[[when]]\nevery = 120\n", "# Watchdog\n\nYou run the storefront watch for the user.\nYou keep its promises.\n\nMore below.")).await;
+    let asking = state_of(&app, "watchdog").await;
+    assert_eq!(asking.purpose.as_deref(), Some("You run the storefront watch for the user. You keep its promises."));
+    let card = app.read().log.iter().rev().find(|e| e.permit.is_some()).map(|e| e.id.clone()).unwrap();
+    assert_eq!(asking.card.as_deref(), Some(card.as_str()), "the card's line, which his Allow on the page answers");
+    assert!(phone::pause(&app, airband_core::engine::PauseAgent { name: "watchdog".into(), paused: true }).await.is_err(), "a version he has not allowed is not paused for him");
+
+    answer_card(&app, permit::ALLOW, Some(true));
+    let here = until_state(&app, "watchdog", AgentState::Here).await;
+    assert_eq!(here.card, None);
+    let shown = phone::file(&app, "watchdog").await.unwrap();
+    assert!(shown.file.starts_with("+++\nname = \"watchdog\"") && shown.file.contains("More below."), "{}", shown.file);
+    assert_eq!(shown.notes.iter().map(|n| n.path.as_str()).collect::<Vec<_>>(), ["watchdog/ledger.md"]);
+
+    let cards = app.read().log.iter().filter(|e| e.permit.is_some()).count();
+    phone::pause(&app, airband_core::engine::PauseAgent { name: "watchdog".into(), paused: true }).await.unwrap();
+    until_state(&app, "watchdog", AgentState::Paused).await;
+    assert!(app.schedules.with(|k| k.schedules.is_empty()), "nothing of it runs");
+    let written = std::fs::read_to_string(app.engine.dir().join("agents/watchdog.md")).unwrap();
+    assert!(written.contains("paused = true\n") && written.find("paused").unwrap() < written.find("[[when]]").unwrap(), "{written}");
+    phone::pause(&app, airband_core::engine::PauseAgent { name: "watchdog".into(), paused: false }).await.unwrap();
+    until_state(&app, "watchdog", AgentState::Here).await;
+    assert_eq!(app.read().log.iter().filter(|e| e.permit.is_some()).count(), cards, "no card was put to him for his own change");
+    assert!(!std::fs::read_to_string(app.engine.dir().join("agents/watchdog.md")).unwrap().contains("paused"));
+}

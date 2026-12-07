@@ -213,8 +213,8 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
     for doc in seen.docs.iter().filter(|d| d.path.ends_with(".md")) {
         let digest = memory::digest(&doc.body);
         let stem = doc.path.rsplit('/').next().unwrap_or(&doc.path).trim_end_matches(".md").to_string();
-        let mut entry = AgentListed { name: stem, path: doc.path.clone(), state: AgentState::Broken, why: None, holder: None, agent: None, reports_to: None, manages: false, triggers: Vec::new() };
-        let (head, _charter) = match read(&doc.body) {
+        let mut entry = AgentListed { name: stem, path: doc.path.clone(), state: AgentState::Broken, why: None, holder: None, agent: None, reports_to: None, manages: false, purpose: None, card: None, triggers: Vec::new() };
+        let (head, charter) = match read(&doc.body) {
             Ok(read) => read,
             Err(why) => {
                 entry.why = Some(why);
@@ -225,6 +225,7 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
         entry.name = head.name.trim().to_string();
         entry.reports_to = head.reports_to.as_deref().map(str::trim).filter(|l| !l.is_empty()).map(String::from);
         entry.manages = head.manages;
+        entry.purpose = purpose(&charter);
         if !names.insert(entry.name.clone()) {
             entry.why = Some("another agent's file has this name".into());
             listed.push(entry);
@@ -248,6 +249,7 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
                 if asks_here {
                     let before = seen.allowed.keys().any(|(p, _)| *p == doc.path);
                     ask(app, doc, &head, &list, &digest, before);
+                    entry.card = app.engine.with(|k| k.cards.get(&doc.path).filter(|(d, _)| *d == digest).map(|(_, card)| card.clone()));
                 }
             }
             listed.push(entry);
@@ -307,6 +309,18 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
         k.listed = listed;
     });
     schedules::set_derived(app, derived).await;
+}
+
+/// How long an agent's purpose is, at most: a line or two on his screen.
+const PURPOSE_LONGEST: usize = 280;
+
+/// What an agent is for: its charter's first paragraph that is not a heading, short.
+pub(in crate::tower) fn purpose(charter: &str) -> Option<String> {
+    let para = charter
+        .split("\n\n")
+        .map(|p| p.lines().filter(|l| !l.trim_start().starts_with('#')).map(str::trim).collect::<Vec<_>>().join(" "))
+        .find(|p| !p.trim().is_empty())?;
+    Some(airband_core::prose::clip(para.trim(), PURPOSE_LONGEST))
 }
 
 /// What an agent is told when one that reports to it had something for him.
@@ -411,6 +425,7 @@ fn ask(app: &Arc<App>, doc: &airband_core::engine::Doc, head: &AgentHead, list: 
         push::consider(app, &mut inner, &entry);
         inner.tell();
     }
+    app.engine.with(|k| k.cards.insert(doc.path.clone(), (digest.to_string(), entry.clone())));
     log(format!("engine: {} waits on the user's card", doc.path));
     let (app2, path, digest, name) = (app.clone(), doc.path.clone(), digest.to_string(), name.to_string());
     app.tasks.now("an agent's file waiting on its card", async move {
@@ -420,6 +435,7 @@ fn ask(app: &Arc<App>, doc: &airband_core::engine::Doc, head: &AgentHead, list: 
                 other => break other,
             }
         };
+        app2.engine.with(|k| k.cards.remove(&path));
         let me = config::station(&app2.cfg());
         let allowed = Allowed { path: path.clone(), digest: digest.clone(), at: now_secs(), by: me };
         match leave {

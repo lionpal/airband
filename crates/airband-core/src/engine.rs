@@ -306,8 +306,47 @@ pub struct AgentListed {
     /// It manages the agents that report to it (`AgentHead::manages`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub manages: bool,
+    /// What it is for: the first paragraph of its charter, short.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
+    /// While it waits on his Allow: the id of the open line in his chat that asks, which a verdict answers.
+    /// Only on the computer that put the card to him.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<String>,
     #[serde(default)]
     pub triggers: Vec<Listed>,
+}
+
+/// `GET /v1/radio/agent/file`: one agent defined in memory, by name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentFileQuery {
+    pub name: String,
+}
+
+/// An agent's file, whole, and the notes kept in the memory folder named for it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentFile {
+    pub name: String,
+    pub path: String,
+    pub file: String,
+    #[serde(default)]
+    pub notes: Vec<Note>,
+}
+
+/// A file of an agent's notes in memory.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Note {
+    pub path: String,
+    /// When it was last written, in seconds since 1970.
+    pub at: u64,
+    pub size: u64,
+}
+
+/// `POST /v1/radio/agent/pause`: he pauses an agent defined in memory, or lets it run again.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PauseAgent {
+    pub name: String,
+    pub paused: bool,
 }
 
 /// `GET /v1/agent/engine`: whether it is on here, where memory is, every agent defined in it, and the newest
