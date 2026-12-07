@@ -32,6 +32,8 @@ public sealed partial class MainWindow : Window
         AppWindow.TitleBar.PreferredHeightOption = Microsoft.UI.Windowing.TitleBarHeightOption.Standard;
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "airband.ico"));
         FirstSize();
+        // development only: pictures of the window drawn by the app itself (DevShot.cs)
+        DevShot.Hook(Root);
         if (AppWindow.Presenter is OverlappedPresenter window)
         {
             // the list and a chat that keeps a phone's width at least
