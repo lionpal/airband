@@ -123,6 +123,8 @@ fun App(radio: Radio) {
             }
             if (paired) Drawer(radio, view!!) { settings = true }
             StopAsk(radio)
+            // an adding no screen of its own holds (one asked of this phone from another device): a page over all
+            if (radio.join != null && radio.joinHeld == 0) JoinPage(radio, hold = false) {}
         }
     }
 }

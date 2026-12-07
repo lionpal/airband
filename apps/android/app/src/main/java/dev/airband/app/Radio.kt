@@ -52,6 +52,12 @@ class Radio private constructor(context: Context) : DeskHost {
     /// Something he must be told, and how to take it; it goes by itself after a few seconds.
     var notice by mutableStateOf<Pair<String, NoteLevel>?>(null)
 
+    /// A device being added, as the core says it stands, or nothing (Joining.kt).
+    var join by mutableStateOf<uniffi.airband_radio.JoinView?>(null)
+        private set
+    /// How many screens show the adding themselves (the scanner, Settings' code to show): none, and it is a page.
+    var joinHeld by mutableStateOf(0)
+
     @Volatile private var front = true
 
     /// The lines he opened (true) or folded (false) himself, by id: his choice stands over how a line starts.
@@ -110,6 +116,10 @@ class Radio private constructor(context: Context) : DeskHost {
         // what the screen shows is in front of him: read, before it is drawn
         if (front) desk.shown()
         desk.update().view?.let { view = it; letGoOfSent(it) }
+        // an adding that went through: the links it gives are kept as a pairing's are
+        val now = desk.joinView()
+        if (now != join) join = now
+        if (now?.keep == true) main.post { links(desk.joinKeep()) }
     }
 
     /// What went with a message is that message's, as the desk says: it leaves the tray at once. Its files stay on

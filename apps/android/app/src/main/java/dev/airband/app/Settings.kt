@@ -78,6 +78,7 @@ import uniffi.airband_radio.ChoiceJob
 import uniffi.airband_radio.ComputerPicture
 import uniffi.airband_radio.ContactNote
 import uniffi.airband_radio.DeskComputer
+import androidx.compose.material.icons.outlined.PersonAddAlt
 import uniffi.airband_radio.RadioException
 import uniffi.airband_radio.acknowledgments
 import uniffi.airband_radio.errorWords
@@ -89,6 +90,8 @@ private sealed interface Page {
     data object Brief : Page
     data object Tools : Page
     data object Thanks : Page
+    data object Invite : Page
+    data object Clients : Page
 }
 
 private val Red = Color(0xFFFF453A)
@@ -125,6 +128,10 @@ fun Settings(radio: Radio, close: () -> Unit) {
                 ToolsPicker(radio, single = false)
             }
             Page.Brief -> BriefPage(radio)
+            Page.Invite -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
+                JoinShow(radio, uniffi.airband_core.Role.INVITER) { pages.removeAt(pages.lastIndex) }
+            }
+            Page.Clients -> ClientsPage(radio)
             Page.Thanks -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 acknowledgments().forEach { Text(it, color = Palette.soft, fontSize = 14.sp) }
             }
@@ -139,6 +146,8 @@ private fun title(page: Page): String = when (page) {
     Page.Brief -> "Summary instructions"
     Page.Tools -> "Coding agents"
     Page.Thanks -> "Acknowledgments"
+    Page.Invite -> Words.join.pairNew
+    Page.Clients -> Words.join.clients
 }
 
 /// A page a row opens: its headline over its picker, scrolling.
@@ -212,9 +221,18 @@ private fun SettingsList(radio: Radio, open: (Page) -> Unit, scan: () -> Unit, c
             // the other way in, for a link sent to the phone: smaller, under the scan
             Text(Words.pasteLink, color = Palette.soft, fontSize = 15.sp, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable {
                 val link = clipboard.getText()?.text
+                // an invitation pasted opens the adding where the scanner would
                 if (link.isNullOrBlank()) radio.tell("Copy the link first.", uniffi.airband_radio.NoteLevel.WARNING)
-                else if (radio.pair(link) == null) close()
+                else if (radio.pair(link) == null) { if (radio.join != null) scan() else close() }
             }.padding(horizontal = 18.dp, vertical = 15.dp))
+            // an invitation for a new device to scan, or paste: this one adds it to his computers
+            if (view.stations.isNotEmpty() && !view.demo) {
+                Line()
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { open(Page.Invite) }.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Icon(Icons.Outlined.PersonAddAlt, null, tint = Palette.signal, modifier = Modifier.size(26.dp))
+                    Text(Words.join.pairNew, color = Palette.signal, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
             if (view.demo) {
                 Line()
                 Text("Leave the demo", color = Red, fontSize = 17.sp, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { radio.leaveDemo(); close() }.padding(horizontal = 18.dp, vertical = 14.dp))
@@ -222,6 +240,7 @@ private fun SettingsList(radio: Radio, open: (Page) -> Unit, scan: () -> Unit, c
         }
         if (view.severalComputers) Footer("New agents start here.")
         Footer(Words.howToPair(" Keep the link private."))
+        if (view.paired && !view.demo) Group { NavRow(Words.join.clients) { open(Page.Clients) } }
         settings?.contact?.let { ways ->
             Heading("Support")
             Group {

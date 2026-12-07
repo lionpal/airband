@@ -83,14 +83,12 @@ fun ScanSheet(radio: Radio, close: () -> Unit) {
     fun scanned(text: String) {
         if (read) return
         read = true
-        // a code to add a device: the way to add one comes after this
-        if (isJoinCode(text)) {
-            radio.tell("Adding a device by its code comes next on Android.", NoteLevel.INFO)
-        } else {
-            radio.pair(text)?.let { radio.tell(it, NoteLevel.ERROR) }
-        }
+        // a code to add a device: the adding is shown here, in place of the camera, until it is over
+        if (isJoinCode(text)) { radio.desk.joinScan(text); radio.refresh(); return }
+        radio.pair(text)?.let { radio.tell(it, NoteLevel.ERROR) }
         close()
     }
+    if (radio.join != null) { JoinPage(radio, close = close); return }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when (allowed) {
             true -> Camera(::scanned)
