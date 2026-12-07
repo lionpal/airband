@@ -1,8 +1,11 @@
 // Settings (Settings.swift): a grouped list as the iPhone's, each row opening its own page. A row for each job the
 // core lists (what listens, what speaks, what writes the summaries) opens the same picker the first run showed; then
-// his coding agents, whole messages, his computers with the way to add one, support and the legal pages. While it is
-// open the core says what its choices show (`settingsOpen`). Its words are the core's (`settingsWords`).
-import { ChoiceJob, DeskComputer, DeskJob, Role, errorWords, RadioException, jobWords } from '../core/airband_radio';
+// his coding agents and their accounts, whole messages, his computers with their pictures and the way to add one,
+// his devices, the connection, support and the legal pages. While it is open the core says what its choices show
+// (`settingsOpen`). Its words are the core's (`settingsWords`).
+import {
+  ChoiceJob, ComputerPicture, DeskComputer, DeskJob, NoteLevel, Role, errorWords, RadioException, jobWords
+} from '../core/airband_radio';
 import { Radio } from '../core/Radio';
 import { Platform } from '../core/Platform';
 import { Palette, Inter, Words, alpha } from '../core/Theme';
@@ -10,6 +13,10 @@ import { Glyph } from './Marks';
 import { ChoiceMode, ChoicePicker, ToolsPicker } from './Choices';
 import { ClientsPage, JoinPage, JoinShow } from './Join';
 import { PasteSheet } from './Onboarding';
+import { PictureRow } from './ComputerPictures';
+import { AccountsPage, CheckAgain, ComputerAccountsPage } from './Accounts';
+import { ConnectionPage } from './Connection';
+import { writeTo } from './Contact';
 import { util } from '@kit.ArkTS';
 
 enum PageKind {
@@ -19,18 +26,33 @@ enum PageKind {
   Tools,
   Thanks,
   Invite,
-  Clients
+  Clients,
+  Accounts,
+  ComputerAccounts,
+  Connection,
+  AddComputer,
+  AddDevice
 }
 
 class Page {
   kind: PageKind;
   job: ChoiceJob = ChoiceJob.Reads;
+  /** One computer's accounts: the computer, by id, and its name. */
+  station: string = '';
+  name: string = '';
 
   constructor(kind: PageKind, job?: ChoiceJob) {
     this.kind = kind;
     if (job !== undefined) {
       this.job = job;
     }
+  }
+
+  static computer(station: string, name: string): Page {
+    const p = new Page(PageKind.ComputerAccounts);
+    p.station = station;
+    p.name = name;
+    return p;
   }
 }
 
@@ -50,6 +72,16 @@ function title(page: Page): string {
       return Words.join.pairNew;
     case PageKind.Clients:
       return Words.join.clients;
+    case PageKind.Accounts:
+      return W.accounts;
+    case PageKind.ComputerAccounts:
+      return page.name;
+    case PageKind.Connection:
+      return W.connection;
+    case PageKind.AddComputer:
+      return Words.join.addComputer;
+    case PageKind.AddDevice:
+      return Words.join.add;
     default:
       return W.settings;
   }
@@ -82,6 +114,33 @@ function NavRow(name: string, now: string, tap: () => void) {
   .width('100%')
   .constraintSize({ minHeight: 56 })
   .padding({ left: 18, right: 12 })
+  .onClick(tap)
+}
+
+/** A row that opens a page, with its mark first: the ways to add a computer or a device. */
+@Builder
+function IconNavRow(icon: Resource, name: string, tap: () => void) {
+  Row({ space: 14 }) {
+    Glyph(icon, 24, Palette.signal)
+    Text(name).fontSize(17).fontFamily(Inter.regular).fontColor(Palette.ink).maxLines(1).layoutWeight(1)
+    Glyph($r('app.media.ic_chevron_right'), 22, Palette.soft)
+  }
+  .width('100%')
+  .constraintSize({ minHeight: 56 })
+  .padding({ left: 18, right: 12 })
+  .onClick(tap)
+}
+
+/** A row that does something at once, with its mark first: scan, paste, invite. */
+@Builder
+function IconRow(icon: Resource, name: string, tap: () => void) {
+  Row({ space: 14 }) {
+    Glyph(icon, 24, Palette.signal)
+    Text(name).fontSize(17).fontFamily(Inter.regular).fontColor(Palette.signal).maxLines(1).layoutWeight(1)
+  }
+  .width('100%')
+  .constraintSize({ minHeight: 56 })
+  .padding({ left: 18, right: 18 })
   .onClick(tap)
 }
 
@@ -184,6 +243,8 @@ export struct Settings {
   @Event closed: () => void = () => {};
   @Local pages: Array<Page> = [new Page(PageKind.List)];
   @Local pasting: boolean = false;
+  /** What the paste sheet is for: a pairing link, or an invitation. */
+  @Local pasteTitle: string = Words.join.paste;
 
   aboutToAppear(): void {
     this.radio!.desk.settingsOpen(true);
@@ -270,6 +331,11 @@ export struct Settings {
 
           Column() {
             NavRow(W.codingAgents, this.radio.view.tools.map((t) => t.name).join(', '), () => this.open(new Page(PageKind.Tools)))
+            // the accounts those agents run under, on each computer
+            if (this.radio.view.paired && !this.radio.view.demo) {
+              RowRule()
+              NavRow(W.accounts, '', () => this.open(new Page(PageKind.Accounts)))
+            }
           }
           .width('100%').margin({ top: 20 }).borderRadius(26).backgroundColor(Palette.sheetCard).clip(true)
 
@@ -279,31 +345,7 @@ export struct Settings {
           .width('100%').margin({ top: 20 }).borderRadius(26).backgroundColor(Palette.sheetCard).clip(true)
           Footer(W.showWholeNote)
 
-          if (this.radio.view.stations.length > 0 && !this.radio.view.demo && this.radio.view.settings !== null) {
-            Heading(W.experimental)
-            Column() {
-              // off until he turns it on; on, his computers are introduced to each other
-              SwitchRow(W.peers, this.radio.view.settings.peers, (on: boolean) => {
-                this.radio!.desk.setPeers(on);
-                this.radio!.refresh();
-              })
-              if (this.radio.view.settings.peers) {
-                RowRule()
-                SwitchRow(W.peersStart, this.radio.view.settings.peersStart, (on: boolean) => {
-                  this.radio!.desk.setPeersStart(on);
-                  this.radio!.refresh();
-                })
-                RowRule()
-                SwitchRow(W.peersMove, this.radio.view.settings.peersMove, (on: boolean) => {
-                  this.radio!.desk.setPeersMove(on);
-                  this.radio!.refresh();
-                })
-              }
-            }
-            .width('100%').margin({ top: 20 }).borderRadius(26).backgroundColor(Palette.sheetCard).clip(true)
-          }
-
-          // his computers, each with an x to forget it, and the way to pair another under them
+          // his computers, each with its picture and an x to forget it, and the way to pair another under them
           Heading(W.computers)
           Column() {
             if (this.radio.view.severalComputers) {
@@ -320,9 +362,14 @@ export struct Settings {
               RowRule()
             }
             ForEach(this.radio.view.stations, (c: DeskComputer) => {
-              Row() {
-                Text(c.name).fontSize(17).fontFamily(Inter.regular).fontColor(Palette.ink).maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+              Row({ space: 12 }) {
+                // its name and the picture it is drawn with, which opens a grid to pick another
+                PictureRow({
+                  computer: c, picked: (p: ComputerPicture) => {
+                    this.radio!.desk.setComputerPicture(c.id, p);
+                    this.radio!.refresh();
+                  }
+                })
                 if (!this.radio!.view!.demo) {
                   Stack() {
                     Glyph($r('app.media.ic_close'), 14, Palette.soft)
@@ -336,38 +383,11 @@ export struct Settings {
                 }
               }
               .width('100%')
-              .constraintSize({ minHeight: 56 })
               .padding({ left: 18, right: 10 })
               RowRule()
-            }, (c: DeskComputer) => c.id + c.name)
-            // the camera takes the code `airband pair` shows, and the one another of his airband apps shows
-            Row({ space: 16 }) {
-              Glyph($r('app.media.ic_qr_scan'), 26, Palette.signal)
-              Text(Words.join.add).fontSize(17).fontFamily(Inter.semibold).fontColor(Palette.signal)
-            }
-            .width('100%')
-            .constraintSize({ minHeight: 56 })
-            .padding({ left: 18, right: 18 })
-            .onClick(() => Platform.scan(this.radio!))
-            RowRule()
-            // the other way in, for a link sent to the phone: smaller, under the scan
-            Text(Words.desk.pasteLink).fontSize(15).fontFamily(Inter.regular).fontColor(Palette.soft)
-              .width('100%').constraintSize({ minHeight: 52 }).padding({ left: 18, right: 18 })
-              .onClick(() => {
-                this.pasting = true;
-              })
-            // an invitation for a new device to scan, or paste: this one adds it to his computers
-            if (this.radio.view.stations.length > 0 && !this.radio.view.demo) {
-              RowRule()
-              Row({ space: 16 }) {
-                Glyph($r('app.media.ic_phone'), 26, Palette.signal)
-                Text(Words.join.pairNew).fontSize(17).fontFamily(Inter.semibold).fontColor(Palette.signal)
-              }
-              .width('100%')
-              .constraintSize({ minHeight: 56 })
-              .padding({ left: 18, right: 18 })
-              .onClick(() => this.open(new Page(PageKind.Invite)))
-            }
+            }, (c: DeskComputer) => c.id + c.name + c.picture.toString())
+            // the ways to pair another computer (`airband pair`), on a page of their own
+            IconNavRow($r('app.media.ic_add'), Words.join.addComputer, () => this.open(new Page(PageKind.AddComputer)))
             if (this.radio.view.demo) {
               RowRule()
               Text(W.leaveDemo).fontSize(17).fontFamily(Inter.regular).fontColor(Palette.red)
@@ -377,15 +397,53 @@ export struct Settings {
                   this.closed();
                 })
             }
+            this.notice()
           }
           .width('100%').margin({ top: 20 }).borderRadius(26).backgroundColor(Palette.sheetCard).clip(true)
           if (this.radio.view.severalComputers) {
             Footer(W.mainComputerNote)
           }
-          Footer(Words.desk.howToPairBefore + Words.desk.pairCommand + Words.desk.howToPairAfter + ' ' + W.keepLinkPrivate)
+
+          // his airband apps (this one, his phones, the Mac and PC apps), and the ways to add another
+          Heading(Words.join.devices)
+          Column() {
+            if (this.radio.view.paired && !this.radio.view.demo) {
+              NavRow(Words.join.clients, '', () => this.open(new Page(PageKind.Clients)))
+              RowRule()
+            }
+            IconNavRow($r('app.media.ic_add'), Words.join.add, () => this.open(new Page(PageKind.AddDevice)))
+          }
+          .width('100%').margin({ top: 20 }).borderRadius(26).backgroundColor(Palette.sheetCard).clip(true)
+
           if (this.radio.view.paired && !this.radio.view.demo) {
             Column() {
-              NavRow(Words.join.clients, '', () => this.open(new Page(PageKind.Clients)))
+              NavRow(W.connection, '', () => this.open(new Page(PageKind.Connection)))
+            }
+            .width('100%').margin({ top: 20 }).borderRadius(26).backgroundColor(Palette.sheetCard).clip(true)
+          }
+
+          if (this.radio.view.stations.length > 0 && !this.radio.view.demo && this.radio.view.settings !== null) {
+            Heading(W.experimental)
+            Column() {
+              // off until he turns it on; on, his computers are introduced to each other
+              SwitchRow(W.peers, this.radio.view.settings.peers, (on: boolean) => {
+                this.radio!.desk.setPeers(on);
+                this.radio!.refresh();
+              })
+              if (this.radio.view.settings.peers) {
+                RowRule()
+                // off until he turns it on; on, an agent there is started without a card (his chat still says so)
+                SwitchRow(W.peersStart, this.radio.view.settings.peersStart, (on: boolean) => {
+                  this.radio!.desk.setPeersStart(on);
+                  this.radio!.refresh();
+                })
+                RowRule()
+                // off until he turns it on; on, a session can be moved from one computer to another
+                SwitchRow(W.peersMove, this.radio.view.settings.peersMove, (on: boolean) => {
+                  this.radio!.desk.setPeersMove(on);
+                  this.radio!.refresh();
+                })
+              }
             }
             .width('100%').margin({ top: 20 }).borderRadius(26).backgroundColor(Palette.sheetCard).clip(true)
           }
@@ -395,11 +453,7 @@ export struct Settings {
               Text(this.radio.view.settings.contact.text.label)
                 .fontSize(16).fontFamily(Inter.semibold).fontColor(Palette.signal).textAlign(TextAlign.Center)
                 .height(46).layoutWeight(1).borderRadius(23).backgroundColor(alpha(Palette.signal, 0.25))
-                .onClick(() => {
-                  const note = this.radio!.view!.settings!.contact!.text;
-                  Platform.open(this.radio!.abilityContext(),
-                    'sms:' + encodeURIComponent(note.to) + '?body=' + encodeURIComponent(note.body));
-                })
+                .onClick(() => writeTo(this.radio!, this.radio!.view!.settings!.contact!.text))
               if (this.radio.view.settings.contact.whatsapp !== null) {
                 Text(this.radio.view.settings.contact.whatsapp.label)
                   .fontSize(16).fontFamily(Inter.semibold).fontColor(Palette.signal).textAlign(TextAlign.Center)
@@ -429,6 +483,81 @@ export struct Settings {
       // scrolls on under the home bar, its end lifted clear of it
       .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
     }
+  }
+
+  /** What he must be told, under the ways to pair: what went wrong with a link or a code. */
+  @Builder
+  notice() {
+    if (this.radio !== null && this.radio.notice !== null) {
+      Text(this.radio.notice.text).fontSize(15).fontFamily(Inter.regular)
+        .fontColor(this.radio.notice.level == NoteLevel.Error ? Palette.red : Palette.soft)
+        .width('100%').padding({ left: 18, right: 18, top: 10, bottom: 12 })
+    }
+  }
+
+  paste(title: string): void {
+    this.pasteTitle = title;
+    this.pasting = true;
+  }
+
+  /**
+   * Add a computer: one `airband pair` was run on. The camera reads the code it shows, or the link it prints is
+   * pasted. Paired, Settings closes.
+   */
+  @Builder
+  addComputer() {
+    Scroll() {
+      Column() {
+        Column() {
+          IconRow($r('app.media.ic_qr_scan'), Words.join.scan, () => Platform.scan(this.radio!))
+          RowRule()
+          IconRow($r('app.media.ic_content_paste'), Words.join.paste, () => this.paste(Words.join.paste))
+          this.notice()
+        }
+        .width('100%').margin({ top: 20 }).borderRadius(26).backgroundColor(Palette.sheetCard).clip(true)
+        Footer(Words.desk.howToPairBefore + Words.desk.pairCommand + Words.desk.howToPairAfter)
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .padding({ left: 16, right: 16, top: 8, bottom: 64 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.Top)
+    .scrollBar(BarState.Off)
+  }
+
+  /**
+   * Add a device: another of his airband apps. From here, an invitation for the new one, while one of his computers
+   * is paired; on the new one, the code the other shows is scanned, or the invitation pasted.
+   */
+  @Builder
+  addDevice() {
+    Scroll() {
+      Column() {
+        if (this.radio !== null && this.radio.view !== null && this.radio.view.stations.length > 0 && !this.radio.view.demo) {
+          Column() {
+            IconRow($r('app.media.ic_person_add'), Words.join.pairNew, () => this.open(new Page(PageKind.Invite)))
+          }
+          .width('100%').margin({ top: 20 }).borderRadius(26).backgroundColor(Palette.sheetCard).clip(true)
+        }
+        Column() {
+          // the code a new device shows: this phone adds it to every computer it has
+          IconRow($r('app.media.ic_qr_scan'), Words.join.scan, () => Platform.scan(this.radio!))
+          RowRule()
+          IconRow($r('app.media.ic_content_paste'), Words.join.pasteInvite, () => this.paste(Words.join.pasteInvite))
+          this.notice()
+        }
+        .width('100%').margin({ top: 20 }).borderRadius(26).backgroundColor(Palette.sheetCard).clip(true)
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .padding({ left: 16, right: 16, top: 8, bottom: 64 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.Top)
+    .scrollBar(BarState.Off)
   }
 
   @Builder
@@ -481,6 +610,14 @@ export struct Settings {
             }
             .width('100%')
           }
+          // his accounts are asked of every computer again from here
+          if (this.page().kind == PageKind.Accounts || this.page().kind == PageKind.ComputerAccounts) {
+            Row() {
+              Blank()
+              CheckAgain({ radio: this.radio })
+            }
+            .width('100%')
+          }
         }
         .width('100%')
         .height(56)
@@ -506,6 +643,18 @@ export struct Settings {
           .align(Alignment.Top)
         } else if (this.page().kind == PageKind.Clients) {
           ClientsPage({ radio: this.radio }).layoutWeight(1)
+        } else if (this.page().kind == PageKind.Accounts) {
+          AccountsPage({
+            radio: this.radio, opened: (station: string, name: string) => this.open(Page.computer(station, name))
+          })
+        } else if (this.page().kind == PageKind.ComputerAccounts) {
+          ComputerAccountsPage({ radio: this.radio, station: this.page().station })
+        } else if (this.page().kind == PageKind.Connection) {
+          ConnectionPage({ radio: this.radio })
+        } else if (this.page().kind == PageKind.AddComputer) {
+          this.addComputer()
+        } else if (this.page().kind == PageKind.AddDevice) {
+          this.addDevice()
         } else if (this.page().kind == PageKind.Thanks) {
           Scroll() {
             Text(this.thanks()).fontSize(14).fontFamily(Inter.regular).fontColor(Palette.soft)
@@ -539,8 +688,12 @@ export struct Settings {
   @Builder
   pasteSheet() {
     PasteSheet({
-      radio: this.radio, closed: () => {
+      radio: this.radio, title: this.pasteTitle, closed: () => {
         this.pasting = false;
+        // paired: Settings closes, unless an adding is now shown over it
+        if (this.radio!.join === null) {
+          this.closed();
+        }
       }
     })
   }

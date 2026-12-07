@@ -2,11 +2,13 @@
 // of that job's Settings page. What can be chosen, how each stands and the words for each job are the core's.
 import {
   Choice, ChoiceJob, ChoicePlace, ChoiceState, ChoiceState_CannotRun, ChoiceState_Working, ChoiceState_Failed,
-  ChoiceState_NotReady, ChoiceState_NeedsDownload, ChoiceState_Stale, CodingTool, DeskJob, ServiceAsk, VoiceChoice
+  ChoiceState_NotReady, ChoiceState_NeedsDownload, ChoiceState_Stale, CodingTool, ContactNote, DeskJob, ServiceAsk,
+  VoiceChoice
 } from '../core/airband_radio';
 import { Radio } from '../core/Radio';
-import { Palette, Inter } from '../core/Theme';
+import { Palette, Inter, Words } from '../core/Theme';
 import { Glyph } from './Marks';
+import { ContactRow } from './Contact';
 
 /** On the first run a choice is noted and fetched at the end; in Settings it is asked about, then made at once. */
 export enum ChoiceMode {
@@ -495,11 +497,22 @@ export struct ChoicePicker {
             this.more = true;
           })
       }
+      ContactRow({ radio: this.radio, note: this.contact() })
       if (this.wrong !== null) {
         Text(this.wrong).fontSize(13).fontFamily(Inter.regular).fontColor(Palette.red)
       }
     }
     .width('100%')
+  }
+
+  /** Who to write to about this job's choices, as the core says. */
+  contact(): ContactNote | null {
+    const r = this.radio;
+    if (r === null || r.view === null || r.view.settings === null) {
+      return null;
+    }
+    const j = r.view.settings.jobs.find((j: DeskJob) => j.job == this.job);
+    return j === undefined ? null : j.contact;
   }
 }
 
@@ -519,6 +532,53 @@ function stateKey(s: ChoiceState): string {
 export struct ToolsPicker {
   @Param radio: Radio | null = null;
   @Param single: boolean = false;
+  /** He has been asked which sign-in writes his summaries, and the core still asks. */
+  private asked: boolean = false;
+  /** The app's one radio, watched for the core asking which sign-in. */
+  @Local watched: Radio = Radio.get();
+
+  aboutToAppear(): void {
+    this.askSignIn();
+  }
+
+  @Monitor('watched.view')
+  viewChanged(): void {
+    this.askSignIn();
+  }
+
+  /**
+   * Settings: more than one of his coding tools can write his summaries with their sign-in and none is chosen for
+   * it: he is asked which, once each time the core starts asking.
+   */
+  askSignIn(): void {
+    const v = this.radio !== null ? this.radio.view : null;
+    const s = v !== null ? v.settings : null;
+    if (this.single || s === null || !s.summaryTool.ask) {
+      this.asked = false;
+      return;
+    }
+    if (this.asked) {
+      return;
+    }
+    this.asked = true;
+    const can = s.summaryTool.can;
+    const sheets: Array<SheetInfo> = s.codingTools.filter((t: CodingTool) => can.includes(t.id))
+      .map((t: CodingTool): SheetInfo => {
+        const pick: SheetInfo = {
+          title: t.name, action: () => {
+            this.radio!.desk.setSummaryTool(t.id);
+            this.radio!.refresh();
+          }
+        };
+        return pick;
+      });
+    ActionSheet.show({
+      title: Words.settings.whichSignIn,
+      message: '',
+      sheets: sheets,
+      backgroundColor: Palette.card
+    });
+  }
 
   build() {
     if (this.radio !== null && this.radio.view !== null && this.radio.view.settings !== null) {
@@ -544,6 +604,7 @@ export struct ToolsPicker {
             }
           })
         }, (tool: CodingTool) => tool.id + (this.radio!.view!.settings!.tools.includes(tool.id) ? '+' : '-'))
+        ContactRow({ radio: this.radio, note: this.radio.view.settings.toolsContact })
       }
       .width('100%')
     }
