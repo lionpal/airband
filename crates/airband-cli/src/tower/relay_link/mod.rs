@@ -109,6 +109,14 @@ impl Served {
     }
 }
 
+/// A linked computer's channel toward this one served on this tower's addresses on his networks, as it is once
+/// the tower serves it: for a test that reaches it straight, with no relay.
+#[cfg(test)]
+pub(in crate::tower) fn serve_straight(app: &Arc<App>, peer: &crate::config::Peer) {
+    let serve = Serve::new(app, None, &Wanted::Peer(peer.clone()), crate::tower::http::router(app.clone()), Handle::current()).unwrap();
+    app.served.insert(serve.keys.channel.clone(), serve);
+}
+
 #[derive(Clone)]
 struct Serve {
     app: Arc<App>,

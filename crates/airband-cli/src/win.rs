@@ -6,8 +6,8 @@ use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::{FromRawHandle, RawHandle};
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_PIPE_CONNECTED, FILETIME, GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree};
-use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1, SE_KERNEL_OBJECT};
-use windows_sys::Win32::Security::{GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser};
+use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT, SE_KERNEL_OBJECT, SetNamedSecurityInfoW};
+use windows_sys::Win32::Security::{ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser};
 use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
 use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject};
 use windows_sys::Win32::System::Pipes::{ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeServerProcessId, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES};
@@ -102,6 +102,33 @@ impl Drop for OnlyMe {
 }
 // SAFETY: the descriptor is only read once made, and freed once
 unsafe impl Send for OnlyMe {}
+
+/// Make a file only this account can open, as mode 600 makes one on unix: its list of who may open it names this
+/// account alone, and nothing it is in passes it more. For a file that holds a secret, done before any of the
+/// secret is written into it.
+pub(crate) fn only_me(path: &std::path::Path) -> Result<(), String> {
+    let sid = user_sid()?;
+    let sddl = wide(format!("D:P(A;;FA;;;{sid})"));
+    let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: the text ends in a nul; the descriptor Windows makes is read here and given back to it below
+    if unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut descriptor, std::ptr::null_mut()) } == 0 {
+        return Err(failed("cannot say who may open the file"));
+    }
+    let (mut present, mut defaulted, mut dacl): (windows_sys::core::BOOL, windows_sys::core::BOOL, *mut ACL) = (0, 0, std::ptr::null_mut());
+    let name = wide(path.as_os_str());
+    // SAFETY: the descriptor was made above and is valid until freed; the list it holds is read from it while it is
+    let set = unsafe {
+        let read = GetSecurityDescriptorDacl(descriptor, &mut present, &mut dacl, &mut defaulted) != 0 && present != 0;
+        let set = if read { SetNamedSecurityInfoW(name.as_ptr(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, std::ptr::null_mut(), std::ptr::null_mut(), dacl, std::ptr::null()) } else { u32::MAX };
+        LocalFree(descriptor);
+        set
+    };
+    match set {
+        0 => Ok(()),
+        u32::MAX => Err(failed("cannot read who may open the file")),
+        code => Err(format!("cannot say who may open the file: {}", std::io::Error::from_raw_os_error(code as i32))),
+    }
+}
 
 /// A named pipe only this account can open, from this computer only: what a holder listens on, as a socket
 /// file of mode 600 is on unix. The name is the holder's while it runs: one instance is always waiting, so no

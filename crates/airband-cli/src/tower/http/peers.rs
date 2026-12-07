@@ -47,7 +47,8 @@ pub(super) async fn peer_change(State(app): State<Arc<App>>, Sent(change): Sent<
 
 /// An agent here sends a message to an agent on another of his computers: answered at once with its task.
 pub(super) async fn agent_send(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::Send>) -> Answer<agent::at::Send> {
-    if ask.text.trim().is_empty() {
+    // words, files or both: a message with files needs no words
+    if ask.text.trim().is_empty() && ask.files.is_empty() {
         return Err(bad("there is nothing to send"));
     }
     Ok(Json(super::super::peers::send(&app, ask).await))
@@ -59,6 +60,15 @@ pub(super) async fn agent_share(State(app): State<Arc<App>>, Sent(ask): Sent<age
         return Err(bad("name at least one file to send"));
     }
     Ok(Json(super::super::sent::share(&app, ask).await))
+}
+
+/// Files to go back with the answer an agent here is writing to another agent's task
+/// ([`crate::tower::peers::files`]).
+pub(super) async fn agent_answer_files(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::AnswerFiles>) -> Answer<agent::at::AnswerFiles> {
+    if ask.files.is_empty() {
+        return Err(bad("name at least one file to send"));
+    }
+    Ok(Json(super::super::peers::files::answer_files(&app, ask).await))
 }
 
 /// This computer and his other computers, and their agents.

@@ -23,6 +23,7 @@ pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) ->
     let route = (call.method, call.path.as_str());
     let a2a_route = (<peer::at::A2a as Endpoint>::METHOD, <peer::at::A2a as Endpoint>::PATH);
     let cards_route = (<peer::at::Cards as Endpoint>::METHOD, <peer::at::Cards as Endpoint>::PATH);
+    let file_route = (<peer::at::File as Endpoint>::METHOD, <peer::at::File as Endpoint>::PATH);
     // a session moving to the computer that asks: answered only while he lets this one give them away
     if let Some(answer) = moving::answer(app, pair, call).await {
         return (200, answer);
@@ -31,7 +32,7 @@ pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) ->
     if let Some(answer) = defaults::answer(app, pair, call) {
         return (200, answer);
     }
-    if route != a2a_route && route != cards_route {
+    if route != a2a_route && route != cards_route && route != file_route {
         return refused(Shut::NotForPeers.refusal());
     }
     if !matches!(peer::SPEAKS.read(&call.schema), airband_core::schema::Said::Speaks(_)) {
@@ -39,6 +40,14 @@ pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) ->
     }
     if route == cards_route {
         return (200, serde_json::to_value(cards(app)).unwrap_or_default());
+    }
+    // a part of a file this computer offered the one asking, and nothing else
+    if route == file_route {
+        let Ok(ask) = serde_json::from_value::<airband_core::peer::files::FilePartAsk>(call.body.clone()) else { return refused(Refusal::Gone) };
+        return match files::serve(app, pair, &ask) {
+            Ok(part) => (200, serde_json::to_value(part).unwrap_or_default()),
+            Err(no) => refused(no),
+        };
     }
     let Ok(request) = serde_json::from_value::<a2a::Request>(call.body.clone()) else {
         // an id it carries is answered under; one with none is answered as JSON-RPC answers that
@@ -63,7 +72,8 @@ fn cards(app: &App) -> peer::Cards {
     let tower = app.store.tower_id(&crate::vault::machine_digest()).unwrap_or_default();
     let inner = app.read();
     let agents = inner.sessions.iter().map(|s| peer::Card { agent: s.agent.id.clone(), callsign: s.callsign.text(), team: inner.team_name(&s.team).unwrap_or_default().to_string(), working: !s.waiting }.a2a(&tower)).collect();
-    peer::Cards { computer: config::station(&app.cfg()), agents }
+    let direct = crate::lock::held(&app.listening).iter().map(|a| config::direct_url(*a, app.cfg().port)).collect();
+    peer::Cards { computer: config::station(&app.cfg()), agents, direct }
 }
 
 /// Who a name finds here: the one agent it names, or the one agent of the team it names, or a team to start one
@@ -148,12 +158,24 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
         let t = task_of(&id, &thread, TaskState::Rejected, None, &note);
         app.peers.with(|st| {
             let rev = st.next_rev();
-            st.inbound.insert(id.clone(), Inbound { pair: pair.into(), thread: thread.clone(), from: from.clone(), words: String::new(), message: message.message_id.clone(), agent: None, state: TaskState::Rejected, note, reply: None, receipt: None, permit: None, rev });
+            st.inbound.insert(id.clone(), Inbound { pair: pair.into(), thread: thread.clone(), from: from.clone(), words: String::new(), message: message.message_id.clone(), agent: None, state: TaskState::Rejected, note, reply: None, receipt: None, permit: None, answer_files: Vec::new(), rev });
         });
         Ok(t)
     };
     if !peer::hop_allowed(from.hop) {
         return rejected(Refused::HopLimit { hop: from.hop });
+    }
+    // the files it names: no more, and none larger, than one message carries
+    let attached = message.said_by::<airband_core::peer::files::Attached>(airband_core::peer::files::FILES).map(|a| a.files).unwrap_or_default();
+    if let Some(past) = attached.get(airband_core::agent::SHARE_MOST) {
+        return rejected(Refused::File { file: past.name.clone(), why: airband_core::agent::NotShared::TooMany });
+    }
+    if let Some(large) = attached.iter().find(|f| f.bytes > airband_core::peer::files::FILE_MOST) {
+        return rejected(Refused::File { file: large.name.clone(), why: airband_core::agent::NotShared::TooLarge });
+    }
+    let bytes: u64 = attached.iter().map(|f| f.bytes).sum();
+    if bytes > airband_core::peer::files::TRANSFER_MOST {
+        return rejected(Refused::TooMuch { bytes, most: airband_core::peer::files::TRANSFER_MOST });
     }
     if app.peers.look(|st| st.stopped.contains(&thread)) {
         return rejected(Refused::Stopped);
@@ -175,31 +197,57 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
             (None, Some((place, team))) => (format!("a new agent in {}", place.name), Some(team.clone())),
             (None, None) => (String::new(), None),
         };
-        line(&mut inner, &message.message_id, team, &words, peer_line(&thread, agent.as_deref(), false, there_end(&from.computer, &from.callsign, Some(&from.agent)), here_end(&station, &name, agent.as_deref())));
+        let (writer, reader) = (there_end(&from.computer, &from.callsign, Some(&from.agent)), here_end(&station, &name, agent.as_deref()));
+        let transfer = files::transfer(&writer, &reader, &attached, false);
+        line_with(&mut inner, &message.message_id, team, &words, peer_line(&thread, agent.as_deref(), false, writer, reader), transfer, Vec::new());
     }
     let callsign = agent.as_ref().and_then(|a| here_name(&app.read(), a));
     // started by itself when he lets agents start agents; otherwise his card asks him first
     let by_itself = app.cfg().peers_start;
     let note = Note { hop: from.hop, agent: callsign, waiting: start.as_ref().filter(|_| !by_itself).map(|_| Waiting::StartCard), ..Note::default() };
-    log(format!("{}: a message from another computer, task {} ({} characters, hop {})", tag(pair), short_id(&id), words.chars().count(), from.hop));
+    log(format!("{}: a message from another computer, task {} ({} characters, hop {}{})", tag(pair), short_id(&id), words.chars().count(), from.hop, files::count(&attached)));
     let t = task_of(&id, &thread, TaskState::Submitted, None, &note);
     app.peers.with(|st| {
         let rev = st.next_rev();
-        st.inbound.insert(id.clone(), Inbound { pair: pair.into(), thread: thread.clone(), from: from.clone(), words: words.clone(), message: message.message_id.clone(), agent: agent.clone(), state: TaskState::Submitted, note, reply: None, receipt: None, permit: None, rev });
+        st.inbound.insert(id.clone(), Inbound { pair: pair.into(), thread: thread.clone(), from: from.clone(), words: words.clone(), message: message.message_id.clone(), agent: agent.clone(), state: TaskState::Submitted, note, reply: None, receipt: None, permit: None, answer_files: Vec::new(), rev });
     });
     let framed = deliver::from_teammate(&from.callsign, &from.computer, &words);
+    let (app2, id2, pair2) = (app.clone(), id.clone(), pair.to_string());
     match (agent, start) {
         (Some(agent), _) => {
-            let (app2, id2) = (app.clone(), id.clone());
             app.tasks.now("a message from another computer", async move {
+                // the files it carried are here, each checked, before its words go: the agent is told where
+                let Some(framed) = with_files(&app2, &pair2, &id2, &attached, framed).await else { return };
                 let how = hand(&app2, Pending { agent, words: framed, line: message.message_id.clone(), turn: Turn::of(&from, &thread), task: Some(id2.clone()) }).await;
                 handed(&app2, &id2, how);
             });
         }
-        (None, Some((place, team))) => cards::start_for(app, &id, cards::Start { place, team, by_itself }, &from, &thread, framed, message.message_id.clone()),
+        (None, Some((place, team))) if attached.is_empty() => cards::start_for(app, &id, cards::Start { place, team, by_itself }, &from, &thread, framed, message.message_id.clone()),
+        (None, Some((place, team))) => {
+            app.tasks.now("a message from another computer, with files", async move {
+                let Some(framed) = with_files(&app2, &pair2, &id2, &attached, framed).await else { return };
+                cards::start_for(&app2, &id2, cards::Start { place, team, by_itself }, &from, &thread, framed, message.message_id.clone());
+            });
+        }
         (None, None) => {}
     }
     Ok(t)
+}
+
+/// A message's words with where the files it carried are kept here. Files that could not all be had end the task
+/// failed, and nothing is delivered.
+async fn with_files(app: &Arc<App>, pair: &str, task: &str, attached: &[airband_core::peer::files::PeerFile], framed: String) -> Option<String> {
+    if attached.is_empty() {
+        return Some(framed);
+    }
+    match files::fetch(app, pair, task, attached).await {
+        Ok(kept) => Some(format!("{framed}{}", files::told(&kept, false))),
+        Err(why) => {
+            log(format!("{}: the files for task {} did not come: {}", tag(pair), short_id(task), airband_core::prose::clip(&why, 120)));
+            handed(app, task, Handed::Failed);
+            None
+        }
+    }
 }
 
 /// `GetTask`: a task of this pair's.

@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 
 pub mod a2a;
+pub mod files;
 pub mod moving;
 
 /// The versions of this protocol this build reads.
@@ -61,6 +62,8 @@ pub mod at {
         A2a: Post "/v1/peer/a2a", Nothing, super::a2a::Request => super::a2a::Response;
         /// One card for each agent on this computer.
         Cards: Get "/v1/peer/cards", Nothing, Nothing => super::Cards;
+        /// One part of a file this computer offered the one asking, with a message or an answer ([`super::files`]).
+        File: Post "/v1/peer/file", Nothing, super::files::FilePartAsk => crate::radio::PicturePart;
     }
 }
 
@@ -238,6 +241,19 @@ pub enum Refused {
     NotStarted,
     /// The agent's tool turned the message away.
     TurnedAway,
+    /// A file it names cannot go: which, as the agent named it, and why (`too_large`: past
+    /// [`files::FILE_MOST`]). Nothing was sent.
+    File { file: String, why: crate::agent::NotShared },
+    /// Its files together are more than one message carries ([`files::TRANSFER_MOST`]): how many bytes they are,
+    /// and the most. Nothing was sent.
+    TooMuch { bytes: u64, most: u64 },
+    /// It is a secret transfer (marked so, or naming a file from where his secrets live) and gives no reason for
+    /// him to read on the card. Nothing was sent.
+    NeedsReason,
+    /// It has neither words nor files.
+    Empty,
+    /// He did not allow the secret transfer, or his card ran out first. Nothing was sent.
+    NotApproved,
 }
 
 /// Where a task stands beyond its A2A state: why it was refused, or what it waits on. On its metadata under
@@ -266,6 +282,9 @@ pub enum Waiting {
     Queued,
     /// The agent is not running: a card on his phone asks whether to start one.
     StartCard,
+    /// It names a file from where his secrets live: a card on his phone asks whether that one may go, and nothing
+    /// is sent until he answers.
+    Approval,
 }
 
 /// `GET /v1/peer/cards`: this computer, and one card for each of its agents.
@@ -274,6 +293,10 @@ pub struct Cards {
     /// This computer's station.
     pub computer: String,
     pub agents: Vec<a2a::AgentCard>,
+    /// Where this computer takes the pair's sealed calls straight, on his own networks (a private network's
+    /// address, and his local network's with `airband lan`): the other computer tries these before the relay.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub direct: Vec<String>,
 }
 
 /// What a card says of an agent beyond A2A's fields: on its capabilities, under [`TEAMMATE`].
@@ -357,6 +380,8 @@ pub mod local {
     pub struct Send {
         pub from: Sender,
         pub to: Address,
+        /// Its words: none when it carries files.
+        #[serde(default)]
         pub text: String,
         /// The thread it goes on (A2A's `contextId`): a new one when not given.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -365,11 +390,23 @@ pub mod local {
         /// ([`super::Teammate::start`]).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pub start: bool,
+        /// Files to go with it, each by its path on this computer, whole or from the agent's folder
+        /// ([`super::files`]): up to [`crate::agent::SHARE_MOST`].
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub files: Vec<String>,
+        /// Why a secret transfer must go: with it, the transfer waits for his approval on his phone; without, it
+        /// is refused. Only his answer there lets it go.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub reason: Option<String>,
+        /// The sending agent marks its files secret: the transfer is a secret one, as one that names a file from
+        /// where his secrets live is, whatever the files are.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub secret: bool,
     }
 
     impl std::fmt::Debug for Send {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.debug_struct("Send").field("from", &self.from).field("to", &self.to).field("text", &crate::redact::Withheld(&self.text)).field("thread", &self.thread).field("start", &self.start).finish()
+            f.debug_struct("Send").field("from", &self.from).field("to", &self.to).field("text", &crate::redact::Withheld(&self.text)).field("thread", &self.thread).field("start", &self.start).field("files", &self.files.len()).field("secret", &self.secret).finish()
         }
     }
 
@@ -385,6 +422,9 @@ pub mod local {
         pub reply: Option<String>,
         #[serde(default)]
         pub note: Note,
+        /// The files that came with the answer, where they were kept on this computer.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub files: Vec<String>,
     }
 
     impl std::fmt::Debug for TaskView {

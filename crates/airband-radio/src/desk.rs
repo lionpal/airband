@@ -71,6 +71,8 @@ pub use opened::*;
 mod paste;
 pub use paste::DeskPasted;
 mod peers;
+mod peer_files;
+pub use peer_files::*;
 mod pins;
 mod pairing;
 pub use pairing::{KeptLinks, LinksNow};

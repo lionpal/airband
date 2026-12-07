@@ -504,6 +504,8 @@ pub mod at {
         Move: Post "/v1/agent/move", Nothing, crate::peer::local::Move => crate::peer::local::Moved;
         /// Files an agent sends him on purpose ([`Share`]).
         Share: Post "/v1/agent/share", Nothing, super::Share => super::Shared;
+        /// Files to go back with the answer an agent here is writing to another agent's task.
+        AnswerFiles: Post "/v1/agent/answer-files", Nothing, crate::peer::files::AnswerFiles => crate::peer::files::AnswerTaken;
     }
 }
 

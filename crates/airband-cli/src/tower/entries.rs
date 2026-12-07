@@ -114,6 +114,13 @@ pub(super) struct Entry {
     /// Kept only while the tower runs, as the conversations themselves are (`peers::State`).
     #[serde(default, skip)]
     pub(super) peer: Option<airband_core::radio::PeerLine>,
+    /// The files a message between agents carried, who sent them and to whom (`peers::files`). Kept only while the
+    /// tower runs, as the line's conversation is.
+    #[serde(default, skip)]
+    pub(super) transfer: Option<airband_core::peer::files::PeerTransfer>,
+    /// It is the card that asks him to let one secret file go to another agent: what it names, typed.
+    #[serde(default, skip)]
+    pub(super) secret_send: Option<airband_core::peer::files::SecretSend>,
     /// Its agent's own words that ended a turn answering an agent on another of his computers: they go back to
     /// that agent as its answer ([`super::peers::turn_ended`]). Between agents, so a note to him, never a
     /// question of his to answer or a line his words can be read as answering. Kept only while the tower runs,
@@ -446,6 +453,8 @@ impl Inner {
             whole: e.whole,
             // a request for leave that is over: how it ended, typed, for every radio to fold it
             ended: e.leave.as_ref().and_then(|r| r.over()),
+            transfer: e.transfer.clone(),
+            secret_send: e.secret_send.clone(),
             call: e.leave.as_ref().and_then(|r| r.call.clone()),
             account: e.account,
         }

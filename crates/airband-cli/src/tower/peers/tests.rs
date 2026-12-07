@@ -6,7 +6,7 @@ use crate::tower::http::tests::app_on;
 use airband_core::radio::wire::{Method, Refusal, at as radio_at};
 use airband_core::relay::Call;
 
-const SECRET: &str = "5ec0000000000000000000000000000000000000000000000000000000000005";
+pub(super) const SECRET: &str = "5ec0000000000000000000000000000000000000000000000000000000000005";
 const WORDS: &str = "secret-plan-k7 for the release";
 
 fn tower(name: &str) -> (Arc<App>, Arc<FakeWays>) {
@@ -16,17 +16,17 @@ fn tower(name: &str) -> (Arc<App>, Arc<FakeWays>) {
     (app, ways)
 }
 
-fn pair() -> String {
+pub(super) fn pair() -> String {
     peer::pair_of(SECRET).unwrap()
 }
 
 /// An agent here, checked in with a way to reach it that the stand-in takes.
-fn agent(app: &App, id: &str, cwd: &str) {
+pub(super) fn agent(app: &App, id: &str, cwd: &str) {
     let mut inner = app.change();
     inner.check_in(&airband_core::agent::Agent { cwd: Some(cwd.into()), deliver: Some(Deliver::Command { argv: vec!["true".into()] }), ..crate::adapters::agent_with(id, "test") }).unwrap();
 }
 
-fn call(method: Method, path: &str, body: Value) -> Call {
+pub(super) fn call(method: Method, path: &str, body: Value) -> Call {
     Call { t: now_ms(), id: config::random_hex(6), method, path: path.into(), body, schema: peer::SCHEMA.into(), presence: Default::default() }
 }
 
@@ -169,7 +169,7 @@ async fn turned_off_what_waits_is_let_go_and_the_agent_that_asked_is_told() {
     // a message from the other computer at work here, and one an agent here waits on an answer to
     let t = sent_task(&app, send("shop", 1, WORDS, "th")).await;
     until(|| !crate::lock::held(&ways.0).is_empty()).await;
-    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), to_id: None, thread: "th2".into(), asker: "a1".into(), line: None, state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 }));
+    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), to_id: None, thread: "th2".into(), asker: "a1".into(), line: None, state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 }));
     app.settings.change(|cfg| cfg.peers_on = false).unwrap();
     turned_off(&app);
     assert_eq!(app.peers.look(|st| st.inbound[&t.id].state), TaskState::Canceled);
@@ -185,7 +185,7 @@ async fn turned_off_what_waits_is_let_go_and_the_agent_that_asked_is_told() {
 }
 
 async fn send_local(app: &Arc<App>, from: &str) -> peer::local::TaskView {
-    let ask = peer::local::Send { from: peer::local::Sender { held: None, agent: Some(from.into()), ancestors: Vec::new() }, to: peer::Address::parse("windows/airband").unwrap(), text: WORDS.into(), thread: None, start: false };
+    let ask = peer::local::Send { from: peer::local::Sender { held: None, agent: Some(from.into()), ancestors: Vec::new() }, to: peer::Address::parse("windows/airband").unwrap(), text: WORDS.into(), thread: None, start: false, files: Vec::new(), reason: None, secret: false };
     outbound::send(app, ask).await
 }
 
@@ -306,7 +306,7 @@ async fn an_agents_answer_to_another_computers_agent_is_a_note_never_a_question_
     assert_eq!((kind, between), (Some(Kind::NeedsYou), false));
 }
 
-async fn until(what: impl Fn() -> bool) {
+pub(super) async fn until(what: impl Fn() -> bool) {
     for _ in 0..250 {
         if what() {
             return;
@@ -398,9 +398,9 @@ async fn his_phone_reads_a_conversation_whole_who_asked_whom_in_order_with_each_
     // then it asks back in the same conversation, and is still waiting on the answer
     {
         let mut inner = app.change();
-        line(&mut inner, "m-out", None, "Did the build pass?", peer_line("th1", Some("a1"), false, here_end("mac", "shop", Some("a1")), there_end("windows", "airband", None)));
+        line_with(&mut inner, "m-out", None, "Did the build pass?", peer_line("th1", Some("a1"), false, here_end("mac", "shop", Some("a1")), there_end("windows", "airband", None)), None, Vec::new());
     }
-    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), to_id: None, thread: "th1".into(), asker: "a1".into(), line: Some("m-out".into()), state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, rev: 0 }));
+    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), to_id: None, thread: "th1".into(), asker: "a1".into(), line: Some("m-out".into()), state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 }));
     // and a conversation of its own, which is not in it
     sent_task(&app, send("shop", 1, "elsewhere", "th2")).await;
 
@@ -448,18 +448,18 @@ async fn his_phone_reads_a_conversation_whole_who_asked_whom_in_order_with_each_
 }
 
 /// A tower called `station` linked to one other computer called `other`, with deliveries kept.
-fn tower_linked(name: &str, station: &str, other: &str, side: &str) -> (Arc<App>, Arc<FakeWays>) {
+pub(super) fn tower_linked(name: &str, station: &str, other: &str, side: &str) -> (Arc<App>, Arc<FakeWays>) {
     let ways = Arc::new(FakeWays::default());
     let settings = serde_json::json!({ "station": station, "peers_on": true, "peers": [{ "name": other, "side": side, "secret": SECRET }] });
     (app_on(name, settings, Arc::new(edges::procs::SystemProcs), Some(ways.clone())), ways)
 }
 
-fn as_agent(id: &str) -> peer::local::Sender {
+pub(super) fn as_agent(id: &str) -> peer::local::Sender {
     peer::local::Sender { held: None, agent: Some(id.into()), ancestors: Vec::new() }
 }
 
 async fn send_to(app: &Arc<App>, from: &str, to: peer::Address, words: &str) -> peer::local::TaskView {
-    outbound::send(app, peer::local::Send { from: as_agent(from), to, text: words.into(), thread: None, start: false }).await
+    outbound::send(app, peer::local::Send { from: as_agent(from), to, text: words.into(), thread: None, start: false, files: Vec::new(), reason: None, secret: false }).await
 }
 
 /// The agents on this computer are listed first, marked as here, without the agent that asks; his other
@@ -605,7 +605,7 @@ async fn a_message_between_agents_is_a_quiet_note_still_to_be_summed_up() {
     let long = format!("{WORDS}. Merged the importer. The tests pass. {}", "Then the notes for the release, and the site. ".repeat(12));
     {
         let mut inner = app.change();
-        line(&mut inner, "m-out", None, &long, peer_line("th1", Some("a1"), false, here_end("mac", "shop", Some("a1")), there_end("windows", "airband", None)));
+        line_with(&mut inner, "m-out", None, &long, peer_line("th1", Some("a1"), false, here_end("mac", "shop", Some("a1")), there_end("windows", "airband", None)), None, Vec::new());
     }
     let inner = app.read();
     let e = inner.entry("m-out").unwrap();
