@@ -86,6 +86,8 @@ class Radio private constructor(context: Context) : DeskHost {
         // the newest catalogue of services and models this phone has kept, before anything is listed from it
         loadCatalog(dir.path)
         desk = Desk.open(dir.path, this)
+        // a model's download waits for the network while there is none (Models.kt)
+        NetworkWatch.start(context, desk)
         links(desk.linksRead(kept(pairingLinks(vault))))
     }
 
@@ -328,6 +330,7 @@ class Radio private constructor(context: Context) : DeskHost {
     }
     override fun recordRead(): ByteArray = if (Dev.on) Dev.heard() ?: sound.recordRead() else sound.recordRead()
     override fun recordStop() = sound.recordStop()
+    /// The core runs this phone's models itself (Models.kt): `device` names no engines, so this is never asked.
     override fun runModel(engine: String, folder: String, job: ChoiceJob, input: ByteArray): ByteArray? = null
 
     companion object {
