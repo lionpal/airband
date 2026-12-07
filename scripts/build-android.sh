@@ -4,6 +4,8 @@
 #   scripts/build-android.sh              a debug build of both stores' apps (Play and Huawei)
 #   scripts/build-android.sh --release    signed release bundles, for the stores
 #   scripts/build-android.sh --core       the core and its Kotlin module alone
+#   ORT_WEBGPU=<folder> scripts/build-android.sh ...   with the listening model on the phone's GPU (see
+#                                         scripts/build-onnxruntime-android.sh)
 # Needs: Rust with the aarch64-linux-android and x86_64-linux-android targets, cargo-ndk, the Android SDK
 # (ANDROID_HOME) with its NDK, and a JDK 17 or newer (JAVA_HOME).
 set -e
@@ -23,7 +25,20 @@ features="--features phonon-onnx"
 generated=apps/android/Generated
 rm -rf "$generated" && mkdir -p "$generated"
 # Android 8 (API 26), as the app's minSdk: arm64 for phones, x86_64 for the emulator on a PC
-cargo ndk -t arm64-v8a -t x86_64 -P 26 -o "$generated/jniLibs" build --release -p airband-radio $features
+if [ -z "$ORT_WEBGPU" ]; then
+  cargo ndk -t arm64-v8a -t x86_64 -P 26 -o "$generated/jniLibs" build --release -p airband-radio $features
+else
+  # ORT_WEBGPU=<folder made by scripts/build-onnxruntime-android.sh>: the listening model on the phone's GPU where
+  # it takes it, linked against that ONNX Runtime, one ABI at a time (each has its own)
+  for abi in arm64-v8a x86_64; do
+    lib="$ORT_WEBGPU/$abi/Release"
+    case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) lib="$(cygpath -m "$lib")" ;; esac
+    # Dawn's logging and timing, which its own libraries need after the ort crate has listed them
+    dawn="$lib/_deps/dawn-build/src"
+    after="-C link-arg=$dawn/dawn/common/libdawn_common.a -C link-arg=$dawn/utils/libdawn_shared_utils.a -C link-arg=$dawn/dawn/utils/libdawn_system_utils.a"
+    ORT_LIB_PATH="$lib" RUSTFLAGS="$after" cargo ndk -t "$abi" -P 26 -o "$generated/jniLibs" build --release -p airband-radio $features,phonon-onnx-webgpu
+  done
+fi
 # the C++ runtime the listening model's ONNX Runtime is built against, beside the core that loads it
 for pair in arm64-v8a:aarch64-linux-android x86_64:x86_64-linux-android; do
   cp "$(ls -d "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/sysroot/usr/lib/"${pair#*:}" | head -1)/libc++_shared.so" "$generated/jniLibs/${pair%%:*}/"

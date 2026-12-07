@@ -40,5 +40,9 @@ default = ["phonon"]
 phonon = ["dep:ptts"]
 # built for Windows by scripts/build-windows.ps1; never for the phone or the Mac, which run the model with Core ML
 phonon-onnx = ["dep:ort"]
+# the listening model on the device's GPU through ONNX Runtime's WebGPU (Vulkan on Android), the CPU where that
+# fails (engines/phonon_onnx.rs). No downloaded ONNX Runtime for Android has it: scripts/build-onnxruntime-android.sh
+# makes one, and scripts/build-android.sh links it when told where it is
+phonon-onnx-webgpu = ["phonon-onnx", "ort/webgpu"]
 # the end-to-end suites' stand-ins for the services a phone reaches; never in a build he installs
 stand-ins = ["airband-io/stand-ins"]
