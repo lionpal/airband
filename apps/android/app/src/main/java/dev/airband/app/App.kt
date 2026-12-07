@@ -98,6 +98,12 @@ fun App(radio: Radio) {
     MaterialTheme(colorScheme = darkColorScheme(background = Palette.ground, surface = Palette.card, primary = Palette.signal, onBackground = Palette.ink, onSurface = Palette.ink)) {
         val view = radio.view
         val paired = view != null && (view.paired || view.demo)
+        val context = LocalContext.current
+        var onboarding by remember { mutableStateOf(!Onboarded.done(context)) }
+        if (onboarding) {
+            Onboarding(radio) { onboarding = false }
+            return@MaterialTheme
+        }
         Box(Modifier.fillMaxSize().background(Palette.ground).systemBarsPadding().imePadding()) {
             Column(Modifier.fillMaxSize()) {
                 Header(radio, view, paired)

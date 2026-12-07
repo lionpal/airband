@@ -35,4 +35,5 @@ object Palette {
 object Words {
     val desk = deskWords()
     val feed = feedWords()
+    val join = uniffi.airband_radio.joinWords(uniffi.airband_radio.DeviceKind.PHONE)
 }
