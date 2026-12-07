@@ -92,6 +92,7 @@ struct AgentMenuButton<Look: View>: View {
             Button("End", role: .destructive) { if let agent = model.member(menu.agent)?.agent { model.end(agent) } }
             Button("Cancel", role: .cancel) {}
         }
+        .selectsAllWhenEditing(renaming)
         .alert("Rename agent", isPresented: $renaming) {
             TextField("Name", text: $newName).textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Rename") { model.renameAgent(menu.agent, to: newName, was: callsign) }

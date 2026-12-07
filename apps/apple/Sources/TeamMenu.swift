@@ -44,6 +44,7 @@ struct TeamMenuButton<Look: View>: View {
         .accessibilityIdentifier("team menu")
         // the colour it is drawn in, said as it is named in the menu
         .accessibilityValue(team.colour.map(TeamColours.name) ?? "")
+        .selectsAllWhenEditing(renaming)
         .alert(words.renameTeam, isPresented: $renaming) {
             TextField(words.name, text: $newName).textInputAutocapitalization(.never).autocorrectionDisabled()
             Button(words.rename) { model.renameTeam(team, to: newName) }

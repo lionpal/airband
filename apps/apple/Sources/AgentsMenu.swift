@@ -276,6 +276,7 @@ struct AgentsMenu: View {
         .alert(notMoved ?? "", isPresented: $notMoved.isSet()) {
             Button("OK", role: .cancel) { notMoved = nil }
         }
+        .selectsAllWhenEditing(renaming != nil || naming != nil)
         .alert("Rename team", isPresented: $renaming.isSet()) {
             TextField("Name", text: $newName).textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Rename") { if let room = renaming { model.renameTeam(room, to: newName) }; renaming = nil }
