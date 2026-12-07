@@ -84,6 +84,7 @@ struct AssetResultSet {
     results: *mut AssetResult,
 }
 
+#[allow(dead_code)]
 const TYPE_BOOL: u32 = 1 << 28;
 const TYPE_NUMBER: u32 = 2 << 28;
 const TYPE_BYTES: u32 = 3 << 28;
@@ -91,7 +92,6 @@ const TAG_SECRET: u32 = TYPE_BYTES | 0x01;
 const TAG_ALIAS: u32 = TYPE_BYTES | 0x02;
 const TAG_ACCESSIBILITY: u32 = TYPE_NUMBER | 0x03;
 const TAG_SYNC_TYPE: u32 = TYPE_NUMBER | 0x10;
-const TAG_IS_PERSISTENT: u32 = TYPE_BOOL | 0x11;
 const TAG_RETURN_TYPE: u32 = TYPE_NUMBER | 0x40;
 const TAG_CONFLICT_RESOLUTION: u32 = TYPE_NUMBER | 0x44;
 const ACCESSIBILITY_FIRST_UNLOCKED: u32 = 1;
@@ -187,10 +187,8 @@ impl Vault for AssetVault {
             bytes_attr(TAG_SECRET, &mut bytes),
             number_attr(TAG_ACCESSIBILITY, ACCESSIBILITY_FIRST_UNLOCKED),
             number_attr(TAG_SYNC_TYPE, SYNC_NEVER),
-            AssetAttr {
-                tag: TAG_IS_PERSISTENT,
-                value: AssetValue { boolean: false },
-            },
+            // IS_PERSISTENT is left out: its mere presence, even false, asks for
+            // STORE_PERSISTENT_DATA, and the add is refused (201) without it
             number_attr(TAG_CONFLICT_RESOLUTION, CONFLICT_OVERWRITE),
         ];
         let status = unsafe { OH_Asset_Add(attrs.as_ptr(), attrs.len() as u32) };
