@@ -6,10 +6,26 @@
 /// Write one line to the log, prefixed with `airband: `.
 pub(crate) fn line(text: impl std::fmt::Display) {
     let text = format!("airband: {text}");
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     system(&text);
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     eprintln!("{text}");
+}
+
+/// Android's log, under the app's own tag: what `adb logcat -s airband` shows. An app's stderr goes nowhere.
+#[cfg(target_os = "android")]
+fn system(text: &str) {
+    use std::ffi::{CString, c_char, c_int};
+    #[link(name = "log")]
+    unsafe extern "C" {
+        fn __android_log_write(priority: c_int, tag: *const c_char, text: *const c_char) -> c_int;
+    }
+    /// The log's level for what is worth seeing in normal use.
+    const ANDROID_LOG_INFO: c_int = 4;
+    // a line with a NUL in it is cut there: the log takes C strings
+    let text = CString::new(text.split('\0').next().unwrap_or_default()).unwrap_or_default();
+    // SAFETY: both are NUL-terminated C strings that live until the call returns.
+    unsafe { __android_log_write(ANDROID_LOG_INFO, c"airband".as_ptr(), text.as_ptr()) };
 }
 
 #[cfg(target_os = "ios")]

@@ -18,12 +18,16 @@ fi
 # where cargo builds, whole: the generator reads the library from there
 rust="${CARGO_TARGET_DIR:-target}"
 case "$rust" in /*|?:*) ;; *) rust="$PWD/$rust" ;; esac
-# The phone's own voice and listening models are not in the Android build yet: no feature that needs them.
-features="--no-default-features"
+# the phone's own voice (ptts, in the default features) and listening model (ONNX Runtime, linked in whole)
+features="--features phonon-onnx"
 generated=apps/android/Generated
 rm -rf "$generated" && mkdir -p "$generated"
 # Android 8 (API 26), as the app's minSdk: arm64 for phones, x86_64 for the emulator on a PC
 cargo ndk -t arm64-v8a -t x86_64 -P 26 -o "$generated/jniLibs" build --release -p airband-radio $features
+# the C++ runtime the listening model's ONNX Runtime is built against, beside the core that loads it
+for pair in arm64-v8a:aarch64-linux-android x86_64:x86_64-linux-android; do
+  cp "$(ls -d "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/sysroot/usr/lib/"${pair#*:}" | head -1)/libc++_shared.so" "$generated/jniLibs/${pair%%:*}/"
+done
 # the generator reads the API out of a host build of the same library, with the same features
 cargo build -p airband-radio $features
 case "$(uname -s)" in

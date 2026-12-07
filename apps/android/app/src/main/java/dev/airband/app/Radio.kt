@@ -251,9 +251,15 @@ class Radio private constructor(context: Context) : DeskHost {
     override fun words(text: String, starts: List<UInt>, atMs: List<UInt>) {}
     override fun watching(): Boolean = front
 
-    override fun play(rate: UInt, pcm: ByteArray, last: Boolean) = sound.play(rate.toInt(), pcm, last)
-    override fun recordStart(rate: UInt): Boolean = sound.recordStart(rate.toInt())
-    override fun recordRead(): ByteArray = sound.recordRead()
+    override fun play(rate: UInt, pcm: ByteArray, last: Boolean) {
+        if (Dev.on) Dev.spoken(rate, pcm, last)
+        sound.play(rate.toInt(), pcm, last)
+    }
+    override fun recordStart(rate: UInt): Boolean {
+        if (Dev.on) Dev.started()
+        return sound.recordStart(rate.toInt())
+    }
+    override fun recordRead(): ByteArray = if (Dev.on) Dev.heard() ?: sound.recordRead() else sound.recordRead()
     override fun recordStop() = sound.recordStop()
     override fun runModel(engine: String, folder: String, job: ChoiceJob, input: ByteArray): ByteArray? = null
 
