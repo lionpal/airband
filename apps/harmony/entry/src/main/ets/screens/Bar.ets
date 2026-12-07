@@ -10,6 +10,7 @@ import { Palette, Inter, alpha } from '../core/Theme';
 import { AgentBadge, Glyph, frosted } from './Marks';
 import { AskCard } from './Messages';
 import { AttachTiles, Tray } from './Tray';
+import { NoWayIn } from './TakeOver';
 
 function noticeColour(n: Notice): string {
   if (n.level == NoteLevel.Error) {
@@ -544,6 +545,9 @@ export struct Bar {
         }
         if (this.view.asking !== null) {
           AskCard({ radio: this.radio, ask: this.view.asking })
+        }
+        if (this.view.noWayIn !== null) {
+          NoWayIn({ radio: this.radio, shut: this.view.noWayIn })
         }
         if (this.showQuick) {
           this.quickPanel()
