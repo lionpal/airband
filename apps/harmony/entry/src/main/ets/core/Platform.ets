@@ -3,12 +3,12 @@
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { systemShare } from '@kit.ShareKit';
 import { uniformTypeDescriptor } from '@kit.ArkData';
-import { abilityAccessCtrl, bundleManager, common, Permissions } from '@kit.AbilityKit';
+import { abilityAccessCtrl, bundleManager, common, Permissions, Want } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { userAuth } from '@kit.UserAuthenticationKit';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { NoteLevel, isJoinCode } from './airband_radio';
-import { Radio } from './Radio';
+import { Radio, NoticeAction } from './Radio';
 import { log } from 'libairband_ohos.so';
 
 const MICROPHONE: Permissions = 'ohos.permission.MICROPHONE';
@@ -65,9 +65,22 @@ export class Platform {
       if (r.authResults.length > 0 && r.authResults[0] == 0) {
         then();
       } else {
-        radio.tell('Allow the microphone for airband in Settings to talk.', NoteLevel.Warning);
+        radio.tell('Allow the microphone for airband in Settings to talk.', NoteLevel.Warning,
+          NoticeAction.OpenMicrophoneSettings);
       }
     }).catch((e: Error) => log('microphone: ' + e.message));
+  }
+
+  /** The phone's settings for airband, where the microphone is allowed. */
+  static openMicrophoneSettings(radio: Radio): void {
+    const context = radio.abilityContext();
+    const want: Want = {
+      bundleName: 'com.huawei.hmos.settings',
+      abilityName: 'com.huawei.hmos.settings.MainAbility',
+      uri: 'application_info_entry',
+      parameters: { pushParams: context.abilityInfo.bundleName }
+    };
+    context.startAbility(want).catch((e: Error) => log('settings: ' + e.message));
   }
 
   /** Put words on the clipboard. Writing needs no leave; reading does, which is why pasting goes through a button. */

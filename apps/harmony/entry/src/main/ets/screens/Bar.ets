@@ -2,15 +2,31 @@
 // big one; beside it reading aloud, the keyboard, and + for the commands. What each does is the core's.
 import {
   CommandOffer, CommandsView, DeskView, MentionOffer, MentionsView, MicState, NoteLevel, Readying, RadioStatus_Listening,
-  RadioStatus_Sending, RadioStatus_Speaking, labelWords, ButtonWords
+  RadioStatus_Sending, RadioStatus_Speaking, labelWords, ButtonWords, DeskCommandRow, DeskMember, DeskTakeOver_Taking,
+  takingOverLine, takeOverTitle, voiceWords, micExample, DeskVoiceWords
 } from '../core/airband_radio';
-import { Radio, Notice } from '../core/Radio';
+import { Radio, Notice, NoticeAction } from '../core/Radio';
+import { Hints } from '../core/Hints';
+import { CommandPileList } from './CommandPile';
+import { CaptionLine } from './Talking';
 import { Platform } from '../core/Platform';
-import { Palette, Inter, alpha } from '../core/Theme';
+import { Palette, Inter, Words, alpha } from '../core/Theme';
 import { AgentBadge, Glyph, frosted } from './Marks';
 import { AskCard } from './Messages';
 import { AttachTiles, Tray } from './Tray';
 import { NoWayIn } from './TakeOver';
+
+/** What the talking and listening lines say: the core's. */
+const VOICE: DeskVoiceWords = voiceWords();
+
+/** What he sent from the box, as its button shows it: nothing (the microphone again), on its way (a small
+ * spinner), there (a tick for a moment), or not sent (try again). */
+enum BoxSend {
+  None = 0,
+  Going = 1,
+  There = 2,
+  Failed = 3
+}
 
 function noticeColour(n: Notice): string {
   if (n.level == NoteLevel.Error) {
@@ -54,8 +70,36 @@ export struct MicRing {
  */
 @ComponentV2
 export struct CommandList {
+  @Param radio: Radio | null = null;
   @Param list: CommandsView | null = null;
   @Event picked: (c: CommandOffer) => void = (c: CommandOffer) => {};
+
+  /** The agent to take over for these to run from here, when the core says so. */
+  takeOver(): DeskMember | null {
+    const id = this.list !== null ? this.list.takeOver : null;
+    if (id === null || this.radio === null) {
+      return null;
+    }
+    const m = this.radio.member(id);
+    return m === null ? null : m.agent;
+  }
+
+  /** Asked first: its terminal session ends. */
+  askTakeOver(a: DeskMember): void {
+    AlertDialog.show({
+      title: takeOverTitle(a.callsign),
+      message: Words.composer.takeOverMeans,
+      backgroundColor: Palette.card,
+      primaryButton: { value: Words.composer.cancel, fontColor: Palette.soft, action: () => {} },
+      secondaryButton: {
+        value: Words.composer.takeOver, fontColor: Palette.ink,
+        action: () => {
+          this.radio!.desk.takeOver(a.id);
+          this.radio!.refresh();
+        }
+      }
+    });
+  }
 
   build() {
     if (this.list !== null) {
@@ -68,8 +112,18 @@ export struct CommandList {
           }
           .width('100%').height(44).justifyContent(FlexAlign.Center)
         } else if (this.list.note !== null) {
-          Text(this.list.note).fontSize(15).fontFamily(Inter.regular).fontColor(Palette.soft)
-            .padding({ left: 16, right: 16, bottom: 14 })
+          // while it is being taken over, that is what it says, and then why not if it was not
+          Row({ space: 12 }) {
+            Text(this.takeOver() !== null ? (takingOverLine(this.takeOver()!.takingOver) ?? this.list.note) : this.list.note)
+              .fontSize(15).fontFamily(Inter.regular).fontColor(Palette.soft).layoutWeight(1)
+            if (this.takeOver() !== null && !(this.takeOver()!.takingOver instanceof DeskTakeOver_Taking)) {
+              Text(Words.composer.takeOver).fontSize(15).fontFamily(Inter.semibold).fontColor(Palette.ink)
+                .onClick(() => this.askTakeOver(this.takeOver()!))
+            }
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Top)
+          .padding({ left: 16, right: 16, bottom: 14 })
         }
         if (this.list.items.length > 0) {
           List() {
@@ -185,9 +239,21 @@ struct TalkingStatus {
     }
   }
 
+  /** He opened the microphone and has not sent or taken back what he said. */
+  micOpen(): boolean {
+    return this.view!.mic == MicState.Open;
+  }
+
   build() {
     if (this.radio !== null && this.view !== null) {
-      if (this.radio.heard.length > 0) {
+      if (this.radio.caption !== null && this.radio.heard.length == 0 && !this.micOpen()) {
+        // what the voice is saying, the words lighting up as it says them
+        Column() {
+          CaptionLine({ caption: this.radio.caption })
+        }
+        .width('100%')
+        .padding({ left: 8, right: 8 })
+      } else if (this.radio.heard.length > 0) {
         Column({ space: 4 }) {
           if (this.view.composer.to !== null) {
             Row({ space: 5 }) {
@@ -212,6 +278,12 @@ struct TalkingStatus {
             .borderRadius(16)
             .backgroundColor(frosted(0.8))
             .onClick(() => this.radio!.recordToKeyboard())
+          // his words are still on their way to the listening service: said quietly under them
+          Text(this.radio.behind !== null ? VOICE.catchingUp : ' ')
+            .fontSize(12).fontFamily(Inter.medium).fontColor(Palette.quiet).height(16)
+            .opacity(this.radio.behind !== null ? 1 : 0)
+            .animation({ duration: 200 })
+            .hitTestBehavior(HitTestMode.None)
         }
         .width('100%')
         .padding({ left: 8, right: 8 })
@@ -229,17 +301,23 @@ struct TalkingStatus {
           .backgroundColor(frosted(0.8))
       } else {
         Column({ space: 6 }) {
-          if (this.view.mic == MicState.Open && this.view.composer.hint !== null) {
+          // talking to nobody in particular, before his first words: how to reach one agent, or start one. After a
+          // few turns with it up he knows it, and it is not shown again
+          if (this.micOpen() && this.view.composer.hint !== null && Hints.micHintDue()) {
             Column({ space: 3 }) {
-              Text(this.view.composer.hint.example === null ? 'Hint: say what to work on, and where' :
-                'Hint: say an agent’s name to talk to it directly')
+              Text(this.view.composer.hint.example === null ? VOICE.startOne : VOICE.nameAnAgent)
                 .fontSize(15).fontStyle(FontStyle.Italic).fontColor(alpha(Palette.ink, 0.45)).textAlign(TextAlign.Center)
-              Text(this.view.composer.hint.example !== null ?
-                'e.g. “' + this.view.composer.hint.example + ', check the tests”' :
-                'e.g. “clone github.com/you/app and fix the sign-in”')
+              Text(this.view.composer.hint.example !== null ? micExample(this.view.composer.hint.example) :
+                VOICE.startExample)
                 .fontSize(15).fontStyle(FontStyle.Italic).fontColor(alpha(Palette.ink, 0.45)).textAlign(TextAlign.Center)
             }
             .padding({ left: 24, right: 24, top: 4, bottom: 4 })
+            // his first words take its place: he has used it once more
+            .onDisAppear(() => {
+              if (this.radio !== null && this.radio.heard.length > 0) {
+                Hints.spokeWithMicHint();
+              }
+            })
           }
           Row({ space: 6 }) {
             if (this.view.composer.showsTo) {
@@ -270,7 +348,40 @@ export struct Bar {
   @Local typingOpen: boolean = false;
   @Local draft: string = '';
   @Local showQuick: boolean = false;
+  /** Scrolled back in the chat: a thin bar at the very bottom takes him to the latest again. */
+  @Param behind: boolean = false;
+  @Event toLatest: () => void = () => {};
+  @Local boxSend: BoxSend = BoxSend.None;
+  /** The hint from the speaker button is up. */
+  @Local speakerHint: boolean = false;
+  /** He has just turned reading aloud on: a line says so for a moment. */
+  @Local joined: boolean = false;
   private lastIntoBox: number = -1;
+  /** What the send button's state is judged against: the latest message of his, how many of his are waiting
+   * to go, and the last of his in the chat, as they were when it last looked. */
+  private lastLatest: string = '';
+  private lastSending: number = 0;
+  private lastMine: string = '';
+  private lastFeed: string = '';
+  private wasCalling: boolean = false;
+  private tickTimer: number = -1;
+  private joinedTimer: number = -1;
+
+  aboutToAppear(): void {
+    const v = this.view;
+    if (v !== null) {
+      this.lastFeed = v.feed.length > 0 ? v.feed[v.feed.length - 1].id : '';
+      this.wasCalling = v.calling;
+      if (v.calling) {
+        Hints.speakerUsed();
+      }
+    }
+  }
+
+  aboutToDisappear(): void {
+    clearTimeout(this.tickTimer);
+    clearTimeout(this.joinedTimer);
+  }
 
   @Monitor('radio.typeNow')
   typeNow(): void {
@@ -280,10 +391,13 @@ export struct Bar {
     }
   }
 
-  /** The box opened: the keyboard comes up with it, as on the iPhone. */
+  /** The box opened: the keyboard comes up with it, as on the iPhone, and closes what lies over the chat. */
   @Monitor('typingOpen')
   typingOpened(): void {
     if (this.typingOpen) {
+      if (this.radio !== null && this.radio.liveOpen) {
+        this.radio.showLive(false);
+      }
       setTimeout(() => {
         this.getUIContext().getFocusController().requestFocus('airband-box');
       }, 60);
@@ -299,6 +413,8 @@ export struct Bar {
     if (v.mic != MicState.Shut) {
       this.typingOpen = false;
     }
+    this.followSend(v);
+    this.followSpeaker(v);
     // what he said before he moved to the keyboard, made out: after what he has typed since
     const into = v.composer.intoBox;
     if (into !== null && into.turn != this.lastIntoBox) {
@@ -310,8 +426,92 @@ export struct Bar {
     }
   }
 
+  /** Where his latest message from the box has got: its computer has it (a tick for a moment), or it was turned
+   * away (try again). */
+  followSend(v: DeskView): void {
+    const latest = v.latest === null ? '' : v.latest.message + (v.latest.sending ? ':s' : '');
+    let mine = '';
+    for (let i = v.feed.length - 1; i >= 0; i--) {
+      if (v.feed[i].his) {
+        mine = v.feed[i].id + (v.feed[i].queued || v.feed[i].heldThere ? ':w' : '');
+        break;
+      }
+    }
+    if (this.boxSend == BoxSend.Going) {
+      if (latest != this.lastLatest && v.latest !== null && !v.latest.sending) {
+        this.sent(BoxSend.There);
+      } else if (mine != this.lastMine && mine.endsWith(':w')) {
+        // one waiting its turn (or held on his computer) has got there as far as he is concerned: the core
+        // leaves it out of `latest`
+        this.sent(BoxSend.There);
+      } else if (v.sending.length > this.lastSending) {
+        this.sent(BoxSend.Failed);
+      }
+    }
+    this.lastLatest = latest;
+    this.lastMine = mine;
+    this.lastSending = v.sending.length;
+  }
+
+  sent(now: BoxSend): void {
+    this.boxSend = now;
+    clearTimeout(this.tickTimer);
+    if (now == BoxSend.There) {
+      // the tick goes after a moment
+      this.tickTimer = setTimeout(() => {
+        if (this.boxSend == BoxSend.There) {
+          this.boxSend = BoxSend.None;
+        }
+      }, 800);
+    }
+  }
+
+  /**
+   * He has the speaker on, however he turned it on: the hint for it goes, and is due again only once he has gone a
+   * long while without it. His first message this run is answered: the moment to say what the speaker does, once.
+   */
+  followSpeaker(v: DeskView): void {
+    if (v.calling != this.wasCalling) {
+      this.wasCalling = v.calling;
+      if (v.calling) {
+        Hints.speakerUsed();
+        this.speakerHint = false;
+      }
+    }
+    const last = v.feed.length > 0 ? v.feed[v.feed.length - 1] : null;
+    const lastId = last === null ? '' : last.id;
+    if (lastId == this.lastFeed) {
+      return;
+    }
+    this.lastFeed = lastId;
+    if (last === null || last.his || Hints.speakerShownNow || v.calling || v.mic != MicState.Shut ||
+      this.radio!.caption !== null || !Hints.speakerHintDue()) {
+      return;
+    }
+    if (!v.feed.some((m) => m.his && m.at >= Hints.since && m.at <= last.at)) {
+      return;
+    }
+    Hints.speakerShownNow = true;
+    Hints.speakerHinted();
+    this.speakerHint = true;
+  }
+
+  /** Said once as he turns the speaker on, then gone. */
+  sayJoined(on: boolean): void {
+    this.joined = on;
+    clearTimeout(this.joinedTimer);
+    if (on) {
+      this.joinedTimer = setTimeout(() => {
+        this.joined = false;
+      }, 3000);
+    }
+  }
+
   redraft(text: string): void {
     this.draft = text;
+    if (text.trim().length > 0 && this.boxSend == BoxSend.There) {
+      this.boxSend = BoxSend.None;
+    }
     this.radio!.typing(text, this.view!.composer.agent);
   }
 
@@ -322,6 +522,17 @@ export struct Bar {
 
   sendTyped(): void {
     this.showQuick = false;
+    // not sent: the button tries the last of it again
+    if (this.draft.trim().length == 0 && this.radio!.tray.length == 0 && this.boxSend == BoxSend.Failed) {
+      const v = this.view!;
+      if (v.sending.length > 0) {
+        this.lastSending = v.sending.length;
+        this.radio!.sendAgain(v.sending[v.sending.length - 1]);
+        this.sent(BoxSend.Going);
+        return;
+      }
+      this.boxSend = BoxSend.None;
+    }
     // nothing typed: what he attached goes alone; with nothing attached either, the keyboard goes down
     if (this.draft.trim().length == 0) {
       if (this.radio!.tray.length > 0) {
@@ -333,6 +544,23 @@ export struct Bar {
     }
     const back = this.radio!.send(this.draft);
     this.redraft(back ?? '');
+    if (back === null) {
+      // judged from here on: what the send itself changed is not its answer
+      const v = this.view!;
+      this.lastSending = v.sending.length;
+      this.lastLatest = v.latest === null ? '' : v.latest.message + (v.latest.sending ? ':s' : '');
+      this.sent(BoxSend.Going);
+    }
+  }
+
+  /** What the send button shows: what he just sent, until it has gone, while the box is empty. */
+  shows(): BoxSend {
+    return this.draft.trim().length == 0 && this.radio!.tray.length == 0 ? this.boxSend : BoxSend.None;
+  }
+
+  /** Several agents' commands at once, each once per team, when his words go to no one agent: the core's rows. */
+  commandRows(): Array<DeskCommandRow> | null {
+    return this.view!.commands === null ? null : this.radio!.desk.commandRows();
   }
 
   @Builder
@@ -397,13 +625,26 @@ export struct Bar {
         .layoutWeight(1)
         .id('airband-box')
         .defaultFocus(true)
+        // the keyboard coming up closes what lies over the chat
+        .onFocus(() => {
+          if (this.radio!.liveOpen) {
+            this.radio!.showLive(false);
+          }
+        })
         .onChange((t: string) => this.redraft(t))
       Stack() {
-        if (this.draft.trim().length == 0 && this.view!.micReadying !== null) {
+        if (this.draft.trim().length == 0 && this.shows() == BoxSend.None && this.view!.micReadying !== null) {
           MicRing({ readying: this.view!.micReadying, side: 62, stroke: 3 })
         }
         Stack() {
-          if (this.draft.trim().length == 0 && this.radio!.tray.length == 0) {
+          // what he just sent shows on the button until it has gone; anything typed meanwhile is sent as usual
+          if (this.shows() == BoxSend.Going) {
+            LoadingProgress().width(26).height(26).color(Palette.ground)
+          } else if (this.shows() == BoxSend.There) {
+            Glyph($r('app.media.ic_check'), 24, Palette.ground)
+          } else if (this.shows() == BoxSend.Failed) {
+            Glyph($r('app.media.ic_refresh'), 24, Palette.ground)
+          } else if (this.draft.trim().length == 0 && this.radio!.tray.length == 0) {
             Glyph($r('app.media.ic_mic'), 26, Palette.ink)
           } else {
             Glyph($r('app.media.ic_arrow_up'), 26, Palette.ground)
@@ -412,7 +653,10 @@ export struct Bar {
         .width(54)
         .height(54)
         .borderRadius(27)
-        .backgroundColor(this.draft.trim().length == 0 && this.radio!.tray.length == 0 ? Palette.raised : Palette.ink)
+        .backgroundColor(this.draft.trim().length == 0 && this.radio!.tray.length == 0 && this.shows() == BoxSend.None ?
+          Palette.raised : Palette.ink)
+        .accessibilityText(this.shows() == BoxSend.Going ? 'Sending' : this.shows() == BoxSend.Failed ?
+          'Not sent. Try again.' : '')
         .onClick(() => this.sendTyped())
       }
       .width(54)
@@ -424,6 +668,8 @@ export struct Bar {
 
   @Builder
   buttons() {
+    // the row, with the line said as he turns the speaker on hanging over its top
+    Stack({ alignContent: Alignment.Top }) {
     Row() {
       // +: the commands; while he talks, the way out: a cross that closes the microphone and sends nothing
       Stack() {
@@ -462,9 +708,12 @@ export struct Bar {
         .backgroundColor(this.view!.calling ? Palette.signal : frosted(0.5))
         .accessibilityText(this.view!.calling ? 'Stop reading aloud' : labelWords(ButtonWords.ReadAloud))
         .onClick(() => {
+          this.speakerHint = false;
           if (!this.view!.calling) {
+            this.sayJoined(true);
             Platform.withMic(this.radio!, () => this.radio!.setCalling(true));
           } else {
+            this.sayJoined(false);
             this.radio!.setCalling(false);
           }
         })
@@ -525,10 +774,51 @@ export struct Bar {
     }
     .width('100%')
     .padding({ left: 18, right: 18 })
+    // said once when he joins, then gone: what the green button now does
+    this.joinedLine()
+    }
+    .width('100%')
+  }
+
+  @Builder
+  joinedLine() {
+    if (this.joined) {
+      Text(VOICE.speakerOn)
+        .fontSize(13)
+        .fontFamily(Inter.semibold)
+        .fontColor(Palette.soft)
+        .height(28)
+        .padding({ left: 14, right: 14 })
+        .borderRadius(14)
+        .backgroundColor(frosted(0.9))
+        .offset({ y: -30 })
+        .transition(TransitionEffect.OPACITY.animation({ duration: 400 }))
+    }
+  }
+
+  /** Scrolled back: a thin bar at the very bottom takes him to the latest again. */
+  @Builder
+  latestBar() {
+    if (this.behind && !this.typingOpen && this.view !== null && this.view.feed.length > 0) {
+      Row({ space: 5 }) {
+        Glyph($r('app.media.ic_arrow_downward'), 12, Palette.soft)
+        Text('latest').fontSize(12).fontFamily(Inter.semibold).fontColor(Palette.soft)
+      }
+      .height(24)
+      .padding({ left: 14, right: 14 })
+      .borderRadius(12)
+      .backgroundColor(frosted(0.8))
+      .accessibilityText('Go to the latest message')
+      .transition(TransitionEffect.OPACITY.animation({ duration: 150 }))
+      .offset({ y: 14 })
+      .onClick(() => this.toLatest())
+    }
   }
 
   build() {
     if (this.radio !== null && this.view !== null) {
+      // the bar, with the way back to the latest hanging off its foot
+      Stack({ alignContent: Alignment.Bottom }) {
       Column({ space: 10 }) {
         if (this.radio.notice !== null) {
           Text(this.radio.notice.text)
@@ -540,6 +830,9 @@ export struct Bar {
             .borderRadius(12)
             .backgroundColor(frosted(0.5))
             .onClick(() => {
+              if (this.radio!.notice !== null && this.radio!.notice.action == NoticeAction.OpenMicrophoneSettings) {
+                Platform.openMicrophoneSettings(this.radio!);
+              }
               this.radio!.notice = null;
             })
         }
@@ -553,9 +846,17 @@ export struct Bar {
           this.quickPanel()
         }
         Tray({ radio: this.radio, sends: !this.listening() && !this.typingOpen })
-        if (this.typingOpen && this.view.commands !== null) {
+        // several agents' commands at once: each command once per team, with the pile of its agents
+        if (this.typingOpen && this.commandRows() !== null) {
+          CommandPileList({
+            radio: this.radio, rows: this.commandRows()!, title: this.view.commands!.title, picked: (text: string) => {
+              this.redraft(text);
+              this.radio!.refresh();
+            }
+          })
+        } else if (this.typingOpen && this.view.commands !== null) {
           CommandList({
-            list: this.view.commands, picked: (c: CommandOffer) => {
+            radio: this.radio, list: this.view.commands, picked: (c: CommandOffer) => {
               // one of another agent's: his words go to that agent now
               if (c.agent !== null && c.agent.id != this.view!.composer.agent) {
                 this.radio!.look(c.agent.room, c.agent.id);
@@ -613,12 +914,33 @@ export struct Bar {
           }
           this.typingRow()
         } else {
-          TalkingStatus({ radio: this.radio, view: this.view })
+          // while the panel is open it rests on the buttons: the line above them waits until it closes
+          if (!this.showQuick) {
+            TalkingStatus({ radio: this.radio, view: this.view })
+          }
+          // what the speaker does, once: a line of its own above the buttons, so it covers none of them
+          if (this.speakerHint && !this.listening() && !this.showQuick) {
+            Text(VOICE.speakerHint)
+              .fontSize(14)
+              .fontFamily(Inter.medium)
+              .fontColor(Palette.ink)
+              .constraintSize({ maxWidth: 320 })
+              .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+              .borderRadius(14)
+              .backgroundColor(frosted(0.95))
+              .transition(TransitionEffect.OPACITY.animation({ duration: 250 }))
+              .onClick(() => {
+                this.speakerHint = false;
+              })
+          }
           this.buttons()
         }
       }
       .width('100%')
       .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+      this.latestBar()
+      }
+      .width('100%')
     }
   }
 }
