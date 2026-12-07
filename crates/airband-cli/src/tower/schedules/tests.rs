@@ -115,7 +115,8 @@ async fn a_gate_that_finds_nothing_wakes_nobody_and_one_that_fails_tells_him() {
     assert_eq!(run.state, RunState::Quiet);
     assert!(ways.0.lock().unwrap().is_empty());
 
-    let mut wake = asking("a2", Some("echo three new; exit 0"));
+    // the gate runs in the system's shell: cmd on Windows, where `;` does not end a command and `&` does
+    let mut wake = asking("a2", Some(if cfg!(windows) { "echo three new& exit 0" } else { "echo three new; exit 0" }));
     wake.name = "Wakes".into();
     let Made::Asking { schedule } = make(&app, wake).await else { panic!() };
     answer_card(&app, permit::ALLOW, Some(true));
@@ -124,7 +125,7 @@ async fn a_gate_that_finds_nothing_wakes_nobody_and_one_that_fails_tells_him() {
     let words = until(|| ways.0.lock().unwrap().first().cloned()).await;
     assert!(words.1.contains("What its check printed:\nthree new"), "{}", words.1);
 
-    let mut broken = asking("a2", Some("echo nope >&2; exit 3"));
+    let mut broken = asking("a2", Some(if cfg!(windows) { "echo nope>&2& exit 3" } else { "echo nope >&2; exit 3" }));
     broken.name = "Broken".into();
     let Made::Asking { schedule } = make(&app, broken).await else { panic!() };
     answer_card(&app, permit::ALLOW, Some(true));
