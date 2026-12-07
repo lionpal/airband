@@ -247,6 +247,13 @@ extension FeedView {
                 guard boxSend == .going, let now, !now.sending else { return }
                 boxSend = .there
             }
+            // one waiting its turn (or held on his computer) has got there as far as he is concerned: the core
+            // leaves it out of `latest`, so without this the button spun until the agent took it
+            // (by the message too, so a second sent to the same busy agent ends its own wait)
+            .onChange(of: model.view.feed.last(where: \.his).map { "\($0.id) \($0.queued || $0.heldThere)" }) { _, _ in
+                guard boxSend == .going, let mine = model.view.feed.last(where: \.his), mine.queued || mine.heldThere else { return }
+                boxSend = .there
+            }
             // the tick goes after a moment, tied to this view's own state: a timer from a closure could miss it,
             // and the tick stayed
             .task(id: boxSend) {
