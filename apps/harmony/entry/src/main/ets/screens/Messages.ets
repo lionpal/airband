@@ -231,6 +231,8 @@ export struct Report {
           }
         }
         .alignItems(VerticalAlign.Bottom)
+        // wrapped words never push the button past the edge
+        .constraintSize({ maxWidth: '100%' })
         // when he reads everything by default, the whole of it is fetched as the line comes on screen
         .onAppear(() => {
           if (this.whole()) {

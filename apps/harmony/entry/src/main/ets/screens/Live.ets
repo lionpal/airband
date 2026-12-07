@@ -171,9 +171,13 @@ export struct LivePanel {
       }
       .width('100%')
       .layoutWeight(1)
+      // lines scrolled up go under the grabber, not over it
+      .clip(true)
     }
     .width('100%')
     .height('62%')
+    // the chat behind is blurred away, as the iPhone's material does it
+    .backgroundBlurStyle(BlurStyle.Thick)
     .backgroundColor(frosted(0.9))
     .borderRadius({ topLeft: 22, topRight: 22 })
     .border({ width: { top: 1, left: 1, right: 1 }, color: Palette.raised, radius: { topLeft: 22, topRight: 22 } })
