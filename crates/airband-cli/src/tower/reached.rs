@@ -54,8 +54,14 @@ impl Reached {
 /// the radio's name: a tower of this build could not talk to them. Read from the database of the tower that is
 /// running, if any, before this build takes its place.
 pub(crate) fn unanswered(cfg: &config::Config) -> Result<Vec<(String, u32)>, String> {
+    Ok(spoken(cfg)?.into_iter().filter(|(_, v)| !airband_core::radio::SPEAKS.reads(*v)).collect())
+}
+
+/// The version of the radio protocol each paired radio last spoke, with its name, as the database keeps it: what
+/// another build must still read before it takes this one's place (an update, `airband install`).
+pub(crate) fn spoken(cfg: &config::Config) -> Result<Vec<(String, u32)>, String> {
     let spoken = Store::spoken_in(&config::dir().join("airband.db"))?;
-    Ok(cfg.pairings.iter().filter_map(|r| push::channel_of(r).and_then(|c| spoken.get(&c)).filter(|v| !airband_core::radio::SPEAKS.reads(**v)).map(|v| (r.name.clone(), *v))).collect())
+    Ok(cfg.pairings.iter().filter_map(|r| push::channel_of(r).and_then(|c| spoken.get(&c)).map(|v| (r.name.clone(), *v))).collect())
 }
 
 #[cfg(test)]

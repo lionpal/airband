@@ -110,9 +110,9 @@ without uploading it. A published list is never replaced, as a published file is
 | Windows client's Update (`Update.cs`) | the core (`client_release`, `client_download_refused` in `crates/airband-radio/src/desk/client_release.rs`) with the key built into it; the zip is checked before it is unpacked | installs with the `install-client.ps1` that came inside its own zip, never one fetched from airband.dev |
 | Release workflow | `scripts/check-signed.sh tower`: openssl with install.sh's own code, and the new binary | writes `latest.json` only when both hold |
 | Site deploy | `scripts/check-signed.sh tower latest --list-only` and `client latest --list-only` | deploys only when they hold |
+| The tower updating itself (`crates/airband-cli/src/update.rs`) | the core (`release::open_with`) with the key built into the running tower; the file's SHA-256 against the list, before it is unpacked | never with the key `unset`; tried once before it is put in place, and watched after (docs/compatibility.md) |
 
-The tower has no updater of its own: it is updated by running the install line again, or by Homebrew. So the
-install scripts are the tower's update path, and they check as above.
+The install line and Homebrew update it too; the install scripts check as above.
 
 Tests: `cargo test -p airband-core release` and `cargo test -p airband-radio client_release` (signed and taken, a
 file changed, the list changed, another key, another version or product, a build with no key);

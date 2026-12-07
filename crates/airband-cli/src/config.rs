@@ -126,6 +126,10 @@ pub(crate) struct Config {
     /// install), none runs and the tools are not listed; the schedules are kept. `airband schedules on|off`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) schedules_on: bool,
+    /// He turned off the tower updating itself (`airband update off`): on unless written off, so it is on for a
+    /// new install and for one from before it could.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) updates_off: bool,
     /// Settings this build does not know, as the file has them (a newer build's, of the same version of the
     /// file): written back as they were, so a change made here never takes them away. A secret among them stays
     /// kept too (`file::render`).

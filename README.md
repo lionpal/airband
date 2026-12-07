@@ -159,8 +159,10 @@ would be, so there is no link to the zip.
 
 Each release's list of files is signed with airband's release key, which airband.dev never holds, and the install
 lines and the client's own updates take a download only when that signature holds and the list names it
-([docs/release-signing.md](docs/release-signing.md): from the first release after the key is made). The install script itself comes from airband.dev all the
-same; to check it against the one on GitHub before running it:
+([docs/release-signing.md](docs/release-signing.md): from the first release after the key is made). From then on airband
+also updates itself, about once a day and only once no agent is busy, putting the version before back if the new one
+does not come up (`airband update off` turns that off; [docs/compatibility.md](docs/compatibility.md)). The install
+script itself comes from airband.dev all the same; to check it against the one on GitHub before running it:
 
 ```sh
 curl -fsSL https://airband.dev/install.sh -o install.sh

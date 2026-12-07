@@ -109,6 +109,7 @@ mod settings;
 use settings::Settings;
 mod status;
 mod tasks;
+mod updates;
 mod walk;
 pub(crate) use probe::{progress, triage, try_model};
 pub(crate) use reached::unanswered;
