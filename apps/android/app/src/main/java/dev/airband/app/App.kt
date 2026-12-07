@@ -116,9 +116,11 @@ fun App(radio: Radio) {
             return@MaterialTheme
         }
         var settings by remember { mutableStateOf(false) }
+        // his accounts, asked for from a line whose failure is the account's: in Settings
+        LaunchedEffect(Lines.accountsAsked) { if (Lines.accountsAsked != null) settings = true }
         if (settings) {
-            BackHandler { settings = false }
-            Settings(radio) { settings = false }
+            BackHandler { settings = false; Lines.accountsAsked = null }
+            Settings(radio) { settings = false; Lines.accountsAsked = null }
             return@MaterialTheme
         }
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(Palette.ground).systemBarsPadding().imePadding()) {
@@ -148,6 +150,7 @@ fun App(radio: Radio) {
             }
             if (paired && !wide) Drawer(radio, view!!) { settings = true }
             StopAsk(radio)
+            if (paired) { ConversationSheet(radio); ChooseMain(radio) }
             // an adding no screen of its own holds (one asked of this phone from another device): a page over all
             if (radio.join != null && radio.joinHeld == 0) JoinPage(radio, hold = false) {}
         }
@@ -264,7 +267,7 @@ private fun Below(radio: Radio, view: DeskView) {
     if (empty) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) { Blank(radio, view) }
-            Bar(radio, view)
+            Foot(radio, view) { Bar(radio, view) }
         }
         return
     }
@@ -296,7 +299,8 @@ private fun Below(radio: Radio, view: DeskView) {
             items(view.feed, key = { it.id }) { m ->
                 when {
                     m.his -> Mine(radio, m, m.id in following)
-                    m.needsYou -> Question(radio, m)
+                    // a question once answered is a line like any other
+                    m.needsYou && m.open -> Question(radio, m)
                     else -> Report(radio, m)
                 }
             }
@@ -320,7 +324,7 @@ private fun Below(radio: Radio, view: DeskView) {
                     Text(view.cannotReach, color = Palette.ask, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Icon(Icons.Filled.Refresh, "Try again", tint = Palette.soft, modifier = Modifier.size(13.dp))
                 }
-                Bar(radio, view)
+                Foot(radio, view) { Bar(radio, view) }
             }
         }
     }
@@ -408,6 +412,7 @@ private fun Bar(radio: Radio, view: DeskView) {
             )
         }
         view.asking?.let { AskCard(radio, it) }
+        view.noWayIn?.let { NoWayIn(radio, it) }
         if (radio.tray.isNotEmpty()) Tray(radio, sends = !listening && !typingOpen)
         if (showQuick) QuickPanel(radio, draft, close = { showQuick = false }) {
             // the commands: as if he had typed "/"

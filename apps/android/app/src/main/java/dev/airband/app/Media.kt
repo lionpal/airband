@@ -379,8 +379,12 @@ fun SentFiles(files: List<ChatFile>) {
 fun AgentFiles(radio: Radio, m: ChatMessage) {
     val context = LocalContext.current
     var opening by remember { mutableStateOf<String?>(null) }
+    // a Markdown file he opened, with its name: drawn here as the chat draws words (MarkdownFile, Lines.kt)
+    var markdown by remember { mutableStateOf<Pair<String, String>?>(null) }
+    markdown?.let { (path, name) -> MarkdownFile(path, name) { markdown = null } }
     val files = radio.view?.files
     fun show(path: String) {
+        if (path.substringAfterLast('.', "").lowercase() in setOf("md", "markdown", "mdown")) { markdown = path to File(path).name; return }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", File(path))
         val type = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(path.substringAfterLast('.', "").lowercase()) ?: "*/*"
         try { context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
