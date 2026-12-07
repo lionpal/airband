@@ -603,7 +603,7 @@ impl Link {
             return self.answer(got?, steps);
         }
         let path = wire::address::<E>(id, query);
-        let body = (E::METHOD == Method::Post).then(|| serde_json::to_value(body).expect("a request type writes as JSON"));
+        let body = E::METHOD.sends_body().then(|| serde_json::to_value(body).expect("a request type writes as JSON"));
         // the trail names the endpoint, never the ids in its path: a message's or a picture's id is his
         let got = self.sealed(speaks, E::METHOD, &path, &what_of::<E>(), body, ordered, steps)?;
         self.answer(got, steps)
@@ -972,6 +972,26 @@ mod tests {
             }
         });
         (addr, handed)
+    }
+
+    #[test]
+    fn a_put_carries_its_body_sealed_both_straight_and_through_the_relay() {
+        // `PUT settings` is the radio's one route that is not a GET or a POST: its body was left off when sealed,
+        // and the tower refused it as no JSON at all
+        let ask = airband_core::settings::SetSetting { agent: "a1".into(), setting: "mode".into(), value: "bypass".into(), confirmed: true };
+        let secret = "cd".repeat(32);
+        let keys = Keys::derive(&secret).unwrap();
+        let (relay, by_relay) = sealed_tower(keys.clone(), "by relay", Some(Duration::ZERO));
+        let (near, straight) = sealed_tower(keys, "straight", Some(Duration::ZERO));
+        for (pairing, handed) in [(Pairing::Relay { relay, secret: secret.clone() }, by_relay), (Pairing::Near { at: vec![near], secret }, straight)] {
+            let link = Link::new(pairing, "test", Trail::open(None, crate::engines::DeviceKind::Phone)).unwrap();
+            // the stand-in answers with a feed, which is not settings: only what it was handed matters here
+            let _ = link.call::<at::SetSetting>(None, &Nothing {}, &ask);
+            let handed = handed.lock().unwrap().clone();
+            assert_eq!(handed.len(), 1, "{handed:?}");
+            assert_eq!(handed[0].0, at::SetSetting::PATH);
+            assert_eq!(serde_json::from_value::<airband_core::settings::SetSetting>(handed[0].1.clone()).ok(), Some(ask.clone()), "{handed:?}");
+        }
     }
 
     /// A tower on this machine, at its own address, that reads only the versions of the radio protocol in `reads`

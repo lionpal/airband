@@ -141,8 +141,8 @@ struct Answers: View {
         }
     }
 
-    private func yourCall(_ button: AnswerButton) -> some View {
-        Button { model.tap(m, button.tapped); after() } label: {
+    private func yourCall(_ button: AnswerButton, tapped: (() -> Void)? = nil) -> some View {
+        Button { if let tapped { tapped() } else { model.tap(m, button.tapped); after() } } label: {
             Text(button.stacked ?? button.words).font(.system(size: 13, weight: .heavy, design: .rounded)).tracking(1).lineSpacing(-2)
                 .multilineTextAlignment(.center).foregroundStyle(Palette.ink)
                 .frame(width: 46, height: 46)
@@ -199,8 +199,8 @@ struct Answers: View {
             Text(agent.takingOverLine ?? "Answer this on your computer, or take it over and answer here.")
                 .font(.system(size: 14)).foregroundStyle(Palette.soft).fixedSize(horizontal: false, vertical: true)
             if !agent.beingTakenOver {
-                ForEach(row.indices, id: \.self) { i in
-                    let button = row[i]
+                ForEach(buttons.indices, id: \.self) { i in
+                    let button = buttons[i]
                     Button { takingWith = button } label: {
                         Text(button.words).font(.system(size: 15, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.8)
                             .multilineTextAlignment(.center).padding(.horizontal, 12).padding(.vertical, 6)
@@ -210,7 +210,12 @@ struct Answers: View {
                     .buttonStyle(.plain)
                 }
             }
-            respond(wide: true)
+            // his own words, wide, with the keyboard and the hand-back as small squares beside them, as under any
+            // other question
+            HStack(spacing: 10) {
+                respond(wide: true)
+                if !agent.beingTakenOver, let back = handBack { yourCall(back) { takingWith = back } }
+            }
         }
         .alert("Take over \(agent.callsign)?", isPresented: $takingWith.isSet()) {
             Button("Take over and answer") {

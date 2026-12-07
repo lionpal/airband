@@ -53,9 +53,41 @@ pub(super) fn aloud_line(inner: &Inner, e: &Entry) -> String {
     airband_core::radio::rules::aloud(&asked.from, &asked.words)
 }
 
-/// The two parts [`aloud_line`] puts together: who said the line, and the line.
+/// The two parts [`aloud_line`] puts together: who said the line, and the line. A request for leave is said
+/// by the opening of what it asks ([`said_short`]): a command of nine lines read out whole is noise, and the
+/// whole of it is on the card in front of him.
 pub(super) fn aloud_parts(inner: &Inner, e: &Entry) -> airband_core::radio::wire::Asked {
-    airband_core::radio::wire::Asked { from: inner.sender_name(e), words: e.line() }
+    let words = if e.leave.is_some() { said_short(&e.line()) } else { e.line() };
+    airband_core::radio::wire::Asked { from: inner.sender_name(e), words }
+}
+
+/// How much of a command, a path or anything else in backticks is said aloud, in characters.
+const SAID_OF_CODE: usize = 40;
+
+/// A line with what is in its backticks said by its opening: the first line of each, cut after a whole word to
+/// [`SAID_OF_CODE`] characters, with "…" where there is more; the backticks themselves are not said. The words
+/// around them stay as they are. A backtick with no partner is left as it stands.
+fn said_short(line: &str) -> String {
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some(open) = rest.find('`') {
+        let Some(len) = rest[open + 1..].find('`') else { break };
+        out.push_str(&rest[..open]);
+        let code = &rest[open + 1..open + 1 + len];
+        let first = code.lines().next().unwrap_or_default().trim_end();
+        let said = airband_core::prose::cut(first, SAID_OF_CODE);
+        out.push_str(&said);
+        if said == first && code.trim_end().len() > first.len() {
+            out.push('\u{2026}');
+        }
+        rest = &rest[open + 1 + len + 1..];
+        // cut, it ends on "…": the stop after it is not said again
+        if out.ends_with('\u{2026}') {
+            rest = rest.strip_prefix('.').unwrap_or(rest);
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// A line as a radio is handed it to read out: in its [`aloud_line`] words, whether it is news or a reminder.
@@ -126,4 +158,20 @@ pub(super) fn reminder(inner: &mut Inner, radio: &str) -> Option<Entry> {
     // asked before is in the chat, still marked as waiting on him.
     let began = inner.calls.get(radio)?.began;
     inner.log.iter().find(|e| e.at >= began && open.contains(&e.id) && e.short.is_some() && inner.offered.get(&e.id).is_none_or(|o| o.last.elapsed() >= remind_after(o.times))).cloned()
+}
+
+#[cfg(test)]
+mod said_short_tests {
+    use super::said_short;
+
+    #[test]
+    fn what_a_request_asks_is_said_by_its_opening_and_the_words_around_it_stay() {
+        assert_eq!(said_short("Wants to run `make`. Allow?"), "Wants to run make. Allow?");
+        assert_eq!(said_short("Wants to run `cd ~/site && du -sh build\nrm -r build`. Allow?"), "Wants to run cd ~/site && du -sh build\u{2026} Allow?");
+        let long = said_short("Wants to run `find ~/Companies/airband -maxdepth 4 -type d -name node_modules -prune -exec rm -rf {} +`. Allow?");
+        assert!(long.starts_with("Wants to run find ~/Companies/airband") && long.ends_with("\u{2026} Allow?") && !long.contains('`'), "{long}");
+        assert!(long.chars().count() < 70, "{long}");
+        assert_eq!(said_short("Wants to edit `a.rs` and `b.rs`."), "Wants to edit a.rs and b.rs.");
+        assert_eq!(said_short("A lone ` stays."), "A lone ` stays.");
+    }
 }

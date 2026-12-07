@@ -17,9 +17,15 @@ import AppKit
 /// On the main thread: everything the screens draw from changes there. What the core calls from its own threads
 /// (`RadioModel+Host.swift`) is marked `nonisolated` and reaches the screens' state through the main queue.
 @MainActor final class RadioModel: ObservableObject, DeskHost {
+    #if DEBUG
+    /// When `devUnjudged`'s line was first there: its twenty seconds count from it.
+    static var unjudgedFrom: Date?
+    #endif
     static let shared = RadioModel()
 
     /// What the screen shows, as the desk last gave it, for the room or agent he is looking at.
+    /// He asked for his accounts on one computer, from a line whose failure is the account's: Settings opens there.
+    @Published var accountsAsked: AccountsAsk?
     @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, noAgents: false, near: false, unreachable: .reached, feed: [], rooms: [], pinned: [], listed: [], unread: 0, waitingOnYou: [:], badge: nil, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], held: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: nil, stopping: nil, agentMenu: nil, teamMenu: nil, archived: [], hidden: [], behind: [], poking: nil, agentsOpen: false, whole: [:], videos: [:], files: [:], working: [], live: [], newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", update: [], noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: "", pasted: nil, paste: false, hint: nil, sendTo: nil, intoBox: nil, intoBoxWaiting: false), micReadying: nil, micOpens: true, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil, thread: nil)
     /// A project: show just its agents, and keep what he says among them. The desk keeps it ([`look`]).
     var room: String? { view.focus.room }
@@ -408,6 +414,47 @@ import AppKit
             // `-airband.devPeerLine YES` gives the demo a second computer and makes one of its lines a message
             // between agents on the two, so both kinds of header show in a screenshot
             if Dev.flag("devPeerLine"), now.demo { Self.peered(&now) }
+            // `-airband.devLongChat YES` puts a dozen older reports before the demo's lines, so its questions can
+            // be scrolled away (the bubble that says what waits on him)
+            if Dev.flag("devLongChat"), now.demo, let first = now.feed.first(where: { !$0.his && !$0.needsYou }) {
+                let older = (1...12).map { i -> ChatMessage in
+                    var m = first
+                    m.id = "dev-older-\(i)"
+                    m.text = "An older report, number \(i), so the chat runs longer than the screen."
+                    m.at = first.at > UInt64(i) * 60_000 ? first.at - UInt64(i) * 60_000 : 0
+                    return m
+                }
+                now.feed = older.reversed() + now.feed
+            }
+            // `-airband.devLongCommand YES` makes the demo's request for leave a command of four lines, open and
+            // answered, as an agent's cleanup script is
+            if Dev.flag("devLongCommand"), now.demo {
+                for i in now.feed.indices where now.feed[i].text.contains("`rm -r build/old-photos`") {
+                    now.feed[i].text = now.feed[i].text.replacingOccurrences(of: "`rm -r build/old-photos`", with: "`cd ~/site && du -sh build/old-photos\nrm -r build/old-photos build/thumbs-cache\nfind build -name '*.tmp' -type f -delete\ndf -h . | tail -1`")
+                    if !now.feed[i].open { now.feed[i].long = true }
+                }
+            }
+            // `-airband.devUnjudged YES` shows the demo's signup report as written, long and with no summary, for
+            // its first twenty seconds, as a line waiting on a slow model is; then its summary takes its place
+            // (twenty seconds from when the line is first there, however long the app took to show it)
+            if Dev.flag("devUnjudged"), now.demo, let at = now.feed.firstIndex(where: { $0.id == "demo-line-signup" }),
+               Date().timeIntervalSince(Self.unjudgedFrom ?? { Self.unjudgedFrom = Date(); return Self.unjudgedFrom! }()) < 20 {
+                let summed = now.feed[at]
+                now.feed[at].marks = [.unjudged]
+                now.feed[at].long = true
+                now.feed[at].text = "The signup page loads in 1.1 seconds now, down from 3.4.\n\nWhat I changed:\n- The hero photo is a quarter of its old size.\n- The fonts load after the first paint.\n- The analytics script waits until the page is idle.\n\nNext I'm shrinking the rest of its photos, then the pricing page."
+                // the summary comes: put in place directly, as nothing in the core changed to redraw it
+                DispatchQueue.main.asyncAfter(deadline: .now() + max(0.5, 20.5 - Date().timeIntervalSince(Self.unjudgedFrom ?? Date()))) { [weak self] in
+                    guard let self, let i = self.view.feed.firstIndex(where: { $0.id == summed.id }) else { return }
+                    self.view.feed[i] = summed
+                }
+            }
+            // `-airband.devUsageLimit YES` makes the demo's tax report a turn that hit its usage limit, as the core
+            // marks one: the way to his accounts under it
+            if Dev.flag("devUsageLimit"), now.demo, let at = now.feed.firstIndex(where: { $0.id == "demo-line-tax" }) {
+                now.feed[at].text = "It hit its usage limit. It resets at 3pm."
+                now.feed[at].account = .usageLimit
+            }
             // `-airband.devAnswerApart YES` makes the demo's question one its agent takes only in its own session, as
             // the core marks it when the tower does not run that agent (the demo runs them all)
             if Dev.flag("devAnswerApart"), now.demo {

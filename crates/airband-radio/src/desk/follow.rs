@@ -46,9 +46,10 @@ pub(super) fn follow(shared: Arc<Shared>, radio: Arc<Radio>, station: StationId,
             let desk = Desk::on(shared.clone());
             round.taken_over.into_iter().for_each(|(agent, then)| desk.then(&agent, Some(then)));
         }
-        if let Some(why) = round.reads_trouble {
+        // said short: it is usually over by itself, and why is in the tower's log and on the Summaries page
+        if round.reads_trouble.is_some() {
             let name = shared.state.lock().unwrap().computer_name(&station);
-            shared.host.note(format!("{name}: summaries are not working. {why} You are getting each message as it was written. To change what makes them, open Settings, then Summaries."), NoteLevel::Warning);
+            shared.host.note(format!("Message summaries on {name} aren't working right now. Messages come as written."), NoteLevel::Warning);
         }
         if !round.seen.is_empty() {
             radio.seen(&round.seen);

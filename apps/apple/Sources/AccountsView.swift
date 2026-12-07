@@ -9,6 +9,13 @@ import UIKit
 struct AccountsView: View {
     @EnvironmentObject var model: RadioModel
 
+    /// The computer whose accounts to open on at once, when he has several (from a line whose failure is the
+    /// account's); nothing to open on the list.
+    var opening: String? = nil
+    @State private var opened = false
+    /// It opened on that computer once: going back to the list stays there.
+    @State private var wentOnce = false
+
     private var computers: [ComputerAccounts] { accountsByComputer(accounts: model.accounts) }
 
     var body: some View {
@@ -21,7 +28,14 @@ struct AccountsView: View {
                             NavigationLink {
                                 ComputerAccountsPage(station: c.station, title: c.name).environmentObject(model)
                             } label: {
-                                Label(c.name, glyph: model.icon(of: c.station))
+                                // drawn as the chat's headers draw a computer, so every picture shows, the
+                                // cat and the other drawn ones included, at one width so the names line up
+                                HStack(spacing: 14) {
+                                    model.icon(of: c.station).image.font(.system(size: 17, weight: .regular))
+                                        .foregroundStyle(Palette.signal).frame(width: 30)
+                                    Text(c.name)
+                                }
+                                .accessibilityElement(children: .combine)
                             }
                         }
                     }
@@ -38,7 +52,18 @@ struct AccountsView: View {
         #endif
         .navigationTitle("Accounts").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .primaryAction) { CheckAgain() } }
-        .onAppear { model.loadAccounts(fresh: false) }
+        .onAppear {
+            model.loadAccounts(fresh: false)
+            if !wentOnce, computers.count > 1, let opening, computers.contains(where: { $0.station == opening }) { opened = true; wentOnce = true }
+        }
+        .onChange(of: computers.map(\.station)) { _, now in
+            if !wentOnce, now.count > 1, let opening, now.contains(opening) { opened = true; wentOnce = true }
+        }
+        .navigationDestination(isPresented: $opened) {
+            if let opening, let c = computers.first(where: { $0.station == opening }) {
+                ComputerAccountsPage(station: c.station, title: c.name).environmentObject(model)
+            }
+        }
     }
 }
 

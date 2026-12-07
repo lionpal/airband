@@ -307,11 +307,11 @@ pub enum Said<A> {
 /// address, method, query, body and answer all come from the endpoint, so no caller writes a path. An error is
 /// only a place that could not be reached.
 pub fn call<E: airband_core::radio::wire::Endpoint>(client: &Client, base: &str, headers: &[(&str, &str)], id: Option<&str>, query: &E::Query, body: Option<&E::Body>) -> Result<Said<E::Answer>, Error> {
-    use airband_core::radio::wire::{Method, Refusal, address};
+    use airband_core::radio::wire::{Refusal, address};
     let url = format!("{}{}", base.trim_end_matches('/'), address::<E>(id, query));
     let ask = Ask::to(E::METHOD.into(), url).headers(headers.iter().copied());
-    let ask = match (E::METHOD, body) {
-        (Method::Post, Some(body)) => ask.json(body),
+    let ask = match body {
+        Some(body) if E::METHOD.sends_body() => ask.json(body),
         _ => ask,
     };
     let mut res = client.send(ask)?;
@@ -378,6 +378,18 @@ mod tests {
         assert_eq!(res.body_mut().read_json::<serde_json::Value>().unwrap()["n"], 7);
         let sent = served.join().unwrap();
         assert!(sent.starts_with("POST /v1/x ") && sent.contains("authorization: Bearer secret") && sent.ends_with("[1,2]"), "{sent}");
+    }
+
+    #[test]
+    fn a_typed_route_that_is_not_a_post_still_sends_its_body() {
+        // `PUT settings` takes a body as a POST does: one sent without it is refused by the tower as no JSON at all
+        let (at, served) = answering("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}");
+        let ask = airband_core::settings::SetSetting { agent: "a1".into(), setting: "mode".into(), value: "bypass".into(), confirmed: true };
+        let _ = call::<airband_core::radio::wire::at::SetSetting>(&Client::new(Duration::from_secs(5)), &at, &[], None, &airband_core::radio::wire::Nothing {}, Some(&ask));
+        let sent = served.join().unwrap();
+        assert!(sent.starts_with("PUT /v1/radio/settings "), "{sent}");
+        let body = sent.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or_default();
+        assert_eq!(serde_json::from_str::<airband_core::settings::SetSetting>(body).ok(), Some(ask), "{sent}");
     }
 
     #[test]

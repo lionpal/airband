@@ -307,6 +307,27 @@ final class AgentsListUITests: DemoTestCase {
         XCTAssertFalse(topRow.isHittable, "the list opened at its top, not where he left it")
     }
 
+    /// Held, an agent in the list offers one Move to, which opens onto the teams and a new team: never a line
+    /// for each team in the menu itself.
+    func testHoldingAnAgentOffersOneMoveTo() {
+        launch()
+        let open = app.buttons["Agents"]
+        XCTAssert(open.waitForExistence(timeout: 20), "there is no button for the list of agents")
+        open.tap()
+        let agent = app.buttons.matching(NSPredicate(format: "label MATCHES %@", "demo (shop|site) [0-9],.*")).firstMatch
+        XCTAssert(agent.waitForExistence(timeout: 10), "the list has no agents")
+        agent.press(forDuration: 1.2)
+        let move = app.buttons["Move to"]
+        XCTAssert(move.waitForExistence(timeout: 5), "holding an agent offers no Move to")
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Move to '")).count, 0, "the menu still has a Move to line for each team")
+        move.tap()
+        XCTAssert(app.buttons["New team"].waitForExistence(timeout: 5), "Move to offers no new team")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "move to"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     /// The list's first row, everyone: the wide one of the two called "all agents" (the other is the chip over
     /// the chat).
     private var topRow: XCUIElement {
@@ -672,12 +693,21 @@ final class LivePanelUITests: DemoTestCase {
 
     /// The box open with a few words in it and the keyboard up; then the working line tapped.
     private func typeThenOpenThePanel() {
+        // the chat come to rest at its end first, with the working line on screen
+        XCTAssert(working.waitForExistence(timeout: 10) && until(5) { self.working.isHittable }, "the working line is not on screen before typing")
         app.buttons["Type"].tap()
         XCTAssert(box.waitForExistence(timeout: 5), "Type did not open the text box")
         if !keyboard.exists { box.tap() }
         XCTAssert(keyboard.waitForExistence(timeout: 5), "no keyboard came up")
         box.typeText("Half a thought")
-        XCTAssert(working.waitForExistence(timeout: 10) && working.isHittable, "the working line is not on screen over the keyboard")
+        let shown = working.waitForExistence(timeout: 10) && working.isHittable
+        if !shown {
+            let seen = XCTAttachment(screenshot: app.screenshot())
+            seen.name = "no working line"
+            seen.lifetime = .keepAlways
+            add(seen)
+        }
+        XCTAssert(shown, "the working line is not on screen over the keyboard")
         working.tap()
         XCTAssert(panel.waitForExistence(timeout: 5), "the working line did not open the live panel")
     }
@@ -734,6 +764,12 @@ final class AnswerCardUITests: DemoTestCase {
         XCTAssert(app.buttons["Merge them"].firstMatch.exists, "the answers that take it over are not there")
         ownWords("a question answered only in its own session")
         XCTAssertGreaterThan(app.buttons["Type an answer"].firstMatch.frame.minY, app.buttons["Merge them"].firstMatch.frame.minY, "his own words are not under the answers")
+        // handing it back is a small square at the end of that row, beside the keyboard: never a row of its own
+        let back = app.buttons["Your call"].firstMatch, keys = app.buttons["Type an answer"].firstMatch
+        XCTAssert(back.exists, "there is no way to hand it back")
+        XCTAssertEqual(back.frame.midY, keys.frame.midY, accuracy: 4, "the hand-back is not on the row with Respond and the keyboard")
+        XCTAssertGreaterThan(back.frame.minX, keys.frame.minX, "the hand-back is not after the keyboard")
+        XCTAssertLessThan(back.frame.width, 60, "the hand-back is wide, not a small square")
         // typing an answer opens the text box for this question, with no take-over asked
         app.buttons["Type an answer"].firstMatch.tap()
         XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Type an answer did not bring up the keyboard")
@@ -742,6 +778,21 @@ final class AnswerCardUITests: DemoTestCase {
 
     /// A question once answered is a line like any other: no answers under it, and a tap on it picks its agent
     /// (the bubble over the buttons), as a tap on a report does, and opens nothing.
+    /// A line shown as written while its summary is still being made is picked by a tap like any other, and stays
+    /// picked when the summary takes its place.
+    func testALineAwaitingItsSummaryIsPickedAndStaysPicked() {
+        launch(["-airband.devUnjudged", "YES"])
+        let line = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "What I changed")).firstMatch
+        XCTAssert(line.waitForExistence(timeout: 15), "the line as written is not in the chat")
+        line.tap()
+        let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "tap to deselect")).firstMatch
+        XCTAssert(bubble.waitForExistence(timeout: 3), "a tap on a line awaiting its summary did not pick its agent")
+        // its summary comes: the same line, still picked
+        let summary = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "I'm shrinking its photos next")).firstMatch
+        XCTAssert(summary.waitForExistence(timeout: 30), "the summary did not take the line's place")
+        XCTAssert(bubble.exists, "the pick went when the summary took the line's place")
+    }
+
     func testAnAnsweredQuestionIsPickedLikeAnyLine() {
         launch(["-airband.devLook", "demo-shop-2"])
         let merge = app.buttons["Merge them"].firstMatch
@@ -764,7 +815,7 @@ final class AnswerCardUITests: DemoTestCase {
     /// A request for leave once answered is a line like any other, and its command still reads as code: the marks
     /// around it are drawn, never shown as backticks.
     func testAnAnsweredRequestShowsItsCommandAsCode() {
-        launch(["-airband.devLook", "demo-site-1"])
+        launch(["-airband.devLook", "demo-site-1", "-airband.devLongCommand", "YES"])
         let allow = app.buttons["Allow"].firstMatch
         XCTAssert(allow.waitForExistence(timeout: 10), "the request's Allow is not there")
         allow.tap()
@@ -772,6 +823,8 @@ final class AnswerCardUITests: DemoTestCase {
         let line = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "rm -r build/old-photos")).firstMatch
         XCTAssert(line.waitForExistence(timeout: 5), "the answered request is not in the chat")
         XCTAssertFalse(line.label.contains("`"), "the answered request shows its backticks: \(line.label)")
+        // its command runs to four lines: answered, it shows its first three, and the button beside it the rest
+        XCTAssert(until(5) { line.frame.height < 110 }, "the answered request did not fold: it is \(line.frame.height) points tall")
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "answered request"
         shot.lifetime = .keepAlways
@@ -804,6 +857,125 @@ final class AnswerCardUITests: DemoTestCase {
 
 /// The + on a team opens one New agent card, filled in as the team has it: its computer, and its folder. Each
 /// row slides to its choices and back, and nothing starts until Start.
+/// What waits on him and is scrolled away: a bubble under the teams says how many, and a tap brings the nearest
+/// into view.
+final class NeedsYouBubbleUITests: DemoTestCase {
+    func testABubbleTakesHimBackToWhatWaitsOnHim() throws {
+        // the demo's chat with its newest lines below the screen, a few seconds after it opens (`devBehind`)
+        launch(["-airband.devBehind", "1", "-airband.devLongChat", "YES"])
+        let allow = app.buttons["Allow"].firstMatch
+        XCTAssert(allow.waitForExistence(timeout: 20), "the demo has no request for leave")
+        let bubble = app.buttons["needs-you-bubble"]
+        // scrolled back, far from it
+        let window = app.windows.firstMatch
+        for _ in 0..<12 where !bubble.exists {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
+        }
+        guard bubble.waitForExistence(timeout: 8) else {
+            let seen = XCTAttachment(screenshot: app.screenshot())
+            seen.name = "no bubble"
+            seen.lifetime = .keepAlways
+            add(seen)
+            XCTFail("no bubble with what waits on him scrolled away"); return }
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "needs you bubble"
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTAssert(bubble.label.contains("need"), "the bubble says: \(bubble.label)")
+        // each tap brings one into view, and the count goes down, till none is away and the bubble goes
+        var label = bubble.label
+        for _ in 0..<4 where bubble.exists {
+            bubble.tap()
+            XCTAssert(until(5) { !bubble.exists || bubble.label != label }, "a tap on the bubble brought nothing into view (it still says \(label))")
+            if bubble.exists { label = bubble.label }
+        }
+        XCTAssert(until(5) { !bubble.exists }, "the bubble stayed once everything that waits on him had been shown")
+        XCTAssert(allow.isHittable, "the request for leave is not in view at the end")
+    }
+}
+
+/// Files between agents, and the way to his accounts from a usage limit: as the core words them.
+final class PeerFilesUITests: DemoTestCase {
+    func testFilesBetweenAgentsAndASecretSendAreDrawn() {
+        launch(["-airband.devPeerFiles", "YES"])
+        // each by what it says: a chat row's own identifier stands for everything in it
+        let any = { (words: String) in self.app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch }
+        XCTAssert(any("sent header-sizes.csv and header.png to").waitForExistence(timeout: 15), "no line of files between agents")
+        XCTAssert(any("header-sizes.csv, ").exists, "a file that went is not shown by name and size")
+        XCTAssert(any("2 files, secret").exists, "a secret transfer does not say how many, and secret")
+        XCTAssert(any("Secret").exists, "a secret transfer is not marked")
+        XCTAssert(any("Send 2 secret files?").waitForExistence(timeout: 5), "the request to send secret files has no card")
+        XCTAssert(any("stripe-keys.json, ").exists, "the card does not name its files")
+        XCTAssert(any("the deploy there needs the Stripe keys").exists, "the card does not say why")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "peer files"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    func testAUsageLimitOffersHisAccounts() {
+        launch(["-airband.devUsageLimit", "YES", "-airband.devAccounts", "2"])
+        // the accounts page devAccounts opens at launch: closed first
+        if app.navigationBars["Accounts"].waitForExistence(timeout: 5) {
+            app.navigationBars.buttons.firstMatch.tap()
+            app.navigationBars["Settings"].buttons["Done"].firstMatch.tap()
+        }
+        let link = app.buttons["Switch account"].firstMatch
+        XCTAssert(link.waitForExistence(timeout: 10), "a usage limit offers no way to his accounts")
+        link.tap()
+        XCTAssert(app.navigationBars["Accounts"].waitForExistence(timeout: 5) || app.navigationBars["Mac mini"].waitForExistence(timeout: 1), "Switch account did not open his accounts")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "switch account"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+}
+
+/// "/" in everyone's chat: each command once per team, with a pile of the agents that have it and the team's name.
+/// One several agents have asks which runs it; one only one agent has goes to it at once.
+final class CommandPileUITests: DemoTestCase {
+    func testASharedCommandIsOfferedOnceAndAsksWhichAgentRunsIt() {
+        launch()
+        app.buttons["Type"].tap()
+        let box = app.textFields.firstMatch.exists ? app.textFields.firstMatch : app.textViews.firstMatch
+        XCTAssert(box.waitForExistence(timeout: 5), "Type did not open the text box")
+        box.typeText("/")
+        let rows = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "/design,"))
+        XCTAssert(rows.firstMatch.waitForExistence(timeout: 40), "no /design among the commands")
+        // the demo's four agents all have it, two in each team: once for each team
+        XCTAssertEqual(rows.count, 2, "/design is not offered once for each team (each of its agents, or once for all)")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "command pile"
+        shot.lifetime = .keepAlways
+        add(shot)
+        rows.firstMatch.tap()
+        let which = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Which agent runs")).firstMatch
+        XCTAssert(which.waitForExistence(timeout: 5), "picking a command several agents have did not ask which runs it")
+        let agent = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Run it on ")).firstMatch
+        XCTAssert(agent.exists, "there is no agent to pick")
+        agent.tap()
+        XCTAssert(until(5) { (box.value as? String ?? "").hasPrefix("/design") }, "picking its agent did not put the command in the box (it holds \(box.value ?? ""))")
+    }
+}
+
+/// Settings, New agents: each coding tool's defaults for a new agent, every setting a menu of its choices.
+final class NewAgentDefaultsUITests: DemoTestCase {
+    func testNewAgentsListsEachToolsSettings() {
+        launch()
+        app.buttons["airband. Pairing."].tap()
+        let row = app.buttons["settings-new-agents"]
+        XCTAssert(row.waitForExistence(timeout: 10), "Settings has no New agents row")
+        row.tap()
+        XCTAssert(app.navigationBars["New agents"].waitForExistence(timeout: 5), "New agents did not open")
+        let setting = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'default '")).firstMatch
+        XCTAssert(setting.waitForExistence(timeout: 15), "no tool's settings on New agents")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "new agents"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+}
+
 final class NewAgentCardUITests: DemoTestCase {
     private var card: XCUIElement { app.navigationBars["New agent"] }
     private var start: XCUIElement { app.buttons["new-agent-start"] }
@@ -875,5 +1047,73 @@ final class NewAgentCardUITests: DemoTestCase {
         app.navigationBars["New agent"].buttons["Cancel"].tap()
         XCTAssert(until(5) { !self.card.exists }, "Cancel did not close the card")
         XCTAssert(steady(5) { !self.refused.exists }, "Cancel started an agent")
+    }
+}
+
+/// A swipe from the left edge always settles: the chat all the way back to everyone's or back in its place, the
+/// list of agents fully open or closed. A swipe iOS cancels rather than ends (the chat starting to scroll under the
+/// finger as it moves up or down, the keyboard going down with it) once left the chat pulled part way to the right,
+/// everyone's showing dimmed beside it, and nothing on screen answering.
+final class EdgeSwipeUITests: DemoTestCase {
+    private var edgeBack: XCUIElement { app.buttons["Back"] }
+    private var box: XCUIElement {
+        let field = app.textFields.firstMatch
+        return field.exists ? field : app.textViews.firstMatch
+    }
+    private var messages: XCUIElementQuery { app.descendants(matching: .any).matching(identifier: "message") }
+    /// How far right the chat's messages start: near the left edge, unless the chat is pulled across.
+    private var chatLeft: CGFloat { messages.allElementsBoundByIndex.map(\.frame.minX).filter { $0 > -1 }.min() ?? 0 }
+
+    /// Settled: on everyone's chat, or on the agent's with the half button back and the chat in its place.
+    private func settled() -> Bool {
+        everyone.exists || (edgeBack.exists && chatLeft < 40)
+    }
+
+    /// From the left edge, `across` of the screen to the right and `down` of it, at the pace of a slow thumb.
+    private func swipe(across: CGFloat, down: CGFloat, hold: TimeInterval = 0) {
+        let window = app.windows.firstMatch
+        let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.3)).withOffset(CGVector(dx: 4, dy: 0))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: window.frame.width * across, dy: window.frame.height * down)), withVelocity: .slow, thenHoldForDuration: hold)
+    }
+
+    private func openAgentAndType() {
+        launch(["-airband.devLook", "demo-shop-1"])
+        XCTAssert(edgeBack.waitForExistence(timeout: 20), "the agent's chat did not open")
+        app.buttons["Type"].tap()
+        XCTAssert(box.waitForExistence(timeout: 5), "Type did not open the text box")
+        if !app.keyboards.firstMatch.exists { box.tap() }
+        XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 5), "no keyboard came up")
+    }
+
+    /// Across and down at once, the keyboard up: the chat scrolls and the keyboard follows the finger down.
+    func testASwipeThatAlsoScrollsSettles() {
+        openAgentAndType()
+        for (across, down) in [(0.6, 0.3), (0.35, 0.3), (0.7, 0.45)] {
+            if everyone.exists { break }
+            swipe(across: across, down: down)
+            XCTAssert(until(3) { self.settled() }, "a swipe \(across) across and \(down) down was left part way (the chat starts at \(chatLeft))")
+        }
+    }
+
+    /// Settings opened over the chat while the finger is still pulling it (as a call or a notification he opens
+    /// would): iOS cancels the swipe, and the chat is there in its place once Settings closes.
+    func testASwipeCancelledUnderTheFingerSettles() {
+        launch(["-airband.devLook", "demo-shop-1", "-airband.devInterruptSwipe", "YES"])
+        XCTAssert(edgeBack.waitForExistence(timeout: 20), "the agent's chat did not open")
+        swipe(across: 0.6, down: 0, hold: 2)
+        let done = app.navigationBars["Settings"].buttons["Done"]
+        XCTAssert(done.waitForExistence(timeout: 5), "Settings did not open over the swipe")
+        done.tap()
+        XCTAssert(app.navigationBars["Settings"].waitForNonExistence(timeout: 10), "Settings did not close")
+        XCTAssert(until(3) { self.settled() }, "the swipe cancelled under the finger was left part way (the chat starts at \(chatLeft))")
+    }
+
+    /// Held part way while a message goes and its answer comes in, then let go.
+    func testASwipeHeldWhileTheChatChangesSettles() {
+        openAgentAndType()
+        box.typeText("While I swipe")
+        app.buttons["Send"].tap()
+        swipe(across: 0.3, down: 0.02, hold: 2)
+        XCTAssert(until(3) { self.settled() }, "a swipe held as the answer came was left part way (the chat starts at \(chatLeft))")
     }
 }
