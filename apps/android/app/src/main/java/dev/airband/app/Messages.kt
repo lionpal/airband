@@ -87,9 +87,11 @@ fun Report(radio: Radio, m: ChatMessage) {
     ) {
         Speaker(radio, m)
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                prose(if (whole) radio.whole(m) else m.text, 17.sp),
-                color = if (whole) Palette.ink else Palette.soft,
+            // opened whole, it is drawn as it was meant; the short version is its words as they stand
+            if (whole) Prose(radio.whole(m), 17.sp, Palette.ink, Modifier.weight(1f, fill = false).clickable { radio.pick(if (picked) null else m.id) })
+            else Text(
+                prose(m.text, 17.sp),
+                color = Palette.soft,
                 fontSize = 17.sp, lineHeight = 22.sp,
                 maxLines = if (cut) 5 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false).clickable { radio.pick(if (picked) null else m.id) },

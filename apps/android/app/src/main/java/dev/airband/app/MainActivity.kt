@@ -37,6 +37,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun opened(intent: Intent?) {
+        if (Dev.on && intent?.getBooleanExtra("devProse", false) == true) Dev.proseSample = true
         val link = intent?.dataString ?: return
         if (isPairingLink(link)) radio.pair(link)
     }

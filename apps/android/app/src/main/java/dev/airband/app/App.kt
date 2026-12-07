@@ -107,6 +107,10 @@ fun App(radio: Radio) {
             Onboarding(radio) { onboarding = false }
             return@MaterialTheme
         }
+        if (Dev.on && Dev.proseSample) {
+            Box(Modifier.fillMaxSize().background(Palette.ground).systemBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 20.dp)) { Prose(Dev.PROSE, 17.sp, Palette.ink) }
+            return@MaterialTheme
+        }
         var settings by remember { mutableStateOf(false) }
         if (settings) {
             Settings(radio) { settings = false }
