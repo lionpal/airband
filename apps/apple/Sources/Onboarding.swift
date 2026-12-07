@@ -34,9 +34,10 @@ struct OnboardingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if joining {
-                // already using airband on his phone: no choices here, only the code for the phone to scan
+                // already using airband on his phone: only the code for the phone to scan, then what is this
+                // device's own to choose
                 ScrollView {
-                    JoinShow(role: .joiner) { joining = false; if model.paired { finish() } }.padding(.top, 24)
+                    JoinShow(role: .joiner) { joining = false; if model.paired { joined() } }.padding(.top, 24)
                 }
                 .scrollIndicators(.hidden)
             } else if let run { screen(run) }
@@ -61,8 +62,9 @@ struct OnboardingView: View {
         // The scanner covering it is not the first run closing: it would start again from its first screen
         .onAppear { if !opened { opened = true; model.desk.firstRunOpen(at: UInt32(max(0, Dev.number("devStep")))); model.refresh() } }
         .onDisappear { if !scanning { opened = false; model.desk.firstRunClose(); model.refresh() } }
-        // paired from the first screen, by a code another of his devices showed: the choices are left as they are
-        .onChange(of: scanning) { _, open in if !open && model.paired && !model.view.demo && run?.done != true { finish() } }
+        // paired from the first screen, by a code another of his devices showed: on to what is this device's own
+        // to choose, what listens and what speaks
+        .onChange(of: scanning) { _, open in if !open && model.paired && !model.view.demo && run?.done != true { joined() } }
         // paired on the computer's screen, by the scan or by a link, or in the demo: fetch what he chose and finish
         .onChange(of: run?.done == true) { _, done in if done { finish() } }
         .confirmationDialog(downloads?.title ?? "", isPresented: Binding(get: { downloads != nil }, set: { if !$0 { downloads = nil } }), titleVisibility: .visible) {
@@ -119,8 +121,8 @@ struct OnboardingView: View {
             // Return goes on, unless a field has it; on the last screen the link is pasted as anywhere: ⌘V
             .keyboardShortcut(run.go == .scan ? KeyboardShortcut("v") : editing ? nil : KeyboardShortcut.defaultAction)
             #endif
-            // he has airband on another device already: it adds this one, with no setup here
-            if run.at == 0 {
+            // he has airband on another device already: it adds this one, and only what is this device's own is chosen
+            if case .tools = run.page {
                 Button {
                     #if os(iOS)
                     scanning = true
@@ -229,6 +231,12 @@ struct OnboardingView: View {
     }
 
     /// Ask once to download what he chose that runs on this phone, with its size, then close.
+    /// Added by another of his devices: the first run goes on with this device's own choices, the last finishing it.
+    private func joined() {
+        model.desk.firstRunJoined()
+        model.refresh()
+    }
+
     private func finish() {
         model.refresh()
         if let ask = model.settings?.downloads { downloads = ask } else { fetch() }
