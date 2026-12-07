@@ -351,17 +351,23 @@ fn his_coding_tools_are_given_airbands_server_and_keep_it_while_messages_between
     config::tests_home::set(home.clone());
     let (app, _) = tower("peer-tools");
     let server = || serde_json::from_str::<Value>(&std::fs::read_to_string(home.join(".claude.json")).unwrap()).unwrap()["mcpServers"]["airband"].clone();
+    // a copy that is not the installed one (a build, a scratch copy) leaves his settings as they are
+    let mut not = ToolsTold::default();
+    tell_tools_as(&mut not, None);
+    assert_eq!(std::fs::read_to_string(home.join(".claude.json")).unwrap(), "{\"numStartups\":1}");
+    let me = std::env::current_exe().ok();
     let mut was = ToolsTold::default();
-    tell_tools(&app, &mut was);
+    tell_tools_as(&mut was, me.clone());
     assert_eq!(server()["args"], serde_json::json!(["mcp", crate::adapters::hooks::OURS]));
     assert_eq!(server()["command"].as_str().map(std::path::PathBuf::from), std::env::current_exe().ok());
     // his switch for other computers changes what the server lists, not whether it is there: sending him files stays
     app.settings.change(|cfg| cfg.peers_on = false).unwrap();
-    tell_tools(&app, &mut was);
+    tell_tools_as(&mut was, me.clone());
     assert_eq!(server()["args"], serde_json::json!(["mcp", crate::adapters::hooks::OURS]));
     // nothing more is done once it is there
     std::fs::write(home.join(".claude.json"), "{}").unwrap();
     tell_tools(&app, &mut was);
+    tell_tools_as(&mut was, me);
     assert_eq!(std::fs::read_to_string(home.join(".claude.json")).unwrap(), "{}");
     let _ = std::fs::remove_dir_all(home);
 }

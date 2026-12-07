@@ -102,6 +102,18 @@ fn packaged_exe(installer: &airband_core::catalog::Installer, real: &Path) -> Op
     let lasting = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim_end_matches('\n'));
     Some(in_lasting(installer, &lasting, real))
 }
+/// Where the tower is installed, when this binary is it: the copy `airband install` put in `~/.airband/bin`, or a
+/// package manager's, by its lasting path. None for any other copy (a build, a test's or a scratch copy), which
+/// then leaves what the installed one writes in his coding tools' settings as it is.
+pub(crate) fn as_installed() -> Option<PathBuf> {
+    let real = airband_io::files::real_path(&std::env::current_exe().ok()?).ok()?;
+    let installed = installed_exe();
+    if airband_io::files::real_path(&installed).is_ok_and(|i| i == real) {
+        return Some(installed);
+    }
+    airband_core::catalog::installers().into_iter().find_map(|i| packaged_exe(&i, &real).filter(|lasting| airband_io::files::real_path(lasting).is_ok_and(|to| to == real)))
+}
+
 /// This binary's place under the package manager's lasting folder.
 fn in_lasting(installer: &airband_core::catalog::Installer, lasting: &Path, real: &Path) -> PathBuf {
     lasting.join(&installer.bin).join(real.file_name().unwrap_or_default())

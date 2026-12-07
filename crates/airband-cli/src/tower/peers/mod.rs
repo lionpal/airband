@@ -480,15 +480,27 @@ pub(super) fn turned_off(app: &Arc<App>) {
 /// Keep airband's MCP server in each of his coding tools' own settings (by `adapters::mcp_servers`, the one way
 /// they are written), so their agents can send him files, and while messages between computers are on, ask agents
 /// there: the server itself lists those tools only while they are on (`mcp.rs`), so his switch needs nothing
-/// written. Done once as the tower starts, and tried again while a file could not be written.
+/// written. Done once as the tower starts, and tried again while a file could not be written. Only the installed
+/// tower writes them ([`crate::install::as_installed`]): a build or a scratch copy run as a tower would otherwise
+/// point his coding tools at itself. A build for the test suites writes them as it runs, in its throwaway home.
 pub(in crate::tower) fn tell_tools(_app: &App, told: &mut ToolsTold) {
+    if told.done.is_some() {
+        return;
+    }
+    let exe = if cfg!(feature = "stand-ins") { std::env::current_exe().ok() } else { crate::install::as_installed() };
+    tell_tools_as(told, exe);
+}
+
+/// [`tell_tools`], with `exe` the installed tower's program, or None when this is not it.
+pub(in crate::tower) fn tell_tools_as(told: &mut ToolsTold, exe: Option<std::path::PathBuf>) {
     let on = true;
     if told.done == Some(on) {
         return;
     }
-    let exe = match std::env::current_exe() {
-        Ok(exe) => exe,
-        Err(e) => return log(format!("the coding tools could not be told of the other computers: where airband runs from is not known ({e})")),
+    let Some(exe) = exe else {
+        log("airband runs from a copy that is not the installed one, so it leaves the coding tools' settings as they are");
+        told.done = Some(on);
+        return;
     };
     let set = crate::adapters::mcp_servers::set_all(on, &exe);
     // what it said is logged once, however often a file that cannot be written is tried again
