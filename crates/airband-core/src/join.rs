@@ -379,8 +379,14 @@ pub enum Inner {
     Yes,
     /// He said no, or it went wrong: nothing is paired.
     No { why: String },
-    /// The inviter: each computer's pairing, sealed to the joiner's key, and the computers that did not make one.
-    Pairings { pairings: Vec<Sealed>, missed: Vec<Missed> },
+    /// The inviter: each computer's pairing, sealed to the joiner's key, and the computers that did not make one;
+    /// with the name of its main computer, for the joiner to take as its own main. An older inviter sends none.
+    Pairings {
+        pairings: Vec<Sealed>,
+        missed: Vec<Missed>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        main: Option<String>,
+    },
     /// The joiner: what it is now paired with.
     Paired { computers: Vec<String> },
 }
