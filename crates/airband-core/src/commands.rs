@@ -48,7 +48,8 @@ pub enum Runs {
     /// it comes back.
     Here,
     /// His words reach the agent only from outside, as a message, which its tool reads as words (a session he
-    /// opened at the computer).
+    /// opened at the computer). A way a later tower knows and this build does not reads as this: not run from here.
+    #[serde(other)]
     AtComputer,
 }
 
@@ -64,9 +65,9 @@ pub struct Command {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
     /// Nothing when neither the tool nor its files say.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::radio::tolerant::or_none")]
     pub kind: Option<CommandKind>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::radio::tolerant::or_none")]
     pub source: Option<Source>,
     pub runs: Runs,
 }
@@ -75,6 +76,7 @@ pub struct Command {
 /// not said (an agent whose tool lists them only once its session is open, or a tool with no way to list them).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Commands {
+    #[serde(deserialize_with = "crate::radio::tolerant::list")]
     pub items: Vec<Command>,
 }
 

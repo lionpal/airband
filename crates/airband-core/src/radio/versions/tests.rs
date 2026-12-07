@@ -3,7 +3,7 @@ use crate::ids::{QuestionId, TeamId};
 
 /// A feed with every field said and every list holding one, so its JSON shows every key a tower can send. Each
 /// type is written whole, with no `..`: a new field does not build until it is said here.
-fn full() -> Feed {
+pub(crate) fn full() -> Feed {
     let message = Message {
         seq: 1,
         id: "m1".into(),

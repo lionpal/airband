@@ -25,6 +25,9 @@ script each move on their own), a holder outlives the tower that started it, and
 can be one build while the app is another. So everything said between long-lived processes and everything kept
 on disk says its version, and an older peer keeps working.
 
+What a tower may send the oldest app build that is out, and what an app does with what it does not know, is
+docs/compatibility.md.
+
 A version is written `<name>/<number>` (`airband.radio/9`, `airband.kept.choices/1`). A build reads a range
 of numbers for each (`airband_core::schema::Speaks`: the oldest it still reads and the newest, which it
 writes). What another build said is read once, into one of four answers (`Speaks::read`): a version this build

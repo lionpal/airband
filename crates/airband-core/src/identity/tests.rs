@@ -28,7 +28,10 @@ fn an_unknown_account_is_never_taken_for_another() {
     assert!(one.same(&one.clone()));
     // one person in two workspaces: two allowances
     assert!(!one.same(&AccountIdentity::Id { id: "p".into(), org: Some("w2".into()) }));
-    assert!(serde_json::from_value::<AccountIdentity>(json!({"kind": "something_new"})).is_err(), "a kind it does not have is refused");
+    // a kind a later build has and this one does not is not known, so it too is never taken for another
+    let later = serde_json::from_value::<AccountIdentity>(json!({"kind": "something_new", "with": 1})).unwrap();
+    assert_eq!(later, AccountIdentity::None);
+    assert!(!later.same(&later.clone()));
     assert_eq!(serde_json::from_value::<AccountIdentity>(serde_json::to_value(&one).unwrap()).unwrap(), one);
 }
 

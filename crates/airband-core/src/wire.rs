@@ -133,9 +133,11 @@ impl Refusal {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskStatus {
-    Todo,
     Active,
     Done,
+    /// Also what a status a later build knows and this one does not reads as: not done.
+    #[serde(other)]
+    Todo,
 }
 
 /// One task on an agent's list: its tool's id for it, what it is called, and where it stands.

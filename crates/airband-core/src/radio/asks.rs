@@ -68,7 +68,7 @@ pub struct Limit {
 pub struct Accounts {
     /// The version of the radio protocol it is in.
     pub schema: crate::schema::Schema<Protocol>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::radio::tolerant::list")]
     pub accounts: Vec<Account>,
     /// Something he should know about the list as a whole: why it is empty, or why it cannot be switched here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -564,9 +564,9 @@ pub struct ReadsOffered {
     #[serde(default)]
     pub now: Option<OfferName>,
     /// Why what reads now could not, the last time it was asked. Nothing while it works.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::radio::tolerant::or_none")]
     pub failed: Option<crate::providers::Trouble>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::radio::tolerant::list")]
     pub offers: Vec<ReadsOffer>,
 }
 
