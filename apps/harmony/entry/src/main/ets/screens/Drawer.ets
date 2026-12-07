@@ -104,11 +104,16 @@ export struct Drawer {
   @Param radio: Radio | null = null;
   @Param view: DeskView | null = null;
   @Event openSettings: () => void = () => {};
+  /** Kept open down the left of a wide screen (an unfolded phone, a tablet), as an iPad keeps it. */
+  @Param pinned: boolean = false;
   @Local archivedOpen: boolean = false;
   @Local hiddenOpen: boolean = false;
   @Local naming: NameAsk | null = null;
 
   close(): void {
+    if (this.pinned) {
+      return;
+    }
     this.radio!.showAgents(false);
   }
 
@@ -267,7 +272,7 @@ export struct Drawer {
   build() {
     if (this.radio !== null && this.view !== null) {
       Stack({ alignContent: Alignment.Start }) {
-        if (this.view.agentsOpen) {
+        if (this.view.agentsOpen && !this.pinned) {
           // the chat behind, dimmed; a tap on it closes the list
           Column()
             .width('100%')
@@ -275,6 +280,8 @@ export struct Drawer {
             .backgroundColor('#73000000')
             .transition(TransitionEffect.OPACITY.animation({ duration: 200 }))
             .onClick(() => this.close())
+        }
+        if (this.view.agentsOpen || this.pinned) {
           Column() {
             Scroll() {
               Column() {
@@ -362,13 +369,13 @@ export struct Drawer {
           }
           .width(320)
           .height('100%')
-          .backgroundColor(Palette.ground)
+          .backgroundColor(this.pinned ? Palette.card : Palette.ground)
           .transition(TransitionEffect.translate({ x: -320 }).animation({ duration: 250, curve: Curve.EaseOut }))
         }
       }
-      .width('100%')
       .height('100%')
-      .hitTestBehavior(this.view.agentsOpen ? HitTestMode.Default : HitTestMode.Transparent)
+      .width(this.pinned ? 320 : '100%')
+      .hitTestBehavior(this.view.agentsOpen || this.pinned ? HitTestMode.Default : HitTestMode.Transparent)
       .bindSheet(this.naming !== null, this.nameSheet(), {
         height: SheetSize.FIT_CONTENT,
         backgroundColor: Palette.sheet,

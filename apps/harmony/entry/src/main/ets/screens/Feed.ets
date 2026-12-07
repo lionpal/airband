@@ -54,10 +54,11 @@ struct Header {
   @Param radio: Radio | null = null;
   @Param view: DeskView | null = null;
   @Param paired: boolean = false;
+  @Param wide: boolean = false;
 
   build() {
     Row({ space: 10 }) {
-      if (this.paired) {
+      if (this.paired && !this.wide) {
         Stack() {
           RoundIcon($r('app.media.ic_menu'), 40, 20, Palette.ink)
         }
@@ -473,6 +474,8 @@ struct Below {
 
 @ComponentV2
 export struct Feed {
+  /** A wide screen: the list of agents is kept open beside the chat, so the header has no button for it. */
+  @Param wide: boolean = false;
   @Param radio: Radio | null = null;
 
   paired(): boolean {
@@ -482,7 +485,7 @@ export struct Feed {
 
   build() {
     Column() {
-      Header({ radio: this.radio, view: this.radio!.view, paired: this.paired() })
+      Header({ radio: this.radio, view: this.radio!.view, paired: this.paired(), wide: this.wide })
       if (!this.paired()) {
         Unpaired({ radio: this.radio })
       } else {

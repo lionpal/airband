@@ -166,6 +166,12 @@ export struct Onboarding {
       this.finishing = true;
       setTimeout(() => this.finish(), 0);
     }
+    // paired from the first screen, by a code another of his devices showed, once the adding is closed: the
+    // choices are left as they are
+    if (run !== null && !run.done && r.view.paired && !r.view.demo && r.join === null && !this.finishing) {
+      this.finishing = true;
+      setTimeout(() => this.finish(), 0);
+    }
     return run;
   }
 

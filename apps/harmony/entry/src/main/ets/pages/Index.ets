@@ -14,6 +14,8 @@ import { JoinPage } from '../screens/Join';
 struct Index {
   @Local radio: Radio = Radio.get();
   @Local settings: boolean = false;
+  /** How wide the window is, in vp: an unfolded phone or a tablet is wide. */
+  @Local across: number = 0;
 
   aboutToAppear(): void {
     const font = this.getUIContext().getFont();
@@ -42,6 +44,11 @@ struct Index {
     return v !== null && (v.paired || v.demo);
   }
 
+  /** The teams and agents stay open down the left, and the chat has the rest, as on an iPad. */
+  wide(): boolean {
+    return this.paired() && this.across >= 600;
+  }
+
   build() {
     Stack() {
       if (this.radio.view === null) {
@@ -56,8 +63,20 @@ struct Index {
           }
         })
       } else {
-        Feed({ radio: this.radio })
-        if (this.paired()) {
+        Row() {
+          if (this.wide()) {
+            Drawer({
+              radio: this.radio, view: this.radio.view, pinned: true, openSettings: () => {
+                this.settings = true;
+              }
+            })
+            Column().width(1).height('100%').backgroundColor(Palette.raised)
+          }
+          Feed({ radio: this.radio, wide: this.wide() }).layoutWeight(1)
+        }
+        .width('100%')
+        .height('100%')
+        if (this.paired() && !this.wide()) {
           Drawer({
             radio: this.radio, view: this.radio.view, openSettings: () => {
               this.settings = true;
@@ -73,5 +92,8 @@ struct Index {
     .width('100%')
     .height('100%')
     .backgroundColor(Palette.ground)
+    .onAreaChange((_old: Area, now: Area) => {
+      this.across = now.width as number;
+    })
   }
 }
