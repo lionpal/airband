@@ -114,6 +114,9 @@ fun Report(radio: Radio, m: ChatMessage) {
                 Text("Try again", color = Palette.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { radio.loadFull(m) })
             }
         }
+        if (m.pictures.isNotEmpty()) Box(Modifier.padding(top = 3.dp)) { PictureStrip(radio, m, 150.dp) }
+        if (m.files.isNotEmpty()) Box(Modifier.padding(top = 3.dp)) { AgentFiles(radio, m) }
+        if (m.links.isNotEmpty()) Box(Modifier.padding(top = 3.dp)) { LinkRow(m) }
     }
 }
 
@@ -149,6 +152,9 @@ fun Question(radio: Radio, m: ChatMessage) {
                 maxLines = if (m.starts == Fold.FOLDED && m.permission) 3 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth().padding(end = if (m.open) 72.dp else 0.dp).clickable(enabled = m.open) { radio.pick(if (picked) null else m.id) },
             )
+            if (m.pictures.isNotEmpty()) PictureStrip(radio, m, if (m.open) 150.dp else 96.dp)
+            if (m.files.isNotEmpty()) AgentFiles(radio, m)
+            if (m.links.isNotEmpty()) LinkRow(m)
             if (m.open) Answers(radio, m)
         }
         if (m.open) {
@@ -290,6 +296,14 @@ fun Mine(radio: Radio, m: ChatMessage, follows: Boolean) {
             Text(" · take back", color = Palette.soft, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
         if (m.heldThere) Text("waiting on your computer", color = Palette.quiet, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.heightIn(min = 28.dp))
+        // one upright picture (a screenshot) stands to the left of his words, so it costs no height of its own;
+        // anything else he attached sits over his words
+        val beside = m.pictures.size == 1 && m.pictures[0].height > m.pictures[0].width
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (beside) PictureStrip(radio, m, 104.dp, still = true)
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (m.pictures.isNotEmpty() && !beside) PictureStrip(radio, m, 120.dp, still = true)
+        if (m.files.isNotEmpty()) SentFiles(m.files)
         Column(
             Modifier.alpha(if (m.queued || m.heldThere) 0.6f else 1f)
                 .background(Palette.ink, RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp, bottomEnd = 6.dp, topEnd = 18.dp))
@@ -299,6 +313,8 @@ fun Mine(radio: Radio, m: ChatMessage, follows: Boolean) {
         ) {
             Text(if (whole) radio.whole(m) else m.text, color = Palette.ground, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = if (whole) Int.MAX_VALUE else 5, overflow = TextOverflow.Ellipsis)
             if (m.long) Icon(if (whole) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null, tint = Palette.ground.copy(alpha = 0.45f), modifier = Modifier.size(16.dp))
+        }
+        }
         }
         // on its way, delivered, and read by the agent: one line of the same height throughout
         radio.view?.latest?.takeIf { it.message == m.id }?.let { d ->

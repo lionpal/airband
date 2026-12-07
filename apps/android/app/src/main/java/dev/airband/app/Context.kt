@@ -45,7 +45,7 @@ fun ContextPage(radio: Radio, m: ChatMessage, close: () -> Unit) {
     val before = radio.view?.context ?: emptyList()
     val list = rememberLazyListState()
     // the question at the top, with what came before it above, to scroll back to
-    LaunchedEffect(before.size) { list.scrollToItem(before.size) }
+    LaunchedEffect(before.size) { list.scrollToItem(before.size + 1) }
     Column(Modifier.fillMaxSize().background(Palette.ground).systemBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             LineHead(m, size = 20.sp, weight = FontWeight.Bold, colour = Palette.ink, badge = 28.dp)
@@ -57,6 +57,13 @@ fun ContextPage(radio: Radio, m: ChatMessage, close: () -> Unit) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(b.from, color = Palette.quiet, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     Prose(b.text, 17.sp, Palette.soft)
+                }
+            }
+            item(key = "media") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (m.pictures.isNotEmpty()) PictureStrip(radio, m, 200.dp)
+                    if (m.files.isNotEmpty()) AgentFiles(radio, m)
+                    if (m.links.isNotEmpty()) LinkRow(m)
                 }
             }
             item(key = "question") {

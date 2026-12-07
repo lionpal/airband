@@ -143,6 +143,22 @@ class Radio private constructor(context: Context) : DeskHost {
         background { done.forEach { File(AirbandApp.instance.cacheDir, "attach/$it").deleteRecursively() } }
     }
 
+    /// Picture id to the file the core fetched it into (Media.kt).
+    val pictureFiles = androidx.compose.runtime.mutableStateMapOf<String, String>()
+    private val fetchingPictures = mutableSetOf<String>()
+    /// Fetch a picture, once. The core keeps the file, so after the first time this is immediate and works offline.
+    fun loadPicture(m: ChatMessage, p: uniffi.airband_radio.ChatPicture) {
+        if (pictureFiles.containsKey(p.id) || !fetchingPictures.add(p.id)) return
+        background {
+            val path = runCatching { desk.picture(m.id, p.id) }.getOrNull()
+            main.post {
+                // a failed fetch is tried again the next time it is on screen
+                fetchingPictures.remove(p.id)
+                if (path != null) pictureFiles[p.id] = path
+            }
+        }
+    }
+
     /// The app came forward, or went away.
     fun setFront(on: Boolean) {
         if (front == on) return
@@ -172,11 +188,12 @@ class Radio private constructor(context: Context) : DeskHost {
     /// The big button: open the microphone, or send what he said. What he says answers the message he picked, if
     /// he picked one; otherwise the tower works out who it is for. The core says whether the microphone opens or
     /// closes, and opens the phone's audio itself (`recordStart`). Nothing is sent because he stopped talking.
-    fun talk() {
+    fun talk(re: String? = null) {
         val v = view ?: return
         // not while the core says it stays shut: the listening model he chose is getting ready
         if (v.mic == uniffi.airband_radio.MicState.SHUT && !v.micOpens) return
-        val tap = desk.talk(null, v.focus.room, v.focus.agent)
+        // `re`: he is looking at something of one agent's (a picture, say) and this is about that
+        val tap = desk.talk(re, v.focus.room, v.focus.agent)
         if (tap == uniffi.airband_radio.MicTap.OPENED) { hearing = ""; sound.stopPlaying() }
         refresh()
     }

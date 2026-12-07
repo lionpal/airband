@@ -36,5 +36,9 @@
                 <data android:scheme="airband" />
             </intent-filter>
         </activity>
+        <!-- a file an agent sent, handed to the app that opens its kind -->
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/shared_files" />
+        </provider>
     </application>
 </manifest>
