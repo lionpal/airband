@@ -8,6 +8,8 @@
 use super::*;
 #[derive(Default)]
 pub(super) struct Inner {
+    /// The id of the chat the database keeps ([`super::store::Store::log_id`]), said to radios in each feed.
+    pub(super) log_id: String,
     /// The disk folders are asked about on: this computer's, or a stand-in in tests. Each folder is made real on
     /// it once, the first time it is seen ([`super::edges::folders::Disks::real`]).
     pub(super) disk: super::edges::folders::Disks,

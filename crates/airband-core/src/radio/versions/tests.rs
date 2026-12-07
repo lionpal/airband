@@ -102,6 +102,7 @@ pub(crate) fn full() -> Feed {
         open: vec!["m1".into()],
         roster_rev: 1,
         answers: vec![Settled { id: "u1".into(), outcome: Outcome::Answered { reply } }],
+        log: "a1b2c3d4e5f60718".into(),
     }
 }
 

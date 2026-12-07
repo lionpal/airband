@@ -258,6 +258,7 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
     (inner.sessions, inner.teams, inner.here, inner.held, inner.menus, inner.tools, inner.placed, inner.log, inner.archived, inner.hidden, inner.given, inner.team_choices, inner.elsewhere) = (saved.sessions, saved.teams, config::station(&cfg), saved.held, saved.menus, saved.tools, saved.placed, entries, saved.archived, saved.hidden, saved.given, saved.team_choices, saved.elsewhere);
     inner.numbers_from_before();
     inner.counted_before(seq, rev);
+    inner.log_id = store.log_id()?;
     inner.teams_at_start(&cfg.projects);
     inner.links = links::Book::settled(saved.links);
     let looked = Looked::now(&inner);

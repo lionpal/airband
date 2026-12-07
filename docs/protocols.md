@@ -54,6 +54,7 @@ reads, one older than it reads, one newer, or not this protocol at all. A `schem
    | `takes_over` on a roster entry | not sent | not said: Take over is offered only for an agent with no way in |
    | `effect` on a reply | not sent | not said: `say` and `done` tell what came of it |
    | `reading` in the feed | not sent | a change of what reads is seen by `reads_failed` alone |
+   | `log` in the feed | not sent | a chat made again is seen only when `rev` or `seq` goes back |
    | `POST seen` | it says "on screen" by `heard`, as 8 did, and is answered as before | it says it by `heard`, as 8 did (`OnScreen::of`) |
    | `state` on a pushed `Notice` | ignored | not said: the tile keeps what it had |
    | `asking` on a pushed `Notice` and `withdraw`, and `count` (added within 9) | ignored: no badge; a `count` comes to the app in the background and is not read | not said: the badge counts that computer as last kept |
@@ -415,7 +416,7 @@ Chat mode and the rest:
 
 ### The feed
 
-A `Feed` is `{ schema, rev, messages, roster, roster_rev, seq, open, quick, station, model, direct, reads, reads_failed, reading?, answers }`.
+A `Feed` is `{ schema, rev, messages, roster, roster_rev, seq, open, quick, station, model, direct, reads, reads_failed, reading?, answers, log? }`.
 
 - `schema`: the version the feed is written in, which is the one the radio asked in (`airband.radio/8` or `/9`).
 - `model`: the identifier of the computer's model as its system gives it, for the radio to show its shape by;
@@ -433,6 +434,10 @@ A `Feed` is `{ schema, rev, messages, roster, roster_rev, seq, open, quick, stat
   `{ "kind": "nothing" }`. A radio tells that it changed by this and `reads_failed`, never by `reads`. Left out
   for a radio of 8; a radio that is not told it does not know it.
 - `answers`: what came of things this radio said (see "What he says").
+- `log`: new in `airband.radio/9`, and optional: the id of the chat this tower keeps, made once with the file it
+  keeps it in. A radio that sees it change holds lines of another chat (the file was made again, or replaced)
+  and starts again from nothing, as when `rev` goes back. Left out for a radio of 8, and by a tower from before
+  it; 147 passes over it.
 
 A message is `{ seq, id, at, from, badge, his, group, team, to, to_agents, kind, text, long, options, recommended,
 multiple, read, own_session, queued, seen, cancelled, held_there, permission, pictures, files, agent, rev, links, open, not_read, note, news, peer?, ended? }`.

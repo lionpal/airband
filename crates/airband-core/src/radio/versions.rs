@@ -28,7 +28,7 @@ impl<T: InVersion> InVersion for Option<T> {
 
 impl InVersion for Feed {
     fn in_version(self, version: u32) -> Self {
-        let Feed { schema: _, rev, messages, roster, seq, quick, station, model, direct, reads, reads_failed, open, roster_rev, answers, reading } = self;
+        let Feed { schema: _, rev, messages, roster, seq, quick, station, model, direct, reads, reads_failed, open, roster_rev, answers, reading, log } = self;
         Feed {
             // it says the version it is in
             schema: crate::schema::Schema::at(version).unwrap_or_default(),
@@ -47,6 +47,8 @@ impl InVersion for Feed {
             answers: answers.in_version(version),
             // what reads now, by ids: new in 9
             reading: if version >= 9 { reading } else { None },
+            // which chat this is: optional, new in 9, which 147 passes over; 8 is never sent what it does not have
+            log: if version >= 9 { log } else { String::new() },
         }
     }
 }

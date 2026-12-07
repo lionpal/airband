@@ -662,6 +662,12 @@ pub struct Feed {
     /// utterance's id. One may be told more than once; a radio that has dealt with an id ignores it.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::radio::tolerant::list")]
     pub answers: Vec<Settled>,
+    /// The id of the chat this tower keeps, made once with the file it keeps it in. A radio that sees it change
+    /// is following another chat than the one it holds lines of (the file was made again, or replaced), and
+    /// starts again from nothing, as when `rev` goes back. Empty from a tower that does not say. 147 passes over
+    /// it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub log: String,
 }
 
 /// Where something he said stands on its way to the agents it is for. One of four, never two.

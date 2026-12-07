@@ -639,6 +639,19 @@ impl Store {
         Ok(id)
     }
 
+    /// The id of the chat this file keeps, made the first time it is asked and kept in it: said to radios in each
+    /// feed (`log`), so one that holds lines of another chat (this file was made again, or replaced) starts over.
+    pub(super) fn log_id(&self) -> Result<String, String> {
+        let db = crate::lock::held(&self.db);
+        let kept: Option<String> = db.query_row("select value from state where key = 'log'", [], |r| r.get(0)).optional().map_err(|e| format!("the database could not say which chat it keeps ({e})"))?;
+        if let Some(id) = kept {
+            return Ok(id);
+        }
+        let id = airband_core::encode::random_hex(8);
+        db.execute("insert into state (key, value) values ('log', ?1)", params![id]).map_err(|e| format!("the database could not keep which chat it keeps ({e})"))?;
+        Ok(id)
+    }
+
     /// The agents an utterance is for, each by id with what it is called, written to its receipt before it is
     /// handed to any of them. An error says it could not be written, and then it is handed to none.
     pub(super) fn intend(&self, utterance: &str, agents: &[(String, String)]) -> Result<(), String> {
@@ -887,6 +900,23 @@ mod tests {
         std::fs::write(&spool, "not json").unwrap();
         drop(Store::open(&path).unwrap());
         assert!(!spool.exists());
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// The chat's id is made once with the file and kept across restarts; a file made again has another.
+    #[test]
+    fn the_chat_keeps_one_id_for_as_long_as_its_file() {
+        let (s, path) = store("log-id");
+        let id = s.log_id().unwrap();
+        assert_eq!(id.len(), 16);
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.log_id().unwrap(), id);
+        drop(s);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(airband_io::files::beside(&path, "-wal"));
+        let (s, _) = store("log-id");
+        assert_ne!(s.log_id().unwrap(), id, "a chat made again is another chat");
         let _ = std::fs::remove_file(path);
     }
 
