@@ -8,9 +8,9 @@ use crate::retry::{ASK_AFTER_LEFT, ASK_AGAIN};
 /// delivered twice when it is tried again.
 ///
 /// A message is in the list until the tower says what came of it. The tower takes it at once and says so
-/// (`Taken`); the outcome comes by the feed ([`settle`]) or to this asking again. The next message waits for
-/// that, so his words reach his agents in the order he said them. One the relay is keeping for a computer
-/// that is away (`Left`) holds up nothing: what he says next is left behind it.
+/// (`Taken`); the outcome comes by the feed ([`settle`]) or to this asking again. The next message waits only
+/// until his computer has the one before, so his words reach his agents in the order he said them; one taken,
+/// kept by the relay for a computer that is away (`Left`), or handed over holds up nothing ([`next_in_turn`]).
 ///
 /// What he said aloud goes under the id of its recording: when his computer takes it, the recording is deleted
 /// ([`crate::takes::Takes::taken`]), and not before.
@@ -21,14 +21,17 @@ pub(crate) fn deliver_outbox(link: Arc<Link>, session: Arc<Session>, store: Arc<
     while !stop.load(Ordering::SeqCst) {
         // the turn first: something queued after the look below still ends the sleep
         let turn = wake.turn();
+        let_handed_go(&store, &*host);
+        // each that has had its time ends, whether or not it is next: one passed over for what he said after it
+        // must not stay on its way for ever
+        if give_up_on_overdue(&store, &*host) {
+            continue;
+        }
         let outbox = store.saved.lock().unwrap().outbox.clone();
         ask_at.retain(|id, _| outbox.iter().any(|o| o.id == *id));
         let now = std::time::Instant::now();
-        let due = |o: &&Outgoing| ask_at.get(&o.id).is_none_or(|at| now >= *at);
-        // the one whose turn it is: the oldest that is still being tried and is not with the relay or handed over.
-        // Failing that, one the relay keeps, or one handed over, that is due to be asked after.
-        let in_turn = outbox.iter().find(|o| o.undelivered.is_none() && !matches!(o.stage, Stage::Left | Stage::Handed));
-        let Some(next) = in_turn.filter(due).or_else(|| outbox.iter().filter(|o| o.undelivered.is_none() && matches!(o.stage, Stage::Left | Stage::Handed)).find(due)).cloned() else {
+        let due = |o: &Outgoing| ask_at.get(&o.id).is_none_or(|at| now >= *at);
+        let Some(next) = next_in_turn(&outbox, due, now_ms()).cloned() else {
             // nothing to do now: sleep until something is queued or settled, or the next is due
             let soonest = ask_at.values().map(|at| at.saturating_duration_since(now)).min().unwrap_or(Duration::from_secs(30));
             wake.wait_since(turn, soonest.clamp(Duration::from_millis(200), Duration::from_secs(30)));
@@ -50,25 +53,6 @@ pub(crate) fn deliver_outbox(link: Arc<Link>, session: Arc<Session>, store: Arc<
                 s.outbox.clone()
             })
         };
-        match next.stage {
-            // with how the last try went, when there was one: "no connection" alone tells him nothing
-            Stage::Trying if now_ms().saturating_sub(next.at) > OUTBOX_EXPIRY_MS => {
-                gave_up(NotDelivered::Expired);
-                continue;
-            }
-            // His computer took it half an hour ago and, asked again and again, still says only that it has it: it
-            // ends, and holds up nothing behind it. Sent again, it goes under the same id, so his computer never
-            // acts on it twice.
-            Stage::Taken if next.taken_at.is_some_and(|taken| now_ms().saturating_sub(taken) > OUTBOX_EXPIRY_MS) => {
-                gave_up(NotDelivered::NeverSettled);
-                continue;
-            }
-            Stage::Left if now_ms().saturating_sub(next.at) > airband_core::relay::HELD_FOR_MS => {
-                gave_up(NotDelivered::AwayTooLong);
-                continue;
-            }
-            _ => {}
-        }
         let utterance = next.utterance();
         link.keeps_at_relay(outbox.iter().any(|o| o.stage == Stage::Left && o.undelivered.is_none() && o.id != next.id));
         let (got, steps) = link.utterance_once(&utterance);
@@ -133,6 +117,57 @@ pub(crate) fn deliver_outbox(link: Arc<Link>, session: Arc<Session>, store: Arc<
             }
         }
     }
+}
+
+/// Every message that has had its time, not delivered, with why: for him to try again or delete, never shown as
+/// on its way for longer. Whether any was.
+fn give_up_on_overdue(store: &Store, host: &dyn RadioHost) -> bool {
+    let now = now_ms();
+    let overdue: Vec<(String, NotDelivered)> = store
+        .saved
+        .lock()
+        .unwrap()
+        .outbox
+        .iter()
+        .filter(|o| o.undelivered.is_none())
+        .filter_map(|o| {
+            let why = match o.stage {
+                // with how the last try went, when there was one: "no connection" alone tells him nothing
+                Stage::Trying if now.saturating_sub(o.at) > OUTBOX_EXPIRY_MS => NotDelivered::Expired,
+                // His computer took it minutes ago and, asked again and again, still says only that it has it.
+                // Sent again, it goes under the same id, so his computer never acts on it twice.
+                Stage::Taken if o.taken_at.is_some_and(|taken| now.saturating_sub(taken) > crate::store::UNSETTLED_FOR_MS) => NotDelivered::NeverSettled,
+                Stage::Left if now.saturating_sub(o.at) > airband_core::relay::HELD_FOR_MS => NotDelivered::AwayTooLong,
+                _ => return None,
+            };
+            Some((o.id.clone(), why))
+        })
+        .collect();
+    let any = !overdue.is_empty();
+    for (id, why) in overdue {
+        fail(store, host, &id, why);
+    }
+    any
+}
+
+/// Something that has been tried this long and still has not reached his computer no longer holds up what he
+/// said after it: that goes first, and it is tried again after.
+const HOLDS_UP_FOR_MS: u64 = 2 * 60 * 1000;
+
+/// Which message to try or ask after now, of those in the outbox, oldest first; `due` says whether one is due to
+/// be asked after again. The oldest still to reach his computer is next, so his words reach it in the order he
+/// said them. Only one still to reach it holds up what comes after: his computer answers what one radio says in
+/// the order it took it, so one it has taken (asked after while it is worked out), one the relay keeps, and one
+/// handed over never hold up anything newer. Nor does one tried in vain for a while ([`HOLDS_UP_FOR_MS`]): what
+/// he says next is tried first. Failing all of those, one that is due to be asked after.
+fn next_in_turn(outbox: &[Outgoing], due: impl Fn(&Outgoing) -> bool, now: u64) -> Option<&Outgoing> {
+    let open = || outbox.iter().filter(|o| o.undelivered.is_none());
+    let stuck = |o: &Outgoing| o.tries > 0 && now.saturating_sub(o.at) > HOLDS_UP_FOR_MS;
+    let to_send = || open().filter(|o| o.stage == Stage::Trying);
+    to_send()
+        .find(|o| !stuck(o))
+        .or_else(|| to_send().next())
+        .or_else(|| open().filter(|o| o.stage != Stage::Trying).find(|o| due(o)))
 }
 
 /// Put it at the end of what is waiting to go, wake the sender, and show him what waits: the one way into the
@@ -244,11 +279,20 @@ pub(crate) fn settle(store: &Store, host: &dyn RadioHost, takes: &crate::takes::
             // the agents it might be for, by id
             host.unplaced(Outgoing { undelivered: Some(why), ..was }, reply.elsewhere.map(|a| a.into_string()), reply.ask.into_iter().map(|a| a.into_string()).collect());
         }
+        // Asked after long enough, and told the same again: what his computer said the first time is all there
+        // is to have here. It leaves the list as handed over; what the tool says later shows on his line in the
+        // chat. Kept, it would be asked after for as long as the app runs, and show as on its way all that time.
+        None if !reply.pending.is_empty() && was.handed_long_ago(now_ms()) => host.outbox(gone(), None),
         // Handed over, and a tool it went to may still hold it at his computer or turn it away: it stays, never
         // sent again and holding up nothing, until his computer answers again with what came of it.
         None if !reply.pending.is_empty() => {
             let waiting = store.change(|s| {
-                s.outbox.iter_mut().filter(|o| o.id == id).for_each(|o| o.stage = Stage::Handed);
+                s.outbox.iter_mut().filter(|o| o.id == id).for_each(|o| {
+                    o.stage = Stage::Handed;
+                    // how long it has been asked after counts from when his computer had it, not from when he
+                    // wrote it: words the relay kept for hours are asked after all the same
+                    o.taken_at.get_or_insert(now_ms());
+                });
                 s.outbox.clone()
             });
             host.outbox(waiting, (!reply.say.is_empty() && reply.came != airband_core::radio::Came::Done).then(|| Note::new(reply.say.clone(), reply_level(&reply))));
@@ -256,6 +300,21 @@ pub(crate) fn settle(store: &Store, host: &dyn RadioHost, takes: &crate::takes::
         // what was done as he asked shows as his own line in the chat; anything else he has to see
         None => host.outbox(gone(), (!reply.say.is_empty() && reply.came != airband_core::radio::Came::Done && was.stage != Stage::Handed).then(|| Note::new(reply.say.clone(), reply_level(&reply)))),
     }
+}
+
+/// Everything his computer handed over long ago ([`Outgoing::handed_long_ago`]) leaves the list, as handed over:
+/// no longer asked after, and no longer shown as on its way. Whether any did.
+pub(crate) fn let_handed_go(store: &Store, host: &dyn RadioHost) -> bool {
+    let now = now_ms();
+    if !store.saved.lock().unwrap().outbox.iter().any(|o| o.handed_long_ago(now)) {
+        return false;
+    }
+    let waiting = store.change(|s| {
+        s.outbox.retain(|o| !o.handed_long_ago(now));
+        s.outbox.clone()
+    });
+    host.outbox(waiting, None);
+    true
 }
 
 /// How to take what his computer said of something he sent, from what came of it: an agent started or his words
@@ -405,7 +464,7 @@ pub(crate) fn told(steps: &[Step]) -> Vec<String> {
 }
 
 /// What he is told of a message his computer took and, in half an hour, never said what came of.
-pub(crate) const NEVER_SETTLED: &str = "Your computer took it and in half an hour did not say what came of it.";
+pub(crate) const NEVER_SETTLED: &str = "Your computer took it and in five minutes did not say what came of it.";
 
 /// What he is told of a message that half an hour of trying did not send.
 fn expired(trail: &[String]) -> String {
@@ -733,5 +792,82 @@ mod tests {
         assert!(!keep_answered(&store, &host, &takes, out("answer"), &Reply { came: airband_core::radio::Came::Done, settles: Some(QuestionId::new("q1")), ..Reply::default() }));
         assert!(store.saved.lock().unwrap().outbox.is_empty());
         assert!(host.0.lock().unwrap().last().unwrap().0.is_empty());
+    }
+
+    #[test]
+    fn an_answer_given_again_for_words_handed_over_long_ago_is_final_and_they_are_no_longer_asked_after() {
+        use airband_core::radio::Outcome;
+        let host = Watching::default();
+        let store = Store::open("", None);
+        let takes = crate::takes::Takes::default();
+        let kept = |id: &str| store.saved.lock().unwrap().outbox.iter().find(|o| o.id == id).cloned();
+        // his computer handed them to a tool that has yet to say, and says so each time it is asked again
+        let handed = Reply { say: "Sent to biking.".into(), came: airband_core::radio::Came::Done, pending: vec!["x1".into()], ..Reply::default() };
+        store.change(|s| s.outbox.push(Outgoing { stage: Stage::Taken, ..Outgoing::of("Yes".into()) }));
+        let id = store.saved.lock().unwrap().outbox[0].id.clone();
+        settle(&store, &host, &takes, &id, Outcome::Answered { reply: handed.clone() });
+        let first = kept(&id).expect("asked after while it is fresh");
+        assert_eq!(first.stage, Stage::Handed);
+        assert!(first.taken_at.is_some(), "counted from when his computer had it");
+        // asked again a minute on: the same answer, and it is still asked after
+        settle(&store, &host, &takes, &id, Outcome::Answered { reply: handed.clone() });
+        assert!(kept(&id).is_some());
+        // asked again past the time: the same answer is the last it is asked, and it leaves the list, quietly
+        store.change(|s| s.outbox[0].taken_at = Some(now_ms() - crate::store::HANDED_FOR_MS - 1));
+        let notes = host.0.lock().unwrap().len();
+        settle(&store, &host, &takes, &id, Outcome::Answered { reply: handed.clone() });
+        assert!(kept(&id).is_none(), "the answer given again is final");
+        assert_eq!(host.0.lock().unwrap()[notes..].iter().map(|(_, n)| n.clone()).collect::<Vec<_>>(), [None]);
+        // and one whose answer does not come again leaves all the same, on the sender's next look
+        store.change(|s| s.outbox.push(Outgoing { stage: Stage::Handed, taken_at: Some(now_ms() - crate::store::HANDED_FOR_MS - 1), ..Outgoing::of("Um, you can't run it?".into()) }));
+        assert!(let_handed_go(&store, &host));
+        assert!(store.saved.lock().unwrap().outbox.is_empty());
+        assert!(!let_handed_go(&store, &host), "nothing more to settle");
+    }
+
+    #[test]
+    fn what_he_says_next_never_waits_behind_words_his_computer_has_or_that_have_been_tried_in_vain_a_while() {
+        let now = now_ms();
+        let at = |stage: Stage, id: &str, at: u64, tries: u32| Outgoing { stage, at, tries, ..Outgoing::new(id.into(), id.into(), None, None, None, Vec::new(), Vec::new()) };
+        let fresh = at(Stage::Trying, "new", now, 0);
+        let next = |outbox: &[Outgoing], due: &dyn Fn(&Outgoing) -> bool| next_in_turn(outbox, due, now).map(|o| o.id.clone());
+        // in order, while the one before is still to reach his computer and has not been tried long
+        assert_eq!(next(&[at(Stage::Trying, "old", now - 1000, 2), fresh.clone()], &|_| true).as_deref(), Some("old"));
+        // one his computer has, asked after and not due yet, holds up nothing: the new line goes at once
+        assert_eq!(next(&[at(Stage::Taken, "taken", now - 1000, 1), fresh.clone()], &|o| o.id != "taken").as_deref(), Some("new"));
+        // nor does one it has, due to be asked after: what he said next goes first
+        assert_eq!(next(&[at(Stage::Taken, "taken", now - 1000, 1), fresh.clone()], &|_| true).as_deref(), Some("new"));
+        // nor one handed over, or kept by the relay
+        assert_eq!(next(&[at(Stage::Handed, "stuck", now - 6 * 3600 * 1000, 300), at(Stage::Left, "left", now - 1000, 1), fresh.clone()], &|_| true).as_deref(), Some("new"));
+        // nor one tried in vain for minutes: the new line is tried first, and the old one after it
+        let stuck = at(Stage::Trying, "stuck", now - HOLDS_UP_FOR_MS - 1, 40);
+        assert_eq!(next(&[stuck.clone(), fresh.clone()], &|_| true).as_deref(), Some("new"));
+        assert_eq!(next(std::slice::from_ref(&stuck), &|_| true).as_deref(), Some("stuck"));
+        // with nothing to send, one due to be asked after is
+        assert_eq!(next(&[at(Stage::Handed, "handed", now, 1)], &|_| true).as_deref(), Some("handed"));
+        assert_eq!(next(&[at(Stage::Handed, "handed", now, 1)], &|_| false), None);
+    }
+
+    #[test]
+    fn a_line_his_computer_took_and_never_settled_is_not_delivered_after_minutes_with_try_again_and_delete() {
+        let host = Arc::new(Watching::default());
+        let radio = Radio::start(format!("airband://pair?relay=http%3A%2F%2F127.0.0.1%3A9&secret={}&name=Mac", "ab".repeat(32)), String::new(), host.clone()).unwrap();
+        let outbox = || radio.store.saved.lock().unwrap().outbox.clone();
+        radio.store.change(|s| s.outbox.push(Outgoing { stage: Stage::Taken, taken_at: Some(now_ms() - crate::store::UNSETTLED_FOR_MS - 1), ..Outgoing::of("Um, you can't run it?".into()) }));
+        radio.wake.ring();
+        let mut ended = false;
+        for _ in 0..200 {
+            if outbox().first().is_some_and(|o| o.undelivered == Some(NotDelivered::NeverSettled)) {
+                ended = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(ended, "{:?}", outbox());
+        assert_eq!(not_delivered_why(&outbox()[0], &|a| a.to_string()), NEVER_SETTLED);
+        // and he can delete it
+        let id = outbox()[0].id.clone();
+        assert_eq!(radio.discard(&id).map(|o| o.text), Some("Um, you can't run it?".into()));
+        radio.stop();
     }
 }

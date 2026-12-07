@@ -421,11 +421,13 @@ impl Radio {
         }
         gone
     }
-    /// Let go of something that was not sent. Returns it, if it was there, so its words can be put back for
-    /// him to change.
+    /// Let go of something that was not sent, or that is stuck on its way: tried in vain a while (it shows how
+    /// the tries go, [`crate::desk::DeskOutgoing::trying`]), or handed over and still asked after. Returns it,
+    /// if it was there, so its words can be put back for him to change.
     pub(crate) fn discard(&self, id: &str) -> Option<Outgoing> {
+        let stuck = |o: &Outgoing| o.undelivered.is_some() || o.stage == crate::Stage::Handed || crate::desk::still_trying(o);
         let (gone, waiting) = self.store.change(|s| {
-            let gone = s.outbox.iter().position(|o| o.id == id && o.undelivered.is_some()).map(|i| s.outbox.remove(i));
+            let gone = s.outbox.iter().position(|o| o.id == id && stuck(o)).map(|i| s.outbox.remove(i));
             (gone, s.outbox.clone())
         });
         // with a note of nothing to say: it did not go, so it is not shown as on its way to the chat

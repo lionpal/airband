@@ -508,6 +508,9 @@ fn before_tools() -> String {
 /// something are allowed longer than the rest ([`NOT_TO_LOSE`]): what a turn said, why it failed, that he stopped
 /// it (nothing else ends that turn for the tower), and that Claude Code wants him at its keyboard. The others
 /// are made up for by the next one, or by the transcript.
+/// How long, in seconds, the tool is let run its permission hook: as long as he is given to answer on his phone
+/// when his settings do not say. The hook stops waiting a little before ([`crate::adapters::Permission::runs_for`]).
+const PERMISSION_HOOK_RUNS: u64 = 900;
 static HOOKS: &[(Hook, On)] = &[
     (Hook::SessionStart, on("SessionStart", 5)),
     (Hook::Stop, on("Stop", NOT_TO_LOSE)),
@@ -519,7 +522,7 @@ static HOOKS: &[(Hook, On)] = &[
     (Hook::SubagentStop, on("SubagentStop", 5)),
     (Hook::PostToolUse, On { event: "PostToolUse", timeout: 5, only: Some(after_tools) }),
     (Hook::PreToolUse, On { event: "PreToolUse", timeout: 5, only: Some(before_tools) }),
-    (Hook::PermissionRequest, on("PermissionRequest", 900)),
+    (Hook::PermissionRequest, on("PermissionRequest", PERMISSION_HOOK_RUNS as u32)),
 ];
 
 /// Claude Code's hook events, as this adapter reads them; their names are in `HOOKS`.
@@ -561,7 +564,7 @@ static ACCOUNTS: crate::adapters::AccountBook = crate::adapters::AccountBook { l
 /// its keyboard, list its open sessions and take his words on their sockets, keep a transcript of each, switch
 /// between logins, and move a session to another of his computers.
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
-    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: Some(questions), settled: Some(settled) }) }),
+    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: Some(questions), settled: Some(settled), runs_for: PERMISSION_HOOK_RUNS }) }),
     sessions: Some(&crate::adapters::Sessions { open: |_| open_in(&claude_home(), &running), worked: || worked_in(&claude_home()) }),
     socket: Some(&inbox::WAY),
     glance: Some(glance),

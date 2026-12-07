@@ -251,7 +251,9 @@ impl Desk {
         self.shared.host.changed();
     }
     /// Let go of a message that was not delivered (every copy not delivered, for words sent to several
-    /// computers). Returns its words, for putting back where he types.
+    /// computers), or one stuck on its way: one whose tries have gone on a while ([`DeskOutgoing::trying`] is
+    /// set), so a host can offer Delete beside how the tries go. Returns its words, for putting back where he
+    /// types.
     ///
     /// Words still on the phone waiting for their files go with those files.
     pub fn discard_unsent(&self, id: String) -> Option<String> {

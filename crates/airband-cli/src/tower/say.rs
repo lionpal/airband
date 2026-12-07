@@ -46,6 +46,8 @@ pub(super) enum Say<'a> {
     FileUnread,
     /// Who his words reached, and who they did not, by name.
     SentTo { sent: &'a [String], failed: &'a [String] },
+    /// His words wait for agents on a choice at their own keyboard (by name), and did not reach others.
+    HeldAtKeyboard { held: &'a [String], failed: &'a [String] },
     /// What to say to start an agent with work to do: in this project, or with none named.
     HowToLaunch(Option<&'a str>),
     /// A project he made is ready, and how to start an agent in it.
@@ -113,6 +115,10 @@ impl Say<'_> {
             Say::VideoUnread => "airband could not read that video.".into(),
             Say::FileUnread => "airband could not read that file.".into(),
             Say::SentTo { sent, failed } => airband_core::radio::rules::sent_to(sent, failed),
+            Say::HeldAtKeyboard { held, failed } => {
+                let waits = format!("Held: {} {} on a choice at the computer. It goes once that\u{2019}s answered.", airband_core::radio::rules::list(held), if held.len() == 1 { "is" } else { "are" });
+                if failed.is_empty() { waits } else { format!("{waits} Could not reach {}.", airband_core::radio::rules::list(failed)) }
+            }
             Say::HowToLaunch(Some(project)) => format!("What should it do? Say launch {project}, then the task."),
             Say::HowToLaunch(None) => "What should it do? Say launch, then the task.".into(),
             Say::ProjectReady(name) => format!("{name} is ready. Say launch {name}, then what it should do."),

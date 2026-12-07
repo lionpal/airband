@@ -541,6 +541,9 @@ fn worked_in(codex: &std::path::Path) -> Vec<crate::adapters::Worked> {
 
 // ---- setting Codex up to report: its hooks, in its own hooks file ----
 
+/// How long, in seconds, the tool is let run its permission hook: as long as he is given to answer on his phone
+/// when his settings do not say. The hook stops waiting a little before ([`crate::adapters::Permission::runs_for`]).
+const PERMISSION_HOOK_RUNS: u64 = 900;
 static HOOKS: &[(Hook, On)] = &[
     (Hook::SessionStart, on("SessionStart", 5)),
     (Hook::UserPromptSubmit, on("UserPromptSubmit", 5)),
@@ -548,7 +551,7 @@ static HOOKS: &[(Hook, On)] = &[
     (Hook::SubagentStart, on("SubagentStart", 5)),
     (Hook::SubagentStop, on("SubagentStop", 5)),
     (Hook::SessionEnd, on("SessionEnd", 2)),
-    (Hook::PermissionRequest, on("PermissionRequest", 900)),
+    (Hook::PermissionRequest, on("PermissionRequest", PERMISSION_HOOK_RUNS as u32)),
 ];
 
 /// Codex's hook events, as this adapter reads them; their names are in `HOOKS`.
@@ -589,7 +592,7 @@ fn home() -> PathBuf {
 /// hook's `additionalContext`) and put its permission prompts to him, be watched through its own
 /// server, list its open threads and take his words into them.
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
-    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: true, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: None, settled: None }) }),
+    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: true, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: None, settled: None, runs_for: PERMISSION_HOOK_RUNS }) }),
     watch: Some(watch),
     sessions: Some(&crate::adapters::Sessions { open: |_| open().map(crate::adapters::Listing::whole), worked: || worked_in(&home()) }),
     reach: Some(&crate::adapters::Reach { deliver, put_away: None }),

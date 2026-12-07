@@ -96,6 +96,8 @@ sealed partial class FeedPanel
         else if (o.Trying is { } trying)
         {
             column.Children.Add(Small(AirbandRadioMethods.TryingLine(o.TryingSince is { } since ? Marks.Time(since) : null, trying), Palette.Quiet));
+            // tried a while and still not there: he can let it go (the core lets go of one being tried this long)
+            column.Children.Add(Act(Said.Delete, Palette.Quiet, () => radio.DiscardUnsent(o)));
         }
         AutomationName(column, $"{(o.NotDelivered == null ? Said.OnItsWayLabel : Said.NotDeliveredLabel)}: {o.Shown}");
         return column;

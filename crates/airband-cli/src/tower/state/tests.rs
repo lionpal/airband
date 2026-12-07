@@ -264,13 +264,14 @@ fn a_request_for_leave_offers_an_answer_only_while_the_harness_waits() {
     joins(&mut inner, &agent("a", "/x/shop", None));
     let line = asks_leave(&mut inner, "a", "p1", "run `make`");
     assert!(card(&inner, &line).permission && card(&inner, &line).options.len() == 2);
-    // the harness stopped asking after it: the next sweep closes it, and the line says where it went
+    // the harness stopped asking after it (its tool ended it, and shows its own prompt): the next sweep closes
+    // it, and the line says where it went
     inner.permits.get_mut("p1").unwrap().polled = Instant::now().checked_sub(Duration::from_secs(61)).unwrap();
     let looked = Looked::now(&inner);
     inner.reap(&looked);
     let over = card(&inner, &line);
     assert!(!over.permission && over.options.is_empty() && inner.permits.is_empty());
-    assert_eq!(over.text, "Wants to run `make`. It stopped waiting for your answer.");
+    assert_eq!(over.text, "Wants to run `make`. It's asking at the keyboard now.");
     // it is still known as a request for leave, so a late answer is not taken for words to the agent
     assert!(inner.log.iter().any(|e| e.id == line && e.leave.is_some()));
 }
@@ -944,12 +945,12 @@ fn a_request_that_stops_waiting_is_marked_how_it_ended_on_every_radio() {
         assert!(inner.close_unwaited());
     });
     assert_eq!(ran_out.how, How::RanOut);
-    // the agent moved on: its harness stopped asking after it
+    // its harness stopped asking after it with no word: its tool ended the hook, and asks at its keyboard
     let moved_on = ends(&mut inner, "p11", |inner| {
         inner.permits.get_mut("p11").unwrap().polled = Instant::now().checked_sub(Duration::from_secs(61)).unwrap();
         assert!(inner.close_unwaited());
     });
-    assert_eq!(moved_on.how, How::Gone);
+    assert_eq!(moved_on.how, How::AtKeyboard);
     assert!(!inner.close_unwaited(), "nothing left to close");
     // the tower restarted while it waited
     let restarted = ends(&mut inner, "p12", |inner| {

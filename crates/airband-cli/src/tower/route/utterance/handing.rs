@@ -33,6 +33,13 @@ pub(super) async fn send(app: &Arc<App>, to: &Addressed, wordless: bool, re: Opt
             sent.push(t.clone());
             continue;
         }
+        // One on a choice at its own keyboard: typed in now, his words would be taken as its answer. They wait
+        // here, shown held, and go once it has moved on (`held::kept_at_keyboard`).
+        if held::kept_at_keyboard(app, &t.agent.id, message_id, &format!("{}{rest}{files}", if rest.starts_with('/') { "" } else { about.as_str() })) {
+            queued.push(t.agent.id.clone());
+            sent.push(t.clone());
+            continue;
+        }
         let outcome = match &t.agent.deliver {
             // One the tower runs itself gets his words as his own turn, with nothing in front. If it is in the
             // middle of something they wait here, where he can still take them back, until it stops.
@@ -132,8 +139,13 @@ pub(super) fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_i
             }
         }
     }
+    // the ones on a choice at their keyboard still wait on him there, and his words wait for them: he is told so
+    let on_choice: Vec<String> = sent.iter().filter(|t| queued.contains(&t.agent.id) && inner.find(&t.agent.id).is_some_and(|s| s.at_keyboard.is_some())).map(|t| inner.called(t).said).collect();
     for t in &sent {
         let id = t.agent.id.clone();
+        if inner.find(&id).is_some_and(|s| s.at_keyboard.is_some()) {
+            continue;
+        }
         if let Some(s) = inner.session(&id) {
             s.waiting = false;
         }
@@ -157,14 +169,14 @@ pub(super) fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_i
         (true, false) => format!("not delivered: {}", missed_of(&failed)),
         (false, false) => format!("delivered to {}; not delivered: {}", ids_of(&sent), missed_of(&failed)),
     });
-    let reply = say(Say::SentTo { sent: &sent_names, failed: &failed_names }.said());
+    let reply = say(if on_choice.is_empty() { Say::SentTo { sent: &sent_names, failed: &failed_names }.said() } else { Say::HeldAtKeyboard { held: &on_choice, failed: &failed_names }.said() });
     // the ones it did not reach, each with why: the radio keeps his words for them
     let undelivered = (!failed.is_empty()).then(|| Box::new(Undelivered::Missed { missed: failed.iter().map(|(s, why)| Missed { agent: s.agent.id.as_str().into(), why: *why }).collect() }));
     // it reached everyone it was for: the words only confirm that
     // the words he was asked "Who is that for?" about reached everyone: the radio lets go of them
     let settles = (failed.is_empty() && !sent.is_empty()).then(|| to.settles.clone()).flatten();
     let effect = Some(Box::new(Effect::Sent { to: sent.iter().map(|s| s.agent.id.clone()).collect() }));
-    let reply = Reply { came: if failed.is_empty() && !sent_names.is_empty() { airband_core::radio::Came::Done } else { airband_core::radio::Came::Told }, undelivered, pending: pending.into_iter().map(Into::into).collect(), settles, effect, ..reply };
+    let reply = Reply { came: if failed.is_empty() && !sent_names.is_empty() && on_choice.is_empty() { airband_core::radio::Came::Done } else { airband_core::radio::Came::Told }, undelivered, pending: pending.into_iter().map(Into::into).collect(), settles, effect, ..reply };
     inner.due(said, radio, &reply);
     reply
 }

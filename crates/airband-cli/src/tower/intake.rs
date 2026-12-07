@@ -55,7 +55,8 @@ pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), Refused> {
         let app2 = app.clone();
         app.tasks.now("ending held copies of agents taken back", async move { held::end_copies(&app2).await });
     }
-    if app.read().find(&agent).is_some_and(|s| !s.queue.is_empty() && s.agent.deliver.as_ref().is_some_and(|d| *d != Deliver::Held)) {
+    // and what waited while it was on a choice at its keyboard goes once it has moved on, never into the choice
+    if app.read().find(&agent).is_some_and(|s| !s.queue.is_empty() && s.at_keyboard.is_none() && s.agent.deliver.as_ref().is_some_and(|d| *d != Deliver::Held)) {
         let (app2, agent) = (app.clone(), agent.clone());
         app.tasks.now("words that waited for an agent taken back", async move { held::pass_on(&app2, &agent).await });
     }
@@ -230,6 +231,10 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
     {
         s.active_at = now_ms();
     }
+    // a step, or its turn ending, shows it is past a choice it was on at its keyboard
+    if moved_on(&ev.event) {
+        inner.off_keyboard(&id);
+    }
     match ev.event {
         Event::Working => {
             let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
@@ -369,6 +374,13 @@ pub(super) fn shows_work(event: &Event) -> bool {
         Event::Working | Event::Activity { .. } | Event::Picture { .. } | Event::Made { .. } | Event::Subagent { .. } | Event::Tasks { .. } | Event::Took { .. } => true,
         Event::Checkin | Event::Said { .. } | Event::Notice { .. } | Event::Helpers { .. } | Event::Model { .. } | Event::Stopped { .. } | Event::Commands { .. } | Event::Signoff => false,
     }
+}
+
+/// Whether an event shows its agent is no longer stopped on a choice at its keyboard ([`Session::at_keyboard`]):
+/// anything that shows work, or its turn ending. Not what the tower or a tool's listing says of it as it stands,
+/// its helpers in the background, nor its tool's notices, which are about the choice itself.
+fn moved_on(event: &Event) -> bool {
+    shows_work(event) || matches!(event, Event::Said { .. } | Event::Stopped { .. })
 }
 
 /// Copies of the pictures an event brings: one the agent sent him, or ones its words show. Shrinking one takes a

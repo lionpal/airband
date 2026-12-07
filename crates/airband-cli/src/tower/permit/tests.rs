@@ -384,8 +384,77 @@ async fn a_request_nobody_waits_on_is_closed_within_a_second() {
     super::close_unwaited(&app);
     let inner = app.read();
     let line = inner.log.iter().find(|e| e.id == card).unwrap();
-    assert_eq!(line.leave.as_ref().and_then(|r| r.ended), Some(RequestEnded::Gone));
+    // its tool ended the hook and shows its own prompt still: it is asked at the keyboard now
+    assert_eq!(line.leave.as_ref().and_then(|r| r.ended), Some(RequestEnded::AtKeyboard));
     assert!(line.rev > rev && line.options.is_empty() && !inner.permits.contains_key(&asked.id));
+}
+
+/// Claude Code asks two things in one form; the first is on his phone when Claude Code ends the hook that was
+/// waiting on him, saying nothing, with its form still open at the keyboard. The agent is shown waiting on him
+/// there, and what he says to it meanwhile is held, said to be held, and goes once, when it has moved on: never
+/// typed into the form.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_choice_its_hook_stopped_waiting_on_keeps_the_agent_at_the_keyboard_and_his_words_wait_for_it() {
+    use airband_core::radio::AgentState;
+    let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() };
+    let channel = push::channel_of(&phone).unwrap();
+    let ways = Arc::new(super::super::edges::deliver::FakeWays::default());
+    let app = super::super::http::tests::app_on("permit-keyboard", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()] }), Arc::new(super::super::edges::procs::FakeProcs::ending_after(Some(0))), Some(ways.clone()));
+    push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
+    let agent = airband_core::agent::Agent { cwd: Some("/x/shop".into()), deliver: Some(airband_core::agent::Deliver::Harness { name: "claude-code".into(), session: "s1".into() }), ..crate::adapters::agent_with("a1", "claude-code") };
+    let event = |id: &str, event: serde_json::Value| -> airband_core::agent::AgentEvent { serde_json::from_value(serde_json::json!({ "schema": agent::SCHEMA, "id": id, "agent": agent, "event": event })).unwrap() };
+    super::super::intake::take(&app, event("e1", serde_json::json!({ "type": "working" }))).unwrap();
+    // the first of its two questions, as the hook puts each on its own
+    let first = airband_core::agent::Asked { text: "1 of 2: Which search data?".into(), choices: vec!["Search data".into(), "Size plan".into()], multiple: false };
+    let asked = super::ask(&app, PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: agent.clone(), what: "ask you something".into(), detail: String::new(), question: Some(first), until: None, settled_in: None, call: None });
+    assert_eq!(asked.state, agent::Leave::Pending);
+    let state = || {
+        let inner = app.read();
+        let open = inner.open_ids();
+        inner.state_of(inner.find("a1").unwrap(), &open)
+    };
+    assert_eq!(state(), AgentState::Asking);
+    // Claude Code ended the hook at its own time: nothing asks after the question any more
+    app.change().permits.get_mut(&asked.id).unwrap().polled = Instant::now().checked_sub(Duration::from_secs(61)).unwrap();
+    super::close_unwaited(&app);
+    assert!(app.read().permits.is_empty());
+    // it is still waiting on him, at the computer, and he is told the question is there now
+    assert_eq!(state(), AgentState::Asking, "not working, not idle: on a choice at the keyboard");
+    assert!(app.read().log.iter().any(|e| e.agent.as_deref() == Some("a1") && e.note == Some(airband_core::radio::Note::AtKeyboard) && e.full.contains("open on the computer")));
+    // an event that says nothing of the agent moving on leaves it there
+    super::super::intake::take(&app, event("e2", serde_json::json!({ "type": "model", "name": "Opus" }))).unwrap();
+    assert_eq!(state(), AgentState::Asking);
+    // what he says to it meanwhile is held, and he is told so: nothing reaches the form
+    let said = airband_core::radio::Utterance { text: "use the NAS".into(), id: "u1".into(), to: vec!["a1".into()], ..Default::default() };
+    let reply = crate::tower::route::on_utterance(&app, &channel, "use the NAS", &said).await;
+    assert!(reply.say.starts_with("Held: ") && reply.say.contains("on a choice at the computer"), "{reply:?}");
+    assert_ne!(reply.came, airband_core::radio::Came::Done, "a note he sees, not only his line");
+    assert!(reply.undelivered.is_none() && reply.pending.is_empty(), "his phone lets go of it: the tower keeps it");
+    {
+        let inner = app.read();
+        let his = inner.log.iter().find(|e| e.his).unwrap();
+        assert_eq!(inner.message(his).delivery, airband_core::radio::Delivery::Queued, "shown held");
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(crate::lock::held(&ways.0).is_empty(), "never typed into the form");
+    assert_eq!(state(), AgentState::Asking);
+    // answered at the keyboard: its next step shows it, and what waited goes, once
+    super::super::intake::take(&app, event("e3", serde_json::json!({ "type": "activity", "text": "Searching the NAS" }))).unwrap();
+    let reached = || crate::lock::held(&ways.0).iter().filter(|(a, w)| a == "a1" && w.contains("use the NAS")).count();
+    for _ in 0..100 {
+        if reached() > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(reached(), 1, "{:?}", crate::lock::held(&ways.0));
+    assert_ne!(state(), AgentState::Asking);
+    super::super::intake::take(&app, event("e4", serde_json::json!({ "type": "working" }))).unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(reached(), 1, "once");
+    let inner = app.read();
+    let his = inner.log.iter().find(|e| e.his).unwrap();
+    assert_eq!(inner.message(his).delivery, airband_core::radio::Delivery::Free, "no longer held");
 }
 
 /// A request to call a tool its agent's tool has no words for goes to every radio as the call itself, typed, and
