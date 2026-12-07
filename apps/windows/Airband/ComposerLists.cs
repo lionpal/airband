@@ -49,7 +49,7 @@ sealed partial class FeedPanel
     {
         if (!lists.IsOpen || picks.Count == 0)
         {
-            if (lists.IsOpen && e.Key == VirtualKey.Escape) { Dismiss(); e.Handled = true; return true; }
+            if (lists.IsOpen && e.Key == VirtualKey.Escape) { if (!BackFromAgents()) Dismiss(); e.Handled = true; return true; }
             return false;
         }
         switch (e.Key)
@@ -65,7 +65,8 @@ sealed partial class FeedPanel
                 picks[Math.Max(0, offers.SelectedIndex)]();
                 break;
             case VirtualKey.Escape:
-                Dismiss();
+                // picking which agent runs a command: back to the commands (CommandPile.cs)
+                if (!BackFromAgents()) Dismiss();
                 break;
             default:
                 return false;
@@ -100,7 +101,7 @@ sealed partial class FeedPanel
     void DrawLists(DeskView view)
     {
         var shape = view.Commands is { } c
-            ? $"c|{c.Title}|{c.Note}|{c.Asking}|{c.TakeOver}|{(c.TakeOver is { } t ? radio.Member(t)?.agent.TakingOver?.ToString() : "")}|{string.Join(",", c.Items.Select(i => i.Name + i.Runs + i.Agent?.Id + i.Insert))}"
+            ? $"c|{c.Title}|{c.Note}|{c.Asking}|{c.TakeOver}|{(c.TakeOver is { } t ? radio.Member(t)?.agent.TakingOver?.ToString() : "")}|{string.Join(",", c.Items.Select(i => i.Name + i.Runs + i.Agent?.Id + i.Insert))}{PileShape()}"
             : view.Mentions is { } m ? $"m|{string.Join(",", m.Items.Select(i => i.Agent.Id + i.Insert))}" : "";
         var open = shape.Length > 0 && dismissed == null && Visibility == Visibility.Visible && XamlRoot != null;
         if (shape != listShape)
@@ -148,6 +149,8 @@ sealed partial class FeedPanel
             }
             listHead.Children.Add(row);
         }
+        // his words go to no one agent: a row a command of a team, with a pile of its agents (CommandPile.cs)
+        if (PileRows(list)) return;
         foreach (var c in list.Items)
         {
             var top = new Grid { ColumnSpacing = 6 };
