@@ -427,7 +427,7 @@ final class ComposerUITests: DemoTestCase {
     /// The demo's Settings list has no Accounts row (it is for a paired computer): the page is opened as that row
     /// would open it, by its development switch.
     func testAccountsOffersTheCommandToAdd() throws {
-        launch(["-airband.devAccounts", "YES"])
+        launch(["-airband.devAccounts", "1"])
         XCTAssert(app.navigationBars["Accounts"].waitForExistence(timeout: 10), "the Accounts page did not open")
         XCTAssert(app.buttons["Copy airband accounts add"].waitForExistence(timeout: 15), "the Accounts page has no row to copy `airband accounts add`")
     }
@@ -799,5 +799,81 @@ final class AnswerCardUITests: DemoTestCase {
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
+    }
+}
+
+/// The + on a team opens one New agent card, filled in as the team has it: its computer, and its folder. Each
+/// row slides to its choices and back, and nothing starts until Start.
+final class NewAgentCardUITests: DemoTestCase {
+    private var card: XCUIElement { app.navigationBars["New agent"] }
+    private var start: XCUIElement { app.buttons["new-agent-start"] }
+    /// The agent whose chat was showing when the card opened, as its menu is labeled.
+    private var shown = ""
+    /// What the demo's computer answers to a start it cannot do (`demo/script.json`, `cannot`).
+    private var refused: XCUIElement { app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'once you pair your computer'")).firstMatch }
+
+    /// On the chat of one of the demo shop's agents: its team's + tapped. Answers with the team's name.
+    @discardableResult private func openFromTeam() -> String {
+        launch(["-airband.devLook", "demo-shop-1"])
+        let plus = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New agent in '")).firstMatch
+        XCTAssert(plus.waitForExistence(timeout: 20), "the team has no + for a new agent")
+        let team = String(plus.label.dropFirst("New agent in ".count))
+        let menu = app.buttons["agent menu"]
+        shown = menu.waitForExistence(timeout: 5) ? menu.label : ""
+        plus.tap()
+        XCTAssert(card.waitForExistence(timeout: 10), "the + did not open the New agent card")
+        return team
+    }
+
+    private func shot(_ name: String) {
+        if let shots = ProcessInfo.processInfo.environment["AIRBAND_UI_SHOTS"] {
+            try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: shots + "/\(name).png"))
+        }
+    }
+
+    func testTheTeamsPlusOpensTheCardFilledIn() {
+        let team = openFromTeam()
+        let computer = app.buttons["new-agent-computer"]
+        XCTAssert(computer.waitForExistence(timeout: 5), "the card has no Computer row")
+        XCTAssert(until(10) { computer.value as? String == "Demo computer" }, "the computer is not the team's: \(String(describing: computer.value))")
+        let folder = app.buttons["new-agent-folder"]
+        XCTAssert(until(10) { folder.value as? String == team }, "the folder is not the team's: \(String(describing: folder.value))")
+        XCTAssert(start.isEnabled, "Start is off with everything filled in")
+        shot("new-agent-card")
+    }
+
+    func testTheFolderSlidesAndComesBack() {
+        let team = openFromTeam()
+        app.buttons["new-agent-folder"].tap()
+        XCTAssert(app.navigationBars["Folder"].waitForExistence(timeout: 5), "the folder row did not slide to the folders")
+        app.buttons["Choose another folder"].tap()
+        XCTAssert(app.navigationBars["Choose a folder"].waitForExistence(timeout: 5), "no way to walk to another folder")
+        shot("new-agent-folder-walk")
+        app.navigationBars["Choose a folder"].buttons.firstMatch.tap()
+        XCTAssert(app.navigationBars["Folder"].waitForExistence(timeout: 5), "back did not return to the folders")
+        shot("new-agent-folder")
+        // the team's folder on the card's list, not the team's chip in the chat behind the card
+        app.collectionViews.buttons[team].tap()
+        XCTAssert(card.waitForExistence(timeout: 5), "choosing a folder did not return to the card")
+        XCTAssertEqual(app.buttons["new-agent-folder"].value as? String, team, "the chosen folder is not on the card")
+    }
+
+    func testStartStartsTheAgentAndOpensItsChat() {
+        openFromTeam()
+        let menu = app.buttons["agent menu"]
+        XCTAssert(until(10) { self.start.isEnabled }, "Start is off")
+        start.tap()
+        // the start went to the computer: the card waits for the new agent, and Start says so
+        XCTAssert(until(10) { !self.card.exists || (self.start.exists && self.start.label == "Starting\u{2026}") }, "Start did nothing")
+        // the new agent's chat, once it shows up (the demo starts "demo shop 3"), with the card closed
+        XCTAssert(until(15) { !self.card.exists }, "the card did not close")
+        XCTAssert(until(10) { menu.exists && menu.label != self.shown }, "the new agent's chat is not showing")
+    }
+
+    func testCancelStartsNothing() {
+        openFromTeam()
+        app.navigationBars["New agent"].buttons["Cancel"].tap()
+        XCTAssert(until(5) { !self.card.exists }, "Cancel did not close the card")
+        XCTAssert(steady(5) { !self.refused.exists }, "Cancel started an agent")
     }
 }

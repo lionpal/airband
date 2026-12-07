@@ -15,6 +15,9 @@ struct Phone {
     stops: Mutex<u32>,
     /// How much sound it has given, in bytes.
     given: Mutex<usize>,
+    /// Opened, and nothing read off it yet: what it heard from its start is there to read, however late the
+    /// core comes for it, even once he has closed it.
+    fresh: Mutex<bool>,
     notes: Mutex<Vec<String>>,
     /// Its listening model hears "ship it" in anything.
     hears: bool,
@@ -40,13 +43,15 @@ impl DeskHost for Phone {
     fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
     fn record_start(&self, _: u32) -> bool {
         *self.starts.lock().unwrap() += 1;
+        *self.fresh.lock().unwrap() = true;
         *self.open.lock().unwrap() = true;
         self.moved.notify_all();
         true
     }
     fn record_read(&self) -> Vec<u8> {
         let open = self.open.lock().unwrap();
-        if !*open {
+        let fresh = std::mem::take(&mut *self.fresh.lock().unwrap());
+        if !*open && !fresh {
             return Vec::new();
         }
         // a tenth of a second of him talking

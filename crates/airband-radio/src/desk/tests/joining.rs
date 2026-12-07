@@ -84,9 +84,10 @@ fn desk_meeting(what: &str, meet: Arc<dyn crate::desk::joining::Meet>, towers: V
     desk
 }
 
-/// Wait until the adding on `desk` is as `ready` wants it.
+/// Wait until the adding on `desk` is as `ready` wants it: as long as a machine busy with other work takes.
 fn until(desk: &Desk, ready: impl Fn(&JoinView) -> bool) -> JoinView {
-    for _ in 0..500 {
+    let end = std::time::Instant::now() + Duration::from_secs(30);
+    while std::time::Instant::now() < end {
         if let Some(v) = desk.join_view()
             && ready(&v)
         {
@@ -270,6 +271,41 @@ impl crate::desk::joining::Meet for Dropping {
         }
         self.rooms.listen(relay, meeting, after)
     }
+}
+
+/// A relay slow to open a meeting: what a busy network, or a busy computer, makes of it.
+struct SlowToOpen {
+    rooms: Arc<Rooms>,
+}
+
+impl crate::desk::joining::Meet for SlowToOpen {
+    fn open(&self, relay: &str, meeting: &str, until: u64) -> Result<(), String> {
+        thread::sleep(Duration::from_millis(300));
+        self.rooms.open(relay, meeting, until)
+    }
+    fn speak(&self, relay: &str, meeting: &str, said: &str) -> Result<(), String> {
+        self.rooms.speak(relay, meeting, said)
+    }
+    fn listen(&self, relay: &str, meeting: &str, after: u32) -> Result<Vec<String>, String> {
+        self.rooms.listen(relay, meeting, after)
+    }
+}
+
+#[test]
+fn a_code_used_before_its_meeting_is_open_still_meets() {
+    let rooms = Arc::new(Rooms::default());
+    let studio = tower("studio");
+    let meet = Arc::new(SlowToOpen { rooms: rooms.clone() });
+    let pc = desk_meeting("slow-pc", meet, vec![(link_to("studio", &"8".repeat(64)), studio.clone())]);
+    let phone = desk("slow-phone", &rooms, Vec::new());
+    // the code is up at once, and the new device uses it at once, before the relay has opened its meeting
+    let shown = pc.join_show(Role::Inviter);
+    assert_eq!(phone.pair(shown.link.unwrap()).told, None);
+    // its hello waits for the meeting to open: it is not told the code ran out
+    let asked = until(&pc, |v| v.stage == JoinStage::Asking);
+    assert_eq!(asked.code, until(&phone, |v| v.stage == JoinStage::Checking).code);
+    pc.stop();
+    phone.stop();
 }
 
 #[test]

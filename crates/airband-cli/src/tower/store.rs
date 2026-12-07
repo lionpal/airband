@@ -326,6 +326,7 @@ impl Store {
                 peer: None,
                 transfer: None,
                 secret_send: None,
+                answers_peer: false,
             })
         });
         let Some(rows) = Self::warn("reading messages", rows) else { return Vec::new() };

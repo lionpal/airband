@@ -8,7 +8,6 @@ struct AgentsMenu: View {
     /// Where the list was scrolled to, kept by the screen that opens it, so it opens there again.
     let place: MenuPlace
     let openSetup: () -> Void
-    @State private var makingTeam = false
     /// The team an agent is being held over, while he drags one.
     @State private var over: String?
     /// The agent a new team is being named for.
@@ -93,7 +92,7 @@ struct AgentsMenu: View {
                     }
                     .contextMenu { Button { newName = room.name; renaming = room } label: { Label("Rename team", systemImage: "pencil") } }
                     .overlay { if over == room.id { RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.team(room.colour), lineWidth: 2) } }
-                    // a new agent for this team: one tap starts it where the team's others run
+                    // a new agent for this team: the New agent card, filled in as the team has it
                     .overlay(alignment: .trailing) { NewAgentButton(room: room).padding(.trailing, 6) }
                     .dropDestination(for: String.self) { ids, _ in drop(ids, on: room.id) } isTargeted: { over = $0 ? room.id : (over == room.id ? nil : over) }
                     .padding(.top, 4)
@@ -159,7 +158,7 @@ struct AgentsMenu: View {
                     }
                 }
                 if model.view.online {
-                    Button { makingTeam = true } label: {
+                    Button { model.askNewAgent(in: model.room) } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "plus").font(.system(size: 15, weight: .semibold))
                             Text("New agent").font(.system(size: 16, weight: .medium))
@@ -224,7 +223,6 @@ struct AgentsMenu: View {
         .onAppear { if let top = place.opening(in: rows) { position.scrollTo(id: top, anchor: .top) } }
         .onChange(of: position.viewID(type: MenuRow.self)) { _, top in if let top { place.top = top } }
         .onDisappear { place.left(rows) }
-        .sheet(isPresented: $makingTeam) { NewAgentSheet().joinSheet().environmentObject(model).windowButtons() }
         // Settings stays at the bottom, whatever the list above it is scrolled to
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Button(action: openSetup) {

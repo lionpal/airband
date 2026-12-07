@@ -21,8 +21,8 @@ extension RadioModel {
 
     /// Start an agent in a folder on a computer: in the team that works there, or a new one of this name.
     /// Calls back with the team's room id ([`DeskRoom.id`]), or with what is wrong.
-    func newTeam(_ name: String, on computer: String, folder: String, make: Bool, tool: String?, done: @escaping (String?, String?) -> Void) {
-        ask("The agent did not start.", { try self.desk.newTeam(computer: computer, name: name, folder: folder, make: make, tool: tool) }, then: done)
+    func newTeam(_ name: String, on computer: String, folder: String, make: Bool, tool: String?, settings: [String: String] = [:], done: @escaping (String?, String?) -> Void) {
+        ask("The agent did not start.", { try self.desk.newTeamSet(computer: computer, name: name, folder: folder, make: make, tool: tool, settings: settings) }, then: done)
     }
 
     /// He picked a message to answer, by id, or let go of the one he picked (nil). The core keeps it through his
@@ -107,11 +107,25 @@ extension RadioModel {
         tell("It did not end.", { try self.desk.endAgent(agent: agent.id) }) { if self.only == agent.id { self.look(room: self.room) } }
     }
 
+    /// Open the New agent card, filled from `room` (a team's [`DeskRoom.id`]) when he is in one.
+    func askNewAgent(in room: String?) {
+        newAgentAsk = NewAgentAsk(room: room)
+    }
+
+    /// The settings a new agent of `tool` on `computer` starts with, his defaults chosen, in the shape the
+    /// agent's own menu has them ([`DeskSetting`]). Calls back on the main thread.
+    func agentDefaults(on computer: String, tool: String, done: @escaping ([DeskSetting]) -> Void) {
+        ask("", { try self.desk.agentDefaults(computer: computer, tool: tool) }) { found, _ in done(found ?? []) }
+    }
+
     /// Start a new agent in a team. It appears in the list at once, with nothing to do until he speaks to it.
-    /// `tool` is one of the coding tools he uses; nothing is the one he uses when there is only one.
-    func newAgent(in room: String, tool: CodingTool? = nil) {
+    /// `tool` is one of the coding tools he uses; nothing is the one he uses when there is only one. Calls back
+    /// with what is wrong, or nothing once it was sent.
+    /// `settings` is what he chose on the card, by setting id, in place of his defaults (a choice's id, or empty
+    /// to pass nothing); a setting left out has his default.
+    func startAgent(in room: String, tool: CodingTool?, settings: [String: String] = [:], done: @escaping (String?) -> Void) {
         let tool = tool ?? onlyTool
-        tell("The agent did not start.") { try self.desk.newAgent(room: room, tool: tool) }
+        ask("The agent did not start.", { try self.desk.newAgentSet(room: room, tool: tool, settings: settings) }) { _, wrong in done(wrong) }
     }
 
     /// The coding tools he uses, as the catalogue describes them, the one he uses most first.
@@ -588,3 +602,9 @@ extension RadioModel {
     }
 }
 #endif
+
+/// What opened the New agent card: the team it was opened from, by its room id, or nothing.
+struct NewAgentAsk: Identifiable {
+    let id = UUID()
+    let room: String?
+}

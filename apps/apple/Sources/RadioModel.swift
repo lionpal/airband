@@ -27,6 +27,8 @@ import AppKit
     var only: String? { view.focus.agent }
     /// What the agent he is looking at is called now.
     var onlyName: String? { only.flatMap { member($0)?.agent.callsign } }
+    /// The New agent card, while it is open: the team it was opened from, if any ([`askNewAgent`]).
+    @Published var newAgentAsk: NewAgentAsk?
     /// The lines he opened (true) or folded (false) himself, by id: his choice stands over how a line starts.
     @Published var chosenWhole: [String: Bool] = [:]
     /// He reads everything each agent wrote, not the short form, unless he closes one.

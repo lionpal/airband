@@ -38,6 +38,8 @@ pub struct Radio {
     pub(crate) jobs: Mutex<Sender<Job>>,
     /// His own dictation, heard in a lane of its own ([`call::dictation`]).
     pub(crate) dictations: Mutex<Sender<call::Dictate>>,
+    /// His turn: nothing is read to him while it lasts ([`call::Turn`]).
+    turn: Arc<call::Turn>,
     pub(crate) stop: Arc<AtomicBool>,
     pub(crate) calling: Arc<AtomicBool>,
     pub(crate) link: Arc<Link>,
@@ -277,14 +279,14 @@ impl Radio {
         let (said, asked) = channel();
         {
             let (link, session, store, wake, host, stop, calling, senses) = (link.clone(), session.clone(), store.clone(), wake.clone(), host.clone(), stop.clone(), calling.clone(), senses.clone());
-            thread::spawn(move || call::dictation(asked, call::Dictating { link, session, store, wake, host, stop, calling, senses, turn }));
+            thread::spawn(move || call::dictation(asked, call::Dictating { link, session, store, wake, host, stop, calling, senses }));
         }
         store.prune_pictures();
         {
             let (link, session, store, host, stop, wake, senses) = (link.clone(), session.clone(), store.clone(), host.clone(), stop.clone(), wake.clone(), senses.clone());
             thread::spawn(move || deliver_outbox(link, session, store, host, stop, wake, senses));
         }
-        Arc::new(Radio { jobs: Mutex::new(tx), dictations: Mutex::new(said), stop, calling, link, session, store, host, wake, senses, roster: std::sync::atomic::AtomicU64::new(0), reading: std::sync::atomic::AtomicU64::new(0) })
+        Arc::new(Radio { jobs: Mutex::new(tx), dictations: Mutex::new(said), turn, stop, calling, link, session, store, host, wake, senses, roster: std::sync::atomic::AtomicU64::new(0), reading: std::sync::atomic::AtomicU64::new(0) })
     }
 
     /// What this radio keeps for him that outlasts it: the next radio started for this computer takes it over.
@@ -345,7 +347,9 @@ impl Radio {
     /// the host's microphone `mic`): this hears it from there. When this radio has stopped, `done` is let go of unrun, and whoever made it hears it another
     /// way.
     pub(crate) fn dictate(&self, capture: Arc<crate::takes::Capture>, mic: Arc<dyn Microphone>, done: Box<dyn FnOnce(Listened) + Send>) {
-        self.dictations.lock().unwrap().send(call::Dictate { capture, mic, done }).ok();
+        // his turn from now: nothing that comes while the lane gets to it is read over him
+        let turn = self.turn.begin();
+        self.dictations.lock().unwrap().send(call::Dictate { capture, mic, done, turn }).ok();
     }
 
     /// Put something in the outbox to go to the tower. What it takes with it is said by `carry`: his own next
