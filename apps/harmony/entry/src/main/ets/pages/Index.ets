@@ -36,6 +36,10 @@ struct Index {
       this.radio.showPicture(null);
       return true;
     }
+    if (this.radio.liveOpen) {
+      this.radio.showLive(false);
+      return true;
+    }
     const v = this.radio.view;
     if (v !== null && v.agentsOpen) {
       this.radio.showAgents(false);

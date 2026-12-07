@@ -2,13 +2,17 @@
 // under the buttons: they sit over it, and it fades towards the bottom edge.
 import {
   AgentState, ChatMessage, DeskOutgoing, DeskPin, DeskPoking_Done, DeskPoking_Sending, DeskRoom, DeskTake,
-  DeskUnreachable_AllAway, DeskUnreachable_SomeAway, DeskMember, DeskView, NoteLevel
+  DeskUnreachable_AllAway, DeskUnreachable_SomeAway, DeskMember, DeskView, NoteLevel, OpeningState_Here,
+  OpeningState_Gone
 } from '../core/airband_radio';
 import { Radio } from '../core/Radio';
 import { Platform } from '../core/Platform';
 import { Palette, Inter, Words, alpha } from '../core/Theme';
 import { AgentBadge, BadgePile, Glyph, PinnedAgent, RoundIcon, StateDot, Unread, frosted } from './Marks';
-import { Mine, Question, Report, TakeBanner, Unsent, WorkingFoot } from './Messages';
+import { Mine, Question, Report, TakeBanner, Unsent } from './Messages';
+import { Ticker, WorkingFoot } from './WorkingFoot';
+import { LivePanel } from './Live';
+import { NeedsYouBubble, OpeningLine } from './Away';
 import { Bar } from './Bar';
 import { PasteSheet } from './Onboarding';
 
@@ -320,6 +324,10 @@ class Row_ {
   o: DeskOutgoing | null = null;
   t: DeskTake | null = null;
   follows: boolean = false;
+  /** The message he opened (from a notification), lit while the chat shows it. */
+  lit: boolean = false;
+  /** The line under the chat for the message he opened that it does not have. */
+  opening: boolean = false;
 
   constructor(key: string) {
     this.key = key;
@@ -347,9 +355,17 @@ function rows(v: DeskView): Array<Row_> {
     }
     // a row is drawn again only when its key changes (ArkUI): the key holds all of a message that is shown and
     // can change under the same id, as when his computer says whom his line went to, or a picture arrives
-    const r = new Row_(rowKey(m, follows));
+    const lit = v.opening !== null && v.opening.message == m.id && v.opening.state instanceof OpeningState_Here;
+    const r = new Row_(rowKey(m, follows) + (lit ? '|lit' : ''));
     r.m = m;
     r.follows = follows;
+    r.lit = lit;
+    all.push(r);
+  }
+  if (v.opening !== null && !(v.opening.state instanceof OpeningState_Here)) {
+    const gone = v.opening.state instanceof OpeningState_Gone ? (v.opening.state as OpeningState_Gone).said : '';
+    const r = new Row_('opening:' + v.opening.message + ':' + gone);
+    r.opening = true;
     all.push(r);
   }
   v.sending.forEach((o) => {
@@ -362,8 +378,21 @@ function rows(v: DeskView): Array<Row_> {
     r.t = t;
     all.push(r);
   });
-  all.push(new Row_('working'));
+  // who is at work: drawn again as agents start and stop
+  all.push(new Row_('working:' + v.working.map((w) => w.id + '.' + w.subagents.toString()).join(',')));
   return all;
+}
+
+/** Which chat he is looking at: everyone's, a team's, or one agent's. */
+function chosen(v: DeskView): string {
+  return (v.focus.room ?? '') + '/' + (v.focus.agent ?? '');
+}
+
+/** The end of the chat as it now stands: a change here is something new at its foot. */
+function newest(v: DeskView): string {
+  const last = v.feed.length > 0 ? v.feed[v.feed.length - 1] : null;
+  return (last === null ? '' : last.id + ':' + last.text.length.toString() + ':' + last.pictures.length.toString()) +
+    ':' + v.sending.length.toString() + ':' + (v.opening !== null ? v.opening.message : '');
 }
 
 /** Paired: the teams, the chat and the bar. */
@@ -372,9 +401,52 @@ struct Below {
   @Param radio: Radio | null = null;
   @Param view: DeskView | null = null;
   @Local barHeight: number = 0;
+  /** Is the end of the chat on screen, as it was when his scrolling last came to rest. */
+  @Local atEnd: boolean = true;
+  /** The first and last rows on screen, as the chat last said: what is not among them is scrolled away. */
+  @Local top: number = -1;
+  @Local bottom: number = -1;
   private scroller: ListScroller = new ListScroller();
-  private atNewest: boolean = true;
+  /** What the agents at work are doing, typed out a letter at a time over their badges. */
+  private ticker: Ticker = new Ticker();
+  /**
+   * Where he was in each chat he scrolled back in, by what he is looking at (`chosen`): the message at the top of
+   * the screen. A chat he left at its end has none, and opens at its end again.
+   */
+  private places: Map<string, string> = new Map<string, string>();
+  private lastChosen: string = '';
   private lastNewest: string = '';
+  private lastTakes: number = 0;
+  private lastLatest: string = '';
+  private lastOpening: string = '';
+  /** His finger (or a glide) is moving the chat now: what comes in does not pull him to the end meanwhile. */
+  private scrolling: boolean = false;
+
+  aboutToAppear(): void {
+    const v = this.view;
+    if (v !== null) {
+      this.lastChosen = chosen(v);
+      this.lastNewest = newest(v);
+      this.lastTakes = v.takes.length;
+    }
+    this.ticker.start(() => this.view === null ? [] : this.view.working);
+  }
+
+  aboutToDisappear(): void {
+    this.ticker.stop();
+  }
+
+  /** To the end of the chat, and kept there as more comes. */
+  toEnd(): void {
+    this.atEnd = true;
+    const v = this.view;
+    if (v !== null) {
+      this.places.delete(chosen(v));
+    }
+    setTimeout(() => {
+      this.scroller.scrollEdge(Edge.Bottom);
+    }, 0);
+  }
 
   @Monitor('view')
   moved(): void {
@@ -382,15 +454,101 @@ struct Below {
     if (v === null) {
       return;
     }
-    const newest = (v.feed.length > 0 ? v.feed[v.feed.length - 1].id : '') + ':' + v.sending.length.toString() + ':' +
-      v.takes.length.toString() + ':' + (v.focus.room ?? '') + (v.focus.agent ?? '');
-    if (newest != this.lastNewest) {
-      this.lastNewest = newest;
-      this.atNewest = true;
+    // what he now looks at opens where he left it: at its end unless he had scrolled back
+    const now = chosen(v);
+    if (now != this.lastChosen) {
+      this.lastChosen = now;
+      this.lastNewest = newest(v);
+      this.lastTakes = v.takes.length;
+      const place = this.places.get(now);
+      const at = place === undefined ? -1 : v.feed.findIndex((m) => m.id == place);
+      this.atEnd = at < 0;
       setTimeout(() => {
-        this.scroller.scrollEdge(Edge.Bottom);
+        if (at >= 0) {
+          this.scroller.scrollToIndex(at, false, ScrollAlign.START);
+        } else {
+          this.scroller.scrollEdge(Edge.Bottom);
+        }
       }, 0);
+      return;
     }
+    // what he says himself takes him to the end, wherever he was; and what he said aloud that did not go
+    const latest = v.latest !== null && v.latest.sending ? v.latest.message : '';
+    const said = latest.length > 0 && latest != this.lastLatest;
+    this.lastLatest = latest;
+    const took = v.takes.length > this.lastTakes;
+    this.lastTakes = v.takes.length;
+    const came = newest(v) != this.lastNewest;
+    this.lastNewest = newest(v);
+    if (said || took || (came && this.atEnd && !this.scrolling)) {
+      this.toEnd();
+    }
+    // opened from a notification: once the chat has it, that message is brought into view
+    const o = v.opening;
+    if (o === null) {
+      this.lastOpening = '';
+    } else if (o.state instanceof OpeningState_Here && o.message != this.lastOpening) {
+      this.lastOpening = o.message;
+      const at = v.feed.findIndex((m) => m.id == o.message);
+      if (at >= 0) {
+        this.atEnd = false;
+        setTimeout(() => {
+          this.scroller.scrollToIndex(at, true, ScrollAlign.CENTER);
+        }, 0);
+      }
+    }
+  }
+
+  /** His scrolling came to rest: where he is, kept for this chat. */
+  settled(): void {
+    const v = this.view;
+    if (v === null) {
+      return;
+    }
+    this.atEnd = this.scroller.isAtEnd();
+    if (this.atEnd || this.top < 0 || this.top >= v.feed.length) {
+      this.places.delete(chosen(v));
+    } else {
+      this.places.set(chosen(v), v.feed[this.top].id);
+    }
+  }
+
+  /**
+   * What waits on him (a question, a request for leave) and is not on screen: the nearest first, those above what
+   * he is looking at before those below it. Nothing until the chat has said what is on screen.
+   */
+  away(): Array<string> {
+    const v = this.view;
+    if (v === null || this.top < 0) {
+      return [];
+    }
+    const above: Array<string> = [];
+    const below: Array<string> = [];
+    for (let i = 0; i < v.feed.length; i++) {
+      const m = v.feed[i];
+      if (m.needsYou && m.open) {
+        if (i < this.top) {
+          above.unshift(m.id);
+        } else if (i > this.bottom) {
+          below.push(m.id);
+        }
+      }
+    }
+    return above.concat(below);
+  }
+
+  /** Bring a message into view, in the middle of the screen. */
+  goTo(id: string): void {
+    const at = this.view!.feed.findIndex((m) => m.id == id);
+    if (at >= 0) {
+      this.scroller.scrollToIndex(at, true, ScrollAlign.CENTER);
+    }
+  }
+
+  /** The line of who is at work was tapped: the live panel slides up, and the keyboard goes down. */
+  openLive(): void {
+    this.getUIContext().getFocusController().clearFocus();
+    this.radio!.showLive(true);
   }
 
   build() {
@@ -417,14 +575,19 @@ struct Below {
                   } else {
                     Report({ radio: this.radio, m: r.m })
                   }
+                } else if (r.opening) {
+                  OpeningLine({ radio: this.radio, opening: this.view!.opening })
                 } else if (r.o !== null) {
                   Unsent({ radio: this.radio, o: r.o })
                 } else if (r.t !== null) {
                   TakeBanner({ radio: this.radio, take: r.t })
                 } else {
-                  WorkingFoot({ workers: this.view!.working })
+                  WorkingFoot({ workers: this.view!.working, ticker: this.ticker, opened: () => this.openLive() })
                 }
               }
+              // the message he opened from its notification
+              .backgroundColor(r.lit ? alpha(Palette.ink, 0.08) : Color.Transparent)
+              .borderRadius(18)
             }, (r: Row_) => r.key)
           }
           .width('100%')
@@ -434,8 +597,28 @@ struct Below {
           .contentEndOffset(this.barHeight + 10)
           .scrollBar(BarState.Off)
           .onScrollIndex((start: number, end: number) => {
-            this.atNewest = end >= rows(this.view!).length - 1;
+            this.top = start;
+            this.bottom = end;
           })
+          .onScrollStart(() => {
+            this.scrolling = true;
+          })
+          .onScrollStop(() => {
+            this.scrolling = false;
+            this.settled();
+          })
+          // questions and requests for leave still waiting on him, scrolled away: a bubble under the teams says
+          // how many, and each tap brings the nearest of them into view
+          Row() {
+            if (this.away().length > 0) {
+              NeedsYouBubble({ count: this.away().length, go: () => this.goTo(this.away()[0]) })
+                .transition(TransitionEffect.OPACITY.animation({ duration: 200 }))
+            }
+          }
+          .width('100%')
+          .justifyContent(FlexAlign.Center)
+          .position({ x: 0, y: 8 })
+          .hitTestBehavior(HitTestMode.Transparent)
           Column() {
             if (this.view!.connecting) {
               Row({ space: 7 }) {
@@ -456,7 +639,7 @@ struct Below {
               .backgroundColor(frosted(0.5))
               .onClick(() => this.radio!.reconnect())
             }
-            Bar({ radio: this.radio, view: this.view })
+            Bar({ radio: this.radio, view: this.view, behind: !this.atEnd, toLatest: () => this.toEnd() })
           }
           .width('100%')
           .linearGradient({
@@ -466,11 +649,13 @@ struct Below {
           .onAreaChange((_: Area, now: Area) => {
             const h = now.height as number;
             if (h != this.barHeight) {
+              const grew = h > this.barHeight;
               this.barHeight = h;
-              if (this.atNewest) {
+              // at the end, the end stays just above what grew over it
+              if (this.atEnd && grew) {
                 setTimeout(() => {
-        this.scroller.scrollEdge(Edge.Bottom);
-      }, 0);
+                  this.scroller.scrollEdge(Edge.Bottom);
+                }, 0);
               }
             }
           })
@@ -496,12 +681,32 @@ export struct Feed {
   }
 
   build() {
-    Column() {
-      Header({ radio: this.radio, view: this.radio!.view, paired: this.paired(), wide: this.wide })
-      if (!this.paired()) {
-        Unpaired({ radio: this.radio })
-      } else {
-        Below({ radio: this.radio, view: this.radio!.view })
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column() {
+        Header({ radio: this.radio, view: this.radio!.view, paired: this.paired(), wide: this.wide })
+        if (!this.paired()) {
+          Unpaired({ radio: this.radio })
+        } else {
+          Below({ radio: this.radio, view: this.radio!.view })
+        }
+      }
+      .width('100%')
+      .height('100%')
+      // the live panel over everything, and the chat dimmed behind it: a tap there, or a pull down, closes it
+      if (this.radio!.liveOpen && this.paired()) {
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundColor(alpha('#000000', 0.4))
+          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+          .accessibilityText('Close')
+          .transition(TransitionEffect.OPACITY.animation({ duration: 300 }))
+          .onClick(() => this.radio!.showLive(false))
+        LivePanel({
+          radio: this.radio, items: this.radio!.view !== null ? this.radio!.view.live : [],
+          closed: () => this.radio!.showLive(false)
+        })
+          .transition(TransitionEffect.move(TransitionEdge.BOTTOM).animation({ duration: 300, curve: Curve.EaseOut }))
       }
     }
     .width('100%')
