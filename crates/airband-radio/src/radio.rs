@@ -198,6 +198,12 @@ pub fn answer_notice(outcome: Option<AnswerOutcome>, callsign: Option<String>, t
     Some(AnswerNotice { title, body: format!("{said}{why}") })
 }
 
+/// The tower says it keeps another chat than the one the lines kept here came from. Either not saying is not
+/// another: a tower from before `log`, or the first feed this phone has had of it.
+fn other_log(kept: &str, said: &str) -> bool {
+    !kept.is_empty() && !said.is_empty() && kept != said
+}
+
 /// Two lines under one number: the tower that gave both forgot the first.
 fn forgot<'a>(lines: impl Iterator<Item = (u64, &'a str)>) -> bool {
     let mut by_seq: std::collections::HashMap<u64, &str> = std::collections::HashMap::new();
@@ -214,6 +220,16 @@ mod forgot_tests {
         assert!(!forgot([(1, "a"), (2, "b"), (2, "b")].into_iter()));
         // lines 1654 on were kept in memory and lost; their numbers were given again
         assert!(forgot([(1653, "x"), (1654, "lost"), (1655, "lost too"), (1654, "new")].into_iter()));
+    }
+
+    #[test]
+    fn another_chat_is_only_one_both_sides_name() {
+        use super::other_log;
+        assert!(other_log("a1", "b2"));
+        assert!(!other_log("a1", "a1"));
+        // a tower that does not say, and a phone that has not been told yet
+        assert!(!other_log("a1", ""));
+        assert!(!other_log("", "b2"));
     }
 }
 
@@ -506,9 +522,9 @@ impl Radio {
     /// The same, with what went wrong as it was: the desk tells a computer that refuses this phone from one
     /// it cannot reach.
     pub(crate) fn followed(&self, wait_seconds: u32) -> Result<Followed, LinkError> {
-        let (after, since) = {
+        let (after, since, log) = {
             let saved = self.store.saved.lock().unwrap();
-            (saved.after, saved.rev)
+            (saved.after, saved.rev, saved.log.clone())
         };
         let roster = self.roster.load(Ordering::SeqCst);
         // with an address of the tower's still to try, this request does not wait for news: it only finds out
@@ -531,13 +547,18 @@ impl Radio {
             self.wake.ring();
         }
         // the tower's log is behind ours: it was reset. Start over rather than wait for numbers that will not come.
-        let reset = feed.seq < after || feed.rev < since;
+        // or it keeps another chat than the one these lines came from (made again, or one that could not be
+        // read): its numbers may be ahead of ours and still name none of them. A tower that does not say, never
+        let reset = feed.seq < after || feed.rev < since || other_log(&log, &feed.log);
         self.store.change(|s| {
             s.relay_knew = self.link.relay_knew(s.relay_knew);
             s.direct = feed.direct.clone();
             if reset {
                 s.history.clear();
                 s.after = 0;
+            }
+            if !feed.log.is_empty() {
+                s.log = feed.log.clone();
             }
             // after a reset this answer held nothing (it was asked for changes since a count the tower has not
             // reached): ask again from the start, and the newest lines come at once

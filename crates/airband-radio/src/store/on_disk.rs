@@ -32,6 +32,8 @@ pub(crate) struct Chat {
     pub(crate) relay_knew: bool,
     #[serde(default)]
     pub(crate) direct: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) log: String,
 }
 impl Versioned for Chat {
     const SPEAKS: Speaks = Speaks { name: "airband.kept.radio", oldest: 0, newest: 1 };
@@ -40,11 +42,11 @@ impl Keepable for Chat {}
 
 impl Chat {
     pub(crate) fn of(saved: &Saved) -> Chat {
-        Chat { history: saved.history.clone(), after: saved.after, rev: saved.rev, radio: saved.radio.clone(), computer: saved.computer.clone(), model: saved.model.clone(), relay_knew: saved.relay_knew, direct: saved.direct.clone() }
+        Chat { history: saved.history.clone(), after: saved.after, rev: saved.rev, radio: saved.radio.clone(), computer: saved.computer.clone(), model: saved.model.clone(), relay_knew: saved.relay_knew, direct: saved.direct.clone(), log: saved.log.clone() }
     }
     /// What it holds, with no outbox.
     pub(crate) fn into_saved(self) -> Saved {
-        Saved { outbox: Vec::new(), history: self.history, after: self.after, rev: self.rev, radio: self.radio, computer: self.computer, model: self.model, relay_knew: self.relay_knew, direct: self.direct }
+        Saved { outbox: Vec::new(), history: self.history, after: self.after, rev: self.rev, radio: self.radio, computer: self.computer, model: self.model, relay_knew: self.relay_knew, direct: self.direct, log: self.log }
     }
 }
 
