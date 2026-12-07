@@ -110,6 +110,10 @@ private fun Chat(radio: Radio, view: DeskView, place: FeedPlace, bar: Dp, chosen
             if (grew && !moving && place.atEnd && list.canScrollForward) list.scrollToItem(last())
         }
     }
+    // the bar under the chat grew or shrank (the box opened, the keyboard went): at the end, the end stays in view
+    LaunchedEffect(bar) {
+        if (place.atEnd) list.scrollToItem(last(), Int.MAX_VALUE)
+    }
     // what he says himself takes him to the end, wherever he was; so does a take of his that was not sent
     LaunchedEffect(view.latest?.message) {
         if (view.latest?.sending == true) { place.atEnd = true; list.animateScrollToItem(last()) }
