@@ -247,7 +247,8 @@ enum Handed {
     Saying(String),
     /// It is mid-turn: it gets it when the turn ends.
     Queued,
-    Failed,
+    /// It could not be given it, and why, in words the computer that sent it is answered with.
+    Failed(String),
 }
 
 /// Get a teammate's words, or a reply, to an agent here. One the tower runs that is mid-turn gets them when its
@@ -260,7 +261,7 @@ async fn hand(app: &Arc<App>, p: Pending) -> Handed {
     // nor while a message from another computer (or an answer to its own) has started a turn not yet over: the
     // turn is one at a time, so what it sends in it has that turn's hop, and its answer is that message's
     let busy = busy || app.peers.look(|st| st.turns.contains_key(&p.agent));
-    let Some(how) = how else { return Handed::Failed };
+    let Some(how) = how else { return Handed::Failed("the agent it was for is no longer on this computer".into()) };
     if busy {
         log(format!("agent {}: a message from another computer waits for its turn to end", short_id(&p.agent)));
         app.peers.with(|st| st.waiting.push(p));
@@ -289,7 +290,7 @@ async fn hand(app: &Arc<App>, p: Pending) -> Handed {
         Err(e) => {
             app.peers.with(|st| st.turns.remove(&p.agent));
             log(format!("agent {}: a message from another computer could not be delivered: {}", short_id(&p.agent), airband_core::prose::clip(&e, 120)));
-            Handed::Failed
+            Handed::Failed(format!("it could not be given to the agent: {}", airband_core::prose::clip(&e, 200)))
         }
     }
 }
@@ -318,9 +319,12 @@ fn handed(app: &App, task: &str, how: Handed) {
                 t.words.clear();
             }
             Handed::Queued => t.note.waiting = Some(Waiting::Queued),
-            Handed::Failed => {
+            // why goes back as its answer: a computer of any version shows an answer's words
+            Handed::Failed(why) => {
                 t.state = TaskState::Failed;
                 t.note.waiting = None;
+                let words = format!("Not delivered: {why}.");
+                t.reply = Some(a2a::Message { message_id: airband_core::encode::uuid_v4(), context_id: Some(t.thread.clone()), task_id: Some(task.to_string()), role: a2a::Role::Agent, parts: vec![a2a::Part::text(words)], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() });
             }
         }
     });

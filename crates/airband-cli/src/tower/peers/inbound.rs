@@ -252,7 +252,7 @@ async fn with_files(app: &Arc<App>, pair: &str, task: &str, attached: &[airband_
         Ok(kept) => Some(format!("{framed}{}", files::told(&kept, false))),
         Err(why) => {
             log(format!("{}: the files for task {} did not come: {}", tag(pair), short_id(task), airband_core::prose::clip(&why, 120)));
-            handed(app, task, Handed::Failed);
+            handed(app, task, Handed::Failed(format!("the files it carried did not come ({})", airband_core::prose::clip(&why, 200))));
             None
         }
     }
@@ -262,6 +262,11 @@ async fn with_files(app: &Arc<App>, pair: &str, task: &str, attached: &[airband_
 fn task(app: &App, pair: &str, id: &str) -> Result<a2a::Task, RpcError> {
     settle_receipts(app);
     app.peers.look(|st| st.inbound.get(id).filter(|t| t.pair == pair).map(|t| task_of(id, &t.thread, t.state, t.reply.clone(), &t.note))).ok_or_else(|| RpcError::new(ErrorCode::TaskNotFound, "no such task"))
+}
+
+#[cfg(test)]
+pub(super) fn task_for_test(app: &App, pair: &str, id: &str) -> a2a::Task {
+    task(app, pair, id).unwrap()
 }
 
 /// `CancelTask`: one still waiting is taken back; one at work is marked canceled (what the agent has, it has).
