@@ -162,6 +162,8 @@ class AirbandRelay extends Stack {
 //
 // Before the first deploy, once, by hand (none of it is in the repository):
 //   1. the Apple push key, in this stack's region, as the SecureString parameter deployment.json names `apnsKey`.
+//      For Android phones with Google's services: the Firebase project's service account (the JSON file's text), as
+//      the SecureString parameter `fcmServiceAccount`. Until it is there, the relay does not send to Google.
 //      (The other setting the server reads, `env`, is made by this stack from what is below: it holds
 //      no secret, and one made by hand under that name would make the deploy fail.)
 //   2. for the TestFlight invites sent from the admin page: the App Store Connect key made for them (App Manager
@@ -206,7 +208,7 @@ class AirbandRelayUs extends Stack {
     const role = new iam.Role(this, 'HostRole', { assumedBy: new iam.ServicePrincipal('ec2.amazonaws.com'), description: 'The airband relay server',
       managedPolicies: [iam.ManagedPolicy.fromAwsManagedPolicyName('AmazonSSMManagedInstanceCore')] });
     role.addToPolicy(new iam.PolicyStatement({ actions: JSON.parse(readFileSync(join(HERE, 'relay-dynamodb.json'), 'utf8')).actions, resources: tables.map((t) => t.tableArn) }));
-    const settings = [PARAMETERS.env, PARAMETERS.apnsKey, ...(CLOUDFLARE ? [PARAMETERS.cloudflareToken] : [])].map((n) => `arn:aws:ssm:${this.region}:${this.account}:parameter${n}`);
+    const settings = [PARAMETERS.env, PARAMETERS.apnsKey, PARAMETERS.fcmServiceAccount, ...(CLOUDFLARE ? [PARAMETERS.cloudflareToken] : [])].map((n) => `arn:aws:ssm:${this.region}:${this.account}:parameter${n}`);
     role.addToPolicy(new iam.PolicyStatement({ actions: ['ssm:GetParameter', 'ssm:GetParameters'], resources: settings }));
     // the App Store Connect key the relay sends TestFlight invites with (crates/airband-relay/src/testflight.rs), and
     // the admin page's address and password (admin.rs): read only, and made by hand, never by this stack, so their
@@ -225,7 +227,7 @@ class AirbandRelayUs extends Stack {
     // everything the server is told that is not a secret: read by setup.sh at each deploy
     const env = { AWS_REGION: this.region, AIRBAND_RELAY_DYNAMO: prefix, AIRBAND_TESTFLIGHT_SECRET: TESTFLIGHT_SECRET, AIRBAND_TESTFLIGHT_APP: RELAY.testflight.app,
       AIRBAND_TESTFLIGHT_GROUP: `"${RELAY.testflight.group}"`, AIRBAND_ADMIN_SECRET: ADMIN_SECRET, HOST: '127.0.0.1', PORT: String(PORT), SHIP_BUCKET: ship.bucketName, RELAY_NAMES: `"${names.join(', ')}"`,
-      APNS_KEY_PARAMETER: PARAMETERS.apnsKey,
+      APNS_KEY_PARAMETER: PARAMETERS.apnsKey, FCM_SERVICE_ACCOUNT_PARAMETER: PARAMETERS.fcmServiceAccount,
       ...(CLOUDFLARE ? { DNS: 'cloudflare', CLOUDFLARE_TOKEN_PARAMETER: PARAMETERS.cloudflareToken } : { ZONE_ID }),
       ...(APNS ? { APNS_KEY_ID: APNS.keyId, APNS_TEAM_ID: APNS.teamId, APNS_TOPIC: APNS.topic } : {}) };
     new ssm.StringParameter(this, 'Env', { parameterName: PARAMETERS.env, stringValue: Object.entries(env).map(([k, v]) => `${k}=${v}`).join('\n') + '\n' });
