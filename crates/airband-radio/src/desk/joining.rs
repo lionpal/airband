@@ -169,6 +169,8 @@ pub(crate) struct Joining {
     computers: Vec<JoinComputer>,
     /// The joiner's new pairing links, until the host keeps them.
     links: Vec<String>,
+    /// The inviter's main computer, by name, for the joiner to take as its own.
+    main: Option<String>,
     kept: bool,
     done: bool,
     failed: Option<String>,
@@ -433,7 +435,8 @@ impl Desk {
                     });
                     Then::Nothing
                 }
-                Inner::Pairings { pairings, missed } if j.role == Role::Joiner => {
+                Inner::Pairings { pairings, missed, main } if j.role == Role::Joiner => {
+                    j.main = main;
                     let mut computers = Vec::new();
                     for Sealed { computer, sealed } in pairings {
                         let link = airband_core::encode::unbase64_url(&sealed).and_then(|b| j.me.open(&computer, &b)).and_then(|b| String::from_utf8(b).ok());
@@ -532,7 +535,12 @@ impl Desk {
             }
         });
         let nothing = pairings.is_empty();
-        self.say(turn, &Inner::Pairings { pairings, missed });
+        // the inviter's main computer, by name: the joiner takes it as its own
+        let main = {
+            let state = self.shared.state.lock().unwrap();
+            state.main().map(|c| state.computer_name(&c.id()))
+        };
+        self.say(turn, &Inner::Pairings { pairings, missed, main });
         if nothing {
             self.say(turn, &Inner::No { why: "no computer added it".into() });
         }
@@ -646,7 +654,7 @@ impl Desk {
         let mine = me.public();
         let key = me.meet(&code.key, &code.key, &mine).ok_or_else(|| "That code is not whole: scan it again.".to_string())?;
         let turn = self.next_turn();
-        Ok(self.start(Joining { turn, role, side: Side::Scanner, me, code, key: Some(key), other: None, their_key: None, yes_here: false, yes_there: false, working: false, computers: Vec::new(), links: Vec::new(), kept: false, done: false, failed: None, read: 0, demo: false }))
+        Ok(self.start(Joining { turn, role, side: Side::Scanner, me, code, key: Some(key), other: None, their_key: None, yes_here: false, yes_there: false, working: false, computers: Vec::new(), links: Vec::new(), main: None, kept: false, done: false, failed: None, read: 0, demo: false }))
     }
 }
 
@@ -661,7 +669,7 @@ impl Desk {
         let me = OneTime::new();
         let code = Code { role, key: me.public(), relay: self.relay_here(), name: name_of(on), kind: kind_of(on), until: airband_core::clock::now_secs() + airband_core::join::CODE_LIFE };
         let turn = self.next_turn();
-        self.start(Joining { turn, role, side: Side::Shower, me, code, key: None, other: None, their_key: None, yes_here: false, yes_there: false, working: false, computers: Vec::new(), links: Vec::new(), kept: false, done: false, failed: None, read: 0, demo: false })
+        self.start(Joining { turn, role, side: Side::Shower, me, code, key: None, other: None, their_key: None, yes_here: false, yes_there: false, working: false, computers: Vec::new(), links: Vec::new(), main: None, kept: false, done: false, failed: None, read: 0, demo: false })
     }
 
     /// He scanned a code with the camera. Only a camera calls this: a pasted code goes to [`Desk::pair`].
@@ -751,7 +759,19 @@ impl Desk {
             }
             paired.push(computer);
         }
-        self.with_joining(turn, |j| j.done = true);
+        let main = self.with_joining(turn, |j| {
+            j.done = true;
+            j.main.clone()
+        });
+        // the main computer of the device that added this one, when this one has none of its own yet
+        let main = {
+            let state = self.shared.state.lock().unwrap();
+            let named = main.flatten().and_then(|name| state.computers.iter().find(|c| c.origin.link().is_some() && state.computer_name(&c.id()) == name).map(|c| c.id()));
+            named.filter(|_| state.read.marks.main.is_none())
+        };
+        if let Some(id) = main {
+            self.set_main_computer(id.to_string());
+        }
         self.say(turn, &Inner::Paired { computers: paired });
         now
     }
@@ -805,7 +825,7 @@ impl Desk {
             }
         };
         let turn = self.next_turn();
-        *self.shared.joining.lock().unwrap() = Some(Joining { turn, role, side, me, code, key, other, their_key, yes_here: false, yes_there: false, working: false, computers: Vec::new(), links: Vec::new(), kept: false, done: false, failed: None, read: 0, demo: true });
+        *self.shared.joining.lock().unwrap() = Some(Joining { turn, role, side, me, code, key, other, their_key, yes_here: false, yes_there: false, working: false, computers: Vec::new(), links: Vec::new(), main: None, kept: false, done: false, failed: None, read: 0, demo: true });
         self.shared.host.changed();
         true
     }

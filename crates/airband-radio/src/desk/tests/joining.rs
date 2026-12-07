@@ -151,6 +151,34 @@ fn a_new_phone_is_invited_from_a_pc_and_paired_with_every_computer_after_he_chec
 }
 
 #[test]
+fn a_new_device_takes_the_main_computer_of_the_one_that_added_it() {
+    let rooms = Arc::new(Rooms::default());
+    let (studio, linux) = (tower("studio"), tower("linux"));
+    let pc = desk("main-pc", &rooms, vec![(link_to("studio", &"f".repeat(64)), studio), (link_to("linux", &"9".repeat(64)), linux)]);
+    let phone = desk("main-phone", &rooms, Vec::new());
+    let main_name = |d: &Desk| {
+        let state = d.shared.state.lock().unwrap();
+        state.main().map(|c| state.computer_name(&c.id()))
+    };
+    let linux_id = {
+        let state = pc.shared.state.lock().unwrap();
+        state.computers.iter().find(|c| state.computer_name(&c.id()) == "linux").map(|c| c.id().to_string()).expect("paired with linux")
+    };
+    pc.set_main_computer(linux_id);
+    assert_eq!(main_name(&pc).as_deref(), Some("linux"));
+    let link = pc.join_show(Role::Inviter).link.unwrap();
+    phone.pair(link);
+    until(&pc, |v| v.stage == JoinStage::Asking);
+    pc.join_yes();
+    until(&phone, |v| v.keep);
+    phone.join_keep();
+    // two computers, and none chosen on the phone: the PC's main is its main
+    assert_eq!(main_name(&phone).as_deref(), Some("linux"));
+    pc.stop();
+    phone.stop();
+}
+
+#[test]
 fn a_pc_scanned_by_his_phone_is_paired_only_once_he_says_both_the_code_matches_and_add_it() {
     let rooms = Arc::new(Rooms::default());
     let studio = tower("studio");
