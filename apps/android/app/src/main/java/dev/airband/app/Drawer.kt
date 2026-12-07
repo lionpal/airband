@@ -56,6 +56,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -104,11 +106,16 @@ fun AgentsPanel(radio: Radio, view: DeskView, openSettings: () -> Unit, pinned: 
         var hiddenOpen by remember { mutableStateOf(false) }
         val focus = view.focus
         val pick = { room: String?, agent: String? -> radio.look(room, agent); close() }
+        // an agent held and dragged onto a team joins it; why it did not, in the core's words, said where he dropped it
+        val drag = remember { AgentDrag() }
+        var notMoved by remember { mutableStateOf<String?>(null) }
+        var origin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+        Box(Modifier.fillMaxHeight().width(320.dp).onGloballyPositioned { origin = it.positionInRoot() }) {
         Column(Modifier.fillMaxHeight().width(320.dp).background(if (pinned) Palette.card else Palette.ground)) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 18.dp, bottom = 10.dp)) {
                 MenuRow(null, "all agents", strong = true, on = focus.room == null && focus.agent == null, inset = 0.dp) { pick(null, null) }
                 view.listed.forEach { room ->
-                    Box(Modifier.padding(top = 4.dp)) {
+                    Box(Modifier.padding(top = 4.dp).dropOn(drag, "room:" + room.id, room.id).dropRing(drag.over == room.id, room.colour)) {
                         TeamRow(radio, view, room, on = focus.room == room.id && focus.agent == null, onRename = { asking = Asking.RenameTeam(room) }) {
                             // a second tap on the one he is looking at goes back to everyone
                             val was = focus.room == room.id && focus.agent == null
@@ -116,14 +123,14 @@ fun AgentsPanel(radio: Radio, view: DeskView, openSettings: () -> Unit, pinned: 
                         }
                     }
                     room.members.forEach { agent ->
-                        AgentRow(radio, view, room, agent, on = focus.agent == agent.id, ask = { asking = it }) {
+                        AgentRow(radio, view, room, agent, on = focus.agent == agent.id, ask = { asking = it }, drag = drag, refused = { notMoved = it }) {
                             pick(room.id, if (focus.agent == agent.id) null else agent.id)
                         }
                     }
                 }
                 if (view.online) Row(
                     Modifier.padding(top = 6.dp).fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(14.dp))
-                        .clickable { radio.tell("Starting an agent from the phone comes next on Android.", uniffi.airband_radio.NoteLevel.INFO) }.padding(horizontal = 14.dp),
+                        .clickable { radio.askNewAgent(focus.room) }.padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(Icons.Filled.Add, null, tint = Palette.soft, modifier = Modifier.size(18.dp))
@@ -144,7 +151,12 @@ fun AgentsPanel(radio: Radio, view: DeskView, openSettings: () -> Unit, pinned: 
                 Text("Settings", color = Palette.ink, fontSize = 17.sp, fontWeight = FontWeight.Medium)
             }
         }
+        DragChip(drag, origin)
+        }
         asking?.let { Ask(radio, it) { asking = null } }
+        notMoved?.let { why ->
+            AlertDialog({ notMoved = null }, { TextButton({ notMoved = null }) { Text("OK", color = Palette.ink) } }, title = { Text(why) }, containerColor = Palette.card)
+        }
     }
 }
 
@@ -183,16 +195,12 @@ private fun MenuRow(
 @Composable
 private fun TeamRow(radio: Radio, view: DeskView, room: DeskRoom, on: Boolean, onRename: () -> Unit, onTap: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    var tools by remember { mutableStateOf(false) }
     Box {
         MenuRow(room.state, room.name, strong = true, on = on, inset = 0.dp, reserve = 40.dp, colour = room.colour, onHold = { menu = true }, onTap = onTap)
-        // a new agent for this team: one tap starts it where the team's others run
+        // a new agent for this team: the New agent card, filled in as the team has it
         Box(Modifier.align(Alignment.CenterEnd).padding(end = 6.dp)) {
-            Box(Modifier.clip(CircleShape).clickable { if (view.tools.size > 1) tools = true else radio.call("It was not started.") { radio.desk.newAgent(room.id, null) } }) {
+            Box(Modifier.clip(CircleShape).clickable { radio.askNewAgent(room.id) }) {
                 RoundIcon(Icons.Filled.Add, 34.dp, 17.dp, description = "New agent in ${room.name}")
-            }
-            DropdownMenu(tools, { tools = false }, containerColor = Palette.card) {
-                view.tools.forEach { t -> DropdownMenuItem({ Text(t.name, color = Palette.ink) }, { tools = false; radio.call("It was not started.") { radio.desk.newAgent(room.id, t) } }) }
             }
         }
         DropdownMenu(menu, { menu = false }, containerColor = Palette.card) {
@@ -203,19 +211,32 @@ private fun TeamRow(radio: Radio, view: DeskView, room: DeskRoom, on: Boolean, o
 
 /// An agent's row: its pin and its tool at the end; held, everything that can be done with it.
 @Composable
-private fun AgentRow(radio: Radio, view: DeskView, room: DeskRoom, agent: DeskMember, on: Boolean, ask: (Asking) -> Unit, onTap: () -> Unit) {
+private fun AgentRow(radio: Radio, view: DeskView, room: DeskRoom, agent: DeskMember, on: Boolean, ask: (Asking) -> Unit, drag: AgentDrag, refused: (String) -> Unit, onTap: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val desk = radio.desk
     val engine = listOf(agent.effort, if (agent.terminal) "terminal" else "").filter { it.isNotEmpty() }
-    val doing = agent.takingOver?.let { "taking over" } ?: agent.doing
-    Box {
+    val doing = agent.takingOverLine ?: agent.doing
+    // held, its menu; held and moved, it is dragged, and dropped on a team (or one of its agents) it joins that team
+    Box(Modifier.dropOn(drag, "agent:" + agent.id, room.id).holdOrDrag(
+        onHold = { menu = true },
+        onDragStart = { menu = false; drag.agent = agent to room.colour; drag.at = it },
+        onDrag = { drag.at = it },
+        onDrop = {
+            val to = drag.over
+            drag.agent = null
+            if (to != null && to != room.id) radio.work({ desk.moveAgent(agent.id, DeskTeamPick.Room(to)) }) { wrong -> wrong?.let(refused) }
+        },
+        onCancel = { drag.agent = null },
+    )) {
         MenuRow(
-            agent.state, agent.callsign, strong = false, on = on, inset = 22.dp, reserve = 52.dp, colour = room.colour, badge = agent.badge,
-            lead = agent.model, engine = engine, doing = doing, onHold = { menu = true }, onTap = onTap,
+            agent.state, agent.callsign, strong = false, on = on, inset = 22.dp, reserve = agent.marksWidth(), colour = room.colour, badge = agent.badge,
+            lead = agent.model, engine = engine, doing = doing, onTap = onTap,
         )
-        // which tool it is, then its pin last, at the edge, away from the marks a tap on the row passes over
+        // how far along its task list is (a tap for the list); which tool it is, and which computer it is on when there
+        // are several; then its pin last, at the edge, away from the marks a tap on the row passes over
         Row(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(20.dp), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Terminal, agent.toolName, tint = Palette.quiet, modifier = Modifier.size(15.dp)) }
+            TasksButton(agent.tasks)
+            AgentMarks(view, agent)
             Box(Modifier.size(24.dp, 44.dp).clickable { radio.call("It was not pinned.") { if (agent.pinned) desk.unpin(agent.id) else desk.pin(agent.id) } }, contentAlignment = Alignment.Center) {
                 Icon(if (agent.pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin, if (agent.pinned) "Unpin ${agent.callsign}" else "Pin ${agent.callsign}", tint = if (agent.pinned) Palette.ink else Palette.dim, modifier = Modifier.size(15.dp))
             }
@@ -229,7 +250,7 @@ private fun AgentRow(radio: Radio, view: DeskView, room: DeskRoom, agent: DeskMe
             // its whole session to another of his computers: asked first, with its work or without
             agent.moveToComputers.forEach { c -> item("Move to ${c.name}", Palette.ink) { ask(Asking.MoveTo(agent, c)) } }
             item("New team", Palette.ink) { ask(Asking.NewTeam(agent)) }
-            if (!agent.held && agent.takingOver == null) item("Take over from the terminal", Palette.ink) { ask(Asking.TakeOver(agent)) }
+            if (!agent.held && !agent.beingTakenOver) item("Take over from the terminal", Palette.ink) { ask(Asking.TakeOver(agent)) }
             if (agent.canStop) item("Stop what it is doing", Palette.ink) { radio.call("It was not stopped.") { desk.askStop(agent.id) } }
             if (agent.givesBack) item("Give back to the terminal", Palette.ink) { radio.call("It was not given back.") { val given = desk.giveBack(agent.id); android.os.Handler(android.os.Looper.getMainLooper()).post { ask(Asking.GivenBack(given)) } } }
             if (agent.archives) {

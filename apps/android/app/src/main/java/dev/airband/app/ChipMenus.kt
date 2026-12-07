@@ -104,7 +104,6 @@ fun TeamMenu(radio: Radio, view: DeskView, menu: DeskTeamMenu, team: DeskRoom, c
     var open by remember { mutableStateOf(false) }
     var colours by remember { mutableStateOf(false) }
     var asking by remember { mutableStateOf<Asking?>(null) }
-    var tools by remember { mutableStateOf(false) }
     Box {
         Box(Modifier.clip(CircleShape).clickable { open = true; colours = false }) { chip() }
         DropdownMenu(open, { open = false }, containerColor = Palette.card, shape = RoundedCornerShape(22.dp)) {
@@ -123,45 +122,22 @@ fun TeamMenu(radio: Radio, view: DeskView, menu: DeskTeamMenu, team: DeskRoom, c
                             }
                         }
                     }
-                    is DeskTeamMenuItem.NewAgent -> MenuItem(words.newAgent, Icons.Filled.Add) {
-                        open = false
-                        // with several coding tools in use, it asks which; with none known yet, the core picks
-                        if (view.newAgent.tool == null && view.tools.isNotEmpty()) tools = true
-                        else radio.call("The agent did not start.") { radio.desk.newAgent(menu.room, view.newAgent.tool) }
-                    }
+                    // the New agent card, filled in as the team has it
+                    is DeskTeamMenuItem.NewAgent -> MenuItem(words.newAgent, Icons.Filled.Add) { open = false; radio.askNewAgent(menu.room) }
                 }
             }
         }
-        ToolsMenu(radio, view, tools, { tools = false }, menu.room)
     }
     asking?.let { Ask(radio, it) { asking = null } }
 }
 
-/// Which coding tool a new agent starts in, when he uses several.
+/// The + beside a team's chips: the New agent card, filled in as the team has it (NewAgentButton.swift).
 @Composable
-private fun ToolsMenu(radio: Radio, view: DeskView, open: Boolean, close: () -> Unit, room: String) {
-    DropdownMenu(open, close, containerColor = Palette.card, shape = RoundedCornerShape(22.dp)) {
-        view.tools.forEach { t ->
-            DropdownMenuItem({ Text(t.name, color = Palette.ink) }, { close(); radio.call("The agent did not start.") { radio.desk.newAgent(room, t) } },
-                leadingIcon = { ToolMark(t.id, 18) })
-        }
-    }
-}
-
-/// The + beside a team's chips: a new agent in that team, on its computer and in its folder.
-@Composable
-fun NewAgentPlus(radio: Radio, view: DeskView, room: DeskRoom) {
-    var tools by remember { mutableStateOf(false) }
-    Box {
-        Box(
-            Modifier.size(34.dp).clip(CircleShape).background(Palette.field).clickable {
-                if (view.newAgent.tool == null && view.tools.isNotEmpty()) tools = true
-                else radio.call("The agent did not start.") { radio.desk.newAgent(room.id, view.newAgent.tool) }
-            },
-            contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Filled.Add, "New agent in ${room.name}", tint = Palette.ink, modifier = Modifier.size(18.dp)) }
-        ToolsMenu(radio, view, tools, { tools = false }, room.id)
-    }
+fun NewAgentPlus(radio: Radio, room: DeskRoom) {
+    Box(
+        Modifier.size(34.dp).clip(CircleShape).background(Palette.field).clickable { radio.askNewAgent(room.id) },
+        contentAlignment = Alignment.Center,
+    ) { Icon(Icons.Filled.Add, "New agent in ${room.name}", tint = Palette.ink, modifier = Modifier.size(18.dp)) }
 }
 
 /// The agent he is looking at: its chip opens Stop, its settings, Rename, Move to, Take over, Pin, Archive, Hide and

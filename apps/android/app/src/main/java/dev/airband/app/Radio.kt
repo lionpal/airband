@@ -264,6 +264,16 @@ class Radio private constructor(context: Context) : DeskHost {
     /// The box he types in is open in place of the buttons (App.kt's Bar); kept here so the chat's pill knows.
     var typingOpen by mutableStateOf(false)
 
+    /// The New agent card, while it is open, with the team it was opened from (NewAgent.kt).
+    var newAgentAsk by mutableStateOf<NewAgentAsk?>(null)
+    /// Open the New agent card, filled from `room` (a team's room id) when he is in one.
+    fun askNewAgent(room: String?) { newAgentAsk = NewAgentAsk(room) }
+    /// His accounts, as every computer last said them, and a switch under way (Accounts.kt).
+    val accounts by lazy { AccountsModel(this) }
+    /// The accounts of one computer, opened over the chat from a line whose failure is the account's, by its station.
+    var accountsAsked by mutableStateOf<String?>(null)
+    fun showAccounts(station: String) { accountsAsked = station }
+
     fun tap(m: ChatMessage, tapped: Tapped) = call("It was not sent.") { desk.tap(m.id, tapped) }
     fun openWhole(m: ChatMessage) { desk.openWhole(m.id); refresh() }
     fun reconnect() = background { desk.reconnect() }

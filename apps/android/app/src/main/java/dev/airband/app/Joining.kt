@@ -214,7 +214,7 @@ fun JoinShow(radio: Radio, role: Role, close: (() -> Unit)?) {
 /// Settings, Clients: every client paired with his computers, this one first, each with Disconnect but this one.
 /// Asked of each computer as the page opens, off the main thread.
 @Composable
-fun ClientsPage(radio: Radio) {
+fun ClientsPage(radio: Radio, inline: Boolean = false) {
     var list by remember { mutableStateOf<ClientsView?>(null) }
     var loading by remember { mutableStateOf(false) }
     var asking by remember { mutableStateOf<ClientRow?>(null) }
@@ -237,7 +237,8 @@ fun ClientsPage(radio: Radio) {
         if (d.owner) owner(go) else go()
     }
     LaunchedEffect(Unit) { if (list == null) load() }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    // inline: inside the list of Settings, which scrolls it
+    Column((if (inline) Modifier.fillMaxWidth() else Modifier.fillMaxSize().verticalScroll(rememberScrollState())).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Spacer(Modifier.weight(1f))
             if (loading) CircularProgressIndicator(color = Palette.soft, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
