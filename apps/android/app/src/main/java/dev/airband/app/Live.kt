@@ -53,6 +53,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -163,7 +165,9 @@ private fun LivePanel(radio: Radio, modifier: Modifier, close: () -> Unit) {
     val settle by animateFloatAsState(pull, label = "pull")
     val shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
     Column(
-        modifier.offset { IntOffset(0, settle.roundToInt()) }.frosted(shape, 0.35f).border(1.dp, Palette.raised, shape)
+        modifier.offset { IntOffset(0, settle.roundToInt()) }
+            // solid: Compose cannot blur what is behind it, and the chat showing through the lines made them unreadable
+            .clip(shape).background(Palette.field).background(Palette.raised.copy(alpha = 0.55f)).border(1.dp, Palette.raised, shape)
             // a tap on the panel itself is not a tap on the dimmed chat behind it
             .clickable(remember { MutableInteractionSource() }, indication = null) {},
     ) {
@@ -203,7 +207,7 @@ private fun LiveLines(radio: Radio, items: List<LiveItem>, close: () -> Unit) {
     LaunchedEffect(items.lastOrNull()?.id) {
         if (atEnd) list.animateScrollToItem(items.size) else unseen = true
     }
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().clipToBounds()) {
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             items(items, key = { it.id }) { item ->
                 LiveRow(item) {
