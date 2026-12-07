@@ -86,6 +86,12 @@ extension FeedView {
         if let only = model.only { return model.member(only)?.team }
         return nil
     }
+    /// The agent he opened that is in no team: one he put away or hid, opened from the list. Its chip and menu
+    /// show in the bar, so he can bring it back.
+    var apart: DeskArchived? {
+        guard team == nil, let only = model.only else { return nil }
+        return (model.view.archived + model.view.hidden).first { $0.id == only }
+    }
     /// How many unread things are outside the team he is in: shown on the way back to all of them.
     private var elsewhere: UInt32 { model.view.unreadElsewhere }
     /// What is selected, as the id of its chip: for scrolling the row to it.
@@ -109,7 +115,7 @@ extension FeedView {
     var teams: some View {
         ScrollViewReader { row in
         HStack(spacing: 6) {
-        if team != nil {
+        if team != nil || apart != nil {
             // back to all the teams: it stays where it is while the chips beside it scroll
             Button { model.look() } label: {
                 Image(systemName: "chevron.left").font(.system(size: 14, weight: .bold)).frame(width: 40, height: 40).background(Palette.field, in: Circle())
@@ -150,6 +156,16 @@ extension FeedView {
                             }
                             .buttonStyle(.plain).id("agent:" + agent.id).accessibilityLabel(agent.unread > 0 ? "\(agent.callsign), \(agent.unread) unread" : agent.callsign)
                         }
+                    }
+                } else if let apart {
+                    // one he put away or hid: its own chip, opening its menu (Unarchive, Show, and the rest)
+                    if let menu = model.view.agentMenu, menu.agent == apart.id {
+                        AgentMenuButton(menu: menu) {
+                            chip(apart.callsign, on: true, badge: (apart.badge, nil), opens: true)
+                        }
+                        .id("agent:" + apart.id)
+                    } else {
+                        chip(apart.callsign, on: true, badge: (apart.badge, nil)).id("agent:" + apart.id)
                     }
                 } else {
                     Button { model.look() } label: { chip("all", on: true) }
