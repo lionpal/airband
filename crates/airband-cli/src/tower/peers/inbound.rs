@@ -37,6 +37,10 @@ pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) ->
         return (200, answer);
     }
     if route != a2a_route && route != cards_route && route != file_route {
+        // a route of another computer's that this one does not know: that one is newer, so look for it
+        if call.path.starts_with("/v1/peer/") {
+            crate::tower::updates::a_peer_is_newer();
+        }
         return refused(Shut::NotForPeers.refusal());
     }
     if !matches!(peer::SPEAKS.read(&call.schema), airband_core::schema::Said::Speaks(_)) {

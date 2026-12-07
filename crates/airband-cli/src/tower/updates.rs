@@ -7,6 +7,30 @@ use airband_core::update as rules;
 /// How often the job wakes: to see whether it is time to look, whether he asked, and whether the agents are done.
 const TICK: Duration = Duration::from_secs(60);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// How seldom another computer asking for what this airband does not know makes it look early: once an hour at most.
+const NEWER_PEER_EVERY: u64 = 60 * 60;
+
+/// Asked by [`a_peer_is_newer`]: look at the next minute.
+static PEER_NEWER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// When a newer computer last made it look early (seconds since 1970; 0 never).
+static PEER_NEWER_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Another of his computers asked for something this airband does not know, so that one is newer: look for an
+/// update at the next minute, rather than as much as a day later, since what it asks works only once both are
+/// on it. At most once an hour. What is found is put in place as any update is, once no agent is busy.
+pub(in crate::tower) fn a_peer_is_newer() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let now = now_secs();
+    if look_early(PEER_NEWER_AT.load(Relaxed), now) {
+        PEER_NEWER_AT.store(now, Relaxed);
+        PEER_NEWER.store(true, Relaxed);
+    }
+}
+
+/// Whether a newer computer, last making this one look at `last` (0 never), makes it look again at `now`.
+fn look_early(last: u64, now: u64) -> bool {
+    last == 0 || now.saturating_sub(last) >= NEWER_PEER_EVERY
+}
 
 /// Start looking, unless this tower never updates itself (then it says why, once).
 pub(super) fn start(app: &Arc<App>) {
@@ -51,6 +75,11 @@ impl Job {
         if now_asked {
             airband_io::files::remove(&asked).ok();
         }
+        let peer_newer = PEER_NEWER.swap(false, std::sync::atomic::Ordering::Relaxed);
+        if peer_newer && self.staged.is_none() {
+            log("update: another of your computers asked for something this version does not know, so looking for a newer one now");
+        }
+        let now_asked = now_asked || peer_newer && self.staged.is_none();
         let now = now_secs();
         if now_asked || now >= self.next {
             self.next = now + rules::LOOK_EVERY - rules::LOOK_JITTER + random() % (2 * rules::LOOK_JITTER);
@@ -102,6 +131,14 @@ fn random() -> u64 {
 mod tests {
     use super::*;
     use airband_core::agent::{self, Event};
+
+    #[test]
+    fn a_newer_computer_makes_it_look_early_once_an_hour_at_most() {
+        assert!(super::look_early(0, 1_000_000), "never before");
+        assert!(!super::look_early(1_000_000, 1_000_000 + 59 * 60), "within the hour");
+        assert!(super::look_early(1_000_000, 1_000_000 + 60 * 60), "an hour on");
+        assert!(!super::look_early(1_000_000, 10), "a clock set back does not make it look");
+    }
 
     /// A release ready to go in waits while an agent works, and goes in once it is done.
     #[tokio::test]
