@@ -1,13 +1,28 @@
-// What he has attached, above the bar (AttachTray.swift; Attach.kt's Tray on Android), and the + panel's two
-// tiles that attach it.
+// What he has attached, above the bar (AttachTray.swift; Attach.kt's Tray on Android), and what attaches it: the
+// + panel's row of recent photos and its two tiles, and the button that takes the place of reading aloud while he
+// talks.
 
 import { Radio } from '../core/Radio';
-import { TrayItem, pickFiles, pickPhotos, removeFromTray } from '../core/Attach';
+import { TrayItem, Viewing, pickFiles, pickPhotos, removeFromTray } from '../core/Attach';
+import { watchClipboard } from '../core/Clipboard';
 import { DeskUpload, NoteLevel, UploadState } from '../core/airband_radio';
-import { Palette, Inter, alpha } from '../core/Theme';
-import { Glyph } from './Marks';
+import { Palette, Inter, Words, alpha } from '../core/Theme';
+import { Glyph, frosted } from './Marks';
+import { RecentStrip } from './Recent';
 
-/** The two tiles in the + panel, side by side: his photos, and any file. */
+/** His photos and videos from the system's picker, with what he picks added to what he is about to say. */
+function openPhotos(radio: Radio, done: () => void): void {
+  pickPhotos(radio).then((picked) => {
+    if (picked) {
+      done();
+    }
+  }).catch(() => radio.tell('The photos couldn’t be opened.', NoteLevel.Error));
+}
+
+/**
+ * What the + panel offers to attach: his recent photos in a row (the camera at its start), then two tiles side by
+ * side, his whole library and any file.
+ */
 @ComponentV2
 export struct AttachTiles {
   @Param radio: Radio | null = null;
@@ -28,23 +43,46 @@ export struct AttachTiles {
   }
 
   build() {
-    Row({ space: 8 }) {
-      this.tile($r('app.media.ic_photo'), 'Photos', () => {
-        pickPhotos(this.radio!).then((picked) => {
-          if (picked) {
-            this.done();
-          }
-        }).catch(() => this.radio!.tell('The photos couldn’t be opened.', NoteLevel.Error));
-      })
-      this.tile($r('app.media.ic_file'), 'File', () => {
-        pickFiles(this.radio!).then((picked) => {
-          if (picked) {
-            this.done();
-          }
-        }).catch(() => this.radio!.tell('The files couldn’t be opened.', NoteLevel.Error));
-      })
+    Column({ space: 8 }) {
+      RecentStrip({ radio: this.radio, done: () => this.done() })
+      Row({ space: 8 }) {
+        this.tile($r('app.media.ic_photo'), Words.composer.photoOrVideo, () => openPhotos(this.radio!, () => this.done()))
+        this.tile($r('app.media.ic_file'), Words.composer.file, () => {
+          pickFiles(this.radio!).then((picked) => {
+            if (picked) {
+              this.done();
+            }
+          }).catch(() => this.radio!.tell('The files couldn’t be opened.', NoteLevel.Error));
+        })
+      }
+      .width('100%')
     }
     .width('100%')
+  }
+}
+
+/**
+ * A round button that opens the photo picker and nothing else: for adding to what he is saying while the
+ * microphone is open, in the place of reading aloud.
+ */
+@ComponentV2
+export struct AttachButton {
+  @Param radio: Radio | null = null;
+
+  build() {
+    Stack() {
+      Stack() {
+        Glyph($r('app.media.ic_photo'), 22, Palette.ink)
+      }
+      .width(56)
+      .height(56)
+      .borderRadius(28)
+      .backgroundColor(frosted(0.5))
+      .accessibilityText('Attach a photo or a video')
+      .onClick(() => openPhotos(this.radio!, () => {}))
+    }
+    .width(96)
+    .height(112)
   }
 }
 
@@ -75,6 +113,13 @@ function sizeWords(bytes: number): string {
 export struct Tray {
   @Param radio: Radio | null = null;
   @Param sends: boolean = false;
+
+  // the bar is always there: what the clipboard holds is watched from here, for the paste button
+  aboutToAppear(): void {
+    if (this.radio !== null) {
+      watchClipboard(this.radio);
+    }
+  }
 
   upload(item: TrayItem): DeskUpload | null {
     const v = this.radio!.view;
@@ -114,6 +159,8 @@ export struct Tray {
       if (this.upload(item)?.state != UploadState.Ready) {
         Column().width(68).height(68).backgroundColor(alpha(Palette.ground, 0.45))
         this.progress(item)
+      } else if (item.video) {
+        Glyph($r('app.media.ic_play'), 22, Color.White)
       }
     }
     .width(68)
@@ -157,7 +204,7 @@ export struct Tray {
           Row({ space: 14 }) {
             ForEach(this.radio.tray, (item: TrayItem) => {
               Stack({ alignContent: Alignment.TopEnd }) {
-                if (item.photo) {
+                if (item.photo || item.video) {
                   this.photo(item)
                 } else {
                   this.file(item)
@@ -176,11 +223,13 @@ export struct Tray {
                 .accessibilityText('Remove')
                 .onClick(() => removeFromTray(this.radio!, item))
               }
-              // one that did not go says why
+              // one that did not go says why; a photo opens to be seen whole and drawn on
               .onClick(() => {
                 const why = item.why ?? this.upload(item)?.why ?? null;
                 if (why !== null) {
                   this.radio!.tell(why, NoteLevel.Error);
+                } else if (item.photo && item.made !== null) {
+                  this.radio!.showPicture(new Viewing(null, '', item));
                 }
               })
             }, (item: TrayItem) => item.id + '/' + (item.thumb !== null) + '/' + (item.why ?? '') + '/' +

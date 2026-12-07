@@ -9,7 +9,8 @@ import { Platform } from '../core/Platform';
 import { Palette, Inter, alpha } from '../core/Theme';
 import { AgentBadge, Glyph, frosted } from './Marks';
 import { AskCard } from './Messages';
-import { AttachTiles, Tray } from './Tray';
+import { AttachButton, AttachTiles, Tray } from './Tray';
+import { PasteOffer, PastedChip } from './Paste';
 
 function noticeColour(n: Notice): string {
   if (n.level == NoteLevel.Error) {
@@ -323,7 +324,7 @@ export struct Bar {
     this.showQuick = false;
     // nothing typed: what he attached goes alone; with nothing attached either, the keyboard goes down
     if (this.draft.trim().length == 0) {
-      if (this.radio!.tray.length > 0) {
+      if (this.radio!.tray.length > 0 || this.view!.composer.pasted !== null) {
         this.radio!.send('');
       } else {
         this.typingOpen = false;
@@ -402,7 +403,7 @@ export struct Bar {
           MicRing({ readying: this.view!.micReadying, side: 62, stroke: 3 })
         }
         Stack() {
-          if (this.draft.trim().length == 0 && this.radio!.tray.length == 0) {
+          if (this.draft.trim().length == 0 && this.radio!.tray.length == 0 && this.view!.composer.pasted === null) {
             Glyph($r('app.media.ic_mic'), 26, Palette.ink)
           } else {
             Glyph($r('app.media.ic_arrow_up'), 26, Palette.ground)
@@ -411,7 +412,8 @@ export struct Bar {
         .width(54)
         .height(54)
         .borderRadius(27)
-        .backgroundColor(this.draft.trim().length == 0 && this.radio!.tray.length == 0 ? Palette.raised : Palette.ink)
+        .backgroundColor(this.draft.trim().length == 0 && this.radio!.tray.length == 0 && this.view!.composer.pasted === null ?
+          Palette.raised : Palette.ink)
         .onClick(() => this.sendTyped())
       }
       .width(54)
@@ -425,6 +427,7 @@ export struct Bar {
   buttons() {
     Row() {
       // +: the commands; while he talks, the way out: a cross that closes the microphone and sends nothing
+      Stack() {
       Stack() {
         if (this.view!.mic != MicState.Shut || this.showQuick) {
           // the cross, drawn: a tinted icon on the light circle did not show on HarmonyOS
@@ -445,8 +448,21 @@ export struct Bar {
           this.showQuick = !this.showQuick;
         }
       })
+      // something copied and not yet pasted: a small paste button over its corner (Paste.ets)
+      if (this.view!.composer.paste && this.view!.mic == MicState.Shut) {
+        PasteOffer({ radio: this.radio }).position({ x: 43, y: -27 })
+      }
+      }
+      .width(56)
+      .height(56)
+      // the paste button reaches past the + : taps there still find it
+      .responseRegion({ x: 0, y: -27, width: 83, height: 83 })
       Blank()
-      // reading aloud, hands free: as large as the microphone beside it. Green while it is on
+      // reading aloud, hands free: as large as the microphone beside it. Green while it is on. While he talks its
+      // place is the way to add a photo or a video to what he is saying
+      if (this.listening()) {
+        AttachButton({ radio: this.radio })
+      } else {
       Stack() {
         Stack() {
           if (this.view!.calling) {
@@ -470,6 +486,7 @@ export struct Bar {
       }
       .width(96)
       .height(112)
+      }
       Blank()
       // the microphone: open, it is the send button; nothing goes until he taps it
       Stack() {
@@ -549,6 +566,12 @@ export struct Bar {
           this.quickPanel()
         }
         Tray({ radio: this.radio, sends: !this.listening() && !this.typingOpen })
+        if (this.view.composer.pasted !== null) {
+          PastedChip({
+            radio: this.radio, pasted: this.view.composer.pasted,
+            sends: !this.listening() && !this.typingOpen && this.radio.tray.length == 0
+          })
+        }
         if (this.typingOpen && this.view.commands !== null) {
           CommandList({
             list: this.view.commands, picked: (c: CommandOffer) => {
