@@ -144,6 +144,7 @@ export struct Onboarding {
   @Local wrong: string | null = null;
   @Local pasting: boolean = false;
   private finishing: boolean = false;
+  private joined: boolean = false;
 
   aboutToAppear(): void {
     this.radio!.desk.firstRunOpen(0);
@@ -166,11 +167,14 @@ export struct Onboarding {
       this.finishing = true;
       setTimeout(() => this.finish(), 0);
     }
-    // paired from the first screen, by a code another of his devices showed, once the adding is closed: the
-    // choices are left as they are
-    if (run !== null && !run.done && r.view.paired && !r.view.demo && r.join === null && !this.finishing) {
-      this.finishing = true;
-      setTimeout(() => this.finish(), 0);
+    // paired from the first screen, by a code another of his devices showed, once the adding is closed: on to
+    // what is this phone's own to choose, what listens and what speaks
+    if (run !== null && !run.done && r.view.paired && !r.view.demo && r.join === null && !this.joined) {
+      this.joined = true;
+      setTimeout(() => {
+        r.desk.firstRunJoined();
+        r.refresh();
+      }, 0);
     }
     return run;
   }
@@ -288,7 +292,7 @@ export struct Onboarding {
             }
           })
           // he has airband on another device already: it adds this one, with no setup here
-          if (this.run()!.at == 0) {
+          if (this.run()!.page instanceof FirstRunPage_Tools) {
             Text(Words.join.already)
               .fontSize(18)
               .fontFamily(Inter.semibold)
