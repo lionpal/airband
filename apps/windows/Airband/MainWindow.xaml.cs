@@ -28,12 +28,16 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBar);
-        // as tall as Windows draws a title bar holding a menu button, its buttons too
-        AppWindow.TitleBar.PreferredHeightOption = Microsoft.UI.Windowing.TitleBarHeightOption.Tall;
+        // as short as Windows draws a title bar, its buttons too: the chat starts right under it
+        AppWindow.TitleBar.PreferredHeightOption = Microsoft.UI.Windowing.TitleBarHeightOption.Standard;
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "airband.ico"));
         FirstSize();
         // development only: pictures of the window drawn by the app itself (DevShot.cs)
         DevShot.Hook(Root);
+        // Leave the demo is one of the list's own footer items, so the list closed to its icons shows its icon whole
+        LeaveDemoItem.Tapped += LeaveDemoTapped;
+        Nav.FooterMenuItems.Insert(0, LeaveDemoItem);
+        PlusesFollowPane();
         if (AppWindow.Presenter is OverlappedPresenter window)
         {
             // the list and a chat that keeps a phone's width at least
@@ -273,5 +277,7 @@ public sealed partial class MainWindow : Window
     }
 
     void GridClicked(object sender, RoutedEventArgs e) => GridShown.On = GridButton.IsChecked == true;
+    readonly NavigationViewItem LeaveDemoItem = new() { Content = "Leave the demo", Icon = new FontIcon { Glyph = "" }, SelectsOnInvoked = false, Visibility = Visibility.Collapsed };
+
     void LeaveDemoTapped(object sender, TappedRoutedEventArgs e) => radio.LeaveDemo();
 }

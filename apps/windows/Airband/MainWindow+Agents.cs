@@ -24,6 +24,22 @@ public sealed partial class MainWindow
     /// opened from it stays open while the chat moves.
     readonly Dictionary<NavigationViewItem, string> rowShapes = [];
 
+    /// The list closed to its icons shows no team's "+", and open shows them again
+    void PlusesFollowPane()
+    {
+        Nav.PaneClosing += (_, _) => ShowPluses(false);
+        Nav.PaneOpening += (_, _) => ShowPluses(true);
+    }
+
+    void ShowPluses(bool show)
+    {
+        // each team row's "+" is the button in its second column, found on the rows as they are now
+        foreach (var team in Nav.MenuItems.OfType<NavigationViewItem>())
+            if (team.Content is Grid row)
+                foreach (var plus in row.Children.OfType<Button>().Where(b => Grid.GetColumn(b) == 1))
+                    plus.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     AppBarButton? agentMenuButton;
     AppBarElementContainer? pokeHolder;
     Button? pokeButton;
@@ -67,6 +83,8 @@ public sealed partial class MainWindow
         {
             var plus = Actions.PlusFor(room);
             Grid.SetColumn(plus, 1);
+            // with the list closed to its icons, a row's "+" is all that would show of it: it waits for the list to open
+            plus.Visibility = Nav.IsPaneOpen ? Visibility.Visible : Visibility.Collapsed;
             row.Children.Add(plus);
         }
         item.Content = row;

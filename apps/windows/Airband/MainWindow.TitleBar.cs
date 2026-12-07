@@ -159,6 +159,7 @@ public sealed partial class MainWindow
     void PaneToggleClicked(object sender, RoutedEventArgs e)
     {
         Nav.IsPaneOpen = !Nav.IsPaneOpen;
+        ShowPluses(Nav.IsPaneOpen);
         ToolTipService.SetToolTip(PaneToggle, Nav.IsPaneOpen ? "Hide the list" : "Show the list");
     }
 }
