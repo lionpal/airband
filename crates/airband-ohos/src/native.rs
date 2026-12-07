@@ -5,7 +5,7 @@
 
 use airband_radio::{SecretPlace, SecretRead, Vault};
 use std::collections::VecDeque;
-use std::ffi::{c_char, c_void, CString};
+use std::ffi::{CString, c_char, c_void};
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -16,13 +16,29 @@ use uniffi::{RustBuffer, RustCallStatus};
 
 #[link(name = "hilog_ndk.z")]
 unsafe extern "C" {
-    fn OH_LOG_Print(kind: i32, level: i32, domain: u32, tag: *const c_char, fmt: *const c_char, ...) -> i32;
+    fn OH_LOG_Print(
+        kind: i32,
+        level: i32,
+        domain: u32,
+        tag: *const c_char,
+        fmt: *const c_char,
+        ...
+    ) -> i32;
 }
 
 pub(crate) fn log(line: &str) {
     let line = CString::new(line.replace('\0', " ")).unwrap_or_default();
     // the app's log (LOG_APP), at INFO, in the app's own domain
-    unsafe { OH_LOG_Print(0, 4, 0xA1B0, c"airband".as_ptr(), c"%{public}s".as_ptr(), line.as_ptr()) };
+    unsafe {
+        OH_LOG_Print(
+            0,
+            4,
+            0xA1B0,
+            c"airband".as_ptr(),
+            c"%{public}s".as_ptr(),
+            line.as_ptr(),
+        )
+    };
 }
 
 // ---- whether the chat is in front of him
@@ -95,10 +111,21 @@ unsafe extern "C" {
 }
 
 fn bytes_attr(tag: u32, b: &mut [u8]) -> AssetAttr {
-    AssetAttr { tag, value: AssetValue { blob: AssetBlob { size: b.len() as u32, data: b.as_mut_ptr() } } }
+    AssetAttr {
+        tag,
+        value: AssetValue {
+            blob: AssetBlob {
+                size: b.len() as u32,
+                data: b.as_mut_ptr(),
+            },
+        },
+    }
 }
 fn number_attr(tag: u32, n: u32) -> AssetAttr {
-    AssetAttr { tag, value: AssetValue { u32: n } }
+    AssetAttr {
+        tag,
+        value: AssetValue { u32: n },
+    }
 }
 
 /// Where secrets are kept on this phone: each under its place and name, readable once the phone has been unlocked
@@ -118,8 +145,14 @@ impl AssetVault {
 impl Vault for AssetVault {
     fn read(&self, place: SecretPlace, name: String) -> SecretRead {
         let mut alias = Self::alias(place, &name);
-        let query = [bytes_attr(TAG_ALIAS, &mut alias), number_attr(TAG_RETURN_TYPE, RETURN_ALL)];
-        let mut set = AssetResultSet { count: 0, results: null_mut() };
+        let query = [
+            bytes_attr(TAG_ALIAS, &mut alias),
+            number_attr(TAG_RETURN_TYPE, RETURN_ALL),
+        ];
+        let mut set = AssetResultSet {
+            count: 0,
+            results: null_mut(),
+        };
         let status = unsafe { OH_Asset_Query(query.as_ptr(), query.len() as u32, &mut set) };
         if status == ASSET_NOT_FOUND {
             return SecretRead::Nothing;
@@ -136,7 +169,9 @@ impl Vault for AssetVault {
                     SecretRead::Nothing
                 } else {
                     let blob = (*secret).value.blob;
-                    SecretRead::Found { bytes: std::slice::from_raw_parts(blob.data, blob.size as usize).to_vec() }
+                    SecretRead::Found {
+                        bytes: std::slice::from_raw_parts(blob.data, blob.size as usize).to_vec(),
+                    }
                 }
             }
         };
@@ -152,7 +187,10 @@ impl Vault for AssetVault {
             bytes_attr(TAG_SECRET, &mut bytes),
             number_attr(TAG_ACCESSIBILITY, ACCESSIBILITY_FIRST_UNLOCKED),
             number_attr(TAG_SYNC_TYPE, SYNC_NEVER),
-            AssetAttr { tag: TAG_IS_PERSISTENT, value: AssetValue { boolean: false } },
+            AssetAttr {
+                tag: TAG_IS_PERSISTENT,
+                value: AssetValue { boolean: false },
+            },
             number_attr(TAG_CONFLICT_RESOLUTION, CONFLICT_OVERWRITE),
         ];
         let status = unsafe { OH_Asset_Add(attrs.as_ptr(), attrs.len() as u32) };
@@ -218,10 +256,24 @@ unsafe extern "C" {
     fn OH_AudioStreamBuilder_SetEncodingType(builder: *mut Builder, encoding: i32) -> i32;
     fn OH_AudioStreamBuilder_SetRendererInfo(builder: *mut Builder, usage: i32) -> i32;
     fn OH_AudioStreamBuilder_SetCapturerInfo(builder: *mut Builder, source: i32) -> i32;
-    fn OH_AudioStreamBuilder_SetRendererCallback(builder: *mut Builder, callbacks: RendererCallbacks, user: *mut c_void) -> i32;
-    fn OH_AudioStreamBuilder_SetCapturerCallback(builder: *mut Builder, callbacks: CapturerCallbacks, user: *mut c_void) -> i32;
-    fn OH_AudioStreamBuilder_GenerateRenderer(builder: *mut Builder, renderer: *mut *mut Stream) -> i32;
-    fn OH_AudioStreamBuilder_GenerateCapturer(builder: *mut Builder, capturer: *mut *mut Stream) -> i32;
+    fn OH_AudioStreamBuilder_SetRendererCallback(
+        builder: *mut Builder,
+        callbacks: RendererCallbacks,
+        user: *mut c_void,
+    ) -> i32;
+    fn OH_AudioStreamBuilder_SetCapturerCallback(
+        builder: *mut Builder,
+        callbacks: CapturerCallbacks,
+        user: *mut c_void,
+    ) -> i32;
+    fn OH_AudioStreamBuilder_GenerateRenderer(
+        builder: *mut Builder,
+        renderer: *mut *mut Stream,
+    ) -> i32;
+    fn OH_AudioStreamBuilder_GenerateCapturer(
+        builder: *mut Builder,
+        capturer: *mut *mut Stream,
+    ) -> i32;
     fn OH_AudioRenderer_Start(renderer: *mut Stream) -> i32;
     fn OH_AudioRenderer_Stop(renderer: *mut Stream) -> i32;
     fn OH_AudioRenderer_Release(renderer: *mut Stream) -> i32;
@@ -260,7 +312,11 @@ unsafe fn stream(kind: i32, rate: u32, set: impl FnOnce(*mut Builder) -> i32) ->
                 OH_AudioStreamBuilder_GenerateCapturer(b, &mut s) == AUDIO_OK
             };
         OH_AudioStreamBuilder_Destroy(b);
-        if made && !s.is_null() { Some(StreamPtr(s as usize)) } else { None }
+        if made && !s.is_null() {
+            Some(StreamPtr(s as usize))
+        } else {
+            None
+        }
     }
 }
 
@@ -271,7 +327,11 @@ struct Speaker {
     queued: VecDeque<u8>,
 }
 
-static SPEAKER: Mutex<Speaker> = Mutex::new(Speaker { stream: None, rate: 0, queued: VecDeque::new() });
+static SPEAKER: Mutex<Speaker> = Mutex::new(Speaker {
+    stream: None,
+    rate: 0,
+    queued: VecDeque::new(),
+});
 /// Told whenever the queue runs dry or is dropped.
 static HEARD: Condvar = Condvar::new();
 
@@ -310,7 +370,11 @@ fn release_renderer(stream: Option<StreamPtr>) {
 /// Bytes of a `Vec<u8>` as UniFFI writes it in a buffer: its length (i32, big-endian), then the bytes.
 fn bytes_of(buf: RustBuffer) -> Vec<u8> {
     let v = buf.destroy_into_vec();
-    if v.len() < 4 { Vec::new() } else { v[4..].to_vec() }
+    if v.len() < 4 {
+        Vec::new()
+    } else {
+        v[4..].to_vec()
+    }
 }
 fn buffer_of(bytes: &[u8]) -> RustBuffer {
     let mut v = Vec::with_capacity(bytes.len() + 4);
@@ -319,7 +383,14 @@ fn buffer_of(bytes: &[u8]) -> RustBuffer {
     RustBuffer::from_vec(v)
 }
 
-pub(crate) extern "C" fn desk_host_play(_h: u64, rate: u32, pcm: RustBuffer, last: i8, _out: *mut c_void, _status: *mut RustCallStatus) {
+pub(crate) extern "C" fn desk_host_play(
+    _h: u64,
+    rate: u32,
+    pcm: RustBuffer,
+    last: i8,
+    _out: *mut c_void,
+    _status: *mut RustCallStatus,
+) {
     let pcm = bytes_of(pcm);
     let mut speaker = SPEAKER.lock().unwrap_or_else(|e| e.into_inner());
     if speaker.stream.is_none() || speaker.rate != rate {
@@ -355,7 +426,9 @@ pub(crate) extern "C" fn desk_host_play(_h: u64, rate: u32, pcm: RustBuffer, las
     }
     // the last of it: wait until everything queued has been handed to the system, then for it to be heard
     while !speaker.queued.is_empty() {
-        let (s, _) = HEARD.wait_timeout(speaker, Duration::from_millis(500)).unwrap_or_else(|e| e.into_inner());
+        let (s, _) = HEARD
+            .wait_timeout(speaker, Duration::from_millis(500))
+            .unwrap_or_else(|e| e.into_inner());
         speaker = s;
         if speaker.stream.is_none() {
             return;
@@ -387,7 +460,10 @@ struct Mic {
     heard: VecDeque<u8>,
 }
 
-static MIC: Mutex<Mic> = Mutex::new(Mic { stream: None, heard: VecDeque::new() });
+static MIC: Mutex<Mic> = Mutex::new(Mic {
+    stream: None,
+    heard: VecDeque::new(),
+});
 static SOUND: Condvar = Condvar::new();
 
 extern "C" fn on_read(_s: *mut Stream, _u: *mut c_void, buffer: *mut c_void, length: i32) -> i32 {
@@ -404,7 +480,12 @@ extern "C" fn on_read_error(_s: *mut Stream, _u: *mut c_void, _e: i32) -> i32 {
     0
 }
 
-pub(crate) extern "C" fn desk_host_record_start(_h: u64, rate: u32, out: *mut i8, _status: *mut RustCallStatus) {
+pub(crate) extern "C" fn desk_host_record_start(
+    _h: u64,
+    rate: u32,
+    out: *mut i8,
+    _status: *mut RustCallStatus,
+) {
     let old = MIC.lock().unwrap_or_else(|e| e.into_inner()).stream.take();
     release_capturer(old);
     let callbacks = CapturerCallbacks {
@@ -442,10 +523,16 @@ pub(crate) extern "C" fn desk_host_record_start(_h: u64, rate: u32, out: *mut i8
     unsafe { *out = started as i8 };
 }
 
-pub(crate) extern "C" fn desk_host_record_read(_h: u64, out: *mut RustBuffer, _status: *mut RustCallStatus) {
+pub(crate) extern "C" fn desk_host_record_read(
+    _h: u64,
+    out: *mut RustBuffer,
+    _status: *mut RustCallStatus,
+) {
     let mut mic = MIC.lock().unwrap_or_else(|e| e.into_inner());
     while mic.heard.is_empty() && mic.stream.is_some() {
-        let (m, _) = SOUND.wait_timeout(mic, Duration::from_millis(500)).unwrap_or_else(|e| e.into_inner());
+        let (m, _) = SOUND
+            .wait_timeout(mic, Duration::from_millis(500))
+            .unwrap_or_else(|e| e.into_inner());
         mic = m;
     }
     let bytes: Vec<u8> = mic.heard.drain(..).collect();
@@ -464,7 +551,11 @@ fn release_capturer(stream: Option<StreamPtr>) {
     }
 }
 
-pub(crate) extern "C" fn desk_host_record_stop(_h: u64, _out: *mut c_void, _status: *mut RustCallStatus) {
+pub(crate) extern "C" fn desk_host_record_stop(
+    _h: u64,
+    _out: *mut c_void,
+    _status: *mut RustCallStatus,
+) {
     let old = MIC.lock().unwrap_or_else(|e| e.into_inner()).stream.take();
     release_capturer(old);
 }

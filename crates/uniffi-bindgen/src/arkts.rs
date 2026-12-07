@@ -13,7 +13,7 @@
 //! `uniffi-bindgen arkts <library> <out-dir> [--native Trait.method,...]`: a method named with `--native` is
 //! answered by `crate::native` in Rust (the microphone, the speaker, the vault) and never reaches ArkTS.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use camino::Utf8Path;
 use heck::{ToLowerCamelCase, ToSnakeCase};
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,7 +33,12 @@ pub fn main(args: &[String]) -> Result<()> {
     let mut rest = args[2..].iter();
     while let Some(a) = rest.next() {
         match a.as_str() {
-            "--native" => native.extend(rest.next().context("--native needs a list")?.split(',').map(str::to_string)),
+            "--native" => native.extend(
+                rest.next()
+                    .context("--native needs a list")?
+                    .split(',')
+                    .map(str::to_string),
+            ),
             other => bail!("unknown argument {other}"),
         }
     }
@@ -75,21 +80,87 @@ struct Gen<'a> {
 }
 
 const RESERVED: &[&str] = &[
-    "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do", "else", "enum",
-    "export", "extends", "false", "finally", "for", "function", "if", "import", "in", "instanceof", "new", "null",
-    "return", "super", "switch", "this", "throw", "true", "try", "typeof", "var", "void", "while", "with", "as",
-    "implements", "interface", "let", "package", "private", "protected", "public", "static", "yield", "any",
-    "boolean", "constructor", "declare", "get", "module", "require", "number", "set", "string", "symbol", "type",
-    "from", "of", "async", "await", "struct", "object",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "continue",
+    "debugger",
+    "default",
+    "delete",
+    "do",
+    "else",
+    "enum",
+    "export",
+    "extends",
+    "false",
+    "finally",
+    "for",
+    "function",
+    "if",
+    "import",
+    "in",
+    "instanceof",
+    "new",
+    "null",
+    "return",
+    "super",
+    "switch",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typeof",
+    "var",
+    "void",
+    "while",
+    "with",
+    "as",
+    "implements",
+    "interface",
+    "let",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "static",
+    "yield",
+    "any",
+    "boolean",
+    "constructor",
+    "declare",
+    "get",
+    "module",
+    "require",
+    "number",
+    "set",
+    "string",
+    "symbol",
+    "type",
+    "from",
+    "of",
+    "async",
+    "await",
+    "struct",
+    "object",
 ];
 
 fn ident(name: &str) -> String {
     let n = name.to_lower_camel_case();
-    if RESERVED.contains(&n.as_str()) { format!("{n}_") } else { n }
+    if RESERVED.contains(&n.as_str()) {
+        format!("{n}_")
+    } else {
+        n
+    }
 }
 
 fn field_name(name: &str, i: usize) -> String {
-    if name.is_empty() || name.chars().all(|c| c.is_ascii_digit()) { format!("v{i}") } else { ident(name) }
+    if name.is_empty() || name.chars().all(|c| c.is_ascii_digit()) {
+        format!("v{i}")
+    } else {
+        ident(name)
+    }
 }
 
 /// The name of an error enum's ArkTS exception, as Kotlin names it: RadioError is thrown as RadioException.
@@ -102,7 +173,13 @@ fn exception_name(name: &str) -> String {
 
 impl<'a> Gen<'a> {
     fn new(cis: &'a [ComponentInterface], native: BTreeSet<String>) -> Self {
-        Gen { cis, native, calls: Vec::new(), call_ids: BTreeMap::new(), callbacks: Vec::new() }
+        Gen {
+            cis,
+            native,
+            calls: Vec::new(),
+            call_ids: BTreeMap::new(),
+            callbacks: Vec::new(),
+        }
     }
 
     fn call_id(&mut self, f: &FfiFunction) -> usize {
@@ -116,13 +193,22 @@ impl<'a> Gen<'a> {
     }
 
     fn records(&self) -> Vec<&'a Record> {
-        self.cis.iter().flat_map(|ci| ci.record_definitions()).collect()
+        self.cis
+            .iter()
+            .flat_map(|ci| ci.record_definitions())
+            .collect()
     }
     fn enums(&self) -> Vec<(&'a ComponentInterface, &'a Enum)> {
-        self.cis.iter().flat_map(|ci| ci.enum_definitions().iter().map(move |e| (ci, e))).collect()
+        self.cis
+            .iter()
+            .flat_map(|ci| ci.enum_definitions().iter().map(move |e| (ci, e)))
+            .collect()
     }
     fn objects(&self) -> Vec<&'a Object> {
-        self.cis.iter().flat_map(|ci| ci.object_definitions()).collect()
+        self.cis
+            .iter()
+            .flat_map(|ci| ci.object_definitions())
+            .collect()
     }
     fn is_error(&self, name: &str) -> bool {
         self.cis.iter().any(|ci| ci.is_name_used_as_error(name))
@@ -132,15 +218,32 @@ impl<'a> Gen<'a> {
 
     fn ts_type(&self, t: &Type) -> String {
         match t {
-            Type::UInt8 | Type::Int8 | Type::UInt16 | Type::Int16 | Type::UInt32 | Type::Int32 | Type::UInt64
-            | Type::Int64 | Type::Float32 | Type::Float64 => "number".into(),
+            Type::UInt8
+            | Type::Int8
+            | Type::UInt16
+            | Type::Int16
+            | Type::UInt32
+            | Type::Int32
+            | Type::UInt64
+            | Type::Int64
+            | Type::Float32
+            | Type::Float64 => "number".into(),
             Type::Boolean => "boolean".into(),
             Type::String => "string".into(),
             Type::Bytes => "Uint8Array".into(),
             Type::Optional { inner_type } => format!("{} | null", self.ts_type(inner_type)),
             Type::Sequence { inner_type } => format!("Array<{}>", self.ts_type(inner_type)),
-            Type::Map { key_type, value_type } => format!("Map<{}, {}>", self.ts_type(key_type), self.ts_type(value_type)),
-            Type::Record { name, .. } | Type::Enum { name, .. } | Type::Object { name, .. }
+            Type::Map {
+                key_type,
+                value_type,
+            } => format!(
+                "Map<{}, {}>",
+                self.ts_type(key_type),
+                self.ts_type(value_type)
+            ),
+            Type::Record { name, .. }
+            | Type::Enum { name, .. }
+            | Type::Object { name, .. }
             | Type::CallbackInterface { name, .. } => name.clone(),
             other => unimplemented!("type {other:?}"),
         }
@@ -163,8 +266,13 @@ impl<'a> Gen<'a> {
             Type::Bytes => "Bytes".into(),
             Type::Optional { inner_type } => format!("Opt{}", self.conv(inner_type)),
             Type::Sequence { inner_type } => format!("Seq{}", self.conv(inner_type)),
-            Type::Map { key_type, value_type } => format!("Map{}{}", self.conv(key_type), self.conv(value_type)),
-            Type::Record { name, .. } | Type::Enum { name, .. } | Type::Object { name, .. }
+            Type::Map {
+                key_type,
+                value_type,
+            } => format!("Map{}{}", self.conv(key_type), self.conv(value_type)),
+            Type::Record { name, .. }
+            | Type::Enum { name, .. }
+            | Type::Object { name, .. }
             | Type::CallbackInterface { name, .. } => name.clone(),
             other => unimplemented!("type {other:?}"),
         }
@@ -191,11 +299,21 @@ impl<'a> Gen<'a> {
     /// ArkTS that turns `v` (of type `t`) into what the C function takes: a number or an ArrayBuffer.
     fn lower(&self, t: &Type, v: &str) -> String {
         match t {
-            Type::UInt8 | Type::Int8 | Type::UInt16 | Type::Int16 | Type::UInt32 | Type::Int32 | Type::UInt64
-            | Type::Int64 | Type::Float32 | Type::Float64 => v.to_string(),
+            Type::UInt8
+            | Type::Int8
+            | Type::UInt16
+            | Type::Int16
+            | Type::UInt32
+            | Type::Int32
+            | Type::UInt64
+            | Type::Int64
+            | Type::Float32
+            | Type::Float64 => v.to_string(),
             Type::Boolean => format!("({v} ? 1 : 0)"),
             Type::String => format!("strBuf({v})"),
-            Type::Object { name, .. } | Type::CallbackInterface { name, .. } => format!("lower{name}({v})"),
+            Type::Object { name, .. } | Type::CallbackInterface { name, .. } => {
+                format!("lower{name}({v})")
+            }
             _ => format!("bufOf((w: Writer) => {{ w{}(w, {v}); }})", self.conv(t)),
         }
     }
@@ -203,11 +321,21 @@ impl<'a> Gen<'a> {
     /// ArkTS that turns what the C function gave (`v`: number | ArrayBuffer | undefined) into type `t`.
     fn lift(&self, t: &Type, v: &str) -> String {
         match t {
-            Type::UInt8 | Type::Int8 | Type::UInt16 | Type::Int16 | Type::UInt32 | Type::Int32 | Type::UInt64
-            | Type::Int64 | Type::Float32 | Type::Float64 => format!("({v} as number)"),
+            Type::UInt8
+            | Type::Int8
+            | Type::UInt16
+            | Type::Int16
+            | Type::UInt32
+            | Type::Int32
+            | Type::UInt64
+            | Type::Int64
+            | Type::Float32
+            | Type::Float64 => format!("({v} as number)"),
             Type::Boolean => format!("(({v} as number) != 0)"),
             Type::String => format!("strOf({v} as ArrayBuffer)"),
-            Type::Object { name, .. } | Type::CallbackInterface { name, .. } => format!("lift{name}({v} as number)"),
+            Type::Object { name, .. } | Type::CallbackInterface { name, .. } => {
+                format!("lift{name}({v} as number)")
+            }
             _ => format!("r{}(new Reader({v} as ArrayBuffer))", self.conv(t)),
         }
     }
@@ -233,13 +361,36 @@ impl<'a> Gen<'a> {
         for ci in self.cis {
             for f in ci.function_definitions() {
                 let id = self.call_id(f.ffi_func());
-                let args: Vec<String> =
-                    f.arguments().iter().map(|a| format!("{}: {}", ident(a.name()), self.ts_type(&a.as_type()))).collect();
-                let lowered: Vec<String> = f.arguments().iter().map(|a| self.lower(&a.as_type(), &ident(a.name()))).collect();
-                let ret = f.return_type().map(|t| self.ts_type(t)).unwrap_or_else(|| "void".into());
+                let args: Vec<String> = f
+                    .arguments()
+                    .iter()
+                    .map(|a| format!("{}: {}", ident(a.name()), self.ts_type(&a.as_type())))
+                    .collect();
+                let lowered: Vec<String> = f
+                    .arguments()
+                    .iter()
+                    .map(|a| self.lower(&a.as_type(), &ident(a.name())))
+                    .collect();
+                let ret = f
+                    .return_type()
+                    .map(|t| self.ts_type(t))
+                    .unwrap_or_else(|| "void".into());
                 write_doc(&mut ts, f.docstring(), "");
-                let _ = writeln!(ts, "export function {}({}): {ret} {{", ident(f.name()), args.join(", "));
-                self.write_call_body(&mut ts, id, &lowered, f.return_type(), f.throws_type(), "  ");
+                let _ = writeln!(
+                    ts,
+                    "export function {}({}): {ret} {{",
+                    ident(f.name()),
+                    args.join(", ")
+                );
+                self.write_call_body(
+                    &mut ts,
+                    id,
+                    &lowered,
+                    f.return_type(),
+                    f.throws_type(),
+                    "  ",
+                    false,
+                );
                 ts.push_str("}\n\n");
             }
         }
@@ -254,12 +405,30 @@ impl<'a> Gen<'a> {
         Ok(Generated { ets: ts, rust })
     }
 
-    fn write_call_body(&self, ts: &mut String, id: usize, lowered: &[String], ret: Option<&Type>, throws: Option<&Type>, pad: &str) {
+    #[allow(clippy::too_many_arguments)]
+    fn write_call_body(
+        &self,
+        ts: &mut String,
+        id: usize,
+        lowered: &[String],
+        ret: Option<&Type>,
+        throws: Option<&Type>,
+        pad: &str,
+        awaited: bool,
+    ) {
         let err = match throws {
-            Some(t) => format!("(b: ArrayBuffer): Error => new {}(r{}(new Reader(b)))", exception_name(&self.conv(t)), self.conv(t)),
+            Some(t) => format!(
+                "(b: ArrayBuffer): Error => new {}(r{}(new Reader(b)))",
+                exception_name(&self.conv(t)),
+                self.conv(t)
+            ),
             None => "null".into(),
         };
-        let call = format!("rustCall({id}, [{}], {err})", lowered.join(", "));
+        let call = if awaited {
+            format!("await rustCallAsync({id}, [{}], {err})", lowered.join(", "))
+        } else {
+            format!("rustCall({id}, [{}], {err})", lowered.join(", "))
+        };
         match ret {
             Some(t) => {
                 let _ = writeln!(ts, "{pad}const res = {call};");
@@ -274,7 +443,12 @@ impl<'a> Gen<'a> {
     fn write_record(&self, ts: &mut String, r: &Record) {
         write_doc(ts, r.docstring(), "");
         let _ = writeln!(ts, "export class {} {{", r.name());
-        let fields: Vec<(String, String)> = r.fields().iter().enumerate().map(|(i, f)| (field_name(f.name(), i), self.ts_type(&f.as_type()))).collect();
+        let fields: Vec<(String, String)> = r
+            .fields()
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (field_name(f.name(), i), self.ts_type(&f.as_type())))
+            .collect();
         for (f, field) in fields.iter().zip(r.fields()) {
             write_doc(ts, field.docstring(), "  ");
             let _ = writeln!(ts, "  {}: {};", f.0, f.1);
@@ -286,11 +460,25 @@ impl<'a> Gen<'a> {
         }
         ts.push_str("  }\n}\n\n");
         let _ = writeln!(ts, "function r{}(r: Reader): {} {{", r.name(), r.name());
-        let reads: Vec<String> = r.fields().iter().map(|f| format!("r{}(r)", self.conv(&f.as_type()))).collect();
+        let reads: Vec<String> = r
+            .fields()
+            .iter()
+            .map(|f| format!("r{}(r)", self.conv(&f.as_type())))
+            .collect();
         let _ = writeln!(ts, "  return new {}({});\n}}", r.name(), reads.join(", "));
-        let _ = writeln!(ts, "function w{}(w: Writer, v: {}): void {{", r.name(), r.name());
+        let _ = writeln!(
+            ts,
+            "function w{}(w: Writer, v: {}): void {{",
+            r.name(),
+            r.name()
+        );
         for (i, f) in r.fields().iter().enumerate() {
-            let _ = writeln!(ts, "  w{}(w, v.{});", self.conv(&f.as_type()), field_name(f.name(), i));
+            let _ = writeln!(
+                ts,
+                "  w{}(w, v.{});",
+                self.conv(&f.as_type()),
+                field_name(f.name(), i)
+            );
         }
         ts.push_str("}\n\n");
     }
@@ -307,16 +495,37 @@ impl<'a> Gen<'a> {
             ts.push_str("}\n\n");
             let _ = writeln!(ts, "function r{name}(r: Reader): {name} {{");
             let _ = writeln!(ts, "  const i = r.i32();");
-            let _ = writeln!(ts, "  if (i < 1 || i > {}) {{ throw new Error('{name}: no variant ' + i); }}", e.variants().len());
-            let _ = writeln!(ts, "  return (i - 1) as {name};\n}}");
-            let _ = writeln!(ts, "function w{name}(w: Writer, v: {name}): void {{\n  w.i32((v as number) + 1);\n}}\n");
+            for (i, v) in e.variants().iter().enumerate() {
+                let _ = writeln!(
+                    ts,
+                    "  if (i == {}) {{ return {name}.{}; }}",
+                    i + 1,
+                    v.name()
+                );
+            }
+            let _ = writeln!(ts, "  throw new Error('{name}: no variant ' + i);\n}}");
+            let _ = writeln!(ts, "function w{name}(w: Writer, v: {name}): void {{");
+            for (i, v) in e.variants().iter().enumerate() {
+                let _ = writeln!(
+                    ts,
+                    "  if (v === {name}.{}) {{ w.i32({}); return; }}",
+                    v.name(),
+                    i + 1
+                );
+            }
+            ts.push_str("}\n\n");
         } else {
             let _ = writeln!(ts, "export abstract class {name} {{\n}}\n");
             for v in e.variants() {
                 let class = format!("{name}_{}", v.name());
                 write_doc(ts, v.docstring(), "");
                 let _ = writeln!(ts, "export class {class} extends {name} {{");
-                let fields: Vec<(String, String)> = v.fields().iter().enumerate().map(|(i, f)| (field_name(f.name(), i), self.ts_type(&f.as_type()))).collect();
+                let fields: Vec<(String, String)> = v
+                    .fields()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, f)| (field_name(f.name(), i), self.ts_type(&f.as_type())))
+                    .collect();
                 for (f, field) in fields.iter().zip(v.fields()) {
                     write_doc(ts, field.docstring(), "  ");
                     let _ = writeln!(ts, "  {}: {};", f.0, f.1);
@@ -331,8 +540,18 @@ impl<'a> Gen<'a> {
             let _ = writeln!(ts, "function r{name}(r: Reader): {name} {{");
             let _ = writeln!(ts, "  const i = r.i32();");
             for (i, v) in e.variants().iter().enumerate() {
-                let reads: Vec<String> = v.fields().iter().map(|f| format!("r{}(r)", self.conv(&f.as_type()))).collect();
-                let _ = writeln!(ts, "  if (i == {}) {{ return new {name}_{}({}); }}", i + 1, v.name(), reads.join(", "));
+                let reads: Vec<String> = v
+                    .fields()
+                    .iter()
+                    .map(|f| format!("r{}(r)", self.conv(&f.as_type())))
+                    .collect();
+                let _ = writeln!(
+                    ts,
+                    "  if (i == {}) {{ return new {name}_{}({}); }}",
+                    i + 1,
+                    v.name(),
+                    reads.join(", ")
+                );
             }
             let _ = writeln!(ts, "  throw new Error('{name}: no variant ' + i);\n}}");
             let _ = writeln!(ts, "function w{name}(w: Writer, v: {name}): void {{");
@@ -344,7 +563,12 @@ impl<'a> Gen<'a> {
                     let _ = writeln!(ts, "    const x = v as {class};");
                 }
                 for (j, f) in v.fields().iter().enumerate() {
-                    let _ = writeln!(ts, "    w{}(w, x.{});", self.conv(&f.as_type()), field_name(f.name(), j));
+                    let _ = writeln!(
+                        ts,
+                        "    w{}(w, x.{});",
+                        self.conv(&f.as_type()),
+                        field_name(f.name(), j)
+                    );
                 }
                 ts.push_str("    return;\n  }\n");
             }
@@ -353,13 +577,23 @@ impl<'a> Gen<'a> {
         if self.is_error(name) {
             let ex = exception_name(name);
             let _ = writeln!(ts, "export class {ex} extends Error {{\n  error: {name};");
-            let _ = writeln!(ts, "  constructor(error: {name}) {{\n    super('{name}');\n    this.error = error;\n  }}\n}}\n");
+            let _ = writeln!(
+                ts,
+                "  constructor(error: {name}) {{\n    super('{name}');\n    this.error = error;\n  }}\n}}\n"
+            );
         }
     }
 
     fn method_sig(&self, m: &Method) -> (String, String) {
-        let args: Vec<String> = m.arguments().iter().map(|a| format!("{}: {}", ident(a.name()), self.ts_type(&a.as_type()))).collect();
-        let ret = m.return_type().map(|t| self.ts_type(t)).unwrap_or_else(|| "void".into());
+        let args: Vec<String> = m
+            .arguments()
+            .iter()
+            .map(|a| format!("{}: {}", ident(a.name()), self.ts_type(&a.as_type())))
+            .collect();
+        let ret = m
+            .return_type()
+            .map(|t| self.ts_type(t))
+            .unwrap_or_else(|| "void".into());
         (args.join(", "), ret)
     }
 
@@ -367,7 +601,11 @@ impl<'a> Gen<'a> {
         let name = o.name();
         let clone = self.call_id(o.ffi_object_clone());
         let free = self.call_id(o.ffi_object_free());
-        let class = if o.is_trait_interface() { format!("{name}Rust") } else { name.to_string() };
+        let class = if o.is_trait_interface() {
+            format!("{name}Rust")
+        } else {
+            name.to_string()
+        };
         if o.is_trait_interface() {
             // what the host implements, in ArkTS: the core calls it through its vtable (write_dispatch)
             write_doc(ts, o.docstring(), "");
@@ -378,50 +616,132 @@ impl<'a> Gen<'a> {
                 let _ = writeln!(ts, "  {}({args}): {ret};", ident(m.name()));
             }
             ts.push_str("}\n\n");
-            let _ = writeln!(ts, "const handles{name}: HandleMap<{name}> = new HandleMap<{name}>();\n");
+            let _ = writeln!(
+                ts,
+                "const handles{name}: HandleMap<{name}> = new HandleMap<{name}>();\n"
+            );
             let _ = writeln!(ts, "function lower{name}(v: {name}): number {{");
-            let _ = writeln!(ts, "  if (v instanceof {class}) {{ return (v as {class}).cloneHandle(); }}");
+            let _ = writeln!(
+                ts,
+                "  if (v instanceof {class}) {{ return (v as {class}).cloneHandle(); }}"
+            );
             let _ = writeln!(ts, "  return handles{name}.insert(v);\n}}");
             let _ = writeln!(ts, "function lift{name}(h: number): {name} {{");
             let _ = writeln!(ts, "  if (h % 2 == 1) {{ return handles{name}.get(h); }}");
             let _ = writeln!(ts, "  return new {class}(h);\n}}");
         } else {
-            let _ = writeln!(ts, "function lower{name}(v: {name}): number {{\n  return v.cloneHandle();\n}}");
-            let _ = writeln!(ts, "function lift{name}(h: number): {name} {{\n  return new {name}(h);\n}}");
+            let _ = writeln!(
+                ts,
+                "function lower{name}(v: {name}): number {{\n  return v.cloneHandle();\n}}"
+            );
+            let _ = writeln!(
+                ts,
+                "function lift{name}(h: number): {name} {{\n  return new {name}(h);\n}}"
+            );
         }
-        let _ = writeln!(ts, "function r{name}(r: Reader): {name} {{\n  return lift{name}(r.u64());\n}}");
-        let _ = writeln!(ts, "function w{name}(w: Writer, v: {name}): void {{\n  w.u64(lower{name}(v));\n}}\n");
+        let _ = writeln!(
+            ts,
+            "function r{name}(r: Reader): {name} {{\n  return lift{name}(r.u64());\n}}"
+        );
+        let _ = writeln!(
+            ts,
+            "function w{name}(w: Writer, v: {name}): void {{\n  w.u64(lower{name}(v));\n}}\n"
+        );
 
         // the Rust object, by its handle
         write_doc(ts, o.docstring(), "");
-        let implements = if o.is_trait_interface() { format!(" implements {name}") } else { String::new() };
+        let implements = if o.is_trait_interface() {
+            format!(" implements {name}")
+        } else {
+            String::new()
+        };
         let _ = writeln!(ts, "export class {class}{implements} {{");
         let _ = writeln!(ts, "  private handle: number;");
-        let _ = writeln!(ts, "  constructor(handle: number) {{\n    this.handle = handle;\n  }}");
-        let _ = writeln!(ts, "  cloneHandle(): number {{\n    return rustCall({clone}, [this.handle], null) as number;\n  }}");
-        let _ = writeln!(ts, "  /** Let go of this handle: the object goes when nothing else holds it. */");
-        let _ = writeln!(ts, "  destroy(): void {{\n    rustCall({free}, [this.handle], null);\n  }}");
+        let _ = writeln!(
+            ts,
+            "  constructor(handle: number) {{\n    this.handle = handle;\n  }}"
+        );
+        let _ = writeln!(
+            ts,
+            "  cloneHandle(): number {{\n    return rustCall({clone}, [this.handle], null) as number;\n  }}"
+        );
+        let _ = writeln!(
+            ts,
+            "  /** Let go of this handle: the object goes when nothing else holds it. */"
+        );
+        let _ = writeln!(
+            ts,
+            "  destroy(): void {{\n    rustCall({free}, [this.handle], null);\n  }}"
+        );
         for c in o.constructors() {
             let id = self.call_id(c.ffi_func());
-            let args: Vec<String> = c.arguments().iter().map(|a| format!("{}: {}", ident(a.name()), self.ts_type(&a.as_type()))).collect();
-            let lowered: Vec<String> = c.arguments().iter().map(|a| self.lower(&a.as_type(), &ident(a.name()))).collect();
-            let fname = if c.name() == "new" { "create".to_string() } else { ident(c.name()) };
+            let args: Vec<String> = c
+                .arguments()
+                .iter()
+                .map(|a| format!("{}: {}", ident(a.name()), self.ts_type(&a.as_type())))
+                .collect();
+            let lowered: Vec<String> = c
+                .arguments()
+                .iter()
+                .map(|a| self.lower(&a.as_type(), &ident(a.name())))
+                .collect();
+            let fname = if c.name() == "new" {
+                "create".to_string()
+            } else {
+                ident(c.name())
+            };
             write_doc(ts, c.docstring(), "  ");
             let _ = writeln!(ts, "  static {fname}({}): {class} {{", args.join(", "));
             let err = match c.throws_type() {
-                Some(t) => format!("(b: ArrayBuffer): Error => new {}(r{}(new Reader(b)))", exception_name(&self.conv(t)), self.conv(t)),
+                Some(t) => format!(
+                    "(b: ArrayBuffer): Error => new {}(r{}(new Reader(b)))",
+                    exception_name(&self.conv(t)),
+                    self.conv(t)
+                ),
                 None => "null".into(),
             };
-            let _ = writeln!(ts, "    return new {class}(rustCall({id}, [{}], {err}) as number);\n  }}", lowered.join(", "));
+            let _ = writeln!(
+                ts,
+                "    return new {class}(rustCall({id}, [{}], {err}) as number);\n  }}",
+                lowered.join(", ")
+            );
         }
         for m in o.methods() {
             let id = self.call_id(m.ffi_func());
             let (args, ret) = self.method_sig(m);
             let mut lowered = vec!["this.cloneHandle()".to_string()];
-            lowered.extend(m.arguments().iter().map(|a| self.lower(&a.as_type(), &ident(a.name()))));
+            lowered.extend(
+                m.arguments()
+                    .iter()
+                    .map(|a| self.lower(&a.as_type(), &ident(a.name()))),
+            );
             write_doc(ts, m.docstring(), "  ");
             let _ = writeln!(ts, "  {}({args}): {ret} {{", ident(m.name()));
-            self.write_call_body(ts, id, &lowered, m.return_type(), m.throws_type(), "    ");
+            self.write_call_body(
+                ts,
+                id,
+                &lowered,
+                m.return_type(),
+                m.throws_type(),
+                "    ",
+                false,
+            );
+            ts.push_str("  }\n");
+            // the same off ArkTS's thread, for a call that may wait on his computer
+            let _ = writeln!(
+                ts,
+                "  async {}Async({args}): Promise<{ret}> {{",
+                m.name().to_lower_camel_case()
+            );
+            self.write_call_body(
+                ts,
+                id,
+                &lowered,
+                m.return_type(),
+                m.throws_type(),
+                "    ",
+                true,
+            );
             ts.push_str("  }\n");
         }
         ts.push_str("}\n\n");
@@ -434,20 +754,42 @@ impl<'a> Gen<'a> {
         match t {
             Type::Optional { inner_type } => {
                 let i = self.conv(inner_type);
-                let _ = writeln!(ts, "function r{c}(r: Reader): {ty} {{\n  return r.i8() == 0 ? null : r{i}(r);\n}}");
-                let _ = writeln!(ts, "function w{c}(w: Writer, v: {ty}): void {{\n  if (v === null) {{ w.i8(0); }} else {{ w.i8(1); w{i}(w, v as {}); }}\n}}", self.ts_type(inner_type));
+                let _ = writeln!(
+                    ts,
+                    "function r{c}(r: Reader): {ty} {{\n  return r.i8() == 0 ? null : r{i}(r);\n}}"
+                );
+                let _ = writeln!(
+                    ts,
+                    "function w{c}(w: Writer, v: {ty}): void {{\n  if (v === null) {{ w.i8(0); }} else {{ w.i8(1); w{i}(w, v as {}); }}\n}}",
+                    self.ts_type(inner_type)
+                );
             }
             Type::Sequence { inner_type } => {
                 let i = self.conv(inner_type);
                 let it = self.ts_type(inner_type);
-                let _ = writeln!(ts, "function r{c}(r: Reader): {ty} {{\n  const n = r.i32();\n  const a: {ty} = [];\n  for (let k = 0; k < n; k++) {{ a.push(r{i}(r)); }}\n  return a;\n}}");
-                let _ = writeln!(ts, "function w{c}(w: Writer, v: {ty}): void {{\n  w.i32(v.length);\n  v.forEach((x: {it}) => {{ w{i}(w, x); }});\n}}");
+                let _ = writeln!(
+                    ts,
+                    "function r{c}(r: Reader): {ty} {{\n  const n = r.i32();\n  const a: {ty} = [];\n  for (let k = 0; k < n; k++) {{ a.push(r{i}(r)); }}\n  return a;\n}}"
+                );
+                let _ = writeln!(
+                    ts,
+                    "function w{c}(w: Writer, v: {ty}): void {{\n  w.i32(v.length);\n  v.forEach((x: {it}) => {{ w{i}(w, x); }});\n}}"
+                );
             }
-            Type::Map { key_type, value_type } => {
+            Type::Map {
+                key_type,
+                value_type,
+            } => {
                 let (k, v) = (self.conv(key_type), self.conv(value_type));
                 let (kt, vt) = (self.ts_type(key_type), self.ts_type(value_type));
-                let _ = writeln!(ts, "function r{c}(r: Reader): {ty} {{\n  const n = r.i32();\n  const m: {ty} = new Map<{kt}, {vt}>();\n  for (let k = 0; k < n; k++) {{ const key = r{k}(r); m.set(key, r{v}(r)); }}\n  return m;\n}}");
-                let _ = writeln!(ts, "function w{c}(w: Writer, m: {ty}): void {{\n  w.i32(m.size);\n  m.forEach((val: {vt}, key: {kt}) => {{ w{k}(w, key); w{v}(w, val); }});\n}}");
+                let _ = writeln!(
+                    ts,
+                    "function r{c}(r: Reader): {ty} {{\n  const n = r.i32();\n  const m: {ty} = new Map<{kt}, {vt}>();\n  for (let k = 0; k < n; k++) {{ const key = r{k}(r); m.set(key, r{v}(r)); }}\n  return m;\n}}"
+                );
+                let _ = writeln!(
+                    ts,
+                    "function w{c}(w: Writer, m: {ty}): void {{\n  w.i32(m.size);\n  m.forEach((val: {vt}, key: {kt}) => {{ w{k}(w, key); w{v}(w, val); }});\n}}"
+                );
             }
             // the primitives are in the runtime; records, enums and objects are written with their classes
             _ => {}
@@ -465,8 +807,18 @@ impl<'a> Gen<'a> {
                 if self.native.contains(&key) {
                     continue;
                 }
-                let lifted: Vec<String> = m.arguments().iter().enumerate().map(|(j, a)| self.lift(&a.as_type(), &format!("a[{}]", j + 1))).collect();
-                let call = format!("handles{}.get(a[0] as number).{}({})", o.name(), ident(m.name()), lifted.join(", "));
+                let lifted: Vec<String> = m
+                    .arguments()
+                    .iter()
+                    .enumerate()
+                    .map(|(j, a)| self.lift(&a.as_type(), &format!("a[{}]", j + 1)))
+                    .collect();
+                let call = format!(
+                    "handles{}.get(a[0] as number).{}({})",
+                    o.name(),
+                    ident(m.name()),
+                    lifted.join(", ")
+                );
                 let _ = writeln!(cases, "    case {id}: {{");
                 match m.return_type() {
                     Some(t) => {
@@ -480,9 +832,18 @@ impl<'a> Gen<'a> {
                 cases.push_str("    }\n");
             }
         }
-        let _ = writeln!(ts, "function dispatch(cb: number, a: Array<number | ArrayBuffer>): CallResult {{");
-        let _ = writeln!(ts, "  try {{\n    switch (cb) {{\n{cases}    default:\n      return failed('no host method ' + cb);\n    }}");
-        let _ = writeln!(ts, "  }} catch (e) {{\n    return failed(e instanceof Error ? (e as Error).message : 'the host failed');\n  }}\n}}\n");
+        let _ = writeln!(
+            ts,
+            "function dispatch(cb: number, a: Array<number | ArrayBuffer>): CallResult {{"
+        );
+        let _ = writeln!(
+            ts,
+            "  try {{\n    switch (cb) {{\n{cases}    default:\n      return failed('no host method ' + cb);\n    }}"
+        );
+        let _ = writeln!(
+            ts,
+            "  }} catch (e) {{\n    return failed(e instanceof Error ? (e as Error).message : 'the host failed');\n  }}\n}}\n"
+        );
         ts.push_str("init(dispatch);\n");
     }
 
@@ -490,20 +851,34 @@ impl<'a> Gen<'a> {
 
     fn write_rust(&self, objects: &[&Object]) -> Result<String> {
         let mut rs = String::new();
-        rs.push_str("// Written by `uniffi-bindgen arkts` from the core's interface: do not edit.\n");
+        rs.push_str(
+            "// Written by `uniffi-bindgen arkts` from the core's interface: do not edit.\n",
+        );
         rs.push_str("use crate::rt::{Val, args_u64, args_f64, args_buf};\nuse uniffi::{RustBuffer, RustCallStatus};\nuse std::ffi::c_void;\n\n");
         rs.push_str("unsafe extern \"C\" {\n");
         for c in &self.calls {
             let f = &c.ffi;
-            let mut params: Vec<String> = f.arguments().iter().map(|a| format!("{}: {}", a.name(), rust_ffi(&a.type_()))).collect();
+            let mut params: Vec<String> = f
+                .arguments()
+                .iter()
+                .map(|a| format!("{}: {}", a.name(), rust_ffi(&a.type_())))
+                .collect();
             if f.has_rust_call_status_arg() {
                 params.push("status: *mut RustCallStatus".into());
             }
-            let ret = f.return_type().map(|t| format!(" -> {}", rust_ffi(t))).unwrap_or_default();
+            let ret = f
+                .return_type()
+                .map(|t| format!(" -> {}", rust_ffi(t)))
+                .unwrap_or_default();
             let _ = writeln!(rs, "    fn {}({}){ret};", f.name(), params.join(", "));
         }
         for o in objects.iter().filter(|o| o.has_callback_interface()) {
-            let _ = writeln!(rs, "    fn {}(vtable: *const VTable{});", o.ffi_init_callback().name(), o.name());
+            let _ = writeln!(
+                rs,
+                "    fn {}(vtable: *const VTable{});",
+                o.ffi_init_callback().name(),
+                o.name()
+            );
         }
         rs.push_str("}\n\n");
 
@@ -512,7 +887,12 @@ impl<'a> Gen<'a> {
         rs.push_str("pub(crate) unsafe fn call(id: u32, a: &mut [Val], status: &mut RustCallStatus) -> Val {\n    let status = status as *mut RustCallStatus;\n    unsafe { match id {\n");
         for (id, c) in self.calls.iter().enumerate() {
             let f = &c.ffi;
-            let mut args: Vec<String> = f.arguments().iter().enumerate().map(|(i, a)| arg_from_val(&a.type_(), i)).collect();
+            let mut args: Vec<String> = f
+                .arguments()
+                .iter()
+                .enumerate()
+                .map(|(i, a)| arg_from_val(&a.type_(), i))
+                .collect();
             if f.has_rust_call_status_arg() {
                 args.push("status".into());
             }
@@ -534,53 +914,108 @@ impl<'a> Gen<'a> {
             let _ = writeln!(rs, "#[repr(C)]\npub(crate) struct VTable{name} {{");
             rs.push_str("    uniffi_free: extern \"C\" fn(u64),\n    uniffi_clone: extern \"C\" fn(u64) -> u64,\n");
             for (cb, m) in &methods {
-                let _ = writeln!(rs, "    {}: extern \"C\" fn({}),", m.name().to_snake_case(), cb_params(cb).iter().map(|(_, t)| t.clone()).collect::<Vec<_>>().join(", "));
+                let _ = writeln!(
+                    rs,
+                    "    {}: extern \"C\" fn({}),",
+                    m.name().to_snake_case(),
+                    cb_params(cb)
+                        .iter()
+                        .map(|(_, t)| t.clone())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
             }
             rs.push_str("}\n\n");
             for (cb, m) in &methods {
                 let fname = format!("{}_{}", name.to_snake_case(), m.name().to_snake_case());
                 let params = cb_params(cb);
-                let _ = writeln!(rs, "extern \"C\" fn {fname}({}) {{", params.iter().map(|(n, t)| format!("{n}: {t}")).collect::<Vec<_>>().join(", "));
+                let _ = writeln!(
+                    rs,
+                    "extern \"C\" fn {fname}({}) {{",
+                    params
+                        .iter()
+                        .map(|(n, t)| format!("{n}: {t}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
                 if self.native.contains(&format!("{name}.{}", m.name())) {
                     let names: Vec<&str> = params.iter().map(|(n, _)| n.as_str()).collect();
                     let _ = writeln!(rs, "    crate::native::{fname}({});", names.join(", "));
                 } else {
                     let mut vals = vec!["Val::Num(uniffi_handle as f64)".to_string()];
-                    for a in cb.arguments().iter().filter(|a| a.name() != "uniffi_handle" && a.name() != "uniffi_out_return") {
+                    for a in cb
+                        .arguments()
+                        .iter()
+                        .filter(|a| a.name() != "uniffi_handle" && a.name() != "uniffi_out_return")
+                    {
                         vals.push(match a.type_() {
-                            FfiType::RustBuffer(_) => format!("Val::Buf({}.destroy_into_vec())", a.name()),
+                            FfiType::RustBuffer(_) => {
+                                format!("Val::Buf({}.destroy_into_vec())", a.name())
+                            }
                             _ => format!("Val::Num({} as f64)", a.name()),
                         });
                     }
                     let status = "unsafe { &mut *uniffi_call_status }";
-                    let out_type = cb.arguments().iter().find(|a| a.name() == "uniffi_out_return").map(|a| a.type_());
+                    let out_type = cb
+                        .arguments()
+                        .iter()
+                        .find(|a| a.name() == "uniffi_out_return")
+                        .map(|a| a.type_());
                     match out_type {
                         Some(FfiType::MutReference(inner)) => {
-                            let _ = writeln!(rs, "    if let Some(v) = crate::rt::callback_returning({cb_id}, vec![{}], {status}) {{", vals.join(", "));
+                            let _ = writeln!(
+                                rs,
+                                "    if let Some(v) = crate::rt::callback_returning({cb_id}, vec![{}], {status}) {{",
+                                vals.join(", ")
+                            );
                             let set = match *inner {
-                                FfiType::RustBuffer(_) => "RustBuffer::from_vec(v.into_vec())".to_string(),
+                                FfiType::RustBuffer(_) => {
+                                    "RustBuffer::from_vec(v.into_vec())".to_string()
+                                }
                                 ref t => format!("v.num() as {}", rust_ffi(t)),
                             };
-                            let _ = writeln!(rs, "        unsafe {{ *uniffi_out_return = {set}; }}\n    }}");
+                            let _ = writeln!(
+                                rs,
+                                "        unsafe {{ *uniffi_out_return = {set}; }}\n    }}"
+                            );
                         }
                         _ => {
-                            let _ = writeln!(rs, "    crate::rt::callback_void({cb_id}, vec![{}]);", vals.join(", "));
+                            let _ = writeln!(
+                                rs,
+                                "    crate::rt::callback_void({cb_id}, vec![{}]);",
+                                vals.join(", ")
+                            );
                         }
                     }
                 }
                 rs.push_str("}\n");
                 cb_id += 1;
             }
-            let _ = writeln!(rs, "static VTABLE_{}: VTable{name} = VTable{name} {{", name.to_uppercase());
+            let _ = writeln!(
+                rs,
+                "static VTABLE_{}: VTable{name} = VTable{name} {{",
+                name.to_uppercase()
+            );
             rs.push_str("    uniffi_free: crate::rt::foreign_free,\n    uniffi_clone: crate::rt::foreign_clone,\n");
             for (_, m) in &methods {
-                let _ = writeln!(rs, "    {}: {}_{},", m.name().to_snake_case(), name.to_snake_case(), m.name().to_snake_case());
+                let _ = writeln!(
+                    rs,
+                    "    {}: {}_{},",
+                    m.name().to_snake_case(),
+                    name.to_snake_case(),
+                    m.name().to_snake_case()
+                );
             }
             rs.push_str("};\n\n");
         }
         rs.push_str("/// Hand the core the host's vtables, once.\npub(crate) fn register_vtables() {\n    unsafe {\n");
         for o in objects.iter().filter(|o| o.has_callback_interface()) {
-            let _ = writeln!(rs, "        {}(&VTABLE_{});", o.ffi_init_callback().name(), o.name().to_uppercase());
+            let _ = writeln!(
+                rs,
+                "        {}(&VTABLE_{});",
+                o.ffi_init_callback().name(),
+                o.name().to_uppercase()
+            );
         }
         rs.push_str("    }\n}\n");
         Ok(rs)
@@ -622,7 +1057,11 @@ fn arg_from_val(t: &FfiType, i: usize) -> String {
 
 /// A vtable method's parameters, by name and Rust type, the call status last.
 fn cb_params(cb: &uniffi_bindgen::interface::FfiCallbackFunction) -> Vec<(String, String)> {
-    let mut p: Vec<(String, String)> = cb.arguments().iter().map(|a| (a.name().to_string(), rust_ffi(&a.type_()))).collect();
+    let mut p: Vec<(String, String)> = cb
+        .arguments()
+        .iter()
+        .map(|a| (a.name().to_string(), rust_ffi(&a.type_())))
+        .collect();
     if cb.has_rust_call_status_arg() {
         p.push(("uniffi_call_status".into(), "*mut RustCallStatus".into()));
     }
@@ -642,7 +1081,7 @@ fn write_doc(ts: &mut String, doc: Option<&str>, pad: &str) {
 /// The runtime the generated ArkTS stands on: UniFFI's byte format, and calls through the native module.
 const ETS_HEADER: &str = r#"// Written by `uniffi-bindgen arkts` from the core's interface: do not edit.
 // The core (crates/airband-radio) as ArkTS: what Swift and Kotlin get from UniFFI, for HarmonyOS.
-import { call, init, CallResult } from 'libairband_ohos.so';
+import { call, callAsync, init, CallResult } from 'libairband_ohos.so';
 import { util } from '@kit.ArkTS';
 
 const encoder: util.TextEncoder = new util.TextEncoder();
@@ -761,6 +1200,14 @@ class HandleMap<T> {
 
 function rustCall(id: number, args: Array<number | ArrayBuffer>, err: ((b: ArrayBuffer) => Error) | null): number | ArrayBuffer | undefined {
   const res: CallResult = call(id, args);
+  if (res.code == 0) { return res.value; }
+  if (res.code == 1 && err !== null) { throw err(res.value as ArrayBuffer); }
+  if (res.code == 2 && res.value instanceof ArrayBuffer) { throw new Error(strOf(res.value as ArrayBuffer)); }
+  throw new Error('the core failed (' + res.code + ')');
+}
+
+async function rustCallAsync(id: number, args: Array<number | ArrayBuffer>, err: ((b: ArrayBuffer) => Error) | null): Promise<number | ArrayBuffer | undefined> {
+  const res: CallResult = await callAsync(id, args);
   if (res.code == 0) { return res.value; }
   if (res.code == 1 && err !== null) { throw err(res.value as ArrayBuffer); }
   if (res.code == 2 && res.value instanceof ArrayBuffer) { throw new Error(strOf(res.value as ArrayBuffer)); }

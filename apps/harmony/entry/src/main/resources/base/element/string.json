@@ -1,0 +1,8 @@
+{
+  "string": [
+    { "name": "module_desc", "value": "airband: your coding agents on one channel." },
+    { "name": "EntryAbility_desc", "value": "Talk to your coding agents." },
+    { "name": "EntryAbility_label", "value": "airband" },
+    { "name": "mic_reason", "value": "To hear what you say to your agents." }
+  ]
+}

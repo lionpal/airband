@@ -1,0 +1,10 @@
+{
+  "app": {
+    "bundleName": "dev.airband.app",
+    "vendor": "airband",
+    "versionCode": 1000000,
+    "versionName": "0.9.34",
+    "icon": "$media:layered_image",
+    "label": "$string:app_name"
+  }
+}

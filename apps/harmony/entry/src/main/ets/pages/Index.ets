@@ -1,0 +1,77 @@
+// The one page: all black with the mark until the core's first view is in, then the first run until he has been
+// through it, then the chat with the list of agents over it, or Settings. Inter is registered here, before anything
+// is drawn with it.
+import { Radio } from '../core/Radio';
+import { Palette } from '../core/Theme';
+import { Feed } from '../screens/Feed';
+import { Drawer } from '../screens/Drawer';
+import { Onboarding } from '../screens/Onboarding';
+import { Settings } from '../screens/Settings';
+import { JoinPage } from '../screens/Join';
+
+@Entry
+@ComponentV2
+struct Index {
+  @Local radio: Radio = Radio.get();
+  @Local settings: boolean = false;
+
+  aboutToAppear(): void {
+    const font = this.getUIContext().getFont();
+    font.registerFont({ familyName: 'Inter', familySrc: $rawfile('fonts/inter_regular.ttf') });
+    font.registerFont({ familyName: 'Inter Medium', familySrc: $rawfile('fonts/inter_medium.ttf') });
+    font.registerFont({ familyName: 'Inter SemiBold', familySrc: $rawfile('fonts/inter_semibold.ttf') });
+    font.registerFont({ familyName: 'Inter Bold', familySrc: $rawfile('fonts/inter_bold.ttf') });
+  }
+
+  /** Back: closes the list of agents, then Settings; otherwise the phone's own. */
+  onBackPress(): boolean {
+    const v = this.radio.view;
+    if (v !== null && v.agentsOpen) {
+      this.radio.showAgents(false);
+      return true;
+    }
+    if (this.settings) {
+      this.settings = false;
+      return true;
+    }
+    return false;
+  }
+
+  paired(): boolean {
+    const v = this.radio.view;
+    return v !== null && (v.paired || v.demo);
+  }
+
+  build() {
+    Stack() {
+      if (this.radio.view === null) {
+        // the splash: all black with the symbol
+        Image($r('app.media.mark')).width(96).height(96).borderRadius(22)
+      } else if (!this.radio.onboarded) {
+        Onboarding({ radio: this.radio })
+      } else if (this.settings) {
+        Settings({
+          radio: this.radio, closed: () => {
+            this.settings = false;
+          }
+        })
+      } else {
+        Feed({ radio: this.radio })
+        if (this.paired()) {
+          Drawer({
+            radio: this.radio, view: this.radio.view, openSettings: () => {
+              this.settings = true;
+            }
+          })
+        }
+        // an adding no screen of its own holds (one asked of this phone from another device): a page over all
+        if (this.radio.join !== null && this.radio.joinHeld == 0) {
+          JoinPage({ radio: this.radio, hold: false })
+        }
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(Palette.ground)
+  }
+}

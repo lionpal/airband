@@ -8,7 +8,7 @@
 //! or are called while the desk waits (the microphone, the speaker, the vault) never reach ArkTS (`native`).
 
 use crate::napi::*;
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{CStr, c_char, c_void};
 use std::mem::ManuallyDrop;
 use std::ptr::null_mut;
 use std::sync::OnceLock;
@@ -84,15 +84,25 @@ static HOST: OnceLock<Host> = OnceLock::new();
 
 pub(crate) fn callback_void(cb: u32, args: Vec<Val>) {
     let Some(host) = HOST.get() else { return };
-    let job = Box::into_raw(Box::new(Job { cb, args, reply: None }));
+    let job = Box::into_raw(Box::new(Job {
+        cb,
+        args,
+        reply: None,
+    }));
     unsafe {
-        if napi_call_threadsafe_function(host.queue, job as *mut c_void, TSFN_NONBLOCKING) != NAPI_OK {
+        if napi_call_threadsafe_function(host.queue, job as *mut c_void, TSFN_NONBLOCKING)
+            != NAPI_OK
+        {
             drop(Box::from_raw(job));
         }
     }
 }
 
-pub(crate) fn callback_returning(cb: u32, args: Vec<Val>, status: &mut RustCallStatus) -> Option<Val> {
+pub(crate) fn callback_returning(
+    cb: u32,
+    args: Vec<Val>,
+    status: &mut RustCallStatus,
+) -> Option<Val> {
     let out = match HOST.get() {
         None => Out::Failed(2, b"the app has not started its side".to_vec()),
         Some(host) if std::thread::current().id() == host.thread => unsafe {
@@ -102,19 +112,30 @@ pub(crate) fn callback_returning(cb: u32, args: Vec<Val>, status: &mut RustCallS
         },
         Some(host) => {
             let (tx, rx) = mpsc::sync_channel(1);
-            let job = Box::into_raw(Box::new(Job { cb, args, reply: Some(tx) }));
+            let job = Box::into_raw(Box::new(Job {
+                cb,
+                args,
+                reply: Some(tx),
+            }));
             unsafe {
-                if napi_call_threadsafe_function(host.queue, job as *mut c_void, TSFN_NONBLOCKING) != NAPI_OK {
+                if napi_call_threadsafe_function(host.queue, job as *mut c_void, TSFN_NONBLOCKING)
+                    != NAPI_OK
+                {
                     drop(Box::from_raw(job));
                 }
             }
-            rx.recv().unwrap_or(Out::Failed(2, b"the app did not answer".to_vec()))
+            rx.recv()
+                .unwrap_or(Out::Failed(2, b"the app did not answer".to_vec()))
         }
     };
     match out {
         Out::Value(v) => Some(v),
         Out::Failed(code, bytes) => {
-            status.code = if code == 1 { RustCallStatusCode::Error } else { RustCallStatusCode::UnexpectedError };
+            status.code = if code == 1 {
+                RustCallStatusCode::Error
+            } else {
+                RustCallStatusCode::UnexpectedError
+            };
             status.error_buf = ManuallyDrop::new(RustBuffer::from_vec(bytes));
             None
         }
@@ -122,7 +143,12 @@ pub(crate) fn callback_returning(cb: u32, args: Vec<Val>, status: &mut RustCallS
 }
 
 /// On ArkTS's thread: a queued host call.
-unsafe extern "C" fn run_job(env: napi_env, f: napi_value, _context: *mut c_void, data: *mut c_void) {
+unsafe extern "C" fn run_job(
+    env: napi_env,
+    f: napi_value,
+    _context: *mut c_void,
+    data: *mut c_void,
+) {
     let job = unsafe { Box::from_raw(data as *mut Job) };
     if env.is_null() {
         return;
@@ -154,7 +180,11 @@ unsafe fn invoke(env: napi_env, f: napi_value, cb: u32, args: Vec<Val>) -> Out {
             return Out::Failed(2, b"the app could not be called".to_vec());
         }
         let (code, value) = read_result(env, result);
-        if code == 0 { Out::Value(value) } else { Out::Failed(code as i8, value.into_vec()) }
+        if code == 0 {
+            Out::Value(value)
+        } else {
+            Out::Failed(code as i8, value.into_vec())
+        }
     }
 }
 
@@ -237,7 +267,16 @@ unsafe fn to_js_array(env: napi_env, vals: Vec<Val>) -> napi_value {
 unsafe fn args<const N: usize>(env: napi_env, info: napi_callback_info) -> [napi_value; N] {
     let mut argv = [null_mut(); N];
     let mut argc = N;
-    unsafe { napi_get_cb_info(env, info, &mut argc, argv.as_mut_ptr(), null_mut(), null_mut()) };
+    unsafe {
+        napi_get_cb_info(
+            env,
+            info,
+            &mut argc,
+            argv.as_mut_ptr(),
+            null_mut(),
+            null_mut(),
+        )
+    };
     argv
 }
 
@@ -247,8 +286,23 @@ unsafe fn undefined(env: napi_env) -> napi_value {
     out
 }
 
-/// `call(id, args): CallResult`: the core's C function `id`, with its status as `{code, value}`.
-unsafe extern "C" fn js_call(env: napi_env, info: napi_callback_info) -> napi_value {
+/// Call the core's C function `id`: its value, or its failure's code and bytes.
+fn call_core(id: u32, vals: &mut [Val]) -> (i8, Val) {
+    let mut status = RustCallStatus::default();
+    let value = unsafe { crate::ffi::call(id, vals, &mut status) };
+    let code = status.code as i8;
+    if code == 0 {
+        (0, value)
+    } else {
+        (
+            code,
+            Val::Buf(unsafe { ManuallyDrop::take(&mut status.error_buf) }.destroy_into_vec()),
+        )
+    }
+}
+
+/// The arguments ArkTS gave a call: its number, and what it is called with.
+unsafe fn call_args(env: napi_env, info: napi_callback_info) -> (u32, Vec<Val>) {
     unsafe {
         let [id, list] = args::<2>(env, info);
         let mut n = 0.0;
@@ -261,14 +315,13 @@ unsafe extern "C" fn js_call(env: napi_env, info: napi_callback_info) -> napi_va
             napi_get_element(env, list, i, &mut e);
             vals.push(from_js(env, e));
         }
-        let mut status = RustCallStatus::default();
-        let value = crate::ffi::call(n as u32, &mut vals, &mut status);
-        let code = status.code as i8;
-        let value = if code == 0 {
-            value
-        } else {
-            Val::Buf(ManuallyDrop::take(&mut status.error_buf).destroy_into_vec())
-        };
+        (n as u32, vals)
+    }
+}
+
+/// `{code, value}`, as ArkTS reads a call's end.
+unsafe fn call_result(env: napi_env, code: i8, value: Val) -> napi_value {
+    unsafe {
         let mut obj = null_mut();
         napi_create_object(env, &mut obj);
         let mut c = null_mut();
@@ -276,6 +329,70 @@ unsafe extern "C" fn js_call(env: napi_env, info: napi_callback_info) -> napi_va
         napi_set_named_property(env, obj, c"code".as_ptr(), c);
         napi_set_named_property(env, obj, c"value".as_ptr(), to_js(env, value));
         obj
+    }
+}
+
+/// `call(id, args): CallResult`: the core's C function `id`, on ArkTS's thread.
+unsafe extern "C" fn js_call(env: napi_env, info: napi_callback_info) -> napi_value {
+    unsafe {
+        let (id, mut vals) = call_args(env, info);
+        let (code, value) = call_core(id, &mut vals);
+        call_result(env, code, value)
+    }
+}
+
+/// A call made on a worker thread, for one that may wait on his computer.
+struct AsyncCall {
+    id: u32,
+    args: Vec<Val>,
+    out: Option<(i8, Val)>,
+    deferred: napi_deferred,
+    work: napi_async_work,
+}
+
+unsafe extern "C" fn async_execute(_env: napi_env, data: *mut c_void) {
+    let call = unsafe { &mut *(data as *mut AsyncCall) };
+    call.out = Some(call_core(call.id, &mut call.args));
+}
+
+unsafe extern "C" fn async_complete(env: napi_env, _status: napi_status, data: *mut c_void) {
+    unsafe {
+        let call = Box::from_raw(data as *mut AsyncCall);
+        let (code, value) = call
+            .out
+            .unwrap_or((2, Val::Buf(b"the call did not run".to_vec())));
+        napi_resolve_deferred(env, call.deferred, call_result(env, code, value));
+        napi_delete_async_work(env, call.work);
+    }
+}
+
+/// `callAsync(id, args): Promise<CallResult>`: the same, off ArkTS's thread.
+unsafe extern "C" fn js_call_async(env: napi_env, info: napi_callback_info) -> napi_value {
+    unsafe {
+        let (id, args) = call_args(env, info);
+        let mut promise = null_mut();
+        let mut deferred = null_mut();
+        napi_create_promise(env, &mut deferred, &mut promise);
+        let call = Box::into_raw(Box::new(AsyncCall {
+            id,
+            args,
+            out: None,
+            deferred,
+            work: null_mut(),
+        }));
+        let mut name = null_mut();
+        napi_create_string_utf8(env, c"airband call".as_ptr(), usize::MAX, &mut name);
+        napi_create_async_work(
+            env,
+            null_mut(),
+            name,
+            async_execute,
+            async_complete,
+            call as *mut c_void,
+            &mut (*call).work,
+        );
+        napi_queue_async_work(env, (*call).work);
+        promise
     }
 }
 
@@ -303,7 +420,15 @@ unsafe extern "C" fn js_init(env: napi_env, info: napi_callback_info) -> napi_va
                 &mut queue,
             );
             napi_unref_threadsafe_function(env, queue);
-            if HOST.set(Host { env, dispatch, queue, thread: std::thread::current().id() }).is_ok() {
+            if HOST
+                .set(Host {
+                    env,
+                    dispatch,
+                    queue,
+                    thread: std::thread::current().id(),
+                })
+                .is_ok()
+            {
                 crate::ffi::register_vtables();
             }
         }
@@ -348,8 +473,9 @@ unsafe extern "C" fn js_log(env: napi_env, info: napi_callback_info) -> napi_val
 }
 
 unsafe extern "C" fn register(env: napi_env, exports: napi_value) -> napi_value {
-    let functions: [(&CStr, napi_callback); 6] = [
+    let functions: [(&CStr, napi_callback); 7] = [
         (c"call", js_call),
+        (c"callAsync", js_call_async),
         (c"init", js_init),
         (c"setWatching", js_set_watching),
         (c"nativeVault", js_native_vault),

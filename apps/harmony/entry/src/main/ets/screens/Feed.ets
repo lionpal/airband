@@ -1,0 +1,495 @@
+// The main screen (FeedView.swift): the header, the teams, the chat and the bar, one under another. The chat runs on
+// under the buttons: they sit over it, and it fades towards the bottom edge.
+import {
+  AgentState, ChatMessage, DeskOutgoing, DeskPin, DeskPoking_Done, DeskPoking_Sending, DeskRoom, DeskTake,
+  DeskUnreachable_AllAway, DeskUnreachable_SomeAway, DeskMember, DeskView, NoteLevel
+} from '../core/airband_radio';
+import { Radio } from '../core/Radio';
+import { Platform } from '../core/Platform';
+import { Palette, Inter, Words, alpha } from '../core/Theme';
+import { AgentBadge, BadgePile, Glyph, PinnedAgent, RoundIcon, StateDot, Unread, frosted } from './Marks';
+import { Mine, Question, Report, TakeBanner, Unsent, WorkingFoot } from './Messages';
+import { Bar } from './Bar';
+import { PasteSheet } from './Onboarding';
+
+/** Poke: set going again whoever has stopped without finishing, with their badges in it. Faint until someone has. */
+@ComponentV2
+struct Poke {
+  @Param radio: Radio | null = null;
+  @Param view: DeskView | null = null;
+
+  build() {
+    if (this.view !== null) {
+      Row({ space: 8 }) {
+        if (this.view.poked.length > 0 && !(this.view.poking instanceof DeskPoking_Done)) {
+          BadgePile({ agents: this.view.poked, most: 3, step: 12, side: 20, ground: Palette.raised })
+        }
+        if (this.view.poking instanceof DeskPoking_Sending) {
+          LoadingProgress().width(14).height(14).color(Palette.ink)
+        }
+        if (this.view.poking instanceof DeskPoking_Done) {
+          Glyph($r('app.media.ic_check'), 15, Palette.signal)
+        }
+        Text(this.view.poking instanceof DeskPoking_Done ? 'Poked' : 'Poke')
+          .fontSize(15)
+          .fontFamily(Inter.semibold)
+          .fontColor(alpha(Palette.ink, this.view.poked.length == 0 && !(this.view.poking instanceof DeskPoking_Done) ? 0.3 : 1))
+      }
+      .height(40)
+      .padding({ left: this.view.poked.length == 0 || this.view.poking instanceof DeskPoking_Done ? 16 : 10, right: 16 })
+      .borderRadius(13)
+      .backgroundColor(alpha(Palette.raised, this.view.poked.length == 0 && !(this.view.poking instanceof DeskPoking_Done) ? 0.3 : 1))
+      .onClick(() => {
+        if (this.view!.poked.length > 0 && !(this.view!.poking instanceof DeskPoking_Sending)) {
+          this.radio!.poke();
+        }
+      })
+    }
+  }
+}
+
+/** The top: the list of agents, the mark and the name, and Poke (FeedView+Top.swift `header`). */
+@ComponentV2
+struct Header {
+  @Param radio: Radio | null = null;
+  @Param view: DeskView | null = null;
+  @Param paired: boolean = false;
+
+  build() {
+    Row({ space: 10 }) {
+      if (this.paired) {
+        Stack() {
+          RoundIcon($r('app.media.ic_menu'), 40, 20, Palette.ink)
+        }
+        .accessibilityText('Agents')
+        .onClick(() => this.radio!.showAgents(true))
+      }
+      Image($r('app.media.mark')).width(30).height(30).borderRadius(7)
+      Text('airband').fontSize(26).fontFamily(Inter.bold).fontColor(Palette.ink).letterSpacing(-0.6).maxLines(1)
+      if (this.view !== null && this.view.unreachable instanceof DeskUnreachable_SomeAway) {
+        Text('⚠').fontSize(15).fontColor(Palette.ask).onClick(() => this.radio!.reconnect())
+      }
+      Blank()
+      if (this.paired && this.view !== null && this.view.online) {
+        Poke({ radio: this.radio, view: this.view })
+      }
+    }
+    .width('100%')
+    .padding({ left: 8, right: 12, top: 2, bottom: 6 })
+  }
+}
+
+/** One chip in the row of teams. */
+@ComponentV2
+struct Chip {
+  @Param label: string = '';
+  @Param on: boolean = false;
+  @Param dot: AgentState | null = null;
+  @Param working: boolean = false;
+  @Param colour: number | null = null;
+  @Param underlined: boolean = false;
+  @Param badge: string | null = null;
+  @Param unread: number = 0;
+  @Event tapped: () => void = () => {};
+
+  build() {
+    Row({ space: 7 }) {
+      if (this.dot !== null) {
+        StateDot({ state: this.dot, working: this.working })
+      }
+      if (this.badge !== null) {
+        AgentBadge({ text: this.badge, colour: this.colour, side: 20 })
+      }
+      Text(this.label)
+        .fontSize(14)
+        .fontFamily(this.on ? Inter.semibold : Inter.medium)
+        .fontColor(this.on ? Palette.ground : Palette.ink)
+        .maxLines(1)
+        .padding({ bottom: 3 })
+        .border(this.underlined ? { width: { bottom: 2 }, color: Palette.team(this.colour) } : { width: 0 })
+      if (!this.on) {
+        Unread({ count: this.unread })
+      }
+    }
+    .height(40)
+    .padding({ left: 14, right: 14 })
+    .borderRadius(20)
+    .backgroundColor(this.on ? Palette.ink : Palette.field)
+    .onClick(() => this.tapped())
+  }
+}
+
+/** The teams bar: one chip per team, each showing what its agents are doing; inside a team, the team and its agents. */
+@ComponentV2
+struct Teams {
+  @Param radio: Radio | null = null;
+  @Param view: DeskView | null = null;
+
+  team(): DeskRoom | null {
+    const v = this.view!;
+    if (v.focus.room !== null) {
+      const r = v.rooms.find((r) => r.id == v.focus.room);
+      if (r !== undefined) {
+        return r;
+      }
+    }
+    if (v.focus.agent !== null) {
+      const m = this.radio!.member(v.focus.agent);
+      return m === null ? null : m.room;
+    }
+    return null;
+  }
+
+  build() {
+    Row() {
+      if (this.team() !== null) {
+        Stack({ alignContent: Alignment.TopEnd }) {
+          Stack() {
+            Glyph($r('app.media.ic_chevron_left'), 22, Palette.ink)
+          }
+          .width(40)
+          .height(40)
+          .borderRadius(20)
+          .backgroundColor(Palette.field)
+          .accessibilityText(Words.feed.allTeams)
+          .onClick(() => this.radio!.look(null, null))
+          Unread({ count: this.view!.unreadElsewhere }).offset({ x: 5, y: -4 })
+        }
+        .margin({ left: 8, right: 6 })
+      }
+      Scroll() {
+        Row({ space: 6 }) {
+          if (this.team() !== null) {
+            Chip({
+              label: this.team()!.name, on: this.view!.focus.agent === null, dot: this.team()!.state,
+              working: this.team()!.working, colour: this.team()!.colour, underlined: true, unread: this.team()!.unread,
+              tapped: () => this.radio!.look(this.team()!.id, null)
+            })
+            ForEach(this.team()!.members, (a: DeskMember) => {
+              Chip({
+                label: a.number_.length > 0 ? a.number_ : a.callsign, on: this.view!.focus.agent == a.id, dot: a.state,
+                badge: a.badge, colour: this.team()!.colour, unread: a.unread,
+                tapped: () => this.radio!.look(this.team()!.id, this.view!.focus.agent == a.id ? null : a.id)
+              })
+            }, (a: DeskMember) => a.id + a.state.toString() + a.unread.toString())
+          } else {
+            Chip({ label: 'all', on: true, tapped: () => this.radio!.look(null, null) })
+            ForEach(this.view!.pinned, (pin: DeskPin) => {
+              Stack() {
+                PinnedAgent({ pin: pin })
+              }
+              .onClick(() => this.radio!.look(null, pin.agent))
+            }, (pin: DeskPin) => pin.agent + pin.state.toString())
+            ForEach(this.view!.rooms, (room: DeskRoom) => {
+              Chip({
+                label: room.name, on: this.view!.focus.room == room.id, dot: room.state, working: room.working,
+                colour: room.colour, underlined: true,
+                tapped: () => this.radio!.look(this.view!.focus.room == room.id ? null : room.id, null)
+              })
+            }, (room: DeskRoom) => room.id + room.state.toString() + (room.working ? 'w' : ''))
+          }
+        }
+        .padding({ left: this.team() !== null ? 0 : 8, right: 8 })
+      }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .layoutWeight(1)
+      .align(Alignment.Start)
+      if (this.team() !== null) {
+        // a new agent here: it stays where it is while the chips scroll
+        Stack() {
+          RoundIcon($r('app.media.ic_add'), 40, 20, Palette.ink)
+        }
+        .margin({ right: 10 })
+        .accessibilityText(Words.feed.newAgent)
+        .onClick(() => this.radio!.call('It was not started.', this.radio!.desk.newAgentAsync(this.team()!.id, null)))
+      }
+    }
+    .width('100%')
+    .padding({ bottom: 8 })
+  }
+}
+
+/** Nothing to show, said in the middle of where it would be. */
+@ComponentV2
+struct Empty {
+  @Param radio: Radio | null = null;
+  @Param view: DeskView | null = null;
+
+  build() {
+    Column({ space: 10 }) {
+      if (this.view!.connecting) {
+        LoadingProgress().width(32).height(32).color(Palette.quiet)
+        Text(Words.desk.connecting).fontSize(17).fontFamily(Inter.semibold).fontColor(Palette.quiet)
+      } else if (this.view!.online) {
+        Text(this.view!.noAgents ? Words.feed.noAgents : Words.desk.noMessages)
+          .fontSize(17).fontFamily(Inter.semibold).fontColor(Palette.quiet).textAlign(TextAlign.Center)
+      } else {
+        Glyph($r('app.media.ic_wifi_off'), 28, Palette.dim)
+        Text(this.view!.cannotReach).fontSize(19).fontFamily(Inter.semibold).fontColor(Palette.ink).textAlign(TextAlign.Center)
+        Text() {
+          Span(Words.feed.checkOnlineBefore)
+          Span(Words.feed.statusCommand).fontFamily('monospace')
+          Span(Words.feed.checkOnlineAfter)
+        }
+        .fontSize(16).fontFamily(Inter.regular).fontColor(Palette.quiet).textAlign(TextAlign.Center)
+        Row({ space: 8 }) {
+          Glyph($r('app.media.ic_refresh'), 20, Palette.ground)
+          Text(Words.feed.tryAgain).fontSize(16).fontFamily(Inter.semibold).fontColor(Palette.ground)
+        }
+        .height(46)
+        .margin({ top: 12 })
+        .padding({ left: 20, right: 20 })
+        .borderRadius(15)
+        .backgroundColor(Palette.ink)
+        .onClick(() => this.radio!.reconnect())
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 32, right: 32 })
+    .justifyContent(FlexAlign.Center)
+  }
+}
+
+/** Nothing paired: how to pair, the link `airband pair` prints pasted, and the demo (FeedView+Top.swift `unpaired`). */
+@ComponentV2
+struct Unpaired {
+  @Param radio: Radio | null = null;
+  @Local pasting: boolean = false;
+
+  build() {
+    Column({ space: 18 }) {
+      Text() {
+        Span(Words.desk.howToPairBefore)
+        Span(Words.desk.pairCommand).fontFamily('monospace').fontColor(Palette.ink)
+        Span(Words.desk.howToPairAfter)
+      }
+      .fontSize(17).fontFamily(Inter.regular).fontColor(Palette.quiet).textAlign(TextAlign.Center)
+      Row({ space: 8 }) {
+        Glyph($r('app.media.ic_qr_scan'), 20, Palette.ground)
+        Text(Words.scanCode).fontSize(17).fontFamily(Inter.semibold).fontColor(Palette.ground)
+      }
+      .height(52)
+      .padding({ left: 26, right: 26 })
+      .borderRadius(16)
+      .backgroundColor(Palette.ink)
+      .onClick(() => Platform.scan(this.radio!))
+      Text(Words.desk.pasteLink).fontSize(15).fontFamily(Inter.regular).fontColor(Palette.quiet)
+        .padding(12)
+        .onClick(() => {
+          this.pasting = true;
+        })
+      Text(Words.desk.tryDemo).fontSize(15).fontFamily(Inter.regular).fontColor(Palette.quiet)
+        .padding(12)
+        .onClick(() => this.radio!.tryDemo())
+      if (this.radio !== null && this.radio.notice !== null) {
+        Text(this.radio.notice.text).fontSize(13).fontFamily(Inter.regular).textAlign(TextAlign.Center)
+          .fontColor(this.radio.notice.level == NoteLevel.Error ? Palette.red : Palette.quiet)
+      }
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .padding(32)
+    .justifyContent(FlexAlign.Center)
+    .bindSheet(this.pasting, this.pasteSheet(), {
+      height: SheetSize.FIT_CONTENT,
+      backgroundColor: Palette.sheet,
+      showClose: true,
+      onDisappear: () => {
+        this.pasting = false;
+      }
+    })
+  }
+
+  @Builder
+  pasteSheet() {
+    PasteSheet({
+      radio: this.radio, closed: () => {
+        this.pasting = false;
+      }
+    })
+  }
+}
+
+/** One row of the chat: a message, something of his on its way, a take, or who is at work at the foot. */
+class Row_ {
+  key: string;
+  m: ChatMessage | null = null;
+  o: DeskOutgoing | null = null;
+  t: DeskTake | null = null;
+  follows: boolean = false;
+
+  constructor(key: string) {
+    this.key = key;
+  }
+}
+
+function rows(v: DeskView): Array<Row_> {
+  const all: Array<Row_> = [];
+  for (let i = 0; i < v.feed.length; i++) {
+    const m = v.feed[i];
+    const r = new Row_(m.id + (m.open ? 'o' : '') + m.text.length.toString() + (m.queued ? 'q' : ''));
+    r.m = m;
+    // his messages that follow another of his to the same agents within a few minutes: drawn close under it
+    if (i > 0) {
+      const b = v.feed[i - 1];
+      r.follows = b.his && m.his && m.to.length > 0 && m.to.join(',') == b.to.join(',') && m.at >= b.at &&
+        m.at - b.at < 600000;
+    }
+    all.push(r);
+  }
+  v.sending.forEach((o) => {
+    const r = new Row_('o:' + o.id + (o.notDelivered ?? '') + o.stage.toString());
+    r.o = o;
+    all.push(r);
+  });
+  v.takes.forEach((t) => {
+    const r = new Row_('t:' + t.id + t.line + (t.busy ? 'b' : ''));
+    r.t = t;
+    all.push(r);
+  });
+  all.push(new Row_('working'));
+  return all;
+}
+
+/** Paired: the teams, the chat and the bar. */
+@ComponentV2
+struct Below {
+  @Param radio: Radio | null = null;
+  @Param view: DeskView | null = null;
+  @Local barHeight: number = 0;
+  private scroller: ListScroller = new ListScroller();
+  private atNewest: boolean = true;
+  private lastNewest: string = '';
+
+  @Monitor('view')
+  moved(): void {
+    const v = this.view;
+    if (v === null) {
+      return;
+    }
+    const newest = (v.feed.length > 0 ? v.feed[v.feed.length - 1].id : '') + ':' + v.sending.length.toString() + ':' +
+      v.takes.length.toString() + ':' + (v.focus.room ?? '') + (v.focus.agent ?? '');
+    if (newest != this.lastNewest) {
+      this.lastNewest = newest;
+      this.atNewest = true;
+      setTimeout(() => {
+        this.scroller.scrollEdge(Edge.Bottom);
+      }, 0);
+    }
+  }
+
+  build() {
+    Column() {
+      if (this.view!.rooms.length > 1 || this.view!.focus.agent !== null || this.view!.focus.room !== null) {
+        Teams({ radio: this.radio, view: this.view })
+      }
+      if (this.view!.feed.length == 0 && this.view!.sending.length == 0 && this.view!.takes.length == 0) {
+        Column() {
+          Empty({ radio: this.radio, view: this.view })
+        }
+        .layoutWeight(1)
+        Bar({ radio: this.radio, view: this.view })
+      } else {
+        Stack({ alignContent: Alignment.Bottom }) {
+          List({ space: 14, scroller: this.scroller, initialIndex: rows(this.view!).length - 1 }) {
+            ForEach(rows(this.view!), (r: Row_) => {
+              ListItem() {
+                if (r.m !== null) {
+                  if (r.m.his) {
+                    Mine({ radio: this.radio, m: r.m, follows: r.follows })
+                  } else if (r.m.needsYou) {
+                    Question({ radio: this.radio, m: r.m })
+                  } else {
+                    Report({ radio: this.radio, m: r.m })
+                  }
+                } else if (r.o !== null) {
+                  Unsent({ radio: this.radio, o: r.o })
+                } else if (r.t !== null) {
+                  TakeBanner({ radio: this.radio, take: r.t })
+                } else {
+                  WorkingFoot({ workers: this.view!.working })
+                }
+              }
+            }, (r: Row_) => r.key)
+          }
+          .width('100%')
+          .height('100%')
+          .padding({ left: 8, right: 8 })
+          .contentStartOffset(6)
+          .contentEndOffset(this.barHeight + 10)
+          .scrollBar(BarState.Off)
+          .onScrollIndex((start: number, end: number) => {
+            this.atNewest = end >= rows(this.view!).length - 1;
+          })
+          Column() {
+            if (this.view!.connecting) {
+              Row({ space: 7 }) {
+                LoadingProgress().width(12).height(12).color(Palette.quiet)
+                Text(Words.desk.connecting).fontSize(13).fontFamily(Inter.medium).fontColor(Palette.soft)
+              }
+              .padding({ left: 12, right: 12, top: 5, bottom: 5 })
+              .borderRadius(14)
+              .backgroundColor(frosted(0.5))
+            } else if (this.view!.unreachable instanceof DeskUnreachable_AllAway) {
+              Row({ space: 6 }) {
+                Text(this.view!.cannotReach).fontSize(13).fontFamily(Inter.medium).fontColor(Palette.ask)
+                Glyph($r('app.media.ic_refresh'), 13, Palette.soft)
+              }
+              .height(30)
+              .padding({ left: 12, right: 12 })
+              .borderRadius(15)
+              .backgroundColor(frosted(0.5))
+              .onClick(() => this.radio!.reconnect())
+            }
+            Bar({ radio: this.radio, view: this.view })
+          }
+          .width('100%')
+          .linearGradient({
+            direction: GradientDirection.Bottom,
+            colors: [[alpha(Palette.ground, 0), 0], [alpha(Palette.ground, 0.5), 0.4], [alpha(Palette.ground, 0.82), 1]]
+          })
+          .onAreaChange((_: Area, now: Area) => {
+            const h = now.height as number;
+            if (h != this.barHeight) {
+              this.barHeight = h;
+              if (this.atNewest) {
+                setTimeout(() => {
+        this.scroller.scrollEdge(Edge.Bottom);
+      }, 0);
+              }
+            }
+          })
+        }
+        .width('100%')
+        .layoutWeight(1)
+      }
+    }
+    .width('100%')
+    .layoutWeight(1)
+  }
+}
+
+@ComponentV2
+export struct Feed {
+  @Param radio: Radio | null = null;
+
+  paired(): boolean {
+    const v = this.radio !== null ? this.radio.view : null;
+    return v !== null && (v.paired || v.demo);
+  }
+
+  build() {
+    Column() {
+      Header({ radio: this.radio, view: this.radio!.view, paired: this.paired() })
+      if (!this.paired()) {
+        Unpaired({ radio: this.radio })
+      } else {
+        Below({ radio: this.radio, view: this.radio!.view })
+      }
+    }
+    .width('100%')
+    .height('100%')
+  }
+}

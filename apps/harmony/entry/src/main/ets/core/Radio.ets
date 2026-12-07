@@ -1,0 +1,500 @@
+// Glue between the Rust core and the screens, as RadioModel.swift is on the iPhone and Radio.kt on Android. The
+// core's desk holds every paired computer as one and decides everything about the chat: what is waiting, what is
+// done, where a message goes. This holds what the screens draw from (the desk's view), answers the core's host
+// calls, and keeps nothing of its own but whether the app is in front of him.
+import {
+  Desk, DeskHost, DeskView, HostDevice, DeviceKind, RadioStatus, RadioStatus_Idle, RadioStatus_Listening,
+  RadioStatus_Sending, NoteLevel, ChoiceJob, Vault, VaultRust, LinksFound, LinksFound_Found, LinksFound_Nothing,
+  KeptLinks, KeptLinks_Found, KeptLinks_Nothing, KeptLinks_Unread, LinksNow, JoinView, loadCatalog, pairingLinks,
+  keepPairingLinks, colours, RadioException, errorWords, MicState, MicTap, ChatMessage, DeskWhole_Here, DeskMember,
+  DeskRoom, Tapped, DeskOutgoing, LineMark_Unjudged, isPairingLink
+} from './airband_radio';
+import { nativeVault, setWatching, stopPlaying, log } from 'libairband_ohos.so';
+import { fileIo } from '@kit.CoreFileKit';
+import { deviceInfo } from '@kit.BasicServicesKit';
+import { preferences } from '@kit.ArkData';
+import { common } from '@kit.AbilityKit';
+import { Engines } from './Engines';
+
+/** Something he must be told, and how to take it: it goes by itself after a few seconds. */
+export class Notice {
+  text: string;
+  level: NoteLevel;
+
+  constructor(text: string, level: NoteLevel) {
+    this.text = text;
+    this.level = level;
+  }
+}
+
+/** An agent, by its id, with the team it is in. */
+export class Membership {
+  agent: DeskMember;
+  room: DeskRoom;
+
+  constructor(agent: DeskMember, room: DeskRoom) {
+    this.agent = agent;
+    this.room = room;
+  }
+}
+
+/**
+ * What the core calls on the host. The calls that wait (the speaker, the microphone, the vault, whether he is
+ * watching) are answered in Rust by the native library and never come here; the rest arrive on ArkTS's thread,
+ * queued, after the core has gone on.
+ */
+class Host implements DeskHost {
+  private radio: Radio;
+
+  constructor(radio: Radio) {
+    this.radio = radio;
+  }
+
+  play(rate: number, pcm: Uint8Array, last: boolean): void {}
+  recordStart(rate: number): boolean {
+    return false;
+  }
+  recordRead(): Uint8Array {
+    return new Uint8Array(0);
+  }
+  recordStop(): void {}
+  watching(): boolean {
+    return this.radio.isFront();
+  }
+  vault(): Vault {
+    return this.radio.keys;
+  }
+
+  changed(): void {
+    this.radio.refreshSoon();
+  }
+  status(status: RadioStatus): void {
+    this.radio.radioStatus = status;
+    if (!(status instanceof RadioStatus_Listening) && !(status instanceof RadioStatus_Sending)) {
+      this.radio.heard = '';
+    }
+  }
+  note(text: string, level: NoteLevel): void {
+    this.radio.tell(text, level);
+  }
+  hearing(text: string): void {
+    this.radio.heard = text;
+  }
+  words(text: string, starts: Array<number>, atMs: Array<number>): void {}
+
+  device(): HostDevice {
+    return new HostDevice(Engines.names(), 'harmonyos', deviceInfo.majorVersion, '', deviceInfo.displayVersion,
+      colours().teams.length, DeviceKind.Phone);
+  }
+  runModel(engine: string, folder: string, job: ChoiceJob, input: Uint8Array): Uint8Array | null {
+    return Engines.run(engine, folder, job, input);
+  }
+}
+
+let shared: Radio | null = null;
+
+@ObservedV2
+export class Radio {
+  desk: Desk;
+  keys: Vault;
+  private host: Host;
+  private context: common.UIAbilityContext;
+  private prefs: preferences.Preferences;
+
+  /** What the screens show, as the desk last gave it. Nothing until the first refresh. */
+  @Trace view: DeskView | null = null;
+  @Trace radioStatus: RadioStatus = new RadioStatus_Idle();
+  /** What he has said so far, while he is still speaking. */
+  @Trace heard: string = '';
+  @Trace notice: Notice | null = null;
+  /** A device being added, as the core says it stands, or nothing. */
+  @Trace join: JoinView | null = null;
+  /** How many screens draw the adding themselves: none, and a page over everything shows it. */
+  @Trace joinHeld: number = 0;
+  /** A question's keyboard button was tapped: the screen opens the text box for it. */
+  @Trace typeNow: boolean = false;
+  /** He reads everything each agent wrote, not the short form, unless he closes one. */
+  @Trace showWhole: boolean = false;
+  /** The lines he opened (true) or folded (false) himself, by id: his choice stands over how a line starts. */
+  @Trace chosenWhole: Map<string, boolean> = new Map<string, boolean>();
+  /** Whether he has been through the first run on this phone. */
+  @Trace onboarded: boolean = false;
+
+  private front: boolean = true;
+  private refreshing: boolean = false;
+  private noticeTimer: number = -1;
+
+  private constructor(context: common.UIAbilityContext) {
+    this.context = context;
+    this.prefs = preferences.getPreferencesSync(context, { name: 'airband' });
+    this.showWhole = this.prefs.getSync('show.whole', false) as boolean;
+    this.onboarded = this.prefs.getSync('onboarded', false) as boolean;
+    const dir = context.filesDir + '/radio';
+    if (!fileIo.accessSync(dir)) {
+      fileIo.mkdirSync(dir, true);
+    }
+    this.host = new Host(this);
+    this.keys = new VaultRust(nativeVault());
+    // the newest catalogue of services and models this phone has kept, before anything is listed from it
+    loadCatalog(dir);
+    this.desk = Desk.open(dir, this.host);
+    this.links(this.desk.linksRead(this.kept(pairingLinks(this.keys))));
+  }
+
+  /** Opened once, on ArkTS's thread, before the first screen. */
+  static start(context: common.UIAbilityContext): Radio {
+    if (shared === null) {
+      shared = new Radio(context);
+    }
+    return shared;
+  }
+
+  static get(): Radio {
+    if (shared === null) {
+      throw new Error('the radio has not been started');
+    }
+    return shared;
+  }
+
+  abilityContext(): common.UIAbilityContext {
+    return this.context;
+  }
+
+  isFront(): boolean {
+    return this.front;
+  }
+
+  private kept(found: LinksFound): KeptLinks {
+    if (found instanceof LinksFound_Found) {
+      return new KeptLinks_Found((found as LinksFound_Found).links);
+    }
+    if (found instanceof LinksFound_Nothing) {
+      return new KeptLinks_Nothing();
+    }
+    return new KeptLinks_Unread();
+  }
+
+  /** Do what the core said after a change to the pairings: keep the links it gives, and tell him what it says. */
+  private links(now: LinksNow): string | null {
+    let wrong: string | null = now.told;
+    const keep = now.keep;
+    if (keep !== null) {
+      if (!keepPairingLinks(this.keys, keep)) {
+        wrong = now.notKept;
+      }
+    }
+    if (wrong !== null) {
+      this.tell(wrong, NoteLevel.Error);
+    }
+    this.refresh();
+    return wrong;
+  }
+
+  /** The link `airband pair` prints, opened, scanned or pasted. What was wrong, in words for him, or nothing. */
+  pair(link: string): string | null {
+    return this.links(this.desk.pair(link.trim()));
+  }
+
+  /** A link the app was opened with: a pairing link is taken as `airband pair` printed it. */
+  opened(uri: string): void {
+    if (uri.length > 0 && isPairingLink(uri)) {
+      this.pair(uri);
+    }
+  }
+
+  forget(computer: string): void {
+    this.links(this.desk.forget(computer));
+  }
+
+  tryDemo(): void {
+    this.desk.openDemo();
+    this.refresh();
+  }
+
+  leaveDemo(): void {
+    this.desk.leaveDemo();
+    this.refresh();
+  }
+
+  setOnboarded(): void {
+    this.onboarded = true;
+    this.prefs.putSync('onboarded', true);
+    this.prefs.flush();
+  }
+
+  keepShowWhole(on: boolean): void {
+    this.showWhole = on;
+    this.prefs.putSync('show.whole', on);
+    this.prefs.flush();
+  }
+
+  /** The core said something changed: drawn on the next turn, once however many times it said so. */
+  refreshSoon(): void {
+    if (this.refreshing) {
+      return;
+    }
+    this.refreshing = true;
+    setTimeout(() => {
+      this.refreshing = false;
+      this.refresh();
+    }, 0);
+  }
+
+  /** Ask the desk what changed, and draw it. */
+  refresh(): void {
+    // what the screen shows is in front of him: read, before it is drawn
+    if (this.front) {
+      this.desk.shown();
+    }
+    const change = this.desk.update();
+    if (change.view !== null) {
+      this.view = change.view;
+    }
+    // an adding that went through: the links it gives are kept as a pairing's are
+    const now = this.desk.joinView();
+    this.join = now;
+    if (now !== null && now.keep) {
+      setTimeout(() => {
+        this.links(this.desk.joinKeep());
+      }, 0);
+    }
+  }
+
+  /** The app came forward, or went away. */
+  setFront(on: boolean): void {
+    if (this.front == on) {
+      return;
+    }
+    this.front = on;
+    setWatching(on);
+    if (on) {
+      this.refresh();
+      this.desk.wakeAsync().catch((e: Error) => log('wake: ' + e.message));
+    } else {
+      // from the phone's own speaker the reading stops when he puts the phone away; through headphones it goes on
+      // (the core decides, from where the sound goes)
+      if (this.desk.putAway(false)) {
+        stopPlaying();
+        this.refresh();
+      }
+    }
+  }
+
+  look(room: string | null, agent: string | null): void {
+    this.desk.look(room, agent);
+    this.refresh();
+  }
+
+  pick(message: string | null): void {
+    this.desk.pick(message);
+    this.refresh();
+  }
+
+  /** Send what he typed. His words back when nothing could take them yet. */
+  send(text: string): string | null {
+    const v = this.view;
+    const back = this.desk.send(text, null, v === null ? null : v.focus.room, v === null ? null : v.focus.agent);
+    this.refresh();
+    return back;
+  }
+
+  /**
+   * The big button: open the microphone, or send what he said. The core says whether the microphone opens or
+   * closes, and opens the phone's audio itself. Nothing is sent because he stopped talking.
+   */
+  talk(re: string | null): void {
+    const v = this.view;
+    if (v === null) {
+      return;
+    }
+    // not while the core says it stays shut: the listening model he chose is getting ready
+    if (v.mic == MicState.Shut && !v.micOpens) {
+      return;
+    }
+    const tap = this.desk.talk(re, v.focus.room, v.focus.agent);
+    if (tap == MicTap.Opened) {
+      this.heard = '';
+      stopPlaying();
+    }
+    this.refresh();
+  }
+
+  /** He took back what he was saying: the microphone closes and nothing is sent. */
+  cancelTalk(): void {
+    this.desk.cancelTalk();
+    this.heard = '';
+    this.refresh();
+  }
+
+  recordToKeyboard(): void {
+    this.desk.recordToKeyboard();
+    this.refresh();
+  }
+
+  inBox(turn: number): void {
+    this.desk.inBox(turn);
+  }
+
+  typing(text: string, agent: string | null): void {
+    this.desk.typing(text, agent);
+    this.refresh();
+  }
+
+  showAgents(open: boolean): void {
+    this.desk.showAgents(open);
+    this.refresh();
+  }
+
+  poke(): void {
+    const v = this.view;
+    this.desk.poke(v === null ? null : v.focus.room);
+    this.refresh();
+  }
+
+  /** Turn reading aloud on or off. Off: the core is told first, so it hands over no more sound. */
+  setCalling(on: boolean): void {
+    this.desk.setCallMode(on);
+    if (!on) {
+      stopPlaying();
+    }
+    this.refresh();
+  }
+
+  dismiss(m: ChatMessage): void {
+    this.call('It was not let go.', this.desk.dismissAsync(m.id));
+  }
+
+  pickSeveral(m: ChatMessage, picks: Array<number>): void {
+    this.call('It was not sent.', this.desk.pickSeveralAsync(m.id, picks));
+  }
+
+  tap(m: ChatMessage, tapped: Tapped): void {
+    this.call('It was not sent.', this.desk.tapAsync(m.id, tapped));
+  }
+
+  unsend(m: ChatMessage): void {
+    this.call('It was not taken back.', this.desk.unsendAsync(m.id));
+  }
+
+  /** His words could not be placed and he has said who they are for, or let them go. */
+  choose(agent: string | null): void {
+    if (agent !== null) {
+      this.desk.choose(agent);
+    } else {
+      this.desk.dropAsk();
+    }
+    this.refresh();
+  }
+
+  chooseAll(): void {
+    this.desk.chooseAll();
+    this.refresh();
+  }
+
+  sendAgain(o: DeskOutgoing): void {
+    this.desk.sendAgain(o.id);
+    this.refresh();
+  }
+
+  discardUnsent(o: DeskOutgoing): void {
+    this.desk.discardUnsent(o.id);
+    this.refresh();
+  }
+
+  discardTake(id: string): void {
+    this.desk.discardTake(id);
+    this.refresh();
+  }
+
+  takeAgain(id: string): void {
+    this.desk.takeAgain(id);
+    this.refresh();
+  }
+
+  /** Fetch what the agent actually wrote; the core keeps it (`view.whole`). */
+  loadFull(m: ChatMessage): void {
+    const unjudged = m.marks.some((k) => k instanceof LineMark_Unjudged);
+    if (!m.long && !unjudged) {
+      return;
+    }
+    this.desk.openWhole(m.id);
+    this.refresh();
+  }
+
+  /** The words of a message whole, once fetched; as it came until then. */
+  whole(m: ChatMessage): string {
+    const v = this.view;
+    if (v === null) {
+      return m.text;
+    }
+    const w = v.whole.get(m.id);
+    if (w !== undefined && w instanceof DeskWhole_Here) {
+      return (w as DeskWhole_Here).text;
+    }
+    return m.text;
+  }
+
+  setChosenWhole(id: string, open: boolean): void {
+    this.chosenWhole.set(id, open);
+  }
+
+  member(id: string): Membership | null {
+    const v = this.view;
+    if (v === null) {
+      return null;
+    }
+    for (const room of v.rooms) {
+      for (const a of room.members) {
+        if (a.id == id) {
+          return new Membership(a, room);
+        }
+      }
+    }
+    return null;
+  }
+
+  reconnect(): void {
+    this.desk.reconnectAsync().catch((e: Error) => log('reconnect: ' + e.message));
+  }
+
+  /** One of the core's calls that may wait on his computer: off ArkTS's thread, what went wrong told in its words. */
+  call(fallback: string, work: Promise<void>): void {
+    work.then(() => {
+      this.refresh();
+    }).catch((e: Error) => {
+      if (e instanceof RadioException) {
+        this.tell(errorWords((e as RadioException).error), NoteLevel.Error);
+      } else {
+        log(fallback + ' ' + e.message);
+        this.tell(fallback, NoteLevel.Error);
+      }
+      this.refresh();
+    });
+  }
+
+  /** The same, with what went wrong (or nothing) handed back. */
+  work(work: Promise<void>, done: (wrong: string | null) => void): void {
+    work.then(() => {
+      this.refresh();
+      done(null);
+    }).catch((e: Error) => {
+      const wrong = e instanceof RadioException ? errorWords((e as RadioException).error) : 'It did not work.';
+      this.refresh();
+      done(wrong);
+    });
+  }
+
+  tell(text: string, level: NoteLevel): void {
+    const shown = new Notice(text, level);
+    this.notice = shown;
+    if (this.noticeTimer >= 0) {
+      clearTimeout(this.noticeTimer);
+    }
+    this.noticeTimer = setTimeout(() => {
+      if (this.notice === shown) {
+        this.notice = null;
+      }
+      this.noticeTimer = -1;
+    }, 6000);
+  }
+}

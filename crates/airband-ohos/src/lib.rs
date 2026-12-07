@@ -11,5 +11,8 @@ mod rt;
 
 #[allow(clippy::all, non_snake_case, unused_unsafe, unused_variables)]
 mod ffi {
-    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/harmony/Generated/ffi.rs"));
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../apps/harmony/Generated/ffi.rs"
+    ));
 }
