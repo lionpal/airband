@@ -10,6 +10,7 @@ import { Palette, Inter, Words, alpha } from '../core/Theme';
 import { AgentBadge, BadgePile, Glyph, PinnedAgent, RoundIcon, StateDot, Unread, frosted } from './Marks';
 import { Mine, Question, Report, TakeBanner, Unsent, WorkingFoot } from './Messages';
 import { Bar } from './Bar';
+import { AgentMenuButton, PutAwayFoot, TeamMenuButton, putAway, scrollToChip } from './ChipMenus';
 import { PasteSheet } from './Onboarding';
 
 /** Poke: set going again whoever has stopped without finishing, with their badges in it. Faint until someone has. */
@@ -91,6 +92,8 @@ struct Chip {
   @Param underlined: boolean = false;
   @Param badge: string | null = null;
   @Param unread: number = 0;
+  /** It opens a menu: a small chevron after its name says so. */
+  @Param opens: boolean = false;
   @Event tapped: () => void = () => {};
 
   build() {
@@ -108,6 +111,11 @@ struct Chip {
         .maxLines(1)
         .padding({ bottom: 3 })
         .border(this.underlined ? { width: { bottom: 2 }, color: Palette.team(this.colour) } : { width: 0 })
+      if (this.opens && this.on) {
+        Glyph($r('app.media.ic_expand_more'), 16, Palette.ground)
+      } else if (this.opens) {
+        Glyph($r('app.media.ic_expand_more'), 16, Palette.ink)
+      }
       if (!this.on) {
         Unread({ count: this.unread })
       }
@@ -125,6 +133,24 @@ struct Chip {
 struct Teams {
   @Param radio: Radio | null = null;
   @Param view: DeskView | null = null;
+  private scroller: Scroller = new Scroller();
+  private chosen: string = '';
+
+  /** The chip for where he is stays in view, however he got there. */
+  @Monitor('view')
+  focusMoved(): void {
+    const v = this.view;
+    if (v === null) {
+      return;
+    }
+    const chosen = v.focus.agent !== null ? 'chip:agent:' + v.focus.agent :
+      (v.focus.room !== null ? 'chip:team:' + v.focus.room : 'chip:all');
+    if (chosen == this.chosen) {
+      return;
+    }
+    this.chosen = chosen;
+    setTimeout(() => scrollToChip(this.getUIContext(), this.scroller, 'chips', 'chips-row', chosen), 50);
+  }
 
   team(): DeskRoom | null {
     const v = this.view!;
@@ -158,23 +184,50 @@ struct Teams {
         }
         .margin({ left: 8, right: 6 })
       }
-      Scroll() {
+      Scroll(this.scroller) {
         Row({ space: 6 }) {
           if (this.team() !== null) {
-            Chip({
-              label: this.team()!.name, on: this.view!.focus.agent === null, dot: this.team()!.state,
-              working: this.team()!.working, colour: this.team()!.colour, underlined: true, unread: this.team()!.unread,
-              tapped: () => this.radio!.look(this.team()!.id, null)
-            })
-            ForEach(this.team()!.members, (a: DeskMember) => {
+            // looked at itself, the team's chip opens its menu (Rename, its colour, a new agent in it)
+            if (this.view!.focus.agent === null && this.view!.teamMenu !== null &&
+              this.view!.teamMenu.room == this.team()!.id) {
+              TeamMenuButton({
+                radio: this.radio, menu: this.view!.teamMenu, team: this.team(), chip: 'chip:team:' + this.team()!.id
+              }) {
+                Chip({
+                  label: this.team()!.name, on: true, dot: this.team()!.state, working: this.team()!.working,
+                  colour: this.team()!.colour, underlined: true, unread: this.team()!.unread, opens: true
+                })
+              }
+            } else {
               Chip({
-                label: a.number_.length > 0 ? a.number_ : a.callsign, on: this.view!.focus.agent == a.id, dot: a.state,
-                badge: a.badge, colour: this.team()!.colour, unread: a.unread,
-                tapped: () => this.radio!.look(this.team()!.id, this.view!.focus.agent == a.id ? null : a.id)
+                label: this.team()!.name, on: this.view!.focus.agent === null, dot: this.team()!.state,
+                working: this.team()!.working, colour: this.team()!.colour, underlined: true, unread: this.team()!.unread,
+                tapped: () => this.radio!.look(this.team()!.id, null)
               })
-            }, (a: DeskMember) => a.id + a.state.toString() + a.unread.toString())
+                .id('chip:team:' + this.team()!.id)
+            }
+            ForEach(this.team()!.members, (a: DeskMember) => {
+              // the one he is looking at opens its own menu (Stop, its settings, Rename, Move to, Take over, Archive,
+              // End), as the core builds it; the team's chip is the way back to all of them
+              if (this.view!.focus.agent == a.id && this.view!.agentMenu !== null && this.view!.agentMenu.agent == a.id) {
+                AgentMenuButton({ radio: this.radio, view: this.view, menu: this.view!.agentMenu, chip: 'chip:agent:' + a.id }) {
+                  Chip({
+                    label: a.number_.length > 0 ? a.number_ : a.callsign, on: true, dot: a.state, badge: a.badge,
+                    colour: this.team()!.colour, unread: a.unread, opens: true
+                  })
+                }
+              } else {
+                Chip({
+                  label: a.number_.length > 0 ? a.number_ : a.callsign, on: this.view!.focus.agent == a.id, dot: a.state,
+                  badge: a.badge, colour: this.team()!.colour, unread: a.unread,
+                  tapped: () => this.radio!.look(this.team()!.id, this.view!.focus.agent == a.id ? null : a.id)
+                })
+                  .id('chip:agent:' + a.id)
+              }
+            }, (a: DeskMember) => a.id + a.state.toString() + a.unread.toString() +
+              (this.view!.focus.agent == a.id ? 'on' : '') + (this.view!.agentMenu !== null ? 'm' : ''))
           } else {
-            Chip({ label: 'all', on: true, tapped: () => this.radio!.look(null, null) })
+            Chip({ label: 'all', on: true, tapped: () => this.radio!.look(null, null) }).id('chip:all')
             ForEach(this.view!.pinned, (pin: DeskPin) => {
               Stack() {
                 PinnedAgent({ pin: pin })
@@ -187,11 +240,14 @@ struct Teams {
                 colour: room.colour, underlined: true,
                 tapped: () => this.radio!.look(this.view!.focus.room == room.id ? null : room.id, null)
               })
+                .id('chip:team:' + room.id)
             }, (room: DeskRoom) => room.id + room.state.toString() + (room.working ? 'w' : ''))
           }
         }
         .padding({ left: this.team() !== null ? 0 : 8, right: 8 })
+        .id('chips-row')
       }
+      .id('chips')
       .scrollable(ScrollDirection.Horizontal)
       .scrollBar(BarState.Off)
       .layoutWeight(1)
@@ -403,7 +459,12 @@ struct Below {
           Empty({ radio: this.radio, view: this.view })
         }
         .layoutWeight(1)
-        Bar({ radio: this.radio, view: this.view })
+        // in the chat of an agent he hid or put away, the way to bring it back instead of the bar
+        if (putAway(this.view)) {
+          PutAwayFoot({ radio: this.radio, view: this.view })
+        } else {
+          Bar({ radio: this.radio, view: this.view })
+        }
       } else {
         Stack({ alignContent: Alignment.Bottom }) {
           List({ space: 14, scroller: this.scroller, initialIndex: rows(this.view!).length - 1 }) {
@@ -456,7 +517,11 @@ struct Below {
               .backgroundColor(frosted(0.5))
               .onClick(() => this.radio!.reconnect())
             }
-            Bar({ radio: this.radio, view: this.view })
+            if (putAway(this.view)) {
+              PutAwayFoot({ radio: this.radio, view: this.view })
+            } else {
+              Bar({ radio: this.radio, view: this.view })
+            }
           }
           .width('100%')
           .linearGradient({

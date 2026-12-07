@@ -436,6 +436,14 @@ export class Radio {
     this.refresh();
   }
 
+  /**
+   * A new agent in a team (a room's id), where its others run: as the team's + in the list of agents starts one.
+   * The menus that offer a new agent all come here.
+   */
+  askNewAgent(room: string): void {
+    this.call('It was not started.', this.desk.newAgentAsync(room, null));
+  }
+
   poke(): void {
     const v = this.view;
     this.desk.poke(v === null ? null : v.focus.room);
