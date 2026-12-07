@@ -17,10 +17,17 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
   look=$(mktemp -d)
   tar -xzf "dist/airband-$version-$target.tar.gz" -C "$look" airband
   signer=$(codesign -d --verbose=2 "$look/airband" 2>&1 | awk -F= '$1 == "Authority" { print $2; exit }')
+  # and notarized: package.sh notarizes only with the App Store Connect key in the environment, and without it
+  # a signed binary went out that a browser's download would not open (0.9.33)
+  source=$(spctl -a -vv -t install "$look/airband" 2>&1 | awk -F= '$1 == "source" { print $2; exit }')
   rm -rf "$look"
   case "$signer" in
     "Developer ID Application:"*) ;;
     *) echo "airband-$version-$target is not signed with the Developer ID certificate; nothing was published" >&2; exit 1 ;;
+  esac
+  case "$source" in
+    "Notarized Developer ID") ;;
+    *) echo "airband-$version-$target is not notarized (Gatekeeper says: ${source:-nothing}): run scripts/package.sh with the App Store Connect key in the environment; nothing was published" >&2; exit 1 ;;
   esac
 done
 scripts/publish-release.sh aarch64-apple-darwin x86_64-apple-darwin
