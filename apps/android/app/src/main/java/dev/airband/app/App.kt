@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
@@ -291,18 +292,24 @@ private fun Blank(radio: Radio, view: DeskView) {
 @Composable
 private fun Unpaired(radio: Radio) {
     val clipboard = LocalClipboardManager.current
+    var scanning by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically)) {
         Text(Words.desk.howToPairBefore + Words.desk.pairCommand + Words.desk.howToPairAfter, color = Palette.quiet, fontSize = 17.sp, textAlign = TextAlign.Center)
-        Box(
-            Modifier.heightIn(min = 52.dp).clip(RoundedCornerShape(16.dp)).background(Palette.ink).clickable {
-                val link = clipboard.getText()?.text
-                if (link.isNullOrBlank()) radio.tell("Copy the link first.", NoteLevel.WARNING) else radio.pair(link)
-            }.padding(horizontal = 26.dp),
-            contentAlignment = Alignment.Center,
-        ) { Text(Words.desk.pasteLink, color = Palette.ground, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) }
-        Text(Words.desk.tryDemo, color = Palette.quiet, fontSize = 15.sp, modifier = Modifier.heightIn(min = 44.dp).clickable { radio.tryDemo() }.padding(12.dp))
+        Row(
+            Modifier.heightIn(min = 52.dp).clip(RoundedCornerShape(16.dp)).background(Palette.ink).clickable { scanning = true }.padding(horizontal = 26.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(Icons.Filled.QrCodeScanner, null, tint = Palette.ground, modifier = Modifier.size(20.dp))
+            Text(Words.scanCode, color = Palette.ground, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Text(Words.pasteLink, color = Palette.quiet, fontSize = 15.sp, modifier = Modifier.heightIn(min = 44.dp).clickable {
+            val link = clipboard.getText()?.text
+            if (link.isNullOrBlank()) radio.tell("Copy the link first.", NoteLevel.WARNING) else radio.pair(link)?.let { radio.tell(it, NoteLevel.ERROR) }
+        }.padding(12.dp))
+        Text(Words.tryDemo, color = Palette.quiet, fontSize = 15.sp, modifier = Modifier.heightIn(min = 44.dp).clickable { radio.tryDemo() }.padding(12.dp))
         radio.notice?.let { (text, level) -> Text(text, color = if (level == NoteLevel.ERROR) Color(0xFFFF453A) else Palette.quiet, fontSize = 13.sp, textAlign = TextAlign.Center) }
     }
+    if (scanning) ScanSheet(radio) { scanning = false }
 }
 
 /// The bottom of the chat: what he is told, who he is answering, and the buttons (FeedView+Bar.swift).

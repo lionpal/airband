@@ -33,6 +33,10 @@ object Palette {
 
 /// The core's words for the screens, the same on every host.
 object Words {
+    /// The app's own words, as the iPhone's (Common/Words.swift).
+    const val scanCode = "Scan code"
+    const val pasteLink = "Paste a link instead"
+    const val tryDemo = "Try the demo"
     val desk = deskWords()
     val feed = feedWords()
     val join = uniffi.airband_radio.joinWords(uniffi.airband_radio.DeviceKind.PHONE)

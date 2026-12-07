@@ -84,6 +84,7 @@ fun Onboarding(radio: Radio, close: () -> Unit) {
     val clipboard = LocalClipboardManager.current
     var wrong by remember { mutableStateOf<String?>(null) }
     var downloads by remember { mutableStateOf<DownloadAsk?>(null) }
+    var scanning by remember { mutableStateOf(false) }
     DisposableEffect(Unit) {
         radio.desk.firstRunOpen(0u); radio.refresh()
         onDispose { radio.desk.firstRunClose(); radio.refresh() }
@@ -106,7 +107,7 @@ fun Onboarding(radio: Radio, close: () -> Unit) {
     }
     // paired on the computer's screen, by the scan or by a link, or in the demo
     LaunchedEffect(run?.done) { if (run?.done == true) finish() }
-    fun scan() = radio.tell("Scanning comes next on Android: paste the link instead.", NoteLevel.INFO)
+    fun scan() { scanning = true }
     fun next() {
         wrong = null
         when (radio.desk.firstRunGo()) {
@@ -116,7 +117,7 @@ fun Onboarding(radio: Radio, close: () -> Unit) {
             FirstRunNext.NOTHING -> {}
         }
     }
-    Column(Modifier.fillMaxSize().background(Palette.ground).systemBarsPadding().imePadding().padding(start = 24.dp, end = 24.dp, bottom = 16.dp)) {
+    if (!scanning) Column(Modifier.fillMaxSize().background(Palette.ground).systemBarsPadding().imePadding().padding(start = 24.dp, end = 24.dp, bottom = 16.dp)) {
         if (run == null) return@Column
         // how far through he is: a bar for each screen
         Row(Modifier.padding(top = 18.dp, bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -153,11 +154,12 @@ fun Onboarding(radio: Radio, close: () -> Unit) {
         Row(Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(min = 30.dp), verticalAlignment = Alignment.CenterVertically) {
             if (run.back) Text("Back", color = Palette.quiet, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { radio.desk.firstRunBack(); radio.refresh() })
             Spacer(Modifier.weight(1f))
-            if (run.paste) Text(Words.desk.pasteLink, color = Palette.quiet, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable {
+            if (run.paste) Text(Words.pasteLink, color = Palette.quiet, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable {
                 wrong = radio.pair(clipboard.getText()?.text ?: "")
             })
         }
     }
+    if (scanning) ScanSheet(radio) { scanning = false }
     downloads?.let { ask ->
         AlertDialog({ downloads = null; leave(null) }, { TextButton({ downloads = null; fetch() }) { Text(ask.button, color = Palette.ink) } },
             dismissButton = { TextButton({ downloads = null; leave(null) }) { Text("Not now", color = Palette.soft) } },
@@ -189,6 +191,6 @@ private fun Computer(radio: Radio, context: Context) {
         }
         Text("It shows how to install airband on that computer, then a code to scan.", color = Palette.soft, fontSize = 15.sp)
         // for someone with no computer to pair yet
-        Text(Words.desk.tryDemo, color = Palette.quiet, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { radio.tryDemo() })
+        Text(Words.tryDemo, color = Palette.quiet, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { radio.tryDemo() })
     }
 }
