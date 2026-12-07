@@ -32,6 +32,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -91,7 +92,12 @@ private sealed interface Page {
     data object Tools : Page
     data object Thanks : Page
     data object Invite : Page
-    data object Clients : Page
+    data object NewAgents : Page
+    data object Accounts : Page
+    data class ComputerAccounts(val station: String, val name: String) : Page
+    data object Connection : Page
+    data object AddComputer : Page
+    data object AddDevice : Page
 }
 
 private val Red = Color(0xFFFF453A)
@@ -116,7 +122,7 @@ fun Settings(radio: Radio, close: () -> Unit) {
             if (page != Page.List) Box(Modifier.align(Alignment.CenterStart).size(44.dp).clip(CircleShape).clickable { pages.removeAt(pages.lastIndex) }, contentAlignment = Alignment.Center) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Palette.ink, modifier = Modifier.size(22.dp))
             }
-            Text(title(page), color = Palette.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.Center))
+            Text(title(radio, page), color = Palette.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.Center))
             if (page == Page.List) Text("Done", color = Palette.signal, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.align(Alignment.CenterEnd).clip(CircleShape).background(Card).clickable(onClick = close).padding(horizontal = 18.dp, vertical = 9.dp))
         }
@@ -131,7 +137,12 @@ fun Settings(radio: Radio, close: () -> Unit) {
             Page.Invite -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
                 JoinShow(radio, uniffi.airband_core.Role.INVITER) { pages.removeAt(pages.lastIndex) }
             }
-            Page.Clients -> ClientsPage(radio)
+            Page.NewAgents -> NewAgentsSettings(radio)
+            Page.Accounts -> AccountsList(radio) { pages.add(Page.ComputerAccounts(it.station, it.name)) }
+            is Page.ComputerAccounts -> ComputerAccountsPage(radio, page.station)
+            Page.Connection -> ConnectionPage(radio)
+            Page.AddComputer -> AddComputerPage(radio, scan = { scanning = true }, close = close)
+            Page.AddDevice -> AddDevicePage(radio, invites = invites(radio), invite = { pages.add(Page.Invite) }, scan = { scanning = true }, close = close)
             Page.Thanks -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 acknowledgments().forEach { Text(it, color = Palette.soft, fontSize = 14.sp) }
             }
@@ -140,15 +151,23 @@ fun Settings(radio: Radio, close: () -> Unit) {
     if (scanning) ScanSheet(radio) { scanning = false }
 }
 
-private fun title(page: Page): String = when (page) {
+private fun title(radio: Radio, page: Page): String = when (page) {
     Page.List -> "Settings"
     is Page.Job -> page.job.title
     Page.Brief -> "Summary instructions"
     Page.Tools -> "Coding agents"
     Page.Thanks -> "Acknowledgments"
     Page.Invite -> Words.join.pairNew
-    Page.Clients -> Words.join.clients
+    Page.NewAgents -> radio.desk.newAgents().title
+    Page.Accounts -> "Accounts"
+    is Page.ComputerAccounts -> page.name
+    Page.Connection -> "Connection"
+    Page.AddComputer -> Words.join.addComputer
+    Page.AddDevice -> Words.join.add
 }
+
+/// He can invite a new device: one of his computers is paired here.
+private fun invites(radio: Radio): Boolean = radio.view?.let { it.stations.isNotEmpty() && !it.demo } ?: false
 
 /// A page a row opens: its headline over its picker, scrolling.
 @Composable
@@ -164,10 +183,10 @@ private fun SettingsList(radio: Radio, open: (Page) -> Unit, scan: () -> Unit, c
     val view = radio.view ?: return
     val settings = view.settings
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
     var forgetting by remember { mutableStateOf<DeskComputer?>(null) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 32.dp)) {
-        // what writes the summaries sits last, right above how it is told to write them
+        // one row for each job the core lists, opening the same picker the first run showed; what writes the
+        // summaries sits last, right above how it is told to write them
         val jobs = settings?.jobs.orEmpty().let { all -> all.filter { it.job != ChoiceJob.READS } + all.filter { it.job == ChoiceJob.READS } }
         Group {
             jobs.forEachIndexed { i, j ->
@@ -177,11 +196,51 @@ private fun SettingsList(radio: Radio, open: (Page) -> Unit, scan: () -> Unit, c
             if (jobs.isNotEmpty()) Line()
             NavRow("Summary instructions") { open(Page.Brief) }
         }
-        Group { NavRow("Coding agents", view.tools.joinToString(", ") { it.name }) { open(Page.Tools) } }
+        Group {
+            NavRow("Coding agents", view.tools.joinToString(", ") { it.name }) { open(Page.Tools) }
+            // what a new agent airband starts is set to, for each coding tool, on all his computers
+            Line()
+            NavRow("New agents") { open(Page.NewAgents) }
+            // the accounts those agents run under, on each computer
+            if (view.paired && !view.demo) {
+                Line()
+                NavRow("Accounts") { open(Page.Accounts) }
+            }
+        }
         Group {
             SwitchRow("Show whole messages", radio.showWhole) { radio.keepShowWhole(it) }
         }
         Footer("Messages read aloud stay short.")
+        // his computers, each with an ✕ to forget it, and the way to pair another under them
+        Heading("Computers")
+        Group {
+            if (view.severalComputers) {
+                MainComputer(radio, view.stations, view.mainComputer)
+                Line()
+            }
+            view.stations.forEach { c ->
+                ComputerRow(c, forgets = !view.demo, pick = { radio.desk.setComputerPicture(c.id, it); radio.refresh() }) { forgetting = c }
+                Line()
+            }
+            // the ways to pair another computer (`airband pair`), on a page of their own
+            ActionRow(Icons.Filled.Add, Words.join.addComputer) { open(Page.AddComputer) }
+            if (view.demo) {
+                Line()
+                Text("Leave the demo", color = Red, fontSize = 17.sp, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { radio.leaveDemo(); close() }.padding(horizontal = 18.dp, vertical = 14.dp))
+            }
+        }
+        if (view.severalComputers) Footer("New agents start here.")
+        // his airband apps (this one, his phones, the Mac and PC apps), and the ways to add another
+        Heading(Words.join.devices)
+        Group {
+            // every one, right here: nothing to open to see them
+            if (view.paired && !view.demo) {
+                ClientsPage(radio, inline = true)
+                Line()
+            }
+            ActionRow(Icons.Filled.Add, Words.join.add) { open(Page.AddDevice) }
+        }
+        if (view.paired && !view.demo) Group { NavRow("Connection") { open(Page.Connection) } }
         if (view.stations.isNotEmpty() && !view.demo) {
             Heading("Experimental")
             Group {
@@ -195,57 +254,11 @@ private fun SettingsList(radio: Radio, open: (Page) -> Unit, scan: () -> Unit, c
                 }
             }
         }
-        // his computers, each with an ✕ to forget it, and the way to pair another under them
-        Heading("Computers")
-        Group {
-            if (view.severalComputers) {
-                MainComputer(radio, view.stations, view.mainComputer)
-                Line()
-            }
-            view.stations.forEach { c ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 18.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(c.name, color = Palette.ink, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    PicturePicker(c) { radio.desk.setComputerPicture(c.id, it); radio.refresh() }
-                    if (!view.demo) Box(Modifier.padding(start = 6.dp).size(28.dp).clip(CircleShape).background(Palette.raised).clickable { forgetting = c }, contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.Close, "Forget ${c.name}", tint = Palette.soft, modifier = Modifier.size(14.dp))
-                    }
-                }
-                Line()
-            }
-            // the camera takes the code `airband pair` shows, and the one another of his airband apps shows
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = scan).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Icon(Icons.Filled.QrCodeScanner, null, tint = Palette.signal, modifier = Modifier.size(26.dp))
-                Text(Words.join.add, color = Palette.signal, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Line()
-            // the other way in, for a link sent to the phone: smaller, under the scan
-            Text(Words.pasteLink, color = Palette.soft, fontSize = 15.sp, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable {
-                val link = clipboard.getText()?.text
-                // an invitation pasted opens the adding where the scanner would
-                if (link.isNullOrBlank()) radio.tell("Copy the link first.", uniffi.airband_radio.NoteLevel.WARNING)
-                else if (radio.pair(link) == null) { if (radio.join != null) scan() else close() }
-            }.padding(horizontal = 18.dp, vertical = 15.dp))
-            // an invitation for a new device to scan, or paste: this one adds it to his computers
-            if (view.stations.isNotEmpty() && !view.demo) {
-                Line()
-                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { open(Page.Invite) }.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Icon(Icons.Outlined.PersonAddAlt, null, tint = Palette.signal, modifier = Modifier.size(26.dp))
-                    Text(Words.join.pairNew, color = Palette.signal, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-            if (view.demo) {
-                Line()
-                Text("Leave the demo", color = Red, fontSize = 17.sp, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { radio.leaveDemo(); close() }.padding(horizontal = 18.dp, vertical = 14.dp))
-            }
-        }
-        if (view.severalComputers) Footer("New agents start here.")
-        Footer(Words.howToPair(" Keep the link private."))
-        if (view.paired && !view.demo) Group { NavRow(Words.join.clients) { open(Page.Clients) } }
         settings?.contact?.let { ways ->
             Heading("Support")
             Group {
                 Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SupportButton(ways.text.label, Modifier.weight(1f)) { text(context, ways.text) }
+                    SupportButton(ways.text.label, Modifier.weight(1f)) { writeTo(context, ways.text) }
                     ways.whatsapp?.let { w -> SupportButton(w.label, Modifier.weight(1f)) { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(w.url))) } }
                 }
             }
@@ -266,12 +279,6 @@ private fun SettingsList(radio: Radio, open: (Page) -> Unit, scan: () -> Unit, c
     }
 }
 
-/// A text to the person who makes airband, in the phone's messages app, written already.
-private fun text(context: android.content.Context, note: ContactNote) {
-    val send = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(note.to))).putExtra("sms_body", note.body)
-    runCatching { context.startActivity(send) }
-}
-
 /// Which computer new agents start on, when he has several.
 @Composable
 private fun MainComputer(radio: Radio, computers: List<DeskComputer>, main: String?) {
@@ -285,19 +292,6 @@ private fun MainComputer(radio: Radio, computers: List<DeskComputer>, main: Stri
         DropdownMenu(open, { open = false }, containerColor = Palette.card) {
             computers.forEach { c -> DropdownMenuItem({ Text(c.name, color = Palette.ink) }, { open = false; radio.desk.setMainComputer(c.id); radio.refresh() }, leadingIcon = { PictureIcon(c.picture, 22.dp) }) }
         }
-    }
-}
-
-/// How a computer is drawn, as he chose it: its picture, with the way to change it.
-@Composable
-private fun PicturePicker(c: DeskComputer, pick: (ComputerPicture) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable { open = true }.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            PictureIcon(c.picture, 26.dp, description = "Picture of ${c.name}")
-            Icon(Icons.Filled.UnfoldMore, null, tint = Palette.soft, modifier = Modifier.padding(start = 6.dp).size(18.dp))
-        }
-        if (open) PictureGrid(c.picture, { open = false }) { open = false; pick(it) }
     }
 }
 
@@ -372,3 +366,12 @@ private fun SupportButton(label: String, modifier: Modifier, tap: () -> Unit) {
         Text(label, color = Palette.signal, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
+
+// The look of Settings, for the pages it opens that are drawn in files of their own.
+internal val SettingsSheet = Sheet
+internal val SettingsCard = Card
+@Composable internal fun SettingsGroup(rows: @Composable ColumnScope.() -> Unit) = Group(rows)
+@Composable internal fun SettingsLine() = Line()
+@Composable internal fun SettingsHeading(text: String) = Heading(text)
+@Composable internal fun SettingsFooter(text: String) = Footer(text)
+@Composable internal fun SettingsFooter(text: androidx.compose.ui.text.AnnotatedString) = Footer(text)

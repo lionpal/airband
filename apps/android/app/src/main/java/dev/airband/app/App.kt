@@ -121,8 +121,9 @@ fun App(radio: Radio) {
             Settings(radio) { settings = false }
             return@MaterialTheme
         }
-        // the New agent card: a page over the chat
+        // the New agent card, and one computer's accounts opened from a line: each a page over the chat
         radio.newAgentAsk?.let { NewAgentCard(radio, it.room); return@MaterialTheme }
+        radio.accountsAsked?.let { AccountsSheet(radio, it); return@MaterialTheme }
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(Palette.ground).systemBarsPadding().imePadding()) {
             // a wide screen (an unfolded phone, a tablet): the teams and agents stay open down the left, and the
             // chat has the rest, as on an iPad

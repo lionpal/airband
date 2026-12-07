@@ -251,6 +251,7 @@ fun ChoicePicker(radio: Radio, job: ChoiceJob, mode: ChoiceMode) {
             }
         }
         MoreServices(more) { more = true }
+        ContactRow(radio.view?.settings?.jobs?.firstOrNull { it.job == job }?.contact)
         wrong?.let { Text(it, color = Red, fontSize = 13.sp) }
     }
     asking?.let { c ->
@@ -276,5 +277,6 @@ fun ToolsPicker(radio: Radio, single: Boolean) {
                 radio.desk.setTools(now); radio.refresh()
             })
         }
+        ContactRow(settings.toolsContact)
     }
 }
