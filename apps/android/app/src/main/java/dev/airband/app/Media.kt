@@ -6,6 +6,24 @@ package dev.airband.app
 // size it is drawn, so a row of screenshots costs little memory.
 
 import android.content.ActivityNotFoundException
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.core.content.ContextCompat
+import uniffi.airband_radio.ButtonWords
+import uniffi.airband_radio.labelWords
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -130,15 +148,39 @@ object PictureLoader {
         cache.put(key, bitmap)
         return bitmap
     }
+
+    /// The picture's size in pixels, turned the way it is seen, read from the file's header alone.
+    fun pixels(path: String): Pair<Int, Int>? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0) return null
+        val turned = runCatching { androidx.exifinterface.media.ExifInterface(path).rotationDegrees % 180 != 0 }.getOrDefault(false)
+        return if (turned) bounds.outHeight to bounds.outWidth else bounds.outWidth to bounds.outHeight
+    }
+
+    /// Of two files of the same picture, the one with more pixels; either, when there is only one.
+    fun sharper(a: String?, b: String?): String? {
+        if (a == null || b == null) return a ?: b
+        fun long(path: String) = pixels(path)?.let { max(it.first, it.second) } ?: 0
+        return if (long(b) > long(a)) b else a
+    }
+
+    /// The long side a picture is decoded at full screen: as large as it was sent, up to this.
+    const val fullSide = 4096
 }
 
-/// One picture at a given size: grey until it has been fetched and decoded.
+/// One picture at a given size: grey until it has been fetched and decoded. `full`: full screen, the sharpest copy
+/// there is, the phone's or his computer's (`pictureFile`).
 @Composable
-fun PictureImage(radio: Radio, m: ChatMessage, p: ChatPicture, side: Int, fill: Boolean = true, modifier: Modifier = Modifier) {
-    // one of his own: the phone's picture of it; otherwise fetched from his computer
-    LaunchedEffect(p.id) { if (p.onPhone == null) radio.loadPicture(m, p) }
-    val path = p.onPhone ?: radio.pictureFiles[p.id]
-    val image by produceState<Bitmap?>(null, path, side) { value = path?.let { withContext(Dispatchers.IO) { PictureLoader.image(it, side) } } }
+fun PictureImage(radio: Radio, m: ChatMessage, p: ChatPicture, side: Int, fill: Boolean = true, modifier: Modifier = Modifier, full: Boolean = false) {
+    // one of his own: the phone's picture of it; otherwise fetched from his computer. Full screen, his computer's
+    // copy is fetched too, and the sharper of the two shown
+    LaunchedEffect(p.id) { if (p.onPhone == null || full) radio.loadPicture(m, p) }
+    val here = p.onPhone
+    val fetched = radio.pictureFiles[p.id]
+    val image by produceState<Bitmap?>(null, here, fetched, side) {
+        value = withContext(Dispatchers.IO) { (if (full) PictureLoader.sharper(here, fetched) else here ?: fetched)?.let { PictureLoader.image(it, side) } }
+    }
     Box(modifier, contentAlignment = Alignment.Center) {
         val shown = image
         if (shown != null) Image(shown.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = if (fill) ContentScale.Crop else ContentScale.Fit)
@@ -146,6 +188,25 @@ fun PictureImage(radio: Radio, m: ChatMessage, p: ChatPicture, side: Int, fill: 
             Box(Modifier.fillMaxSize().background(Palette.raised))
             Icon(Icons.Outlined.Image, null, tint = Palette.quiet, modifier = Modifier.size(20.dp))
         }
+    }
+}
+
+/// The sharpest file of this picture on the phone: the photo he sent from here, or the copy fetched from his
+/// computer. Reads the files' headers: for a tap, not for drawing.
+fun pictureFile(radio: Radio, p: ChatPicture): String? = PictureLoader.sharper(p.onPhone, radio.pictureFiles[p.id])
+
+/// Something to do once the microphone is allowed: at once when it is, or once he allows it.
+@Composable
+fun rememberWithMic(radio: Radio): (() -> Unit) -> Unit {
+    val context = LocalContext.current
+    var after by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) after?.invoke() else radio.tell("Allow the microphone for airband in Settings to talk.", uniffi.airband_radio.NoteLevel.WARNING)
+        after = null
+    }
+    return { then ->
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) then()
+        else { after = then; ask.launch(Manifest.permission.RECORD_AUDIO) }
     }
 }
 
@@ -198,38 +259,134 @@ fun PictureStrip(radio: Radio, m: ChatMessage, height: Dp, still: Boolean = fals
 }
 
 /// Full screen: swipe between a message's pictures, pinch or double-tap to zoom, drag to move around; a tap, or a
-/// drag up or down, closes it. The talk button is here too: what he says about it goes to the agent that sent it.
+/// drag up or down, closes it. Its buttons are in bars of their own above and below the picture, never over it: a
+/// screenshot has buttons of its own. Above, Close and the pen; below, the microphone and the keyboard, each of which
+/// puts the picture (with his lines, when he drew) in the tray and starts his message about it.
 @Composable
 private fun PictureViewer(radio: Radio, m: ChatMessage, start: String, close: () -> Unit) {
-    BackHandler(onBack = close)
+    val context = LocalContext.current
     val pages = rememberPagerState(m.pictures.indexOfFirst { it.id == start }.coerceAtLeast(0)) { m.pictures.size }
     var pull by remember { mutableFloatStateOf(0f) }
+    // the file of the picture he is drawing on, once he turned the pen on
+    var marking by remember { mutableStateOf<String?>(null) }
     val away = min(abs(pull) / 700f, 1f)
-    val listening = radio.view?.mic.let { it == uniffi.airband_radio.MicState.OPEN || it == uniffi.airband_radio.MicState.REPLY }
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 1f - 0.75f * away))) {
-        HorizontalPager(pages, Modifier.fillMaxSize()) { i ->
-            val p = m.pictures[i]
-            val video = p.video
-            if (video != null) VideoPage(radio, m, p, video, pages.currentPage == i, { pull = it }, close)
-            else Zoomable(radio, m, p, { pull = it }, close)
-        }
-        Box(Modifier.systemBarsPadding().align(Alignment.TopEnd).padding(end = 10.dp, top = 4.dp).size(52.dp).alpha(1f - away).clickable(onClick = close), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(38.dp).background(Color.White.copy(alpha = 0.18f), CircleShape), contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.Close, "Close", tint = Color.White, modifier = Modifier.size(18.dp))
+    val withMic = rememberWithMic(radio)
+    // the picture shown, when it is a picture (not a video) the phone has a file of
+    val shown = m.pictures.getOrNull(pages.currentPage)
+    val drawable = shown?.takeIf { it.video == null && (it.onPhone != null || radio.pictureFiles[it.id] != null) }
+
+    /// The microphone or the keyboard: the picture in the tray as an upload (`drawn`, with his lines, when he drew),
+    /// the viewer closed, and the microphone open or the box up. Nothing is sent until he sends. An agent's picture:
+    /// his words answer its line. One of his own: they go where his pick says.
+    fun reply(way: ViewerReply.Way, drawn: ByteArray?) {
+        if (drawn != null) Attaching.addPicture(radio, context, drawn, m.id)
+        else (marking ?: drawable?.let { pictureFile(radio, it) })?.let { Attaching.addPictureFile(radio, context, it, m.id) }
+        val re = if (m.his) null else m.id
+        close()
+        when (way) {
+            ViewerReply.Way.TALK -> withMic { radio.talk(re) }
+            ViewerReply.Way.TYPE -> {
+                re?.let { radio.pick(it) }
+                // once the viewer has gone: the box takes the keyboard only when nothing covers it
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ radio.typeNow = true }, 400)
             }
         }
-        Column(Modifier.systemBarsPadding().align(Alignment.BottomCenter).padding(bottom = 26.dp).alpha(1f - away), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (listening) radio.hearing.ifEmpty { "listening" } else "tell ${m.from}", color = Color.White.copy(alpha = 0.7f), fontSize = 14.sp, fontWeight = FontWeight.Medium,
-                maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))
-            Box(Modifier.size(76.dp).clip(CircleShape).background(if (listening) Palette.signal else Palette.ink).clickable { radio.talk(re = m.id) }, contentAlignment = Alignment.Center) {
-                Icon(if (listening) Icons.Filled.ArrowUpward else Icons.Filled.Mic, if (listening) "Send what you said" else "Talk to ${m.from} about this picture", tint = Palette.ground, modifier = Modifier.size(30.dp))
+    }
+
+    // with the pen on: that picture alone, drawn on; Done puts the picture with his lines in the tray
+    marking?.let { path ->
+        MarkupScreen(radio, path, drawing = true, close = close, reply = ViewerReply(m) { way, drawn -> reply(way, drawn) }) { drawn ->
+            Attaching.addPicture(radio, context, drawn, m.id)
+        }
+        return
+    }
+    BackHandler(onBack = close)
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.alpha(1f - away)) {
+            ViewerTopBar(close) {
+                if (drawable != null) Box(Modifier.clickable { marking = pictureFile(radio, drawable) }) { ViewerGlyph(Icons.Filled.Edit, "Draw") }
+            }
+        }
+        // the pictures, between the bars and inside them only
+        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(Color.Black.copy(alpha = 1f - 0.75f * away))) {
+            HorizontalPager(pages, Modifier.fillMaxSize()) { i ->
+                val p = m.pictures[i]
+                val video = p.video
+                if (video != null) VideoPage(radio, m, p, video, pages.currentPage == i, { pull = it }, close)
+                else Zoomable(radio, m, p, pages.currentPage == i, { pull = it }, close)
+            }
+        }
+        Box(Modifier.alpha(1f - away)) {
+            ViewerReplyBar(radio, ViewerReply(m) { way, _ -> reply(way, null) }, dots = if (m.pictures.size > 1) m.pictures.size to pages.currentPage else null)
+        }
+    }
+}
+
+/// What the microphone and the keyboard under a picture do: start his message about it, to whom it was from.
+/// `drawn`: the picture with his lines, when he drew on it; nothing for the picture as it is.
+class ViewerReply(val to: ChatMessage, val start: (Way, ByteArray?) -> Unit) {
+    enum class Way { TALK, TYPE }
+}
+
+/// A round symbol in a picture's bar, raised as the app's small buttons are, with a finger's worth around it to hit.
+/// On: light, as a switch that is on.
+@Composable
+fun ViewerGlyph(icon: ImageVector, description: String, on: Boolean = false) {
+    Box(Modifier.size(50.dp, 52.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(40.dp).background(if (on) Palette.ink else Palette.raised, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, description, tint = if (on) Palette.ground else Palette.ink, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+/// The bar above a picture shown full screen: a solid strip of its own, so its buttons are never taken for the
+/// picture's. Close on the left, the picture's tools on the right.
+@Composable
+fun ViewerTopBar(close: () -> Unit, tools: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().background(Palette.ground)) {
+        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.clickable(onClick = close)) { ViewerGlyph(Icons.Filled.Close, "Close") }
+            Spacer(Modifier.weight(1f))
+            tools()
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.raised))
+    }
+}
+
+/// The bar under a picture shown full screen: the microphone, and the keyboard to its right. With several pictures,
+/// which one is shown, above them.
+@Composable
+fun ViewerReplyBar(radio: Radio, reply: ViewerReply, dots: Pair<Int, Int>? = null) {
+    val view = radio.view
+    val listening = view?.mic.let { it == uniffi.airband_radio.MicState.OPEN || it == uniffi.airband_radio.MicState.REPLY }
+    // the listening model he chose is getting ready and nothing else can hear him: it opens nothing, and looks it
+    val waiting = view != null && !view.micOpens && !listening
+    val talk = if (reply.to.his) labelWords(ButtonWords.TALK) else "Talk to ${reply.to.from} about this picture"
+    Column(Modifier.fillMaxWidth().background(Palette.ground)) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.raised))
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(top = 12.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            dots?.let { (count, shown) ->
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    repeat(count) { i -> Box(Modifier.size(7.dp).background(Palette.ink.copy(alpha = if (i == shown) 0.9f else 0.3f), CircleShape)) }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                // as wide as the keyboard, so the microphone is in the middle
+                Spacer(Modifier.size(56.dp))
+                Box(
+                    Modifier.size(76.dp).clip(CircleShape).background(if (waiting) Palette.raised else Palette.ink).clickable(enabled = !waiting) { reply.start(ViewerReply.Way.TALK, null) },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Filled.Mic, talk, tint = if (waiting) Palette.soft else Palette.ground, modifier = Modifier.size(30.dp)) }
+                Box(Modifier.size(56.dp).clip(CircleShape).background(Palette.raised).clickable { reply.start(ViewerReply.Way.TYPE, null) }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Keyboard, "Type", tint = Palette.ink, modifier = Modifier.size(22.dp))
+                }
             }
         }
     }
 }
 
 /// A drag up or down that takes the page away: past a little way, or flung, it closes.
-private fun Modifier.pullAway(enabled: () -> Boolean, pull: (Float) -> Unit, close: () -> Unit): Modifier = pointerInput(Unit) {
+fun Modifier.pullAway(enabled: () -> Boolean, pull: (Float) -> Unit, close: () -> Unit): Modifier = pointerInput(Unit) {
     var dragged = 0f
     detectVerticalDragGestures(
         onDragStart = { dragged = 0f },
@@ -243,25 +400,37 @@ private fun Modifier.pullAway(enabled: () -> Boolean, pull: (Float) -> Unit, clo
     }
 }
 
+/// One picture full screen. Pinched, or zoomed in, it is the picture's own to move; one finger at its whole size is
+/// left to the pages (sideways) and to the drag that takes it away (up or down).
 @Composable
-private fun Zoomable(radio: Radio, m: ChatMessage, p: ChatPicture, pull: (Float) -> Unit, close: () -> Unit) {
+private fun Zoomable(radio: Radio, m: ChatMessage, p: ChatPicture, current: Boolean, pull: (Float) -> Unit, close: () -> Unit) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var dragged by remember { mutableFloatStateOf(0f) }
+    // it is not the page shown any more: back to its whole size
+    LaunchedEffect(current) { if (!current) { scale = 1f; offset = Offset.Zero } }
     PictureImage(
-        radio, m, p, 1600, fill = false,
+        radio, m, p, PictureLoader.fullSide, fill = false, full = true,
         modifier = Modifier.fillMaxSize()
             .pointerInput(Unit) {
                 detectTapGestures(
                     onDoubleTap = { scale = if (scale > 1f) 1f else 2.5f; offset = Offset.Zero },
+                    // one tap anywhere closes it
                     onTap = { close() },
                 )
             }
-            // zoomed in, a drag moves the picture; not zoomed, a drag up or down takes it away
             .pointerInput(Unit) {
-                detectTransformGestures(panZoomLock = true) { _, pan, zoom, _ ->
-                    scale = (scale * zoom).coerceIn(1f, 6f)
-                    offset = if (scale > 1f) offset + pan else Offset.Zero
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent()
+                        val pinch = event.changes.count { it.pressed } > 1
+                        if (pinch || scale > 1f) {
+                            scale = (scale * event.calculateZoom()).coerceIn(1f, 6f)
+                            offset = if (scale > 1f) offset + event.calculatePan() else Offset.Zero
+                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
                 }
             }
             .then(if (scale <= 1f) Modifier.pullAway({ scale <= 1f }, { dragged = it; pull(it) }, close) else Modifier)
@@ -320,7 +489,7 @@ private fun VideoPage(radio: Radio, m: ChatMessage, p: ChatPicture, video: ChatV
                 else -> {}
             }
         }
-        if (player != null) Row(Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 150.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (player != null) Row(Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(44.dp).clickable { toggle() }, contentAlignment = Alignment.Center) {
                 Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(24.dp))
             }
