@@ -193,20 +193,30 @@ class Radio private constructor(context: Context) : DeskHost {
         // not while the core says it stays shut: the listening model he chose is getting ready
         if (v.mic == uniffi.airband_radio.MicState.SHUT && !v.micOpens) return
         // `re`: he is looking at something of one agent's (a picture, say) and this is about that
-        val tap = desk.talk(re, v.focus.room, v.focus.agent)
-        if (tap == uniffi.airband_radio.MicTap.OPENED) { hearing = ""; sound.stopPlaying() }
+        follow(desk.talk(re, v.focus.room, v.focus.agent))
+    }
+
+    /// What the core said of a tap: opened, the speaker stops; closed, the microphone stops here, which ends what he
+    /// said and has it heard (the core waits for that, as the iPhone's closeMic).
+    private fun follow(tap: uniffi.airband_radio.MicTap) {
+        when (tap) {
+            uniffi.airband_radio.MicTap.OPENED -> { hearing = ""; sound.stopPlaying() }
+            uniffi.airband_radio.MicTap.CLOSED -> sound.recordStop()
+            else -> {}
+        }
         refresh()
     }
 
     /// He took back what he was saying: the microphone closes and nothing is sent.
     fun cancelTalk() {
         desk.cancelTalk()
+        sound.recordStop()
         hearing = ""
         refresh()
     }
 
     /// He took the microphone's words to the keyboard: it closes, and what he said comes to the box once made out.
-    fun recordToKeyboard() { desk.recordToKeyboard(); refresh() }
+    fun recordToKeyboard() = follow(desk.recordToKeyboard())
     /// What he said is in the box: the core lets go of its recording.
     fun inBox(turn: ULong) = desk.inBox(turn)
     /// The box holds this, for this agent: the core decides the lists above it ("/" and "@").
