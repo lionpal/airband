@@ -11,6 +11,7 @@ import { AgentBadge, BadgePile, Glyph, PinnedAgent, RoundIcon, StateDot, Unread,
 import { Mine, Question, Report, TakeBanner, Unsent, WorkingFoot } from './Messages';
 import { Bar } from './Bar';
 import { PasteSheet } from './Onboarding';
+import { ZeroAgents } from './NewAgent';
 
 /** Poke: set going again whoever has stopped without finishing, with their badges in it. Faint until someone has. */
 @ComponentV2
@@ -203,7 +204,7 @@ struct Teams {
         }
         .margin({ right: 10 })
         .accessibilityText(Words.feed.newAgent)
-        .onClick(() => this.radio!.call('It was not started.', this.radio!.desk.newAgentAsync(this.team()!.id, null)))
+        .onClick(() => this.radio!.askNewAgent(this.team()!.id))
       }
     }
     .width('100%')
@@ -217,11 +218,23 @@ struct Empty {
   @Param radio: Radio | null = null;
   @Param view: DeskView | null = null;
 
+  /**
+   * Paired, every computer heard from, and no agent anywhere, on the chat of everyone: the way to start one. Not
+   * while what he sent or said is still to be dealt with, or a notification he opened is being found.
+   */
+  noAgents(): boolean {
+    const v = this.view!;
+    return v.noAgents && v.focus.room === null && v.focus.agent === null && v.sending.length == 0 &&
+      v.takes.length == 0 && v.opening === null;
+  }
+
   build() {
     Column({ space: 10 }) {
       if (this.view!.connecting) {
         LoadingProgress().width(32).height(32).color(Palette.quiet)
         Text(Words.desk.connecting).fontSize(17).fontFamily(Inter.semibold).fontColor(Palette.quiet)
+      } else if (this.view!.online && this.noAgents()) {
+        ZeroAgents({ radio: this.radio })
       } else if (this.view!.online) {
         Text(this.view!.noAgents ? Words.feed.noAgents : Words.desk.noMessages)
           .fontSize(17).fontFamily(Inter.semibold).fontColor(Palette.quiet).textAlign(TextAlign.Center)

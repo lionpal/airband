@@ -2,7 +2,7 @@
 // shows, and who hears what he says next. Each row carries the same dot as the teams bar. Hold an agent for what can
 // be done with it; Settings stays at the foot.
 import {
-  AgentState, CodingTool, DeskArchived, DeskMember, DeskRoom, DeskTeamPick_New, DeskTeamPick_Room, DeskView
+  AgentState, DeskArchived, DeskMember, DeskRoom, DeskTeamPick_New, DeskTeamPick_Room, DeskView
 } from '../core/airband_radio';
 import { Radio } from '../core/Radio';
 import { Palette, Inter, alpha } from '../core/Theme';
@@ -122,10 +122,6 @@ export struct Drawer {
     this.close();
   }
 
-  newAgent(room: DeskRoom, tool: CodingTool | null): void {
-    this.radio!.call('It was not started.', this.radio!.desk.newAgentAsync(room.id, tool));
-  }
-
   pin(a: DeskMember): void {
     const d = this.radio!.desk;
     this.radio!.call('It was not pinned.', a.pinned ? d.unpinAsync(a.id) : d.pinAsync(a.id));
@@ -179,12 +175,6 @@ export struct Drawer {
       });
     }
     return items;
-  }
-
-  teamTools(room: DeskRoom): Array<MenuElement> {
-    return this.view!.tools.map((t: CodingTool): MenuElement => {
-      return { value: t.name, action: () => this.newAgent(room, t) };
-    });
   }
 
   rename(): void {
@@ -302,18 +292,13 @@ export struct Drawer {
                       }
                     })
                       .bindContextMenu(this.teamMenu(room), ResponseType.LongPress)
-                    // a new agent for this team: one tap starts it where the team's others run
+                    // a new agent for this team: the New agent card, filled in as the team has it
                     Stack() {
                       RoundIcon($r('app.media.ic_add'), 34, 17, Palette.ink)
                     }
                     .margin({ right: 6 })
                     .accessibilityText('New agent in ' + room.name)
-                    .onClick(() => {
-                      if (this.view!.tools.length <= 1) {
-                        this.newAgent(room, null);
-                      }
-                    })
-                    .bindMenu(this.view!.tools.length > 1 ? this.teamTools(room) : [])
+                    .onClick(() => this.radio!.askNewAgent(room.id))
                   }
                   .margin({ top: 4 })
                   ForEach(room.members, (a: DeskMember) => {
@@ -340,6 +325,18 @@ export struct Drawer {
                     }
                   }, (a: DeskMember) => a.id + a.state.toString() + (a.pinned ? 'p' : '') + (a.doing ?? ''))
                 }, (room: DeskRoom) => room.id + room.name + room.members.length.toString() + room.state.toString())
+                // the New agent card, filled from the team he is in, if any
+                if (this.view.online) {
+                  Row({ space: 10 }) {
+                    Glyph($r('app.media.ic_add'), 18, Palette.soft)
+                    Text('New agent').fontSize(16).fontFamily(Inter.medium).fontColor(Palette.soft)
+                  }
+                  .width('100%')
+                  .constraintSize({ minHeight: 44 })
+                  .margin({ top: 6 })
+                  .padding({ left: 14, right: 14 })
+                  .onClick(() => this.radio!.askNewAgent(this.view!.focus.room))
+                }
                 this.putAway('Archived', this.view.archived, this.archivedOpen, 14, () => {
                   this.archivedOpen = !this.archivedOpen;
                 })
