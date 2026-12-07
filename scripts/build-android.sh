@@ -4,8 +4,9 @@
 #   scripts/build-android.sh              a debug build of both stores' apps (Play and Huawei)
 #   scripts/build-android.sh --release    signed release bundles, for the stores
 #   scripts/build-android.sh --core       the core and its Kotlin module alone
-#   ORT_WEBGPU=<folder> scripts/build-android.sh ...   with the listening model on the phone's GPU (see
-#                                         scripts/build-onnxruntime-android.sh)
+# The listening model runs on the phone's GPU where it can (WebGPU, the CPU where it fails): that takes ONNX Runtime
+# built from source with WebGPU, by scripts/build-onnxruntime-android.sh, in ORT_WEBGPU or else
+# ~/.cache/airband/ortbuild. A release needs it; a debug build without it uses the downloaded ONNX Runtime, CPU only.
 # Needs: Rust with the aarch64-linux-android and x86_64-linux-android targets, cargo-ndk, the Android SDK
 # (ANDROID_HOME) with its NDK, and a JDK 17 or newer (JAVA_HOME).
 set -e
@@ -25,6 +26,12 @@ features="--features phonon-onnx"
 generated=apps/android/Generated
 rm -rf "$generated" && mkdir -p "$generated"
 # Android 8 (API 26), as the app's minSdk: arm64 for phones, x86_64 for the emulator on a PC
+[ -n "$ORT_WEBGPU" ] || ORT_WEBGPU="$HOME/.cache/airband/ortbuild"
+if [ ! -d "$ORT_WEBGPU/arm64-v8a/Release" ] || [ ! -d "$ORT_WEBGPU/x86_64/Release" ]; then
+  [ "$1" = "--release" ] && { echo "no ONNX Runtime with WebGPU in $ORT_WEBGPU: build it with scripts/build-onnxruntime-android.sh $ORT_WEBGPU" >&2; exit 1; }
+  echo "no ONNX Runtime with WebGPU in $ORT_WEBGPU: listening on the CPU only in this build" >&2
+  ORT_WEBGPU=
+fi
 if [ -z "$ORT_WEBGPU" ]; then
   cargo ndk -t arm64-v8a -t x86_64 -P 26 -o "$generated/jniLibs" build --release -p airband-radio $features
 else
