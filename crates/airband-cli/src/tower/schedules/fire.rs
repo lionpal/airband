@@ -157,7 +157,7 @@ async fn start_fresh(app: &Arc<App>, s: &Schedule, run: &mut Run, words: &str) -
     let new = {
         let cfg = app.cfg();
         let l = cfg.launchers.get(launcher.as_str()).cloned().ok_or_else(|| format!("no launcher called {} is configured", launcher.as_str()))?;
-        crate::tower::defaults::for_launcher(app, launcher.as_str(), &l, &Default::default())?
+        crate::tower::defaults::for_launcher(app, launcher.as_str(), &l, &s.settings.iter().map(|(k, v)| (k.clone(), Some(v.clone()))).collect())?
     };
     let agent = held::start(app, launcher.as_str(), &s.cwd, new, words, &line).await.map_err(|e| e.to_string())?;
     // an agent in memory that keeps its session runs in this one from now on

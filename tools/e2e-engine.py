@@ -97,7 +97,8 @@ with Suite("engine") as s:
     tower.start()
     deliver = ["--deliver-command", json.dumps([sys.executable, AGENT, "deliver", BIN, "shopper", shop, got])]
     tower.run("report", "--id", "shopper", "--harness", "stand-in", "--cwd", shop, *deliver, "said", "Ready.")
-    callsign = until(lambda: next((a.get("callsign") for a in tower.roster() if a.get("id") == "shopper"), None))
+    sign = until(lambda: next((a.get("callsign") for a in tower.roster() if a.get("id") == "shopper"), None))
+    callsign = f"{sign['project']} {sign['number']}"
 
     with s.section("an agent written into memory runs only once the user allows it"):
         tools, _ = mcp(tower, "shopper")

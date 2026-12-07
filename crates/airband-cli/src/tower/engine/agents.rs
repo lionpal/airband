@@ -265,6 +265,10 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
         }
         match triggers(app, doc, &head, &seen.bound, allowed_at) {
             Ok((triggers, agent)) => {
+                // the session it runs in is kept, so it is carried on once it has ended
+                if let Some(a) = agent.as_deref().filter(|a| seen.bound.get(&entry.name).map(String::as_str) != Some(*a)) {
+                    bind(app, &entry.name, a).await;
+                }
                 held.insert(entry.name.clone());
                 entry.state = AgentState::Here;
                 entry.agent = agent;
@@ -296,7 +300,10 @@ fn triggers(app: &App, doc: &airband_core::engine::Doc, head: &AgentHead, bound:
     let agent = match session {
         "fresh" => None,
         "keep" | "" => bound.get(&name).cloned(),
-        callsign => app.read().sessions.iter().find(|s| s.callsign.text() == callsign).map(|s| s.agent.id.clone()).or_else(|| bound.get(&name).cloned()),
+        callsign => {
+            let found = app.read().sessions.iter().find(|s| s.callsign.text() == callsign || s.agent.id.as_str() == callsign).map(|s| s.agent.id.clone());
+            Some(found.or_else(|| bound.get(&name).cloned()).ok_or_else(|| format!("no agent called {callsign} is on the radio here"))?)
+        }
     };
     let harness = head.harness.clone().filter(|h| !h.trim().is_empty()).unwrap_or_else(|| USUAL_HARNESS.to_string());
     // besides its own triggers, each runs when asked to (`run_agent`)
@@ -325,6 +332,7 @@ fn triggers(app: &App, doc: &airband_core::engine::Doc, head: &AgentHead, bound:
             last_run: None,
             last_ended: None,
             agent_file: Some(doc.path.clone()),
+            settings: head.settings.clone(),
         });
     }
     Ok((out, agent))

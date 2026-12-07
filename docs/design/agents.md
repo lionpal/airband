@@ -25,6 +25,9 @@ also = ["laptop"]                 # those that take it over, in order, while hom
 harness = "claude-code"           # its coding tool (the usual)
 session = "keep"                  # keep (one session of its own), fresh (a new one each run), or an agent's name
 
+[settings]                        # the coding tool's own settings for a session started for it
+model = "sonnet"
+
 [[when]]
 every = 120                       # or cron = "0 9 * * 1-5", at = "2026-12-08 09:00", on = "run.failed"
 gate = "scripts/anything-new.sh"  # optional: exit 0 wakes it with what it printed, 1 means nothing to do
@@ -64,11 +67,23 @@ for the next run, which gets them all.
 
 ## 4. Memory, on every computer
 
-Memory is the markdown in `~/.airband/memory`, read and written with any tool. Every computer with the engine on
-keeps a full copy. Each change is a version, and the newest version of a file (by time, then computer) wins
-everywhere, a removed file included. `recall` searches it (SQLite full-text search, best passages first) along
-with the newest events. Memory is short text: notes, briefs, ledgers, charters. Agents keep it current by
-rewriting, and a charter can ask for compaction ("keep brief.md under 500 words").
+Memory is the markdown in `~/.airband/memory`. Every computer with the engine on keeps a full copy. Each change
+is a version, and the newest version of a file (by time, then computer) wins everywhere, a removed file included.
+`recall` searches it (SQLite full-text search, best passages first) along with the newest events.
+
+Memory belongs to the agents defined in it, and there is no permission system. An agent keeps its own memory in
+`<name>/`, rewriting rather than appending, and its charter can ask for compaction ("keep brief.md under 500
+words"). Every other agent, a worker included, reads memory but does not write it. A worker is an ordinary
+session that does what it is given, on whatever tool and model suits the work. It reports in its answer or with
+an event, and the agent that oversees it decides what is remembered.
+
+## Any coding tool
+
+Nothing here belongs to one tool. An agent's file names its tool (`harness`: Claude Code, Codex, Gemini, any tool
+airband has an adapter and a launcher for) and that tool's own settings. A run reaches it the way airband reaches
+any agent: as plain words, delivered by its adapter. The tools an agent uses (`engine`, `publish_event`,
+`recall`, `ask_user`) are MCP tools, which every such tool loads. A lead on one tool can oversee workers on
+others.
 
 ## 5. A home, and taking over
 

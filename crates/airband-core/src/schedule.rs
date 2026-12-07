@@ -123,6 +123,9 @@ pub struct Schedule {
     /// The agent's file in memory this trigger is one of ([`crate::engine`]): its charter is told with each run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_file: Option<String>,
+    /// The coding tool's settings for a session started for it (model, effort, mode), by the tool's own ids.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub settings: std::collections::BTreeMap<String, String>,
 }
 
 impl Schedule {

@@ -56,7 +56,7 @@ fn a_cron_runs_next_at_its_next_matching_minute_in_local_time() {
 
 #[test]
 fn every_counts_from_the_end_of_the_last_run_and_waits_while_one_is_open() {
-    let s = Schedule { id: "s".into(), name: "n".into(), when: When::Every { minutes: 10 }, prompt: String::new(), prompt_file: None, gate: None, agent: None, callsign: String::new(), harness: String::new(), cwd: String::new(), fresh: false, within_minutes: 60, state: ScheduleState::On, made_by: String::new(), asker: None, made_at: 100, allowed_at: Some(200), last_run: Some(1000), last_ended: Some(1500), agent_file: None };
+    let s = Schedule { id: "s".into(), name: "n".into(), when: When::Every { minutes: 10 }, prompt: String::new(), prompt_file: None, gate: None, agent: None, callsign: String::new(), harness: String::new(), cwd: String::new(), fresh: false, within_minutes: 60, state: ScheduleState::On, made_by: String::new(), asker: None, made_at: 100, allowed_at: Some(200), last_run: Some(1000), last_ended: Some(1500), agent_file: None, settings: Default::default() };
     assert_eq!(next_time(&s, false, 2000), Some(2100));
     assert_eq!(next_time(&s, true, 2000), None);
     let once = Schedule { when: When::Once { at: 5000 }, last_run: None, ..s.clone() };
@@ -66,7 +66,7 @@ fn every_counts_from_the_end_of_the_last_run_and_waits_while_one_is_open() {
 
 #[test]
 fn an_event_trigger_runs_only_when_its_events_have_come_and_its_last_run_has_ended() {
-    let s = Schedule { id: "t".into(), name: "n".into(), when: When::On { topic: "shop.*".into() }, prompt: String::new(), prompt_file: None, gate: None, agent: None, callsign: "lead".into(), harness: String::new(), cwd: String::new(), fresh: false, within_minutes: 60, state: ScheduleState::On, made_by: String::new(), asker: None, made_at: 0, allowed_at: Some(0), last_run: None, last_ended: None, agent_file: Some("agents/lead.md".into()) };
+    let s = Schedule { id: "t".into(), name: "n".into(), when: When::On { topic: "shop.*".into() }, prompt: String::new(), prompt_file: None, gate: None, agent: None, callsign: "lead".into(), harness: String::new(), cwd: String::new(), fresh: false, within_minutes: 60, state: ScheduleState::On, made_by: String::new(), asker: None, made_at: 0, allowed_at: Some(0), last_run: None, last_ended: None, agent_file: Some("agents/lead.md".into()), settings: Default::default() };
     let mut k = Kept::default();
     k.schedules.insert("t".into(), s);
     assert_eq!(k.next_of("t", 50), None);

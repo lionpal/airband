@@ -179,9 +179,14 @@ pub struct AgentHead {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<String>,
     /// Which session its runs go to: `keep` (the usual: one session of its own, carried on, started anew when it
-    /// cannot be), `fresh` (a new one each run), or the name of an agent already on the radio.
+    /// cannot be), `fresh` (a new one each run), or the name (or id) of an agent already on the radio, carried on
+    /// once it has ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// Its coding tool's settings for a session started for it, by the ids that tool's adapter declares
+    /// (`model = "sonnet"`, `effort = "low"`, `mode = "acceptEdits"`): what the user would choose on the phone.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub settings: std::collections::BTreeMap<String, String>,
     /// Nothing runs while it is paused.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,

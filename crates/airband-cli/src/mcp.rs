@@ -183,11 +183,15 @@ const PEERS: &str = "The other tools reach the user's other coding agents throug
 /// What an agent is told when a file it named holds his keys or secrets and it gave no reason.
 const SECRET_NEEDS_REASON: &str = "Nothing was sent: a file you named is where the user's keys and secrets live. If it really must go, send it again with a reason: the user is asked on their phone to allow this transfer, and it goes only if they do.";
 /// And about the engine and questions put to the user on purpose, while it is on.
-const ENGINE: &str = r#"airband's engine keeps memory and runs agents for the user across their computers. Memory is markdown in ~/.airband/memory, kept the same on each of the user's computers that has the engine on: read and write it with your usual file tools, and search it (and the newest events) with recall. Keep each file short and current: rewrite it rather than append to it. An agent that keeps going is one file, agents/<name>.md: its settings in TOML between +++ lines, then its charter, in the user's words: what it is responsible for, what it may decide for the user, and what it must ask them about. For example:
+const ENGINE: &str = r#"airband's engine keeps memory and runs agents for the user across their computers. Memory is markdown in ~/.airband/memory, kept the same on each of the user's computers that has the engine on. It belongs to the agents defined in it: an agent running as one of them (its runs say "You are <name>") keeps its own memory in the folder memory/<name>/, writing it with its usual file tools and keeping each file short and current (rewrite rather than append). Every other agent may read memory and search it with recall, but does not write it: a worker reports what it did in its answer or with publish_event, and the agent that oversees it decides what is remembered. An agent that keeps going is one file, agents/<name>.md: its settings in TOML between +++ lines, then its charter, in the user's words: what it is responsible for, what it may decide for the user, and what it must ask them about. For example:
 +++
 name = "research lead"
 folder = "shops"         # a team or folder; leave it out for the memory folder
+harness = "claude-code"  # its coding tool, any airband runs (codex, gemini, ...); settings are that tool's own
 home = "<computer>"       # leave it out for this computer; also = ["<computer>"] takes it over while home is away
+session = "keep"         # keep a session of its own, fresh for a new one each run, or an agent's name to run in it
+[settings]
+model = "sonnet"
 [[when]]
 every = 120               # or cron = "0 9 * * 1-5", at = "2026-12-08 09:00", or on = "run.failed"
 gate = "scripts/check.sh" # optional: exit 0 wakes it with what it printed, exit 1 means nothing to do
