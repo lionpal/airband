@@ -259,6 +259,8 @@ class Radio private constructor(context: Context) : DeskHost {
     fun takeAgain(id: String) { desk.takeAgain(id); refresh() }
     /// A question's keyboard button was tapped: the screen opens the text box for it.
     var typeNow by mutableStateOf(false)
+    /// The box he types in is open in place of the buttons (App.kt's Bar); kept here so the chat's pill knows.
+    var typingOpen by mutableStateOf(false)
 
     fun tap(m: ChatMessage, tapped: Tapped) = call("It was not sent.") { desk.tap(m.id, tapped) }
     fun openWhole(m: ChatMessage) { desk.openWhole(m.id); refresh() }
@@ -292,6 +294,24 @@ class Radio private constructor(context: Context) : DeskHost {
         main.postDelayed({ if (notice === shown) notice = null }, 6000)
     }
 
+    /// The notice that the microphone is not allowed: a tap on it opens the phone's settings for airband.
+    var micNotice: Pair<String, NoteLevel>? = null
+        private set
+    fun tellMicMissing() {
+        tell("airband needs the microphone to hear you. Tap to turn it on in Settings.", NoteLevel.WARNING)
+        micNotice = notice
+    }
+
+    /// What the voice is saying now, and when each word is said (the captions, Feed.kt); nothing when it is quiet.
+    var caption by mutableStateOf<Caption?>(null)
+        private set
+    /// The live panel is up (Live.kt): the core keeps its lines only while it is.
+    var liveOpen by mutableStateOf(false)
+        private set
+    fun showLive(open: Boolean) { desk.showLive(open); liveOpen = open; refresh() }
+    /// Done with the message opened from a notification.
+    fun closeOpening() { desk.closeOpening(); refresh() }
+
     // DeskHost: called by the core, on its own threads
 
     override fun vault(): Vault = vault
@@ -310,12 +330,16 @@ class Radio private constructor(context: Context) : DeskHost {
     override fun status(status: RadioStatus) {
         main.post {
             this.status = status
+            if (status !is RadioStatus.Speaking) caption = null
             if (status !is RadioStatus.Listening && status !is RadioStatus.Sending) hearing = ""
         }
     }
     override fun note(text: String, level: NoteLevel) { main.post { tell(text, level) } }
     override fun hearing(text: String) { main.post { hearing = text } }
-    override fun words(text: String, starts: List<UInt>, atMs: List<UInt>) {}
+    override fun words(text: String, starts: List<UInt>, atMs: List<UInt>) {
+        if (text.isNotEmpty()) sound.clipBegins()
+        main.post { caption = if (text.isEmpty()) caption?.let { Caption(it.text, it.starts + starts, it.atMs + atMs) } else Caption(text, starts, atMs) }
+    }
     override fun watching(): Boolean = front
 
     override fun play(rate: UInt, pcm: ByteArray, last: Boolean) {
@@ -329,6 +353,12 @@ class Radio private constructor(context: Context) : DeskHost {
     override fun recordRead(): ByteArray = if (Dev.on) Dev.heard() ?: sound.recordRead() else sound.recordRead()
     override fun recordStop() = sound.recordStop()
     override fun runModel(engine: String, folder: String, job: ChoiceJob, input: ByteArray): ByteArray? = null
+
+    /// What the voice is saying, as the core gave it: the words, where each starts, and when each is said.
+    class Caption(val text: String, val starts: List<UInt>, val atMs: List<UInt>)
+    /// The part of the caption in view now, split at the end of the word being said: the core's.
+    fun captionShown(c: Caption): uniffi.airband_radio.DeskCaption =
+        uniffi.airband_radio.captionShown(c.text, c.starts, c.atMs, (sound.clipMs() ?: 0L).coerceIn(0L, UInt.MAX_VALUE.toLong()).toUInt())
 
     companion object {
         @Volatile private var shared: Radio? = null

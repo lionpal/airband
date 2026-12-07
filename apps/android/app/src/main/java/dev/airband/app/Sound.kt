@@ -17,6 +17,8 @@ class Sound {
     private var trackRate = 0
     /// Frames written to the track since it was made: how far it must get before everything queued is heard.
     private var written = 0L
+    /// The frame on the track where the clip being said began: how far into it the sound is, for the captions.
+    private var clipStart = 0L
 
     /// Queue `pcm` after what is playing. With `last`, wait until all of it has been heard.
     fun play(rate: Int, pcm: ByteArray, last: Boolean) {
@@ -32,6 +34,7 @@ class Sound {
                     .build()
                 trackRate = rate
                 written = 0
+                clipStart = 0
                 track!!.play()
             }
             track!!
@@ -44,6 +47,17 @@ class Sound {
         // heard to the end: the track's head reaches the last frame written, or it was let go meanwhile
         val end = synchronized(lock) { written }
         while (synchronized(lock) { track === t } && t.playbackHeadPosition.toLong() and 0xffffffffL < end) Thread.sleep(20)
+    }
+
+    /// A clip is about to start (the core gives its words before its sound): it begins after what is queued now.
+    fun clipBegins() = synchronized(lock) { clipStart = if (track == null) 0 else written }
+
+    /// How far into the clip the speaker has got, in milliseconds, by the track's own clock. Nothing when nothing
+    /// plays.
+    fun clipMs(): Long? = synchronized(lock) {
+        val t = track ?: return null
+        val head = t.playbackHeadPosition.toLong() and 0xffffffffL
+        maxOf(0L, head - clipStart) * 1000 / maxOf(1, trackRate)
     }
 
     /// Stop what is playing now and let go of the speaker.
