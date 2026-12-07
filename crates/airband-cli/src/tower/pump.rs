@@ -90,22 +90,6 @@ fn said_short(line: &str) -> String {
     out
 }
 
-#[cfg(test)]
-mod said_short_tests {
-    use super::said_short;
-
-    #[test]
-    fn what_a_request_asks_is_said_by_its_opening_and_the_words_around_it_stay() {
-        assert_eq!(said_short("Wants to run `make`. Allow?"), "Wants to run make. Allow?");
-        assert_eq!(said_short("Wants to run `cd ~/site && du -sh build\nrm -r build`. Allow?"), "Wants to run cd ~/site && du -sh build\u{2026} Allow?");
-        let long = said_short("Wants to run `find ~/Companies/airband -maxdepth 4 -type d -name node_modules -prune -exec rm -rf {} +`. Allow?");
-        assert!(long.starts_with("Wants to run find ~/Companies/airband") && long.ends_with("\u{2026} Allow?") && !long.contains('`'), "{long}");
-        assert!(long.chars().count() < 70, "{long}");
-        assert_eq!(said_short("Wants to edit `a.rs` and `b.rs`."), "Wants to edit a.rs and b.rs.");
-        assert_eq!(said_short("A lone ` stays."), "A lone ` stays.");
-    }
-}
-
 /// A line as a radio is handed it to read out: in its [`aloud_line`] words, whether it is news or a reminder.
 pub(super) fn transmission(inner: &Inner, e: &Entry, kind: Kind, waiting: u32) -> Transmission {
     Transmission { id: e.id.as_str().into(), agent: said_by(e).into(), callsign: inner.sender_name(e), kind, say: aloud_line(inner, e), words: e.line(), waiting }
@@ -174,4 +158,20 @@ pub(super) fn reminder(inner: &mut Inner, radio: &str) -> Option<Entry> {
     // asked before is in the chat, still marked as waiting on him.
     let began = inner.calls.get(radio)?.began;
     inner.log.iter().find(|e| e.at >= began && open.contains(&e.id) && e.short.is_some() && inner.offered.get(&e.id).is_none_or(|o| o.last.elapsed() >= remind_after(o.times))).cloned()
+}
+
+#[cfg(test)]
+mod said_short_tests {
+    use super::said_short;
+
+    #[test]
+    fn what_a_request_asks_is_said_by_its_opening_and_the_words_around_it_stay() {
+        assert_eq!(said_short("Wants to run `make`. Allow?"), "Wants to run make. Allow?");
+        assert_eq!(said_short("Wants to run `cd ~/site && du -sh build\nrm -r build`. Allow?"), "Wants to run cd ~/site && du -sh build\u{2026} Allow?");
+        let long = said_short("Wants to run `find ~/Companies/airband -maxdepth 4 -type d -name node_modules -prune -exec rm -rf {} +`. Allow?");
+        assert!(long.starts_with("Wants to run find ~/Companies/airband") && long.ends_with("\u{2026} Allow?") && !long.contains('`'), "{long}");
+        assert!(long.chars().count() < 70, "{long}");
+        assert_eq!(said_short("Wants to edit `a.rs` and `b.rs`."), "Wants to edit a.rs and b.rs.");
+        assert_eq!(said_short("A lone ` stays."), "A lone ` stays.");
+    }
 }
