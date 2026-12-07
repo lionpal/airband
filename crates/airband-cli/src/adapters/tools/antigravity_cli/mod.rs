@@ -113,11 +113,11 @@ fn events(hook: &Value) -> Vec<AgentEvent> {
 /// What a stopped turn came to: its error in its own words, nothing for one he stopped, else its last answer.
 fn ended(hook: &Hook) -> Event {
     match hook.termination_reason {
-        Some(Stopped::Error) => Event::Stopped { why: hook.error.clone().filter(|e| !e.trim().is_empty()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None },
-        Some(Stopped::UserCanceled) => Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted), failure: None },
+        Some(Stopped::Error) => Event::Stopped { why: hook.error.clone().filter(|e| !e.trim().is_empty()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None, resets: None },
+        Some(Stopped::UserCanceled) => Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted), failure: None, resets: None },
         Some(Stopped::NoToolCall | Stopped::Other) | None => match hook.transcript_path.as_deref().and_then(last_answer) {
             Some(text) => Event::Said { text, kind: None, turn: None },
-            None => Event::Stopped { why: None, ended: None, failure: None },
+            None => Event::Stopped { why: None, ended: None, failure: None, resets: None },
         },
     }
 }
@@ -425,13 +425,13 @@ mod tests {
         std::fs::write(&t, include_str!("fixtures/transcript.jsonl")).unwrap();
         let stop = |reason: &str, error: &str| events(&hook("Stop", json!({ "terminationReason": reason, "error": error, "transcriptPath": t, "fullyIdle": true })))[0].event.clone();
         assert_eq!(stop("NO_TOOL_CALL", ""), Event::Said { text: "finished".into(), kind: None, turn: None });
-        assert_eq!(stop("ERROR", "The model could not be reached."), Event::Stopped { why: Some("The model could not be reached.".into()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None });
-        assert_eq!(stop("USER_CANCELED", ""), Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted), failure: None });
+        assert_eq!(stop("ERROR", "The model could not be reached."), Event::Stopped { why: Some("The model could not be reached.".into()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None, resets: None });
+        assert_eq!(stop("USER_CANCELED", ""), Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted), failure: None, resets: None });
         assert_eq!(stop("MAX_INVOCATIONS", ""), Event::Said { text: "finished".into(), kind: None, turn: None });
         assert!(waiting(&t));
         // his next prompt is in, and nothing has been answered since: it has nothing to say for that turn
         std::fs::write(&t, format!("{}{}\n", include_str!("fixtures/transcript.jsonl"), json!({ "step_index": 9, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "content": "more" }))).unwrap();
-        assert_eq!(stop("NO_TOOL_CALL", ""), Event::Stopped { why: None, ended: None, failure: None });
+        assert_eq!(stop("NO_TOOL_CALL", ""), Event::Stopped { why: None, ended: None, failure: None, resets: None });
         assert!(!waiting(&t));
         // an event it has that is not read here, and one that names no conversation, say nothing
         assert!(events(&hook("PostToolUse", json!({}))).is_empty());

@@ -372,7 +372,7 @@ pub(super) mod tests {
         // a turn that ends with nothing said sends what waits
         ALONE_AFTER.with(|d| d.set(Some(Duration::from_secs(600))));
         share(&app, asked(&["chart.png"], None)).await;
-        let ev = AgentEvent::new(app.read().find(&id).unwrap().agent.clone(), Event::Stopped { why: None, ended: None, failure: None });
+        let ev = AgentEvent::new(app.read().find(&id).unwrap().agent.clone(), Event::Stopped { why: None, ended: None, failure: None, resets: None });
         intake::take(&app, ev).unwrap();
         let line = app.read().log.iter().rev().find(|e| e.agent.as_deref() == Some(id.as_str())).cloned().unwrap();
         assert_eq!(line.pictures.len(), 1);

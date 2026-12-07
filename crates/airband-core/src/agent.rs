@@ -328,6 +328,11 @@ pub enum Event {
         /// the tower makes his line from both. Nothing from a harness that does not say.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         failure: Option<crate::failure::Failure>,
+        /// When the account's allowance comes back, as its tool's adapter read it from the tool's own words: a
+        /// moment in seconds since 1970, or the tool's own short phrase ("3pm", "in 2 hours"). `why` is then
+        /// the words with a moment taken out of them, and a phrase left in. Nothing when they do not say.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resets: Option<crate::failure::Resets>,
     },
     /// The commands and skills its tool says this session takes, in the tool's own words: sent by a tool that
     /// lists them for a session (one held through the Agent Client Protocol), when it opens and again when the

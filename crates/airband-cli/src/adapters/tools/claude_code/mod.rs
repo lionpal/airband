@@ -334,7 +334,7 @@ pub(crate) fn events(hook: &Value) -> Vec<AgentEvent> {
         // a turn an error ended sends this and no Stop; what went wrong is his to know
         Some(Hook::StopFailure) => vec![stop_failure(hook)],
         // a turn stopped part way sends this and no Stop
-        Some(Hook::Interrupt) => vec![Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted), failure: None }],
+        Some(Hook::Interrupt) => vec![Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted), failure: None, resets: None }],
         // a helper finished: how many are still running in the background, the one that finished left out
         Some(Hook::SubagentStop) => helpers(hook, hook["agent_id"].as_str()).map(|running| Event::Helpers { running }).into_iter().collect(),
         _ => Vec::new(),
@@ -351,12 +351,16 @@ pub(crate) fn events(hook: &Value) -> Vec<AgentEvent> {
 
 /// A turn an error ended: why, by the code Claude Code gives it (`error`, read by its row's `failures`), and in its
 /// own words: those its transcript shows him for it, else the hook's copy of them (`last_assistant_message`), else
-/// its details (`error_details`). Either can be missing, and he is told all the same.
+/// its details (`error_details`), with when its usage limit resets read out of them by its row (`failure_words`).
+/// Any can be missing, and he is told all the same.
 fn stop_failure(hook: &Value) -> Event {
     let written = agent_of(hook).map(|agent| transcript::failed(&agent)).unwrap_or_default();
     let failure = text(hook, "error").and_then(|code| crate::adapters::failure(HARNESS, &code)).or(written.failure);
-    let why = written.words.or_else(|| text(hook, "last_assistant_message")).or_else(|| text(hook, "error_details"));
-    Event::Stopped { why, ended: Some(airband_core::agent::TurnEnded::Failed), failure }
+    let told = match written.words {
+        Some(_) => written,
+        None => crate::adapters::Failed::read(HARNESS, None, text(hook, "last_assistant_message").or_else(|| text(hook, "error_details"))),
+    };
+    Event::Stopped { why: told.words, ended: Some(airband_core::agent::TurnEnded::Failed), failure, resets: told.resets }
 }
 
 /// What a turn said, with the id its transcript has for that answer. Claude Code's Stop names no turn, and the
@@ -685,7 +689,7 @@ mod tests {
     #[test]
     fn a_turn_its_usage_limit_ended_is_told_in_the_words_its_transcript_shows() {
         use airband_core::agent::TurnEnded;
-        use airband_core::failure::Failure;
+        use airband_core::failure::{Failure, Resets};
         crate::adapters::test_env::clear();
         let folder = std::env::temp_dir().join(format!("airband-limit-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
@@ -699,11 +703,15 @@ mod tests {
 ").unwrap();
         let hook = json!({ "session_id": "s1", "cwd": "/x/shop", "transcript_path": transcript.display().to_string(), "hook_event_name": "StopFailure", "error": "rate_limit" });
         let said: Vec<Event> = events(&hook).into_iter().map(|e| e.event).collect();
-        assert_eq!(said, vec![Event::Stopped { why: Some("Claude AI usage limit reached|1796569200".into()), ended: Some(TurnEnded::Failed), failure: Some(Failure::UsageLimit) }]);
+        assert_eq!(said, vec![Event::Stopped { why: Some("Claude AI usage limit reached".into()), ended: Some(TurnEnded::Failed), failure: Some(Failure::UsageLimit), resets: Some(Resets::At(1_796_569_200)) }]);
+        // the hook's own copy of its words is read the same way, when the transcript has none
+        let copied = json!({ "session_id": "s1", "cwd": "/x/shop", "transcript_path": folder.join("none.jsonl").display().to_string(), "hook_event_name": "StopFailure", "error": "rate_limit", "last_assistant_message": "You've hit your limit · resets 3pm (Europe/London)" });
+        let said: Vec<Event> = events(&copied).into_iter().map(|e| e.event).collect();
+        assert!(matches!(&said[..], [Event::Stopped { resets: Some(Resets::Said(at)), .. }] if at == "3pm"), "{said:?}");
         // the code Claude Code wrote with the words is read too, for a turn that ended with no hook
         let coded = json!({ "type": "assistant", "isApiErrorMessage": true, "error": "authentication_failed", "message": { "content": [{ "type": "text", "text": "Please run /login" }] } });
         assert_eq!(transcript::failed_in(&format!("{coded}
-")), crate::adapters::Failed { failure: Some(Failure::SignIn), words: Some("Please run /login".into()) });
+")), crate::adapters::Failed { failure: Some(Failure::SignIn), words: Some("Please run /login".into()), resets: None });
         // a turn that ended any other way says nothing of a failure
         let said = json!({ "type": "assistant", "message": { "stop_reason": "end_turn", "content": [{ "type": "text", "text": "Done." }] } });
         assert_eq!(transcript::failed_in(&format!("{coded}
@@ -724,16 +732,16 @@ mod tests {
             events(&h).into_iter().map(|e| e.event).collect::<Vec<_>>()
         };
         let failed = hook(json!({ "hook_event_name": "StopFailure", "error": "rate_limit", "error_details": "Too many requests." }));
-        assert_eq!(failed, vec![Event::Stopped { why: Some("Too many requests.".into()), ended: Some(TurnEnded::Failed), failure: Some(Failure::UsageLimit) }]);
+        assert_eq!(failed, vec![Event::Stopped { why: Some("Too many requests.".into()), ended: Some(TurnEnded::Failed), failure: Some(Failure::UsageLimit), resets: None }]);
         // a code and no details: which failure it was is said all the same, by the code
         for (code, failure) in [("rate_limit", Failure::UsageLimit), ("authentication_failed", Failure::SignIn), ("billing_error", Failure::Billing), ("server_error", Failure::Service), ("unknown", Failure::Unknown)] {
-            assert_eq!(hook(json!({ "hook_event_name": "StopFailure", "error": code })), vec![Event::Stopped { why: None, ended: Some(TurnEnded::Failed), failure: Some(failure) }], "{code}");
+            assert_eq!(hook(json!({ "hook_event_name": "StopFailure", "error": code })), vec![Event::Stopped { why: None, ended: Some(TurnEnded::Failed), failure: Some(failure), resets: None }], "{code}");
         }
         // the words it showed him come before its details, and a code it adds later is nothing known
         let shown = hook(json!({ "hook_event_name": "StopFailure", "error": "something_new", "error_details": "429", "last_assistant_message": "API Error: Rate limit reached" }));
-        assert_eq!(shown, vec![Event::Stopped { why: Some("API Error: Rate limit reached".into()), ended: Some(TurnEnded::Failed), failure: None }]);
+        assert_eq!(shown, vec![Event::Stopped { why: Some("API Error: Rate limit reached".into()), ended: Some(TurnEnded::Failed), failure: None, resets: None }]);
         let stopped = hook(json!({ "hook_event_name": "Interrupt", "source": "user", "reason": "stop", "via": "terminal" }));
-        assert_eq!(stopped, vec![Event::Stopped { why: None, ended: Some(TurnEnded::Interrupted), failure: None }]);
+        assert_eq!(stopped, vec![Event::Stopped { why: None, ended: Some(TurnEnded::Interrupted), failure: None, resets: None }]);
         // both are installed
         let installed: Vec<&str> = HOOKS.iter().map(|(_, on)| on.event).collect();
         assert!(installed.contains(&"StopFailure") && installed.contains(&"Interrupt") && installed.contains(&"SubagentStop"), "{installed:?}");

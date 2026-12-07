@@ -22,6 +22,7 @@ pub(crate) mod leave;
 pub(crate) mod lines;
 pub(crate) mod mcp_servers;
 pub(crate) mod report;
+pub(crate) mod resets;
 pub(crate) mod socket;
 pub(crate) mod words;
 mod tools;
@@ -226,12 +227,22 @@ pub(crate) struct Record {
     pub(crate) failed: fn(&Agent) -> Failed,
 }
 
-/// What a tool says of a turn that failed ([`Record::failed`]): why, typed, by a code its row names, and its own
-/// words for it. Either can be missing; the tower tells him all the same (`airband_core::failure::line`).
+/// What a tool says of a turn that failed ([`Record::failed`]): why, typed, by a code its row names, its own
+/// words for it, and when the account's allowance comes back if they say ([`resets::read`]). Any can be missing;
+/// the tower tells him all the same (`airband_core::failure::line`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Failed {
     pub(crate) failure: Option<airband_core::failure::Failure>,
     pub(crate) words: Option<String>,
+    pub(crate) resets: Option<airband_core::failure::Resets>,
+}
+
+impl Failed {
+    /// A tool's code and words for a failed turn, with when it resets read out of the words by its row.
+    pub(crate) fn read(tool: &str, failure: Option<airband_core::failure::Failure>, words: Option<String>) -> Failed {
+        let (words, resets) = resets::read(tool, words);
+        Failed { failure, words, resets }
+    }
 }
 
 /// What a tool's code for a failure is, by its row in the catalogue in use (`failures`), so a code a tool adds

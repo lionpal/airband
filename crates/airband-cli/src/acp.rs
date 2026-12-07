@@ -410,8 +410,8 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
                         running = None;
                         let text = std::mem::take(&mut said);
                         let by_protocol = match (text.trim(), v.get("error")) {
-                            ("", Some(e)) => Event::Stopped { why: Some(e["message"].as_str().unwrap_or("the agent gave no reason").to_string()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None },
-                            ("", None) => Event::Stopped { why: None, ended: None, failure: None },
+                            ("", Some(e)) => Event::Stopped { why: Some(e["message"].as_str().unwrap_or("the agent gave no reason").to_string()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None, resets: None },
+                            ("", None) => Event::Stopped { why: None, ended: None, failure: None, resets: None },
                             (text, _) => Event::Said { text: text.to_string(), kind: None, turn: None },
                         };
                         match mark.take().filter(|_| v.get("error").is_none()) {
@@ -457,14 +457,14 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
     }
     // it ended with words of his still waiting: they never reached it, and he is told, not left thinking they did
     if !waiting.is_empty() {
-        post(me, Event::Stopped { why: Some(never_reached(waiting.len())), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None });
+        post(me, Event::Stopped { why: Some(never_reached(waiting.len())), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None, resets: None });
     }
 }
 
 /// A turn ended before the agent said it was done: its words so far, or a stop.
 fn cut_short(said: &mut String) -> Event {
     match std::mem::take(said).trim() {
-        "" => Event::Stopped { why: None, ended: None, failure: None },
+        "" => Event::Stopped { why: None, ended: None, failure: None, resets: None },
         text => Event::Said { text: text.to_string(), kind: None, turn: None },
     }
 }
@@ -931,11 +931,11 @@ mod tests {
     fn a_turn_its_record_says_is_over_says_what_the_agent_said_through_the_protocol_or_else_what_it_wrote_there() {
         let said = |t: &str| Event::Said { text: t.into(), kind: None, turn: None };
         // a command handed on: nothing came through the protocol, and the record has its answer
-        assert_eq!(ended(Event::Stopped { why: None, ended: None, failure: None }, " HELLO Ada ".into()), said("HELLO Ada"));
+        assert_eq!(ended(Event::Stopped { why: None, ended: None, failure: None, resets: None }, " HELLO Ada ".into()), said("HELLO Ada"));
         // a turn that said its words through the protocol says those
         assert_eq!(ended(said("blue"), "blue".into()), said("blue"));
         // one that wrote nothing anywhere stopped, as the protocol said
-        assert_eq!(ended(Event::Stopped { why: None, ended: None, failure: None }, String::new()), Event::Stopped { why: None, ended: None, failure: None });
+        assert_eq!(ended(Event::Stopped { why: None, ended: None, failure: None, resets: None }, String::new()), Event::Stopped { why: None, ended: None, failure: None, resets: None });
     }
 
     #[test]
@@ -943,7 +943,7 @@ mod tests {
         let mut said = " Half the refunds are sent ".to_string();
         assert_eq!(cut_short(&mut said), Event::Said { text: "Half the refunds are sent".into(), kind: None, turn: None });
         assert!(said.is_empty());
-        assert_eq!(cut_short(&mut said), Event::Stopped { why: None, ended: None, failure: None });
+        assert_eq!(cut_short(&mut said), Event::Stopped { why: None, ended: None, failure: None, resets: None });
     }
 
     #[test]
