@@ -842,7 +842,7 @@ mod tests {
         // nor one tried in vain for minutes: the new line is tried first, and the old one after it
         let stuck = at(Stage::Trying, "stuck", now - HOLDS_UP_FOR_MS - 1, 40);
         assert_eq!(next(&[stuck.clone(), fresh.clone()], &|_| true).as_deref(), Some("new"));
-        assert_eq!(next(&[stuck.clone()], &|_| true).as_deref(), Some("stuck"));
+        assert_eq!(next(std::slice::from_ref(&stuck), &|_| true).as_deref(), Some("stuck"));
         // with nothing to send, one due to be asked after is
         assert_eq!(next(&[at(Stage::Handed, "handed", now, 1)], &|_| true).as_deref(), Some("handed"));
         assert_eq!(next(&[at(Stage::Handed, "handed", now, 1)], &|_| false), None);
