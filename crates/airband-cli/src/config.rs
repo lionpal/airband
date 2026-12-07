@@ -121,6 +121,10 @@ pub(crate) struct Config {
     /// written to a tool's own settings: a new agent is started with them (`tower::defaults`).
     #[serde(default, skip_serializing_if = "airband_core::defaults::AgentDefaults::is_empty")]
     pub(crate) agent_defaults: airband_core::defaults::AgentDefaults,
+    /// He turned off the tower updating itself (`airband update off`): on unless written off, so it is on for a
+    /// new install and for one from before it could.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) updates_off: bool,
     /// Settings this build does not know, as the file has them (a newer build's, of the same version of the
     /// file): written back as they were, so a change made here never takes them away. A secret among them stays
     /// kept too (`file::render`).

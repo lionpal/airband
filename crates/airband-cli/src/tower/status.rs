@@ -8,6 +8,9 @@ pub(crate) const STATUS_PATH: &str = "/v1/status";
 /// How the tower stands.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Status {
+    /// The version of airband running: what an update's watcher waits to see answer.
+    #[serde(default)]
+    pub(crate) version: Option<String>,
     /// A radio is on a call.
     pub(crate) phone: bool,
     /// A radio has been heard from lately (within the minute the tower counts one as there): someone to put a
@@ -325,6 +328,7 @@ impl Status {
         let lately = app.trail.lately();
         let wakeable = app.push.targets.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect::<HashSet<String>>();
         Status {
+            version: Some(env!("CARGO_PKG_VERSION").to_string()),
             phone: inner.connected(),
             following: inner.following(),
             held: inner.calls.values().any(|c| c.held),

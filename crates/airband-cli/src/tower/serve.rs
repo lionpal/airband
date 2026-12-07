@@ -35,17 +35,26 @@ pub(crate) fn run(cfg: Config) -> Result<(), String> {
         let writer = app.clone();
         tokio::select! {
             served = serve(app, router, port) => served,
-            _ = told_to_stop() => {
+            code = stop_asked() => {
                 // what changed in the last moment is written before the tower goes
                 writer.flush();
                 writer.tasks.stop();
                 writer.replies.close().await;
-                log("stopping");
+                log(if code == 0 { "stopping" } else { "stopping, to start again as the version put in place" });
                 // as the signal would have: nothing else waits to be finished
-                std::process::exit(0)
+                std::process::exit(code)
             }
         }
     })
+}
+
+/// What the tower exits with when it is told to stop (0), or asked to start again from an update put in place
+/// ([`crate::update::RESTART`], which every service manager it runs under starts it again after).
+async fn stop_asked() -> i32 {
+    tokio::select! {
+        _ = told_to_stop() => 0,
+        _ = crate::update::restart_asked() => crate::update::RESTART,
+    }
 }
 
 /// When the system asks the tower to stop (launchd and systemd send SIGTERM; a terminal, an interrupt).
@@ -229,6 +238,7 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
     }
     tasks.run("lines no longer news", push::forget_ended(on(app)));
     tasks.run("the icon badge brought down", push::badge_drops(on(app)));
+    updates::start(app);
     log(format!("running: {}", tasks.names().join(", ")));
 }
 

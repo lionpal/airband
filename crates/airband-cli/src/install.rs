@@ -203,7 +203,7 @@ impl Start {
 /// The new copy takes the place of the one there. On Windows a program that is running (the tower, a hook) cannot
 /// be written over or removed, but it can be renamed: it is moved aside, to be removed the next time this runs,
 /// when nothing runs it any more.
-fn put_in_place(new: &Path, exe: &Path) -> Result<(), String> {
+pub(crate) fn put_in_place(new: &Path, exe: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
         let dir = exe.parent().unwrap_or(Path::new("."));
@@ -221,6 +221,15 @@ fn put_in_place(new: &Path, exe: &Path) -> Result<(), String> {
         airband_io::files::move_to(exe, &aside).map_err(|e| format!("cannot move the copy of airband that is running out of the way ({}): {e}", exe.display()))?;
     }
     airband_io::files::move_to(new, exe).map_err(|e| e.to_string())
+}
+
+/// What an update or an install moved aside while it ran (`put_in_place`, on Windows): gone once nothing runs it.
+pub(crate) fn clear_aside(dir: &Path) {
+    for old in airband_io::files::entries(dir).unwrap_or_default() {
+        if old.file_name().is_some_and(|n| n.to_string_lossy().contains(".old-")) {
+            airband_io::files::remove(&old).ok();
+        }
+    }
 }
 
 /// Text as it is written inside an XML element: a folder or PATH with `&` or `<` in it stays what it is.
@@ -281,7 +290,7 @@ fn start_at_login(start: &Start) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
-const UNIT: &str = "airband.service";
+pub(crate) const UNIT: &str = "airband.service";
 #[cfg(target_os = "linux")]
 fn unit_path() -> PathBuf {
     let own = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
@@ -289,7 +298,7 @@ fn unit_path() -> PathBuf {
 }
 /// Run systemd's control for this account's own services. What it said is the reason when it would not.
 #[cfg(target_os = "linux")]
-fn systemctl(args: &[&str]) -> Result<(), String> {
+pub(crate) fn systemctl(args: &[&str]) -> Result<(), String> {
     let mut cmd = airband_io::child::command(crate::platform::SYSTEMCTL);
     // over ssh or su the session may not name the folder the account's manager listens in: it is always this one
     if std::env::var_os("XDG_RUNTIME_DIR").is_none() {

@@ -9,6 +9,9 @@ pub(crate) const LAUNCHCTL: &str = "/bin/launchctl";
 /// has no session (Linux).
 #[cfg(target_os = "linux")]
 pub(crate) const SYSTEMCTL: &str = "/usr/bin/systemctl";
+/// Starts a program as a service of its own, so it outlives the tower's (the update's watcher).
+#[cfg(target_os = "linux")]
+pub(crate) const SYSTEMD_RUN: &str = "/usr/bin/systemd-run";
 #[cfg(target_os = "linux")]
 pub(crate) const LOGINCTL: &str = "/usr/bin/loginctl";
 /// Process status: when a process started, to tell a process from a later one given the same number.
