@@ -142,6 +142,17 @@ started under the id the tower gave it, that id (`AIRBAND_HELD_ID`) (`tower/held
 in `vars.rs`). `airband hook` then puts the `held` delivery on every event, drops a title the tool made up, and
 reports under that id (`adapters/mod.rs`, `as_held`).
 
+## Schedules
+
+An experimental feature, off until `airband schedules on` (docs/design/schedules.md). An agent asks for a schedule
+with the `schedule` tool of `airband mcp`, and a card puts all of it to him; only his Allow turns it on. The tower
+looks every fifteen seconds (`tower/schedules/`): a schedule whose time has come runs its gate (a command that
+says whether there is work), then gives its agent its words as a turn, waiting for one that is mid-turn, and
+carrying on, held, one whose session has ended (as a take-over does). A run is a record from then until that turn
+ends; one that fails is a line that notifies him. `ask_user` puts a question to him as a card, and his answer goes
+back to the agent that asked under the question's id, kept for `get_answer`. Schedules, runs and questions are kept
+in the tower's database, so they outlive every session and restart; nothing runs on a computer that is off.
+
 ## Sound
 
 The phone owns sound. What listens to him and what speaks to him are chosen on the phone and run by the
@@ -446,9 +457,10 @@ a cookie whose token the relay keeps only as a hash.
 ## What is kept
 
 `~/.airband/airband.db` (SQLite) holds the chat log, every agent event as it arrived (credentials masked), a
-receipt for every utterance the tower has taken, and every attempt to deliver his words. An utterance has a
+receipt for every utterance the tower has taken, every attempt to deliver his words, and his schedules, their
+runs and the questions agents put to him on purpose (`tower/schedules`). An utterance has a
 receipt before it is routed, and an event is recorded before it is acted on, which makes a retry safe across a
-restart. Events, receipts and deliveries go after a month; the newest 5,000 messages stay.
+restart. Events, receipts, deliveries, runs and questions go after a month; the newest 5,000 messages stay.
 
 Everything the tower keeps says its version. The database says it as `pragma user_version` (1; a file with
 none is from before versions and is stamped); a newer build's database is not opened, and the tower does not

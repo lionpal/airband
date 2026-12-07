@@ -26,6 +26,7 @@ SUITES = [
     ("scenarios", ["e2e-scenarios.py"], ["unix"]),
     ("push", ["e2e-push.py"], ["unix"]),
     ("peers", ["e2e-peers.py"], ["unix"]),
+    ("schedules", ["e2e-schedules.py"], ["unix"]),
     # builds and runs the radio core's own test against the relay and towers it starts (cargo in PATH)
     ("join", ["e2e-join.py"], []),
     ("e2e", ["e2e.py", "--claude"], ["unix", "model", "claude"]),

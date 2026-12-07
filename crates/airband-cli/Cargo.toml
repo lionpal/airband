@@ -37,6 +37,8 @@ toml_edit = { version = "0.25", default-features = false, features = ["parse", "
 notify = { version = "9", default-features = false, features = ["macos_kqueue"] }
 # a coding tool's own server on this computer, spoken to over a socket file as a websocket
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+# his local time, for a schedule's cron (tower/schedules), with the system's time zone rules
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

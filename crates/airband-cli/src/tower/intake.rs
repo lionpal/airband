@@ -30,6 +30,12 @@ pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), Refused> {
         Event::Stopped { why, ended, .. } => Some(peers::TurnEnd::Stopped { failed: why.as_deref().is_some_and(|w| !w.trim().is_empty()) || *ended == Some(airband_core::agent::TurnEnded::Failed) }),
         _ => None,
     };
+    // and for a schedule's run it started
+    let (said, failed_why) = match &ev.event {
+        Event::Said { text, .. } => (Some(text.clone()), None),
+        Event::Stopped { why, .. } => (None, why.clone().filter(|w| !w.trim().is_empty())),
+        _ => (None, None),
+    };
     let id = ev.id.clone();
     let ev_agent = ev.agent.id.clone();
     if let Err(why) = on_event(app, ev) {
@@ -62,6 +68,7 @@ pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), Refused> {
     }
     if let (Some(id), Some(end)) = (&ended, turn_end) {
         peers::turn_ended(app, id, end);
+        schedules::turn_ended(app, id, said.as_deref(), failed_why.as_deref());
     }
     if let Some(id) = &ended {
         // one the tower runs has stopped: what he said to it meanwhile goes to it now

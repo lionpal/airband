@@ -215,7 +215,10 @@ impl Store {
              create table if not exists deliveries (n integer primary key autoincrement, at integer not null, message text not null, callsign text not null, ok integer not null, error text, utterance text, agent text);
              create table if not exists state (key text primary key, value text not null);
              create table if not exists replays (id text primary key, at integer not null);
-             create table if not exists tower_here (one integer primary key check (one = 1), id text not null, machine text not null);",
+             create table if not exists tower_here (one integer primary key check (one = 1), id text not null, machine text not null);
+             create table if not exists schedules (id text primary key, doc text not null);
+             create table if not exists runs (id text primary key, schedule text not null, at integer not null, doc text not null);
+             create table if not exists questions (id text primary key, at integer not null, doc text not null);",
             messages = *CREATE_MESSAGES
         ))
         .map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
@@ -439,7 +442,7 @@ impl Store {
     pub(super) fn prune(&self) {
         let before = now_ms().saturating_sub(KEPT_FOR.as_millis() as u64) as i64;
         let db = crate::lock::held(&self.db);
-        for table in ["events", "deliveries", "receipts"] {
+        for table in ["events", "deliveries", "receipts", "runs", "questions"] {
             Self::warn("dropping old records", db.execute(&format!("delete from {table} where at < ?1"), params![before]));
         }
         Self::warn("dropping old messages", db.execute(&format!("delete from messages where seq <= (select max(seq) from messages) - {MESSAGES_KEPT}"), []));
@@ -595,6 +598,12 @@ impl Store {
     /// The database held, as another writer would hold it: for tests of what does not wait on it.
     #[cfg(test)]
     pub(super) fn hold(&self) -> std::sync::MutexGuard<'_, Connection> {
+        crate::lock::held(&self.db)
+    }
+
+    /// The database, for a part of the tower that keeps tables of its own (`schedules`): held only for one
+    /// statement or two, off the runtime's threads (`App::db`).
+    pub(super) fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
         crate::lock::held(&self.db)
     }
 

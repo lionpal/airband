@@ -41,6 +41,7 @@ pub mod redact;
 pub mod relay;
 pub mod release;
 pub mod routing;
+pub mod schedule;
 pub mod schema;
 pub mod settings;
 pub mod summary;

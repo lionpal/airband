@@ -16,6 +16,7 @@ mod clients;
 mod events;
 mod feed;
 mod peers;
+mod schedules;
 mod settings;
 mod talk;
 mod teams;
@@ -25,6 +26,7 @@ pub(crate) use clients::Sealed;
 use events::*;
 use feed::*;
 use peers::*;
+use schedules::*;
 use settings::*;
 use talk::*;
 use teams::*;
@@ -264,6 +266,11 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<agent::at::Cancel, _, _>(r, agent_cancel);
     let r = serve::<agent::at::Share, _, _>(r, agent_share);
     let r = serve::<agent::at::AnswerFiles, _, _>(r, agent_answer_files);
+    let r = serve::<agent::at::MakeSchedule, _, _>(r, schedule_make);
+    let r = serve::<agent::at::Schedules, _, _>(r, schedules_list);
+    let r = serve::<agent::at::ActOn, _, _>(r, schedule_act);
+    let r = serve::<agent::at::Ask, _, _>(r, question_ask);
+    let r = serve::<agent::at::Asked, _, _>(r, question_asked);
     // the command line's page about the tower: its type is the command line's own, not part of the wire
     r.route(super::STATUS_PATH, get(status))
         .layer(middleware::from_fn_with_state(app.clone(), presence_said))
@@ -302,7 +309,7 @@ pub(super) mod tests {
         let saver = saver::Saver::start(store.clone());
         let push = push::Wake::load(&store, saver.keeper()).unwrap();
         let reached = reached::Reached::load(&store, saver.keeper()).unwrap();
-        Arc::new(App { push, reached, settings: Settings::held(cfg), store, saver, inner: Mutex::new(Inner::default()), worked: Default::default(), events_taken: Default::default(), readers: Default::default(), kick: Notify::new(), changed: tokio::sync::watch::channel(0).0, said: Mutex::new(HashMap::new()), accounts: accounts::Kept::default(), commands: Default::default(), served: Default::default(), trail: Default::default(), reviving: Default::default(), tasks: Default::default(), watching: Default::default(), attachments: attachments::Attachments::new(procs.clone()), procs, deliverer, listening: Default::default(), replies: Default::default(), peers: Default::default() })
+        Arc::new(App { push, reached, settings: Settings::held(cfg), store, saver, inner: Mutex::new(Inner::default()), worked: Default::default(), events_taken: Default::default(), readers: Default::default(), kick: Notify::new(), changed: tokio::sync::watch::channel(0).0, said: Mutex::new(HashMap::new()), accounts: accounts::Kept::default(), commands: Default::default(), served: Default::default(), trail: Default::default(), reviving: Default::default(), tasks: Default::default(), watching: Default::default(), attachments: attachments::Attachments::new(procs.clone()), procs, deliverer, listening: Default::default(), replies: Default::default(), peers: Default::default(), schedules: Default::default() })
     }
 
     /// The tower answers the radio contract as the demo's computer does (the phone runs the same script against

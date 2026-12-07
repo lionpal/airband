@@ -121,6 +121,11 @@ pub(crate) struct Config {
     /// written to a tool's own settings: a new agent is started with them (`tower::defaults`).
     #[serde(default, skip_serializing_if = "airband_core::defaults::AgentDefaults::is_empty")]
     pub(crate) agent_defaults: airband_core::defaults::AgentDefaults,
+    /// Schedules, an experimental feature (docs/design/schedules.md): on, agents here have the tools to make
+    /// schedules and to put questions to him, and the tower runs the schedules he allowed. Off (as on a new
+    /// install), none runs and the tools are not listed; the schedules are kept. `airband schedules on|off`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) schedules_on: bool,
     /// Settings this build does not know, as the file has them (a newer build's, of the same version of the
     /// file): written back as they were, so a change made here never takes them away. A secret among them stays
     /// kept too (`file::render`).

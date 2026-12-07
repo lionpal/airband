@@ -71,7 +71,10 @@ impl Permit {
     /// when the harness has stopped asking after it, the time its tool gave it is up, or an hour has gone by.
     pub(super) fn live(&self) -> bool {
         let in_time = self.until.is_none_or(|t| airband_core::clock::now_secs() < t);
-        self.asked.elapsed() < ASKED_FOR_AT_MOST && (self.decided.is_some() || (in_time && self.polled.elapsed() < POLLED_WITHIN))
+        // a time the asker gave that is later than the hour holds it open until then (a question an agent put to
+        // him on purpose, `schedules::ask`)
+        let open = self.asked.elapsed() < ASKED_FOR_AT_MOST || self.until.is_some_and(|t| airband_core::clock::now_secs() < t);
+        open && (self.decided.is_some() || (in_time && self.polled.elapsed() < POLLED_WITHIN))
     }
 }
 

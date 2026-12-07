@@ -258,6 +258,20 @@ A picture is kept as a picture is (a small JPEG); a video and any other file are
 attachments folder under a new id, so what he is shown is what was sent; a video is shown by its first frame. The
 tower's log has how many and how large, never a name or a path.
 
+### Schedules, and questions put to him on purpose
+
+What the `schedule`, `list_schedules`, `change_schedule`, `ask_user` and `get_answer` tools of `airband mcp` call, and
+`airband schedules`, with the tower's own token (docs/design/schedules.md). The tools are listed, and the tower runs
+schedules, only while `schedules_on` is set (`airband schedules on`). The sender is named as for `/v1/agent/send`.
+
+| Route | Body → answer | |
+|---|---|---|
+| `POST /v1/agent/schedule` | `{ from, name, when, prompt, prompt_file?, gate?, fresh?, within_minutes? }` → `{ made: "asking", schedule }` or `{ made: "refused", why }` | `when` is `{ kind: "cron", cron }` (five fields, local time), `{ kind: "every", minutes }` (from the end of the last run) or `{ kind: "once", at }` (seconds since 1970). `gate` is `{ command, within_seconds? }`: exit 0 wakes the agent with what it printed, 1 is nothing to do, anything else fails the run. Kept at once with `state: "asking"`; a card with Allow and Deny shows all of it, and only Allow turns it `on`. One the same agent made under the same name is removed once the new one is allowed. |
+| `GET /v1/agent/schedules` | → `{ on, schedules: [schedule + { next?, runs }] }` | Each schedule with when it runs next and its 5 newest runs, newest first: `{ id, schedule, at, state, ended?, agent?, said?, why? }`, `state` one of `waiting`, `running`, `done`, `quiet`, `skipped`, `failed`. |
+| `POST /v1/agent/schedule/{id}` | `{ act, from? }` → schedule + `{ next?, runs }` | `act` is `pause`, `resume`, `run` (now, as if its time had come) or `remove`. With `from`, an agent may act only on the schedules it made; without it (his command line), on any. |
+| `POST /v1/agent/ask` | `{ from, question, detail?, options?, hours? }` → `Question` | A card on his phone: `options` (up to 4, 28 characters at most each) as buttons, else he answers in words; `detail` shown whole beneath. Open for `hours` (12 unless given, 24 at most). Answered at once with `{ id, state: "waiting", agent, question, … }`, or `state: "not_asked"` with `why`. His answer goes to the agent that asked as a message naming the question's id. |
+| `GET /v1/agent/ask/{id}` | → `Question` | Where it stands (`waiting`, `answered`, `unanswered`, `not_asked`), with `answer` as he gave it and `answered` (seconds since 1970). Kept a month. |
+
 ### Putting another harness on the radio
 
 - No code: `airband report --id "$SESSION" --harness codex --terminal tmux --pane "$TMUX_PANE" said "$LAST_MESSAGE"`, from
