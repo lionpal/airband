@@ -894,6 +894,43 @@ final class NeedsYouBubbleUITests: DemoTestCase {
     }
 }
 
+/// Files between agents, and the way to his accounts from a usage limit: as the core words them.
+final class PeerFilesUITests: DemoTestCase {
+    func testFilesBetweenAgentsAndASecretSendAreDrawn() {
+        launch(["-airband.devPeerFiles", "YES"])
+        // each by what it says: a chat row's own identifier stands for everything in it
+        let any = { (words: String) in self.app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch }
+        XCTAssert(any("sent header-sizes.csv and header.png to").waitForExistence(timeout: 15), "no line of files between agents")
+        XCTAssert(any("header-sizes.csv, ").exists, "a file that went is not shown by name and size")
+        XCTAssert(any("2 files, secret").exists, "a secret transfer does not say how many, and secret")
+        XCTAssert(any("Secret").exists, "a secret transfer is not marked")
+        XCTAssert(any("Send 2 secret files?").waitForExistence(timeout: 5), "the request to send secret files has no card")
+        XCTAssert(any("stripe-keys.json, ").exists, "the card does not name its files")
+        XCTAssert(any("the deploy there needs the Stripe keys").exists, "the card does not say why")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "peer files"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    func testAUsageLimitOffersHisAccounts() {
+        launch(["-airband.devUsageLimit", "YES", "-airband.devAccounts", "2"])
+        // the accounts page devAccounts opens at launch: closed first
+        if app.navigationBars["Accounts"].waitForExistence(timeout: 5) {
+            app.navigationBars.buttons.firstMatch.tap()
+            app.navigationBars["Settings"].buttons["Done"].firstMatch.tap()
+        }
+        let link = app.buttons["Switch account"].firstMatch
+        XCTAssert(link.waitForExistence(timeout: 10), "a usage limit offers no way to his accounts")
+        link.tap()
+        XCTAssert(app.navigationBars["Accounts"].waitForExistence(timeout: 5) || app.navigationBars["Mac mini"].waitForExistence(timeout: 1), "Switch account did not open his accounts")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "switch account"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+}
+
 /// Settings, New agents: each coding tool's defaults for a new agent, every setting a menu of its choices.
 final class NewAgentDefaultsUITests: DemoTestCase {
     func testNewAgentsListsEachToolsSettings() {

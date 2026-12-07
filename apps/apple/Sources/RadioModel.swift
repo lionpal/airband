@@ -24,6 +24,8 @@ import AppKit
     static let shared = RadioModel()
 
     /// What the screen shows, as the desk last gave it, for the room or agent he is looking at.
+    /// He asked for his accounts on one computer, from a line whose failure is the account's: Settings opens there.
+    @Published var accountsAsked: AccountsAsk?
     @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, noAgents: false, near: false, unreachable: .reached, feed: [], rooms: [], pinned: [], listed: [], unread: 0, waitingOnYou: [:], badge: nil, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], held: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: nil, stopping: nil, agentMenu: nil, teamMenu: nil, archived: [], hidden: [], behind: [], poking: nil, agentsOpen: false, whole: [:], videos: [:], files: [:], working: [], live: [], newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", update: [], noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: "", pasted: nil, paste: false, hint: nil, sendTo: nil, intoBox: nil, intoBoxWaiting: false), micReadying: nil, micOpens: true, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil, thread: nil)
     /// A project: show just its agents, and keep what he says among them. The desk keeps it ([`look`]).
     var room: String? { view.focus.room }
@@ -447,6 +449,12 @@ import AppKit
                     guard let self, let i = self.view.feed.firstIndex(where: { $0.id == summed.id }) else { return }
                     self.view.feed[i] = summed
                 }
+            }
+            // `-airband.devUsageLimit YES` makes the demo's tax report a turn that hit its usage limit, as the core
+            // marks one: the way to his accounts under it
+            if Dev.flag("devUsageLimit"), now.demo, let at = now.feed.firstIndex(where: { $0.id == "demo-line-tax" }) {
+                now.feed[at].text = "It hit its usage limit. It resets at 3pm."
+                now.feed[at].account = .usageLimit
             }
             // `-airband.devAnswerApart YES` makes the demo's question one its agent takes only in its own session, as
             // the core marks it when the tower does not run that agent (the demo runs them all)

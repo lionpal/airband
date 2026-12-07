@@ -126,6 +126,9 @@ struct Report: View {
             if !m.pictures.isEmpty { PictureStrip(m: m, height: 150).padding(.top, 3) }
             if !m.files.isEmpty { AgentFiles(m: m).padding(.top, 3) }
             if !m.links.isEmpty { LinkRow(m: m).padding(.top, 3) }
+            // files that went between agents, and the way to his accounts from a failure that is the account's
+            if let t = m.transfer(model) { TransferLine(t: t) }
+            AccountLink(m: m)
         }
         .padding(.horizontal, 6)
         // picked: a card drawn round it, reaching past its edges, so nothing in it or around it moves or wraps
@@ -238,6 +241,9 @@ struct Question: View {
             if !m.pictures.isEmpty { PictureStrip(m: m, height: m.open ? 150 : 96) }
             if !m.files.isEmpty { AgentFiles(m: m) }
             if !m.links.isEmpty { LinkRow(m: m) }
+            // a request to send secret files: what it would send, from whom, to whom and why, above Allow and Deny
+            if m.open, let secret = m.secretSend(model) { SecretSendCard(s: secret) }
+            AccountLink(m: m)
             if m.open { Answers(m: m) }
         }
         .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, m.open ? 14 : 12)

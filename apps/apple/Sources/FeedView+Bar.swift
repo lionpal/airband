@@ -43,7 +43,13 @@ extension FeedView {
             // in their row are taken back
             if showQuick { quickGrid.padding(.bottom, typingOpen ? 0 : -Self.panelOverRow) }
             // the commands and skills of the agent his words go to, while the box holds "/" and the start of a name
-            if typingOpen, let list = model.view.commands {
+            // several agents' at once: each command once per team, with the pile of its agents, and which runs it
+            if typingOpen, model.view.commands != nil, let rows = model.desk.commandRows() {
+                CommandPileList(rows: rows, title: model.view.commands?.title ?? "", most: chatRoom - 96) { text in
+                    draft = text
+                    typing = true
+                }
+            } else if typingOpen, let list = model.view.commands {
                 // as tall as the chat's room above the box allows, less the box itself and a little of the chat
                 CommandList(list: list, most: chatRoom - 96) { picked in
                     // one of another agent's: his words go to that agent now

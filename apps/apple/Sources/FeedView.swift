@@ -122,6 +122,14 @@ struct FeedView: View {
         }
         #endif
         .sheet(isPresented: $showSetup) { SetupView().environmentObject(model) }
+        // his accounts on one computer, from a line whose failure is the account's
+        .sheet(item: $model.accountsAsked) { asked in
+            NavigationStack {
+                AccountsView(opening: asked.station)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { model.accountsAsked = nil } } }
+            }
+            .environmentObject(model)
+        }
         .fullScreenCover(isPresented: $onboarding) { OnboardingView().environmentObject(model) }
         // several computers and no default one chosen: he is asked once, before anything can be sent. Each is
         // named as the core names it to him.
