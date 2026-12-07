@@ -51,6 +51,12 @@ struct Index {
 
   build() {
     Stack() {
+      // the page's ground goes down to the screen's edge, under the home bar; what is on it stays above
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.settings && this.radio.view !== null && this.radio.onboarded ? Palette.sheet : Palette.ground)
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
       if (this.radio.view === null) {
         // the splash: all black with the symbol
         Image($r('app.media.mark')).width(96).height(96).borderRadius(22)
@@ -63,6 +69,17 @@ struct Index {
           }
         })
       } else {
+        // the pinned panel's ground and its rule go down to the screen's edge, under the home bar, as on the iPad;
+        // what is on them stays above it
+        if (this.wide()) {
+          Row() {
+            Column().width(320).height('100%').backgroundColor(Palette.card)
+            Column().width(1).height('100%').backgroundColor(Palette.raised)
+          }
+          .width('100%')
+          .height('100%')
+          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+        }
         Row() {
           if (this.wide()) {
             Drawer({

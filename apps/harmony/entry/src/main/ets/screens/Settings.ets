@@ -56,7 +56,7 @@ function title(page: Page): string {
 }
 
 @Builder
-function Line() {
+function RowRule() {
   Divider().color(Palette.rule).strokeWidth(0.5).margin({ left: 18, right: 14 })
 }
 
@@ -257,12 +257,12 @@ export struct Settings {
           Column() {
             ForEach(this.jobs(), (j: DeskJob, i: number) => {
               if (i > 0) {
-                Line()
+                RowRule()
               }
               NavRow(jobWords(j.job).title, j.chosen, () => this.open(new Page(PageKind.Job, j.job)))
             }, (j: DeskJob) => j.job.toString() + j.chosen)
             if (this.jobs().length > 0) {
-              Line()
+              RowRule()
             }
             NavRow(W.summaryBrief, '', () => this.open(new Page(PageKind.Brief)))
           }
@@ -288,12 +288,12 @@ export struct Settings {
                 this.radio!.refresh();
               })
               if (this.radio.view.settings.peers) {
-                Line()
+                RowRule()
                 SwitchRow(W.peersStart, this.radio.view.settings.peersStart, (on: boolean) => {
                   this.radio!.desk.setPeersStart(on);
                   this.radio!.refresh();
                 })
-                Line()
+                RowRule()
                 SwitchRow(W.peersMove, this.radio.view.settings.peersMove, (on: boolean) => {
                   this.radio!.desk.setPeersMove(on);
                   this.radio!.refresh();
@@ -317,7 +317,7 @@ export struct Settings {
               .constraintSize({ minHeight: 56 })
               .padding({ left: 18, right: 14 })
               .bindMenu(this.mainMenu())
-              Line()
+              RowRule()
             }
             ForEach(this.radio.view.stations, (c: DeskComputer) => {
               Row() {
@@ -338,7 +338,7 @@ export struct Settings {
               .width('100%')
               .constraintSize({ minHeight: 56 })
               .padding({ left: 18, right: 10 })
-              Line()
+              RowRule()
             }, (c: DeskComputer) => c.id + c.name)
             // the camera takes the code `airband pair` shows, and the one another of his airband apps shows
             Row({ space: 16 }) {
@@ -349,7 +349,7 @@ export struct Settings {
             .constraintSize({ minHeight: 56 })
             .padding({ left: 18, right: 18 })
             .onClick(() => Platform.scan(this.radio!))
-            Line()
+            RowRule()
             // the other way in, for a link sent to the phone: smaller, under the scan
             Text(Words.desk.pasteLink).fontSize(15).fontFamily(Inter.regular).fontColor(Palette.soft)
               .width('100%').constraintSize({ minHeight: 52 }).padding({ left: 18, right: 18 })
@@ -358,7 +358,7 @@ export struct Settings {
               })
             // an invitation for a new device to scan, or paste: this one adds it to his computers
             if (this.radio.view.stations.length > 0 && !this.radio.view.demo) {
-              Line()
+              RowRule()
               Row({ space: 16 }) {
                 Glyph($r('app.media.ic_phone'), 26, Palette.signal)
                 Text(Words.join.pairNew).fontSize(17).fontFamily(Inter.semibold).fontColor(Palette.signal)
@@ -369,7 +369,7 @@ export struct Settings {
               .onClick(() => this.open(new Page(PageKind.Invite)))
             }
             if (this.radio.view.demo) {
-              Line()
+              RowRule()
               Text(W.leaveDemo).fontSize(17).fontFamily(Inter.regular).fontColor(Palette.red)
                 .width('100%').constraintSize({ minHeight: 52 }).padding({ left: 18, right: 18 })
                 .onClick(() => {
@@ -411,21 +411,23 @@ export struct Settings {
           }
           Column() {
             LinkRow(W.privacy, () => Platform.open(this.radio!.abilityContext(), W.privacyAt))
-            Line()
+            RowRule()
             LinkRow(W.terms, () => Platform.open(this.radio!.abilityContext(), W.termsAt))
-            Line()
+            RowRule()
             NavRow(W.acknowledgments, '', () => this.open(new Page(PageKind.Thanks)))
           }
           .width('100%').margin({ top: 48 }).borderRadius(26).backgroundColor(Palette.sheetCard).clip(true)
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
-        .padding({ left: 16, right: 16, top: 8, bottom: 32 })
+        .padding({ left: 16, right: 16, top: 8, bottom: 64 })
       }
       .width('100%')
       .layoutWeight(1)
       .align(Alignment.Top)
       .scrollBar(BarState.Off)
+      // scrolls on under the home bar, its end lifted clear of it
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
     }
   }
 
