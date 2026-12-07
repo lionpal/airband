@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -83,6 +84,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import uniffi.airband_radio.AgentState
@@ -448,7 +452,10 @@ private fun Bar(radio: Radio, view: DeskView) {
                 // the microphone: open, it is the send button; nothing goes until he taps it
                 val waiting = !view.micOpens && !listening
                 Box(Modifier.size(104.dp, 112.dp), contentAlignment = Alignment.Center) {
-                    if (listening) Box(Modifier.size(104.dp).clip(CircleShape).background(Palette.signal.copy(alpha = 0.25f)))
+                    val readying = view.micReadying
+                    // the listening model he chose is getting ready: how far, around the microphone
+                    if (readying != null) MicRing(readying, modifier = Modifier.size(102.dp))
+                    else if (listening) Box(Modifier.size(104.dp).clip(CircleShape).background(Palette.signal.copy(alpha = 0.25f)))
                     Box(
                         Modifier.size(88.dp).clip(CircleShape).background(if (listening) Palette.signal else if (waiting) Palette.raised else Palette.ink)
                             .clickable(enabled = !waiting) { showQuick = false; if (listening) radio.talk() else withMic { radio.talk() } },
@@ -467,21 +474,48 @@ private fun Bar(radio: Radio, view: DeskView) {
     }
 }
 
-/// One quiet line above the buttons: what he is saying, who he is answering, or what the radio is doing.
+/// One quiet line above the buttons: what he is saying, who he is answering, or what the radio is doing. Before
+/// his first words to nobody in particular, the hint of how to reach one agent, or start one.
 @Composable
 private fun TalkingStatus(radio: Radio, view: DeskView) {
+    val micOpen = view.mic == MicState.OPEN
+    val readying = view.micReadying
     if (radio.hearing.isNotEmpty()) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // whoever it goes to
+            view.composer.to?.let { aim ->
+                Row(Modifier.frosted(CircleShape).padding(horizontal = 10.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("to", color = Palette.soft, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    view.composer.agent?.let { radio.member(it) }?.let { (a, t) -> Badge(a.badge, t.colour, 16.dp) }
+                    Text(aim, color = Palette.soft, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            // his own words, as he says them; a tap closes the microphone and puts them in the box to finish by hand
+            Text(
+                "\u201C${radio.hearing}\u201D", color = Palette.ink, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 8.dp).fillMaxWidth().frosted(RoundedCornerShape(16.dp), 0.8f).clickable { radio.recordToKeyboard() }.padding(horizontal = 14.dp, vertical = 4.dp),
+            )
+            // still on their way to the listening service: said quietly under them
+            Text(if (radio.behind != null) "Catching up\u2026" else " ", color = Palette.quiet, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        }
+        return
+    }
+    if (micOpen && !view.micOpens && readying != null) {
+        // talking before the listening model is ready, with nothing to hear him meanwhile: what he says is kept, and
+        // heard once it is
         Text(
-            "“${radio.hearing}”", color = Palette.ink, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 8.dp).fillMaxWidth().frosted(RoundedCornerShape(16.dp), 0.8f).padding(horizontal = 14.dp, vertical = 4.dp),
+            readying.talking, color = Palette.soft, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 2, textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 8.dp).fillMaxWidth().frosted(RoundedCornerShape(16.dp), 0.8f).padding(horizontal = 14.dp, vertical = 5.dp),
         )
         return
     }
+    val hint = view.composer.hint
+    if ((micOpen || (Dev.on && Dev.micHint)) && hint != null && radio.micHintDue) MicHint(radio, hint)
     val line = view.composer.line ?: when (val s = radio.status) {
-        is RadioStatus.Listening -> "listening · tap to send"
+        is RadioStatus.Listening -> "listening \u00B7 tap to send"
         is RadioStatus.Sending -> "sending"
         is RadioStatus.Speaking -> s.callsign ?: "airband"
-        else -> view.micReadying?.line
+        else -> readying?.line
     }
     Row(
         Modifier.height(26.dp).then(if (line != null) Modifier.frosted(CircleShape) else Modifier).clickable { if (view.mic == MicState.SHUT) radio.pick(null) }.padding(horizontal = 12.dp),
@@ -489,7 +523,40 @@ private fun TalkingStatus(radio: Radio, view: DeskView) {
     ) {
         val agent = view.composer.agent
         if (view.composer.showsTo && agent != null) radio.member(agent)?.let { (a, t) -> Badge(a.badge, t.colour, 16.dp) }
-        Text(line ?: " ", color = Palette.soft, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Text(line ?: " ", color = if (line == null) Palette.quiet else Palette.soft, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+/// Where his words will show, quieter than they will be: name an agent, with one of his as the example; or, with
+/// none to name, say what to work on (Hints.swift).
+@Composable
+private fun MicHint(radio: Radio, hint: uniffi.airband_radio.DeskMicHint) {
+    val example = hint.example?.let { "e.g. \u201C$it, check the tests\u201D" } ?: "e.g. \u201Cclone github.com/you/app and fix the sign-in\u201D"
+    // his first words take its place: he has used it once more
+    DisposableEffect(Unit) { onDispose { if (radio.hearing.isNotEmpty()) radio.spokeWithMicHint() } }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        val style = androidx.compose.ui.text.font.FontStyle.Italic
+        Text(if (hint.example == null) "Hint: say what to work on, and where" else "Hint: say an agent\u2019s name to talk to it directly", color = Palette.ink.copy(alpha = 0.45f), fontSize = 15.sp, fontStyle = style, textAlign = TextAlign.Center)
+        Text(example, color = Palette.ink.copy(alpha = 0.45f), fontSize = 15.sp, fontStyle = style, textAlign = TextAlign.Center)
+    }
+}
+
+/// How far the listening model he chose has got: a ring around the microphone, the step it is on pulsing ahead of
+/// what is done.
+@Composable
+fun MicRing(readying: uniffi.airband_radio.Readying, width: Dp = 5.dp, modifier: Modifier = Modifier) {
+    val pulse by androidx.compose.animation.core.rememberInfiniteTransition(label = "ring").animateFloat(
+        0.15f, 0.5f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1000), androidx.compose.animation.core.RepeatMode.Reverse), label = "pulse",
+    )
+    androidx.compose.foundation.Canvas(modifier) {
+        val w = width.toPx()
+        val inset = w / 2
+        val box = androidx.compose.ui.geometry.Size(size.width - w, size.height - w)
+        val at = androidx.compose.ui.geometry.Offset(inset, inset)
+        drawArc(Palette.raised, 0f, 360f, false, at, box, style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+        val done = readying.done.toFloat(); val ends = readying.stepEnds.toFloat()
+        if (ends > done) drawArc(Palette.signal.copy(alpha = pulse), -90f + done * 360f, (ends - done) * 360f, false, at, box, style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+        drawArc(Palette.signal, -90f, done * 360f, false, at, box, style = androidx.compose.ui.graphics.drawscope.Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round))
     }
 }
 
@@ -507,8 +574,13 @@ private fun TypingRow(radio: Radio, view: DeskView, draft: String, onDraft: (Str
             BasicTextField(draft, onDraft, Modifier.fillMaxWidth().focusRequester(focus), textStyle = TextStyle(color = Palette.ink, fontSize = 17.sp, fontFamily = Inter), cursorBrush = SolidColor(Palette.signal), maxLines = 4)
         }
         val empty = draft.isBlank() && radio.tray.isEmpty()
+        Box(Modifier.size(54.dp), contentAlignment = Alignment.Center) {
+        // the microphone, while the listening model gets ready: how far, as around the big one
+        val readying = view.micReadying
+        if (empty && readying != null) MicRing(readying, 3.dp, Modifier.requiredSize(62.dp))
         Box(Modifier.size(54.dp).clip(CircleShape).background(if (empty) Palette.raised else Palette.ink).clickable(onClick = send), contentAlignment = Alignment.Center) {
             Icon(if (empty) Icons.Filled.Mic else Icons.Filled.ArrowUpward, if (empty) "Back to talking" else "Send", tint = if (empty) Palette.ink else Palette.ground, modifier = Modifier.size(26.dp))
+        }
         }
     }
 }

@@ -13,6 +13,9 @@ object Dev {
     val on = BuildConfig.DEBUG
     /// `adb shell am start -n dev.airband.app/.MainActivity --ez devProse true`: a message with one of everything
     /// in it, for a screenshot (the iPhone's `-airband.devProse YES`).
+    /// `--ez devMicHint true`: the hint over the microphone as if it were open, for a screenshot (the iPhone's
+    /// `-airband.devMicHint YES`).
+    var micHint by androidx.compose.runtime.mutableStateOf(false)
     var proseSample by androidx.compose.runtime.mutableStateOf(false)
     const val PROSE = """## Duplicate charges
 

@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
 
     private fun opened(intent: Intent?) {
         if (Dev.on && intent?.getBooleanExtra("devProse", false) == true) Dev.proseSample = true
+        if (Dev.on && intent?.getBooleanExtra("devMicHint", false) == true) Dev.micHint = true
         // `--es devJoin inviter-asking` (or joiner-checking, joiner-showing...): the demo's pretend adding at that stage
         if (Dev.on) intent?.getStringExtra("devJoin")?.let { radio.desk.demoJoin(it); radio.refresh() }
         val link = intent?.dataString ?: return

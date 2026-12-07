@@ -65,6 +65,13 @@ class Radio private constructor(context: Context) : DeskHost {
     /// He reads everything each agent wrote, not the short form, unless he closes one.
     private val prefs = context.getSharedPreferences("airband", Context.MODE_PRIVATE)
     var showWhole by mutableStateOf(prefs.getBoolean("show.whole", false))
+    /// His words still on their way to the listening service, as the core counts them: nothing when caught up.
+    var behind by mutableStateOf<UInt?>(null)
+        private set
+    /// How many turns at the microphone he has spoken in with the hint up: after a few he knows it (Hints.swift).
+    var micHintDue by mutableStateOf(prefs.getInt("hint.micTurns", 0) < 3)
+        private set
+    fun spokeWithMicHint() { val n = prefs.getInt("hint.micTurns", 0) + 1; prefs.edit().putInt("hint.micTurns", n).apply(); micHintDue = n < 3 }
     fun keepShowWhole(on: Boolean) { showWhole = on; prefs.edit().putBoolean("show.whole", on).apply() }
     /// What he has attached and not yet sent, in the order he picked it (Attach.kt).
     val tray = androidx.compose.runtime.mutableStateListOf<TrayItem>()
@@ -120,6 +127,8 @@ class Radio private constructor(context: Context) : DeskHost {
         val now = desk.joinView()
         if (now != join) join = now
         if (now?.keep == true) main.post { links(desk.joinKeep()) }
+        val behindNow = desk.listeningBehind()
+        if (behindNow != behind) behind = behindNow
     }
 
     /// What went with a message is that message's, as the desk says: it leaves the tray at once. Its files stay on
