@@ -243,13 +243,13 @@ struct OnboardingView: View {
         }
     }
 
-    /// Ask once to download what he chose that runs on this phone, with its size, then close.
     /// Added by another of his devices: the first run goes on with this device's own choices, the last finishing it.
     private func joined() {
         model.desk.firstRunJoined()
         model.refresh()
     }
 
+    /// Ask once to download what he chose that runs on this phone, with its size, then close.
     private func finish() {
         model.refresh()
         if let ask = model.settings?.downloads { downloads = ask } else { fetch() }
