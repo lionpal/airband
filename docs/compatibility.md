@@ -109,7 +109,7 @@ app asks for that computer to be updated for that feature alone.
 
    `version` and `speaks` are written by the Release workflow. `rollout` is optional and written by hand when it
    is needed (below). A field a tower does not know is passed over, so fields can be added. Beside it, the
-   versions taken back are in `releases/pulled.json`, read only when `pulled.json.sig` is the release key's
+   versions taken back are in `https://airband.dev/releases/pulled.json`, read only when `pulled.json.sig` is the release key's
    signature of it (`scripts/pull-release.sh` makes both); missing, or not signed so, and nothing is taken back.
 3. **Whether to take it** (`update::decide`). Only a newer version, never an older one; never a prerelease unless
    one runs; never a version `pulled.json` names; never one that was put in place here before and did not come up; never
