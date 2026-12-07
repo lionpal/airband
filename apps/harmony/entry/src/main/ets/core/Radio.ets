@@ -7,7 +7,7 @@ import {
   RadioStatus_Sending, NoteLevel, ChoiceJob, Vault, VaultRust, LinksFound, LinksFound_Found, LinksFound_Nothing,
   KeptLinks, KeptLinks_Found, KeptLinks_Nothing, KeptLinks_Unread, LinksNow, JoinView, loadCatalog, pairingLinks,
   keepPairingLinks, colours, RadioException, errorWords, MicState, MicTap, ChatMessage, ChatPicture, DeskWhole_Here, DeskMember,
-  DeskRoom, Tapped, DeskOutgoing, LineMark_Unjudged, isPairingLink, VoiceChoice
+  DeskRoom, Tapped, DeskOutgoing, LineMark_Unjudged, isPairingLink, VoiceChoice, DeskPoking_Failed
 } from './airband_radio';
 import { nativeVault, setWatching, stopPlaying, stopRecording, log } from 'libairband_ohos.so';
 import { fileIo } from '@kit.CoreFileKit';
@@ -280,6 +280,11 @@ export class Radio {
     }
     const change = this.desk.update();
     if (change.view !== null) {
+      // a poke that did not reach some of his computers: why, for each of those
+      const was = this.view;
+      if (change.view.poking instanceof DeskPoking_Failed && (was === null || !(was.poking instanceof DeskPoking_Failed))) {
+        this.tell((change.view.poking as DeskPoking_Failed).why.join(' '), NoteLevel.Error);
+      }
       this.view = change.view;
       this.letGoOfSent(change.view);
     }
