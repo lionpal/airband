@@ -855,7 +855,7 @@ mod tests {
         s.put_messages(std::slice::from_ref(&line));
         let (_, after) = s.load(10).unwrap();
         let new = after.iter().find(|e| e.id == "new").expect("written and read back");
-        assert_eq!((new.full.as_str(), new.account.clone()), ("after", line.account.clone()));
+        assert_eq!((new.full.as_str(), new.account), ("after", line.account));
         let _ = std::fs::remove_file(path);
     }
 
