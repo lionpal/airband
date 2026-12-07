@@ -221,8 +221,14 @@ impl Store {
         .map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
         // a file an older build made has the columns added since
         // (an added column keeps the version: an older build reads past it)
-        for (table, column, decl) in [("receipts", "intended", "text"), ("deliveries", "agent", "text"), ("receipts", "trail", "text"), ("messages", "files", "text"), ("messages", "whole", "integer")] {
+        for (table, column, decl) in [("receipts", "intended", "text"), ("deliveries", "agent", "text"), ("receipts", "trail", "text")] {
             Store::add_column(&db, table, column, decl).map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
+        }
+        // every column of `messages` that can be added later, from the one list the table is made, written and read
+        // from: a column added to that list is added to an older build's file by itself (0.9.32 added `account`
+        // there and not here, and a tower upgraded from 0.9.31 could neither read nor write its chat)
+        for (column, decl, _) in MESSAGE_COLUMNS.iter().filter(|(_, decl, _)| Store::addable(decl)) {
+            Store::add_column(&db, "messages", column, decl).map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
         }
         // made now, or from before the version was kept (which has this shape): stamped with the shape it has
         if version < DATABASE.newest {
@@ -231,6 +237,12 @@ impl Store {
         // its log and index are there now that it has been written to
         Store::private(path)?;
         Ok(Store { db: Mutex::new(db) })
+    }
+
+    /// Whether a column so declared can be added to a table that has rows: SQLite adds none that is a key, unique,
+    /// or not null with no default.
+    fn addable(decl: &str) -> bool {
+        !["primary", "unique", "not null"].iter().any(|c| decl.contains(c))
     }
 
     /// Add a column, declared `decl`, to a table that does not have it yet.
@@ -822,6 +834,28 @@ mod tests {
         s.intend("u2", &[("a1".into(), "shop one".into())]).unwrap();
         s.delivery("m2", Some("u2"), "a1", "shop one", &Ok(()));
         assert!(matches!(s.begin_receipt("u2"), Receipt::Interrupted(Handed { reached, .. }) if reached == [(Some("a1".to_string()), "shop one".to_string())]));
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A chat log an older build kept, with none of the columns added to `messages` since: every one is added as
+    /// the tower opens it, and a line is written and read back whole. (A tower upgraded from 0.9.31 to 0.9.32 could
+    /// neither, for want of `account`.)
+    #[test]
+    fn an_older_builds_chat_log_gets_every_column_added_since_and_is_written_and_read() {
+        let path = std::env::temp_dir().join(format!("airband-store-older-messages-{}.db", crate::config::random_hex(4)));
+        {
+            let kept: Vec<String> = MESSAGE_COLUMNS.iter().filter(|(_, decl, _)| !Store::addable(decl)).map(|(name, decl, _)| format!("{name} {decl}")).collect();
+            let db = Connection::open(&path).unwrap();
+            db.execute_batch(&format!("create table messages ({}); insert into messages (seq, id, at, sender, grp, recipients, full) values (1, 'old', 1, 'shop one', '', '[]', 'from before');", kept.join(", "))).unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        let (_, before) = s.load(10).unwrap();
+        assert_eq!(before.iter().map(|e| e.full.as_str()).collect::<Vec<_>>(), ["from before"]);
+        let line = Entry { seq: 2, id: "new".into(), from: "shop one".into(), full: "after".into(), account: Some(airband_core::failure::AccountProblem::UsageLimit), rev: 1, ..Entry::default() };
+        s.put_messages(std::slice::from_ref(&line));
+        let (_, after) = s.load(10).unwrap();
+        let new = after.iter().find(|e| e.id == "new").expect("written and read back");
+        assert_eq!((new.full.as_str(), new.account.clone()), ("after", line.account.clone()));
         let _ = std::fs::remove_file(path);
     }
 
