@@ -409,6 +409,9 @@ private fun Bar(radio: Radio, view: DeskView) {
         }
         view.asking?.let { AskCard(radio, it) }
         if (radio.tray.isNotEmpty()) Tray(radio, sends = !listening && !typingOpen)
+        // what he pasted, to go with what he says next; the tray's arrow sends both when both are there
+        view.composer.pasted?.let { PastedChip(radio, it, sends = !listening && !typingOpen && radio.tray.isEmpty()) }
+        ClipboardWatch(radio)
         if (showQuick) QuickPanel(radio, draft, close = { showQuick = false }) {
             // the commands: as if he had typed "/"
             showQuick = false
@@ -441,7 +444,7 @@ private fun Bar(radio: Radio, view: DeskView) {
             TypingRow(radio, view, draft, ::redraft, showQuick, { showQuick = !showQuick }) {
                 showQuick = false
                 // with nothing typed there is still something to send when files are attached
-                if (draft.isBlank() && radio.tray.isEmpty()) typingOpen = false
+                if (draft.isBlank() && radio.tray.isEmpty() && view.composer.pasted == null) typingOpen = false
                 else { val back = radio.send(draft); redraft(back ?: "") }
             }
         } else {
@@ -449,14 +452,19 @@ private fun Bar(radio: Radio, view: DeskView) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 // +: attach; while he talks, the way out: a cross that closes the microphone and sends nothing
                 val cancellable = view.mic != MicState.SHUT
+                Box {
                 Box(
                     Modifier.size(56.dp).then(if (cancellable || showQuick) Modifier.clip(CircleShape).background(Palette.ink) else Modifier.frosted(CircleShape))
                         .clickable { if (cancellable) radio.cancelTalk() else showQuick = !showQuick },
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Filled.Add, if (cancellable) "Cancel" else "Attach", tint = if (cancellable || showQuick) Palette.ground else Palette.ink, modifier = Modifier.size(28.dp).rotate(if (cancellable || showQuick) 45f else 0f)) }
+                // something copied and not yet pasted: a small paste button over its corner (Paste.kt)
+                if (view.composer.paste && !listening && !cancellable) PasteOffer(radio, Modifier.align(Alignment.TopEnd).offset(x = 27.dp, y = (-27).dp))
+                }
                 Spacer(Modifier.weight(1f))
-                // reading aloud, hands free: as large as the microphone beside it. Green while it is on
-                Box(Modifier.size(96.dp, 112.dp), contentAlignment = Alignment.Center) {
+                // reading aloud, hands free: as large as the microphone beside it. Green while it is on. While he
+                // talks its place is the way to add a photo or a video to what he is saying
+                if (listening) AttachButton(radio) else Box(Modifier.size(96.dp, 112.dp), contentAlignment = Alignment.Center) {
                     Box(
                         Modifier.size(88.dp).then(if (view.calling) Modifier.clip(CircleShape).background(Palette.signal) else Modifier.frosted(CircleShape))
                             .clickable { if (!view.calling) withMic { radio.setCalling(true) } else radio.setCalling(false) },
@@ -594,7 +602,7 @@ private fun TypingRow(radio: Radio, view: DeskView, draft: String, onDraft: (Str
             if (draft.isEmpty()) Text(view.composer.placeholder, color = Palette.quiet, fontSize = 17.sp)
             BasicTextField(draft, onDraft, Modifier.fillMaxWidth().focusRequester(focus), textStyle = TextStyle(color = Palette.ink, fontSize = 17.sp, fontFamily = Inter), cursorBrush = SolidColor(Palette.signal), maxLines = 4)
         }
-        val empty = draft.isBlank() && radio.tray.isEmpty()
+        val empty = draft.isBlank() && radio.tray.isEmpty() && view.composer.pasted == null
         Box(Modifier.size(54.dp), contentAlignment = Alignment.Center) {
         // the microphone, while the listening model gets ready: how far, as around the big one
         val readying = view.micReadying
@@ -612,6 +620,7 @@ private fun TypingRow(radio: Radio, view: DeskView, draft: String, onDraft: (Str
 private fun QuickPanel(radio: Radio, draft: String, close: () -> Unit, commands: () -> Unit) {
     BackHandler(onBack = close)
     Column(Modifier.padding(horizontal = 8.dp).fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Palette.card).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        RecentStrip(radio, done = close)
         AttachTiles(radio, done = close)
         if (draft.isBlank() || draft.startsWith("/")) radio.view?.composer?.commandsTitle?.takeIf { it.isNotEmpty() }?.let { CommandsTile(it, commands) }
     }
