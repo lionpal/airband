@@ -842,7 +842,7 @@ impl<'a> Gen<'a> {
         );
         let _ = writeln!(
             ts,
-            "  }} catch (e) {{\n    return failed(e instanceof Error ? (e as Error).message : 'the host failed');\n  }}\n}}\n"
+            "  }} catch (e) {{\n    return failed('host call ' + cb + ': ' + (e instanceof Error ? (e as Error).message + ' ' + ((e as Error).stack ?? '') : 'the host failed'));\n  }}\n}}\n"
         );
         ts.push_str("init(dispatch);\n");
     }
@@ -1143,7 +1143,7 @@ function bufOf(write: (w: Writer) => void): ArrayBuffer {
   return w.done();
 }
 function strBuf(s: string): ArrayBuffer {
-  const b = encoder.encodeInto(s);
+  const b = utf8(s);
   return b.slice(0).buffer;
 }
 function strOf(b: ArrayBuffer): string {
@@ -1173,7 +1173,9 @@ function wF64(w: Writer, v: number): void { w.f64(v); }
 function rBool(r: Reader): boolean { return r.i8() != 0; }
 function wBool(w: Writer, v: boolean): void { w.i8(v ? 1 : 0); }
 function rStr(r: Reader): string { const n = r.i32(); return decoder.decodeToString(r.take(n)); }
-function wStr(w: Writer, v: string): void { const b = encoder.encodeInto(v); w.i32(b.length); w.put(b); }
+/** A string's UTF-8: this system's encoder gives nothing at all for an empty string. */
+function utf8(s: string): Uint8Array { return s.length == 0 ? new Uint8Array(0) : (encoder.encodeInto(s) ?? new Uint8Array(0)); }
+function wStr(w: Writer, v: string): void { const b = utf8(v); w.i32(b.length); w.put(b); }
 function rBytes(r: Reader): Uint8Array { const n = r.i32(); return r.take(n); }
 function wBytes(w: Writer, v: Uint8Array): void { w.i32(v.length); w.put(v); }
 

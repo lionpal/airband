@@ -82,9 +82,13 @@ class Host implements DeskHost {
   }
   words(text: string, starts: Array<number>, atMs: Array<number>): void {}
 
+  /** Read before the desk opens: a callback must not call back into the core on its own thread. */
+  private teamColours: number = colours().teams.length;
+  private osVersion: number = deviceInfo.majorVersion ?? 0;
+  private osBuild: string = deviceInfo.displayVersion ?? '';
+
   device(): HostDevice {
-    return new HostDevice(Engines.names(), 'harmonyos', deviceInfo.majorVersion, '', deviceInfo.displayVersion,
-      colours().teams.length, DeviceKind.Phone);
+    return new HostDevice(Engines.names(), 'harmonyos', this.osVersion, '', this.osBuild, this.teamColours, DeviceKind.Phone);
   }
   runModel(engine: string, folder: string, job: ChoiceJob, input: Uint8Array): Uint8Array | null {
     return Engines.run(engine, folder, job, input);
