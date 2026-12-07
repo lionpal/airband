@@ -106,12 +106,17 @@ fun App(radio: Radio) {
             Onboarding(radio) { onboarding = false }
             return@MaterialTheme
         }
+        var settings by remember { mutableStateOf(false) }
+        if (settings) {
+            Settings(radio) { settings = false }
+            return@MaterialTheme
+        }
         Box(Modifier.fillMaxSize().background(Palette.ground).systemBarsPadding().imePadding()) {
             Column(Modifier.fillMaxSize()) {
                 Header(radio, view, paired)
                 if (!paired) Unpaired(radio) else Below(radio, view!!)
             }
-            if (paired) Drawer(radio, view!!) { radio.tell("Settings comes next on Android.", NoteLevel.INFO) }
+            if (paired) Drawer(radio, view!!) { settings = true }
             StopAsk(radio)
         }
     }
@@ -305,7 +310,7 @@ private fun Unpaired(radio: Radio) {
     val clipboard = LocalClipboardManager.current
     var scanning by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically)) {
-        Text(Words.desk.howToPairBefore + Words.desk.pairCommand + Words.desk.howToPairAfter, color = Palette.quiet, fontSize = 17.sp, textAlign = TextAlign.Center)
+        Text(Words.howToPair(), color = Palette.quiet, fontSize = 17.sp, textAlign = TextAlign.Center)
         Row(
             Modifier.heightIn(min = 52.dp).clip(RoundedCornerShape(16.dp)).background(Palette.ink).clickable { scanning = true }.padding(horizontal = 26.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),

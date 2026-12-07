@@ -57,7 +57,9 @@ class Radio private constructor(context: Context) : DeskHost {
     /// The lines he opened (true) or folded (false) himself, by id: his choice stands over how a line starts.
     val chosenWhole = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
     /// He reads everything each agent wrote, not the short form, unless he closes one.
-    var showWhole by mutableStateOf(false)
+    private val prefs = context.getSharedPreferences("airband", Context.MODE_PRIVATE)
+    var showWhole by mutableStateOf(prefs.getBoolean("show.whole", false))
+    fun keepShowWhole(on: Boolean) { showWhole = on; prefs.edit().putBoolean("show.whole", on).apply() }
     /// What he has attached and not yet sent, in the order he picked it (Attach.kt).
     val tray = androidx.compose.runtime.mutableStateListOf<TrayItem>()
     /// The tray's files that went with a message, until the desk lets go of them.

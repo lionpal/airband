@@ -40,6 +40,12 @@ object Words {
     val desk = deskWords()
     val feed = feedWords()
     val join = uniffi.airband_radio.joinWords(uniffi.airband_radio.DeviceKind.PHONE)
+    /// How to pair, on a phone (which has a camera to scan with): the command in type that looks like it.
+    fun howToPair(after: String = ""): androidx.compose.ui.text.AnnotatedString = androidx.compose.ui.text.buildAnnotatedString {
+        append("Run ")
+        pushStyle(androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)); append(desk.pairCommand); pop()
+        append(" on your computer, then scan the code it shows.$after")
+    }
 }
 
 /// The app's typeface: Inter, the nearest free font to the iPhone's system font (SF Pro, which only Apple's systems
