@@ -222,6 +222,22 @@ pub(crate) struct Record {
     /// When its record and its helpers' records were last written, and whether a tool call in it is open now:
     /// what says whether it is doing anything, for a turn whose tool sends no word as it goes.
     pub(crate) heard: fn(&Agent) -> Heard,
+    /// What its latest turn's record says of why it failed: for a turn that failed with no word from its tool.
+    pub(crate) failed: fn(&Agent) -> Failed,
+}
+
+/// What a tool says of a turn that failed ([`Record::failed`]): why, typed, by a code its row names, and its own
+/// words for it. Either can be missing; the tower tells him all the same (`airband_core::failure::line`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Failed {
+    pub(crate) failure: Option<airband_core::failure::Failure>,
+    pub(crate) words: Option<String>,
+}
+
+/// What a tool's code for a failure is, by its row in the catalogue in use (`failures`), so a code a tool adds
+/// later is read once a later copy names it.
+pub(crate) fn failure(tool: &str, code: &str) -> Option<airband_core::failure::Failure> {
+    airband_core::catalog::current().tools.iter().find(|t| t.id == tool).and_then(|t| airband_core::failure::of(t, code))
 }
 
 /// What an agent's record says of whether it is doing anything now ([`Record::heard`]).
@@ -528,6 +544,11 @@ pub(crate) fn turn(agent: &Agent) -> Turn {
 /// What this agent's latest turn said as it ended, if its harness's adapter can read that from its record.
 pub(crate) fn closing(agent: &Agent) -> Option<Closing> {
     harness(&agent.harness).and_then(|h| h.record).and_then(|r| (r.closing)(agent))
+}
+
+/// What this agent's latest turn's record says of why it failed, if its harness's adapter can read that.
+pub(crate) fn failed(agent: &Agent) -> Failed {
+    harness(&agent.harness).and_then(|h| h.record).map(|r| (r.failed)(agent)).unwrap_or_default()
 }
 
 /// What he has typed to this agent at its keyboard since `from`, if its harness's adapter can tell.

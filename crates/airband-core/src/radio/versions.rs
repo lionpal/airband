@@ -53,7 +53,7 @@ impl InVersion for Feed {
 
 impl InVersion for Message {
     fn in_version(self, version: u32) -> Self {
-        let Message { seq, id, at, from, badge, his, group, team, to, to_agents, kind, text, long, options, recommended, multiple, read, own_session, delivery, seen, permission, pictures, files, agent, rev, links, open, not_read, news, note, peer, whole, ended, call } = self;
+        let Message { seq, id, at, from, badge, his, group, team, to, to_agents, kind, text, long, options, recommended, multiple, read, own_session, delivery, seen, permission, pictures, files, agent, rev, links, open, not_read, news, note, peer, whole, ended, call, account } = self;
         Message {
             seq,
             id,
@@ -96,6 +96,8 @@ impl InVersion for Message {
             ended: if version >= 9 { ended } else { None },
             // the call a request for leave asks to make, typed: new within 9
             call: if version >= 9 { call } else { None },
+            // a failure that is the account's, marked: new within 9
+            account: if version >= 9 { account } else { None },
         }
     }
 }

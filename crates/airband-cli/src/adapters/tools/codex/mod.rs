@@ -252,13 +252,21 @@ fn turn_event(turn: &Value) -> Option<Event> {
             let said = turn["items"].as_array().into_iter().flatten().rev().filter(|item| item["type"] == "agentMessage").find_map(|item| item["text"].as_str().map(str::trim).filter(|t| !t.is_empty()));
             match said {
                 Some(text) => Event::Said { text: text.to_string(), kind: None, turn: Some(id.to_string()) },
-                None => Event::Stopped { why: None, ended: None },
+                None => Event::Stopped { why: None, ended: None, failure: None },
             }
         }
-        "failed" => Event::Stopped { why: turn["error"]["message"].as_str().map(String::from), ended: Some(airband_core::agent::TurnEnded::Failed) },
-        "interrupted" => Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted) },
+        "failed" => Event::Stopped { why: turn["error"]["message"].as_str().map(String::from), ended: Some(airband_core::agent::TurnEnded::Failed), failure: failure(&turn["error"]) },
+        "interrupted" => Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted), failure: None },
         _ => return None,
     })
+}
+
+/// Why a turn failed, typed, by the code Codex gives its error (`codexErrorInfo`), read by its row's `failures`: a
+/// word, or an object whose one key is the word (`{ "httpConnectionFailed": { "httpStatusCode": 502 } }`).
+fn failure(error: &Value) -> Option<airband_core::failure::Failure> {
+    let info = &error["codexErrorInfo"];
+    let code = info.as_str().or_else(|| info.as_object().and_then(|o| o.keys().next()).map(String::as_str))?;
+    crate::adapters::failure(NAME, code)
 }
 
 /// What a thread is stopped at, as the server describes it, or what of it is put to him from here: a request for
@@ -713,11 +721,18 @@ mod tests {
         // its hook says the same turn by the same id
         let hooked = events(&json!({ "session_id": "t1", "hook_event_name": "Stop", "turn_id": "turn-7", "last_assistant_message": "Two boxes." })).remove(0).event;
         assert_eq!(hooked, Event::Said { text: "Two boxes.".into(), kind: None, turn: Some("turn-7".into()) });
-        assert_eq!(turn_event(&turn("completed", json!([]))), Some(Event::Stopped { why: None, ended: None }));
-        assert_eq!(turn_event(&turn("interrupted", json!([]))), Some(Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted) }));
+        assert_eq!(turn_event(&turn("completed", json!([]))), Some(Event::Stopped { why: None, ended: None, failure: None }));
+        assert_eq!(turn_event(&turn("interrupted", json!([]))), Some(Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted), failure: None }));
         let mut failed = turn("failed", json!([]));
         failed["error"] = json!({ "message": "The model could not be reached." });
-        assert_eq!(turn_event(&failed), Some(Event::Stopped { why: Some("The model could not be reached.".into()), ended: Some(airband_core::agent::TurnEnded::Failed) }));
+        assert_eq!(turn_event(&failed), Some(Event::Stopped { why: Some("The model could not be reached.".into()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None }));
+        // its usage limit, by the code Codex gives it: the account's, in Codex's own words for when it comes back
+        failed["error"] = json!({ "message": "You've hit your usage limit. Try again at 3:05 PM.", "codexErrorInfo": "usageLimitExceeded" });
+        assert_eq!(turn_event(&failed), Some(Event::Stopped { why: Some("You've hit your usage limit. Try again at 3:05 PM.".into()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: Some(airband_core::failure::Failure::UsageLimit) }));
+        failed["error"] = json!({ "message": "unauthorized", "codexErrorInfo": "unauthorized" });
+        assert!(matches!(turn_event(&failed), Some(Event::Stopped { failure: Some(airband_core::failure::Failure::SignIn), .. })));
+        failed["error"] = json!({ "message": "502", "codexErrorInfo": { "httpConnectionFailed": { "httpStatusCode": 502 } } });
+        assert!(matches!(turn_event(&failed), Some(Event::Stopped { failure: None, .. })), "a code its row does not name");
         assert_eq!(turn_event(&turn("something new", json!([]))), None);
     }
 

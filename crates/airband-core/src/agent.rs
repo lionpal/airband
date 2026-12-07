@@ -323,6 +323,11 @@ pub enum Event {
         /// that does not say, or from one older than this field.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ended: Option<TurnEnded>,
+        /// Why it failed, typed, when its tool says by a code its row names (`crate::failure`): what tells a
+        /// failure that is the account's from any other. `why` is then the tool's own words, if it has any, and
+        /// the tower makes his line from both. Nothing from a harness that does not say.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failure: Option<crate::failure::Failure>,
     },
     /// The commands and skills its tool says this session takes, in the tool's own words: sent by a tool that
     /// lists them for a session (one held through the Agent Client Protocol), when it opens and again when the

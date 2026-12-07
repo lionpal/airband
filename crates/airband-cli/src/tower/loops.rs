@@ -108,7 +108,13 @@ pub(super) async fn settle(app: &Arc<App>, seen: &mut HashMap<String, crate::ada
         let closing = if ended == agent::TurnEnded::Unsaid { tokio::task::spawn_blocking(move || crate::adapters::closing(&read)).await.ok().flatten() } else { None };
         let event = match closing {
             Some(closing) => agent::Event::Said { text: closing.text, kind: None, turn: closing.turn },
-            None => agent::Event::Stopped { why: None, ended: Some(ended) },
+            // one that failed: why, as its record says, for him to be told
+            None if ended == agent::TurnEnded::Failed => {
+                let read = agent.clone();
+                let failed = tokio::task::spawn_blocking(move || crate::adapters::failed(&read)).await.unwrap_or_default();
+                agent::Event::Stopped { why: failed.words, ended: Some(ended), failure: failed.failure }
+            }
+            None => agent::Event::Stopped { why: None, ended: Some(ended), failure: None },
         };
         if let Err(e) = intake::take(app, agent::AgentEvent::new(agent, event)) {
             log(format!("its ended turn was not taken: {e:?}"));
@@ -208,7 +214,7 @@ mod tests {
         }
         // he stopped it with Esc: the Interrupt hook ends it
         let esc = app.read().find("esc").unwrap().agent.clone();
-        intake::take(&app, ev(&esc, Event::Stopped { why: None, ended: Some(TurnEnded::Interrupted) })).unwrap();
+        intake::take(&app, ev(&esc, Event::Stopped { why: None, ended: Some(TurnEnded::Interrupted), failure: None })).unwrap();
         assert!(waiting(&app, "esc"));
         // one that went back to work before the second look is left to it
         let done = app.read().find("done").unwrap().agent.clone();
@@ -324,7 +330,7 @@ mod tests {
         intake::take(&app, ev(&agent, Event::Checkin)).unwrap();
         intake::take(&app, ev(&agent, Event::Working)).unwrap();
         assert_eq!(state_at(&app, "h", now_ms() + 120 * MINUTE), AgentState::Working);
-        intake::take(&app, ev(&agent, Event::Stopped { why: None, ended: None })).unwrap();
+        intake::take(&app, ev(&agent, Event::Stopped { why: None, ended: None, failure: None })).unwrap();
         assert_eq!(state_at(&app, "h", now_ms()), AgentState::Idle);
     }
 

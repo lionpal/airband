@@ -66,6 +66,9 @@ crate::row_keys! {
         /// How its own user-level settings list the MCP servers its agents can call, so airband's can be put
         /// there and taken out (`adapters/mcp_servers.rs` reads its shape).
         McpServers = "mcp_servers",
+        /// How it names the ways a turn fails, each as airband's kind of failure (`crate::failure::Failure`): a
+        /// code it adds later is read once a later catalogue names it.
+        Failures = "failures",
     }
 }
 

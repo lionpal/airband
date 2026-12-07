@@ -27,6 +27,7 @@ pub mod commands;
 pub mod defaults;
 pub mod encode;
 pub mod facts;
+pub mod failure;
 pub mod identity;
 pub mod ids;
 pub mod join;
