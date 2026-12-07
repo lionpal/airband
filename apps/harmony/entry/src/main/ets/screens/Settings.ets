@@ -10,6 +10,7 @@ import { Glyph } from './Marks';
 import { ChoiceMode, ChoicePicker, ToolsPicker } from './Choices';
 import { ClientsPage, JoinPage, JoinShow } from './Join';
 import { PasteSheet } from './Onboarding';
+import { NEW_AGENTS_TITLE, NewAgentsSettings } from './NewAgentsSettings';
 import { util } from '@kit.ArkTS';
 
 enum PageKind {
@@ -19,7 +20,8 @@ enum PageKind {
   Tools,
   Thanks,
   Invite,
-  Clients
+  Clients,
+  NewAgents
 }
 
 class Page {
@@ -50,6 +52,8 @@ function title(page: Page): string {
       return Words.join.pairNew;
     case PageKind.Clients:
       return Words.join.clients;
+    case PageKind.NewAgents:
+      return NEW_AGENTS_TITLE;
     default:
       return W.settings;
   }
@@ -270,6 +274,9 @@ export struct Settings {
 
           Column() {
             NavRow(W.codingAgents, this.radio.view.tools.map((t) => t.name).join(', '), () => this.open(new Page(PageKind.Tools)))
+            // what a new agent airband starts is set to, for each coding tool, on all his computers
+            RowRule()
+            NavRow(NEW_AGENTS_TITLE, '', () => this.open(new Page(PageKind.NewAgents)))
           }
           .width('100%').margin({ top: 20 }).borderRadius(26).backgroundColor(Palette.sheetCard).clip(true)
 
@@ -506,6 +513,8 @@ export struct Settings {
           .align(Alignment.Top)
         } else if (this.page().kind == PageKind.Clients) {
           ClientsPage({ radio: this.radio }).layoutWeight(1)
+        } else if (this.page().kind == PageKind.NewAgents) {
+          NewAgentsSettings({ radio: this.radio, view: this.radio!.view }).layoutWeight(1)
         } else if (this.page().kind == PageKind.Thanks) {
           Scroll() {
             Text(this.thanks()).fontSize(14).fontFamily(Inter.regular).fontColor(Palette.soft)
