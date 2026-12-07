@@ -121,11 +121,12 @@ pub(crate) struct Config {
     /// written to a tool's own settings: a new agent is started with them (`tower::defaults`).
     #[serde(default, skip_serializing_if = "airband_core::defaults::AgentDefaults::is_empty")]
     pub(crate) agent_defaults: airband_core::defaults::AgentDefaults,
-    /// Schedules, an experimental feature (docs/design/schedules.md): on, agents here have the tools to make
-    /// schedules and to put questions to him, and the tower runs the schedules he allowed. Off (as on a new
-    /// install), none runs and the tools are not listed; the schedules are kept. `airband schedules on|off`.
+    /// The engine, an experimental feature (docs/design/agents.md): on, memory is kept and passed between his
+    /// computers, events go between them, the agents defined in memory that he allowed run here when this
+    /// computer holds them, and agents here have the tools for it and to put questions to him. Off (as on a new
+    /// install), none of that happens and the tools are not listed; memory is kept. `airband engine on|off`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) schedules_on: bool,
+    pub(crate) engine_on: bool,
     /// He turned off the tower updating itself (`airband update off`): on unless written off, so it is on for a
     /// new install and for one from before it could.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

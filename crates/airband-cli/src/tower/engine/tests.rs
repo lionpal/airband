@@ -1,0 +1,264 @@
+//! Agents in memory, from the file to his card to the end of a run; events; and memory, allows and leases passed
+//! between two of his computers.
+use super::*;
+use crate::tower::edges::deliver::FakeWays;
+use crate::tower::http::tests::app_on;
+use airband_core::engine::{AgentState, Published};
+use airband_core::schedule::RunState;
+
+const SECRET: &str = "5ec0000000000000000000000000000000000000000000000000000000000007";
+
+/// A tower with the engine on, its memory in a folder of its own.
+fn tower(name: &str, settings: serde_json::Value) -> (Arc<App>, Arc<FakeWays>) {
+    let ways = Arc::new(FakeWays::default());
+    let mut settings = settings;
+    settings["engine_on"] = true.into();
+    let app = app_on(name, settings, Arc::new(edges::procs::SystemProcs), Some(ways.clone()));
+    let dir = std::env::temp_dir().join(format!("airband-memory-{name}-{}", config::random_hex(4)));
+    std::fs::create_dir_all(&dir).unwrap();
+    app.engine.set_dir(dir);
+    (app, ways)
+}
+
+/// An agent on the radio here, between turns, and its name.
+fn agent(app: &App, id: &str) -> String {
+    let cwd = std::env::temp_dir().join(format!("airband-engine-{id}-{}", config::random_hex(4)));
+    std::fs::create_dir_all(&cwd).unwrap();
+    let mut inner = app.change();
+    inner.check_in(&airband_core::agent::Agent { cwd: Some(cwd.to_string_lossy().into_owned()), deliver: Some(Deliver::Command { argv: vec!["true".into()] }), ..crate::adapters::agent_with(id, "test") }).unwrap();
+    let s = inner.session(id).unwrap();
+    s.waiting = true;
+    s.callsign.text()
+}
+
+/// Write a file into memory, as an agent or he would, and let the tower look.
+async fn write(app: &Arc<App>, path: &str, body: &str) {
+    let file = app.engine.dir().join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, body).unwrap();
+    tick(app).await;
+}
+
+fn answer_card(app: &Arc<App>, words: &str, verdict: Option<bool>) {
+    let entry = app.read().log.iter().rev().find(|e| e.permit.is_some()).map(|e| e.id.clone()).expect("a card");
+    permit::answer(app, words, &config::random_hex(6), Some(&entry), verdict, &[], None).expect("taken as his answer");
+}
+
+async fn until<T>(mut look: impl FnMut() -> Option<T>) -> T {
+    for _ in 0..300 {
+        if let Some(t) = look() {
+            return t;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("it did not happen in time");
+}
+
+async fn state_of(app: &Arc<App>, name: &str) -> AgentListed {
+    list(app).await.agents.into_iter().find(|a| a.name == name).expect("listed")
+}
+
+async fn until_state(app: &Arc<App>, name: &str, state: AgentState) -> AgentListed {
+    for _ in 0..300 {
+        let a = state_of(app, name).await;
+        if a.state == state {
+            return a;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("{name} did not come to {state:?}: {:?}", state_of(app, name).await);
+}
+
+fn file(name: &str, session: &str, triggers: &str, charter: &str) -> String {
+    format!("+++\nname = \"{name}\"\nsession = \"{session}\"\n{triggers}+++\n{charter}\n")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_in_memory_runs_only_once_he_allows_it_and_its_run_ends_with_the_turn() {
+    let (app, ways) = tower("engine-run", serde_json::json!({}));
+    let callsign = agent(&app, "a1");
+    write(&app, "agents/inbox.md", &file("inbox", &callsign, "", "You answer the inbox. Drafts go to the user.")).await;
+    let asking = state_of(&app, "inbox").await;
+    assert_eq!(asking.state, AgentState::Asking);
+    let card = app.read().log.iter().rev().find(|e| e.permit.is_some()).cloned().unwrap();
+    assert_eq!(card.kind, Some(Kind::NeedsYou));
+    assert!(card.full.contains("You answer the inbox.") && card.full.contains("agents/inbox.md"), "the card shows the file whole: {}", card.full);
+    assert!(matches!(run_now(&app, RunNow { name: "inbox".into(), prompt: None, from: None }).await, Ran::Refused { .. }), "nothing runs before he allows it");
+    assert!(ways.0.lock().unwrap().is_empty());
+
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "inbox", AgentState::Here).await;
+    let Ran::Started { run } = run_now(&app, RunNow { name: "inbox".into(), prompt: Some("Two replies came in.".into()), from: None }).await else { panic!("not run") };
+    let words = until(|| ways.0.lock().unwrap().first().cloned()).await;
+    assert_eq!(words.0, "a1");
+    assert!(words.1.starts_with("[airband: a run of inbox, when asked;"), "{}", words.1);
+    assert!(words.1.contains("Your charter, from your file in airband's memory (agents/inbox.md):\nYou answer the inbox.") && words.1.contains("Two replies came in."), "{}", words.1);
+    until(|| app.schedules.with(|k| k.open.get(&run.id).filter(|r| r.state == RunState::Running).cloned())).await;
+    // its turn ends, as the tool reports it: between turns again
+    app.change().session("a1").unwrap().waiting = true;
+    schedules::turn_ended(&app, "a1", Some("Both drafted."), None);
+    let done = until(|| futures_now(app.db(|s| bus::newest(s, 5))).into_iter().find(|e| e.topic == "run.done")).await;
+    assert!(done.text.contains("Both drafted.") && done.from.ends_with("/inbox"), "{done:?}");
+
+    // the charter is told once to a session that keeps it, and again when it changes
+    let Ran::Started { .. } = run_now(&app, RunNow { name: "inbox".into(), prompt: Some("Again.".into()), from: None }).await else { panic!("not run") };
+    let second = until(|| ways.0.lock().unwrap().get(1).cloned()).await;
+    assert!(!second.1.contains("Your charter"), "{}", second.1);
+}
+
+/// What a future says now, from a test's own thread.
+fn futures_now<T>(f: impl std::future::Future<Output = T>) -> T {
+    tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(f))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_file_stops_until_he_allows_it_and_one_that_does_not_read_says_why() {
+    let (app, _) = tower("engine-change", serde_json::json!({}));
+    write(&app, "agents/lead.md", &file("lead", "keep", "[[when]]\nevery = 120\n", "You watch research.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "lead", AgentState::Here).await;
+    write(&app, "agents/lead.md", &file("lead", "keep", "[[when]]\nevery = 30\n", "You watch research closely.")).await;
+    let changed = state_of(&app, "lead").await;
+    assert_eq!(changed.state, AgentState::Asking, "a changed file runs only once he allows the change");
+    assert!(app.schedules.with(|k| k.schedules.is_empty()), "and its triggers stop meanwhile");
+    answer_card(&app, permit::DENY, Some(false));
+    until_state(&app, "lead", AgentState::Refused).await;
+
+    write(&app, "agents/broken.md", "+++\nname = \"broken\"\n[[when]]\nevery = 5\ncron = \"0 9 * * *\"\n+++\nx").await;
+    let broken = state_of(&app, "broken").await;
+    assert_eq!(broken.state, AgentState::Broken);
+    assert!(broken.why.unwrap().contains("one of cron, every, at or on"));
+    write(&app, "agents/typo.md", "+++\nname = \"typo\"\nwhen_ = 1\n+++\n").await;
+    assert!(state_of(&app, "typo").await.why.unwrap().contains("do not read"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gate_that_finds_nothing_wakes_nobody_and_one_that_fails_tells_him() {
+    let (app, ways) = tower("engine-gate", serde_json::json!({}));
+    let callsign = agent(&app, "a2");
+    let soon = jiff::Timestamp::now().checked_sub(jiff::SignedDuration::from_secs(5)).unwrap().to_string();
+    let at = |gate: &str| format!("[[when]]\nat = \"{soon}\"\ngate = \"{gate}\"\n");
+    write(&app, "agents/quiet.md", &file("quiet", &callsign, &at("exit 1"), "Q")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    write(&app, "agents/wakes.md", &file("wakes", &callsign, &at("echo three new; exit 0"), "W")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    write(&app, "agents/broken.md", &file("broken", &callsign, &at("echo nope >&2; exit 3"), "B")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    for name in ["quiet", "wakes", "broken"] {
+        until_state(&app, name, AgentState::Here).await;
+    }
+    schedules::tick(&app).await;
+    let words = until(|| ways.0.lock().unwrap().first().cloned()).await;
+    assert!(words.1.contains("What its check printed:\nthree new"), "{}", words.1);
+    let said = until(|| app.read().log.iter().rev().find(|e| e.kind == Some(Kind::Report) && e.full.contains("failed")).map(|e| e.full.clone())).await;
+    assert!(said.contains("exited with 3: nope"), "{said}");
+    let quiet = until(|| {
+        let l = futures_now(list(&app));
+        l.agents.into_iter().find(|a| a.name == "quiet").and_then(|a| a.triggers.into_iter().find_map(|t| t.runs.first().cloned()))
+    })
+    .await;
+    assert_eq!(quiet.state, RunState::Quiet);
+    assert_eq!(ways.0.lock().unwrap().len(), 1, "only the one with work was woken");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_wakes_the_agents_waiting_on_its_topic_but_never_the_one_that_published_it() {
+    let (app, ways) = tower("engine-events", serde_json::json!({}));
+    let callsign = agent(&app, "a3");
+    write(&app, "agents/outreach.md", &file("outreach", &callsign, "[[when]]\non = \"shop.*\"\n", "You email new stores.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "outreach", AgentState::Here).await;
+    let station = config::station(&app.cfg());
+    bus::publish(&app, "shop.mine", "from itself", format!("{station}/outreach")).await.unwrap();
+    bus::publish(&app, "other.thing", "not its topic", station.clone()).await.unwrap();
+    schedules::tick(&app).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(ways.0.lock().unwrap().is_empty(), "neither its own event nor another topic wakes it");
+    bus::publish(&app, "shop.new-list", "120 new stores in lists/today.csv", format!("{station}/research")).await.unwrap();
+    schedules::tick(&app).await;
+    let words = until(|| ways.0.lock().unwrap().first().cloned()).await;
+    assert!(words.1.contains("Events since your last run:\n- shop.new-list from") && words.1.contains("120 new stores"), "{}", words.1);
+    assert!(!words.1.contains("from itself"));
+    let bad = http_publish(&app, "not a topic").await;
+    assert!(matches!(bad, Published::Refused { .. }));
+}
+
+async fn http_publish(app: &Arc<App>, topic: &str) -> Published {
+    match bus::publish(app, topic, "", "x".into()).await {
+        Ok(event) => Published::Done { event },
+        Err(why) => Published::Refused { why },
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn memory_is_searched_and_a_removed_file_is_removed() {
+    let (app, _) = tower("engine-recall", serde_json::json!({}));
+    write(&app, "shops/brief.md", "Research found 41,212 fake stores. Removals: three suspended today.").await;
+    write(&app, "notes/other.md", "Nothing about that here.").await;
+    let found = recall(&app, "suspended stores", None).await;
+    assert_eq!(found.found.first().map(|f| f.path.as_str()), Some("shops/brief.md"), "{found:?}");
+    std::fs::remove_file(app.engine.dir().join("shops/brief.md")).unwrap();
+    tick(&app).await;
+    let doc = app.db(|s| memory::get(s, "shops/brief.md")).await.unwrap();
+    assert!(doc.gone);
+    assert!(recall(&app, "suspended", None).await.found.iter().all(|f| f.path != "shops/brief.md"));
+}
+
+fn linked(name: &str, station: &str, other: &str, side: &str) -> (Arc<App>, Arc<FakeWays>) {
+    tower(name, serde_json::json!({ "station": station, "peers_on": true, "peers": [{ "name": other, "side": side, "secret": SECRET }] }))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn memory_events_and_his_allow_reach_his_other_computer_and_the_agent_runs_only_on_its_home() {
+    let (mac, _) = linked("engine-sync-mac", "mac-en", "mini-en", "a");
+    let (mini, _) = linked("engine-sync-mini", "mini-en", "mac-en", "b");
+    peers::outbound::in_process::link("mini-en", &mini);
+    peers::outbound::in_process::link("mac-en", &mac);
+    write(&mac, "notes/brief.md", "Written on the mac.").await;
+    write(&mac, "agents/lead.md", "+++\nname = \"lead\"\nhome = \"mini-en\"\nalso = [\"mac-en\"]\n[[when]]\nevery = 120\n+++\nYou lead.\n").await;
+    assert!(mac.read().log.iter().all(|e| e.permit.is_none()), "its home asks him, not the computer it was written on");
+    sync::share(&mac).await;
+    assert_eq!(std::fs::read_to_string(mini.engine.dir().join("notes/brief.md")).unwrap(), "Written on the mac.");
+    tick(&mini).await;
+    assert_eq!(state_of(&mini, "lead").await.state, AgentState::Asking);
+    answer_card(&mini, permit::ALLOW, Some(true));
+    until_state(&mini, "lead", AgentState::Here).await;
+    bus::publish(&mini, "shop.new-list", "on the mini", "mini-en".into()).await.unwrap();
+    sync::share(&mini).await;
+    tick(&mac).await;
+    let mac_sees = state_of(&mac, "lead").await;
+    assert_eq!((mac_sees.state, mac_sees.holder.as_deref()), (AgentState::Elsewhere, Some("mini-en")), "the mac knows the mini holds it");
+    assert!(mac.db(|s| bus::newest(s, 10)).await.iter().any(|e| e.text == "on the mini"));
+
+    // an edit on the mini comes back to the mac, and the newest version wins on both
+    std::fs::write(mini.engine.dir().join("notes/brief.md"), "Changed on the mini.").unwrap();
+    tick(&mini).await;
+    sync::share(&mini).await;
+    assert_eq!(std::fs::read_to_string(mac.engine.dir().join("notes/brief.md")).unwrap(), "Changed on the mini.");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_takes_an_agent_over_only_when_those_before_it_are_away_and_gives_it_back() {
+    let (pc, _) = linked("engine-lease", "pc-le", "mini-le", "a");
+    let list = ["mini-le".to_string(), "pc-le".to_string()];
+    let now = now_secs();
+    // just started, and nothing heard yet: it waits before taking over
+    assert!(!agents_holds(&pc, &list, now));
+    pc.engine.with(|k| k.started = Some(now - 1000));
+    // the mini was heard a moment ago and holds it
+    pc.engine.with(|k| {
+        k.heard.insert("mini-le".into(), now - 10);
+        k.leases.insert("lead".into(), Lease { agent: "lead".into(), station: "mini-le".into(), until: now + 100, released: false });
+    });
+    assert!(!agents_holds(&pc, &list, now));
+    // the mini away: its lease runs out, and it is not heard from
+    assert!(agents_holds(&pc, &list, now + 400), "taken over");
+    // the mini back: the pc gives it back once it is between runs
+    pc.engine.with(|k| k.heard.insert("mini-le".into(), now + 450));
+    assert!(!agents_holds(&pc, &list, now + 460));
+    assert!(pc.engine.with(|k| k.mine["lead"].released));
+}
+
+fn agents_holds(app: &Arc<App>, list: &[String], now: u64) -> bool {
+    agents::holds_for_test(app, "lead", list, now)
+}

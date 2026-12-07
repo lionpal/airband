@@ -48,8 +48,10 @@
 //! - `saver`: the one writer of the state to the database, off the lock
 //! - `relay_link`: the outbound connection to the relay, one per paired radio, and one per other computer of his
 //!   it was introduced to
-//! - `schedules`: what agents asked to be woken for at set times, each run as it went, and the questions they
-//!   put to him on purpose (docs/design/schedules.md)
+//! - `engine`: memory kept on every one of his computers, events between them, and the agents defined in memory
+//!   that he allowed, each held by one computer (docs/design/agents.md)
+//! - `schedules`: running those agents' triggers, each run as it went, and the questions agents put to him on
+//!   purpose
 //! - `peers`: agents on his other computers asking agents here, and agents here asking them (`airband.peer/1`)
 //! - `push`: waking his phone with a sealed notification when a message deserves it and he is not looking
 //! - `tasks`: everything the tower keeps doing while it runs, each job by name and how often, started and
@@ -98,6 +100,7 @@ mod sessions;
 mod state;
 mod saver;
 mod say;
+mod engine;
 mod schedules;
 mod store;
 mod teams;
@@ -263,8 +266,10 @@ pub(crate) struct App {
     replies: edges::replies::Replies,
     /// What his other computers asked of agents here, and what agents here asked of them ([`peers::Peers`]).
     peers: peers::Peers,
-    /// His schedules, their runs, and the questions agents put to him on purpose ([`schedules::Book`]).
+    /// The triggers run here, their runs, and the questions agents put to him on purpose ([`schedules::Book`]).
     schedules: schedules::Book,
+    /// What the engine keeps while the tower runs: who of his other computers is there, leases, cards out.
+    engine: engine::Engine,
 }
 
 impl App {

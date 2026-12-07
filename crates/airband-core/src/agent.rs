@@ -511,12 +511,14 @@ pub mod at {
         Share: Post "/v1/agent/share", Nothing, super::Share => super::Shared;
         /// Files to go back with the answer an agent here is writing to another agent's task.
         AnswerFiles: Post "/v1/agent/answer-files", Nothing, crate::peer::files::AnswerFiles => crate::peer::files::AnswerTaken;
-        /// A schedule an agent asks for, waiting on his card ([`crate::schedule`]).
-        MakeSchedule: Post "/v1/agent/schedule", Nothing, crate::schedule::MakeSchedule => crate::schedule::Made;
-        /// Every schedule here, with its newest runs.
-        Schedules: Get "/v1/agent/schedules", Nothing, Nothing => crate::schedule::Schedules;
-        /// Pause, resume, run now or remove one.
-        ActOn: Post "/v1/agent/schedule/{id}", Nothing, crate::schedule::Acting => crate::schedule::Listed;
+        /// An event published to every one of his computers ([`crate::engine`]).
+        PublishEvent: Post "/v1/agent/event", Nothing, crate::engine::Publish => crate::engine::Published;
+        /// Memory and the newest events searched.
+        Recall: Post "/v1/agent/recall", Nothing, crate::engine::Recall => crate::engine::Recalled;
+        /// The agents defined in memory, their triggers and runs, and the newest events.
+        Engine: Get "/v1/agent/engine", Nothing, Nothing => crate::engine::EngineListed;
+        /// An agent defined in memory run now.
+        RunAgent: Post "/v1/agent/engine/run", Nothing, crate::engine::RunNow => crate::engine::Ran;
         /// A question put to him on purpose, as a card; his answer comes back to the agent.
         Ask: Post "/v1/agent/ask", Nothing, crate::schedule::Ask => crate::schedule::Question;
         /// Where a question stands, and his answer.

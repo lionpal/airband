@@ -28,6 +28,10 @@ pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) ->
     if let Some(answer) = moving::answer(app, pair, call).await {
         return (200, answer);
     }
+    // memory, events, his allows and leases (the engine): taken, and what this computer has answered
+    if let Some(answer) = crate::tower::engine::sync::answer(app, pair, call).await {
+        return (200, answer);
+    }
     // his defaults for new agents: taken when newer, and this computer's answered
     if let Some(answer) = defaults::answer(app, pair, call) {
         return (200, answer);

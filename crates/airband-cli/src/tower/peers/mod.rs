@@ -20,7 +20,7 @@ pub(super) mod defaults;
 pub(super) mod files;
 pub(super) mod inbound;
 pub(super) mod moving;
-mod outbound;
+pub(super) mod outbound;
 mod thread;
 pub(super) use outbound::{cancel, list, send, sender, view};
 pub(super) use thread::thread;

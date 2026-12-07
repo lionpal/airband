@@ -1,21 +1,22 @@
-//! Schedules, and questions agents put to him on purpose (docs/design/schedules.md).
+//! Running triggers, and questions agents put to him on purpose (docs/design/agents.md).
 //!
-//! An agent asks for a schedule (`make`); nothing runs until he allows it on a card. The tower looks every few
-//! seconds for one whose time has come (`tick`) and runs it (`fire`): its gate first, then its words to its
-//! agent, carried on first if its session has ended. A run is a record from the moment it fires to the end of
-//! the turn it started ([`turn_ended`]); one that fails is a line in his chat that notifies him. A question an
-//! agent puts to him (`ask`) is a card whose answer goes back to that agent under the question's id, and is kept.
+//! The engine reads the agents in memory and hands this the triggers of those held here ([`set_derived`]). The
+//! tower looks every few seconds for one whose time has come, or whose events have arrived (`tick`), and runs it
+//! (`fire`): its gate first, then its words to its agent, carried on first if its session has ended, or started
+//! when it has none. A run is a record from the moment it fires to the end of the turn it started
+//! ([`turn_ended`]); one that ends is an event (`run.done`, `run.failed`), and one that fails is a line in his chat
+//! that notifies him. A question an agent puts to him (`ask`) is a card whose answer goes back to that agent under
+//! the question's id, and is kept.
 //!
 //! Kept in the tower's database (`schedules`, `runs`, `questions`), so all of it outlives the sessions, the tower
-//! and the computer. Nothing runs while schedules are off here (`schedules_on`); they are kept all the same.
+//! and the computer. Nothing runs while the engine is off here (`engine_on`).
 use super::*;
-use airband_core::schedule::{Act, Listed, Run, RunState, Schedule, ScheduleState, Schedules, When};
+use airband_core::engine::{ASKED, Event};
+use airband_core::schedule::{Listed, Run, RunState, Schedule, ScheduleState, When};
 
 mod ask;
 mod fire;
-mod make;
 pub(super) use ask::{ask, asked};
-pub(super) use make::make;
 
 /// How often the tower looks for a schedule whose time has come, and at runs that have gone on too long.
 pub(super) const LOOK_EVERY: Duration = Duration::from_secs(15);
@@ -23,6 +24,8 @@ pub(super) const LOOK_EVERY: Duration = Duration::from_secs(15);
 const RUNS_LISTED: usize = 5;
 /// How much of what an agent said at the end of a run is kept with the run.
 const SAID_KEPT: usize = 280;
+/// How many events wait for a trigger at most: older ones beyond these are let go, and the run told how many.
+const EVENTS_WAITING: usize = 50;
 
 /// What the tower keeps of the schedules while it runs: read from the database once, and written back on every
 /// change. Held only for short sections, never while the tower's own state is held.
@@ -32,17 +35,23 @@ pub(super) struct Book {
 }
 
 #[derive(Default)]
-struct Kept {
+pub(super) struct Kept {
     loaded: bool,
-    schedules: BTreeMap<String, Schedule>,
+    pub(super) schedules: BTreeMap<String, Schedule>,
     /// When each runs next, as last worked out: worked out again when it runs or changes.
     next: HashMap<String, Option<u64>>,
     /// Runs that have not ended, by their id.
-    open: HashMap<String, Run>,
+    pub(super) open: HashMap<String, Run>,
+    /// Events each trigger waits on that have arrived and not yet been told, by the trigger's id, and how many
+    /// more were let go.
+    pending: HashMap<String, (Vec<Event>, usize)>,
+    /// The digest of the charter each agent in memory was last told, by its file: told again only when it changes
+    /// or its session is new.
+    told: HashMap<String, String>,
 }
 
 impl Book {
-    fn with<R>(&self, f: impl FnOnce(&mut Kept) -> R) -> R {
+    pub(super) fn with<R>(&self, f: impl FnOnce(&mut Kept) -> R) -> R {
         f(&mut crate::lock::held(&self.kept))
     }
 }
@@ -59,7 +68,13 @@ impl Kept {
         }
         let s = self.schedules.get(id)?;
         let running = self.open_run(id).is_some();
-        let next = if s.state == ScheduleState::On { next_time(s, running, now) } else { None };
+        let waiting = self.pending.get(id).is_some_and(|(events, _)| !events.is_empty());
+        let next = match &s.when {
+            // events that arrived run it, once its last run has ended
+            When::On { .. } => (s.state == ScheduleState::On && waiting && !running).then_some(now),
+            _ if s.state == ScheduleState::On => next_time(s, running, now),
+            _ => None,
+        };
         self.next.insert(id.to_string(), next);
         next
     }
@@ -71,6 +86,7 @@ pub(super) fn next_time(s: &Schedule, running: bool, now: u64) -> Option<u64> {
     let from = s.last_run.or(s.allowed_at).unwrap_or(s.made_at);
     match &s.when {
         When::Once { at } => s.last_run.is_none().then_some(*at),
+        When::On { .. } => None,
         When::Every { .. } if running => None,
         When::Every { minutes } => Some(s.last_ended.or(s.last_run).or(s.allowed_at).unwrap_or(now) + u64::from(*minutes) * 60),
         When::Cron { cron } => {
@@ -232,7 +248,7 @@ async fn save_run(app: &Arc<App>, r: Run) {
 
 /// One look: each schedule whose time has come is run, and a run that has gone on past its time fails.
 pub(super) async fn tick(app: &Arc<App>) {
-    if !app.cfg().schedules_on {
+    if !app.cfg().engine_on {
         return;
     }
     load(app).await;
@@ -242,7 +258,7 @@ pub(super) async fn tick(app: &Arc<App>) {
         ids.into_iter().filter_map(|id| k.next_of(&id, now).filter(|t| *t <= now).map(|t| (k.schedules[&id].clone(), t))).collect()
     });
     for (s, due_at) in due {
-        start_run(app, s, due_at, now).await;
+        drop(start_run(app, s, due_at, now).await);
     }
     let overdue: Vec<Run> = app.schedules.with(|k| {
         k.open.values().filter(|r| {
@@ -261,11 +277,12 @@ pub(super) async fn tick(app: &Arc<App>) {
     }
 }
 
-/// A schedule's time has come: it is written down as run now, so it is never run twice for one time, and its
-/// run goes on apart. Skipped, and written down so, when its last run has not ended, or when its time was missed
-/// (the computer was off or asleep) by longer than a run may take: a cron's work at the wrong time of day is not
-/// its work. A run of `every` that was missed runs at once.
-async fn start_run(app: &Arc<App>, mut s: Schedule, due_at: u64, now: u64) {
+/// A trigger's time has come: it is written down as run now, so it is never run twice for one time, and its
+/// run goes on apart, with the events it waited on. Skipped, and written down so, when its last run has not
+/// ended, or when its time was missed (the computer was off or asleep) by longer than a run may take: a cron's
+/// work at the wrong time of day is not its work. A run of `every` that was missed runs at once. The run, when
+/// one started.
+async fn start_run(app: &Arc<App>, mut s: Schedule, due_at: u64, now: u64) -> Option<Run> {
     let still_open = app.schedules.with(|k| k.open_run(&s.id).is_some());
     s.last_run = Some(now);
     if let When::Once { .. } = s.when {
@@ -279,15 +296,108 @@ async fn start_run(app: &Arc<App>, mut s: Schedule, due_at: u64, now: u64) {
         run.state = RunState::Skipped;
         run.ended = Some(now);
         run.why = Some(if still_open { "its last run had not ended".into() } else { format!("missed by {} minutes: the computer was off or asleep", late / 60) });
-        log(format!("schedule {}: skipped ({})", short_id(&s.id), run.why.as_deref().unwrap_or_default()));
+        log(format!("trigger {}: skipped ({})", short_id(&s.id), run.why.as_deref().unwrap_or_default()));
         // a skipped run is not the open one, which still ends by itself
         app.db(move |store| kept::put_run(store, &run)).await;
+        return None;
+    }
+    let (events, let_go) = app.schedules.with(|k| {
+        k.next.remove(&s.id);
+        k.pending.remove(&s.id).unwrap_or_default()
+    });
+    log(format!("trigger {}: runs{}", short_id(&s.id), if events.is_empty() { String::new() } else { format!(" with {} events", events.len()) }));
+    save_run(app, run.clone()).await;
+    let (app2, run2) = (app.clone(), run.clone());
+    app.tasks.now("a trigger's run", async move { fire::fire(&app2, s, run2, events, let_go).await });
+    Some(run)
+}
+
+/// The triggers of the agents in memory this computer holds, as the engine read them: each kept with when it
+/// last ran, and those no longer among them dropped (a run of one still open ends by itself).
+pub(super) async fn set_derived(app: &Arc<App>, derived: Vec<Schedule>) {
+    load(app).await;
+    let (changed, gone) = app.schedules.with(|k| {
+        let ids: HashSet<String> = derived.iter().map(|s| s.id.clone()).collect();
+        let gone: Vec<String> = k.schedules.keys().filter(|id| !ids.contains(*id)).cloned().collect();
+        for id in &gone {
+            k.schedules.remove(id);
+            k.next.remove(id);
+            k.pending.remove(id);
+        }
+        let mut changed = Vec::new();
+        for mut s in derived {
+            if let Some(old) = k.schedules.get(&s.id) {
+                s.last_run = old.last_run;
+                s.last_ended = old.last_ended;
+                if old.state == ScheduleState::Over {
+                    s.state = ScheduleState::Over;
+                }
+                if *old == s {
+                    continue;
+                }
+            }
+            k.next.remove(&s.id);
+            k.schedules.insert(s.id.clone(), s.clone());
+            changed.push(s);
+        }
+        (changed, gone)
+    });
+    if changed.is_empty() && gone.is_empty() {
         return;
     }
-    log(format!("schedule {}: runs", short_id(&s.id)));
-    save_run(app, run.clone()).await;
-    let app2 = app.clone();
-    app.tasks.now("a schedule's run", async move { fire::fire(&app2, s, run).await });
+    app.db(move |store| {
+        changed.iter().for_each(|s| kept::put_schedule(store, s));
+        gone.iter().for_each(|id| kept::remove_schedule(store, id));
+    })
+    .await;
+}
+
+/// Has an agent in memory a run here that has not ended?
+pub(super) fn running(app: &App, file: &str) -> bool {
+    app.schedules.with(|k| k.open.values().any(|r| k.schedules.get(&r.schedule).is_some_and(|s| s.agent_file.as_deref() == Some(file))))
+}
+
+/// Events that arrived: each kept for the triggers here that wait on its topic, unless it is of the agent the
+/// trigger is for (its own runs, what it published).
+pub(super) fn events_arrived(app: &Arc<App>, events: &[Event]) {
+    app.schedules.with(|k| {
+        let waiting: Vec<(String, String, String)> = k
+            .schedules
+            .values()
+            .filter_map(|s| match &s.when {
+                When::On { topic } if topic != ASKED && s.state == ScheduleState::On => Some((s.id.clone(), topic.clone(), s.callsign.clone())),
+                _ => None,
+            })
+            .collect();
+        for e in events {
+            let by = e.from.split_once('/').map(|(_, name)| name);
+            for (id, topic, name) in &waiting {
+                if airband_core::engine::topic_matches(topic, &e.topic) && by != Some(name.as_str()) {
+                    let (list, let_go) = k.pending.entry(id.clone()).or_default();
+                    list.push(e.clone());
+                    if list.len() > EVENTS_WAITING {
+                        list.remove(0);
+                        *let_go += 1;
+                    }
+                    k.next.remove(id);
+                }
+            }
+        }
+    });
+}
+
+/// Run an agent in memory held here now, as asked: its trigger for being asked, with these words.
+pub(super) async fn run_agent(app: &Arc<App>, file: &str, prompt: String) -> Result<Run, String> {
+    load(app).await;
+    let s = app.schedules.with(|k| k.schedules.values().find(|s| s.agent_file.as_deref() == Some(file) && matches!(&s.when, When::On { topic } if topic == ASKED)).cloned());
+    let s = s.ok_or("it has no trigger here to run")?;
+    if running(app, file) {
+        return Err("its last run has not ended".into());
+    }
+    let asked = Event { id: config::random_hex(12), topic: ASKED.into(), text: prompt, from: config::station(&app.cfg()), at: now_secs() };
+    app.schedules.with(|k| k.pending.insert(s.id.clone(), (vec![asked], 0)));
+    let now = now_secs();
+    start_run(app, s, now, now).await.ok_or_else(|| "it could not be run".to_string())
 }
 
 /// An agent here ended a turn: a run that is its turn is over, done, or failed with the reason its tool gave.
@@ -303,14 +413,29 @@ pub(super) fn turn_ended(app: &Arc<App>, agent: &str, said: Option<&str>, failed
         }
         None => run.state = RunState::Done,
     }
-    log(format!("schedule {}: run {} {:?}", short_id(&run.schedule), short_id(&run.id), run.state));
+    log(format!("trigger {}: run {} {:?}", short_id(&run.schedule), short_id(&run.id), run.state));
     let app2 = app.clone();
-    app.tasks.now("a schedule's run ended", async move {
+    app.tasks.now("a trigger's run ended", async move {
         if run.state == RunState::Failed {
             failed(&app2, &run).await;
+        } else {
+            ended(&app2, &run);
         }
         save_run(&app2, run).await;
     });
+}
+
+/// A run that ended is an event, so what waits on its agent's work can go on: `run.done`, with what its agent
+/// said, or `run.failed`, with why.
+fn ended(app: &Arc<App>, r: &Run) {
+    let Some(s) = app.schedules.with(|k| k.schedules.get(&r.schedule).cloned()) else { return };
+    let (topic, text) = match r.state {
+        RunState::Done => ("run.done", r.said.clone().unwrap_or_default()),
+        RunState::Failed => ("run.failed", r.why.clone().unwrap_or_default()),
+        _ => return,
+    };
+    let text = format!("{} ({}): {text}", s.callsign, s.when.said());
+    crate::tower::engine::bus::tower_says(app, topic, text, Some(&s.callsign));
 }
 
 /// A run failed: a line in his chat that notifies him, in the team of the agent it was for.
@@ -322,16 +447,19 @@ async fn failed(app: &Arc<App>, r: &Run) {
         (s.map(|s| s.name).unwrap_or_default(), team)
     };
     let why = r.why.clone().unwrap_or_else(|| "no reason was given".into());
-    let said = format!("Schedule \"{name}\" failed: {why}");
-    let mut inner = app.change();
-    let id = config::random_hex(8);
-    inner.record(Entry { id: id.clone(), from: format!("Schedule · {name}"), team, kind: Some(Kind::Report), short: Some(said.clone()), full: said, ..Entry::default() });
-    push::consider(app, &mut inner, &id);
-    inner.tell();
+    let said = format!("{name} failed: {why}");
+    {
+        let mut inner = app.change();
+        let id = config::random_hex(8);
+        inner.record(Entry { id: id.clone(), from: name.split(" · ").next().unwrap_or(&name).to_string(), team, kind: Some(Kind::Report), short: Some(said.clone()), full: said, ..Entry::default() });
+        push::consider(app, &mut inner, &id);
+        inner.tell();
+    }
+    ended(app, r);
 }
 
-/// Every schedule, with its newest runs and when it runs next.
-pub(super) async fn list(app: &Arc<App>) -> Schedules {
+/// Every trigger run here, with its newest runs and when it runs next.
+pub(super) async fn list(app: &Arc<App>) -> Vec<Listed> {
     load(app).await;
     let now = now_secs();
     let all: Vec<(Schedule, Option<u64>)> = app.schedules.with(|k| {
@@ -341,62 +469,13 @@ pub(super) async fn list(app: &Arc<App>) -> Schedules {
             (k.schedules[&id].clone(), next)
         }).collect()
     });
-    let schedules = app
-        .db(move |store| {
-            all.into_iter().map(|(schedule, next)| {
-                let runs = kept::runs(store, &schedule.id, RUNS_LISTED);
-                Listed { schedule, next, runs }
-            }).collect()
-        })
-        .await;
-    Schedules { on: app.cfg().schedules_on, schedules }
-}
-
-/// Pause, resume, run now or remove one. An agent may do these to the schedules it made, and he to any (from his
-/// own command line, which names no agent). Err is what the asker is told.
-pub(super) async fn act(app: &Arc<App>, id: &str, act: Act, from: Option<&airband_core::peer::local::Sender>) -> Result<Listed, String> {
-    load(app).await;
-    let s = app.schedules.with(|k| k.schedules.get(id).cloned()).ok_or("there is no schedule with that id")?;
-    if let Some(from) = from {
-        let asker = peers::sender(&app.read(), from).map(|(id, _, _)| id);
-        if asker.is_none() || (asker != s.agent && asker != s.asker) {
-            return Err("an agent can change only the schedules it made".into());
-        }
-    }
-    let mut s = s;
-    match act {
-        Act::Pause if s.state == ScheduleState::On => s.state = ScheduleState::Paused,
-        Act::Resume if s.state == ScheduleState::Paused => s.state = ScheduleState::On,
-        Act::Pause | Act::Resume => return Err(format!("it is {:?}, so it cannot be {}", s.state, if act == Act::Pause { "paused" } else { "resumed" }).to_lowercase()),
-        Act::Run if s.state == ScheduleState::On || s.state == ScheduleState::Paused => {
-            if !app.cfg().schedules_on {
-                return Err(make::OFF.into());
-            }
-            let now = now_secs();
-            start_run(app, s.clone(), now, now).await;
-            s = app.schedules.with(|k| k.schedules.get(id).cloned()).unwrap_or(s);
-        }
-        Act::Run => return Err("only a schedule the user allowed can be run".into()),
-        Act::Remove => {
-            app.schedules.with(|k| {
-                k.schedules.remove(id);
-                k.next.remove(id);
-                k.open.retain(|_, r| r.schedule != id);
-            });
-            let id2 = id.to_string();
-            app.db(move |store| kept::remove_schedule(store, &id2)).await;
-            log(format!("schedule {}: removed", short_id(id)));
-            return Ok(Listed { schedule: s, next: None, runs: Vec::new() });
-        }
-    }
-    if act != Act::Run {
-        save(app, s.clone()).await;
-        log(format!("schedule {}: {act:?}", short_id(id)));
-    }
-    let next = app.schedules.with(|k| k.next_of(id, now_secs()));
-    let id2 = id.to_string();
-    let runs = app.db(move |store| kept::runs(store, &id2, RUNS_LISTED)).await;
-    Ok(Listed { schedule: s, next, runs })
+    app.db(move |store| {
+        all.into_iter().map(|(schedule, next)| {
+            let runs = kept::runs(store, &schedule.id, RUNS_LISTED);
+            Listed { schedule, next, runs }
+        }).collect()
+    })
+    .await
 }
 
 #[cfg(test)]

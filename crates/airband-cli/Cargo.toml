@@ -29,7 +29,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 qrcode = { version = "0.14", default-features = false }
 # Codex's own settings (`config.toml`), changed by its grammar with his comments and layout kept, when airband's
 # MCP server is put in or taken out (adapters/mcp_servers.rs)
-toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
+toml_edit = { version = "0.25", default-features = false, features = ["parse", "display", "serde"] }
 
 
 # a held agent's own record of its turns is read again when its files change, not on a timer: on macOS by

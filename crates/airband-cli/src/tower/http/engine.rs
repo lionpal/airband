@@ -1,0 +1,47 @@
+//! The engine and questions put to him on purpose (`tower/engine`, `tower/schedules`): agent routes, opened by
+//! the tower's own token.
+use super::*;
+use airband_core::engine::{Published, Recalled};
+
+/// An event published, from an agent or his command line.
+pub(super) async fn event_publish(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::PublishEvent>) -> Answer<agent::at::PublishEvent> {
+    if !app.cfg().engine_on {
+        return Ok(Json(Published::Refused { why: super::super::engine::OFF.into() }));
+    }
+    let from = match super::super::engine::from_of(&app, ask.from.as_ref()).await {
+        Ok(from) => from,
+        Err(why) => return Ok(Json(Published::Refused { why })),
+    };
+    Ok(Json(match super::super::engine::bus::publish(&app, &ask.topic, &ask.text, from).await {
+        Ok(event) => Published::Done { event },
+        Err(why) => Published::Refused { why },
+    }))
+}
+
+/// Memory and the newest events searched.
+pub(super) async fn recall(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::Recall>) -> Answer<agent::at::Recall> {
+    if !app.cfg().engine_on {
+        return Ok(Json(Recalled::default()));
+    }
+    Ok(Json(super::super::engine::recall(&app, &ask.query, ask.most).await))
+}
+
+/// Every agent in memory, with its triggers and runs, and the newest events.
+pub(super) async fn engine_list(State(app): State<Arc<App>>) -> Answer<agent::at::Engine> {
+    Ok(Json(super::super::engine::list(&app).await))
+}
+
+/// An agent in memory run now.
+pub(super) async fn agent_run(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::RunAgent>) -> Answer<agent::at::RunAgent> {
+    Ok(Json(super::super::engine::run_now(&app, ask).await))
+}
+
+/// An agent puts a question to him: answered at once with the question as kept.
+pub(super) async fn question_ask(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::Ask>) -> Answer<agent::at::Ask> {
+    Ok(Json(super::super::schedules::ask(&app, ask).await))
+}
+
+/// Where a question stands, and his answer.
+pub(super) async fn question_asked(State(app): State<Arc<App>>, Path(id): Path<String>) -> Answer<agent::at::Asked> {
+    super::super::schedules::asked(&app, &id).await.map(Json).ok_or(No(Refusal::Gone))
+}

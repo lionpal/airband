@@ -1,6 +1,6 @@
-//! Schedules and questions he answers on purpose (docs/design/schedules.md): what an agent on this computer asks
-//! its own tower for (`/v1/agent/schedule`, `/v1/agent/ask`), and the five-field cron the tower reads a schedule's
-//! times by. Time zones are the tower's: a cron here matches the fields of a moment already in his local time.
+//! Triggers, their runs, and questions he answers on purpose (docs/design/agents.md): when an agent's trigger
+//! fires, what is kept of each run, what an agent asks its own tower (`/v1/agent/ask`), and the five-field cron the
+//! tower reads a trigger's times by. Time zones are the tower's: a cron here matches the fields of a moment already in his local time.
 use crate::peer::local::Sender;
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +15,9 @@ pub enum When {
     Every { minutes: u32 },
     /// Once, at this moment (seconds since 1970).
     Once { at: u64 },
+    /// Each time an event whose topic matches is published on any of his computers ([`crate::engine`]): an exact
+    /// topic (`run.failed`), one ending in `.*` for all under it (`shops.*`), or `*` for every one.
+    On { topic: String },
 }
 
 impl When {
@@ -23,7 +26,8 @@ impl When {
         match self {
             When::Cron { cron } => Cron::parse(cron).map(drop),
             When::Every { minutes: 0 } => Err("every takes at least one minute".into()),
-            When::Every { .. } | When::Once { .. } => Ok(()),
+            When::On { topic } if topic.trim().is_empty() => Err("on takes an event's topic".into()),
+            When::Every { .. } | When::Once { .. } | When::On { .. } => Ok(()),
         }
     }
 
@@ -35,6 +39,8 @@ impl When {
             When::Every { minutes } if minutes % 60 == 0 => format!("every {} hours after the last run ends", minutes / 60),
             When::Every { minutes } => format!("every {minutes} minutes after the last run ends"),
             When::Once { at } => format!("once, at {at} (seconds since 1970)"),
+            When::On { topic } if topic == crate::engine::ASKED => "when asked".into(),
+            When::On { topic } => format!("on each event {topic}"),
         }
     }
 }
@@ -114,6 +120,9 @@ pub struct Schedule {
     pub last_run: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_ended: Option<u64>,
+    /// The agent's file in memory this trigger is one of ([`crate::engine`]): its charter is told with each run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_file: Option<String>,
 }
 
 impl Schedule {
@@ -166,33 +175,6 @@ pub struct Run {
     pub why: Option<String>,
 }
 
-/// `POST /v1/agent/schedule`: an agent asks for a schedule. One of its own with the same name is replaced, and
-/// either way nothing runs until he allows it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MakeSchedule {
-    pub from: Sender,
-    pub name: String,
-    pub when: When,
-    #[serde(default)]
-    pub prompt: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prompt_file: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gate: Option<Gate>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub fresh: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub within_minutes: Option<u32>,
-}
-
-/// What came of a [`MakeSchedule`]: the schedule, waiting on his card, or why not.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "made", rename_all = "snake_case")]
-pub enum Made {
-    Asking { schedule: Box<Schedule> },
-    Refused { why: String },
-}
-
 /// A schedule with its newest runs, newest first, and when it runs next.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Listed {
@@ -202,33 +184,6 @@ pub struct Listed {
     pub next: Option<u64>,
     #[serde(default)]
     pub runs: Vec<Run>,
-}
-
-/// `GET /v1/agent/schedules`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Schedules {
-    /// Schedules are on here (`airband schedules on`): off, none of them runs.
-    pub on: bool,
-    pub schedules: Vec<Listed>,
-}
-
-/// `POST /v1/agent/schedule/{id}`: what to do to one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Act {
-    Pause,
-    Resume,
-    /// Run it now, as if its time had come.
-    Run,
-    Remove,
-}
-
-/// The body of an [`Act`]: which, and who asks (nothing from his own command line).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Acting {
-    pub act: Act,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub from: Option<Sender>,
 }
 
 /// `POST /v1/agent/ask`: a question put to him on his phone as a card. His answer comes back to the agent as a
@@ -456,11 +411,12 @@ mod tests {
     }
 
     #[test]
-    fn a_schedule_and_its_answer_keep_their_shape() {
-        let made = MakeSchedule { from: Sender::default(), name: "check".into(), when: When::Cron { cron: "@hourly".into() }, prompt: "Look".into(), prompt_file: None, gate: Some(Gate { command: "./check.sh".into(), within_seconds: 60 }), fresh: false, within_minutes: None };
-        let text = serde_json::to_string(&made).unwrap();
-        assert!(text.contains(r#""when":{"kind":"cron","cron":"@hourly"}"#), "{text}");
-        assert_eq!(serde_json::from_str::<MakeSchedule>(&text).unwrap(), made);
+    fn a_trigger_and_its_gate_keep_their_shape() {
+        let when = When::On { topic: "run.failed".into() };
+        let text = serde_json::to_string(&when).unwrap();
+        assert_eq!(text, r#"{"kind":"on","topic":"run.failed"}"#);
+        assert_eq!(serde_json::from_str::<When>(&text).unwrap(), when);
+        assert!(When::On { topic: " ".into() }.check().is_err());
         let gate: Gate = serde_json::from_str(r#"{"command":"true"}"#).unwrap();
         assert_eq!(gate.within_seconds, Gate::USUAL_WITHIN);
     }

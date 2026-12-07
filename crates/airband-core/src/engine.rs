@@ -1,0 +1,391 @@
+//! The engine (docs/design/agents.md): memory kept as markdown on every one of his computers, events published
+//! on any of them and seen on all, and agents each defined by one file in memory, whose triggers the tower that
+//! holds the agent runs. What passes between his computers (`/v1/peer/sync`) and what an agent asks its own
+//! tower (`/v1/agent/event`, `/v1/agent/recall`, `/v1/agent/engine`) are here; nothing here reads a file.
+//!
+//! The work itself is never modelled: an agent's file is its name, where it runs, its triggers, and its charter
+//! in his words. What a run decides is the agent's.
+use crate::peer::local::Sender;
+use crate::schedule::{Listed, Run};
+use serde::{Deserialize, Serialize};
+
+/// The topic of the trigger every agent in memory has besides its own: being asked to run now
+/// (`/v1/agent/engine/run`). No event can be published under it, as it is not a topic that reads.
+pub const ASKED: &str = "(asked)";
+/// Where agents' files are kept in memory: `agents/<name>.md`.
+pub const AGENTS_FOLDER: &str = "agents";
+/// How long events are kept, on every computer: long enough for one that was away to catch up.
+pub const EVENTS_KEPT_SECS: u64 = 3 * 24 * 3600;
+/// The most of a file in memory that is kept and passed on: memory is words, not data.
+pub const DOC_LARGEST: usize = 256 * 1024;
+/// The most of an event's words that are kept.
+pub const EVENT_LONGEST: usize = 4000;
+
+/// One event: a topic, and words. Published by the tower (a run that ended or failed, an answer he gave), by an
+/// agent (`publish_event`) or by a script (`airband event`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Event {
+    pub id: String,
+    pub topic: String,
+    #[serde(default)]
+    pub text: String,
+    /// Who published it: `<computer>/<agent>`, or `<computer>` for the tower itself.
+    pub from: String,
+    /// When, in seconds since 1970.
+    pub at: u64,
+}
+
+/// Does an event's topic match a trigger's? Exactly; everything under a pattern ending `.*`; or all, for `*`.
+pub fn topic_matches(pattern: &str, topic: &str) -> bool {
+    let pattern = pattern.trim();
+    if pattern == "*" {
+        return true;
+    }
+    match pattern.strip_suffix(".*") {
+        Some(under) => topic == under || topic.strip_prefix(under).is_some_and(|rest| rest.starts_with('.')),
+        None => pattern == topic,
+    }
+}
+
+/// A topic is words of letters, digits, `-` and `_`, joined by dots: `run.failed`, `shops.new-list`.
+pub fn topic_reads(topic: &str) -> bool {
+    !topic.is_empty() && topic.len() <= 120 && topic.split('.').all(|w| !w.is_empty() && w.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_'))
+}
+
+/// One file of memory, as passed between computers: its path under the memory folder, its words, and which
+/// version it is. The newest version wins everywhere; `gone` is a file removed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Doc {
+    pub path: String,
+    #[serde(default)]
+    pub body: String,
+    /// When this version was written, in milliseconds since 1970, and on which computer.
+    pub at: u64,
+    pub by: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
+}
+
+impl Doc {
+    /// Is this version newer than that one? By time, then by computer, so every computer picks the same.
+    pub fn newer_than(&self, other: &Doc) -> bool {
+        (self.at, &self.by) > (other.at, &other.by)
+    }
+}
+
+/// A path in memory may be passed on and written: relative, forward slashes, no `..`, no hidden part, and a
+/// markdown or text file.
+pub fn path_reads(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= 300
+        && !path.starts_with('/')
+        && !path.contains('\\')
+        && path.split('/').all(|p| !p.is_empty() && p != ".." && !p.starts_with('.'))
+        && (path.ends_with(".md") || path.ends_with(".txt"))
+}
+
+/// His Allow of one version of an agent's file, by its digest: only an allowed version runs, on any computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Allowed {
+    pub path: String,
+    pub digest: String,
+    /// When he allowed it (seconds since 1970), and on which computer's card.
+    pub at: u64,
+    pub by: String,
+}
+
+/// Which computer holds an agent that may run on more than one: the one named, until `until` (seconds since
+/// 1970), renewed while it is there. `released`: it gave the agent back to one earlier in the agent's list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lease {
+    pub agent: String,
+    pub station: String,
+    pub until: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub released: bool,
+}
+
+/// An item passed on, with its place in the sender's own log, so the receiver knows where to ask from next.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Numbered<T> {
+    pub n: u64,
+    #[serde(flatten)]
+    pub item: T,
+}
+
+/// How far into the other computer's logs this one has taken.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Since {
+    #[serde(default)]
+    pub events: u64,
+    #[serde(default)]
+    pub docs: u64,
+}
+
+/// `POST /v1/peer/sync`, both ways: what one computer has that the other has not taken (by the place the other
+/// said it had taken to), the leases it holds, and how far it has taken the other's. Each side keeps its own
+/// place in the other's logs, so nothing is lost when a call is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sync {
+    /// The computer sending it (its station).
+    pub from: String,
+    /// How far the sender has taken the receiver's logs: the receiver sends from there.
+    #[serde(default)]
+    pub since: Since,
+    /// How far into the sender's own logs what it sends reaches, items it left out (the receiver's own) among
+    /// them: where the receiver asks from next.
+    #[serde(default)]
+    pub upto: Since,
+    #[serde(default)]
+    pub events: Vec<Numbered<Event>>,
+    #[serde(default)]
+    pub docs: Vec<Numbered<Doc>>,
+    #[serde(default)]
+    pub allowed: Vec<Allowed>,
+    #[serde(default)]
+    pub leases: Vec<Lease>,
+    /// There is more after these: ask again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
+    /// The engine is off on the computer answering: it took nothing, and sends nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
+}
+
+pub mod peer_at {
+    use crate::wire::Nothing;
+    crate::wire::endpoints! {
+        /// What each computer has of memory, events, his allows and leases that the other has not taken.
+        Sync: Post "/v1/peer/sync", Nothing, super::Sync => super::Sync;
+    }
+}
+
+/// The head of an agent's file (TOML between `+++` lines), before its charter: all airband reads of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentHead {
+    /// What it is called: its name in his chat.
+    pub name: String,
+    /// Where it works: a team's name, a folder (`~/` for his home), or nothing for the memory folder itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// The computer it runs on (its name in airband), and those that take it over, in order, when that one is
+    /// away. With no home, the computer where the file was written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
+    /// Its coding tool (`claude-code`, `codex`, ...). With none, `claude-code`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    /// Which session its runs go to: `keep` (the usual: one session of its own, carried on, started anew when it
+    /// cannot be), `fresh` (a new one each run), or the name of an agent already on the radio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    /// Nothing runs while it is paused.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub when: Vec<Trigger>,
+}
+
+/// One trigger of an agent: exactly one of `cron`, `every` (minutes), `at` (a local or exact time) or `on` (an
+/// event's topic), with what to say and an optional gate.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Trigger {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cron: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
+    /// What the agent is told when it fires, after its charter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    /// A command run first in its folder: exit 0 wakes the agent with what it printed, 1 is nothing to do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate_seconds: Option<u32>,
+    /// How long a run may take, in minutes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within: Option<u32>,
+}
+
+/// An agent's file split: its head as written, and its charter (everything after the head).
+pub fn split_agent_file(text: &str) -> Result<(&str, &str), String> {
+    let text = text.trim_start_matches('\u{feff}');
+    let rest = text.strip_prefix("+++").ok_or("an agent's file starts with +++, then its settings, then +++")?;
+    let rest = rest.strip_prefix("\r\n").or_else(|| rest.strip_prefix('\n')).ok_or("+++ is alone on its line")?;
+    let end = rest.find("\n+++").ok_or("its settings end with +++ on a line of its own")?;
+    let head = &rest[..end];
+    let after = &rest[end + 4..];
+    let charter = after.strip_prefix("\r\n").or_else(|| after.strip_prefix('\n')).unwrap_or(after);
+    Ok((head, charter))
+}
+
+/// Where an agent defined in memory stands on this computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentState {
+    /// Its file does not read: why is said.
+    Broken,
+    /// This version waits on his Allow.
+    Asking,
+    /// He refused this version.
+    Refused,
+    Paused,
+    /// Allowed, and this computer holds it: its triggers run here.
+    Here,
+    /// Allowed, and another computer holds it (or should).
+    Elsewhere,
+}
+
+/// One agent defined in memory, as listed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentListed {
+    pub name: String,
+    /// Its file's path in memory.
+    pub path: String,
+    pub state: AgentState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// The computer that holds it, as far as this one knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holder: Option<String>,
+    /// The agent on the radio its runs go to, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default)]
+    pub triggers: Vec<Listed>,
+}
+
+/// `GET /v1/agent/engine`: whether it is on here, where memory is, every agent defined in it, and the newest
+/// events.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EngineListed {
+    pub on: bool,
+    /// The memory folder on this computer.
+    pub memory: String,
+    pub agents: Vec<AgentListed>,
+    #[serde(default)]
+    pub events: Vec<Event>,
+}
+
+/// `POST /v1/agent/engine/run`: run an agent now, by its name, as if a trigger without a gate had fired.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunNow {
+    pub name: String,
+    /// What to tell it, beyond its charter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Sender>,
+}
+
+/// What came of a [`RunNow`]: the run, or why not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "ran", rename_all = "snake_case")]
+pub enum Ran {
+    Started { run: Run },
+    Refused { why: String },
+}
+
+/// `POST /v1/agent/event`: an event published, from an agent (`from`) or his command line (none).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Publish {
+    pub topic: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Sender>,
+}
+
+/// What came of a [`Publish`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "published", rename_all = "snake_case")]
+pub enum Published {
+    Done { event: Event },
+    Refused { why: String },
+}
+
+/// `POST /v1/agent/recall`: search memory and the newest events.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recall {
+    pub query: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub most: Option<u32>,
+}
+
+/// One thing found: a file of memory (its path, and the passage), or an event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Found {
+    /// A file's path in memory, or `event:<topic>` for an event.
+    pub path: String,
+    pub text: String,
+    /// When it was written, in seconds since 1970.
+    pub at: u64,
+}
+
+/// The answer to a [`Recall`], best first.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recalled {
+    pub found: Vec<Found>,
+    /// The memory folder on this computer, to read a file whole.
+    pub memory: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn topics_match_exactly_under_a_dot_star_or_all() {
+        assert!(topic_matches("run.failed", "run.failed"));
+        assert!(!topic_matches("run.failed", "run.failed.more"));
+        assert!(topic_matches("shops.*", "shops.new-list"));
+        assert!(topic_matches("shops.*", "shops"));
+        assert!(!topic_matches("shops.*", "shopss.x"));
+        assert!(topic_matches("*", "anything.at.all"));
+        assert!(topic_reads("shops.new-list") && !topic_reads("a..b") && !topic_reads("a b") && !topic_reads(""));
+    }
+
+    #[test]
+    fn a_path_in_memory_is_relative_plain_and_words() {
+        for good in ["brief.md", "shops/notes/replies.md", "agents/lead.md", "a.txt"] {
+            assert!(path_reads(good), "{good}");
+        }
+        for bad in ["/etc/passwd.md", "../x.md", "a/../b.md", ".hidden/x.md", "a/.x.md", "x.json", "a//b.md", "a\\b.md", ""] {
+            assert!(!path_reads(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_newest_version_wins_the_same_way_everywhere() {
+        let doc = |at, by: &str| Doc { path: "a.md".into(), body: String::new(), at, by: by.into(), gone: false };
+        assert!(doc(2, "a").newer_than(&doc(1, "b")));
+        assert!(doc(1, "b").newer_than(&doc(1, "a")));
+        assert!(!doc(1, "a").newer_than(&doc(1, "a")));
+    }
+
+    #[test]
+    fn an_agents_file_is_its_head_then_its_charter() {
+        let text = "+++\nname = \"lead\"\n[[when]]\nevery = 120\n+++\nYou watch research.\n";
+        let (head, charter) = split_agent_file(text).unwrap();
+        assert_eq!(head, "name = \"lead\"\n[[when]]\nevery = 120");
+        assert_eq!(charter, "You watch research.\n");
+        assert!(split_agent_file("name = \"x\"").is_err());
+        assert!(split_agent_file("+++\nname = \"x\"\n").is_err());
+    }
+
+    #[test]
+    fn a_sync_keeps_its_shape() {
+        let sync = Sync { from: "mini".into(), since: Since { events: 3, docs: 4 }, events: vec![Numbered { n: 5, item: Event { id: "e".into(), topic: "run.done".into(), text: "ok".into(), from: "mini".into(), at: 9 } }], ..Sync::default() };
+        let text = serde_json::to_string(&sync).unwrap();
+        assert!(text.contains(r#"{"n":5,"id":"e""#), "{text}");
+        assert_eq!(serde_json::from_str::<Sync>(&text).unwrap(), sync);
+    }
+}

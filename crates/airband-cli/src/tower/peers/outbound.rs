@@ -20,7 +20,7 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 
 /// Why a call did not come back answered.
 #[derive(Debug)]
-pub(super) enum NotCalled {
+pub(in crate::tower) enum NotCalled {
     Unreachable(String),
     OtherVersion,
 }
@@ -51,7 +51,7 @@ pub(super) fn learned(app: &App, pair: &str, addrs: Vec<String>) {
 /// One request to another computer over the pair's channel toward it: its status and body. Sealed with the
 /// pair's key either way: straight to the other computer when it said where it can be reached on his own
 /// networks and one of those answers, otherwise through the relay, which sees sealed bytes alone.
-pub(super) async fn call(app: &App, to: &config::Peer, method: Method, path: &str, body: Value) -> Result<(u16, Value), NotCalled> {
+pub(in crate::tower) async fn call(app: &App, to: &config::Peer, method: Method, path: &str, body: Value) -> Result<(u16, Value), NotCalled> {
     #[cfg(test)]
     if let Some(other) = in_process::other(&to.name) {
         let call = Call { t: now_ms(), id: airband_core::encode::random_hex(12), method, path: path.into(), body, schema: peer::SCHEMA.into(), presence: Default::default() };

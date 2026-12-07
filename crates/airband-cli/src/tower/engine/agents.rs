@@ -1,0 +1,418 @@
+//! Agents defined in memory: each a file under `agents/`, its settings (TOML between `+++` lines) and then its
+//! charter in his words. Every look (`settle`) reads them all and, for each:
+//! - a file that does not read is listed as broken, with why;
+//! - a version he has not allowed is put to him on a card, by its home computer, once; only his Allow, kept by
+//!   its digest and passed to every computer, lets that version run;
+//! - an allowed one is held by one computer at a time: its home, or while that one is away the next in its
+//!   list that is there (a lease, renewed every minute and passed on with the rest); it goes back to an earlier
+//!   one that is there again once it is between runs;
+//! - the computer that holds it runs its triggers (`schedules::set_derived`).
+use super::*;
+use std::path::{Path, PathBuf};
+use airband_core::engine::{AGENTS_FOLDER, AgentHead, AgentListed, AgentState, Allowed, Lease, Trigger, split_agent_file, topic_reads};
+use airband_core::schedule::{Gate, Schedule, ScheduleState, When};
+use rusqlite::params;
+
+/// How long a lease lasts unrenewed, and how long a computer not heard from still counts as there.
+const LEASE_SECS: u64 = 180;
+const ALIVE_SECS: u64 = 180;
+/// How long after a card went unanswered it is put to him again.
+const ASK_AGAIN_SECS: u64 = 6 * 3600;
+/// How long a card stays open.
+const CARD_SECS: u64 = 3 * 24 * 3600;
+/// How long a released lease is still passed on, so the others hear of it.
+const RELEASED_TOLD_SECS: u64 = 600;
+/// How much of a file the card shows before "more".
+const SHOWN: usize = 200;
+/// The tool an agent's runs use when its file names none.
+pub(super) const USUAL_HARNESS: &str = "claude-code";
+
+/// An agent's file read: its head and charter, or why it does not read.
+pub(in crate::tower) fn read(body: &str) -> Result<(AgentHead, String), String> {
+    let (head, charter) = split_agent_file(body)?;
+    let head: AgentHead = toml_edit::de::from_str(head).map_err(|e| format!("its settings do not read: {}", e.to_string().lines().next().unwrap_or_default()))?;
+    let name = head.name.trim();
+    if name.is_empty() || name.chars().count() > 60 {
+        return Err("give it a name of 1 to 60 characters".into());
+    }
+    for t in &head.when {
+        when_of(t)?;
+        if t.within.is_some_and(|w| w == 0 || w > 24 * 60) {
+            return Err("within is 1 to 1440 minutes".into());
+        }
+        if t.gate.as_deref().is_some_and(|g| g.trim().is_empty()) {
+            return Err("a gate needs a command".into());
+        }
+    }
+    Ok((head, charter.to_string()))
+}
+
+/// When a trigger fires: exactly one of `cron`, `every`, `at` and `on`.
+pub(in crate::tower) fn when_of(t: &Trigger) -> Result<When, String> {
+    let set = [t.cron.is_some(), t.every.is_some(), t.at.is_some(), t.on.is_some()].iter().filter(|s| **s).count();
+    if set != 1 {
+        return Err("each trigger has one of cron, every, at or on".into());
+    }
+    let when = if let Some(cron) = &t.cron {
+        When::Cron { cron: cron.clone() }
+    } else if let Some(minutes) = t.every {
+        When::Every { minutes }
+    } else if let Some(at) = &t.at {
+        When::Once { at: moment(at)? }
+    } else {
+        let topic = t.on.clone().unwrap_or_default();
+        if topic != "*" && !topic_reads(topic.strip_suffix(".*").unwrap_or(&topic)) {
+            return Err(format!("{topic} is not an event's topic: words joined by dots, ending .* for all under it"));
+        }
+        When::On { topic }
+    };
+    when.check()?;
+    Ok(when)
+}
+
+/// A moment, exact (`2026-12-08T09:00:00Z`) or in his computer's local time (`2026-12-08 09:00`).
+pub(in crate::tower) fn moment(at: &str) -> Result<u64, String> {
+    let at = at.trim();
+    let exact = at.parse::<jiff::Timestamp>().ok().or_else(|| at.parse::<jiff::civil::DateTime>().ok().and_then(|d| d.to_zoned_datetime(jiff::tz::TimeZone::system()).ok()).map(|z| z.timestamp()));
+    let t = exact.ok_or_else(|| format!("{at} is not a time: 2026-12-08 09:00, in this computer's time, or with a zone"))?;
+    u64::try_from(t.as_second()).map_err(|_| format!("{at} is before 1970"))
+}
+
+/// Where an agent works on this computer: the memory folder, a team's folder, or a folder.
+fn folder_of(app: &App, folder: Option<&str>) -> Result<String, String> {
+    let Some(folder) = folder.map(str::trim).filter(|f| !f.is_empty()) else { return Ok(app.engine.dir().to_string_lossy().into_owned()) };
+    let path = if let Some(rest) = folder.strip_prefix("~/") { Some(config::home().join(rest)) } else { Path::new(folder).is_absolute().then(|| PathBuf::from(folder)) };
+    if let Some(path) = path {
+        return if airband_io::files::metadata(&path).is_ok_and(|m| m.is_dir()) { Ok(path.to_string_lossy().into_owned()) } else { Err(format!("the folder {folder} is not on this computer")) };
+    }
+    let inner = app.read();
+    inner.team_called(folder).and_then(|id| inner.teams.get(&id).and_then(|t| t.folder.clone())).ok_or_else(|| format!("no team called {folder} has a folder on this computer"))
+}
+
+/// A trigger's id: its file, its place there and what it is, so a changed trigger starts afresh.
+fn trigger_id(path: &str, i: usize, t: &Trigger) -> String {
+    memory::digest(&format!("{path}#{i}#{}", serde_json::to_string(t).unwrap_or_default()))[..16].to_string()
+}
+
+/// What `settle` reads from the database at once.
+struct Read {
+    docs: Vec<airband_core::engine::Doc>,
+    /// Each allowed version (path, digest), with when he allowed it; and each he refused.
+    allowed: HashMap<(String, String), u64>,
+    refused: HashSet<(String, String)>,
+    bound: HashMap<String, String>,
+}
+
+fn read_all(store: &Store) -> Read {
+    let db_rows = |sql: &str| -> Vec<(String, String, i64, i64)> {
+        let db = store.conn();
+        let Ok(mut q) = db.prepare(sql) else { return Vec::new() };
+        q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()
+    };
+    let mut allowed = HashMap::new();
+    let mut refused = HashSet::new();
+    for (path, digest, at, no) in db_rows("select path, digest, at, refused from allowed") {
+        if no != 0 {
+            refused.insert((path, digest));
+        } else {
+            allowed.insert((path, digest), at as u64);
+        }
+    }
+    let bound = {
+        let db = store.conn();
+        db.prepare("select name, agent from bound").ok().map(|mut q| q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()).unwrap_or_default()
+    };
+    Read { docs: memory::under(store, AGENTS_FOLDER), allowed, refused, bound }
+}
+
+/// The agent on the radio an agent defined in memory runs in, from now on.
+pub(in crate::tower) async fn bind(app: &Arc<App>, name: &str, agent: &str) {
+    let (name, agent) = (name.to_string(), agent.to_string());
+    app.db(move |store| drop(store.conn().execute("insert or replace into bound (name, agent) values (?1, ?2)", params![name, agent]))).await;
+}
+
+/// Something it reads changed (memory, his allows from another computer): looked at again soon.
+pub(in crate::tower) fn changed(app: &Arc<App>) {
+    let app2 = app.clone();
+    app.tasks.now("agents in memory looked at again", async move { settle(&app2).await });
+}
+
+/// The leases this computer holds, and those it gave back a little while ago, to pass on.
+pub(in crate::tower) fn leases_held(app: &App) -> Vec<Lease> {
+    let now = now_secs();
+    app.engine.with(|k| k.mine.values().filter(|l| if l.released { l.until + RELEASED_TOLD_SECS > now } else { l.until > now }).cloned().collect())
+}
+
+/// Does this computer hold the agent now, and which computer does, as far as it knows? Taking, renewing and
+/// giving back its lease as it goes.
+fn holds(app: &App, name: &str, list: &[String], me: &str, now: u64, running: bool) -> (bool, Option<String>) {
+    let Some(rank) = list.iter().position(|s| s == me) else {
+        let known = app.engine.with(|k| k.leases.get(name).filter(|l| !l.released && l.until > now).map(|l| l.station.clone()));
+        return (false, known.or_else(|| list.first().cloned()));
+    };
+    if list.len() == 1 {
+        return (true, Some(me.to_string()));
+    }
+    if !app.cfg().peers_on {
+        return (rank == 0, list.first().cloned());
+    }
+    app.engine.with(|k| {
+        let started = *k.started.get_or_insert(now);
+        let alive: Vec<bool> = list.iter().map(|s| s == me || k.heard.get(s).is_some_and(|t| now.saturating_sub(*t) < ALIVE_SECS)).collect();
+        let earlier_alive = alive[..rank].iter().any(|a| *a);
+        let first_alive = |upto: usize| list[..upto].iter().zip(&alive).find(|(_, a)| **a).map(|(s, _)| s.clone());
+        let rank_of = |s: &str| list.iter().position(|x| x == s).unwrap_or(usize::MAX);
+        let theirs = k.leases.get(name).filter(|l| l.station != me && !l.released && l.until > now && rank_of(&l.station) != usize::MAX).cloned();
+        let mine = k.mine.get(name).is_some_and(|l| !l.released && l.until > now);
+        let lease = |until: u64, released: bool| Lease { agent: name.to_string(), station: me.to_string(), until, released };
+        if mine {
+            // another holds it that comes earlier in its list: that one keeps it
+            if let Some(t) = theirs.filter(|t| rank_of(&t.station) < rank) {
+                k.mine.insert(name.to_string(), lease(now, true));
+                return (false, Some(t.station));
+            }
+            if earlier_alive && !running {
+                log(format!("engine: {name} goes back to a computer earlier in its list"));
+                k.mine.insert(name.to_string(), lease(now, true));
+                return (false, first_alive(rank));
+            }
+            k.mine.insert(name.to_string(), lease(now + LEASE_SECS, false));
+            return (true, Some(me.to_string()));
+        }
+        if let Some(t) = theirs {
+            return (false, Some(t.station));
+        }
+        // one taking over waits until it has had the time to hear from the others
+        let settled = rank == 0 || now.saturating_sub(started) >= ALIVE_SECS;
+        if !earlier_alive && settled {
+            if rank > 0 {
+                log(format!("engine: {name} taken over here; the computers before this one in its list are away"));
+            }
+            k.mine.insert(name.to_string(), lease(now + LEASE_SECS, false));
+            return (true, Some(me.to_string()));
+        }
+        (false, first_alive(list.len()))
+    })
+}
+
+/// Read every agent in memory, and set what runs here.
+pub(in crate::tower) async fn settle(app: &Arc<App>) {
+    if !app.cfg().engine_on {
+        return;
+    }
+    let cfg = app.cfg();
+    let me = config::station(&cfg);
+    let known: HashSet<String> = cfg.peers.iter().map(|p| p.name.clone()).chain([me.clone()]).collect();
+    let seen = app.db(read_all).await;
+    let now = now_secs();
+    let mut listed = Vec::new();
+    let mut derived = Vec::new();
+    let mut names = HashSet::new();
+    let mut held = HashSet::new();
+    for doc in seen.docs.iter().filter(|d| d.path.ends_with(".md")) {
+        let digest = memory::digest(&doc.body);
+        let stem = doc.path.rsplit('/').next().unwrap_or(&doc.path).trim_end_matches(".md").to_string();
+        let mut entry = AgentListed { name: stem, path: doc.path.clone(), state: AgentState::Broken, why: None, holder: None, agent: None, triggers: Vec::new() };
+        let (head, _charter) = match read(&doc.body) {
+            Ok(read) => read,
+            Err(why) => {
+                entry.why = Some(why);
+                listed.push(entry);
+                continue;
+            }
+        };
+        entry.name = head.name.trim().to_string();
+        if !names.insert(entry.name.clone()) {
+            entry.why = Some("another agent's file has this name".into());
+            listed.push(entry);
+            continue;
+        }
+        let mut list = vec![head.home.clone().filter(|h| !h.trim().is_empty()).unwrap_or_else(|| doc.by.clone())];
+        for also in &head.also {
+            if !list.contains(also) {
+                list.push(also.clone());
+            }
+        }
+        let key = (doc.path.clone(), digest.clone());
+        let Some(allowed_at) = seen.allowed.get(&key).copied() else {
+            if seen.refused.contains(&key) {
+                entry.state = AgentState::Refused;
+                entry.why = Some("the user refused this version of its file".into());
+            } else {
+                entry.state = AgentState::Asking;
+                entry.why = Some("this version of its file waits on the user's Allow".into());
+                let asks_here = list[0] == me || (!known.contains(&list[0]) && doc.by == me);
+                if asks_here {
+                    let before = seen.allowed.keys().any(|(p, _)| *p == doc.path);
+                    ask(app, doc, &head, &list, &digest, before);
+                }
+            }
+            listed.push(entry);
+            continue;
+        };
+        if head.paused {
+            entry.state = AgentState::Paused;
+            listed.push(entry);
+            continue;
+        }
+        let running = schedules::running(app, &doc.path);
+        let (here, holder) = holds(app, &entry.name, &list, &me, now, running);
+        entry.holder = holder;
+        if !here {
+            entry.state = AgentState::Elsewhere;
+            listed.push(entry);
+            continue;
+        }
+        match triggers(app, doc, &head, &seen.bound, allowed_at) {
+            Ok((triggers, agent)) => {
+                held.insert(entry.name.clone());
+                entry.state = AgentState::Here;
+                entry.agent = agent;
+                derived.extend(triggers);
+            }
+            Err(why) => entry.why = Some(why),
+        }
+        listed.push(entry);
+    }
+    app.engine.with(|k| {
+        // a lease of an agent no longer held here (removed, refused, paused, broken) is given up
+        for (name, lease) in k.mine.iter_mut() {
+            if !held.contains(name) && !lease.released {
+                lease.released = true;
+                lease.until = now;
+            }
+        }
+        k.listed = listed;
+    });
+    schedules::set_derived(app, derived).await;
+}
+
+/// An agent's triggers as this computer runs them, and the agent on the radio they go to, if it has one yet.
+fn triggers(app: &App, doc: &airband_core::engine::Doc, head: &AgentHead, bound: &HashMap<String, String>, allowed_at: u64) -> Result<(Vec<Schedule>, Option<String>), String> {
+    let cwd = folder_of(app, head.folder.as_deref())?;
+    let name = head.name.trim().to_string();
+    let session = head.session.as_deref().map(str::trim).unwrap_or("keep");
+    let fresh = session == "fresh";
+    let agent = match session {
+        "fresh" => None,
+        "keep" | "" => bound.get(&name).cloned(),
+        callsign => app.read().sessions.iter().find(|s| s.callsign.text() == callsign).map(|s| s.agent.id.clone()).or_else(|| bound.get(&name).cloned()),
+    };
+    let harness = head.harness.clone().filter(|h| !h.trim().is_empty()).unwrap_or_else(|| USUAL_HARNESS.to_string());
+    // besides its own triggers, each runs when asked to (`run_agent`)
+    let asked = Trigger { on: Some(airband_core::engine::ASKED.into()), ..Trigger::default() };
+    let mut out = Vec::new();
+    for (i, t) in head.when.iter().chain([&asked]).enumerate() {
+        let when = if t.on.as_deref() == Some(airband_core::engine::ASKED) { When::On { topic: airband_core::engine::ASKED.into() } } else { when_of(t)? };
+        out.push(Schedule {
+            id: trigger_id(&doc.path, i, t),
+            name: format!("{name} · {}", when.said()),
+            when,
+            prompt: t.prompt.clone().unwrap_or_default(),
+            prompt_file: None,
+            gate: t.gate.clone().map(|command| Gate { command, within_seconds: t.gate_seconds.unwrap_or(Gate::USUAL_WITHIN) }),
+            agent: agent.clone(),
+            callsign: name.clone(),
+            harness: harness.clone(),
+            cwd: cwd.clone(),
+            fresh,
+            within_minutes: t.within.unwrap_or(Schedule::USUAL_WITHIN),
+            state: ScheduleState::On,
+            made_by: doc.by.clone(),
+            asker: None,
+            made_at: allowed_at,
+            allowed_at: Some(allowed_at),
+            last_run: None,
+            last_ended: None,
+            agent_file: Some(doc.path.clone()),
+        });
+    }
+    Ok((out, agent))
+}
+
+/// Put a version he has not allowed to him on a card, once (again only after one went unanswered a while).
+fn ask(app: &Arc<App>, doc: &airband_core::engine::Doc, head: &AgentHead, list: &[String], digest: &str, before: bool) {
+    let now = now_secs();
+    let asked = app.engine.with(|k| {
+        let asked = k.asking.get(&doc.path).is_some_and(|(d, again)| d == digest && again.is_none_or(|t| now < t));
+        if !asked {
+            k.asking.insert(doc.path.clone(), (digest.to_string(), None));
+        }
+        asked
+    });
+    if asked {
+        return;
+    }
+    let name = head.name.trim();
+    let what = if before { format!("let the agent \"{name}\" run as its changed file says") } else { format!("let a new agent, \"{name}\", run") };
+    let folder = head.folder.clone().unwrap_or_else(|| "the memory folder".into());
+    let triggers: Vec<String> = head
+        .when
+        .iter()
+        .map(|t| {
+            let when = when_of(t).map(|w| w.said()).unwrap_or_default();
+            match &t.gate {
+                Some(g) => format!("- {when}, when this check exits 0: {g}"),
+                None => format!("- {when}"),
+            }
+        })
+        .collect();
+    let full = format!(
+        "Agent \"{name}\" ({} in memory)\nRuns on: {}\nWorks in: {folder}, with {}\nTriggers:\n{}\n\nIts file, whole:\n{}",
+        doc.path,
+        list.join(", then "),
+        head.harness.as_deref().unwrap_or(USUAL_HARNESS),
+        if triggers.is_empty() { "- none: it runs only when asked".to_string() } else { triggers.join("\n") },
+        doc.body.trim()
+    );
+    let request = permit::Request::waiting(&what);
+    let (entry, permit_id) = (config::random_hex(8), config::random_hex(8));
+    {
+        let mut inner = app.change();
+        let short = request.line().map(|l| airband_core::prose::clip(&l, SHOWN));
+        inner.record(Entry { id: entry.clone(), from: name.to_string(), kind: Some(Kind::NeedsYou), short, more: true, options: vec![permit::ALLOW.into(), permit::DENY.into()], permit: Some(permit_id.clone()), leave: Some(request), aloud: Aloud::Waiting, full, ..Entry::default() });
+        inner.permits.insert(permit_id.clone(), Permit { agent_id: String::new(), entry: entry.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: false, multiple: false, until: Some(now + CARD_SECS), asker: Some(name.to_string()) });
+        push::consider(app, &mut inner, &entry);
+        inner.tell();
+    }
+    log(format!("engine: {} waits on the user's card", doc.path));
+    let (app2, path, digest, name) = (app.clone(), doc.path.clone(), digest.to_string(), name.to_string());
+    app.tasks.now("an agent's file waiting on its card", async move {
+        let leave = loop {
+            match permit::state(&app2, &permit_id, airband_core::radio::wire::FeedQuery::WAIT_MOST as u64).await.state {
+                agent::Leave::Pending => continue,
+                other => break other,
+            }
+        };
+        let me = config::station(&app2.cfg());
+        let allowed = Allowed { path: path.clone(), digest: digest.clone(), at: now_secs(), by: me };
+        match leave {
+            agent::Leave::Allow => {
+                log(format!("engine: {path} allowed"));
+                app2.db(move |store| {
+                    sync::keep_allowed(store, &allowed, false);
+                })
+                .await;
+                bus::tower_says(&app2, "agent.allowed", format!("{name}: the user allowed its file"), None);
+                sync::share_later(&app2);
+            }
+            agent::Leave::Deny => {
+                log(format!("engine: {path} refused"));
+                app2.db(move |store| {
+                    sync::keep_allowed(store, &allowed, true);
+                })
+                .await;
+            }
+            agent::Leave::Nobody | agent::Leave::Gone | agent::Leave::Pending => {
+                app2.engine.with(|k| k.asking.insert(path, (digest, Some(now_secs() + ASK_AGAIN_SECS))));
+            }
+        }
+        settle(&app2).await;
+    });
+}
+
+/// Whether this computer holds an agent with this list, at this time, between runs.
+#[cfg(test)]
+pub(in crate::tower) fn holds_for_test(app: &App, name: &str, list: &[String], now: u64) -> bool {
+    holds(app, name, list, &config::station(&app.cfg()), now, false).0
+}

@@ -1,5 +1,7 @@
-//! One run of a schedule: its gate, its words, and getting them to its agent.
+//! One run of a trigger: its gate, its words (the agent's charter when its session has not had it, what the
+//! trigger says, the events it waited on, what its gate printed), and getting them to its agent.
 use super::*;
+use airband_core::engine::{ASKED, Event};
 use airband_core::schedule::Gate;
 
 /// How long a run waits for its agent to be between turns before it fails.
@@ -49,12 +51,33 @@ pub(super) async fn gate(gate: &Gate, cwd: &str) -> Gated {
     }
 }
 
-/// What the agent is told: what run this is, the schedule's words, its file's words, and what its gate printed.
-pub(super) fn words(s: &Schedule, run: &str, file: Option<&str>, gated: Option<&str>) -> String {
-    let mut out = format!("[airband: scheduled run of \"{}\", {}; run {run}]", s.name, s.when.said());
-    for part in [Some(s.prompt.trim()), file.map(str::trim)].into_iter().flatten().filter(|p| !p.is_empty()) {
+/// How many of the events a run waited on are told, newest last, and how much of each.
+const EVENTS_TOLD: usize = 30;
+const EVENT_TOLD: usize = 600;
+
+/// What the agent is told: what run this is; its charter, when given; what the trigger says; the events it
+/// waited on; and what its gate printed.
+pub(super) fn words(s: &Schedule, run: &str, charter: Option<&str>, events: &[Event], let_go: usize, gated: Option<&str>) -> String {
+    let name = s.name.split(" · ").next().unwrap_or(&s.name);
+    let mut out = format!("[airband: a run of {name}, {}; run {run}]", s.when.said());
+    if let Some(charter) = charter.map(str::trim).filter(|c| !c.is_empty()) {
+        out.push_str(&format!("\n\nYou are {name}. Your charter, from your file in airband's memory ({}):\n{charter}", s.agent_file.as_deref().unwrap_or_default()));
+    }
+    let asked: Vec<&Event> = events.iter().filter(|e| e.topic == ASKED).collect();
+    for part in [Some(s.prompt.trim())].into_iter().flatten().chain(asked.iter().map(|e| e.text.trim())).filter(|p| !p.is_empty()) {
         out.push_str("\n\n");
         out.push_str(part);
+    }
+    let events: Vec<&Event> = events.iter().filter(|e| e.topic != ASKED).collect();
+    if !events.is_empty() {
+        let skipped = let_go + events.len().saturating_sub(EVENTS_TOLD);
+        out.push_str("\n\nEvents since your last run:");
+        if skipped > 0 {
+            out.push_str(&format!(" ({skipped} older ones are not shown)"));
+        }
+        for e in events.iter().skip(events.len().saturating_sub(EVENTS_TOLD)) {
+            out.push_str(&format!("\n- {} from {}: {}", e.topic, e.from, airband_core::prose::clip(e.text.trim(), EVENT_TOLD)));
+        }
     }
     if let Some(g) = gated.filter(|g| !g.is_empty()) {
         out.push_str("\n\nWhat its check printed:\n");
@@ -63,22 +86,17 @@ pub(super) fn words(s: &Schedule, run: &str, file: Option<&str>, gated: Option<&
     out
 }
 
-/// The file a schedule's words are kept in, read now: a path from its folder, or whole.
-async fn prompt_file(s: &Schedule) -> Result<Option<String>, String> {
-    let Some(name) = s.prompt_file.clone() else { return Ok(None) };
-    let path = std::path::Path::new(&s.cwd).join(&name);
-    let read = tasks::blocking("reading a schedule's file", move || airband_io::files::read_text(&path)).await;
-    match read {
-        Some(Ok(Some(text))) => Ok(Some(text)),
-        Some(Ok(None)) => Err(format!("its file {name} is not there")),
-        Some(Err(e)) => Err(format!("its file {name} could not be read ({e})")),
-        None => Err("the tower is stopping".into()),
-    }
+/// The agent's charter as its file in memory says it now, and its digest.
+async fn charter(app: &Arc<App>, s: &Schedule) -> Option<(String, String)> {
+    let path = s.agent_file.clone()?;
+    let doc = app.db(move |store| crate::tower::engine::memory::get(store, &path)).await?;
+    let (_, charter) = airband_core::engine::split_agent_file(&doc.body).ok()?;
+    Some((charter.to_string(), crate::tower::engine::memory::digest(charter)))
 }
 
 /// Run it: the gate, then the words to its agent, which is started new, or carried on first if its session has
 /// ended. The run is open from here until the turn it starts ends ([`turn_ended`]); one that cannot start fails.
-pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run) {
+pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run, events: Vec<Event>, let_go: usize) {
     let end = |mut run: Run, state: RunState, why: Option<String>| {
         run.state = state;
         run.ended = Some(now_secs());
@@ -90,7 +108,7 @@ pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run) {
         Some(g) => match gate(g, &s.cwd).await {
             Gated::Wake(said) => Some(said),
             Gated::Quiet => {
-                log(format!("schedule {}: nothing to do", short_id(&s.id)));
+                log(format!("trigger {}: nothing to do", short_id(&s.id)));
                 return save_run(app, end(run, RunState::Quiet, None)).await;
             }
             Gated::Failed(why) => {
@@ -100,16 +118,17 @@ pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run) {
             }
         },
     };
-    let file = match prompt_file(&s).await {
-        Ok(file) => file,
-        Err(why) => {
-            let run = end(run, RunState::Failed, Some(why));
-            failed(app, &run).await;
-            return save_run(app, run).await;
-        }
-    };
-    let words = words(&s, &run.id, file.as_deref(), gated.as_deref());
-    let got = if s.fresh { start_fresh(app, &s, &mut run, &words).await } else { to_its_agent(app, &s, &mut run, &words).await };
+    // the charter goes to a session that has not had it, or not as it is now
+    let new_session = s.fresh || s.agent.is_none();
+    let charter = charter(app, &s).await;
+    let tell = charter.as_ref().filter(|(_, digest)| new_session || app.schedules.with(|k| s.agent_file.as_ref().and_then(|f| k.told.get(f)) != Some(digest)));
+    let words = words(&s, &run.id, tell.map(|(c, _)| c.as_str()), &events, let_go, gated.as_deref());
+    let got = if new_session { start_fresh(app, &s, &mut run, &words).await } else { to_its_agent(app, &s, &mut run, &words).await };
+    if got.is_ok()
+        && let (Some(file), Some((_, digest))) = (&s.agent_file, &charter)
+    {
+        app.schedules.with(|k| k.told.insert(file.clone(), digest.clone()));
+    }
     if let Err(why) = got {
         let run = end(run, RunState::Failed, Some(why));
         failed(app, &run).await;
@@ -121,7 +140,7 @@ pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run) {
 fn line(app: &App, s: &Schedule, team: Option<TeamId>, agent: Option<&str>, words: &str) -> String {
     let id = config::random_hex(8);
     let mut inner = app.change();
-    inner.record(Entry { id: id.clone(), from: format!("Schedule · {}", s.name), team, kind: Some(Kind::Fyi), short: Some(format!("{}: {}", s.name, s.when.said())), more: true, full: words.to_string(), to_agents: agent.map(|a| vec![a.to_string()]).unwrap_or_default(), ..Entry::default() });
+    inner.record(Entry { id: id.clone(), from: s.callsign.clone(), team, kind: Some(Kind::Fyi), short: Some(format!("{}: {}", s.callsign, s.when.said())), more: true, full: words.to_string(), to_agents: agent.map(|a| vec![a.to_string()]).unwrap_or_default(), ..Entry::default() });
     inner.tell();
     id
 }
@@ -141,6 +160,16 @@ async fn start_fresh(app: &Arc<App>, s: &Schedule, run: &mut Run, words: &str) -
         crate::tower::defaults::for_launcher(app, launcher.as_str(), &l, &Default::default())?
     };
     let agent = held::start(app, launcher.as_str(), &s.cwd, new, words, &line).await.map_err(|e| e.to_string())?;
+    // an agent in memory that keeps its session runs in this one from now on
+    if !s.fresh {
+        crate::tower::engine::agents::bind(app, &s.callsign, &agent).await;
+        let file = s.agent_file.clone();
+        app.schedules.with(|k| {
+            for t in k.schedules.values_mut().filter(|t| t.agent_file.is_some() && t.agent_file == file) {
+                t.agent = Some(agent.clone());
+            }
+        });
+    }
     run.agent = Some(agent);
     run.state = RunState::Running;
     save_run(app, run.clone()).await;
@@ -179,7 +208,7 @@ async fn to_its_agent(app: &Arc<App>, s: &Schedule, run: &mut Run, words: &str) 
             if let Some(a) = app.change().session(&agent) {
                 a.waiting = false;
             }
-            log(format!("schedule {}: delivered to {} ({} characters)", short_id(&s.id), short_id(&agent), words.chars().count()));
+            log(format!("trigger {}: delivered to {} ({} characters)", short_id(&s.id), short_id(&agent), words.chars().count()));
             Ok(())
         }
         Err(e) => Err(format!("its words could not be delivered ({})", airband_core::prose::clip(&e, 160))),
@@ -196,7 +225,7 @@ async fn carry_on(app: &Arc<App>, s: &Schedule, agent: &str) -> Result<(), Strin
         launch::Starts::This(l) => l,
         _ => return Err(format!("its agent has ended, and no launcher here carries on {} sessions", s.harness)),
     };
-    log(format!("schedule {}: its agent {} has ended; carried on, held", short_id(&s.id), short_id(agent)));
+    log(format!("trigger {}: its agent {} has ended; carried on, held", short_id(&s.id), short_id(agent)));
     let kept = held::Kept { id: agent.to_string(), cwd: s.cwd.clone(), launcher: launcher.as_str().to_string(), ..held::Kept::default() };
     held::carry_on_moved(app, kept, &s.harness).await.map_err(|e| format!("its agent has ended and could not be carried on: {e}"))
 }

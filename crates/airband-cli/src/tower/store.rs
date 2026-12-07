@@ -230,7 +230,13 @@ impl Store {
              create table if not exists tower_here (one integer primary key check (one = 1), id text not null, machine text not null);
              create table if not exists schedules (id text primary key, doc text not null);
              create table if not exists runs (id text primary key, schedule text not null, at integer not null, doc text not null);
-             create table if not exists questions (id text primary key, at integer not null, doc text not null);",
+             create table if not exists questions (id text primary key, at integer not null, doc text not null);
+             create table if not exists memory (path text primary key, body text not null, digest text not null, at integer not null, by text not null, gone integer not null, n integer not null);
+             create index if not exists memory_n on memory (n);
+             create table if not exists bus (n integer primary key autoincrement, id text not null unique, topic text not null, text text not null, src text not null, at integer not null);
+             create table if not exists allowed (path text not null, digest text not null, at integer not null, by text not null, refused integer not null default 0, primary key (path, digest));
+             create table if not exists synced (station text primary key, events_taken integer not null default 0, docs_taken integer not null default 0, events_told integer not null default 0, docs_told integer not null default 0);
+             create table if not exists bound (name text primary key, agent text not null);",
             messages = *CREATE_MESSAGES
         ))
         .map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
@@ -524,6 +530,8 @@ impl Store {
         for table in ["events", "deliveries", "receipts", "runs", "questions"] {
             Self::warn("dropping old records", db.execute(&format!("delete from {table} where at < ?1"), params![before]));
         }
+        let events_before = (now_ms() / 1000).saturating_sub(airband_core::engine::EVENTS_KEPT_SECS) as i64;
+        Self::warn("dropping old events", db.execute("delete from bus where at < ?1", params![events_before]));
         Self::warn("dropping old messages", db.execute(&format!("delete from messages where seq <= (select max(seq) from messages) - {MESSAGES_KEPT}"), []));
     }
 

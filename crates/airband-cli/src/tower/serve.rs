@@ -188,6 +188,7 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
     tasks.run("what agents are doing", activity_loop(on(app)));
     tasks.run("turns that ended unsaid", settle_loop(on(app)));
     tasks.run("defaults for new agents", peers::defaults::share_loop(on(app)));
+    tasks.run("engine: telling the other computers", engine::sync::share_loop(on(app)));
     held::carry_on(app).await;
     watch_tools(app);
     {
@@ -238,9 +239,12 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
     }
     {
         let app = on(app);
-        tasks.every("schedules", schedules::LOOK_EVERY, move || {
+        tasks.every("engine", schedules::LOOK_EVERY, move || {
             let app = app.clone();
-            async move { schedules::tick(&app).await }
+            async move {
+                engine::tick(&app).await;
+                schedules::tick(&app).await;
+            }
         });
     }
     tasks.run("lines no longer news", push::forget_ended(on(app)));
@@ -280,7 +284,7 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
     let reached = reached::Reached::load(&store, saver.keeper())?;
     SAVER.set(saver.flusher()).ok();
     let procs: Arc<dyn edges::procs::Procs + Send> = Arc::new(edges::procs::SystemProcs);
-    let app = Arc::new(App { push, reached, settings: Settings::new(cfg), store, saver, inner: Mutex::new(inner), worked: Default::default(), events_taken: Default::default(), readers: Default::default(), kick: Notify::new(), changed: tokio::sync::watch::channel(0).0, said: Mutex::new(HashMap::new()), accounts: accounts::Kept::default(), commands: Default::default(), served: Default::default(), trail: Default::default(), reviving: Default::default(), tasks: Default::default(), watching: Default::default(), attachments: attachments::Attachments::new(procs.clone()), procs, deliverer: None, listening: Default::default(), replies: Default::default(), peers: Default::default(), schedules: Default::default() });
+    let app = Arc::new(App { push, reached, settings: Settings::new(cfg), store, saver, inner: Mutex::new(inner), worked: Default::default(), events_taken: Default::default(), readers: Default::default(), kick: Notify::new(), changed: tokio::sync::watch::channel(0).0, said: Mutex::new(HashMap::new()), accounts: accounts::Kept::default(), commands: Default::default(), served: Default::default(), trail: Default::default(), reviving: Default::default(), tasks: Default::default(), watching: Default::default(), attachments: attachments::Attachments::new(procs.clone()), procs, deliverer: None, listening: Default::default(), replies: Default::default(), peers: Default::default(), schedules: Default::default(), engine: Default::default() });
     // what was changed while starting (a credential masked in a kept message) is written now, not at the next
     // thing an agent says
     drop(app.change());
