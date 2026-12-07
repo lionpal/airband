@@ -387,7 +387,43 @@ pub fn clip(text: &str, most: usize) -> String {
     if text.chars().count() <= most {
         return text.to_string();
     }
-    format!("{}\u{2026}", text.chars().take(most.saturating_sub(1)).collect::<String>().trim_end())
+    closed(most, |room| text.chars().take(room.saturating_sub(1)).collect::<String>().trim_end().to_string() + "\u{2026}")
+}
+
+/// What closes the code a cut text leaves open: a block whose fence was kept and its closing one cut, or a
+/// `span` cut before its closing mark. Without it, everything after the opening mark is drawn as plain text and
+/// the mark itself is shown. Nothing when no code is left open.
+fn closer(kept: &str) -> &'static str {
+    let fences = kept.lines().filter(|l| l.trim_start().starts_with("```")).count();
+    if fences % 2 == 1 {
+        return "\n```";
+    }
+    // the backticks of spans: those outside fenced blocks, and not part of a fence
+    let mut inside = false;
+    let mut marks = 0;
+    for line in kept.lines() {
+        if line.trim_start().starts_with("```") {
+            inside = !inside;
+            continue;
+        }
+        if !inside {
+            marks += line.matches('`').count();
+        }
+    }
+    if marks % 2 == 1 { "`" } else { "" }
+}
+
+/// A text cut to fit `most` characters by `cut_to` (given the room it has), with any code it leaves open closed:
+/// the room is taken back by what closes it, so the whole still fits.
+fn closed(most: usize, cut_to: impl Fn(usize) -> String) -> String {
+    let first = cut_to(most);
+    let close = closer(&first);
+    if close.is_empty() {
+        return first;
+    }
+    let kept = cut_to(most.saturating_sub(close.chars().count()));
+    let close = closer(&kept);
+    kept + close
 }
 
 /// At most `most` characters of a text, cut cleanly where it does not fit: after its last whole sentence that
@@ -397,6 +433,10 @@ pub fn cut(text: &str, most: usize) -> String {
     if text.chars().count() <= most {
         return text.to_string();
     }
+    closed(most, |room| cut_plain(text, room))
+}
+
+fn cut_plain(text: &str, most: usize) -> String {
     // room for the mark after it, and the space before it
     let room: String = text.chars().take(most.saturating_sub(2)).collect();
     let ends = |i: usize, c: char| text[i + c.len_utf8()..].starts_with(char::is_whitespace);
@@ -421,6 +461,26 @@ mod cut_tests {
         for (text, most) in [("é tout à fait. Ça marche très bien aujourd'hui.", 20), ("a b c d e f g h i j k", 7)] {
             assert!(cut(text, most).chars().count() <= most, "{text}");
         }
+    }
+
+    #[test]
+    fn code_a_cut_leaves_open_is_closed_and_the_whole_still_fits() {
+        use super::{clip, cut};
+        let asked = "Wants to run `cd D:/ff-target && for d in a b c; do rm -rf \"$d\"; done; rm -rf 'D:/ff-target$w'`. Allow?";
+        for shown in [clip(asked, 60), cut(asked, 60)] {
+            assert!(shown.starts_with("Wants to run `cd D:/ff-target"), "{shown}");
+            assert!(shown.ends_with("\u{2026}`"), "{shown}");
+            assert_eq!(shown.matches('`').count(), 2, "{shown}");
+            assert!(shown.chars().count() <= 60, "{shown}");
+        }
+        let block = format!("Here is the fix:\n```rust\n{}\n```\nDone.", "let x = 1;\n".repeat(20));
+        let shown = clip(&block, 80);
+        assert!(shown.ends_with("\n```"), "{shown}");
+        assert_eq!(shown.lines().filter(|l| l.starts_with("```")).count(), 2, "{shown}");
+        assert!(shown.chars().count() <= 80, "{shown}");
+        // closed spans, and text with no code, are cut as before
+        assert_eq!(clip("Ran `make` and `make test`, and both passed in the end.", 30), "Ran `make` and `make test`, a\u{2026}");
+        assert_eq!(cut("The deploy is waiting on you to approve it.", 20), "The deploy is\u{2026}");
     }
 }
 

@@ -44,6 +44,13 @@ struct Prose: View {
             kept += rest[open...close].replacingOccurrences(of: "\n", with: "\u{2028}")
             rest = rest[rest.index(after: close)...]
         }
+        // a short version cut inside a span of code keeps its opening mark and loses its closing one: closed
+        // here, so what was cut still reads as code, not as words with a stray backtick (not inside a fence)
+        if let open = rest.firstIndex(of: "`"), !rest[open...].hasPrefix("```") {
+            kept += rest[..<open]
+            kept += rest[open...].replacingOccurrences(of: "\n", with: "\u{2028}") + "`"
+            rest = ""
+        }
         kept += rest
         return (try? AttributedString(markdown: kept, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
     }
