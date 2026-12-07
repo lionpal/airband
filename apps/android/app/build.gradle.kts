@@ -1,3 +1,6 @@
+import java.util.Properties
+import groovy.json.JsonSlurper
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -23,7 +26,14 @@ android {
     // Store, Huawei's (Push Kit) for AppGallery, where phones have no Google services
     flavorDimensions += "store"
     productFlavors {
-        create("play") { dimension = "store" }
+        create("play") {
+            dimension = "store"
+            // the Firebase project the phone registers with, read from the google-services.json that
+            // local.properties names as `firebase.config` (kept out of the repository). Without it the build has
+            // no push: the app runs, and the computers reach it only while it is open
+            val firebase = firebaseOptions()
+            for (k in listOf("apiKey", "appId", "projectId", "senderId")) buildConfigField("String", "FIREBASE_" + k.uppercase(), "\"" + (firebase[k] ?: "") + "\"")
+        }
         create("huawei") { dimension = "store" }
     }
 
@@ -83,6 +93,26 @@ dependencies {
     implementation("androidx.media3:media3-transformer:1.8.0")
     implementation("androidx.media3:media3-effect:1.8.0")
     implementation("androidx.media3:media3-common:1.8.0")
+    // Google's push, in the Play build alone: set up by hand from the options above, so no Google plugin
+    "playImplementation"("com.google.firebase:firebase-messaging:24.1.2")
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.compose.ui:ui-tooling-preview")
+}
+
+/// The options the Play build gives Firebase, from the google-services.json local.properties names as `firebase.config`;
+/// empty when there is none.
+fun firebaseOptions(): Map<String, String> {
+    val local = Properties()
+    rootProject.file("local.properties").takeIf { it.exists() }?.reader()?.use { local.load(it) }
+    val file = local.getProperty("firebase.config")?.let { rootProject.file(it) }?.takeIf { f -> f.exists() } ?: return emptyMap()
+    @Suppress("UNCHECKED_CAST")
+    val json = JsonSlurper().parse(file) as Map<String, Any?>
+    val project = json["project_info"] as Map<String, Any?>
+    val client = (json["client"] as List<Map<String, Any?>>).first { ((it["client_info"] as Map<String, Any?>)["android_client_info"] as Map<String, Any?>)["package_name"] == "dev.airband.app" }
+    return mapOf(
+        "apiKey" to ((client["api_key"] as List<Map<String, Any?>>).first()["current_key"] as String),
+        "appId" to ((client["client_info"] as Map<String, Any?>)["mobilesdk_app_id"] as String),
+        "projectId" to (project["project_id"] as String),
+        "senderId" to (project["project_number"] as String),
+    )
 }

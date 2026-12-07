@@ -29,6 +29,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         radio.setFront(true)
+        askToNotify()
     }
 
     override fun onPause() {
@@ -36,11 +37,23 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    /// Once a computer is paired, ask to show notifications (Android 13 on asks), once each time the app starts:
+    /// a message from an agent is what they are for.
+    private fun askToNotify() {
+        if (asked || !radio.paired || android.os.Build.VERSION.SDK_INT < 33) return
+        asked = true
+        val permission = android.Manifest.permission.POST_NOTIFICATIONS
+        if (checkSelfPermission(permission) != android.content.pm.PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(permission), 0)
+    }
+    private var asked = false
+
     private fun opened(intent: Intent?) {
         if (Dev.on && intent?.getBooleanExtra("devProse", false) == true) Dev.proseSample = true
         if (Dev.on && intent?.getBooleanExtra("devMicHint", false) == true) Dev.micHint = true
         // `--es devJoin inviter-asking` (or joiner-checking, joiner-showing...): the demo's pretend adding at that stage
         if (Dev.on) intent?.getStringExtra("devJoin")?.let { radio.desk.demoJoin(it); radio.refresh() }
+        // a notification tapped: the agent it is from
+        intent?.getStringExtra(Notices.AGENT)?.let { radio.choose(it) }
         val link = intent?.dataString ?: return
         if (isPairingLink(link)) radio.pair(link)
     }

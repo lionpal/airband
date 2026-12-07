@@ -78,6 +78,9 @@ class Radio private constructor(context: Context) : DeskHost {
     /// The tray's files that went with a message, until the desk lets go of them.
     private val sentFiles = mutableListOf<TrayItem>()
     fun trayChange(id: String, edit: (TrayItem) -> TrayItem) { tray.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.let { tray[it] = edit(tray[it]) } }
+    /// A computer is paired: the app asks to show notifications from then on (MainActivity).
+    @Volatile var paired = false
+        private set
     /// Run on the main thread.
     fun post(block: () -> Unit) { main.post(block) }
 
@@ -86,6 +89,8 @@ class Radio private constructor(context: Context) : DeskHost {
         // the newest catalogue of services and models this phone has kept, before anything is listed from it
         loadCatalog(dir.path)
         desk = Desk.open(dir.path, this)
+        // what pushes bring is kept in this folder (Notices.kt), and the feed shows it the moment the app opens
+        desk.useShared(Notices.folder(context))
         // a model's download waits for the network while there is none (Models.kt)
         NetworkWatch.start(context, desk)
         links(desk.linksRead(kept(pairingLinks(vault))))
@@ -104,7 +109,7 @@ class Radio private constructor(context: Context) : DeskHost {
         now.keep?.let { keep ->
             if (!keepPairingLinks(vault, keep)) wrong = now.notKept
             // paired: this is when the phone's push address is worth asking for and handing to the computers
-            if (keep.isNotEmpty()) Push.setUp(this)
+            if (keep.isNotEmpty()) { Push.setUp(this); paired = true }
         }
         wrong?.let { tell(it, NoteLevel.ERROR) }
         refresh()
@@ -376,6 +381,8 @@ class Radio private constructor(context: Context) : DeskHost {
 
     companion object {
         @Volatile private var shared: Radio? = null
+        /// The radio if it is open: a push that comes while the app is running tells it.
+        fun peek(): Radio? = shared
         /// Opened once, on the main thread, before the first screen.
         fun get(): Radio = shared ?: synchronized(this) { shared ?: Radio(AirbandApp.instance).also { shared = it } }
     }
