@@ -29,6 +29,13 @@ impl Method {
             Method::Delete => "DELETE",
         }
     }
+
+    /// Whether a request of this method carries its endpoint's body: every one but a question. A `PUT` takes one
+    /// as a `POST` does (`PUT settings`), and one sent without it is refused as no JSON at all. A `DELETE` names
+    /// what it takes away in its path and sends nothing.
+    pub fn sends_body(self) -> bool {
+        matches!(self, Method::Post | Method::Put)
+    }
 }
 
 impl std::fmt::Display for Method {
