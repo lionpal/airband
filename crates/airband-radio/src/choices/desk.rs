@@ -563,3 +563,41 @@ impl Desk {
         went
     }
 }
+
+/// What a device he adds is given of his choices here (`Carried`, in `desk/joining.rs`), and takes there.
+impl Desk {
+    /// What a device he adds from this one takes from it: the coding tools he uses, whose sign-in writes his
+    /// summaries, and what writes them.
+    pub(crate) fn choices_to_carry(&self) -> (Vec<String>, Option<String>, Option<ReadsWanted>) {
+        let saved = self.shared.chooser.saved();
+        (saved.tools.clone(), saved.summary_tool.clone(), saved.reads.as_ref().map(|i| i.wanted.clone()))
+    }
+
+    /// What the device that added this one had chosen, taken where this one has chosen nothing yet. What writes
+    /// his summaries goes first: the coding tools after it would otherwise choose it afresh from themselves.
+    pub(crate) fn take_carried_choices(&self, tools: Vec<String>, summary_tool: Option<String>, reads: Option<ReadsWanted>) {
+        let known: Vec<String> = tools.into_iter().filter(|t| airband_core::catalog::current().tools.iter().any(|k| k.id == *t)).collect();
+        let mut took = false;
+        let kept = self.shared.chooser.change(|s| {
+            if !s.tools.is_empty() || known.is_empty() {
+                return;
+            }
+            took = true;
+            if s.reads.is_none()
+                && let Some(wanted) = reads
+            {
+                s.reads = Some(Intent::after(None, wanted));
+            }
+            s.use_tools(known);
+            if let Some(tool) = summary_tool {
+                s.summaries_by(tool);
+            }
+        });
+        if let Err(e) = kept {
+            self.shared.host.note(e.to_string(), NoteLevel::Error);
+        }
+        if took {
+            self.shared.host.changed();
+        }
+    }
+}

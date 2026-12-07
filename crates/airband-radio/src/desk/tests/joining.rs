@@ -174,6 +174,41 @@ fn a_new_device_takes_the_main_computer_of_the_one_that_added_it() {
 }
 
 #[test]
+fn a_new_device_takes_what_he_chose_on_the_one_that_added_it_where_it_has_chosen_nothing() {
+    let rooms = Arc::new(Rooms::default());
+    let pc = desk("carry-pc", &rooms, vec![(link_to("studio", &"e".repeat(64)), tower("studio"))]);
+    let phone = desk("carry-phone", &rooms, Vec::new());
+    // two coding tools whose sign-in can write summaries, the second chosen to write them
+    let logins: Vec<String> = crate::services::services(airband_core::providers::Job::Summary).into_iter().filter(|s| !s.login.is_empty() && !s.more).map(|s| s.login).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    assert!(logins.len() >= 2, "the catalogue has two coding tools that write summaries");
+    let tools = vec![logins[0].clone(), logins[1].clone()];
+    pc.set_tools(tools.clone());
+    pc.set_summary_tool(logins[1].clone());
+    pc.set_summary_brief("Short, and say which files.".into()).unwrap();
+    pc.set_peers(true);
+    let chosen = |d: &Desk| {
+        let (tools, summary_tool, reads) = d.choices_to_carry();
+        let state = d.shared.state.lock().unwrap();
+        let i = &state.intents.now;
+        (tools, summary_tool, reads.map(|r| r.id), i.brief.as_ref().and_then(|b| b.wanted.0.clone()), i.peers.as_ref().map(|p| p.wanted))
+    };
+    let had = chosen(&pc);
+    assert_eq!((had.0.clone(), had.1.clone()), (tools.clone(), Some(logins[1].clone())));
+    assert_eq!(chosen(&phone), (Vec::new(), None, None, None, None));
+    let link = pc.join_show(Role::Inviter).link.unwrap();
+    phone.pair(link);
+    until(&pc, |v| v.stage == JoinStage::Asking);
+    pc.join_yes();
+    until(&phone, |v| v.keep);
+    phone.join_keep();
+    // his coding tools, which of them writes his summaries and with what, how they are written, and his agents
+    // talking to each other: as on the PC
+    assert_eq!(chosen(&phone), had);
+    pc.stop();
+    phone.stop();
+}
+
+#[test]
 fn a_pc_scanned_by_his_phone_is_paired_only_once_he_says_both_the_code_matches_and_add_it() {
     let rooms = Arc::new(Rooms::default());
     let studio = tower("studio");
