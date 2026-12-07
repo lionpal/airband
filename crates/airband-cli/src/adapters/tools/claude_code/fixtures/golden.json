@@ -407,7 +407,8 @@
           "event": {
             "type": "stopped",
             "why": "Too many requests.",
-            "ended": "failed"
+            "ended": "failed",
+            "failure": "usage-limit"
           }
         }
       ],
