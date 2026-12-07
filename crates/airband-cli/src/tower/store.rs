@@ -29,6 +29,18 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 pub(crate) struct Store {
     db: Mutex<Connection>,
+    /// Beside the database: what could not be written to it, kept until it can be ([`Store::unwritten`]).
+    spool: std::path::PathBuf,
+    /// What that file held when the tower started and could not be written then either: the writer starts with it.
+    pending: Mutex<Option<Batch>>,
+}
+
+/// What `-unwritten.json` holds: a change to the state the database refused, as the writer last held it.
+#[derive(Serialize, Deserialize)]
+struct Unwritten {
+    tables: Vec<(String, String)>,
+    messages: Vec<Entry>,
+    receipts: Vec<(String, airband_core::radio::Reply)>,
 }
 
 /// The shapes of the database this build reads and writes, as `pragma user_version`. 0 is a file from before the
@@ -239,7 +251,74 @@ impl Store {
         }
         // its log and index are there now that it has been written to
         Store::private(path)?;
-        Ok(Store { db: Mutex::new(db) })
+        let store = Store { db: Mutex::new(db), spool: airband_io::files::beside(path, "-unwritten.json"), pending: Mutex::new(None) };
+        store.recover();
+        Ok(store)
+    }
+
+    /// What could not be written to the database, kept in a file beside it, so a line a phone was shown is never
+    /// lost with the tower's memory: when a change is refused (0.9.32 could not write a chat its own build had
+    /// read, and every line from then on lived only in memory until the tower restarted), and gone once it is
+    /// written. The whole of what waits, each time, in place of what the file held.
+    pub(super) fn unwritten(&self, batch: &Batch) {
+        let kept = Unwritten {
+            tables: batch.tables.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
+            messages: batch.messages.clone(),
+            receipts: batch.receipts.iter().map(|a| (a.id.clone(), a.reply.clone())).collect(),
+        };
+        let written = serde_json::to_vec(&kept).map_err(|e| e.to_string()).and_then(|text| airband_io::files::write_private(&self.spool, text).map_err(|e| e.to_string()));
+        if let Err(e) = written {
+            log(format!("database: what could not be written could not be kept beside it either ({e})"));
+        }
+    }
+
+    /// What waited is written now: the file beside the database goes.
+    pub(super) fn written_all(&self) {
+        if airband_io::files::read_bytes(&self.spool).ok().flatten().is_some() {
+            airband_io::files::remove(&self.spool).ok();
+        }
+    }
+
+    /// What the file beside the database holds, written as the tower opens it, before anything is read, so its
+    /// lines and their numbers are the chat's again. What still cannot be written is left for the writer.
+    fn recover(&self) {
+        let Ok(Some(bytes)) = airband_io::files::read_bytes(&self.spool) else { return };
+        let kept: Unwritten = match serde_json::from_slice(&bytes) {
+            Ok(kept) => kept,
+            Err(e) => {
+                // never thrown away: set aside under another name, for someone to look at
+                let aside = airband_io::files::beside(&self.spool, &format!(".{}", now_ms()));
+                airband_io::files::move_to(&self.spool, &aside).ok();
+                return log(format!("database: what was kept unwritten does not read ({e}); it is set aside as {}", aside.display()));
+            }
+        };
+        let lines = kept.messages.len();
+        let batch = Batch {
+            // a table's name lives as long as the tower: these few are made once, as it starts
+            tables: kept.tables.into_iter().map(|(k, v)| (&*Box::leak(k.into_boxed_str()), v)).collect(),
+            messages: kept.messages,
+            receipts: kept.receipts.into_iter().map(|(id, reply)| super::state::Answered { id, reply }).collect(),
+        };
+        match self.write(&batch) {
+            Ok(()) => {
+                self.written_all();
+                log(format!("database: what could not be written before is written now ({lines} message{})", if lines == 1 { "" } else { "s" }));
+            }
+            Err(e) => {
+                log(format!("database: what was kept unwritten still cannot be written ({e}); it is kept and tried again"));
+                *crate::lock::held(&self.pending) = Some(batch);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn spooled(&self) -> bool {
+        self.spool.exists()
+    }
+
+    /// What the file beside the database held and could not be written as the tower started: for the writer.
+    pub(super) fn pending(&self) -> Option<Batch> {
+        crate::lock::held(&self.pending).take()
     }
 
     /// Whether a column so declared can be added to a table that has rows: SQLite adds none that is a key, unique,
@@ -773,6 +852,41 @@ mod tests {
         s.hold().execute("update receipts set at = 0 where id = 'u1'", []).unwrap();
         s.prune();
         assert_eq!(s.answered_lately(5).unwrap(), [one("u2")]);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A line the database refused is kept beside it and written as the tower opens it again, with its number, so
+    /// a restart never loses a line a phone was shown (0.9.32 lost a morning of them). A database that still
+    /// refuses keeps the file, for the writer.
+    #[test]
+    fn what_could_not_be_written_is_kept_beside_the_database_and_written_when_it_opens_again() {
+        let (s, path) = store("unwritten");
+        s.put_messages(&[Entry { seq: 1, id: "a".into(), ..Entry::default() }]);
+        let spool = airband_io::files::beside(&path, "-unwritten.json");
+        let lost = Batch { messages: vec![Entry { seq: 2, id: "b".into(), full: "Waiting on you.".into(), rev: 7, ..Entry::default() }], receipts: vec![super::super::state::Answered { id: "u1".into(), reply: Default::default() }], ..Batch::default() };
+        s.unwritten(&lost);
+        assert!(spool.exists());
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert!(!spool.exists(), "written, so the file goes");
+        assert!(s.pending().is_none());
+        let (_, lines) = s.load(10).unwrap();
+        assert_eq!(lines.iter().map(|e| (e.id.as_str(), e.seq)).collect::<Vec<_>>(), [("a", 1), ("b", 2)]);
+        assert_eq!(s.last_counts().unwrap(), (2, 7), "numbers carry on past the line that was kept");
+        // one that cannot be written as it opens either is left for the writer, the file with it
+        s.unwritten(&Batch { messages: vec![Entry { seq: 3, id: "c".into(), ..Entry::default() }], ..Batch::default() });
+        drop(s);
+        let held = Connection::open(&path).unwrap();
+        held.execute_batch("begin exclusive").unwrap();
+        let s = Store::open(&path);
+        drop(held);
+        if let Ok(s) = s {
+            assert!(spool.exists() && s.pending().is_some(), "kept for the writer while the database refused");
+        }
+        // a file that does not read is set aside, never thrown away
+        std::fs::write(&spool, "not json").unwrap();
+        drop(Store::open(&path).unwrap());
+        assert!(!spool.exists());
         let _ = std::fs::remove_file(path);
     }
 

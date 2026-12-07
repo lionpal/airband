@@ -66,10 +66,13 @@ impl Saver {
             .spawn(move || {
                 // what could not be written yet: kept, with anything handed over since on top, and tried again
                 // with the next change, on a flush, and every few seconds while it waits
-                let mut unwritten: Option<Batch> = None;
-                let mut told = false;
+                let mut unwritten: Option<Batch> = store.pending();
+                let mut told = unwritten.is_some();
                 let mut attempt = |batch: Batch, unwritten: &mut Option<Batch>| match store.write(&batch) {
                     Ok(()) => {
+                        if told {
+                            store.written_all();
+                        }
                         if !batch.receipts.is_empty() {
                             crate::lock::held(&answered).extend(batch.receipts.iter().map(|a| a.id.clone()));
                         }
@@ -83,6 +86,8 @@ impl Saver {
                             log(format!("database: a change to the state could not be written ({e}); it is kept and tried again"));
                         }
                         told = true;
+                        // kept beside the database too: a restart before it can be written loses nothing
+                        store.unwritten(&batch);
                         *unwritten = Some(batch);
                     }
                 };
@@ -207,11 +212,13 @@ mod tests {
         app.store.hold().execute_batch("PRAGMA query_only = ON").unwrap();
         app.change().check_in(&agent("a")).unwrap();
         assert!(!app.saver.flush(), "a flush says what it was handed is not written yet");
+        assert!(app.store.spooled(), "kept beside the database, for a restart");
         app.store.hold().execute_batch("PRAGMA query_only = OFF").unwrap();
         assert_eq!(app.store.load(10).unwrap().0.sessions.len(), 0, "nothing could be written while it refused");
         // nothing else changes: the one change that failed is still written
         assert!(app.saver.flush());
         assert_eq!(app.store.load(10).unwrap().0.sessions.len(), 1, "the change it refused is written once it can be");
+        assert!(!app.store.spooled(), "and the file beside the database goes");
     }
 
     #[tokio::test]
