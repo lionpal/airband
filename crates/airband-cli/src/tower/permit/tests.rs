@@ -450,11 +450,18 @@ async fn a_choice_its_hook_stopped_waiting_on_keeps_the_agent_at_the_keyboard_an
     assert_eq!(reached(), 1, "{:?}", crate::lock::held(&ways.0));
     assert_ne!(state(), AgentState::Asking);
     super::super::intake::take(&app, event("e4", serde_json::json!({ "type": "working" }))).unwrap();
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    // the line lets go of its hold once its delivery settles, which happens after it is reached: wait on that
+    let delivery = || {
+        let inner = app.read();
+        let his = inner.log.iter().find(|e| e.his).unwrap();
+        inner.message(his).delivery
+    };
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while delivery() != airband_core::radio::Delivery::Free && std::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     assert_eq!(reached(), 1, "once");
-    let inner = app.read();
-    let his = inner.log.iter().find(|e| e.his).unwrap();
-    assert_eq!(inner.message(his).delivery, airband_core::radio::Delivery::Free, "no longer held");
+    assert_eq!(delivery(), airband_core::radio::Delivery::Free, "no longer held");
 }
 
 /// A request to call a tool its agent's tool has no words for goes to every radio as the call itself, typed, and
