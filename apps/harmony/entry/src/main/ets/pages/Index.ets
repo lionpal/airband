@@ -11,6 +11,9 @@ import { JoinPage } from '../screens/Join';
 import { PictureWhole } from '../screens/Pictures';
 import { NewAgentCard } from '../screens/NewAgent';
 import { CoreAsks } from '../screens/TakeOver';
+import { Lines } from '../core/Lines';
+import { ContextPage } from '../screens/Context';
+import { ConversationPage } from '../screens/Conversation';
 
 @Entry
 @ComponentV2
@@ -36,6 +39,15 @@ struct Index {
   onBackPress(): boolean {
     if (this.radio.pictureShown !== null) {
       this.radio.showPicture(null);
+      return true;
+    }
+    // a question's context, then a conversation between agents, over the chat
+    if (Lines.get().context !== null) {
+      Lines.get().showContext(null);
+      return true;
+    }
+    if (this.radio.view !== null && this.radio.view.thread !== null) {
+      Lines.closeThread(this.radio);
       return true;
     }
     const v = this.radio.view;
@@ -132,6 +144,13 @@ struct Index {
         // an adding no screen of its own holds (one asked of this phone from another device): a page over all
         if (this.radio.join !== null && this.radio.joinHeld == 0) {
           JoinPage({ radio: this.radio, hold: false })
+        }
+        // everything behind a question, and a conversation between agents, each a page over the chat
+        if (Lines.get().context !== null) {
+          ContextPage({ radio: this.radio, m: Lines.get().context })
+        }
+        if (this.radio.view.thread !== null) {
+          ConversationPage({ radio: this.radio })
         }
         // a picture shown whole, over everything
         PictureWhole({ radio: this.radio })

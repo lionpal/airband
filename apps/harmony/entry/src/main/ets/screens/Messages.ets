@@ -1,17 +1,116 @@
 // One message in the chat, each kind drawn its own way, as Messages.swift and Answers.swift draw them: a report, a
-// question, something he said, and something of his that has not gone yet.
+// question, something he said, and something of his that has not gone yet. What a long press offers on each, and
+// what comes with a line besides its words (LineParts.ets), are the iPhone's too.
 import {
-  ChatMessage, DeskOutgoing, DeskTake, DeskAsk, DeskChoice, DeskWorker, DeskWhole_Failed, LineMark_Unjudged, Fold,
-  Stage, AnswerButton, Tapped_YourCall, Tapped_Allow, Tapped_Deny, answerButtons, workingWords
+  ChatMessage, ChatWho, DeskOutgoing, DeskTake, DeskAsk, DeskChoice, DeskMember, DeskWorker, DeskWhole_Failed,
+  DeskWhole_Loading, LineMark, LineMark_Unjudged, Fold, Stage, AnswerButton, Tapped_YourCall, Tapped_Allow,
+  Tapped_Deny, answerButtons, workingWords, markWords, takeOverQuestion, tryingLine, voiceWords, DeskVoiceWords
 } from '../core/airband_radio';
 import { Radio } from '../core/Radio';
+import { Lines } from '../core/Lines';
+import { Platform } from '../core/Platform';
 import { Palette, Inter, Words, alpha } from '../core/Theme';
 import { AgentBadge, BadgePile, Glyph, LineHead, RoundIcon, Who } from './Marks';
 import { Prose, ProseLine } from './Prose';
 import { PictureStrip, SentFiles } from './Pictures';
+import {
+  AccountLink, AgentFiles, CallCard, LineMarks, LinkRow, PlayTake, SecretSendCard, TransferLine, UnsentPictures,
+  clock, secretOf, transferOf
+} from './LineParts';
 import { AnswerApart, apartAgent } from './TakeOver';
 
-/** Something an agent reported: who, its line, and a button to see everything it wrote. A tap picks it. */
+const VOICE: DeskVoiceWords = voiceWords();
+
+/**
+ * Who said a line, as the small row above it, with a mark for each thing true of it. Between agents on two of his
+ * computers: each name opens that agent's own chat (or, unknown here, the conversation), and the arrow between
+ * them the conversation. Otherwise a tap shows only that agent, or for a line between agents its conversation.
+ */
+@ComponentV2
+struct Speaker {
+  @Param radio: Radio | null = null;
+  @Param m: ChatMessage | null = null;
+
+  end(who: ChatWho): void {
+    const r = this.radio!;
+    if (who.agent !== null && r.member(who.agent) !== null) {
+      r.look(null, who.agent);
+    } else {
+      Lines.openThread(r, this.m!);
+    }
+  }
+
+  build() {
+    if (this.radio !== null && this.m !== null) {
+      if (this.m.peer !== null && this.m.reader !== null) {
+        Row({ space: 6 }) {
+          Row() {
+            Who({ who: this.m.writer })
+          }
+          .onClick(() => this.end(this.m!.writer))
+          Stack() {
+            Glyph($r('app.media.ic_arrow_forward'), 12, Palette.dim)
+          }
+          .width(24)
+          .height(24)
+          .accessibilityText(Words.feed.seeConversation)
+          .onClick(() => Lines.openThread(this.radio!, this.m!))
+          Row() {
+            Who({ who: this.m.reader })
+          }
+          .onClick(() => this.end(this.m!.reader!))
+          if (this.m.marks.length > 0) {
+            LineMarks({ marks: this.m.marks })
+          }
+        }
+        .alignItems(VerticalAlign.Center)
+      } else {
+        Row({ space: 7 }) {
+          LineHead({ m: this.m })
+          if (this.m.marks.length > 0) {
+            LineMarks({ marks: this.m.marks })
+          }
+        }
+        .alignItems(VerticalAlign.Center)
+        .onClick(() => {
+          if (this.m!.peer !== null) {
+            Lines.openThread(this.radio!, this.m!);
+          } else {
+            this.radio!.look(null, this.m!.agent);
+          }
+        })
+      }
+    }
+  }
+}
+
+/**
+ * What a long press on something an agent said offers: its words to copy, under why it was not read aloud or not
+ * shortened when it carries such a mark, and Delete, which takes it off this phone (his computers keep it).
+ */
+@Builder
+function LineMenu(radio: Radio, m: ChatMessage) {
+  Menu() {
+    if (m.marks.length > 0) {
+      MenuItemGroup({ header: m.marks.map((k: LineMark) => markWords(k)).join(' ') }) {
+        MenuItem({ startIcon: $r('app.media.ic_copy'), content: Words.feed.copy })
+          .onClick(() => Platform.copy(radio.whole(m)))
+      }
+    } else {
+      MenuItem({ startIcon: $r('app.media.ic_copy'), content: Words.feed.copy })
+        .onClick(() => Platform.copy(radio.whole(m)))
+    }
+    MenuItem({ startIcon: $r('app.media.ic_delete'), content: Words.feed.delete_ })
+      .contentFontColor(Palette.red)
+      .onClick(() => Lines.deleteLine(radio, m.id))
+  }
+}
+
+/**
+ * Something an agent reported: who, its line, and what came with it. A tap picks it, so what he says next answers
+ * it; a line between agents on two of his computers opens their conversation instead. The button beside a long one
+ * shows all of it.
+ */
 @ComponentV2
 export struct Report {
   @Param radio: Radio | null = null;
@@ -22,6 +121,10 @@ export struct Report {
     return r !== null && r.view !== null && this.m !== null && r.view.composer.picked == this.m.id;
   }
 
+  /**
+   * Showing everything it wrote: his own choice for it, else how the core says it starts, else whether he reads
+   * everything. A request for leave that is over is worth a glance however long its command: its first lines.
+   */
   whole(): boolean {
     const r = this.radio;
     const m = this.m;
@@ -32,12 +135,30 @@ export struct Report {
     if (chosen !== undefined) {
       return chosen;
     }
-    return m.starts == Fold.Open || r.showWhole;
+    return m.permission ? false : (m.starts == Fold.Open || r.showWhole);
   }
 
   unshortened(): boolean {
     const m = this.m;
     return m !== null && m.marks.some((k) => k instanceof LineMark_Unjudged) && (m.long || m.text.length > 280);
+  }
+
+  /** Cut to its first lines: three for a request for leave, five for anything else. */
+  lines(): number {
+    const m = this.m!;
+    if ((this.unshortened() || m.long) && !this.whole()) {
+      return m.permission ? 3 : 5;
+    }
+    return -1;
+  }
+
+  loading(): boolean {
+    const r = this.radio;
+    if (r === null || r.view === null || this.m === null) {
+      return false;
+    }
+    const w = r.view.whole.get(this.m.id);
+    return w !== undefined && w instanceof DeskWhole_Loading;
   }
 
   failed(): string | null {
@@ -53,34 +174,53 @@ export struct Report {
     return null;
   }
 
+  @Builder
+  menu() {
+    LineMenu(this.radio!, this.m!)
+  }
+
   build() {
     if (this.radio !== null && this.m !== null) {
       Column({ space: 5 }) {
-        Row() {
-          LineHead({ m: this.m })
-        }
-        .onClick(() => this.radio!.look(null, this.m!.agent))
+        Speaker({ radio: this.radio, m: this.m })
 
         Row({ space: 6 }) {
           Column() {
-            if (this.whole()) {
+            if (this.m.call !== null) {
+              // a call it asked leave to make, answered: the call itself, never its input as JSON
+              CallCard({ m: this.m, call: this.m.call })
+            } else if (this.whole()) {
               Prose({ text: this.radio.whole(this.m), textSize: 17, colour: Palette.ink })
             } else {
-              ProseLine({ text: this.m.text, textSize: 17, colour: Palette.soft, lines: this.unshortened() ? 5 : -1 })
+              ProseLine({ text: this.m.text, textSize: 17, colour: Palette.soft, lines: this.lines() })
             }
           }
           .flexShrink(1)
           .alignItems(HorizontalAlign.Start)
-          .onClick(() => this.radio!.pick(this.picked() ? null : this.m!.id))
+          .onClick(() => {
+            if (this.m!.peer !== null) {
+              Lines.openThread(this.radio!, this.m!);
+            } else {
+              this.radio!.pick(this.picked() ? null : this.m!.id);
+            }
+          })
 
           if (this.m.long || this.unshortened()) {
             Stack() {
-              Glyph(this.whole() ? $r('app.media.ic_expand_less') : $r('app.media.ic_expand_more'), 18, Palette.quiet)
+              // while all of it is on its way, the button says so in its own place
+              if (this.whole() && this.loading()) {
+                LoadingProgress().width(18).height(18).color(Palette.quiet)
+              } else if (this.whole()) {
+                Glyph($r('app.media.ic_expand_less'), 18, Palette.quiet)
+              } else {
+                Glyph($r('app.media.ic_expand_more'), 18, Palette.quiet)
+              }
             }
             .width(30)
             .height(30)
             .borderRadius(15)
             .backgroundColor(Palette.field)
+            .accessibilityText(this.whole() ? Words.feed.showShort : Words.feed.showEverything)
             .onClick(() => {
               const open = !this.whole();
               this.radio!.setChosenWhole(this.m!.id, open);
@@ -91,11 +231,12 @@ export struct Report {
           }
         }
         .alignItems(VerticalAlign.Bottom)
-
-        // the pictures the agent meant him to see, under its words
-        if (this.m.pictures.length > 0) {
-          PictureStrip({ radio: this.radio, m: this.m, tall: 150 })
-        }
+        // when he reads everything by default, the whole of it is fetched as the line comes on screen
+        .onAppear(() => {
+          if (this.whole()) {
+            this.radio!.loadFull(this.m!);
+          }
+        })
 
         if (this.whole() && this.failed() !== null) {
           Row({ space: 10 }) {
@@ -105,56 +246,167 @@ export struct Report {
               .onClick(() => this.radio!.loadFull(this.m!))
           }
         }
+
+        // the pictures the agent meant him to see, under its words, then its files and links
+        if (this.m.pictures.length > 0) {
+          PictureStrip({ radio: this.radio, m: this.m, tall: 150 })
+        }
+        if (this.m.files.length > 0) {
+          AgentFiles({ radio: this.radio, m: this.m, view: this.radio.view })
+        }
+        if (this.m.links.length > 0) {
+          LinkRow({ radio: this.radio, m: this.m })
+        }
+        // files that went between agents, and the way to his accounts from a failure that is the account's
+        if (transferOf(this.radio, this.m) !== null) {
+          TransferLine({ t: transferOf(this.radio, this.m) })
+        }
+        AccountLink({ radio: this.radio, m: this.m })
       }
       .width('100%')
       .alignItems(HorizontalAlign.Start)
       .padding({ left: 6, right: 6, top: this.picked() ? 8 : 0, bottom: this.picked() ? 8 : 0 })
       .backgroundColor(this.picked() ? Palette.card : Color.Transparent)
       .borderRadius(16)
+      .bindContextMenu(this.menu(), ResponseType.LongPress)
     }
   }
 }
 
+/** A request for leave whose command is taller than this is drawn cut to it until he opens it. */
+const LEAVE_CAP: number = 200;
+
 /**
  * A question. While it is open it has an amber edge and its answers as buttons; once answered it folds down to the
- * question alone. A tap on the sentence picks it: what he says or types next is its answer.
+ * question alone. A tap on the sentence picks it: what he says or types next is its answer. The button in the corner
+ * opens everything behind it, as a tap on one already answered does.
  */
 @ComponentV2
 export struct Question {
   @Param radio: Radio | null = null;
   @Param m: ChatMessage | null = null;
+  /** Its words are taller than a request for leave is drawn; it stays so once seen so. */
+  @Local tall: boolean = false;
+  @Local opened: boolean = false;
 
   picked(): boolean {
     const r = this.radio;
     return r !== null && r.view !== null && this.m !== null && r.view.composer.picked == this.m.id;
   }
 
+  /** A long command, cut until he opens it, with the way to see the rest. */
+  folding(): boolean {
+    const m = this.m!;
+    return m.permission && m.open && this.tall && m.call === null;
+  }
+
+  capped(): boolean {
+    return this.folding() && !this.opened;
+  }
+
+  /** A request for leave, or any long question, already answered is worth a glance: three lines. */
+  settled(): boolean {
+    const m = this.m!;
+    return m.starts == Fold.Folded && (m.permission || this.tall);
+  }
+
+  @Builder
+  menu() {
+    LineMenu(this.radio!, this.m!)
+  }
+
   build() {
     if (this.radio !== null && this.m !== null) {
       Stack({ alignContent: Alignment.TopEnd }) {
         Column({ space: this.m.open ? 12 : 6 }) {
-          Row() {
-            LineHead({ m: this.m })
-          }
-          .onClick(() => this.radio!.look(null, this.m!.agent))
+          Speaker({ radio: this.radio, m: this.m })
 
-          Row() {
-            ProseLine({
-              text: this.m.text,
-              textSize: this.m.open ? 18 : 16,
-              colour: this.m.open ? Palette.ink : Palette.soft,
-              base: this.m.open ? Inter.semibold : Inter.regular,
-              lines: this.m.starts == Fold.Folded && this.m.permission ? 3 : -1
+          Stack({ alignContent: Alignment.Bottom }) {
+            Column() {
+              if (this.m.call !== null) {
+                // a call it asks leave to make: the call itself, never its input as JSON
+                CallCard({
+                  m: this.m, call: this.m.call, textSize: this.m.open ? 18 : 16,
+                  base: this.m.open ? Inter.semibold : Inter.regular, colour: this.m.open ? Palette.ink : Palette.soft,
+                  saidInset: this.m.open ? 72 : 0
+                })
+              } else {
+                ProseLine({
+                  text: this.m.text,
+                  textSize: this.m.open ? 18 : 16,
+                  colour: this.m.open ? Palette.ink : Palette.soft,
+                  base: this.m.open ? Inter.semibold : Inter.regular,
+                  lines: this.settled() ? 3 : -1
+                })
+              }
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+            .padding({ right: this.m.open && this.m.call === null ? 72 : 0 })
+            .onAreaChange((_: Area, now: Area) => {
+              const long = (now.height as number) > LEAVE_CAP + 40;
+              // cut, it measures short: it stays long once seen so
+              if (long) {
+                this.tall = true;
+              } else if (this.m!.open && !this.capped()) {
+                this.tall = false;
+              }
             })
+            // cut: it fades out at the foot, so nothing is hidden unsaid
+            if (this.capped()) {
+              Column()
+                .width('100%')
+                .height(56)
+                .hitTestBehavior(HitTestMode.None)
+                .linearGradient({
+                  direction: GradientDirection.Bottom,
+                  colors: [[alpha(Palette.card, 0), 0], [Palette.card, 1]]
+                })
+            }
           }
           .width('100%')
-          .padding({ right: this.m.open ? 72 : 0 })
+          .constraintSize({ maxHeight: this.capped() ? LEAVE_CAP : 100000 })
+          .clip(true)
           .onClick(() => {
-            if (this.m!.open) {
+            // a long command opens and closes under his finger; Allow and Deny are buttons of their own below
+            if (this.folding()) {
+              this.opened = !this.opened;
+            } else if (this.m!.open) {
               this.radio!.pick(this.picked() ? null : this.m!.id);
+            } else {
+              Lines.get().showContext(this.m);
             }
           })
 
+          if (this.folding()) {
+            Row({ space: 6 }) {
+              if (this.opened) {
+                Glyph($r('app.media.ic_expand_less'), 16, Palette.soft)
+              } else {
+                Glyph($r('app.media.ic_expand_more'), 16, Palette.soft)
+              }
+              Text(this.opened ? Words.desk.showLess : Words.desk.showAll).fontSize(13).fontFamily(Inter.semibold)
+                .fontColor(Palette.soft)
+            }
+            .height(32)
+            .onClick(() => {
+              this.opened = !this.opened;
+            })
+          }
+          if (this.m.pictures.length > 0) {
+            PictureStrip({ radio: this.radio, m: this.m, tall: this.m.open ? 150 : 96 })
+          }
+          if (this.m.files.length > 0) {
+            AgentFiles({ radio: this.radio, m: this.m, view: this.radio.view })
+          }
+          if (this.m.links.length > 0) {
+            LinkRow({ radio: this.radio, m: this.m })
+          }
+          // a request to send secret files: what it would send, from whom, to whom and why, above Allow and Deny
+          if (this.m.open && secretOf(this.radio, this.m) !== null) {
+            SecretSendCard({ s: secretOf(this.radio, this.m) })
+          }
+          AccountLink({ radio: this.radio, m: this.m })
           if (this.m.open) {
             Answers({ radio: this.radio, m: this.m })
           }
@@ -164,14 +416,24 @@ export struct Question {
         .padding({ left: 16, right: 16, top: 14, bottom: this.m.open ? 14 : 12 })
 
         if (this.m.open) {
-          // the way to let it go unanswered
-          Stack() {
-            RoundIcon($r('app.media.ic_close'), 28, 14, Palette.soft)
+          // more about it, and to its right the way to let it go unanswered, each with its own place to tap
+          Row({ space: 6 }) {
+            Stack() {
+              RoundIcon($r('app.media.ic_info'), 28, 13, Palette.soft)
+            }
+            .width(38)
+            .height(44)
+            .accessibilityText(Words.feed.aboutQuestion)
+            .onClick(() => Lines.get().showContext(this.m))
+            Stack() {
+              RoundIcon($r('app.media.ic_close'), 28, 13, Palette.soft)
+            }
+            .width(38)
+            .height(44)
+            .accessibilityText(Words.feed.ignoreQuestion)
+            .onClick(() => this.radio!.dismiss(this.m!))
           }
-          .width(44)
-          .height(44)
           .margin({ right: 4 })
-          .onClick(() => this.radio!.dismiss(this.m!))
         }
       }
       .width('100%')
@@ -182,6 +444,7 @@ export struct Question {
         color: this.picked() ? Palette.ink : alpha(Palette.ask, 0.45),
         radius: 24
       })
+      .bindContextMenu(this.menu(), ResponseType.LongPress)
     }
   }
 }
@@ -195,6 +458,8 @@ export struct Answers {
   @Param radio: Radio | null = null;
   @Param m: ChatMessage | null = null;
   @Local marked: Array<number> = [];
+  /** Told once he has answered, or gone to answer in his own words: the context page closes on it. */
+  @Event after: () => void = () => {};
 
   row(): Array<AnswerButton> {
     const m = this.m;
@@ -222,6 +487,7 @@ export struct Answers {
 
   tap(b: AnswerButton): void {
     this.radio!.tap(this.m!, b.tapped);
+    this.after();
   }
 
   stacked(): boolean {
@@ -262,6 +528,7 @@ export struct Answers {
     .borderRadius(16)
     .onClick(() => {
       this.radio!.pick(this.m!.id);
+      this.after();
       this.radio!.talk(null);
     })
     Stack() {
@@ -273,6 +540,7 @@ export struct Answers {
     .borderRadius(16)
     .onClick(() => {
       this.radio!.pick(this.m!.id);
+      this.after();
       this.radio!.typeNow = true;
     })
   }
@@ -354,6 +622,7 @@ export struct Answers {
                 if (this.marked.length > 0) {
                   this.radio!.pickSeveral(this.m!, this.marked.slice().sort((a, b) => a - b));
                   this.marked = [];
+                  this.after();
                 }
               })
             if (this.handBack() !== null) {
@@ -415,9 +684,7 @@ export struct Mine {
       return Words.desk.sending;
     }
     if (d.readAt !== null) {
-      const at = new Date(d.readAt);
-      const mm = at.getMinutes();
-      return Words.desk.readAt + ' ' + at.getHours().toString() + ':' + (mm < 10 ? '0' : '') + mm.toString();
+      return Words.desk.readAt + ' ' + clock(d.readAt);
     }
     return Words.desk.delivered;
   }
@@ -425,6 +692,65 @@ export struct Mine {
   read(): boolean {
     const r = this.radio;
     return r !== null && r.view !== null && r.view.latest !== null && r.view.latest.readAt !== null;
+  }
+
+  /** One upright picture (a screenshot) stands to the left of his words, so it costs no height of its own. */
+  beside(): boolean {
+    const m = this.m!;
+    return m.pictures.length == 1 && m.pictures[0].height > m.pictures[0].width;
+  }
+
+  /** Hold it: copy it, send the same words to someone else, or delete it from this phone. */
+  @Builder
+  menu() {
+    Menu() {
+      MenuItem({ startIcon: $r('app.media.ic_copy'), content: Words.feed.copy })
+        .onClick(() => Platform.copy(this.radio!.whole(this.m!)))
+      MenuItem({
+        startIcon: $r('app.media.ic_forward'), content: Words.feed.sendToSomeoneElse,
+        endIcon: $r('app.media.ic_chevron_right'), builder: (): void => this.agentsMenu()
+      })
+      MenuItem({ startIcon: $r('app.media.ic_delete'), content: Words.feed.delete_ })
+        .contentFontColor(Palette.red)
+        .onClick(() => Lines.deleteLine(this.radio!, this.m!.id))
+    }
+  }
+
+  @Builder
+  agentsMenu() {
+    Menu() {
+      ForEach(Lines.agents(this.radio!), (a: DeskMember) => {
+        MenuItem({ content: a.callsign })
+          .onClick(() => Lines.resend(this.radio!, this.m!, a))
+      }, (a: DeskMember) => a.id)
+    }
+  }
+
+  @Builder
+  words() {
+    Column() {
+      Text(this.open ? this.radio!.whole(this.m!) : this.m!.text)
+        .fontSize(16)
+        .fontFamily(Inter.medium)
+        .fontColor(Palette.ground)
+        .maxLines(this.open ? 100000 : 5)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+      if (this.m!.long) {
+        Glyph(this.open ? $r('app.media.ic_expand_less') : $r('app.media.ic_expand_more'), 16, alpha(Palette.ground, 0.45))
+      }
+    }
+    .alignItems(HorizontalAlign.End)
+    .padding({ left: 14, right: 14, top: 9, bottom: 9 })
+    .backgroundColor(Palette.ink)
+    .borderRadius({ topLeft: 18, bottomLeft: 18, bottomRight: 6, topRight: 18 })
+    .opacity(this.m!.queued || this.m!.heldThere ? 0.6 : 1)
+    .onClick(() => {
+      if (!this.open && this.m!.long) {
+        this.radio!.loadFull(this.m!);
+      }
+      this.open = !this.open;
+    })
+    .bindContextMenu(this.menu(), ResponseType.LongPress)
   }
 
   build() {
@@ -462,37 +788,27 @@ export struct Mine {
         if (this.m.heldThere) {
           Text(Words.desk.heldThere).fontSize(12).fontFamily(Inter.semibold).fontColor(Palette.quiet).height(28)
         }
-        // what he attached sits over his words, its right edge on theirs
-        if (this.m.pictures.length > 0) {
-          PictureStrip({ radio: this.radio, m: this.m, tall: this.m.pictures.length == 1 && this.m.pictures[0].height > this.m.pictures[0].width ? 160 : 120 })
-        }
-        if (this.m.files.length > 0) {
-          SentFiles({ files: this.m.files })
-        }
-        if (this.m.text.length > 0 || (this.m.pictures.length == 0 && this.m.files.length == 0)) {
-        Column() {
-          Text(this.open ? this.radio.whole(this.m) : this.m.text)
-            .fontSize(16)
-            .fontFamily(Inter.medium)
-            .fontColor(Palette.ground)
-            .maxLines(this.open ? 100000 : 5)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          if (this.m.long) {
-            Glyph(this.open ? $r('app.media.ic_expand_less') : $r('app.media.ic_expand_more'), 16, alpha(Palette.ground, 0.45))
+        // one upright picture to the left of his words; anything else he attached sits over them, its right edge
+        // on theirs
+        Row({ space: 8 }) {
+          if (this.beside()) {
+            PictureStrip({ radio: this.radio, m: this.m, tall: 104 })
           }
-        }
-        .alignItems(HorizontalAlign.End)
-        .padding({ left: 14, right: 14, top: 9, bottom: 9 })
-        .backgroundColor(Palette.ink)
-        .borderRadius({ topLeft: 18, bottomLeft: 18, bottomRight: 6, topRight: 18 })
-        .opacity(this.m.queued || this.m.heldThere ? 0.6 : 1)
-        .onClick(() => {
-          if (!this.open && this.m!.long) {
-            this.radio!.loadFull(this.m!);
+          Column({ space: 6 }) {
+            if (this.m.pictures.length > 0 && !this.beside()) {
+              PictureStrip({ radio: this.radio, m: this.m, tall: 120 })
+            }
+            if (this.m.files.length > 0) {
+              SentFiles({ files: this.m.files })
+            }
+            if (this.m.text.length > 0 || (this.m.pictures.length == 0 && this.m.files.length == 0)) {
+              this.words()
+            }
           }
-          this.open = !this.open;
-        })
+          .alignItems(HorizontalAlign.End)
+          .flexShrink(1)
         }
+        .alignItems(VerticalAlign.Top)
         if (this.latestLine() !== null) {
           Row({ space: 4 }) {
             if (this.read()) {
@@ -511,39 +827,110 @@ export struct Mine {
   }
 }
 
-/** Something he sent that is on its way or was not delivered: why, in the core's line, and what he can do. */
+/**
+ * Something he sent that is on its way or was not delivered. Once it has been trying for a while it says since when
+ * and how the last try went, and can be given up on. One not delivered says why, in the core's line, and stays: to
+ * play, delete, copy, try again or pick who it is for, and to take over the agent it did not reach when the core
+ * says that can be done.
+ */
 @ComponentV2
 export struct Unsent {
   @Param radio: Radio | null = null;
   @Param o: DeskOutgoing | null = null;
   @Local open: boolean = false;
 
+  /** As the desk has it now: the chat draws its row again only when what it is keyed by changes. */
+  now(): DeskOutgoing {
+    const v = this.radio!.view;
+    if (v !== null) {
+      const found = v.sending.find((s) => s.id == this.o!.id);
+      if (found !== undefined) {
+        return found;
+      }
+    }
+    return this.o!;
+  }
+
+  /** The agent it did not reach, when the core says taking it over would let it go. */
+  takeOverAgent(): DeskMember | null {
+    const id = this.now().takeOver;
+    if (id === null) {
+      return null;
+    }
+    const got = this.radio!.member(id);
+    return got === null ? null : got.agent;
+  }
+
+  tryingLine(): string {
+    const o = this.now();
+    return tryingLine(o.tryingSince === null ? null : clock(o.tryingSince), o.trying ?? '');
+  }
+
+  askTakeOver(agent: DeskMember): void {
+    AlertDialog.show({
+      title: takeOverQuestion(agent.callsign),
+      message: Words.feed.takeOverSendLine,
+      backgroundColor: Palette.card,
+      primaryButton: { value: Words.feed.cancel, fontColor: Palette.soft, action: () => {} },
+      secondaryButton: {
+        value: Words.feed.takeOverAndSend, fontColor: Palette.ink,
+        action: () => Lines.takeOverAndSend(this.radio!, this.now())
+      }
+    });
+  }
+
   build() {
     if (this.radio !== null && this.o !== null) {
       Column({ space: 5 }) {
-        Text(this.o.shown)
+        // what he sent with it, as the phone has it
+        if (this.now().pictures.length > 0) {
+          UnsentPictures({ pictures: this.now().pictures, faded: this.now().notDelivered !== null })
+        }
+        if (this.now().files.length > 0) {
+          SentFiles({ files: this.now().files })
+        }
+        Text(this.now().shown)
           .fontSize(16)
           .fontFamily(Inter.medium)
           .fontColor(Palette.ground)
           .maxLines(this.open ? 100000 : 5)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
           .padding({ left: 14, right: 14, top: 9, bottom: 9 })
-          .backgroundColor(alpha(Palette.ink, this.o.notDelivered === null ? 0.45 : 0.3))
+          .backgroundColor(alpha(Palette.ink, this.now().notDelivered === null ? 0.45 : 0.3))
           .borderRadius(18)
           .onClick(() => {
             this.open = !this.open;
           })
-        if (this.o.notDelivered !== null) {
-          Text(this.o.notDelivered).fontSize(13).fontFamily(Inter.regular).fontColor(Palette.ask).textAlign(TextAlign.End)
+        if (this.now().notDelivered !== null) {
+          Text(this.now().notDelivered).fontSize(13).fontFamily(Inter.regular).fontColor(Palette.ask).textAlign(TextAlign.End)
           Row({ space: 18 }) {
+            if (this.now().recording) {
+              PlayTake({ radio: this.radio, take: this.now().id })
+            }
             Text(Words.composer.delete_).fontSize(14).fontFamily(Inter.semibold).fontColor(Palette.quiet)
-              .onClick(() => this.radio!.discardUnsent(this.o!))
-            Text(Words.composer.tryAgain).fontSize(14).fontFamily(Inter.semibold).fontColor(Palette.ink)
-              .onClick(() => this.radio!.sendAgain(this.o!))
+              .onClick(() => Lines.get().discardUnsent(this.radio!, this.now()))
+            Text(Words.composer.copy).fontSize(14).fontFamily(Inter.semibold).fontColor(Palette.quiet)
+              .onClick(() => Platform.copy(this.now().text))
+            if (this.now().pick) {
+              Text(Words.composer.pickAgent).fontSize(14).fontFamily(Inter.semibold).fontColor(Palette.ink)
+                .onClick(() => Lines.pickFor(this.radio!, this.now()))
+            } else {
+              Text(Words.composer.tryAgain).fontSize(14).fontFamily(Inter.semibold).fontColor(Palette.ink)
+                .onClick(() => this.radio!.sendAgain(this.now()))
+            }
           }
-        } else if (this.o.stage == Stage.Left) {
+          .alignItems(VerticalAlign.Center)
+          if (this.takeOverAgent() !== null) {
+            Text(Words.composer.takeOverAndSend).fontSize(14).fontFamily(Inter.semibold).fontColor(Palette.ink)
+              .onClick(() => this.askTakeOver(this.takeOverAgent()!))
+          }
+        } else if (this.now().stage == Stage.Left) {
           Text(Words.composer.waitingForComputer).fontSize(13).fontFamily(Inter.regular).fontColor(Palette.quiet)
-        } else if (this.o.trying !== null) {
-          Text(this.o.trying).fontSize(13).fontFamily(Inter.regular).fontColor(Palette.quiet).textAlign(TextAlign.End)
+        } else if (this.now().trying !== null) {
+          Text(this.tryingLine()).fontSize(13).fontFamily(Inter.regular).fontColor(Palette.quiet).textAlign(TextAlign.End)
+          // one that has been tried for a while can be given up on: it stops being tried and leaves the chat
+          Text(Words.composer.delete_).fontSize(14).fontFamily(Inter.semibold).fontColor(Palette.quiet)
+            .onClick(() => Lines.get().discardUnsent(this.radio!, this.now()))
         }
       }
       .width('100%')
@@ -552,7 +939,11 @@ export struct Unsent {
   }
 }
 
-/** Something he said aloud that was not heard, or was heard and not sent: one line from the core, and what to do. */
+/**
+ * Something he said aloud that was not heard, or was heard and not sent: one line from the core, and what he can
+ * do with it. The recording is kept until it goes or he lets it go; he can always let it go, even while it is being
+ * heard again.
+ */
 @ComponentV2
 export struct TakeBanner {
   @Param radio: Radio | null = null;
@@ -563,13 +954,15 @@ export struct TakeBanner {
       Column({ space: 5 }) {
         Text(this.take.line).fontSize(13).fontFamily(Inter.regular).fontColor(Palette.ask).textAlign(TextAlign.End)
         Row({ space: 18 }) {
-          Text(Words.composer.delete_).fontSize(14).fontFamily(Inter.semibold).fontColor(Palette.quiet)
-            .onClick(() => this.radio!.discardTake(this.take!.id))
+          PlayTake({ radio: this.radio, take: this.take.id })
+          Text(VOICE.discard).fontSize(14).fontFamily(Inter.semibold).fontColor(Palette.quiet)
+            .onClick(() => Lines.get().discardTake(this.radio!, this.take!.id))
           if (!this.take.busy) {
-            Text(Words.composer.tryAgain).fontSize(14).fontFamily(Inter.semibold).fontColor(Palette.ink)
+            Text(VOICE.tryAgain).fontSize(14).fontFamily(Inter.semibold).fontColor(Palette.ink)
               .onClick(() => this.radio!.takeAgain(this.take!.id))
           }
         }
+        .alignItems(VerticalAlign.Center)
       }
       .width('100%')
       .alignItems(HorizontalAlign.End)
