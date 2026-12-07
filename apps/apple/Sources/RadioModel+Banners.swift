@@ -10,6 +10,16 @@ extension RadioModel {
     func syncBanners() {
         // who is waiting, and what each says, is the core's to say
         let waiting = view.banners
+        // the banners the system still shows that this run of the app did not put up: one left by a run that
+        // ended (closed, restarted, updated) is not in `banners`, and stayed up for ever, an agent long gone
+        // included. One for an agent still waiting is taken back; any other comes down
+        for banner in Activity<NeedsYouAttributes>.activities where banners[banner.attributes.agent]?.id != banner.id {
+            if banners[banner.attributes.agent] == nil, waiting.contains(where: { $0.agent == banner.attributes.agent }) {
+                banners[banner.attributes.agent] = banner
+            } else {
+                Task { await banner.end(nil, dismissalPolicy: .immediate) }
+            }
+        }
         for (id, banner) in banners where !waiting.contains(where: { $0.agent == id }) {
             banners[id] = nil
             Task { await banner.end(nil, dismissalPolicy: .immediate) }
