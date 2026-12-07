@@ -5,7 +5,7 @@ use airband_core::release;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-const USAGE: &str = "  airband release list <airband | airband-client-windows> <version> <file>…\n  airband release sign <key file> <release.json>\n  airband release key <key file>\n  airband release check <release.json> <release.json.sig> --product <product> --version <version> [<file>…]";
+const USAGE: &str = "  airband release list <airband | airband-client-windows> <version> <file>…\n  airband release sign <key file> <release.json>\n  airband release key <key file>\n  airband release pulled <version>…\n  airband release check <release.json> <release.json.sig> --product <product> --version <version> [<file>…]";
 
 pub(crate) fn command(args: &[String]) -> Result<(), String> {
     let read = crate::words("release", args.get(1..).unwrap_or_default(), &["--product", "--version"], &[])?;
@@ -32,6 +32,11 @@ pub(crate) fn command(args: &[String]) -> Result<(), String> {
                 return Err("that key is not the release key this build holds: nothing was signed".into());
             }
             println!("{}", release::sign(&seed, &bytes_of(doc)?));
+            Ok(())
+        }
+        // releases/pulled.json: the versions taken back, signed as a release's list is (scripts/pull-release.sh)
+        Some("pulled") => {
+            print!("{}", airband_core::update::pulled_document(words).ok_or("each version taken back is numbered as a release is (0.9.33)")?);
             Ok(())
         }
         // the public half, to pin (scripts/release-key.sh); the private half is never printed

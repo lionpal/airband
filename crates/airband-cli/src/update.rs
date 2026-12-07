@@ -130,16 +130,33 @@ impl Site {
         Site { base: base.trim_end_matches('/').to_string(), client: airband_io::http::Client::download(Duration::from_secs(15), Duration::from_secs(60)) }
     }
     fn get(&self, path: &str) -> Result<Vec<u8>, String> {
+        self.get_if_there(path)?.ok_or_else(|| format!("{}/{path} answered 404", self.base))
+    }
+    /// The file, or None when airband.dev has no such file.
+    fn get_if_there(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
         let url = format!("{}/{path}", self.base);
         let mut res = self.client.send(airband_io::http::Ask::get(&url)).map_err(|e| format!("{url} could not be read: {e}"))?;
+        if matches!(res.status().as_u16(), 403 | 404) {
+            // S3 behind CloudFront answers 403 for a file it does not hold
+            return Ok(None);
+        }
         if res.status().as_u16() != 200 {
             return Err(format!("{url} answered {}", res.status().as_u16()));
         }
-        res.body_mut().read_to_vec().map_err(|e| format!("{url} could not be read: {e}"))
+        res.body_mut().read_to_vec().map(Some).map_err(|e| format!("{url} could not be read: {e}"))
     }
     /// What `latest.json` says.
     pub(crate) fn latest(&self) -> Result<Latest, String> {
         serde_json::from_slice(&self.get("latest.json")?).map_err(|e| format!("latest.json does not read: {e}"))
+    }
+    /// The versions taken back, as `pulled.json` says once its signature by `key` holds: none when there is no
+    /// such file, and an error, so nothing is taken back, when it is not signed so.
+    pub(crate) fn pulled(&self, key: Option<[u8; 32]>) -> Result<Vec<String>, String> {
+        let Some(doc) = self.get_if_there("pulled.json")? else { return Ok(Vec::new()) };
+        let key = key.ok_or_else(|| release::Refused::NoKey.to_string())?;
+        let sig = self.get_if_there("pulled.json.sig")?.ok_or("pulled.json is there without its signature")?;
+        let sig = String::from_utf8(sig).map_err(|_| release::Refused::NotSigned.to_string())?;
+        rules::open_pulled(&key, &doc, sig.trim()).map_err(|e| format!("pulled.json: {e}"))
     }
 }
 
@@ -416,8 +433,12 @@ pub(crate) fn look(dir: &Path, site: &Site, key: Option<[u8; 32]>, facts: &Facts
             return Ok(None);
         }
     };
+    let pulled = site.pulled(key).unwrap_or_else(|why| {
+        say(dir, &format!("what was pulled is not known, so nothing is taken back: {why}"));
+        Vec::new()
+    });
     let s = state(dir);
-    let here = rules::Here { version: &facts.version, agent_writes: airband_core::agent::SPEAKS.newest, radios: &facts.radios, bad: &s.bad, bucket: bucket(dir)? };
+    let here = rules::Here { version: &facts.version, agent_writes: airband_core::agent::SPEAKS.newest, radios: &facts.radios, bad: &s.bad, pulled: &pulled, bucket: bucket(dir)? };
     let decision = rules::decide(&here, &latest);
     let (found, staged) = match decision {
         Decision::Stay(why) => (format!("found {}; staying on {}: {why}", latest.version, facts.version), None),

@@ -3,9 +3,10 @@
 //! and putting them in place is the tower's (`airband-cli`'s `update`).
 //!
 //! What it reads is `releases/latest.json`, which is not signed: it only says which version to look at, what that
-//! version speaks, and which versions were pulled. Whatever is installed is still taken only once its own signed
-//! list holds ([`crate::release`]), so a `latest.json` someone changed can name an older genuine release at worst,
-//! and this never goes back to an older one unless the one running was pulled.
+//! version speaks, and to how many computers it goes yet. Whatever is installed is still taken only once its own
+//! signed list holds ([`crate::release`]), and this never goes back to an older version unless the one running was
+//! pulled, which only `releases/pulled.json` says, signed with the release key ([`open_pulled`]). So a
+//! `latest.json` someone changed can at worst hold an update back, or name a newer genuine release early.
 use crate::schema::Range;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -88,9 +89,6 @@ pub struct Latest {
     /// that are out speak (apps/apple/live-builds.json); a tower takes no version that does not say.
     #[serde(default)]
     pub speaks: Option<Speaks>,
-    /// Versions taken back: never installed, and a tower on one moves to `version` even when it is older.
-    #[serde(default)]
-    pub pulled: Vec<String>,
     /// How many computers in a hundred take `version` now: each takes it once its own fixed number
     /// ([`State::bucket`]) is below this. Missing: all of them.
     #[serde(default)]
@@ -110,6 +108,9 @@ pub struct Here<'a> {
     pub radios: &'a [(String, u32)],
     /// Versions that were installed here and did not come up: never tried again ([`Turned::Back`]).
     pub bad: &'a [String],
+    /// Versions taken back, as the signed `pulled.json` says ([`open_pulled`]): never installed, and a tower on one
+    /// moves to the version `latest.json` names even when it is older.
+    pub pulled: &'a [String],
     /// This computer's own number from 0 to 99, for a release given to some computers first.
     pub bucket: u8,
 }
@@ -168,7 +169,7 @@ pub fn decide(here: &Here, latest: &Latest) -> Decision {
     let stay = Decision::Stay;
     let named = latest.version.trim();
     let (Some(running), Some(offered)) = (Version::parse(here.version), Version::parse(named)) else { return stay(Stay::Unreadable(named.into())) };
-    let pulled = |v: &str| latest.pulled.iter().any(|p| Version::parse(p).is_some_and(|p| Version::parse(v).is_some_and(|v| v == p)));
+    let pulled = |v: &str| here.pulled.iter().any(|p| Version::parse(p).is_some_and(|p| Version::parse(v).is_some_and(|v| v == p)));
     if pulled(named) {
         return stay(Stay::Pulled(named.into()));
     }
@@ -289,6 +290,44 @@ pub fn next_look(checked_at: Option<u64>, started_at: u64, now: u64, random: u64
     }
 }
 
+/// The schema of `releases/pulled.json`: the versions taken back, signed with the release key (`pulled.json.sig`).
+pub const PULLED_SCHEMA: &str = "airband.pulled/1";
+
+/// `releases/pulled.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PulledList {
+    schema: String,
+    pulled: Vec<String>,
+}
+
+/// The document for these versions taken back, as it is published and signed; None when one is not numbered as a
+/// release is.
+pub fn pulled_document(versions: &[String]) -> Option<String> {
+    if versions.iter().any(|v| Version::parse(v).is_none()) {
+        return None;
+    }
+    let list = PulledList { schema: PULLED_SCHEMA.into(), pulled: versions.to_vec() };
+    serde_json::to_string_pretty(&list).ok().map(|text| text + "
+")
+}
+
+/// The versions `pulled.json` takes back, only once its signature by this key holds and it is of its shape (a
+/// release's list, signed with the same key, is not).
+pub fn open_pulled(key: &[u8; 32], document: &[u8], signature: &str) -> Result<Vec<String>, crate::release::Refused> {
+    use crate::release::{self, Refused};
+    release::signed_by(key, document, signature)?;
+    let list: PulledList = serde_json::from_slice(document).map_err(|e| Refused::Unreadable(e.to_string()))?;
+    if list.schema != PULLED_SCHEMA {
+        return Err(Refused::OtherShape(list.schema));
+    }
+    Ok(list.pulled)
+}
+
+/// How long a release ready to go in waits for a radio's call to end: a phone can stay on a call for days, and a
+/// call picks up again once the tower is back, so past this it waits only for the agents.
+pub const CALL_WAIT_MOST: u64 = 24 * 60 * 60;
+
 /// What keeps a tower from restarting now: an agent working or waiting on his answer, or him on a call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Busy {
@@ -310,13 +349,14 @@ impl std::fmt::Display for Busy {
 }
 
 /// The first thing that keeps the tower from restarting, if any: each agent by its name and state, whether a radio
-/// is on a call, and how many things he said are being worked out.
-pub fn busy(agents: &[(String, crate::radio::AgentState)], on_call: bool, answering: usize) -> Option<Busy> {
+/// is on a call, how many things he said are being worked out, and how long the release has waited, in seconds (a
+/// call holds it back for [`CALL_WAIT_MOST`] at most).
+pub fn busy(agents: &[(String, crate::radio::AgentState)], on_call: bool, answering: usize, waited: u64) -> Option<Busy> {
     use crate::radio::AgentState;
     if let Some((who, state)) = agents.iter().find(|(_, s)| matches!(s, AgentState::Working | AgentState::Asking)) {
         return Some(if *state == AgentState::Working { Busy::Working(who.clone()) } else { Busy::Asking(who.clone()) });
     }
-    if on_call {
+    if on_call && waited < CALL_WAIT_MOST {
         return Some(Busy::OnACall);
     }
     (answering > 0).then_some(Busy::Answering)

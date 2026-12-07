@@ -31,12 +31,14 @@ protocol is additive.**
 2. **What it reads.** `https://airband.dev/releases/latest.json`, which is not signed and is only a pointer:
 
        {"version": "0.9.33", "speaks": {"radio": {"oldest": 8, "newest": 9}, "agent": {"oldest": 1, "newest": 1}},
-        "pulled": ["0.9.32"], "rollout": 25}
+        "rollout": 25}
 
-   `version` and `speaks` are written by the Release workflow. `pulled` and `rollout` are optional and written by
-   hand when they are needed (below). A field a tower does not know is passed over, so fields can be added.
+   `version` and `speaks` are written by the Release workflow. `rollout` is optional and written by hand when it
+   is needed (below). A field a tower does not know is passed over, so fields can be added. Beside it, the
+   versions taken back are in `releases/pulled.json`, read only when `pulled.json.sig` is the release key's
+   signature of it (`scripts/pull-release.sh` makes both); missing, or not signed so, and nothing is taken back.
 3. **Whether to take it** (`update::decide`). Only a newer version, never an older one; never a prerelease unless
-   one runs; never a version in `pulled`; never one that was put in place here before and did not come up; never
+   one runs; never a version `pulled.json` names; never one that was put in place here before and did not come up; never
    one whose `speaks` is missing; never one whose `speaks.radio` does not read the version each paired phone or
    client last spoke (the tower keeps that per pairing), and never one that does not read the agent protocol
    version its hooks send. Each refusal is said in the log and in `airband update status`, naming the phone.
@@ -45,7 +47,9 @@ protocol is additive.**
    A build whose key is `unset` never updates itself, and says so. Then the new binary is run once
    (`airband version --json`) and must say its version: one that cannot start here is never put in place.
 5. **Waiting.** It is put in place only when no agent is working or waiting on his answer, no radio is on a
-   call, and nothing he said is being worked out. Until then the log says what it waits for.
+   call, and nothing he said is being worked out. Until then the log says what it waits for. A call holds it
+   back for a day at most (a phone can stay on one for days, and it picks up again once the tower is back); an
+   agent at work, for as long as it works.
 6. **Putting it in place.** Each program in `~/.airband/bin` is copied to `<name>.previous`, and the new one is
    moved into its place (on Windows the running one is renamed aside first, and removed the next time the tower
    starts). The tower then exits with code 75, and what keeps it running starts it again from the same path:
@@ -65,21 +69,23 @@ elsewhere, is left to whatever put it there, and the log says so.
 
 - **Off on one computer:** `airband update off` (and `on`), kept in `config.json` as `updates_off`. On by default.
   `airband update status` says whether it is on, what the last look found, and any version never to be tried.
-- **Pulling a release:** add its version to `pulled` in `latest.json`, and set `version` back to the newest good
-  one. No tower installs a pulled version, and a tower running one moves to `version` even though it is older
+- **Pulling a release:** `scripts/pull-release.sh <version>…`, naming every version pulled so far, on the computer
+  that holds the release key; then set `version` in `latest.json` back to the newest good one. No tower installs a pulled version, and a tower running one moves to `version` even though it is older
   (the one way a tower goes back), ahead of any rollout.
 - **Giving a release out by degrees:** `rollout` is how many computers in a hundred take it now. Each tower picks
   a number from 0 to 99 once, and takes the release once its number is below `rollout`; raise it to 100, or
   remove it, to give it to everyone.
 
-Both are edits to `latest.json` in the bucket (`aws s3 cp … releases/latest.json`, with its cache-control kept);
-the next release's workflow writes the file afresh, without them.
+Setting `version` back and `rollout` are edits to `latest.json` in the bucket (`aws s3 cp …
+releases/latest.json`, with its cache-control kept); the next release's workflow writes the file afresh, without
+`rollout`. `pulled.json` stays until it is signed again.
 
 ## What this does not cover
 
 - A paired phone that has never reached this tower has no version on record, so it cannot be held to; the App
   Store's builds are held to by the Release workflow instead.
-- `latest.json` is not signed: whoever holds airband.dev can name an older genuine release in `version` and mark
-  the running one pulled, and the towers would go back to it. They cannot make a tower install anything that the
-  release key did not sign.
+- `latest.json` is not signed: whoever holds airband.dev can hold an update back, or name a newer genuine release
+  early. They cannot send a tower back to an older one (only the signed `pulled.json` does that), nor make it
+  install anything the release key did not sign. They can serve an older signed `pulled.json`, which takes back
+  less, never more.
 - The phone has no switch for this yet; it is `airband update on|off` on the computer.

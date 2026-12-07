@@ -81,7 +81,20 @@ fn release_of(version: &str, signer: &[u8; 32], served: Option<Vec<u8>>) -> BTre
 
 fn latest(version: &str) -> Vec<u8> {
     let speaks = Speaks { radio: airband_core::radio::SPEAKS.range(), agent: airband_core::agent::SPEAKS.range() };
-    serde_json::to_vec(&Latest { version: version.into(), speaks: Some(speaks), pulled: Vec::new(), rollout: None }).unwrap()
+    serde_json::to_vec(&Latest { version: version.into(), speaks: Some(speaks), rollout: None }).unwrap()
+}
+
+/// What was pulled counts only when pulled.json is signed with the release key; none there is nothing pulled.
+#[test]
+fn what_was_pulled_is_taken_only_when_signed_with_the_release_key() {
+    let doc = rules::pulled_document(&["9.9.8".into()]).unwrap();
+    let site = |signer: &[u8; 32]| Site::new(&serve([("pulled.json".to_string(), doc.clone().into_bytes()), ("pulled.json.sig".to_string(), release::sign(signer, doc.as_bytes()).into_bytes())].into()));
+    assert_eq!(site(&SIGNER).pulled(Some(public(&SIGNER))), Ok(vec!["9.9.8".to_string()]));
+    assert!(site(&SOMEONE_ELSE).pulled(Some(public(&SIGNER))).is_err());
+    assert!(site(&SIGNER).pulled(None).is_err(), "a build without the key takes nothing back");
+    assert_eq!(Site::new(&serve(BTreeMap::new())).pulled(Some(public(&SIGNER))), Ok(Vec::new()));
+    let unsigned = Site::new(&serve([("pulled.json".to_string(), doc.clone().into_bytes())].into()));
+    assert!(unsigned.pulled(Some(public(&SIGNER))).is_err());
 }
 
 #[test]
@@ -260,7 +273,7 @@ fn a_new_version_that_does_not_come_up_is_rolled_back_and_never_tried_again() {
     assert_eq!((s.bad.as_slice(), s.trying), (["1.0.1".to_string()].as_slice(), None));
     assert!(said::any("did not come up and answer"));
     // the next look passes it over, and takes a newer one
-    let here = |v: &str| rules::decide(&rules::Here { version: "1.0.0", agent_writes: 1, radios: &[], bad: &s.bad, bucket: 0 }, &serde_json::from_slice(&latest(v)).unwrap());
+    let here = |v: &str| rules::decide(&rules::Here { version: "1.0.0", agent_writes: 1, radios: &[], bad: &s.bad, pulled: &[], bucket: 0 }, &serde_json::from_slice(&latest(v)).unwrap());
     assert!(matches!(here("1.0.1"), Decision::Stay(rules::Stay::FailedHere(_))));
     assert!(matches!(here("1.0.2"), Decision::Install { .. }));
 }

@@ -10,11 +10,11 @@ fn speaks(radio: (u32, u32), agent: (u32, u32)) -> Option<Speaks> {
 }
 
 fn latest(version: &str) -> Latest {
-    Latest { version: version.into(), speaks: speaks((8, 9), (1, 1)), pulled: Vec::new(), rollout: None }
+    Latest { version: version.into(), speaks: speaks((8, 9), (1, 1)), rollout: None }
 }
 
 fn here(version: &str) -> Here<'static> {
-    Here { version: Box::leak(version.to_string().into_boxed_str()), agent_writes: 1, radios: &[], bad: &[], bucket: 50 }
+    Here { version: Box::leak(version.to_string().into_boxed_str()), agent_writes: 1, radios: &[], bad: &[], pulled: &[], bucket: 50 }
 }
 
 #[test]
@@ -62,18 +62,35 @@ fn a_version_that_did_not_come_up_here_is_not_tried_again_until_a_newer_one() {
 
 #[test]
 fn a_pulled_version_is_never_installed_and_one_running_moves_back_to_the_newest_good_one() {
-    let mut l = latest("0.9.33");
-    l.pulled = vec!["0.9.33".into()];
-    assert_eq!(decide(&here("0.9.32"), &l), Decision::Stay(Stay::Pulled("0.9.33".into())));
+    let pulled = |h: Here<'static>, p: &[&str]| Here { pulled: Box::leak(p.iter().map(|p| p.to_string()).collect::<Vec<_>>().into_boxed_slice()), ..h };
+    let l = latest("0.9.33");
+    assert_eq!(decide(&pulled(here("0.9.32"), &["0.9.33"]), &l), Decision::Stay(Stay::Pulled("0.9.33".into())));
     // 0.9.34 was pulled, and latest.json names 0.9.33 again: a tower on 0.9.34 goes back to it
-    let mut l = latest("0.9.33");
-    l.pulled = vec!["0.9.34".into()];
-    assert_eq!(decide(&here("0.9.34"), &l), Decision::Install { version: "0.9.33".into(), pulled_from: true });
+    assert_eq!(decide(&pulled(here("0.9.34"), &["0.9.34"]), &l), Decision::Install { version: "0.9.33".into(), pulled_from: true });
     // and does so before the rest of a release given out by degrees
+    let mut l = latest("0.9.33");
     l.rollout = Some(0);
-    assert!(matches!(decide(&here("0.9.34"), &l), Decision::Install { pulled_from: true, .. }));
+    assert!(matches!(decide(&pulled(here("0.9.34"), &["0.9.34"]), &l), Decision::Install { pulled_from: true, .. }));
     // one on 0.9.33 stays
-    assert_eq!(decide(&here("0.9.33"), &l), Decision::Stay(Stay::Current));
+    assert_eq!(decide(&pulled(here("0.9.33"), &["0.9.34"]), &l), Decision::Stay(Stay::Current));
+    // nothing pulled (pulled.json is not there, or its signature did not hold): an older version is never taken
+    assert_eq!(decide(&here("0.9.34"), &latest("0.9.33")), Decision::Stay(Stay::Current));
+}
+
+#[test]
+fn what_was_pulled_is_read_only_when_signed_with_the_release_key_and_of_its_own_shape() {
+    use crate::release::{self, Refused};
+    let (seed, other) = ([7u8; 32], [8u8; 32]);
+    let key: [u8; 32] = crate::encode::unbase64(&release::public_of(&seed)).unwrap().try_into().unwrap();
+    let doc = pulled_document(&["0.9.34".into()]).unwrap();
+    assert_eq!(open_pulled(&key, doc.as_bytes(), &release::sign(&seed, doc.as_bytes())), Ok(vec!["0.9.34".to_string()]));
+    assert_eq!(open_pulled(&key, doc.as_bytes(), &release::sign(&other, doc.as_bytes())), Err(Refused::NotSigned));
+    let changed = doc.replace("0.9.34", "0.9.35");
+    assert_eq!(open_pulled(&key, changed.as_bytes(), &release::sign(&seed, doc.as_bytes())), Err(Refused::NotSigned));
+    // a release's own signed list is not a list of what was pulled
+    let list = release::document(release::TOWER, "0.9.34", [("a.tar.gz".to_string(), "0".repeat(64))].into()).unwrap();
+    assert!(matches!(open_pulled(&key, list.as_bytes(), &release::sign(&seed, list.as_bytes())), Err(Refused::Unreadable(_))));
+    assert_eq!(pulled_document(&["latest".into()]), None);
 }
 
 #[test]
@@ -111,7 +128,8 @@ fn latest_json_as_the_workflow_writes_it_reads_and_what_is_added_later_is_passed
     let l: Latest = serde_json::from_str(r#"{"version": "0.9.32", "speaks": {"radio": {"oldest": 8, "newest": 9}, "agent": {"oldest": 1, "newest": 1}}}"#).unwrap();
     assert_eq!(l, latest("0.9.32"));
     let l: Latest = serde_json::from_str(r#"{"version": "0.9.33", "pulled": ["0.9.31"], "rollout": 10, "something": "later"}"#).unwrap();
-    assert_eq!((l.pulled.as_slice(), l.rollout, l.speaks), (["0.9.31".to_string()].as_slice(), Some(10), None));
+    // a `pulled` in latest.json, which is not signed, is passed over: only the signed pulled.json takes one back
+    assert_eq!((l.rollout, l.speaks), (Some(10), None));
 }
 
 #[test]
@@ -131,11 +149,15 @@ fn the_first_look_is_soon_after_starting_and_then_about_daily() {
 #[test]
 fn the_tower_waits_while_an_agent_works_or_asks_or_he_is_on_a_call() {
     let agents = |s: &[AgentState]| s.iter().enumerate().map(|(i, s)| (format!("shop{i}"), *s)).collect::<Vec<_>>();
-    assert_eq!(busy(&agents(&[AgentState::Idle, AgentState::Stalled]), false, 0), None);
-    assert_eq!(busy(&agents(&[AgentState::Idle, AgentState::Working]), false, 0), Some(Busy::Working("shop1".into())));
-    assert_eq!(busy(&agents(&[AgentState::Asking]), false, 0), Some(Busy::Asking("shop0".into())));
-    assert_eq!(busy(&[], true, 0), Some(Busy::OnACall));
-    assert_eq!(busy(&[], false, 1), Some(Busy::Answering));
+    assert_eq!(busy(&agents(&[AgentState::Idle, AgentState::Stalled]), false, 0, 0), None);
+    assert_eq!(busy(&agents(&[AgentState::Idle, AgentState::Working]), false, 0, 0), Some(Busy::Working("shop1".into())));
+    assert_eq!(busy(&agents(&[AgentState::Asking]), false, 0, 0), Some(Busy::Asking("shop0".into())));
+    assert_eq!(busy(&[], true, 0, 0), Some(Busy::OnACall));
+    assert_eq!(busy(&[], false, 1, 0), Some(Busy::Answering));
+    // a call holds it back for a day at most; an agent at work, for as long as it works
+    assert_eq!(busy(&[], true, 0, CALL_WAIT_MOST - 1), Some(Busy::OnACall));
+    assert_eq!(busy(&[], true, 0, CALL_WAIT_MOST), None);
+    assert_eq!(busy(&agents(&[AgentState::Working]), true, 0, 10 * CALL_WAIT_MOST), Some(Busy::Working("shop0".into())));
 }
 
 #[test]

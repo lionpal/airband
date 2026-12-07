@@ -27,8 +27,8 @@ pub(super) fn start(app: &Arc<App>) {
 struct Job {
     /// When to look next, in seconds since 1970.
     next: u64,
-    /// A release taken and tried, waiting for the agents to be done.
-    staged: Option<crate::update::Staged>,
+    /// A release taken and tried, waiting for the agents to be done, and since when (seconds since 1970).
+    staged: Option<(crate::update::Staged, u64)>,
     /// What was said last of waiting or of being off, so it is said once, not each minute.
     said: Option<String>,
 }
@@ -56,14 +56,18 @@ impl Job {
             self.next = now + rules::LOOK_EVERY - rules::LOOK_JITTER + random() % (2 * rules::LOOK_JITTER);
             let facts = crate::update::Facts { version: VERSION.into(), radios: reached::spoken(&cfg).unwrap_or_default() };
             match crate::update::look(dir, &crate::update::Site::new(crate::update::SITE), key, &facts) {
-                Ok(Some(staged)) => self.staged = Some(staged),
+                // one found again while it waits keeps its place: the wait for a call is counted from the first
+                Ok(Some(staged)) => {
+                    let since = self.staged.as_ref().filter(|(s, _)| s.version == staged.version).map_or(now, |(_, at)| *at);
+                    self.staged = Some((staged, since));
+                }
                 Ok(None) => {}
                 Err(why) => log(format!("update: {why}")),
             }
             self.said = None;
         }
-        let Some(staged) = &self.staged else { return };
-        if let Some(busy) = busy(app) {
+        let Some((staged, since)) = &self.staged else { return };
+        if let Some(busy) = busy(app, now.saturating_sub(*since)) {
             self.once(format!("{} is ready; waiting, as {busy}", staged.version));
             return;
         }
@@ -83,11 +87,11 @@ impl Job {
 }
 
 /// What keeps the tower from starting again now, if anything.
-fn busy(app: &App) -> Option<rules::Busy> {
+fn busy(app: &App, waited: u64) -> Option<rules::Busy> {
     let inner = app.read();
     let open = inner.open_ids();
     let agents: Vec<(String, airband_core::radio::AgentState)> = inner.sessions.iter().map(|s| (s.callsign.text(), inner.state_of(s, &open))).collect();
-    rules::busy(&agents, inner.connected(), inner.answering.len())
+    rules::busy(&agents, inner.connected(), inner.answering.len(), waited)
 }
 
 fn random() -> u64 {
@@ -103,13 +107,13 @@ mod tests {
     #[tokio::test]
     async fn an_update_waits_while_an_agent_is_working() {
         let app = crate::tower::http::tests::app("update-waits");
-        assert_eq!(busy(&app), None, "nothing here: it may start again");
+        assert_eq!(busy(&app, 0), None, "nothing here: it may start again");
         let a = agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a", "claude-code") };
         let ev = |event| airband_core::agent::AgentEvent::new(a.clone(), event);
         intake::take(&app, ev(Event::Checkin)).unwrap();
         intake::take(&app, ev(Event::Working)).unwrap();
-        assert!(matches!(busy(&app), Some(rules::Busy::Working(_))), "{:?}", busy(&app));
+        assert!(matches!(busy(&app, 0), Some(rules::Busy::Working(_))), "{:?}", busy(&app, 0));
         app.change().session("a").unwrap().active_at = 0;
-        assert_eq!(busy(&app), None, "its turn is long over");
+        assert_eq!(busy(&app, 0), None, "its turn is long over");
     }
 }
