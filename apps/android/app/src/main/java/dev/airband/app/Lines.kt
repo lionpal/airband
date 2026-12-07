@@ -175,17 +175,6 @@ fun MineMenu(radio: Radio, m: ChatMessage, open: Boolean, close: () -> Unit) {
     }
 }
 
-/// The line its row shows while a take-over he asked for is under way, or why it failed.
-val DeskMember.takingOverLine: String?
-    get() = when (val t = takingOver) {
-        is DeskTakeOver.Taking -> "Taking over…"
-        is DeskTakeOver.Failed -> t.why
-        null -> null
-    }
-
-/// A take-over he asked for is under way: it is not asked for again meanwhile.
-val DeskMember.beingTakenOver: Boolean get() = takingOver is DeskTakeOver.Taking
-
 /// The recordings of what he said, played one at a time through the phone's player (RadioModel+Takes.swift).
 object TakePlayer {
     /// The recording playing now, by its id.

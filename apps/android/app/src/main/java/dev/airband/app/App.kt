@@ -117,8 +117,8 @@ fun App(radio: Radio) {
             return@MaterialTheme
         }
         var settings by remember { mutableStateOf(false) }
-        // his accounts, asked for from a line whose failure is the account's: in Settings
-        LaunchedEffect(Lines.accountsAsked) { if (Lines.accountsAsked != null) settings = true }
+        // his accounts, asked for from a line whose failure is the account's: over the chat, on that computer
+        LaunchedEffect(Lines.accountsAsked) { Lines.accountsAsked?.let { radio.showAccounts(it); Lines.accountsAsked = null } }
         if (settings) {
             BackHandler { settings = false; Lines.accountsAsked = null }
             Settings(radio) { settings = false; Lines.accountsAsked = null }
