@@ -49,7 +49,7 @@ pub(in crate::tower) async fn pause(app: &Arc<App>, ask: PauseAgent) -> Result<(
         AgentState::Paused if ask.paused => return Ok(()),
         AgentState::Here | AgentState::Elsewhere if !ask.paused => return Ok(()),
         AgentState::Broken | AgentState::Asking | AgentState::Refused => {
-            return Err(format!("{name}'s file is not one he allowed as it is now: allow it first"));
+            return Err(format!("{name}'s file is not one you allowed as it is now: allow it first"));
         }
         _ => {}
     }
@@ -57,7 +57,7 @@ pub(in crate::tower) async fn pause(app: &Arc<App>, ask: PauseAgent) -> Result<(
     let body = airband_io::files::read_text(&file).map_err(|e| e.to_string())?.ok_or_else(|| format!("{} is not in memory on this computer", listed.path))?;
     let changed = paused_as(&body, ask.paused)?;
     airband_io::files::write_atomic(&file, changed.as_bytes()).map_err(|e| format!("its file could not be written: {e}"))?;
-    let allowed = Allowed { path: listed.path.clone(), digest: memory::digest(&changed), at: now_secs(), by: format!("{}, from his phone", config::station(&app.cfg())) };
+    let allowed = Allowed { path: listed.path.clone(), digest: memory::digest(&changed), at: now_secs(), by: format!("{}, from the user's phone", config::station(&app.cfg())) };
     app.db(move |store| sync::keep_allowed(store, &allowed, false)).await;
     let words = if ask.paused { format!("Paused {name}: nothing of it runs until it is let run again.") } else { format!("{name} runs again.") };
     log(format!("engine: {words}"));
