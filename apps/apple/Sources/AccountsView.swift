@@ -21,7 +21,14 @@ struct AccountsView: View {
                             NavigationLink {
                                 ComputerAccountsPage(station: c.station, title: c.name).environmentObject(model)
                             } label: {
-                                Label(c.name, glyph: model.icon(of: c.station))
+                                // drawn as the chat's headers draw a computer, so every picture shows, the
+                                // cat and the other drawn ones included, at one width so the names line up
+                                HStack(spacing: 14) {
+                                    model.icon(of: c.station).image.font(.system(size: 17, weight: .regular))
+                                        .foregroundStyle(Palette.signal).frame(width: 30)
+                                    Text(c.name)
+                                }
+                                .accessibilityElement(children: .combine)
                             }
                         }
                     }

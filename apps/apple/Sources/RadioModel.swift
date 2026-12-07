@@ -408,6 +408,18 @@ import AppKit
             // `-airband.devPeerLine YES` gives the demo a second computer and makes one of its lines a message
             // between agents on the two, so both kinds of header show in a screenshot
             if Dev.flag("devPeerLine"), now.demo { Self.peered(&now) }
+            // `-airband.devLongChat YES` puts a dozen older reports before the demo's lines, so its questions can
+            // be scrolled away (the bubble that says what waits on him)
+            if Dev.flag("devLongChat"), now.demo, let first = now.feed.first(where: { !$0.his && !$0.needsYou }) {
+                let older = (1...12).map { i -> ChatMessage in
+                    var m = first
+                    m.id = "dev-older-\(i)"
+                    m.text = "An older report, number \(i), so the chat runs longer than the screen."
+                    m.at = first.at > UInt64(i) * 60_000 ? first.at - UInt64(i) * 60_000 : 0
+                    return m
+                }
+                now.feed = older.reversed() + now.feed
+            }
             // `-airband.devAnswerApart YES` makes the demo's question one its agent takes only in its own session, as
             // the core marks it when the tower does not run that agent (the demo runs them all)
             if Dev.flag("devAnswerApart"), now.demo {

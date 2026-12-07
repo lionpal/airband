@@ -61,13 +61,17 @@ struct Report: View {
     private var picked: Bool { model.picked == m.id }
     /// Showing everything it wrote, and not the short form: his own choice for it, else how the core says it
     /// starts, else whether he reads everything.
-    private var whole: Bool { chosen ?? (m.starts == .open || model.showWhole) }
+    /// A request for leave that is over is worth a glance, however long its command, even when he reads
+    /// everything: its first lines, and the button beside them for the rest.
+    private var whole: Bool { chosen ?? (m.permission ? false : m.starts == .open || model.showWhole) }
     /// No model could shorten it, so its line is all it wrote, on one line: a long one, or one laid out in
     /// paragraphs, lists or code (`long`), is cut to a few lines all the same, unless he reads everything, and
     /// the button beside it opens all of it as it was laid out.
     private var unshortened: Bool { m.marks.contains(.unjudged) && (m.long || m.text.count > Self.unshortenedLong) }
     private static let unshortenedLong = 280
-    private var cut: Bool { unshortened && !whole }
+    /// Cut to its first lines: a line the core says runs long (`long`), whose text is its whole, and one no
+    /// model could shorten.
+    private var cut: Bool { (unshortened || m.long) && !whole }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -86,7 +90,7 @@ struct Report: View {
                         CallCard(m: m, call: call)
                     } else {
                         Prose(text: whole ? model.whole(m) : m.text, plain: !whole).rewritten(whole ? "" : m.text)
-                            .lineLimit(cut ? 5 : nil)
+                            .lineLimit(cut ? (m.permission ? 3 : 5) : nil)
                     }
                 }
                 .buttonStyle(.plain)
@@ -178,7 +182,7 @@ struct Question: View {
     /// The question in its styles. Code is set a little smaller than the words around it: a monospaced letter is
     /// wider than a plain one, and at the same size it looks larger.
     private var text: AttributedString {
-        var out = (try? AttributedString(markdown: m.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(m.text)
+        var out = Prose.marked(m.text)
         for run in out.runs where run.inlinePresentationIntent?.contains(.code) == true {
             out[run.range].font = .system(size: size - 3, weight: m.open ? .medium : .regular, design: .monospaced)
         }
@@ -449,6 +453,10 @@ struct Unsent: View {
                 Text("Waiting for your computer.").font(.system(size: 13)).foregroundStyle(Palette.quiet).multilineTextAlignment(.trailing)
             } else if let trying = o.trying {
                 Text([o.tryingSince.map { "Trying since \(Date(timeIntervalSince1970: Double($0) / 1000).formatted(date: .omitted, time: .shortened))." } ?? "Trying.", trying].joined(separator: " ")).font(.system(size: 13)).foregroundStyle(Palette.quiet).multilineTextAlignment(.trailing)
+                // one that has been tried for a while can be given up on: it stops being tried and leaves the chat
+                Button("Delete") { model.discardUnsent(o) }
+                    .font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.quiet).buttonStyle(.plain)
+                    .accessibilityLabel("Stop sending it and delete it")
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)

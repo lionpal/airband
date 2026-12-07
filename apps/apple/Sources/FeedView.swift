@@ -53,6 +53,8 @@ struct FeedView: View {
     /// Where he was in each chat he scrolled back in, by what he is looking at (`chosen`): the message at the
     /// top of the screen. A chat he left at its end has none, and opens at its end again.
     @State private var places: [String: String] = [:]
+    /// The messages on screen now, by id: what is not among them is scrolled away.
+    @State private var onScreen: Set<String> = []
     /// How tall the buttons over the bottom of the chat are now.
     @State private var barHeight: CGFloat = 0
     /// How tall the chat is between the teams and the bottom of what he can see (above the keyboard, when it is up).
@@ -349,6 +351,19 @@ struct FeedView: View {
 
     // MARK: the feed
 
+    /// What waits on him (a question, a request for leave) and is not on screen: the nearest first, those above
+    /// what he is looking at before those below it. Nothing until the chat has said what is on screen.
+    private var waitingAway: [String] {
+        let feed = model.view.feed
+        guard !onScreen.isEmpty else { return [] }
+        let shown = feed.indices.filter { onScreen.contains(feed[$0].id) }
+        guard let top = shown.first, let bottom = shown.last else { return [] }
+        let waiting = feed.indices.filter { feed[$0].needsYou && feed[$0].open && !onScreen.contains(feed[$0].id) }
+        let above = waiting.filter { $0 < top }.sorted(by: >)
+        let below = waiting.filter { $0 > bottom }.sorted()
+        return (above + below).map { feed[$0].id }
+    }
+
     var feed: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -394,6 +409,19 @@ struct FeedView: View {
                     if endShown { places[chosen] = nil }
                 }
             }
+            .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.3) { onScreen = Set($0) }
+            // questions and requests for leave still waiting on him, scrolled away: a bubble under the teams says
+            // how many, and each tap brings the nearest of them into view
+            .overlay(alignment: .top) {
+                let away = waitingAway
+                if !away.isEmpty {
+                    NeedsYouBubble(count: away.count) {
+                        withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo(away[0], anchor: .center) }
+                    }
+                    .padding(.top, 8).transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: waitingAway.count)
             .scrollDismissesKeyboard(.interactively)
             // the one swipe from the left edge: back, wherever there is a back arrow to go back with; on the view
             // of everyone, where there is none, it pulls the list of agents open under his finger (`drawer`)
@@ -576,6 +604,29 @@ extension FeedView {
             .onAppear { chatWidth = g.size.width }
             .onChange(of: g.size.width) { _, w in chatWidth = w }
         }
+    }
+}
+
+/// "3 need you": what waits on him and is scrolled away, in amber, floating under the teams. A tap goes to the
+/// nearest of them.
+private struct NeedsYouBubble: View {
+    let count: Int
+    let go: () -> Void
+
+    var body: some View {
+        Button(action: go) {
+            HStack(spacing: 6) {
+                Image(systemName: "hand.raised.fill").font(.system(size: 11, weight: .bold))
+                Text("\(count) need\(count == 1 ? "s" : "") you").font(.system(size: 13, weight: .semibold))
+            }
+            .foregroundStyle(Palette.ask).padding(.horizontal, 14).frame(height: 30)
+            .background(Palette.card.opacity(0.92), in: Capsule())
+            .overlay(Capsule().strokeBorder(Palette.ask, lineWidth: 1.5))
+            .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(count) need\(count == 1 ? "s" : "") you. Go to the nearest.")
+        .accessibilityIdentifier("needs-you-bubble")
     }
 }
 
