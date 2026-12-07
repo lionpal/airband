@@ -183,26 +183,34 @@ public sealed partial class MainWindow
         DrawFoot(DevSamples.Listed(view));
     }
 
-    /// The menu at the top of one agent's chat, the core's, in place of Stop (which is in it).
+    /// The menu at the top of one agent's chat, the core's, in place of Stop (which is in it); at the top of a
+    /// team's, the team's menu (its name, its colour and a new agent in it), as the Mac's chip of the team.
+    MenuFlyout? HeaderMenu()
+    {
+        if (radio.View?.AgentMenu is { } menu) return Actions.ChatMenu(menu);
+        if (radio.View is { TeamMenu: { } team } v && v.Rooms.FirstOrDefault(r => r.Id == team.Room) is { } room) return Actions.TeamMenu(team, room);
+        return null;
+    }
+
     void DrawChatMenu(DeskView view)
     {
         if (agentMenuButton == null)
         {
             agentMenuButton = new AppBarButton { Icon = new FontIcon { Glyph = "" }, LabelPosition = CommandBarLabelPosition.Collapsed };
-            agentMenuButton.Flyout = Live(() => radio.View?.AgentMenu is { } menu ? Actions.ChatMenu(menu) : null);
+            agentMenuButton.Flyout = Live(HeaderMenu);
             HeaderBar.PrimaryCommands.Insert(0, agentMenuButton);
             // the header itself, as the Mac's chip of the agent: a click or a right-click opens the same menu
             {
                 var head = HeaderWords;
-                head.ContextFlyout = Live(() => radio.View?.AgentMenu is { } menu ? Actions.ChatMenu(menu) : null);
+                head.ContextFlyout = Live(HeaderMenu);
                 head.Tapped += (_, _) =>
                 {
-                    if (radio.View?.AgentMenu != null) head.ContextFlyout.ShowAt(head);
+                    if (radio.View is { } v && (v.AgentMenu != null || v.TeamMenu != null)) head.ContextFlyout.ShowAt(head);
                 };
             }
         }
         var shown = view.AgentMenu is { } m && !GridShown.On && radio.Member(m.Agent) is { } found ? found.agent : null;
-        agentMenuButton.Visibility = view.AgentMenu != null && !GridShown.On ? Visibility.Visible : Visibility.Collapsed;
+        agentMenuButton.Visibility = (view.AgentMenu != null || view.TeamMenu != null) && !GridShown.On ? Visibility.Visible : Visibility.Collapsed;
         var name = AirbandRadioMethods.AgentNamed(shown?.Callsign ?? HeaderTitle.Text).Menu;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(agentMenuButton, name);
         ToolTipService.SetToolTip(agentMenuButton, name);
