@@ -171,6 +171,8 @@ pub(crate) struct Joining {
     links: Vec<String>,
     /// The inviter's main computer, by name, for the joiner to take as its own.
     main: Option<String>,
+    /// The rest of what he chose on the inviter, for the joiner to take where it has chosen nothing ([`Carried`]).
+    carried: Option<serde_json::Value>,
     kept: bool,
     done: bool,
     failed: Option<String>,
@@ -435,8 +437,9 @@ impl Desk {
                     });
                     Then::Nothing
                 }
-                Inner::Pairings { pairings, missed, main } if j.role == Role::Joiner => {
+                Inner::Pairings { pairings, missed, main, settings } if j.role == Role::Joiner => {
                     j.main = main;
+                    j.carried = settings;
                     let mut computers = Vec::new();
                     for Sealed { computer, sealed } in pairings {
                         let link = airband_core::encode::unbase64_url(&sealed).and_then(|b| j.me.open(&computer, &b)).and_then(|b| String::from_utf8(b).ok());
@@ -540,7 +543,8 @@ impl Desk {
             let state = self.shared.state.lock().unwrap();
             state.main().map(|c| state.computer_name(&c.id()))
         };
-        self.say(turn, &Inner::Pairings { pairings, missed, main });
+        let settings = serde_json::to_value(self.carried()).ok();
+        self.say(turn, &Inner::Pairings { pairings, missed, main, settings });
         if nothing {
             self.say(turn, &Inner::No { why: "no computer added it".into() });
         }
@@ -654,7 +658,7 @@ impl Desk {
         let mine = me.public();
         let key = me.meet(&code.key, &code.key, &mine).ok_or_else(|| "That code is not whole: scan it again.".to_string())?;
         let turn = self.next_turn();
-        Ok(self.start(Joining { turn, role, side: Side::Scanner, me, code, key: Some(key), other: None, their_key: None, yes_here: false, yes_there: false, working: false, computers: Vec::new(), links: Vec::new(), main: None, kept: false, done: false, failed: None, read: 0, demo: false }))
+        Ok(self.start(Joining { turn, role, side: Side::Scanner, me, code, key: Some(key), other: None, their_key: None, yes_here: false, yes_there: false, working: false, computers: Vec::new(), links: Vec::new(), main: None, carried: None, kept: false, done: false, failed: None, read: 0, demo: false }))
     }
 }
 
@@ -669,7 +673,7 @@ impl Desk {
         let me = OneTime::new();
         let code = Code { role, key: me.public(), relay: self.relay_here(), name: name_of(on), kind: kind_of(on), until: airband_core::clock::now_secs() + airband_core::join::CODE_LIFE };
         let turn = self.next_turn();
-        self.start(Joining { turn, role, side: Side::Shower, me, code, key: None, other: None, their_key: None, yes_here: false, yes_there: false, working: false, computers: Vec::new(), links: Vec::new(), main: None, kept: false, done: false, failed: None, read: 0, demo: false })
+        self.start(Joining { turn, role, side: Side::Shower, me, code, key: None, other: None, their_key: None, yes_here: false, yes_there: false, working: false, computers: Vec::new(), links: Vec::new(), main: None, carried: None, kept: false, done: false, failed: None, read: 0, demo: false })
     }
 
     /// He scanned a code with the camera. Only a camera calls this: a pasted code goes to [`Desk::pair`].
@@ -759,10 +763,14 @@ impl Desk {
             }
             paired.push(computer);
         }
-        let main = self.with_joining(turn, |j| {
+        let (main, carried) = self.with_joining(turn, |j| {
             j.done = true;
-            j.main.clone()
-        });
+            (j.main.clone(), j.carried.take())
+        }).unzip();
+        // what he chose on the device that added this one, where this one has chosen nothing
+        if let Some(carried) = carried.flatten().and_then(|v| serde_json::from_value::<Carried>(v).ok()) {
+            self.take_carried(carried);
+        }
         // the main computer of the device that added this one, when this one has none of its own yet
         let main = {
             let state = self.shared.state.lock().unwrap();
@@ -774,6 +782,84 @@ impl Desk {
         }
         self.say(turn, &Inner::Paired { computers: paired });
         now
+    }
+}
+
+/// What a device he adds takes from the one that added it, besides the main computer: what he chose there that
+/// is his rather than the device's own (what listens and what speaks are chosen on each). Read field by field:
+/// one an older or newer inviter does not send is left as the joiner has it.
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Carried {
+    /// The coding tools he uses, the one he uses most first.
+    #[serde(default)]
+    tools: Vec<String>,
+    /// The coding tool whose sign-in writes his summaries.
+    #[serde(default)]
+    summary_tool: Option<String>,
+    /// What writes his summaries: picked by him, or following from the tool.
+    #[serde(default)]
+    reads: Option<crate::choices::ReadsWanted>,
+    /// How his summaries are written, in his words; inside, nothing for the usual text.
+    #[serde(default)]
+    brief: Option<Option<String>>,
+    /// Whether his agents can message each other, have one started on another computer, and take a session.
+    #[serde(default)]
+    peers: Option<bool>,
+    #[serde(default)]
+    peers_start: Option<bool>,
+    #[serde(default)]
+    peers_move: Option<bool>,
+    /// His defaults for new agents.
+    #[serde(default)]
+    defaults: Option<airband_core::defaults::AgentDefaults>,
+}
+
+impl Desk {
+    /// What this device, adding another, gives it of his choices ([`Carried`]).
+    fn carried(&self) -> Carried {
+        let (tools, summary_tool, reads) = self.choices_to_carry();
+        let state = self.shared.state.lock().unwrap();
+        let i = &state.intents.now;
+        Carried {
+            tools,
+            summary_tool,
+            reads,
+            brief: i.brief.as_ref().map(|b| b.wanted.0.clone()),
+            peers: i.peers.as_ref().map(|b| b.wanted),
+            peers_start: i.peers_start.as_ref().map(|b| b.wanted),
+            peers_move: i.peers_move.as_ref().map(|b| b.wanted),
+            defaults: i.defaults.as_ref().map(|d| d.wanted.clone()),
+        }
+    }
+
+    /// What the device that added this one gives it, each taken where this one has not chosen it already.
+    pub(crate) fn take_carried(&self, c: Carried) {
+        self.take_carried_choices(c.tools, c.summary_tool, c.reads);
+        let unset = {
+            let state = self.shared.state.lock().unwrap();
+            let i = &state.intents.now;
+            (i.brief.is_none(), i.peers.is_none(), i.peers_start.is_none(), i.peers_move.is_none(), i.defaults.is_none())
+        };
+        if let (Some(brief), true) = (c.brief, unset.0) {
+            self.want(|i| i.want_brief(brief));
+        }
+        if let (Some(on), true) = (c.peers, unset.1) {
+            self.want(|i| i.want_peers(on));
+        }
+        if let (Some(on), true) = (c.peers_start, unset.2) {
+            self.want(|i| i.want_peers_start(on));
+        }
+        if let (Some(on), true) = (c.peers_move, unset.3) {
+            self.want(|i| i.want_peers_move(on));
+        }
+        if let (Some(d), true) = (c.defaults, unset.4) {
+            self.want(|i| {
+                i.want_defaults(|now| {
+                    *now = d;
+                    true
+                })
+            });
+        }
     }
 }
 
@@ -825,7 +911,7 @@ impl Desk {
             }
         };
         let turn = self.next_turn();
-        *self.shared.joining.lock().unwrap() = Some(Joining { turn, role, side, me, code, key, other, their_key, yes_here: false, yes_there: false, working: false, computers: Vec::new(), links: Vec::new(), main: None, kept: false, done: false, failed: None, read: 0, demo: true });
+        *self.shared.joining.lock().unwrap() = Some(Joining { turn, role, side, me, code, key, other, their_key, yes_here: false, yes_there: false, working: false, computers: Vec::new(), links: Vec::new(), main: None, carried: None, kept: false, done: false, failed: None, read: 0, demo: true });
         self.shared.host.changed();
         true
     }
