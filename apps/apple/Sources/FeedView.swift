@@ -6,6 +6,9 @@ import UIKit
 struct FeedView: View {
     @EnvironmentObject var model: RadioModel
     @State var draft = ""
+    /// What the box held when he closed the list of commands or agents with Escape: the list stays closed until
+    /// he types on.
+    @State var listsClosedAt: String?
     @State var showSetup = false
     /// His poke has just got where it was going: the button says so for a moment.
     @State var pokedNow = false
@@ -136,6 +139,10 @@ struct FeedView: View {
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { model.accountsAsked = nil } } }
             }
             .environmentObject(model)
+            #if os(macOS)
+            // a Mac's sheet is only as big as what it holds asks: room for the accounts and their buttons
+            .frame(minWidth: 540, minHeight: 520)
+            #endif
         }
         .fullScreenCover(isPresented: $onboarding) { OnboardingView().environmentObject(model) }
         // several computers and no default one chosen: he is asked once, before anything can be sent. Each is

@@ -148,7 +148,7 @@ struct Answers: View {
                 .frame(width: 46, height: 46)
                 .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
         }
-        .buttonStyle(.plain).accessibilityLabel(button.heard)
+        .buttonStyle(.plain).accessibilityLabel(button.heard).tip(button.heard)
     }
 
     /// Answer in his own words. It picks this question and opens the ordinary microphone at the bottom, which is
