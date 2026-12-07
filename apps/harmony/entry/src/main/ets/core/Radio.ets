@@ -11,7 +11,7 @@ import {
 } from './airband_radio';
 import { nativeVault, setWatching, stopPlaying, stopRecording, log } from 'libairband_ohos.so';
 import { fileIo } from '@kit.CoreFileKit';
-import { TrayItem, attachDir } from './Attach';
+import { TrayItem, Viewing, attachDir } from './Attach';
 import { media } from '@kit.MediaKit';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { preferences } from '@kit.ArkData';
@@ -140,8 +140,8 @@ export class Radio {
   /** Pictures fetched from his computers, by the picture's id, as files on the phone. */
   @Trace pictureFiles: Map<string, string> = new Map<string, string>();
   private pictureAsked: Set<string> = new Set<string>();
-  /** The picture shown whole over everything, as a file; nothing when none is. */
-  @Trace pictureShown: string | null = null;
+  /** What is shown whole over everything (screens/Pictures.ets); nothing when none is. */
+  @Trace pictureShown: Viewing | null = null;
   /** The tray's files that went with a message, until the desk lets go of them. */
   private sentFiles: string[] = [];
   @Trace radioStatus: RadioStatus = new RadioStatus_Idle();
@@ -369,8 +369,8 @@ export class Radio {
   }
 
   /** Show a picture whole, or close it. */
-  showPicture(path: string | null): void {
-    this.pictureShown = path;
+  showPicture(shown: Viewing | null): void {
+    this.pictureShown = shown;
   }
 
   /** The app came forward, or went away. */
