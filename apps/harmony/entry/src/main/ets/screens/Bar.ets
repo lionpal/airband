@@ -9,6 +9,7 @@ import { Platform } from '../core/Platform';
 import { Palette, Inter, alpha } from '../core/Theme';
 import { AgentBadge, Glyph, frosted } from './Marks';
 import { AskCard } from './Messages';
+import { AttachTiles, Tray } from './Tray';
 
 function noticeColour(n: Notice): string {
   if (n.level == NoteLevel.Error) {
@@ -310,8 +311,13 @@ export struct Bar {
 
   sendTyped(): void {
     this.showQuick = false;
+    // nothing typed: what he attached goes alone; with nothing attached either, the keyboard goes down
     if (this.draft.trim().length == 0) {
-      this.typingOpen = false;
+      if (this.radio!.tray.length > 0) {
+        this.radio!.send('');
+      } else {
+        this.typingOpen = false;
+      }
       return;
     }
     const back = this.radio!.send(this.draft);
@@ -321,6 +327,9 @@ export struct Bar {
   @Builder
   quickPanel() {
     Column({ space: 8 }) {
+      AttachTiles({ radio: this.radio, done: () => {
+        this.showQuick = false;
+      } })
       if ((this.draft.trim().length == 0 || this.draft.startsWith('/')) && this.view!.composer.commandsTitle.length > 0) {
         Row({ space: 12 }) {
           Glyph($r('app.media.ic_slash'), 22, Palette.ink)
@@ -382,7 +391,7 @@ export struct Bar {
           MicRing({ readying: this.view!.micReadying, side: 62, stroke: 3 })
         }
         Stack() {
-          if (this.draft.trim().length == 0) {
+          if (this.draft.trim().length == 0 && this.radio!.tray.length == 0) {
             Glyph($r('app.media.ic_mic'), 26, Palette.ink)
           } else {
             Glyph($r('app.media.ic_arrow_up'), 26, Palette.ground)
@@ -391,7 +400,7 @@ export struct Bar {
         .width(54)
         .height(54)
         .borderRadius(27)
-        .backgroundColor(this.draft.trim().length == 0 ? Palette.raised : Palette.ink)
+        .backgroundColor(this.draft.trim().length == 0 && this.radio!.tray.length == 0 ? Palette.raised : Palette.ink)
         .onClick(() => this.sendTyped())
       }
       .width(54)
@@ -528,6 +537,7 @@ export struct Bar {
         if (this.showQuick) {
           this.quickPanel()
         }
+        Tray({ radio: this.radio, sends: !this.listening() && !this.typingOpen })
         if (this.typingOpen && this.view.commands !== null) {
           CommandList({
             list: this.view.commands, picked: (c: CommandOffer) => {

@@ -11,6 +11,7 @@ import {
 } from './airband_radio';
 import { nativeVault, setWatching, stopPlaying, stopRecording, log } from 'libairband_ohos.so';
 import { fileIo } from '@kit.CoreFileKit';
+import { TrayItem, attachDir } from './Attach';
 import { media } from '@kit.MediaKit';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { preferences } from '@kit.ArkData';
@@ -110,6 +111,10 @@ export class Radio {
 
   /** What the screens show, as the desk last gave it. Nothing until the first refresh. */
   @Trace view: DeskView | null = null;
+  /** What he has attached and not yet sent, in the order he picked it (Attach.ets). */
+  @Trace tray: TrayItem[] = [];
+  /** The tray's files that went with a message, until the desk lets go of them. */
+  private sentFiles: string[] = [];
   @Trace radioStatus: RadioStatus = new RadioStatus_Idle();
   /** What he has said so far, while he is still speaking. */
   @Trace heard: string = '';
@@ -260,6 +265,7 @@ export class Radio {
     const change = this.desk.update();
     if (change.view !== null) {
       this.view = change.view;
+      this.letGoOfSent(change.view);
     }
     // his words stay on screen only while the microphone is open or they are being sent: the last of them can
     // come after the status that ends it
@@ -274,6 +280,33 @@ export class Radio {
       setTimeout(() => {
         this.links(this.desk.joinKeep());
       }, 0);
+    }
+  }
+
+  /**
+   * What went with a message is that message's, as the desk says: it leaves the tray at once. Its files stay on
+   * the phone while the desk still holds it for that message, and are deleted after.
+   */
+  private letGoOfSent(v: DeskView): void {
+    if (this.tray.length == 0 && this.sentFiles.length == 0) {
+      return;
+    }
+    const sent = this.tray.filter(t => !v.uploads.some(u => u.id == t.id));
+    if (sent.length > 0) {
+      this.tray = this.tray.filter(t => v.uploads.some(u => u.id == t.id));
+      sent.forEach(t => this.sentFiles.push(t.id));
+    }
+    const done = this.sentFiles.filter(id => !v.held.includes(id));
+    if (done.length == 0) {
+      return;
+    }
+    this.sentFiles = this.sentFiles.filter(id => v.held.includes(id));
+    for (const id of done) {
+      try {
+        fileIo.rmdirSync(attachDir(this, id));
+      } catch (e) {
+        // nothing was kept
+      }
     }
   }
 
