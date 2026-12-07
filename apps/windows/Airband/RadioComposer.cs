@@ -87,4 +87,7 @@ sealed partial class Radio
         if (choice != null) Desk.Choose(choice.Id); else Desk.DropAsk();
         Refresh();
     }
+
+    /// His held words go to every agent his computer read them as for (`DeskAsk.All`).
+    public void ChooseAll() { Desk.ChooseAll(); Refresh(); }
 }
