@@ -6,7 +6,7 @@ import {
   Desk, DeskHost, DeskView, HostDevice, DeviceKind, RadioStatus, RadioStatus_Idle, RadioStatus_Listening,
   RadioStatus_Sending, NoteLevel, ChoiceJob, Vault, VaultRust, LinksFound, LinksFound_Found, LinksFound_Nothing,
   KeptLinks, KeptLinks_Found, KeptLinks_Nothing, KeptLinks_Unread, LinksNow, JoinView, loadCatalog, pairingLinks,
-  keepPairingLinks, colours, RadioException, errorWords, MicState, MicTap, ChatMessage, DeskWhole_Here, DeskMember,
+  keepPairingLinks, colours, RadioException, errorWords, MicState, MicTap, ChatMessage, ChatPicture, DeskWhole_Here, DeskMember,
   DeskRoom, Tapped, DeskOutgoing, LineMark_Unjudged, isPairingLink, VoiceChoice
 } from './airband_radio';
 import { nativeVault, setWatching, stopPlaying, stopRecording, log } from 'libairband_ohos.so';
@@ -113,6 +113,11 @@ export class Radio {
   @Trace view: DeskView | null = null;
   /** What he has attached and not yet sent, in the order he picked it (Attach.ets). */
   @Trace tray: TrayItem[] = [];
+  /** Pictures fetched from his computers, by the picture's id, as files on the phone. */
+  @Trace pictureFiles: Map<string, string> = new Map<string, string>();
+  private pictureAsked: Set<string> = new Set<string>();
+  /** The picture shown whole over everything, as a file; nothing when none is. */
+  @Trace pictureShown: string | null = null;
   /** The tray's files that went with a message, until the desk lets go of them. */
   private sentFiles: string[] = [];
   @Trace radioStatus: RadioStatus = new RadioStatus_Idle();
@@ -308,6 +313,27 @@ export class Radio {
         // nothing was kept
       }
     }
+  }
+
+  /** Fetch one of a message's pictures from his computer, once; shown when it comes. */
+  loadPicture(m: ChatMessage, p: ChatPicture): void {
+    if (this.pictureFiles.has(p.id) || this.pictureAsked.has(p.id)) {
+      return;
+    }
+    this.pictureAsked.add(p.id);
+    this.desk.pictureAsync(m.id, p.id).then((path: string) => {
+      const next = new Map<string, string>(this.pictureFiles);
+      next.set(p.id, path);
+      this.pictureFiles = next;
+    }).catch(() => {
+      // asked again when the message is next drawn
+      this.pictureAsked.delete(p.id);
+    });
+  }
+
+  /** Show a picture whole, or close it. */
+  showPicture(path: string | null): void {
+    this.pictureShown = path;
   }
 
   /** The app came forward, or went away. */

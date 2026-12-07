@@ -326,18 +326,30 @@ class Row_ {
   }
 }
 
+function rowKey(m: ChatMessage, follows: boolean): string {
+  const pictures = m.pictures.map(p => p.id + (p.onPhone !== null ? 'p' : '') + (p.sent ?? '')).join(',');
+  const files = m.files.map(f => f.name + (f.sent ?? '')).join(',');
+  return [m.id, m.open ? 'o' : '', m.text.length.toString(), m.queued ? 'q' : '', m.heldThere ? 'h' : '',
+    m.to.join(','), m.toAgents.join(','), follows ? 'f' : '', m.needsYou ? 'n' : '', m.options.length.toString(),
+    m.long ? 'l' : '', m.seen !== null ? 's' : '', m.read ?? '', pictures, files, m.links.length.toString()].join('|');
+}
+
 function rows(v: DeskView): Array<Row_> {
   const all: Array<Row_> = [];
   for (let i = 0; i < v.feed.length; i++) {
     const m = v.feed[i];
-    const r = new Row_(m.id + (m.open ? 'o' : '') + m.text.length.toString() + (m.queued ? 'q' : ''));
-    r.m = m;
     // his messages that follow another of his to the same agents within a few minutes: drawn close under it
+    let follows = false;
     if (i > 0) {
       const b = v.feed[i - 1];
-      r.follows = b.his && m.his && m.to.length > 0 && m.to.join(',') == b.to.join(',') && m.at >= b.at &&
+      follows = b.his && m.his && m.to.length > 0 && m.to.join(',') == b.to.join(',') && m.at >= b.at &&
         m.at - b.at < 600000;
     }
+    // a row is drawn again only when its key changes (ArkUI): the key holds all of a message that is shown and
+    // can change under the same id, as when his computer says whom his line went to, or a picture arrives
+    const r = new Row_(rowKey(m, follows));
+    r.m = m;
+    r.follows = follows;
     all.push(r);
   }
   v.sending.forEach((o) => {

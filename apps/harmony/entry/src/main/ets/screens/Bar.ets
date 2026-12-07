@@ -279,6 +279,16 @@ export struct Bar {
     }
   }
 
+  /** The box opened: the keyboard comes up with it, as on the iPhone. */
+  @Monitor('typingOpen')
+  typingOpened(): void {
+    if (this.typingOpen) {
+      setTimeout(() => {
+        this.getUIContext().getFocusController().requestFocus('airband-box');
+      }, 60);
+    }
+  }
+
   @Monitor('view')
   viewChanged(): void {
     const v = this.view;
@@ -384,6 +394,7 @@ export struct Bar {
         .constraintSize({ minHeight: 54, maxHeight: 4 * 24 + 30 })
         .padding({ left: 16, right: 16, top: 14, bottom: 14 })
         .layoutWeight(1)
+        .id('airband-box')
         .defaultFocus(true)
         .onChange((t: string) => this.redraft(t))
       Stack() {

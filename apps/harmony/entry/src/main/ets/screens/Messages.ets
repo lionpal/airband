@@ -8,6 +8,7 @@ import { Radio } from '../core/Radio';
 import { Palette, Inter, Words, alpha } from '../core/Theme';
 import { AgentBadge, BadgePile, Glyph, LineHead, RoundIcon, Who } from './Marks';
 import { Prose, ProseLine } from './Prose';
+import { PictureStrip, SentFiles } from './Pictures';
 
 /** Something an agent reported: who, its line, and a button to see everything it wrote. A tap picks it. */
 @ComponentV2
@@ -89,6 +90,11 @@ export struct Report {
           }
         }
         .alignItems(VerticalAlign.Bottom)
+
+        // the pictures the agent meant him to see, under its words
+        if (this.m.pictures.length > 0) {
+          PictureStrip({ radio: this.radio, m: this.m, tall: 150 })
+        }
 
         if (this.whole() && this.failed() !== null) {
           Row({ space: 10 }) {
@@ -450,6 +456,14 @@ export struct Mine {
         if (this.m.heldThere) {
           Text(Words.desk.heldThere).fontSize(12).fontFamily(Inter.semibold).fontColor(Palette.quiet).height(28)
         }
+        // what he attached sits over his words, its right edge on theirs
+        if (this.m.pictures.length > 0) {
+          PictureStrip({ radio: this.radio, m: this.m, tall: this.m.pictures.length == 1 && this.m.pictures[0].height > this.m.pictures[0].width ? 160 : 120 })
+        }
+        if (this.m.files.length > 0) {
+          SentFiles({ files: this.m.files })
+        }
+        if (this.m.text.length > 0 || (this.m.pictures.length == 0 && this.m.files.length == 0)) {
         Column() {
           Text(this.open ? this.radio.whole(this.m) : this.m.text)
             .fontSize(16)
@@ -472,6 +486,7 @@ export struct Mine {
           }
           this.open = !this.open;
         })
+        }
         if (this.latestLine() !== null) {
           Row({ space: 4 }) {
             if (this.read()) {

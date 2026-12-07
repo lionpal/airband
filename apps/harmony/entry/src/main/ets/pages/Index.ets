@@ -8,6 +8,7 @@ import { Drawer } from '../screens/Drawer';
 import { Onboarding } from '../screens/Onboarding';
 import { Settings } from '../screens/Settings';
 import { JoinPage } from '../screens/Join';
+import { PictureWhole } from '../screens/Pictures';
 
 @Entry
 @ComponentV2
@@ -25,8 +26,16 @@ struct Index {
     font.registerFont({ familyName: 'Inter Bold', familySrc: $rawfile('fonts/inter_bold.ttf') });
   }
 
-  /** Back: closes the list of agents, then Settings; otherwise the phone's own. */
+  /**
+   * Back, the swipe from the screen's edge, as the iPhone's swipe from the left: it closes the list of agents,
+   * then Settings; in a team or with one agent, back to everyone; on the view of everyone, it opens the list of
+   * agents (always open on a wide screen). It never puts the app away: the swipe up from the bottom does that.
+   */
   onBackPress(): boolean {
+    if (this.radio.pictureShown !== null) {
+      this.radio.showPicture(null);
+      return true;
+    }
     const v = this.radio.view;
     if (v !== null && v.agentsOpen) {
       this.radio.showAgents(false);
@@ -36,7 +45,17 @@ struct Index {
       this.settings = false;
       return true;
     }
-    return false;
+    if (v === null || !this.radio.onboarded || !this.paired()) {
+      return false;
+    }
+    if (v.focus.room !== null || v.focus.agent !== null) {
+      this.radio.look(null, null);
+      return true;
+    }
+    if (!this.wide()) {
+      this.radio.showAgents(true);
+    }
+    return true;
   }
 
   paired(): boolean {
@@ -104,6 +123,8 @@ struct Index {
         if (this.radio.join !== null && this.radio.joinHeld == 0) {
           JoinPage({ radio: this.radio, hold: false })
         }
+        // a picture shown whole, over everything
+        PictureWhole({ radio: this.radio })
       }
     }
     .width('100%')
