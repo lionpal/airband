@@ -18,6 +18,7 @@ import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { Engines } from './Engines';
 import { Platform } from './Platform';
+import { NewAgentAsk } from './NewAgentAsk';
 
 /** Something he must be told, and how to take it: it goes by itself after a few seconds. */
 export class Notice {
@@ -140,6 +141,8 @@ export class Radio {
   @Trace chosenWhole: Map<string, boolean> = new Map<string, boolean>();
   /** Whether he has been through the first run on this phone. */
   @Trace onboarded: boolean = false;
+  /** The New agent card, while it is open: the team it was opened from, if any (`askNewAgent`). */
+  @Trace newAgentAsk: NewAgentAsk | null = null;
 
   private front: boolean = true;
   private refreshing: boolean = false;
@@ -359,6 +362,15 @@ export class Radio {
   look(room: string | null, agent: string | null): void {
     this.desk.look(room, agent);
     this.refresh();
+  }
+
+  /** Open the New agent card, filled from `team` (a team's room id) when he is in one. */
+  askNewAgent(team: string | null): void {
+    this.newAgentAsk = new NewAgentAsk(team);
+  }
+
+  closeNewAgent(): void {
+    this.newAgentAsk = null;
   }
 
   pick(message: string | null): void {

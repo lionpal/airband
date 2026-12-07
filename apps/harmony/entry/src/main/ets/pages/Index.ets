@@ -9,6 +9,7 @@ import { Onboarding } from '../screens/Onboarding';
 import { Settings } from '../screens/Settings';
 import { JoinPage } from '../screens/Join';
 import { PictureWhole } from '../screens/Pictures';
+import { NewAgentCard } from '../screens/NewAgent';
 
 @Entry
 @ComponentV2
@@ -66,6 +67,14 @@ struct Index {
   /** The teams and agents stay open down the left, and the chat has the rest, as on an iPad. */
   wide(): boolean {
     return this.paired() && this.across >= 600;
+  }
+
+  /** The New agent card, over the chat while `radio.newAgentAsk` is set. */
+  @Builder
+  newAgentCard() {
+    if (this.radio.newAgentAsk !== null) {
+      NewAgentCard({ radio: this.radio, view: this.radio.view, ask: this.radio.newAgentAsk })
+    }
   }
 
   build() {
@@ -132,6 +141,20 @@ struct Index {
     .backgroundColor(Palette.ground)
     .onAreaChange((_old: Area, now: Area) => {
       this.across = now.width as number;
+    })
+    .bindSheet(this.radio.newAgentAsk !== null, this.newAgentCard(), {
+      height: SheetSize.LARGE,
+      backgroundColor: Palette.ground,
+      showClose: false,
+      // back goes back a page of the card before it closes it
+      onWillDismiss: (action: DismissSheetAction) => {
+        const ask = this.radio.newAgentAsk;
+        if (action.reason == DismissReason.PRESS_BACK && ask !== null && ask.pop()) {
+          return;
+        }
+        action.dismiss();
+      },
+      onDisappear: () => this.radio.closeNewAgent()
     })
   }
 }
