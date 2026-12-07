@@ -9,6 +9,7 @@ import { Onboarding } from '../screens/Onboarding';
 import { Settings } from '../screens/Settings';
 import { JoinPage } from '../screens/Join';
 import { PictureWhole } from '../screens/Pictures';
+import { AccountsSheet } from '../screens/Accounts';
 
 @Entry
 @ComponentV2
@@ -132,6 +133,27 @@ struct Index {
     .backgroundColor(Palette.ground)
     .onAreaChange((_old: Area, now: Area) => {
       this.across = now.width as number;
+    })
+    // his accounts on one computer, from a line whose failure is the account's
+    .bindSheet(this.radio.accountsAsked !== null, this.accountsSheet(), {
+      height: SheetSize.LARGE,
+      backgroundColor: Palette.sheet,
+      showClose: false,
+      dragBar: true,
+      onDisappear: () => {
+        this.radio.accountsAsked = null;
+      }
+    })
+  }
+
+  @Builder
+  accountsSheet() {
+    AccountsSheet({
+      radio: this.radio,
+      opening: this.radio.accountsAsked !== null ? this.radio.accountsAsked.station : null,
+      closed: () => {
+        this.radio.accountsAsked = null;
+      }
     })
   }
 }

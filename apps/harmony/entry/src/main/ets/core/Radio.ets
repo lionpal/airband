@@ -99,6 +99,15 @@ class Host implements DeskHost {
   }
 }
 
+/** He asked for his accounts on one computer, by its id (nothing when he has only one): a sheet opens on them. */
+export class AccountsAsk {
+  station: string | null;
+
+  constructor(station: string | null) {
+    this.station = station;
+  }
+}
+
 let shared: Radio | null = null;
 
 @ObservedV2
@@ -140,6 +149,8 @@ export class Radio {
   @Trace chosenWhole: Map<string, boolean> = new Map<string, boolean>();
   /** Whether he has been through the first run on this phone. */
   @Trace onboarded: boolean = false;
+  /** His accounts, asked for from a line whose failure is the account's: shown in a sheet over the chat. */
+  @Trace accountsAsked: AccountsAsk | null = null;
 
   private front: boolean = true;
   private refreshing: boolean = false;
@@ -429,6 +440,11 @@ export class Radio {
   typing(text: string, agent: string | null): void {
     this.desk.typing(text, agent);
     this.refresh();
+  }
+
+  /** His accounts on one computer (`station`), or on all of them: what an account's failure links to. */
+  showAccounts(station: string | null): void {
+    this.accountsAsked = new AccountsAsk(station);
   }
 
   showAgents(open: boolean): void {
