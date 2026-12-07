@@ -76,7 +76,7 @@ class Radio private constructor(context: Context) : DeskHost {
     /// What he has attached and not yet sent, in the order he picked it (Attach.kt).
     val tray = androidx.compose.runtime.mutableStateListOf<TrayItem>()
     /// The tray's files that went with a message, until the desk lets go of them.
-    private val sentFiles = mutableListOf<String>()
+    private val sentFiles = mutableListOf<TrayItem>()
     fun trayChange(id: String, edit: (TrayItem) -> TrayItem) { tray.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.let { tray[it] = edit(tray[it]) } }
     /// Run on the main thread.
     fun post(block: () -> Unit) { main.post(block) }
@@ -135,12 +135,13 @@ class Radio private constructor(context: Context) : DeskHost {
     /// the phone while the desk still holds it for that message, and are deleted after.
     private fun letGoOfSent(v: DeskView) {
         if (tray.isEmpty() && sentFiles.isEmpty()) return
-        val sent = tray.filter { item -> v.uploads.none { it.id == item.id } }
-        if (sent.isNotEmpty()) { tray.removeAll(sent); sentFiles += sent.map { it.id } }
-        val done = sentFiles.filter { it !in v.held }
+        // one the desk never took stays in the tray, saying why
+        val sent = tray.filter { item -> item.id != null && v.uploads.none { it.id == item.id } }
+        if (sent.isNotEmpty()) { tray.removeAll(sent); sentFiles += sent }
+        val done = sentFiles.filter { it.id !in v.held }
         if (done.isEmpty()) return
         sentFiles -= done.toSet()
-        background { done.forEach { File(AirbandApp.instance.cacheDir, "attach/$it").deleteRecursively() } }
+        background { done.forEach { File(AirbandApp.instance.cacheDir, "attach/${it.key}").deleteRecursively() } }
     }
 
     /// Picture id to the file the core fetched it into (Media.kt).
