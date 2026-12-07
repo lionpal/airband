@@ -5,7 +5,7 @@
 # into the core whole as the downloaded ones are.
 #   scripts/build-onnxruntime-harmony.sh <folder>
 # leaves <folder>/arm64-v8a, which scripts/build-harmony.sh links when ORT_OHOS=<folder>.
-# Takes 20 minutes or more. Needs: git, perl, and the OpenHarmony SDK's native part (OHOS_NDK_HOME: its `native`
+# Takes about 5 minutes on 24 threads. Needs: git, perl, and the OpenHarmony SDK's native part (OHOS_NDK_HOME: its `native`
 # folder, with llvm, sysroot, and CMake and Ninja in build-tools).
 set -e
 [ -n "$1" ] || { echo "usage: $0 <folder>" >&2; exit 1; }
