@@ -33,6 +33,12 @@ const PART_SEARCH: usize = 10 * 16_000;
 
 impl Engine for PhononOnnx {
     fn load(&self, folder: &Path, _: &Model) -> Result<Box<dyn Loaded>, Trouble> {
+        Ok(Box::new(Phonon::load(folder, On::BEST)?))
+    }
+}
+
+impl Phonon {
+    fn load(folder: &Path, on: On) -> Result<Phonon, Trouble> {
         let read = |name: &str| airband_io::files::read_bytes(&folder.join(name)).map_err(|e| Trouble::engine(format!("{name}: {e}")))?.ok_or_else(|| Trouble::engine(format!("{name} is not there")));
         let numbers = read(NUMBERS)?;
         let records = fermion::records(&numbers).map_err(|why| Trouble::engine(format!("{NUMBERS}: {why}")))?;
@@ -50,16 +56,75 @@ impl Engine for PhononOnnx {
         drop(numbers);
         let model = onnx::with_initializers(&read(GRAPH)?, &planes).map_err(|why| Trouble::engine(format!("{GRAPH}: {why}")))?;
         drop(planes);
-        let encoder = Session::builder(environment()?).and_then(|b| b.with_intra_threads(threads())?.commit_from_memory(&model)).map_err(Trouble::engine)?;
-        Ok(Box::new(Phonon { encoder, decoder, mel: mel::Mel::new() }))
+        let encoder = encoder(&model, on)?;
+        Ok(Phonon { encoder, decoder, mel: mel::Mel::new() })
     }
+}
+
+/// What the encoder is run on: the CPU, or the device's GPU through ONNX Runtime's WebGPU (Vulkan underneath on
+/// Android), which has a kernel of its own for the 2-bit layers. Android's Neural Networks API is no use here: it
+/// takes no graph whose length is not fixed, nor these layers, and was left with 4 of the graph's 1929 nodes.
+#[derive(Clone, Copy, PartialEq, Debug)]
+#[cfg_attr(not(test), allow(dead_code, reason = "which is made depends on the build"))]
+enum On {
+    Cpu,
+    Gpu,
+}
+
+impl On {
+    #[cfg(feature = "phonon-onnx-webgpu")]
+    const BEST: On = On::Gpu;
+    #[cfg(not(feature = "phonon-onnx-webgpu"))]
+    const BEST: On = On::Cpu;
+}
+
+/// The encoder's session, on `on` if it can be, else on the CPU: a device whose GPU will not take the graph, or
+/// fails on it, reads as one without a GPU at all.
+fn encoder(model: &[u8], on: On) -> Result<Session, Trouble> {
+    let cpu = || Session::builder(environment()?).and_then(|b| b.with_intra_threads(threads())?.commit_from_memory(model)).map_err(Trouble::engine);
+    if on == On::Cpu {
+        return cpu();
+    }
+    match on_gpu(model) {
+        Ok(s) => Ok(s),
+        Err(why) => {
+            crate::log::line(format_args!("the listening model is on the CPU: the GPU did not take it ({why})"));
+            cpu()
+        }
+    }
+}
+
+/// The encoder's session on the GPU, tried once on a second of quiet before it is trusted: a driver that fails,
+/// fails here and not on his words.
+#[cfg(feature = "phonon-onnx-webgpu")]
+fn on_gpu(model: &[u8]) -> Result<Session, String> {
+    let gpu = ort::ep::WebGPU::default().build().error_on_failure();
+    let mut session = Session::builder(environment().map_err(|t| format!("{t:?}"))?)
+        .and_then(|b| b.with_intra_threads(threads())?.with_execution_providers([gpu])?.commit_from_memory(model))
+        .map_err(|e| e.to_string())?;
+    let quiet = ort::value::Tensor::from_array(([1usize, 100, mel::BANDS], vec![0f32; 100 * mel::BANDS])).map_err(|e| e.to_string())?;
+    session.run(ort::inputs!["features" => quiet]).map_err(|e| e.to_string())?;
+    Ok(session)
+}
+
+#[cfg(not(feature = "phonon-onnx-webgpu"))]
+fn on_gpu(_: &[u8]) -> Result<Session, String> {
+    Err("this build does not have it".into())
 }
 
 /// ONNX Runtime's environment, made once for the app: telemetry off, as nothing about what he says leaves the
 /// computer.
 fn environment() -> Result<&'static ort::environment::Environment, Trouble> {
     static ENV: std::sync::OnceLock<Result<ort::environment::Environment, String>> = std::sync::OnceLock::new();
-    ENV.get_or_init(|| ort::init().with_name("airband").with_telemetry(false).build().map_err(|e| e.to_string())).as_ref().map_err(Trouble::engine)
+    ENV.get_or_init(|| ort::init().with_name("airband").with_telemetry(false).with_logger(std::sync::Arc::new(said)).build().map_err(|e| e.to_string())).as_ref().map_err(Trouble::engine)
+}
+
+/// What ONNX Runtime says, to the core's log when it is a warning or a fault (why the GPU did not take the graph,
+/// or part of it): the rest is noise. A test with PHONON_ONNX_LOG set keeps all of it.
+fn said(level: ort::logging::LogLevel, _: &str, _: &str, _: &str, message: &str) {
+    if level >= ort::logging::LogLevel::Warning || (cfg!(test) && std::env::var_os("PHONON_ONNX_LOG").is_some()) {
+        crate::log::line(format_args!("onnx runtime: {message}"));
+    }
 }
 
 /// How many threads a reading uses: one a core (half the threads the system counts, each core running two), the
@@ -163,17 +228,25 @@ mod tests {
     fn phonon_onnx_hears() {
         let dir = std::env::var("PHONON_ONNX_DIR").expect("PHONON_ONNX_DIR");
         let began = std::time::Instant::now();
-        // what it loads is all in the folder: the row says nothing it reads
-        let m = Model { kind: "phonon".into(), name: "Phonon".into(), short: String::new(), job: airband_core::providers::Job::Ears, engine: "phonon-onnx".into(), version: "1".into(), base: String::new(), files: Vec::new(), by_arch: None, voices: Vec::new(), usual_voice: String::new(), credit: String::new(), with: Default::default() };
-        let mut loaded = PhononOnnx.load(Path::new(&dir), &m).unwrap_or_else(|e| panic!("{e:?}"));
-        println!("loaded in {:.1} s", began.elapsed().as_secs_f32());
+        // PHONON_ONNX_ON says what to run it on: cpu or gpu (the build's own choice when unset)
+        let on = match std::env::var("PHONON_ONNX_ON").as_deref() {
+            Ok("cpu") => On::Cpu,
+            Ok("gpu") => On::Gpu,
+            _ => On::BEST,
+        };
+        let mut loaded = Phonon::load(Path::new(&dir), on).unwrap_or_else(|e| panic!("{e:?}"));
+        println!("loaded on {on:?} in {:.1} s", began.elapsed().as_secs_f32());
         for case in std::env::var("PHONON_ONNX_WAV").expect("PHONON_ONNX_WAV").split(';') {
             let (wav, want) = case.split_once('=').expect("<wav>=<words>");
             let pcm = data(&airband_io::files::read_bytes(Path::new(wav)).unwrap().expect("the recording is there"));
             let seconds = pcm.len() as f32 / 32_000.0;
             let at = std::time::Instant::now();
-            let heard = loaded.hear(&|_, _, _, _| None, pcm).unwrap();
-            println!("{wav}: {seconds:.1} s of sound in {:.2} s: {heard}", at.elapsed().as_secs_f32());
+            let heard = loaded.hear(&|_, _, _, _| None, pcm.clone()).unwrap();
+            let first = at.elapsed().as_secs_f32();
+            // again, as the core reads a recording again and again while he talks
+            let at = std::time::Instant::now();
+            loaded.hear(&|_, _, _, _| None, pcm).unwrap();
+            println!("{wav}: {seconds:.1} s of sound in {first:.2} s, then {:.2} s: {heard}", at.elapsed().as_secs_f32());
             assert_eq!(heard, want);
         }
     }
