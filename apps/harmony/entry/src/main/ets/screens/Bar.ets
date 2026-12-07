@@ -349,12 +349,17 @@ export struct Bar {
   typingRow() {
     Row({ space: 10 }) {
       Stack() {
-        Glyph($r('app.media.ic_add'), 24, this.showQuick ? Palette.ground : Palette.ink)
+        // an icon's tint is not redrawn when it changes on HarmonyOS: each look is its own node
+        if (this.showQuick) {
+          Row().width(22).height(3).borderRadius(1.5).backgroundColor(Palette.ground).rotate({ angle: 45 })
+          Row().width(22).height(3).borderRadius(1.5).backgroundColor(Palette.ground).rotate({ angle: -45 })
+        } else {
+          Glyph($r('app.media.ic_add'), 24, Palette.ink)
+        }
       }
       .width(54)
       .height(54)
       .borderRadius(27)
-      .rotate({ angle: this.showQuick ? 45 : 0 })
       .backgroundColor(this.showQuick ? Palette.ink : Palette.field)
       .onClick(() => {
         this.showQuick = !this.showQuick;
@@ -377,8 +382,11 @@ export struct Bar {
           MicRing({ readying: this.view!.micReadying, side: 62, stroke: 3 })
         }
         Stack() {
-          Glyph(this.draft.trim().length == 0 ? $r('app.media.ic_mic') : $r('app.media.ic_arrow_up'), 26,
-            this.draft.trim().length == 0 ? Palette.ink : Palette.ground)
+          if (this.draft.trim().length == 0) {
+            Glyph($r('app.media.ic_mic'), 26, Palette.ink)
+          } else {
+            Glyph($r('app.media.ic_arrow_up'), 26, Palette.ground)
+          }
         }
         .width(54)
         .height(54)
@@ -421,8 +429,11 @@ export struct Bar {
       // reading aloud, hands free: as large as the microphone beside it. Green while it is on
       Stack() {
         Stack() {
-          Glyph(this.view!.calling ? $r('app.media.ic_volume_up') : $r('app.media.ic_volume_off'), 34,
-            this.view!.calling ? Palette.ground : Palette.ink)
+          if (this.view!.calling) {
+            Glyph($r('app.media.ic_volume_up'), 34, Palette.ground)
+          } else {
+            Glyph($r('app.media.ic_volume_off'), 34, Palette.ink)
+          }
         }
         .width(88)
         .height(88)
@@ -448,8 +459,13 @@ export struct Bar {
           Circle().width(104).height(104).fill(alpha(Palette.signal, 0.25))
         }
         Stack() {
-          Glyph(this.listening() ? $r('app.media.ic_arrow_up') : $r('app.media.ic_mic'), 38,
-            !this.view!.micOpens && !this.listening() ? Palette.soft : Palette.ground)
+          if (this.listening()) {
+            Glyph($r('app.media.ic_arrow_up'), 38, Palette.ground)
+          } else if (!this.view!.micOpens) {
+            Glyph($r('app.media.ic_mic'), 38, Palette.soft)
+          } else {
+            Glyph($r('app.media.ic_mic'), 38, Palette.ground)
+          }
         }
         .width(88)
         .height(88)
@@ -549,6 +565,26 @@ export struct Bar {
                 this.radio!.pick(null);
               }
             })
+          }
+          // the keyboard is up: a way to put it down, at the far right above the button that sends. Not over a
+          // list that is open above the box
+          if (this.view.commands === null && this.view.mentions === null && !this.showQuick) {
+            Row() {
+              Blank()
+              Stack() {
+                Glyph($r('app.media.ic_keyboard_hide'), 20, Palette.ink)
+              }
+              .width(44)
+              .height(44)
+              .borderRadius(22)
+              .backgroundColor(frosted(0.8))
+              .accessibilityText('Hide the keyboard')
+              .onClick(() => {
+                this.typingOpen = false;
+              })
+            }
+            .width('100%')
+            .padding({ right: 13 })
           }
           this.typingRow()
         } else {
