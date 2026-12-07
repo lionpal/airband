@@ -50,6 +50,8 @@ sealed partial class FeedPanel : Grid
         HookArchived(composer);
         // the chat's top, foot and panels (FeedTop.cs)
         Around();
+        // at most as wide as it reads well, in a wide window (FeedWidth.cs)
+        HookWidth(composer);
         // where he is in each chat, and the way back to its newest line (FeedPlace.cs)
         HookPlace();
         HookTakes();

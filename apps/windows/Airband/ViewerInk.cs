@@ -1,6 +1,7 @@
-// The pen in the picture viewer, as the Mac's Pictures.swift has it: a picture (not a video) the app has a file of
-// can be drawn on. With the pen on, that picture alone is shown to draw on (Ink.cs); Done puts the picture with his
-// lines in the tray, for his next message, and the viewer closes.
+// The pen in the picture viewer, as the Mac's Pictures.swift has it: any picture (not a video) the app has a file
+// of, an agent's or his own, can be drawn on. With the pen on, that picture alone is shown to draw on (Ink.cs); Done
+// puts the picture with his lines in the tray, for his next message, and the viewer closes. Its microphone and
+// keyboard start his message about it, as the viewer's do.
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using uniffi.airband_radio;
@@ -11,14 +12,11 @@ sealed partial class Viewer
 {
     Button? inkButton;
 
-    /// Top left: the pen.
+    /// In the bar above the picture, on the left: the pen.
     FrameworkElement InkArea()
     {
         var words = AirbandRadioMethods.InkWords();
         inkButton = Round("", words.Draw, Ink);
-        inkButton.HorizontalAlignment = HorizontalAlignment.Left;
-        inkButton.VerticalAlignment = VerticalAlignment.Top;
-        inkButton.Margin = new Thickness(14, 56, 0, 0);
         inkButton.Visibility = Visibility.Collapsed;
         return inkButton;
     }
@@ -34,6 +32,7 @@ sealed partial class Viewer
     void Ink()
     {
         if (Drawable is not { } path || InkScreen.ToTray is not { } toTray) return;
-        InkScreen.Open(radio, path, XamlRoot, drawing: true, drawn => { toTray(drawn); close(); });
+        InkScreen.Open(radio, path, XamlRoot, drawing: true, drawn => { toTray(() => Task.FromResult<byte[]?>(drawn), m.Id); close(); },
+            reply: (talk, drawn) => Reply(talk, drawn));
     }
 }

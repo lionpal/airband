@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// The docs held to it: the repository's own pages, and the site's page on how it works.
-const DOCS: &[&str] = &["README.md", "ARCHITECTURE.md", "docs/protocols.md", "docs/state.md", "docs/what-tools-record.md", "site/architecture.html"];
+const DOCS: &[&str] = &["README.md", "ARCHITECTURE.md", "docs/protocols.md", "docs/compatibility.md", "docs/state.md", "docs/what-tools-record.md", "site/architecture.html"];
 
 /// Names written like paths that are not the repository's: files airband keeps on his computer, or another tool's.
 // and the names of other tools' protocol methods, written with a slash (Codex's app-server, ACP)

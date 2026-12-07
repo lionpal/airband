@@ -122,7 +122,7 @@ pub struct SettingsQuery {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentSettings {
     pub agent: crate::ids::AgentId,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::radio::tolerant::list")]
     pub settings: Vec<Setting>,
 }
 

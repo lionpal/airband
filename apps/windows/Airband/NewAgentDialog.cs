@@ -103,6 +103,23 @@ sealed class NewAgentDialog
         radio.Changed -= Known;
     }
 
+    /// The agent it started, once it shows up in its team: its chat opens, as on the Mac. Given up on after a few
+    /// minutes, when it never came.
+    static void OpenWhenHere(Radio radio, string room, HashSet<string> before)
+    {
+        var until = DateTime.UtcNow.AddMinutes(3);
+        void Arrived()
+        {
+            if (DateTime.UtcNow > until) { radio.Changed -= Arrived; return; }
+            if (radio.View?.Rooms.FirstOrDefault(r => r.Id == room)?.Members.FirstOrDefault(m => !before.Contains(m.Id)) is not { } agent) return;
+            radio.Changed -= Arrived;
+            radio.Look(room, agent.Id);
+            GridShown.On = false;
+        }
+        radio.Changed += Arrived;
+        Arrived();
+    }
+
     static string f2(DeskNewAgentCard card) => card.Folder is { Make: true } f ? f.Name : card.Team;
 
     /// What the computer will call the team: the core names it by the computer's own rule.
@@ -450,6 +467,7 @@ sealed class NewAgentDialog
         // the team's name as the core cleans it: also what a new folder is called
         // only what he changed for this agent: a setting left out is started with his default
         var chosen = new Dictionary<string, string>(picks);
+        var before = (radio.View?.Rooms ?? []).SelectMany(r => r.Members).Select(m => m.Id).ToHashSet();
         radio.Ask("The agent did not start.", () => radio.Desk.NewTeamSet(computer.Length == 0 ? null : computer, Team, p.Folder, p.Make, tool.Length == 0 ? null : tool, chosen), (string? made, string? problem) =>
         {
             starting = false;
@@ -458,6 +476,7 @@ sealed class NewAgentDialog
                 radio.OpenMade();
                 GridShown.On = false;
                 dialog.Hide();
+                OpenWhenHere(radio, made, before);
             }
             else
             {

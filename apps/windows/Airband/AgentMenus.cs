@@ -203,29 +203,41 @@ sealed class AgentActions(Radio radio, Func<XamlRoot> root)
         }
     }
 
-    // A team's menu: rename it, and start another agent in it.
+    // A team's menu, as the core builds it (`DeskTeamMenu`): Rename, its colour, and a new agent in it, which opens
+    // the New agent card with the team's computer, tool and folder in place (TeamMenu.swift). On a team's row in
+    // the list (right-click) and on the team's name at the top of its chat.
 
-    public MenuFlyout TeamMenu(DeskRoom room)
+    public MenuFlyout TeamMenu(DeskRoom room) => TeamMenu(radio.Desk.TeamMenuFor(room.Id), room);
+
+    public MenuFlyout TeamMenu(DeskTeamMenu? built, DeskRoom room)
     {
         var menu = new MenuFlyout();
-        menu.Items.Add(Item(W.RenameTeam, "", () => RenameTeam(room)));
-        if (radio.View?.Online == true) menu.Items.Add(NewAgentIn(room));
-        return menu;
-    }
-
-    /// A new agent in a team, on the computer it is on: at once with one coding tool, else which tool.
-    public MenuFlyoutItemBase NewAgentIn(DeskRoom room)
-    {
-        var tools = radio.UsedTools;
-        if (radio.OnlyTool != null || tools.Length == 0) return Item(W.NewAgent, "", () => radio.NewAgent(room.Id));
-        var sub = new MenuFlyoutSubItem { Text = W.NewAgent, Icon = new FontIcon { Glyph = "" } };
-        foreach (var tool in tools)
+        foreach (var line in built?.Items ?? [])
         {
-            var t = tool;
-            var item = Item(t.Name, "", () => radio.NewAgent(room.Id, t));
-            sub.Items.Add(item);
+            switch (line)
+            {
+                case DeskTeamMenuItem.Rename:
+                    menu.Items.Add(Item(W.RenameTeam, "", () => RenameTeam(room)));
+                    break;
+                case DeskTeamMenuItem.Colour colour:
+                    var sub = new MenuFlyoutSubItem { Text = W.Colour, Icon = new FontIcon { Glyph = "" } };
+                    foreach (var choice in colour.Choices)
+                    {
+                        var place = choice.Place;
+                        var named = AirbandRadioMethods.TeamColourName(place);
+                        // each drawn in its own colour, the one the team has checked
+                        var item = new RadioMenuFlyoutItem { Text = named, GroupName = "team colour", IsChecked = choice.Chosen, Icon = new FontIcon { Glyph = "", Foreground = Palette.Brush(Palette.Team(place)) } };
+                        item.Click += (_, _) => radio.RecolourTeam(room.Id, place);
+                        sub.Items.Add(item);
+                    }
+                    menu.Items.Add(sub);
+                    break;
+                case DeskTeamMenuItem.NewAgent:
+                    menu.Items.Add(Item(W.NewAgent, "", () => NewAgentDialog.Open(radio, this, room.Id)));
+                    break;
+            }
         }
-        return sub;
+        return menu;
     }
 
     /// The "+" at the end of a team's row: a new agent in that team.

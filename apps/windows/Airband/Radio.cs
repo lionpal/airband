@@ -103,7 +103,7 @@ sealed partial class Radio : DeskHost
         front = on;
         if (!on) return;
         CheckClipboard();
-        // he is looking at the app: what the notifications said is in front of him
+        // he is looking at the app: the call's banners come down; his notifications stay as his history
         Notices.Clear();
         Refresh();
         Task.Run(Desk.Wake);

@@ -128,15 +128,22 @@ struct AgentsMenu: View {
                             if agent.renames {
                                 Button { newName = agent.callsign; naming = agent } label: { Label("Rename", systemImage: "pencil") }
                             }
-                            ForEach(model.view.rooms.filter { agent.moveTo.contains($0.id) }, id: \.id) { other in
-                                Button("Move to \(other.name)") { model.moveAgent(agent, to: .room(room: other.id)) }
-                            }
-                            if !agent.cannotMove.isEmpty { Text(agent.cannotMove) }
-                            // its whole session to another of his computers: asked first, with its work or without
-                            ForEach(agent.moveToComputers, id: \.id) { c in
-                                Button { movingTo = ComputerMove(agent: agent, to: c) } label: { Label("Move to \(c.name)", glyph: RadioModel.glyph(c.picture)) }
-                            }
-                            Button { newTeam = ""; founding = agent } label: { Label("New team", systemImage: "plus") }
+                            // the teams and computers it can go to, in one submenu so the menu stays short
+                            Menu {
+                                ForEach(model.view.rooms.filter { agent.moveTo.contains($0.id) }, id: \.id) { other in
+                                    Button(other.name) { model.moveAgent(agent, to: .room(room: other.id)) }
+                                }
+                                Button { newTeam = ""; founding = agent } label: { Label("New team", systemImage: "plus") }
+                                // its whole session to another of his computers: asked first, with its work or without
+                                if !agent.moveToComputers.isEmpty {
+                                    Section("To another computer") {
+                                        ForEach(agent.moveToComputers, id: \.id) { c in
+                                            Button { movingTo = ComputerMove(agent: agent, to: c) } label: { Label(c.name, glyph: RadioModel.glyph(c.picture)) }
+                                        }
+                                    }
+                                }
+                                if !agent.cannotMove.isEmpty { Text(agent.cannotMove) }
+                            } label: { Label("Move to", systemImage: "arrow.right.square") }
                             if !agent.held && !agent.beingTakenOver {
                                 Button { taking = agent } label: { Label("Take over from the terminal", systemImage: "arrow.down.to.line") }
                             }

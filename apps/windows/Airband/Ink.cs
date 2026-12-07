@@ -21,8 +21,9 @@ sealed partial class InkScreen : Grid
     static readonly InkWords Words = AirbandRadioMethods.InkWords();
     static readonly InkColour[] Colours = [.. AirbandRadioMethods.InkColours()];
 
-    /// A picture drawn on in the chat: the picture with his lines, for the tray (the chat's FeedPanel sets it).
-    public static Action<byte[]>? ToTray;
+    /// A picture from the chat for the tray, as if he had picked it: how to read it (with his lines, when he drew),
+    /// and the message it came from, whose computer it goes to (the chat's FeedPanel sets it).
+    public static Action<Func<Task<byte[]?>>, string?>? ToTray;
 
     readonly Radio radio;
     readonly string path;
@@ -49,11 +50,12 @@ sealed partial class InkScreen : Grid
     readonly Button undo = new();
     readonly Button doneButton = new();
 
-    InkScreen(Radio radio, string path, bool drawing, Action<byte[]> done)
+    InkScreen(Radio radio, string path, bool drawing, Action<byte[]> done, Action<bool, byte[]?>? reply)
     {
         this.radio = radio;
         this.path = path;
         this.done = done;
+        this.reply = reply;
         Background = Palette.Brush(Colors.Black);
         IsTabStop = true;
         AutomationProperties.SetAutomationId(this, "markup");
@@ -102,6 +104,9 @@ sealed partial class InkScreen : Grid
         right.Children.Add(shut);
         Children.Add(right);
 
+        // from the viewer: the microphone and the keyboard under the picture, as there (InkReply.cs)
+        if (reply != null) AddReplyBar();
+
         Key(VirtualKey.Z, VirtualKeyModifiers.Control, Undo);
         Key(VirtualKey.Enter, VirtualKeyModifiers.None, () => { if (lines.Count > 0) Finish(); });
         Pen(drawing);
@@ -109,10 +114,11 @@ sealed partial class InkScreen : Grid
     }
 
     /// The picture in `path` over the whole window. `drawing`: the pen is on from the start. `done` takes the
-    /// picture with his lines, as JPEG.
-    public static void Open(Radio radio, string path, XamlRoot root, bool drawing, Action<byte[]> done, Action? closed = null)
+    /// picture with his lines, as JPEG. `reply`, from the viewer: the microphone (true) or the keyboard under it,
+    /// with the picture and his lines when he drew.
+    public static void Open(Radio radio, string path, XamlRoot root, bool drawing, Action<byte[]> done, Action? closed = null, Action<bool, byte[]?>? reply = null)
     {
-        var screen = new InkScreen(radio, path, drawing, done);
+        var screen = new InkScreen(radio, path, drawing, done, reply);
         screen.close = Overlay.Cover(root, screen, closed);
     }
 

@@ -64,6 +64,7 @@ impl PeerLine {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeerThread {
     pub id: String,
+    #[serde(deserialize_with = "crate::radio::tolerant::list")]
     pub turns: Vec<PeerTurn>,
 }
 
@@ -83,7 +84,8 @@ pub struct PeerTurn {
     pub answer: bool,
     /// Its words, whole.
     pub text: String,
-    /// Where its task stands now.
+    /// Where its task stands now. A state a later tower knows and this build does not reads as under way.
+    #[serde(deserialize_with = "under_way_if_not_known")]
     pub state: PeerState,
 }
 
@@ -93,6 +95,13 @@ pub struct PeerTurn {
 pub struct PeerParty {
     pub computer: String,
     pub agent: String,
+}
+
+/// A [`PeerState`], or [`PeerState::Working`] for one this build does not know. Read here rather than marked on
+/// the enum: `#[serde(other)]` would have to move it to the end, and its order is part of the app's bindings.
+fn under_way_if_not_known<'de, D: serde::Deserializer<'de>>(d: D) -> Result<PeerState, D::Error> {
+    let said = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(said).unwrap_or(PeerState::Working))
 }
 
 /// Where a task between two computers stands, as his phone says it.

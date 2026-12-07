@@ -37,6 +37,8 @@ pub const TRANSFER_MOST: u64 = 1024 * 1024 * 1024;
 pub enum FileKind {
     Picture,
     Video,
+    /// Also what a kind a later build knows and this one does not reads as: a file, shown by its name.
+    #[serde(other)]
     File,
 }
 

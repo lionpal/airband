@@ -13,7 +13,7 @@ set -eu
 # signature holds and the list names it. Never a checksum airband.dev serves on its own: whoever took the server
 # could change that with the file. Before there was a key this says unset, and the published checksum is all that
 # is checked.
-release_key=unset
+release_key=8HeTpnIQnw2iEOwgSyqGGXffsReRsGz2EnNu0IPF4s8=
 site=https://airband.dev
 
 main() {

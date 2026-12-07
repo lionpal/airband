@@ -22,8 +22,10 @@ pub enum AccountIdentity {
     },
     /// An API key: its fingerprint, and its last four characters to show.
     Key { fingerprint: String, last4: String },
-    /// Nothing the tool records says who it is.
+    /// Nothing the tool records says who it is. A kind a later tower knows and this build does not reads as
+    /// this: an account it cannot match with another.
     #[default]
+    #[serde(other)]
     None,
 }
 
