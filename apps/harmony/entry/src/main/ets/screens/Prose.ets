@@ -21,6 +21,8 @@ export struct Spans {
   @Param colour: string = Palette.ink;
   @Param base: string = Inter.regular;
   @Param lines: number = -1;
+  /** He can hold it to select and copy its words. */
+  @Param selectable: boolean = false;
 
   build() {
     Text() {
@@ -38,6 +40,7 @@ export struct Spans {
     .lineHeight(this.textSize + 5)
     .maxLines(this.lines > 0 ? this.lines : 100000)
     .textOverflow({ overflow: TextOverflow.Ellipsis })
+    .copyOption(this.selectable ? CopyOptions.LocalDevice : CopyOptions.None)
   }
 }
 
@@ -61,9 +64,10 @@ export struct Prose {
   @Param text: string = '';
   @Param textSize: number = 17;
   @Param colour: string = Palette.ink;
+  @Param selectable: boolean = false;
 
   build() {
-    Blocks({ blocks: prose(this.text), textSize: this.textSize, colour: this.colour })
+    Blocks({ blocks: prose(this.text), textSize: this.textSize, colour: this.colour, selectable: this.selectable })
   }
 }
 
@@ -72,18 +76,20 @@ struct Blocks {
   @Param blocks: Array<ProseBlock> = [];
   @Param textSize: number = 17;
   @Param colour: string = Palette.ink;
+  @Param selectable: boolean = false;
 
   build() {
     Column({ space: 10 }) {
       ForEach(this.blocks, (b: ProseBlock) => {
         if (b instanceof ProseBlock_Paragraph) {
-          Spans({ spans: (b as ProseBlock_Paragraph).spans, textSize: this.textSize, colour: this.colour })
+          Spans({ spans: (b as ProseBlock_Paragraph).spans, textSize: this.textSize, colour: this.colour, selectable: this.selectable })
         } else if (b instanceof ProseBlock_Heading) {
           Spans({
             spans: (b as ProseBlock_Heading).spans,
             textSize: this.textSize + Math.max(0, 4 - (b as ProseBlock_Heading).level),
             colour: this.colour,
-            base: Inter.bold
+            base: Inter.bold,
+            selectable: this.selectable
           })
         } else if (b instanceof ProseBlock_List) {
           ListBlock({ list: b as ProseBlock_List, textSize: this.textSize, colour: this.colour })
@@ -93,6 +99,7 @@ struct Blocks {
               .fontFamily('monospace')
               .fontSize(this.textSize - 3)
               .fontColor(Palette.soft)
+              .copyOption(this.selectable ? CopyOptions.LocalDevice : CopyOptions.None)
           }
           .scrollable(ScrollDirection.Horizontal)
           .scrollBar(BarState.Off)
@@ -102,7 +109,7 @@ struct Blocks {
           .borderRadius(10)
         } else if (b instanceof ProseBlock_Quote) {
           Row() {
-            Blocks({ blocks: (b as ProseBlock_Quote).blocks, textSize: this.textSize, colour: Palette.soft })
+            Blocks({ blocks: (b as ProseBlock_Quote).blocks, textSize: this.textSize, colour: Palette.soft, selectable: this.selectable })
           }
           .padding({ left: 12 })
           .border({ width: { left: 3 }, color: Palette.raised })
