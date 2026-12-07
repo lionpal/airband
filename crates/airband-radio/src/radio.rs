@@ -198,6 +198,25 @@ pub fn answer_notice(outcome: Option<AnswerOutcome>, callsign: Option<String>, t
     Some(AnswerNotice { title, body: format!("{said}{why}") })
 }
 
+/// Two lines under one number: the tower that gave both forgot the first.
+fn forgot<'a>(lines: impl Iterator<Item = (u64, &'a str)>) -> bool {
+    let mut by_seq: std::collections::HashMap<u64, &str> = std::collections::HashMap::new();
+    lines.into_iter().any(|(seq, id)| by_seq.insert(seq, id).is_some_and(|was| was != id))
+}
+
+#[cfg(test)]
+mod forgot_tests {
+    #[test]
+    fn a_number_given_to_two_lines_means_the_tower_forgot_the_first() {
+        use super::forgot;
+        assert!(!forgot([(1, "a"), (2, "b"), (3, "c")].into_iter()));
+        // the same line again, replaced by its current form, is not forgetting
+        assert!(!forgot([(1, "a"), (2, "b"), (2, "b")].into_iter()));
+        // lines 1654 on were kept in memory and lost; their numbers were given again
+        assert!(forgot([(1653, "x"), (1654, "lost"), (1655, "lost too"), (1654, "new")].into_iter()));
+    }
+}
+
 #[cfg(test)]
 mod notice_tests {
     use super::*;
@@ -534,6 +553,14 @@ impl Radio {
             s.history.sort_by_key(|m| m.seq);
             let extra = s.history.len().saturating_sub(HISTORY_KEEP);
             s.history.drain(..extra);
+            // the tower forgot lines it had given (kept only in memory, then restarted) and gave their numbers
+            // to new ones: what is kept here is no longer its chat. Start over from what it has now, so lines it
+            // no longer has are not shown for ever, after everything else
+            if forgot(s.history.iter().map(|m| (m.seq, m.id.as_str()))) {
+                s.history.clear();
+                s.after = 0;
+                s.rev = 0;
+            }
         });
         let (reading, reads_failed) = (feed.reading.clone(), feed.reads_failed);
         Ok(Followed { chat: chat_feed(feed), reading, reads_failed })
