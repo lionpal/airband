@@ -145,7 +145,8 @@ final class ChatUITests: DemoTestCase {
     private let agent = "demo-shop-1"
 
     /// The half button on the left edge, which is there only in a team's or an agent's chat.
-    private var edgeBack: XCUIElement { app.buttons["Back"] }
+    /// The way back to all the teams, at the top left of a team's or agent's chat.
+    private var edgeBack: XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "All teams")).firstMatch }
 
     private var box: XCUIElement {
         let field = app.textFields.firstMatch
@@ -199,12 +200,12 @@ final class ChatUITests: DemoTestCase {
         XCTAssert(inView, "the newest message (bottom at \(newestBottom)) is under the text box (top at \(box.frame.minY)) or the keyboard (top at \(keyboard.frame.minY))")
     }
 
-    func testEdgeButtonGoesBackToEveryone() {
+    func testTopBackGoesBackToEveryone() {
         openAgent()
         edgeBack.tap()
-        XCTAssert(everyone.waitForExistence(timeout: 5), "the half button did not go back to everyone's chat")
+        XCTAssert(everyone.waitForExistence(timeout: 5), "the back button did not go back to everyone's chat")
         XCTAssert(everyone.isSelected, "everyone's chip is not the one chosen")
-        XCTAssertFalse(edgeBack.exists, "the half button is still there on everyone's chat")
+        XCTAssertFalse(edgeBack.exists, "the back button is still there on everyone's chat")
     }
 
     func testSwipeFromTheLeftGoesBackToEveryone() {
@@ -462,7 +463,7 @@ final class PictureUITests: DemoTestCase {
     /// of the picture and of his words' bubble, once both are on the screen.
     private func sent(_ shape: String) -> (picture: CGRect, words: CGRect) {
         launch(["-airband.devPicture", shape, "-airband.devLook", "demo-shop-1"])
-        XCTAssert(app.buttons["Back"].waitForExistence(timeout: 20), "the agent's chat did not open")
+        XCTAssert(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "All teams")).firstMatch.waitForExistence(timeout: 20), "the agent's chat did not open")
         app.buttons["Type"].tap()
         let field = app.textFields.firstMatch
         let box = field.waitForExistence(timeout: 5) ? field : app.textViews.firstMatch
@@ -604,7 +605,7 @@ final class AgentPictureUITests: DemoTestCase {
     /// The demo's shop agent's chat, its newest line with a screenshot it sent, opened full screen.
     private func open() {
         launch(["-airband.devAgentPicture", "demo-shop-1", "-airband.devLook", "demo-shop-1"])
-        XCTAssert(app.buttons["Back"].waitForExistence(timeout: 20), "the agent's chat did not open")
+        XCTAssert(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "All teams")).firstMatch.waitForExistence(timeout: 20), "the agent's chat did not open")
         let picture = app.buttons.matching(NSPredicate(format: "label == 'Picture. Opens full screen.'")).firstMatch
         XCTAssert(picture.waitForExistence(timeout: 10), "the agent's line shows no picture")
         for _ in 0..<10 where !viewer.exists {
@@ -1055,7 +1056,8 @@ final class NewAgentCardUITests: DemoTestCase {
 /// finger as it moves up or down, the keyboard going down with it) once left the chat pulled part way to the right,
 /// everyone's showing dimmed beside it, and nothing on screen answering.
 final class EdgeSwipeUITests: DemoTestCase {
-    private var edgeBack: XCUIElement { app.buttons["Back"] }
+    /// The way back to all the teams, at the top left of a team's or agent's chat.
+    private var edgeBack: XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "All teams")).firstMatch }
     private var box: XCUIElement {
         let field = app.textFields.firstMatch
         return field.exists ? field : app.textViews.firstMatch

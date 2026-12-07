@@ -620,16 +620,6 @@ extension FeedView {
                     .shadow(color: .black.opacity(backDrag > 0 ? 0.35 : 0), radius: 12, x: -4)
                     .offset(x: backDrag)
             }
-            // back with one tap of the thumb holding the phone: half a button hanging off the middle of the left
-            // edge, see-through, so it covers almost nothing. It goes as a swipe back does
-            // A Mac has a pointer and keys instead: the way back is in the window's toolbar, and Command-[
-            #if os(iOS)
-            .overlay {
-                if team != nil && backDrag == 0 {
-                    EdgeBack(label: "Back") { goBack() }.transition(.opacity)
-                }
-            }
-            #endif
             .onAppear { chatWidth = g.size.width }
             .onChange(of: g.size.width) { _, w in chatWidth = w }
             #if DEBUG

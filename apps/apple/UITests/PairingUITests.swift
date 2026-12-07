@@ -41,9 +41,9 @@ final class PairingUITests: DemoTestCase {
     func testSettingsListsHisClientsThisOneFirst() {
         launchJoining("clients")
         openSettings()
-        let clients = app.buttons["Clients"]
-        reveal(clients)
-        clients.tap()
+        // the clients are listed in Settings itself: the last one's Disconnect in view brings them all
+        _ = app.staticTexts["iPhone (this phone)"].waitForExistence(timeout: 15)
+        reveal(app.buttons["disconnect-client-2"])
         let me = app.staticTexts["iPhone (this phone)"]
         XCTAssert(me.waitForExistence(timeout: 15), "the list does not show this phone")
         XCTAssert(app.staticTexts["PC"].exists && app.staticTexts["Mac"].exists, "the other clients are missing")
@@ -56,9 +56,9 @@ final class PairingUITests: DemoTestCase {
     func testDisconnectAsksAndNeedsTheOwner() {
         launchJoining("clients", ["-airband.devOwner", "no"])
         openSettings()
-        let clients = app.buttons["Clients"]
-        reveal(clients)
-        clients.tap()
+        // the clients are listed in Settings itself: the last one's Disconnect in view brings them all
+        _ = app.staticTexts["iPhone (this phone)"].waitForExistence(timeout: 15)
+        reveal(app.buttons["disconnect-client-2"])
         XCTAssert(app.staticTexts["PC"].waitForExistence(timeout: 15), "the list did not load")
         // this phone, then Mac, then PC
         app.buttons["disconnect-client-2"].tap()
@@ -72,9 +72,9 @@ final class PairingUITests: DemoTestCase {
     func testDisconnectWithTheOwnerRemovesIt() {
         launchJoining("clients", ["-airband.devOwner", "yes"])
         openSettings()
-        let clients = app.buttons["Clients"]
-        reveal(clients)
-        clients.tap()
+        // the clients are listed in Settings itself: the last one's Disconnect in view brings them all
+        _ = app.staticTexts["iPhone (this phone)"].waitForExistence(timeout: 15)
+        reveal(app.buttons["disconnect-client-2"])
         XCTAssert(app.staticTexts["PC"].waitForExistence(timeout: 15), "the list did not load")
         // this phone, then Mac, then PC
         app.buttons["disconnect-client-2"].tap()
@@ -116,7 +116,8 @@ final class PairingUITests: DemoTestCase {
         let add = app.buttons["Add a device"]
         reveal(add)
         XCTAssert(app.staticTexts["Devices"].exists || app.otherElements["Devices"].exists, "no Devices heading")
-        XCTAssert(app.buttons["Clients"].frame.minY < add.frame.minY, "Clients is not above Add a device")
+        // his clients are listed right there, above the way to add another
+        XCTAssert(app.buttons["disconnect-client-2"].frame.minY < add.frame.minY, "the clients are not listed above Add a device")
         add.tap()
         let invite = app.buttons["Invite a new device"]
         XCTAssert(invite.waitForExistence(timeout: 10), "Add a device has no Invite a new device")
