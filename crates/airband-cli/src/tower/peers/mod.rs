@@ -123,6 +123,10 @@ pub(super) struct State {
     limits_out: HashMap<String, Limits>,
     /// For each agent here whose turn a peer's message (or an answer to its own) started, that turn.
     turns: HashMap<String, Turn>,
+    /// Answers to an agent's own messages its tool said it would let in later, by the tool's receipt: the agent,
+    /// and the turn the answer starts once it is let in ([`settle_receipts`]). An answer has no task here to
+    /// follow it, so this is how its turn is known to be the peer's.
+    replies: HashMap<String, (String, Turn)>,
     /// Threads he stopped.
     stopped: HashSet<String>,
     waiting: Vec<Pending>,
@@ -283,7 +287,13 @@ async fn hand(app: &Arc<App>, p: Pending) -> Handed {
         }
         // its tool says later whether it lets it in: the turn is the peer's only once it has
         Ok(Took::Saying(receipt)) => {
-            app.peers.with(|st| st.turns.remove(&p.agent));
+            app.peers.with(|st| {
+                st.turns.remove(&p.agent);
+                // an answer to its own message: its turn is the peer's once the tool lets it in
+                if p.task.is_none() {
+                    st.replies.insert(receipt.clone(), (p.agent.clone(), p.turn.clone()));
+                }
+            });
             app.change().stands(&receipt, &format!("peer {receipt}"));
             Handed::Saying(receipt)
         }
@@ -333,6 +343,7 @@ fn handed(app: &App, task: &str, how: Handed) {
 /// What each tool that took a message under an id has said of it since: held at his keyboard, let in, turned
 /// away. Read from the tower's own records of those ids, never from words.
 fn settle_receipts(app: &App) {
+    settle_replies(app);
     let open: Vec<(String, String, String)> = app.peers.look(|st| st.inbound.iter().filter(|(_, t)| t.state == TaskState::Submitted).filter_map(|(id, t)| Some((id.clone(), t.receipt.clone()?, t.message.clone()))).collect());
     if open.is_empty() {
         return;
@@ -446,6 +457,7 @@ pub(super) fn turned_off(app: &Arc<App>) {
         let dropped = st.waiting.len() + st.inbound.values().filter(|t| !t.state.ended()).count();
         st.waiting.clear();
         st.turns.clear();
+        st.replies.clear();
         let rev = st.next_rev();
         for t in st.inbound.values_mut().filter(|t| !t.state.ended()) {
             t.state = TaskState::Canceled;
@@ -530,7 +542,35 @@ pub(in crate::tower) struct ToolsTold {
 /// The words that end this agent's turn now go to an agent on another computer as its answer: a message from
 /// there that it has is still being worked on, which is what [`turn_ended`] answers with them.
 pub(super) fn answering(app: &App, agent: &str) -> bool {
-    app.peers.look(|st| st.inbound.values().any(|t| t.agent.as_deref() == Some(agent) && t.state == TaskState::Working))
+    settle_replies(app);
+    // a peer's request it is working on, or a turn a peer's message started: an answer to one of its own
+    // messages among them, whose words are for that agent and never a question of his
+    app.peers.look(|st| st.turns.contains_key(agent) || st.inbound.values().any(|t| t.agent.as_deref() == Some(agent) && t.state == TaskState::Working))
+}
+
+/// The answers to agents' own messages whose tools have said by now whether they let them in: one let in starts
+/// that agent's turn as the peer's; one turned away starts nothing.
+fn settle_replies(app: &App) {
+    let open: Vec<String> = app.peers.look(|st| st.replies.keys().cloned().collect());
+    if open.is_empty() {
+        return;
+    }
+    let settled: Vec<(String, bool)> = {
+        let inner = app.read();
+        open.into_iter().filter(|r| inner.handing(r).is_none()).map(|r| {
+            let away = inner.settled(&r).is_some_and(|s| s.is_err());
+            (r, !away)
+        }).collect()
+    };
+    app.peers.with(|st| {
+        for (receipt, let_in) in settled {
+            if let Some((agent, turn)) = st.replies.remove(&receipt)
+                && let_in
+            {
+                st.turns.insert(agent, turn);
+            }
+        }
+    });
 }
 
 /// His radio's own words started a turn of this agent's: that turn is not a peer's.
