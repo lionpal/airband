@@ -9,6 +9,7 @@ import { Palette, Inter, Words, alpha } from '../core/Theme';
 import { AgentBadge, BadgePile, Glyph, LineHead, RoundIcon, Who } from './Marks';
 import { Prose, ProseLine } from './Prose';
 import { PictureStrip, SentFiles } from './Pictures';
+import { AnswerApart, apartAgent } from './TakeOver';
 
 /** Something an agent reported: who, its line, and a button to see everything it wrote. A tap picks it. */
 @ComponentV2
@@ -292,7 +293,12 @@ export struct Answers {
 
   build() {
     if (this.m !== null) {
-      if (this.m.permission && this.allow() !== null && this.deny() !== null) {
+      if (apartAgent(this.radio, this.m) !== null) {
+        // an answer from here would not count: take it over and answer, or answer on the computer
+        AnswerApart({ radio: this.radio, m: this.m }) {
+          this.respond(true)
+        }
+      } else if (this.m.permission && this.allow() !== null && this.deny() !== null) {
         Row({ space: 10 }) {
           Text(this.allow()!.words)
             .fontSize(16)

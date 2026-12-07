@@ -10,6 +10,7 @@ import { Settings } from '../screens/Settings';
 import { JoinPage } from '../screens/Join';
 import { PictureWhole } from '../screens/Pictures';
 import { NewAgentCard } from '../screens/NewAgent';
+import { CoreAsks } from '../screens/TakeOver';
 
 @Entry
 @ComponentV2
@@ -134,6 +135,8 @@ struct Index {
         }
         // a picture shown whole, over everything
         PictureWhole({ radio: this.radio })
+        // what the core asks whatever is on screen: stopping an agent, the default computer
+        CoreAsks({ radio: this.radio, view: this.radio.view })
       }
     }
     .width('100%')
