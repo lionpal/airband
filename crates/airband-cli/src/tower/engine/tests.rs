@@ -140,9 +140,10 @@ async fn a_gate_that_finds_nothing_wakes_nobody_and_one_that_fails_tells_him() {
     let at = |gate: &str| format!("[[when]]\nat = \"{soon}\"\ngate = \"{gate}\"\n");
     write(&app, "agents/quiet.md", &file("quiet", &callsign, &at("exit 1"), "Q")).await;
     answer_card(&app, permit::ALLOW, Some(true));
-    write(&app, "agents/wakes.md", &file("wakes", &callsign, &at("echo three new; exit 0"), "W")).await;
+    // the gate runs in the system's shell: cmd on Windows, where `;` does not end a command and `&` does
+    write(&app, "agents/wakes.md", &file("wakes", &callsign, &at(if cfg!(windows) { "echo three new& exit 0" } else { "echo three new; exit 0" }), "W")).await;
     answer_card(&app, permit::ALLOW, Some(true));
-    write(&app, "agents/broken.md", &file("broken", &callsign, &at("echo nope >&2; exit 3"), "B")).await;
+    write(&app, "agents/broken.md", &file("broken", &callsign, &at(if cfg!(windows) { "echo nope>&2& exit 3" } else { "echo nope >&2; exit 3" }), "B")).await;
     answer_card(&app, permit::ALLOW, Some(true));
     for name in ["quiet", "wakes", "broken"] {
         until_state(&app, name, AgentState::Here).await;
