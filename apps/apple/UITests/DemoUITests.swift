@@ -783,13 +783,13 @@ final class AnswerCardUITests: DemoTestCase {
     func testALineAwaitingItsSummaryIsPickedAndStaysPicked() {
         launch(["-airband.devUnjudged", "YES"])
         let line = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "What I changed")).firstMatch
-        XCTAssert(line.waitForExistence(timeout: 6), "the line as written is not in the chat")
+        XCTAssert(line.waitForExistence(timeout: 15), "the line as written is not in the chat")
         line.tap()
         let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "tap to deselect")).firstMatch
         XCTAssert(bubble.waitForExistence(timeout: 3), "a tap on a line awaiting its summary did not pick its agent")
         // its summary comes: the same line, still picked
         let summary = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "I'm shrinking its photos next")).firstMatch
-        XCTAssert(summary.waitForExistence(timeout: 12), "the summary did not take the line's place")
+        XCTAssert(summary.waitForExistence(timeout: 30), "the summary did not take the line's place")
         XCTAssert(bubble.exists, "the pick went when the summary took the line's place")
     }
 
@@ -928,6 +928,33 @@ final class PeerFilesUITests: DemoTestCase {
         shot.name = "switch account"
         shot.lifetime = .keepAlways
         add(shot)
+    }
+}
+
+/// "/" in everyone's chat: each command once per team, with a pile of the agents that have it and the team's name.
+/// One several agents have asks which runs it; one only one agent has goes to it at once.
+final class CommandPileUITests: DemoTestCase {
+    func testASharedCommandIsOfferedOnceAndAsksWhichAgentRunsIt() {
+        launch()
+        app.buttons["Type"].tap()
+        let box = app.textFields.firstMatch.exists ? app.textFields.firstMatch : app.textViews.firstMatch
+        XCTAssert(box.waitForExistence(timeout: 5), "Type did not open the text box")
+        box.typeText("/")
+        let rows = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "/design,"))
+        XCTAssert(rows.firstMatch.waitForExistence(timeout: 40), "no /design among the commands")
+        // the demo's four agents all have it, two in each team: once for each team
+        XCTAssertEqual(rows.count, 2, "/design is not offered once for each team (each of its agents, or once for all)")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "command pile"
+        shot.lifetime = .keepAlways
+        add(shot)
+        rows.firstMatch.tap()
+        let which = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Which agent runs")).firstMatch
+        XCTAssert(which.waitForExistence(timeout: 5), "picking a command several agents have did not ask which runs it")
+        let agent = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Run it on ")).firstMatch
+        XCTAssert(agent.exists, "there is no agent to pick")
+        agent.tap()
+        XCTAssert(until(5) { (box.value as? String ?? "").hasPrefix("/design") }, "picking its agent did not put the command in the box (it holds \(box.value ?? ""))")
     }
 }
 

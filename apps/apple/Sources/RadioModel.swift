@@ -18,8 +18,8 @@ import AppKit
 /// (`RadioModel+Host.swift`) is marked `nonisolated` and reaches the screens' state through the main queue.
 @MainActor final class RadioModel: ObservableObject, DeskHost {
     #if DEBUG
-    /// When the app started: development flags that change over the first seconds count from it.
-    static let launched = Date()
+    /// When `devUnjudged`'s line was first there: its twenty seconds count from it.
+    static var unjudgedFrom: Date?
     #endif
     static let shared = RadioModel()
 
@@ -108,9 +108,6 @@ import AppKit
     var connecting: Bool { view.connecting }
 
     init() {
-        #if DEBUG
-        _ = Self.launched
-        #endif
         Timings.mark("init")
         // when this run began, fixed now: a reply to his messages since then brings the speaker's hint
         _ = Hints.since
@@ -438,14 +435,16 @@ import AppKit
                 }
             }
             // `-airband.devUnjudged YES` shows the demo's signup report as written, long and with no summary, for
-            // its first eight seconds, as a line waiting on a slow model is; then its summary takes its place
-            if Dev.flag("devUnjudged"), now.demo, let at = now.feed.firstIndex(where: { $0.id == "demo-line-signup" }), Date().timeIntervalSince(Self.launched) < 8 {
+            // its first twenty seconds, as a line waiting on a slow model is; then its summary takes its place
+            // (twenty seconds from when the line is first there, however long the app took to show it)
+            if Dev.flag("devUnjudged"), now.demo, let at = now.feed.firstIndex(where: { $0.id == "demo-line-signup" }),
+               Date().timeIntervalSince(Self.unjudgedFrom ?? { Self.unjudgedFrom = Date(); return Self.unjudgedFrom! }()) < 20 {
                 let summed = now.feed[at]
                 now.feed[at].marks = [.unjudged]
                 now.feed[at].long = true
                 now.feed[at].text = "The signup page loads in 1.1 seconds now, down from 3.4.\n\nWhat I changed:\n- The hero photo is a quarter of its old size.\n- The fonts load after the first paint.\n- The analytics script waits until the page is idle.\n\nNext I'm shrinking the rest of its photos, then the pricing page."
                 // the summary comes: put in place directly, as nothing in the core changed to redraw it
-                DispatchQueue.main.asyncAfter(deadline: .now() + max(0.5, 8.5 - Date().timeIntervalSince(Self.launched))) { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + max(0.5, 20.5 - Date().timeIntervalSince(Self.unjudgedFrom ?? Date()))) { [weak self] in
                     guard let self, let i = self.view.feed.firstIndex(where: { $0.id == summed.id }) else { return }
                     self.view.feed[i] = summed
                 }
