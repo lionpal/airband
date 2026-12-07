@@ -46,6 +46,9 @@ pub(crate) struct Saved {
     /// Where the computer last said it can be reached without the relay: tried from the first request after a
     /// launch, alongside the relay, so a phone on its network is answered straight from the start.
     pub(crate) direct: Vec<String>,
+    /// Which chat the computer keeps, as it last said (`Feed::log`): another one means the lines kept here are
+    /// not its own. Empty until a tower says.
+    pub(crate) log: String,
 }
 
 /// What it costs him when what he sends (`outbox`), the chat (`chat`) or both could not be kept.
@@ -92,6 +95,9 @@ impl crate::kept::Rejoin for Saved {
         self.relay_knew |= since.relay_knew;
         if !since.direct.is_empty() {
             self.direct = since.direct;
+        }
+        if !since.log.is_empty() {
+            self.log = since.log;
         }
     }
 }
@@ -228,8 +234,8 @@ mod tests {
     fn what_he_said_while_the_file_could_not_be_read_still_goes_once_it_reads() {
         let said = |id: &str| Outgoing::new(id.into(), id.into(), None, None, None, Vec::new(), Vec::new());
         let line = |id: &str, seq: u64, text: &str| -> airband_core::radio::Message { serde_json::from_value(serde_json::json!({ "seq": seq, "id": id, "at": seq, "from": "a", "group": "g", "text": text })).unwrap() };
-        let mut found = Saved { outbox: vec![said("before")], history: vec![line("m1", 1, "old"), line("m2", 2, "kept")], after: 2, rev: 4, radio: "radio-kept".into(), computer: "studio".into(), model: String::new(), relay_knew: false, direct: Vec::new() };
-        let since = Saved { outbox: vec![said("meanwhile"), said("before")], history: vec![line("m1", 1, "new"), line("m3", 3, "since")], after: 3, rev: 6, radio: "radio-new".into(), computer: String::new(), model: String::new(), relay_knew: true, direct: vec!["http://192.168.1.20:7777".into()] };
+        let mut found = Saved { outbox: vec![said("before")], history: vec![line("m1", 1, "old"), line("m2", 2, "kept")], after: 2, rev: 4, radio: "radio-kept".into(), computer: "studio".into(), model: String::new(), relay_knew: false, direct: Vec::new(), log: String::new() };
+        let since = Saved { outbox: vec![said("meanwhile"), said("before")], history: vec![line("m1", 1, "new"), line("m3", 3, "since")], after: 3, rev: 6, radio: "radio-new".into(), computer: String::new(), model: String::new(), relay_knew: true, direct: vec!["http://192.168.1.20:7777".into()], log: String::new() };
         found.rejoin(since);
         assert_eq!(found.outbox.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), ["before", "meanwhile"]);
         assert_eq!(found.history.iter().map(|m| (m.id.as_str(), m.text.as_str())).collect::<Vec<_>>(), [("m1", "new"), ("m2", "kept"), ("m3", "since")]);
