@@ -418,7 +418,7 @@ sealed partial class FeedPanel
     /// drawn again only when what it shows changed.
     void DrawAbove(DeskView view, bool force = false)
     {
-        var shape = string.Join("\u0001", view.Asking?.Text, string.Join(",", view.Asking?.Choices.Select(c => c.Id + c.Callsign) ?? []), view.NoWayIn?.Line, view.NoWayIn?.TakeOver,
+        var shape = string.Join("\u0001", view.Asking?.Text, string.Join(",", view.Asking?.Choices.Select(c => c.Id + c.Callsign) ?? []), view.Asking?.All, view.NoWayIn?.Line, view.NoWayIn?.TakeOver,
             view.NoWayIn is { } n ? radio.Member(n.Agent)?.agent.TakingOver?.ToString() : null, view.Composer.Pasted?.Shown, view.Composer.Pasted?.Link);
         var trayNow = TrayShape(view);
         if (!force && shape == aboveShape && trayNow == trayShape) return;
@@ -473,6 +473,15 @@ sealed partial class FeedPanel
         head.Children.Add(drop);
         card.Children.Add(head);
         var choices = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        // read as for several he did not call on together: all of them is one click, as is any one
+        if (ask.All > 1)
+        {
+            var all = AirbandRadioMethods.SendToAll(ask.All);
+            var every = new Button { Content = new TextBlock { Text = all, FontSize = 14, FontWeight = FontWeights.SemiBold }, MinHeight = 40, Padding = new Thickness(14, 4, 14, 4), CornerRadius = new CornerRadius(20) };
+            AutomationName(every, all);
+            every.Click += (_, _) => radio.ChooseAll();
+            choices.Children.Add(every);
+        }
         foreach (var choice in ask.Choices)
         {
             var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };

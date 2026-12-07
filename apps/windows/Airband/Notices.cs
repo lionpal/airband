@@ -230,12 +230,12 @@ static class Notices
         });
     }
 
-    /// He is looking at the app: what the notifications said is in front of him.
-    public static async void Clear()
+    /// He is looking at the app: the call's banners come down, as they do on the phone and the Mac. His other
+    /// notifications are his history: the app coming forward never clears them, only he puts them away.
+    public static void Clear()
     {
         if (!on) return;
+        foreach (var b in banners.Values) Remove(b.Tag, BannerGroup);
         banners.Clear();
-        try { await AppNotificationManager.Default.RemoveAllAsync(); }
-        catch (System.Runtime.InteropServices.COMException e) { Log.Line($"notifications: {e.Message}"); }
     }
 }

@@ -1250,6 +1250,8 @@ mod scope;
 mod sending;
 mod settings_words;
 mod teams;
+mod team_menus;
+mod host_words;
 mod unreachable;
 mod voice_host;
 

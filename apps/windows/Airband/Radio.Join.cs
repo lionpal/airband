@@ -34,12 +34,24 @@ sealed partial class Radio
         if (had || Join != null) JoinChanged?.Invoke();
     }
 
-    /// Show a code: for his phone to scan (this PC is the new device), or an invitation for a new device.
+    /// Show a code: for his phone to scan (this PC is the new device), or an invitation for a new device. An
+    /// invitation he left to send its link, still waiting for the new device, is shown again as it is; one that ran
+    /// out, or one in the way of this PC's own code, gives way to a new code (Joining.swift).
     public void JoinShow(Role role)
     {
+        JoinLeft = false;
+        if (Join is { Waits: true } waiting && !(waiting.Stage == JoinStage.Failed || role == Role.Joiner))
+        {
+            JoinChanged?.Invoke();
+            return;
+        }
         Desk.JoinShow(role);
         Refresh();
     }
+
+    /// He left an invitation's dialog while it waited for the new device: it goes on, out of his way, until the
+    /// device comes (then the adding is shown over whatever he is doing), he opens it again, or it runs out.
+    public bool JoinLeft { get; set; }
 
     /// He said yes. Where the view asks for the owner's check, Windows Hello first; with none set up on this PC,
     /// his yes alone.

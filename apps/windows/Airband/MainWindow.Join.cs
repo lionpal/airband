@@ -1,7 +1,9 @@
 // The window's side of adding a device: while one is being added and the first run is not showing it, it is drawn
 // in a dialog over the window, opened as it starts (a code shown from Settings, an invitation pasted anywhere) and
-// closed when it ends.
+// closed when it ends. An invitation he closes to go and send its link keeps waiting; when the new device comes,
+// the adding is shown again over whatever he is doing.
 using Microsoft.UI.Xaml.Controls;
+using uniffi.airband_radio;
 
 namespace Airband;
 
@@ -23,9 +25,14 @@ public sealed partial class MainWindow
         if (firstRun.Open && firstRun.DrawJoin(v)) return;
         if (v == null)
         {
+            radio.JoinLeft = false;
             joinDialog?.Hide();
             return;
         }
+        // left to send its link: out of his way until the new device comes to it (or it runs out, said when he
+        // opens it again)
+        if (radio.JoinLeft && v.Waits && joinDialog == null) return;
+        radio.JoinLeft = false;
         if (joinDialog == null)
         {
             if (Root.XamlRoot is null) return;
@@ -35,8 +42,10 @@ public sealed partial class MainWindow
             var showing = joinDialog;
             showing.Closed += (_, _) =>
             {
-                // closed by Escape too: what was going on is cancelled, as Cancel does
-                if (radio.Join != null) radio.JoinCancel();
+                // an invitation still waiting for the new device keeps waiting: he may have left to send its link
+                if (radio.Join is { Waits: true, Stage: JoinStage.Showing }) radio.JoinLeft = true;
+                // anything else closed by Escape is cancelled, as Cancel does
+                else if (radio.Join != null) radio.JoinCancel();
                 if (joinDialog == showing) (joinDialog, joinPanel) = (null, null);
             };
             joinPanel.Draw(v);

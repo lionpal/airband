@@ -27,14 +27,18 @@ sealed partial class FeedPanel
         lineRow.Children.Insert(0, sendTo);
         AutomationProperties.SetAutomationId(sendTo, "send-to");
         AutomationProperties.SetAutomationId(send, "Send");
-        var type = AirbandRadioMethods.KeyboardLabel();
-        AutomationProperties.SetName(keyboardButton, type);
+        var typing = AirbandRadioMethods.KeyboardLabel();
+        AutomationProperties.SetName(keyboardButton, typing);
         AutomationProperties.SetAutomationId(keyboardButton, "type");
-        ToolTipService.SetToolTip(keyboardButton, type);
+        ToolTipService.SetToolTip(keyboardButton, typing);
         keyboardButton.Click += (_, _) => ToKeyboard();
         talkSlot.Children.Add(keyboardButton);
-        // a picture drawn on in the chat goes in the tray, for his next message (Ink.cs)
-        InkScreen.ToTray = drawn => tray.Picture(() => Task.FromResult<byte[]?>(drawn));
+        // Ctrl+T puts him in the box from anywhere in the chat, as Chat > Type (Command-T) on the Mac
+        var type = new Microsoft.UI.Xaml.Input.KeyboardAccelerator { Key = Windows.System.VirtualKey.T, Modifiers = Windows.System.VirtualKeyModifiers.Control };
+        type.Invoked += (_, e) => { box.Focus(FocusState.Keyboard); e.Handled = true; };
+        KeyboardAccelerators.Add(type);
+        // a picture from the chat, drawn on or as it is, goes in the tray for his next message (Ink.cs, Viewer)
+        InkScreen.ToTray = (read, re) => tray.Picture(read, re);
     }
 
     /// The bubble shows: someone is settled, and the microphone is shut.

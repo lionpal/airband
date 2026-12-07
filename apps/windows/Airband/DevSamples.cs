@@ -1,10 +1,10 @@
 // Development only: with AIRBAND_DEV_SAMPLES=1 the chat of everyone also draws one line of each kind the demo has
 // none of (a reply with every kind of formatting, short lines in their styles, an answered request for leave,
-// links, a picture and a video, a file, a question that takes several answers, one an answer from here would not
+// links, pictures and a video, a file, a question that takes several answers, one an answer from here would not
 // count for, a line between agents with the files it carried, the card for a secret file to another agent, his
-// lines waiting, held and not delivered), with who is at work and what fetching each stands at, for a screenshot of
-// each, as the Mac's `-airband.dev…` flags do. The lines are made here, not by the core: clicking them does nothing
-// real.
+// lines waiting, held and not delivered, and words held for two agents), with who is at work and what fetching
+// each stands at, for a screenshot of each, as the Mac's `-airband.dev…` flags do. The lines are made here, not by
+// the core: clicking them does nothing real.
 using uniffi.airband_core;
 using uniffi.airband_radio;
 
@@ -58,7 +58,7 @@ static class DevSamples
         {
             Line("dev-prose", "demo shop one", "Fixed the duplicate charges; 14 customers, refunds next.", 30) with { Long = true, Links = [new ChatLink("https://github.com/you/shop/pull/42", "Pull request", "arrow.triangle.pull", "Stop charging twice on a retry", "github.com"), new ChatLink("https://example.com/run/1", "", "", "", "example.com")] },
             Line("dev-unjudged", "demo site two", string.Concat(Enumerable.Repeat("The photos on the signup page are now served at the size they are shown, from the same folder as before. ", 5)), 28) with { Marks = [new LineMark.Unjudged()], Badge = "S2", Colour = 2 },
-            Line("dev-media", "demo site two", "Here is the new header, and a clip of it loading.", 26) with { Badge = "S2", Colour = 2, Pictures = [new ChatPicture("dev-pic", 1024, 1024, Path.Combine(AppContext.BaseDirectory, "Assets", "airband-256.png"), null, null, null), new ChatPicture("dev-vid", 1280, 720, null, 14.5, null, new ChatVideo("dev-video", 2_400_000, null))], Files = [new ChatFile("signup-report.pdf", 184_000, null, "dev-file")] },
+            Line("dev-media", "demo site two", "Here is the new header, and a clip of it loading.", 26) with { Badge = "S2", Colour = 2, Pictures = [new ChatPicture("dev-pic", 1024, 1024, Path.Combine(AppContext.BaseDirectory, "Assets", "airband-256.png"), null, null, null), new ChatPicture("dev-pic-2", 1024, 1024, Path.Combine(AppContext.BaseDirectory, "Assets", "airband-256.png"), null, null, null), new ChatPicture("dev-vid", 1280, 720, null, 14.5, null, new ChatVideo("dev-video", 2_400_000, null))], Files = [new ChatFile("signup-report.pdf", 184_000, null, "dev-file")] },
             // a short line in its styles, and one with marks that would make blocks, shown as written (ProseView.Line)
             Line("dev-marks", "demo shop two", "Moved the retry check into `payments/charge.ts`: **14 customers** were charged twice, *none* will be again, ~~three~~. [See the run](https://example.com/run/1)", 24) with { Badge = "S2", Colour = 0, Starts = Fold.Folded },
             Line("dev-noblocks", "demo shop two", "## Done\n- the payment tests pass\n```sh\nnpm test -- payments\n```", 23) with { Badge = "S2", Colour = 0, Starts = Fold.Folded },
@@ -88,7 +88,9 @@ static class DevSamples
             new("dev-unsent", "Ship it to staging", Stage.Trying, "Ship it to staging", "Not delivered. airband can’t send messages to demo site two.", "demo-site-2", false, null, null, false, [], []),
         };
         var working = view.Working.Length > 0 ? view.Working : [new DeskWorker("demo-site-2", "demo site two", "S2", 2, "shrinking the photos", 2), new DeskWorker("demo-shop-1", "demo shop one", "S1", 0, "running the payment tests", 0)];
-        return view with { Feed = lines.ToArray(), Whole = whole, Files = files, Sending = sending.ToArray(), Working = working };
+        // words read as for two agents he did not call on together: held, and he is asked, with "Send to all 2"
+        var asking = view.Asking ?? new DeskAsk("Ship it and tell me when it is live", [new DeskChoice("demo-shop-1", "demo shop one", "S1", 0), new DeskChoice("demo-site-1", "demo site one", "S1", 1)], 2);
+        return view with { Feed = lines.ToArray(), Whole = whole, Files = files, Sending = sending.ToArray(), Working = working, Asking = asking };
     }
 
     /// The list of agents: with mode hidden, the first two of the demo's listed as hidden too.

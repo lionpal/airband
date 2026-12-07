@@ -34,7 +34,7 @@ pub struct DeskTeamColour {
 }
 
 /// The menu for `room`, with `count` team colours to pick from and the one it has now.
-fn menu(room: &str, colour: Option<u8>, count: u8, online: bool) -> DeskTeamMenu {
+pub(super) fn menu(room: &str, colour: Option<u8>, count: u8, online: bool) -> DeskTeamMenu {
     let mut items = Vec::new();
     if online {
         items.push(DeskTeamMenuItem::Rename);

@@ -66,14 +66,41 @@ static class Pictures
     public static string? FileOf(ChatPicture p) => p.OnPhone ?? (files.TryGetValue(p.Id, out var had) && File.Exists(had) ? had : null);
 
     /// One picture into an image, decoded no larger than `side` pixels across: his own from the phone's copy, an
-    /// agent's fetched from his computer.
-    public static async void Show(Radio radio, ChatMessage m, ChatPicture p, Image image, int side)
+    /// agent's fetched from his computer. `full`, for the viewer: his computer's copy of one of his own is fetched
+    /// too, and the sharper of the two shown (a line sent before his own kept the photo whole had only its small
+    /// picture here).
+    public static async void Show(Radio radio, ChatMessage m, ChatPicture p, Image image, int side, bool full = false)
     {
         var path = p.OnPhone ?? (files.TryGetValue(p.Id, out var had) ? had : await radio.Picture(m.Id, p.Id));
+        if (full && p.OnPhone is { } here)
+        {
+            var fetched = files.TryGetValue(p.Id, out var kept) ? kept : await radio.Picture(m.Id, p.Id);
+            if (fetched != null && File.Exists(fetched))
+            {
+                files[p.Id] = fetched;
+                if (await LongSide(fetched) > await LongSide(here)) path = fetched;
+            }
+        }
         if (path is null || !File.Exists(path)) return;
         if (p.OnPhone is null) files[p.Id] = path;
         image.Source = new BitmapImage(new Uri(path)) { DecodePixelWidth = side, DecodePixelType = DecodePixelType.Logical };
     }
+
+    /// A picture's longer side in pixels, from its file's header: nothing when it cannot be read.
+    static async Task<uint> LongSide(string path)
+    {
+        try
+        {
+            var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
+            using var stream = await file.OpenReadAsync();
+            var decoder = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
+            return Math.Max(decoder.OrientedPixelWidth, decoder.OrientedPixelHeight);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or COMException or ArgumentException) { return 0; }
+    }
+
+    /// The long side a picture is decoded at full screen: as large as it was sent, up to this.
+    public const int FullSide = 4096;
 
     // The files that come with a line
 
@@ -222,8 +249,9 @@ static class Pictures
 
 /// A line's pictures full size over the window: the arrows (and the arrow keys) go between them, a double-click
 /// zooms, a click beside the picture or Escape closes it. A video plays here, from the file the core has fetched,
-/// with Windows' own player controls, and waits at its start once it ends. Under it, the talk button: what he says
-/// goes to the agent that sent it.
+/// with Windows' own player controls, and waits at its start once it ends. Its buttons are in bars of their own,
+/// never over the picture (a screenshot has buttons of its own): above, the pen and Close; below, the microphone
+/// and the keyboard, which start his message about it (ViewerReply.cs).
 sealed partial class Viewer : Grid
 {
     readonly Radio radio;
@@ -241,32 +269,46 @@ sealed partial class Viewer : Grid
         at = start;
         Background = Palette.Brush(Microsoft.UI.Colors.Black);
         IsTabStop = true;
-        Children.Add(page);
+        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        // the pictures, between the bars and inside them only
+        var pages = new Grid { Background = Palette.Brush(Microsoft.UI.Colors.Black) };
+        SetRow(pages, 1);
+        pages.Children.Add(page);
+        Children.Add(pages);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(page, "viewer");
         // a click on the black around the picture closes it
-        Tapped += (_, e) => { if (ReferenceEquals(e.OriginalSource, this) || e.OriginalSource is Grid { Tag: "around" }) close(); };
+        pages.Tapped += (_, e) => { if (ReferenceEquals(e.OriginalSource, pages) || e.OriginalSource is Grid { Tag: "around" }) close(); };
 
-        var shut = Round("", Radio.Feed.Close, () => close());
-        shut.HorizontalAlignment = HorizontalAlignment.Right;
-        shut.VerticalAlignment = VerticalAlignment.Top;
-        shut.Margin = new Thickness(0, 56, 14, 0);
-        Children.Add(shut);
+        // above: the pen, for a picture he wants to draw on (ViewerInk.cs), and Close; under the window's own
+        // buttons, which sit over its top edge
+        var top = new Grid { Background = Palette.Brush(Palette.Ground), BorderBrush = Palette.Brush(Palette.Raised), BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(14, 40, 14, 6) };
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        top.Children.Add(InkArea());
+        var shut = Round("\uE711", Radio.Feed.Close, () => close());
+        Grid.SetColumn(shut, 2);
+        top.Children.Add(shut);
+        Children.Add(top);
         if (m.Pictures.Length > 1)
         {
-            var back = Round("", Radio.Feed.Previous, () => Step(-1));
+            var back = Round("\uE76B", Radio.Feed.Previous, () => Step(-1));
             back.HorizontalAlignment = HorizontalAlignment.Left;
             back.Margin = new Thickness(18, 0, 0, 0);
-            var next = Round("", Radio.Feed.Next, () => Step(1));
+            var next = Round("\uE76C", Radio.Feed.Next, () => Step(1));
             next.HorizontalAlignment = HorizontalAlignment.Right;
             next.Margin = new Thickness(0, 0, 18, 0);
-            Children.Add(back);
-            Children.Add(next);
+            pages.Children.Add(back);
+            pages.Children.Add(next);
             Key(VirtualKey.Left, () => Step(-1));
             Key(VirtualKey.Right, () => Step(1));
         }
-        // what he thinks of it, said aloud, goes to the agent that sent it (ViewerTalk.cs)
-        Children.Add(TalkArea());
-        // the pen, for a picture he wants to draw on (ViewerInk.cs)
-        Children.Add(InkArea());
+        // below: the microphone and the keyboard, which start his message about it (ViewerReply.cs)
+        var bottom = ReplyBar();
+        SetRow(bottom, 2);
+        Children.Add(bottom);
         radio.Changed += Changed;
         Unloaded += (_, _) => { radio.Changed -= Changed; Stop(); };
         Draw();
@@ -278,9 +320,9 @@ sealed partial class Viewer : Grid
         viewer.close = Overlay.Cover(root, viewer, () => viewer.Stop());
     }
 
-    void Key(VirtualKey key, Action act)
+    void Key(VirtualKey key, Action act, VirtualKeyModifiers with = VirtualKeyModifiers.None)
     {
-        var k = new Microsoft.UI.Xaml.Input.KeyboardAccelerator { Key = key };
+        var k = new Microsoft.UI.Xaml.Input.KeyboardAccelerator { Key = key, Modifiers = with };
         k.Invoked += (_, e) => { act(); e.Handled = true; };
         KeyboardAccelerators.Add(k);
     }
@@ -314,6 +356,7 @@ sealed partial class Viewer : Grid
     void Draw()
     {
         DrawInk();
+        DrawPlace();
         if (Shown is not { } p) return;
         if (p.Video is { } video)
         {
@@ -324,7 +367,7 @@ sealed partial class Viewer : Grid
             var state = radio.View?.Videos.TryGetValue(video.Id, out var s) == true ? s : null;
             if (state is DeskVideo.Here here)
             {
-                player = new MediaPlayerElement { AreTransportControlsEnabled = true, Stretch = Stretch.Uniform, Margin = new Thickness(40, 64, 40, 140) };
+                player = new MediaPlayerElement { AreTransportControlsEnabled = true, Stretch = Stretch.Uniform, Margin = new Thickness(72, 12, 72, 12) };
                 var media = new Windows.Media.Playback.MediaPlayer { Source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(here.Path)), AutoPlay = true };
                 // at its end it waits at the start, to play again
                 media.MediaEnded += (sender, _) => sender.PlaybackSession.Position = TimeSpan.Zero;
@@ -353,7 +396,7 @@ sealed partial class Viewer : Grid
         page.Children.Clear();
         page.Tag = null;
         var picture = Still(p);
-        var zoom = new ScrollViewer { ZoomMode = ZoomMode.Enabled, MinZoomFactor = 1, MaxZoomFactor = 6, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollMode = ScrollMode.Auto, VerticalScrollMode = ScrollMode.Auto, Content = picture, Margin = new Thickness(40, 64, 40, 140) };
+        var zoom = new ScrollViewer { ZoomMode = ZoomMode.Enabled, MinZoomFactor = 1, MaxZoomFactor = 6, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollMode = ScrollMode.Auto, VerticalScrollMode = ScrollMode.Auto, Content = picture, Margin = new Thickness(72, 12, 72, 12) };
         zoom.DoubleTapped += (_, _) => zoom.ChangeView(null, null, zoom.ZoomFactor > 1 ? 1 : 2.5f);
         page.Children.Add(zoom);
     }
@@ -362,7 +405,8 @@ sealed partial class Viewer : Grid
     {
         var image = new Image { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(image, p.Video == null ? Radio.Feed.Picture : Radio.Feed.Video);
-        Pictures.Show(radio, m, p, image, 1600);
+        // as sharp as it was sent: the sharper of the copies there are, up to the viewer's size
+        Pictures.Show(radio, m, p, image, Pictures.FullSide, full: true);
         // its file is here once it shows: the pen can draw on it
         image.ImageOpened += (_, _) => DrawInk();
         return image;
