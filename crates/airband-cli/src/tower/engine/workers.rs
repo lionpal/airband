@@ -46,7 +46,7 @@ async fn set_or_why(app: &Arc<App>, ask: SetWorker) -> Result<String, String> {
         if existing.is_none() {
             return Err(format!("no agent called {name} reports to {lead}"));
         }
-        std::fs::remove_file(&file).map_err(|e| format!("its file could not be removed: {e}"))?;
+        airband_io::files::remove(&file).map_err(|e| format!("its file could not be removed: {e}"))?;
         said(app, &lead, format!("{lead} retired {name}, which reported to it."));
         tick(app).await;
         return Ok(path);
@@ -62,9 +62,9 @@ async fn set_or_why(app: &Arc<App>, ask: SetWorker) -> Result<String, String> {
         return Err("a worker cannot manage others; only the user allows that".into());
     }
     if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        airband_io::files::make_folder(dir).map_err(|e| e.to_string())?;
     }
-    std::fs::write(&file, &body).map_err(|e| format!("its file could not be written: {e}"))?;
+    airband_io::files::write_atomic(&file, body.as_bytes()).map_err(|e| format!("its file could not be written: {e}"))?;
     // allowed as his Allow of the lead's file says, for this version alone
     let allowed = Allowed { path: path.clone(), digest: memory::digest(&body), at: now_secs(), by: format!("{lead}, which manages its workers") };
     app.db(move |store| sync::keep_allowed(store, &allowed, false)).await;
