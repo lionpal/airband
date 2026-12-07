@@ -555,7 +555,7 @@ impl Desk {
                 JoinView {
                     stage: JoinStage::Showing,
                     title: "Scan this on the new device".into(),
-                    body: format!("On the new phone, open airband and choose \u{201c}Already using airband on a computer?\u{201d}, then scan this code. It works for 10 minutes and adds the device to {}.", listed(&names)),
+                    body: format!("On the new phone, open airband and choose \u{201c}Already using airband?\u{201d}, then scan this code. It works for 10 minutes and adds the device to {}.", listed(&names)),
                     qr: qr_of(&link),
                     link: Some(link),
                     copy: Some("Copy invitation link".into()),
@@ -848,7 +848,7 @@ pub fn join_words(on: DeviceKind) -> JoinWords {
     let this = on.this();
     JoinWords {
         already: match on {
-            DeviceKind::Phone => "Already using airband on a computer?".into(),
+            DeviceKind::Phone => "Already using airband?".into(),
             _ => "I already use airband on my phone".into(),
         },
         add: "Add a computer or app".into(),

@@ -120,12 +120,21 @@ fun App(radio: Radio) {
             Settings(radio) { settings = false }
             return@MaterialTheme
         }
-        Box(Modifier.fillMaxSize().background(Palette.ground).systemBarsPadding().imePadding()) {
-            Column(Modifier.fillMaxSize()) {
-                Header(radio, view, paired)
-                if (!paired) Unpaired(radio) else Below(radio, view!!)
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(Palette.ground).systemBarsPadding().imePadding()) {
+            // a wide screen (an unfolded phone, a tablet): the teams and agents stay open down the left, and the
+            // chat has the rest, as on an iPad
+            val wide = paired && maxWidth >= 600.dp
+            Row(Modifier.fillMaxSize()) {
+                if (wide) {
+                    AgentsPanel(radio, view!!, { settings = true }, pinned = true)
+                    Box(Modifier.fillMaxHeight().width(1.dp).background(Palette.raised))
+                }
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    Header(radio, view, paired, wide)
+                    if (!paired) Unpaired(radio) else Below(radio, view!!)
+                }
             }
-            if (paired) Drawer(radio, view!!) { settings = true }
+            if (paired && !wide) Drawer(radio, view!!) { settings = true }
             StopAsk(radio)
             // an adding no screen of its own holds (one asked of this phone from another device): a page over all
             if (radio.join != null && radio.joinHeld == 0) JoinPage(radio, hold = false) {}
@@ -139,9 +148,9 @@ fun Modifier.frosted(shape: Shape, strength: Float = 0.5f): Modifier =
 
 /// The top: the list of agents, the mark and the name, and Poke (FeedView+Top.swift `header`).
 @Composable
-private fun Header(radio: Radio, view: DeskView?, paired: Boolean) {
+private fun Header(radio: Radio, view: DeskView?, paired: Boolean, wide: Boolean = false) {
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 2.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (paired) Box(Modifier.clip(CircleShape).clickable { radio.showAgents(true) }) { RoundIcon(Icons.Filled.Menu, 40.dp, 20.dp, description = "Agents") }
+        if (paired && !wide) Box(Modifier.clip(CircleShape).clickable { radio.showAgents(true) }) { RoundIcon(Icons.Filled.Menu, 40.dp, 20.dp, description = "Agents") }
         Image(painterResource(R.drawable.mark), null, Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)))
         Text("airband", color = Palette.ink, fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp, maxLines = 1)
         if (view?.unreachable is DeskUnreachable.SomeAway) Text("⚠", color = Palette.ask, fontSize = 15.sp, modifier = Modifier.clickable { radio.reconnect() })

@@ -84,18 +84,27 @@ internal sealed interface Asking {
 
 @Composable
 fun Drawer(radio: Radio, view: DeskView, openSettings: () -> Unit) {
-    val close = { radio.showAgents(false) }
     // the chat behind, dimmed; a tap on it closes the list
     AnimatedVisibility(view.agentsOpen, enter = fadeIn(), exit = fadeOut()) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).clickable(onClick = close))
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).clickable { radio.showAgents(false) })
     }
     AnimatedVisibility(view.agentsOpen, enter = slideInHorizontally { -it }, exit = slideOutHorizontally { -it }) {
+        AgentsPanel(radio, view, openSettings, pinned = false)
+    }
+}
+
+/// The teams and agents, and Settings at the foot: over the chat on a phone, or kept open down the left of a wide
+/// screen (an unfolded phone, a tablet), as an iPad keeps it (`pinned`).
+@Composable
+fun AgentsPanel(radio: Radio, view: DeskView, openSettings: () -> Unit, pinned: Boolean) {
+    val close = { if (!pinned) radio.showAgents(false) }
+    run {
         var asking by remember { mutableStateOf<Asking?>(null) }
         var archivedOpen by remember { mutableStateOf(false) }
         var hiddenOpen by remember { mutableStateOf(false) }
         val focus = view.focus
         val pick = { room: String?, agent: String? -> radio.look(room, agent); close() }
-        Column(Modifier.fillMaxHeight().width(320.dp).background(Palette.ground)) {
+        Column(Modifier.fillMaxHeight().width(320.dp).background(if (pinned) Palette.card else Palette.ground)) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 18.dp, bottom = 10.dp)) {
                 MenuRow(null, "all agents", strong = true, on = focus.room == null && focus.agent == null, inset = 0.dp) { pick(null, null) }
                 view.listed.forEach { room ->

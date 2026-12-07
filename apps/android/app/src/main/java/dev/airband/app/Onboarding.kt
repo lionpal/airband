@@ -159,7 +159,12 @@ fun Onboarding(radio: Radio, close: () -> Unit) {
             })
         }
     }
-    if (scanning) ScanSheet(radio) { scanning = false }
+    // paired from the first screen, by a code another of his devices showed: the choices are left as they are
+    if (scanning) ScanSheet(radio) {
+        scanning = false
+        val v = radio.view
+        if (v != null && v.paired && !v.demo && run?.done != true) finish()
+    }
     downloads?.let { ask ->
         AlertDialog({ downloads = null; leave(null) }, { TextButton({ downloads = null; fetch() }) { Text(ask.button, color = Palette.ink) } },
             dismissButton = { TextButton({ downloads = null; leave(null) }) { Text("Not now", color = Palette.soft) } },

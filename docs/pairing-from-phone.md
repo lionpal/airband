@@ -268,7 +268,7 @@ words.
   `join_view()`: `asking` shows `title` ("Add PC?"), `body` (its kind and which computers), the check code large,
   and `yes`/`no` as buttons; `working` and `done` list `computers` with their states; `failed` shows `body` and
   Close. Close calls `join_cancel()` if not done.
-- **First run** (iPhone): a secondary button "Already using airband on a computer?" opens the scanner (paste
+- **First run** (iPhone): a secondary button "Already using airband?" opens the scanner (paste
   offered too). After the scan the sheet shows `checking`: the check code large and "Check that your computer
   shows the same code", then `done`. When `keep` is set, call `join_keep()` and keep the links as after `pair`.
 - **Mac**: Settings → Pair new client (`join_show(Inviter)`, with Copy link), and in the first run and the
