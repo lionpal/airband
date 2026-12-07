@@ -25,16 +25,58 @@ pub(super) enum NotCalled {
     OtherVersion,
 }
 
-/// One request to another computer over the pair's channel toward it: its status and body.
-pub(super) async fn call(_app: &App, to: &config::Peer, method: Method, path: &str, body: Value) -> Result<(u16, Value), NotCalled> {
+/// Where another computer takes the pair's sealed calls straight, on his own networks, as its cards said.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Direct {
+    pub(super) addrs: Vec<String>,
+    /// When none of them could be reached: the relay alone is tried for a while after.
+    pub(super) failed: Option<std::time::Instant>,
+}
+
+/// How quickly an address on his network that is not there is given up on.
+const DIRECT_CONNECT: Duration = Duration::from_millis(700);
+/// How long the relay alone is tried after none of a computer's addresses on his networks could be reached.
+const DIRECT_AGAIN: Duration = Duration::from_secs(60);
+
+/// What a computer's cards said of where it takes calls straight: kept, for the calls after.
+pub(super) fn learned(app: &App, pair: &str, addrs: Vec<String>) {
+    app.peers.with(|st| {
+        let known = st.direct.entry(pair.to_string()).or_default();
+        if known.addrs != addrs {
+            *known = Direct { addrs, failed: None };
+        }
+    });
+}
+
+/// One request to another computer over the pair's channel toward it: its status and body. Sealed with the
+/// pair's key either way: straight to the other computer when it said where it can be reached on his own
+/// networks and one of those answers, otherwise through the relay, which sees sealed bytes alone.
+pub(super) async fn call(app: &App, to: &config::Peer, method: Method, path: &str, body: Value) -> Result<(u16, Value), NotCalled> {
     #[cfg(test)]
     if let Some(other) = in_process::other(&to.name) {
         let call = Call { t: now_ms(), id: airband_core::encode::random_hex(12), method, path: path.into(), body, schema: peer::SCHEMA.into(), presence: Default::default() };
         return Ok(Box::pin(inbound::answer(&other, &to.pair(), &call)).await);
     }
     let keys = Keys::derive_peer(&to.secret, to.side.other()).map_err(NotCalled::Unreachable)?;
+    let pair = to.pair();
+    let direct = app.peers.look(|st| st.direct.get(&pair).filter(|d| d.failed.is_none_or(|at| at.elapsed() >= DIRECT_AGAIN)).map(|d| d.addrs.clone())).unwrap_or_default();
+    for base in &direct {
+        let call = Call { t: now_ms(), id: airband_core::encode::random_hex(12), method, path: path.into(), body: body.clone(), schema: peer::SCHEMA.into(), presence: Default::default() };
+        match straight(&keys, base, &call).await {
+            Straight::Answered(answer) => {
+                app.peers.with(|st| st.direct.get_mut(&pair).map(|d| d.failed = None));
+                return answer;
+            }
+            Straight::NotTaken => continue,
+            // it may have been taken, and its answer lost: not sent again another way
+            Straight::Lost(why) => return Err(NotCalled::Unreachable(why)),
+        }
+    }
+    if !direct.is_empty() {
+        app.peers.with(|st| st.direct.get_mut(&pair).map(|d| d.failed = Some(std::time::Instant::now())));
+    }
     // where the other computer pulls; one that said none is reached at no relay this build knows of
-    let relay = to.relay.clone().ok_or_else(|| NotCalled::Unreachable("it pulls at no relay".into()))?;
+    let relay = to.relay.clone().ok_or_else(|| NotCalled::Unreachable("it pulls at no relay, and was not reached straight".into()))?;
     let call = Call { t: now_ms(), id: airband_core::encode::random_hex(12), method, path: path.into(), body, schema: peer::SCHEMA.into(), presence: Default::default() };
     let sealed = keys.seal_call(&call);
     let (url, auth) = (keys.to(&relay, Route::Call), keys.as_radio());
@@ -55,6 +97,37 @@ pub(super) async fn call(_app: &App, to: &config::Peer, method: Method, path: &s
             Ok((answer.status, answer.body))
         }
         (status, _) => Err(NotCalled::Unreachable(format!("the relay answered {status}"))),
+    }
+}
+
+/// What came of a call sent straight to another computer on his network.
+enum Straight {
+    Answered(Result<(u16, Value), NotCalled>),
+    /// It was not taken there (nothing answered, or it was refused before it was opened): another way may try.
+    NotTaken,
+    /// It may have been taken and its answer lost.
+    Lost(String),
+}
+
+/// One call sent straight to `base`, the other computer's address on his network, as a radio sends one to its
+/// tower there: sealed, to the pair's sealed route.
+async fn straight(keys: &Keys, base: &str, call: &Call) -> Straight {
+    let (url, sealed, id) = (keys.straight(base), keys.seal_call(call), call.id.clone());
+    let got = tokio::task::spawn_blocking(move || {
+        let client = airband_io::http::Client::quick(CALL_WITHIN, DIRECT_CONNECT);
+        client.send(airband_io::http::Ask::post(url).bytes("application/octet-stream", sealed)).and_then(|mut r| Ok((r.status().as_u16(), r.body_mut().read_to_vec()?)))
+    })
+    .await;
+    match got {
+        Ok(Ok((200, bytes))) => match keys.open_answer(&bytes, &id) {
+            Some(answer) if matches!(serde_json::from_value::<Refusal>(answer.body.clone()), Ok(Refusal::OtherVersion { .. })) => Straight::Answered(Err(NotCalled::OtherVersion)),
+            Some(answer) => Straight::Answered(Ok((answer.status, answer.body))),
+            None => Straight::Lost("its answer did not open".into()),
+        },
+        // not served there, or not opened: nothing of it was done
+        Ok(Ok(_)) | Ok(Err(airband_io::http::Error::NotThere)) => Straight::NotTaken,
+        Ok(Err(e)) => Straight::Lost(e.to_string()),
+        Err(e) => Straight::Lost(e.to_string()),
     }
 }
 
@@ -129,6 +202,9 @@ pub(in crate::tower) async fn send(app: &Arc<App>, mut ask: Send) -> TaskView {
     if !cfg.peers_on {
         return refused(Refused::Off, &ask.to, None);
     }
+    if ask.text.trim().is_empty() && ask.files.is_empty() {
+        return refused(Refused::Empty, &ask.to, None);
+    }
     let station = config::station(&cfg);
     let (toward, to_id) = match where_to(app, &cfg, &station, &asker_id, &ask).await {
         Ok((toward, to, to_id)) => {
@@ -145,14 +221,20 @@ pub(in crate::tower) async fn send(app: &Arc<App>, mut ask: Send) -> TaskView {
     }
     // the files it names, by the rule for what an agent may send him: before anything is counted or sent
     let cwd = app.read().find(&asker_id).and_then(|s| s.agent.cwd.clone());
-    let named = match files::named(cwd.as_deref().map(std::path::Path::new), &ask.files) {
+    let named = match files::named(cwd.as_deref().map(std::path::Path::new), &ask.files, ask.secret && !ask.files.is_empty()) {
         Ok(named) => named,
         Err(no) => return refused(no, &ask.to, Some(&toward)),
     };
     let reason = ask.reason.as_deref().map(str::trim).filter(|r| !r.is_empty()).map(String::from);
-    // one from where his secrets live goes only with a reason he reads on the card that asks him
-    if let (Some(secret), None) = (files::first_secret(&named), &reason) {
-        return refused(Refused::File { file: secret.to_string(), why: airband_core::agent::NotShared::Private }, &ask.to, Some(&toward));
+    // a secret transfer goes only with a reason he reads on the card that asks him: one that names a file from
+    // where his secrets live is told which
+    let secret = named.iter().any(files::Named::secret);
+    if secret && reason.is_none() {
+        let no = match files::first_secret(&named) {
+            Some(file) => Refused::File { file: file.to_string(), why: airband_core::agent::NotShared::Private },
+            None => Refused::NeedsReason,
+        };
+        return refused(no, &ask.to, Some(&toward));
     }
     if let Err(why) = app.peers.with(|st| st.limits_out.entry(toward.pair()).or_default().admit(&thread, now_ms())) {
         return refused(Refused::Paused { why }, &ask.to, Some(&toward));
@@ -162,9 +244,9 @@ pub(in crate::tower) async fn send(app: &Arc<App>, mut ask: Send) -> TaskView {
         Err(no) => return refused(no, &ask.to, Some(&toward)),
     };
     let going = Going { toward, to: ask.to, to_id, thread, hop, asker: asker_id, callsign, team, station, text: ask.text, start: ask.start };
-    match (offered.iter().find(|f| f.secret).cloned(), reason) {
-        (Some(secret), Some(reason)) => hold(app, going, offered, secret, reason),
-        _ => go(app, going, offered).await,
+    match reason.filter(|_| secret) {
+        Some(reason) => hold(app, going, offered, reason, ask.secret),
+        None => go(app, going, offered).await,
     }
 }
 
@@ -254,10 +336,10 @@ async fn go(app: &Arc<App>, g: Going, offered: Vec<airband_core::peer::files::Pe
     view
 }
 
-/// A message that names a secret file, held under a task id of its own while the card on his phone asks him to
-/// let that file go. Allowed, it goes as any message does, and the id the agent was given finds the task it
-/// became; refused, run out or taken back, nothing goes and the agent is told.
-fn hold(app: &Arc<App>, g: Going, offered: Vec<airband_core::peer::files::PeerFile>, secret: airband_core::peer::files::PeerFile, reason: String) -> TaskView {
+/// A secret transfer, held under a task id of its own while the card on his phone asks him to let its files go.
+/// Allowed, it goes as any message does, and the id the agent was given finds the task it became; refused, run
+/// out or taken back, nothing goes and the agent is told.
+fn hold(app: &Arc<App>, g: Going, offered: Vec<airband_core::peer::files::PeerFile>, reason: String, marked: bool) -> TaskView {
     let id = airband_core::encode::uuid_v4();
     let (writer, reader) = g.ends();
     let party = |e: &PeerEnd| airband_core::radio::PeerParty { computer: e.computer.clone(), agent: e.agent.clone() };
@@ -265,11 +347,12 @@ fn hold(app: &Arc<App>, g: Going, offered: Vec<airband_core::peer::files::PeerFi
     let t = Outbound { pair: g.toward.pair(), to: g.to.clone(), to_id: g.to_id.clone(), thread: g.thread.clone(), asker: g.asker.clone(), line: None, state: TaskState::Submitted, note: Note { hop: g.hop, waiting: Some(Waiting::Approval), ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 };
     let view = view_of(&id, &t);
     app.peers.with(|st| st.outbound.insert(id.clone(), t));
-    let (approval, expires) = files::ask_him(app, files::Asking { task: &id, secret: &secret, files: &offered, reason: &reason, from: party(&writer), to: party(&reader), team: g.team.clone(), destination: destination.clone() });
+    let fingerprint = airband_core::peer::files::fingerprint(offered.iter().map(|f| f.sha256.as_str()));
+    let (approval, expires) = files::ask_him(app, files::Asking { task: &id, files: &offered, marked, reason: &reason, from: party(&writer), to: party(&reader), team: g.team.clone(), destination: destination.clone() });
     let app2 = app.clone();
     app.tasks.now("a message waiting for the user to approve a secret file", async move {
         let app = app2;
-        let allowed = files::approved(&app, &id, &approval, &secret.sha256, &destination, expires).await;
+        let allowed = files::approved(&app, &id, &approval, &fingerprint, &destination, expires).await;
         // taken back meanwhile: nothing goes, and it has said so
         if app.peers.look(|st| st.outbound.get(&id).is_none_or(|t| t.state.ended())) {
             files::take_back(&app, &offered);
@@ -286,8 +369,8 @@ fn hold(app: &Arc<App>, g: Going, offered: Vec<airband_core::peer::files::PeerFi
             finish(&app, &id).await;
             return;
         }
-        // the secret goes under the approval it was given
-        let offered: Vec<airband_core::peer::files::PeerFile> = offered.into_iter().map(|f| if f.secret { airband_core::peer::files::PeerFile { approval: Some(approval.clone()), ..f } } else { f }).collect();
+        // the transfer goes under the approval it was given
+        let offered: Vec<airband_core::peer::files::PeerFile> = offered.into_iter().map(|f| airband_core::peer::files::PeerFile { approval: Some(approval.clone()), ..f }).collect();
         let sent = go(&app, g, offered).await;
         app.peers.with(|st| {
             let rev = st.next_rev();
@@ -413,7 +496,10 @@ fn called(cards: &[peer::Card], named: &str) -> (Vec<(String, String)>, Vec<Stri
 /// Another computer's agents, as its cards say, or nothing when it does not answer.
 async fn cards_of(app: &App, p: &config::Peer) -> Option<Vec<peer::Card>> {
     match call(app, p, <peer::at::Cards as Endpoint>::METHOD, <peer::at::Cards as Endpoint>::PATH, Value::Null).await {
-        Ok((200, body)) => serde_json::from_value::<peer::Cards>(body).ok().map(|c| c.agents.iter().filter_map(peer::Card::of).collect()),
+        Ok((200, body)) => serde_json::from_value::<peer::Cards>(body).ok().map(|c| {
+            learned(app, &p.pair(), c.direct.clone());
+            c.agents.iter().filter_map(peer::Card::of).collect()
+        }),
         _ => None,
     }
 }

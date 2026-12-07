@@ -139,6 +139,9 @@ pub(super) struct State {
     held: HashMap<String, files::Hold>,
     /// A message held for his approval went once he allowed it: the id the agent was given, and the task's own.
     aliases: HashMap<String, String>,
+    /// Where each linked computer takes the pair's sealed calls straight, on his own networks, as its cards said
+    /// ([`outbound::call`] tries these before the relay), by pair.
+    direct: HashMap<String, outbound::Direct>,
 }
 
 impl State {

@@ -204,7 +204,7 @@ the sender's (see `airband.peer/1`).
 
 | Route | Body → answer | |
 |---|---|---|
-| `POST /v1/agent/send` | `{ from, to: { computer, agent }, text, thread?, start?, files?, reason? }` → `TaskView` | `start: true` (`start_agent`, `airband send --start`) asks for a new agent in the team or folder `to.agent` names, as below. Answered at once with the task: `{ id, to, thread, state, reply?, note }`, `state` as A2A writes it (`TASK_STATE_SUBMITTED` …), `note` `{ refused?, waiting?, agent?, hop }`. A refusal before anything went (`off`, `hop_limit`, `paused`, `no_such_computer`, `unknown_sender`, `unreachable`, `other_version`) is a task `TASK_STATE_REJECTED` with `note.refused`. `to.computer` may be this computer (delivered here, by this tower, under the same rules) or empty: the one agent of that name on any computer. A name no agent, or more than one, answers to is refused `no_such_agent` or `several`, with `names` as `<computer>/<agent>`, and nothing is sent. |
+| `POST /v1/agent/send` | `{ from, to: { computer, agent }, text?, thread?, start?, files?, reason?, secret? }` → `TaskView` | `start: true` (`start_agent`, `airband send --start`) asks for a new agent in the team or folder `to.agent` names, as below. Answered at once with the task: `{ id, to, thread, state, reply?, note }`, `state` as A2A writes it (`TASK_STATE_SUBMITTED` …), `note` `{ refused?, waiting?, agent?, hop }`. A refusal before anything went (`off`, `hop_limit`, `paused`, `no_such_computer`, `unknown_sender`, `unreachable`, `other_version`) is a task `TASK_STATE_REJECTED` with `note.refused`. `to.computer` may be this computer (delivered here, by this tower, under the same rules) or empty: the one agent of that name on any computer. A name no agent, or more than one, answers to is refused `no_such_agent` or `several`, with `names` as `<computer>/<agent>`, and nothing is sent. |
 | `POST /v1/agent/answer-files` | `{ from, files: [path] }` → `{ said: "taken", files: [outcome] }`, `{ said: "no_task" }` or `{ said: "unknown_sender" }` | Files to go back with the answer the agent is writing to another agent's task (`attach_to_answer`): they go when its turn ends. Each outcome as for `/v1/agent/share`; a file from where his secrets live is `private` here, always (it goes only by `send` with a reason, below). |
 | `GET /v1/agent/peers` | → `{ off, computers: [{ name, here?, agents? }] }` | This computer first (`here: true`) and its agents, then each linked computer and its agents, as its cards say (`agents` is left out for one that did not answer). Off, this computer is not listed. |
 | `POST /v1/agent/agents` | `{ held?, agent?, ancestors? }` (the agent asking) → `{ off, computers: [{ name, here?, agents? }] }` | The same, as the agent asking sees it: itself left out of this computer's agents. |
@@ -213,18 +213,27 @@ the sender's (see `airband.peer/1`).
 | `POST /v1/agent/move` | `{ from: { computer, agent }, workspace?, into? }` → `{ "moved": "here", agent, callsign, folder, work? }` or `{ "moved": "not_moved", why, ended? }` | Bring a session here from another computer (`airband move`, `move_session`): answered once it runs here, or with why not, in a sentence for him. `ended` says it had ended there by then, so it runs nowhere and `why` says how to carry it on. See "Moving a session" below. |
 
 `files` (at most 8, each a whole path or one from the agent's folder) go with a message by the rules for sending
-him a file (`/v1/agent/share`): one that is not there, too large or too many is refused `file` with `{ file, why }`
-and nothing is sent. One from where his keys and secrets live (a dotfile or hidden folder, his Library or AppData,
-a keychain, `*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`, `*.token`) is refused `file` with `why: "private"` unless
-the agent gives a `reason`; with one, the task waits (`note.waiting: "approval"`) on a card on his phone that
-names the file, its size and SHA-256, the agent sending it, the computer and agent it goes to, and the reason
-(`Message::secret_send`). Only his Allow on that card lets it go: once, those bytes, to that agent, within 10
-minutes. Denied or over, the task ends `TASK_STATE_REJECTED` with `refused: "not_approved"`. One secret file a
-message (`one_secret_at_a_time`); airband's own folder never goes. The agent the message is for is given each
-file's path on its computer, in a folder of the task's own; a secret one is kept for its owner alone (mode 600,
-or an access list of the owner alone on Windows), and its contents are never put in the words. Every message or
-answer that carried files is a line in his chat with `Message::transfer`: `{ from, to, files: [{ name, bytes,
-kind, secret? }], answer? }`. A task read here lists the paths its answer's files were kept at (`files`).
+him a file (`/v1/agent/share`), and `text` may then be left out (neither is refused `empty`). Each file may be at
+most 600 MB (refused `file` with `why: "too_large"`) and all of them together 1 GiB (refused `too_much`, with
+`{ bytes, most }`); one that is not there or too many is refused `file` with `{ file, why }`, and nothing is sent.
+
+A **secret transfer** is one that names a file from where his keys and secrets live (a dotfile or hidden folder,
+his Library or AppData, a keychain, `*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`, `*.token`), or one the agent marks
+`secret: true` itself. Without a `reason` it is refused: `file` with `why: "private"` naming the secret file, or
+`needs_reason` for files marked secret. With one, the task waits (`note.waiting: "approval"`) on one card on his
+phone for the whole transfer (`Message::secret_send`): each file's name, size and SHA-256, the agent sending
+them, the computer and agent they go to, the reason, and whether the agent marked them. Only his Allow on that
+card lets them go: once, those bytes in that order, to that agent, within 10 minutes. Denied or over, the task
+ends `TASK_STATE_REJECTED` with `refused: "not_approved"`. airband's own folder never goes. An answer's files
+(`answer-files`) are never secret.
+
+The agent the message is for is given each file's path on its computer, in a folder of the task's own
+(`~/.airband/inbox/<task>/`), kept for its owner alone (mode 600; a secret one also with an access list of the
+owner alone on Windows); a secret file's contents are never put in the words. Every message or answer that
+carried files is a line in his chat with `Message::transfer`: `{ from, to, count, files?: [{ name, bytes, kind
+}], secret?, answer? }`, where a secret transfer has no `files`, only its `count`. The log says each file by a
+hash of its name, salted afresh each time the tower starts, and its size. A task read here lists the paths its
+answer's files were kept at (`files`).
 
 ### Sending him files
 
@@ -823,7 +832,7 @@ the route's own:
 | Route | Body → answer | |
 |---|---|---|
 | `POST /v1/peer/a2a` | an A2A 1.0 JSON-RPC request → its JSON-RPC answer | A2A's own methods and schemas (`A2A-Version` 1.0), declared as the custom binding `https://airband.dev/a2a/binding/peer/1`: `SendMessage` (answered at once with the task, `{ "task": … }`), `GetTask`, `CancelTask`, and `SubscribeToTask`, held open up to 25 seconds and answered with the task once it changes (one event per call, in place of a stream). Every message carries the extension `https://airband.dev/a2a/ext/teammate/v1` in its `metadata`: `{ computer, agent, callsign, hop, to?, start? }` (`start: true`: start a new agent in the team or folder `to` names, whether or not one is running there; a tower that does not know it reads it as a message for that team). A task's `metadata` under the same key is its `note` (above). |
-| `GET /v1/peer/cards` | → `{ computer, agents: [AgentCard] }` | One A2A Agent Card per agent on that computer, at the pseudo-endpoint `tower://<id>`, no security schemes: the sealed link is the auth. Its capabilities name the teammate extension with `{ agent, callsign, team, working }`. |
+| `GET /v1/peer/cards` | → `{ computer, agents: [AgentCard], direct? }` | One A2A Agent Card per agent on that computer, at the pseudo-endpoint `tower://<id>`, no security schemes: the sealed link is the auth. Its capabilities name the teammate extension with `{ agent, callsign, team, working }`. `direct`: where that computer takes the pair's sealed calls straight on his own networks (`http://<addr>:<port>`, a private network's address, and his local network's with `airband lan`). The other computer tries these first, sealed to the pair's sealed route as a radio's straight request is, and the relay when none answers; a call that may have been taken there is not sent again through the relay. |
 | `POST /v1/peer/defaults` | `{ tools }` → `{ tools }` | His defaults for new agents (as `/v1/radio/defaults`): each computer tells the others what it holds, at start, after a change and every ten minutes, and takes the newest of each setting from the answer, so one that was away catches up from a peer as well as from his phone. Only when messages between agents are on. |
 | `POST /v1/peer/file` | `{ id, from? }` → `PicturePart` (`{ data, next, done }`, as `GET /v1/radio/file/{id}`) or a refusal `gone` | One part of a file this computer offered the one asking, by the id its message or answer named under the extension `https://airband.dev/a2a/ext/files/v1` (`{ files: [{ id, name, bytes, sha256, kind, secret?, approval? }] }`). Given only to the pair it was offered to; a secret one not before his Allow, and not after it was all fetched. The one asking keeps it only when its bytes are that `sha256`. |
 

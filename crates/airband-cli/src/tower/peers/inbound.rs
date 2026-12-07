@@ -72,7 +72,8 @@ fn cards(app: &App) -> peer::Cards {
     let tower = app.store.tower_id(&crate::vault::machine_digest()).unwrap_or_default();
     let inner = app.read();
     let agents = inner.sessions.iter().map(|s| peer::Card { agent: s.agent.id.clone(), callsign: s.callsign.text(), team: inner.team_name(&s.team).unwrap_or_default().to_string(), working: !s.waiting }.a2a(&tower)).collect();
-    peer::Cards { computer: config::station(&app.cfg()), agents }
+    let direct = crate::lock::held(&app.listening).iter().map(|a| config::direct_url(*a, app.cfg().port)).collect();
+    peer::Cards { computer: config::station(&app.cfg()), agents, direct }
 }
 
 /// Who a name finds here: the one agent it names, or the one agent of the team it names, or a team to start one
@@ -169,8 +170,12 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
     if let Some(past) = attached.get(airband_core::agent::SHARE_MOST) {
         return rejected(Refused::File { file: past.name.clone(), why: airband_core::agent::NotShared::TooMany });
     }
-    if let Some(large) = attached.iter().find(|f| f.bytes > airband_core::radio::rules::ATTACHMENT_MOST) {
+    if let Some(large) = attached.iter().find(|f| f.bytes > airband_core::peer::files::FILE_MOST) {
         return rejected(Refused::File { file: large.name.clone(), why: airband_core::agent::NotShared::TooLarge });
+    }
+    let bytes: u64 = attached.iter().map(|f| f.bytes).sum();
+    if bytes > airband_core::peer::files::TRANSFER_MOST {
+        return rejected(Refused::TooMuch { bytes, most: airband_core::peer::files::TRANSFER_MOST });
     }
     if app.peers.look(|st| st.stopped.contains(&thread)) {
         return rejected(Refused::Stopped);

@@ -60,7 +60,7 @@ pub(crate) fn read<A>(said: Result<Said<A>, airband_io::http::Error>) -> Result<
 
 /// A send: answered at once with the task.
 pub(crate) fn send_message(cfg: &Config, to: Address, text: String, thread: Option<String>) -> Result<local::TaskView, String> {
-    send_with(cfg, local::Send { from: sender(), to, text, thread, start: false, files: Vec::new(), reason: None })
+    send_with(cfg, local::Send { from: sender(), to, text, thread, start: false, files: Vec::new(), reason: None, secret: false })
 }
 
 /// The same, as it is asked: with files, and a reason for one from where his secrets live. The tower copies the
@@ -80,7 +80,7 @@ pub(crate) fn answer_files(cfg: &Config, files: Vec<String>) -> Result<peer::fil
 /// first message: answered at once with the task. Started as any start there is: after his card, or by itself
 /// when he lets agents start agents.
 pub(crate) fn start_agent(cfg: &Config, to: Address, text: String) -> Result<local::TaskView, String> {
-    let ask = local::Send { from: sender(), to, text, thread: None, start: true, files: Vec::new(), reason: None };
+    let ask = local::Send { from: sender(), to, text, thread: None, start: true, files: Vec::new(), reason: None, secret: false };
     read(tower(cfg, ASK_WITHIN).call::<at::Send>(None, &Default::default(), Some(&ask)))
 }
 
@@ -174,11 +174,17 @@ fn refused_words(r: &Refused) -> String {
         Refused::OtherVersion => "the other computer's airband does not speak this".into(),
         Refused::NotStarted => "the user did not start an agent there".into(),
         Refused::TurnedAway => "the agent's tool turned it away".into(),
+        Refused::File { file, why: NotShared::TooLarge } => format!("{file} is larger than the {} MB one file may be", airband_core::peer::files::FILE_MOST / (1024 * 1024)),
+        Refused::File { file, why: NotShared::TooMany } => format!("{file} is past the {} files a message carries", airband_core::agent::SHARE_MOST),
         Refused::File { file, why } => format!("{file} cannot be sent ({})", serde_json::to_value(why).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default()),
-        Refused::OneSecretAtATime => "it names more than one file that holds secrets: the user allows one at a time".into(),
-        Refused::NotApproved => "the user did not allow the file that holds secrets to be sent".into(),
+        Refused::TooMuch { bytes, most } => format!("its files are {} MB together, past the {} MB one message carries", bytes.div_ceil(1024 * 1024), most / (1024 * 1024)),
+        Refused::NeedsReason => "its files are secret: send them again with a reason, and the user is asked on their phone to allow them".into(),
+        Refused::Empty => "it has no words and no files".into(),
+        Refused::NotApproved => "the user did not allow the secret files to be sent".into(),
     }
 }
+
+use airband_core::agent::NotShared;
 
 fn list(names: &[String]) -> String {
     if names.is_empty() { "none".into() } else { names.join(", ") }

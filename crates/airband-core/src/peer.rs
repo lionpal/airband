@@ -241,11 +241,18 @@ pub enum Refused {
     NotStarted,
     /// The agent's tool turned the message away.
     TurnedAway,
-    /// A file it names cannot go: which, as the agent named it, and why. Nothing was sent.
+    /// A file it names cannot go: which, as the agent named it, and why (`too_large`: past
+    /// [`files::FILE_MOST`]). Nothing was sent.
     File { file: String, why: crate::agent::NotShared },
-    /// It names more than one file from where his secrets live: he allows one at a time.
-    OneSecretAtATime,
-    /// He did not allow the secret file it names to go, or his card ran out first. Nothing was sent.
+    /// Its files together are more than one message carries ([`files::TRANSFER_MOST`]): how many bytes they are,
+    /// and the most. Nothing was sent.
+    TooMuch { bytes: u64, most: u64 },
+    /// It is a secret transfer (marked so, or naming a file from where his secrets live) and gives no reason for
+    /// him to read on the card. Nothing was sent.
+    NeedsReason,
+    /// It has neither words nor files.
+    Empty,
+    /// He did not allow the secret transfer, or his card ran out first. Nothing was sent.
     NotApproved,
 }
 
@@ -286,6 +293,10 @@ pub struct Cards {
     /// This computer's station.
     pub computer: String,
     pub agents: Vec<a2a::AgentCard>,
+    /// Where this computer takes the pair's sealed calls straight, on his own networks (a private network's
+    /// address, and his local network's with `airband lan`): the other computer tries these before the relay.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub direct: Vec<String>,
 }
 
 /// What a card says of an agent beyond A2A's fields: on its capabilities, under [`TEAMMATE`].
@@ -369,6 +380,8 @@ pub mod local {
     pub struct Send {
         pub from: Sender,
         pub to: Address,
+        /// Its words: none when it carries files.
+        #[serde(default)]
         pub text: String,
         /// The thread it goes on (A2A's `contextId`): a new one when not given.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -381,15 +394,19 @@ pub mod local {
         /// ([`super::files`]): up to [`crate::agent::SHARE_MOST`].
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub files: Vec<String>,
-        /// Why a file from where his secrets live must go: with it, such a file waits for his approval on his
-        /// phone; without, it is refused. Only his answer there lets it go.
+        /// Why a secret transfer must go: with it, the transfer waits for his approval on his phone; without, it
+        /// is refused. Only his answer there lets it go.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub reason: Option<String>,
+        /// The sending agent marks its files secret: the transfer is a secret one, as one that names a file from
+        /// where his secrets live is, whatever the files are.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub secret: bool,
     }
 
     impl std::fmt::Debug for Send {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.debug_struct("Send").field("from", &self.from).field("to", &self.to).field("text", &crate::redact::Withheld(&self.text)).field("thread", &self.thread).field("start", &self.start).field("files", &self.files.len()).finish()
+            f.debug_struct("Send").field("from", &self.from).field("to", &self.to).field("text", &crate::redact::Withheld(&self.text)).field("thread", &self.thread).field("start", &self.start).field("files", &self.files.len()).field("secret", &self.secret).finish()
         }
     }
 

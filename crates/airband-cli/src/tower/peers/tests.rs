@@ -185,7 +185,7 @@ async fn turned_off_what_waits_is_let_go_and_the_agent_that_asked_is_told() {
 }
 
 async fn send_local(app: &Arc<App>, from: &str) -> peer::local::TaskView {
-    let ask = peer::local::Send { from: peer::local::Sender { held: None, agent: Some(from.into()), ancestors: Vec::new() }, to: peer::Address::parse("windows/airband").unwrap(), text: WORDS.into(), thread: None, start: false, files: Vec::new(), reason: None };
+    let ask = peer::local::Send { from: peer::local::Sender { held: None, agent: Some(from.into()), ancestors: Vec::new() }, to: peer::Address::parse("windows/airband").unwrap(), text: WORDS.into(), thread: None, start: false, files: Vec::new(), reason: None, secret: false };
     outbound::send(app, ask).await
 }
 
@@ -459,7 +459,7 @@ pub(super) fn as_agent(id: &str) -> peer::local::Sender {
 }
 
 async fn send_to(app: &Arc<App>, from: &str, to: peer::Address, words: &str) -> peer::local::TaskView {
-    outbound::send(app, peer::local::Send { from: as_agent(from), to, text: words.into(), thread: None, start: false, files: Vec::new(), reason: None }).await
+    outbound::send(app, peer::local::Send { from: as_agent(from), to, text: words.into(), thread: None, start: false, files: Vec::new(), reason: None, secret: false }).await
 }
 
 /// The agents on this computer are listed first, marked as here, without the agent that asks; his other

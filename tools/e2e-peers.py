@@ -286,7 +286,7 @@ with Suite("peers-e2e") as s:
         line = next(iter(transfers(mac, before_mac)), {})
         went = line.get("transfer") or {}
         s.check("a line in his chat says who sent what to whom", (went.get("from", {}).get("computer"), went.get("to", {}).get("computer")) == ("mac", "win")
-                and went.get("from", {}).get("agent") and went.get("files") == [{"name": "notes.txt", "bytes": len(NOTES), "kind": "file"}], line)
+                and went.get("from", {}).get("agent") and went.get("count") == 1 and went.get("files") == [{"name": "notes.txt", "bytes": len(NOTES), "kind": "file"}], line)
         s.check("the same line on the other computer", any(m["id"] == line.get("id") for m in transfers(win, before_win)), transfers(win, before_win))
 
         # an agent that sends a file back with its answer, as attach_to_answer does
@@ -334,7 +334,7 @@ with Suite("peers-e2e") as s:
         s.must("a card is put to him on this computer", until(cards, 15), mac.messages()[-3:])
         card = cards()[0]
         named = card["secret_send"]
-        s.check("it names the file, who sends it, where it goes and why", (named["file"], named["from"]["computer"], named["to"]["computer"], named["reason"]) == ("env", "mac", "win", "the deploy there needs the key")
+        s.check("it names the file, who sends it, where it goes and why", ([f["name"] for f in named["files"]], named["from"]["computer"], named["to"]["computer"], named["reason"]) == (["env"], "mac", "win", "the deploy there needs the key")
                 and named["from"]["agent"] and named["to"]["agent"] and card.get("options") == ["Allow", "Deny"] and card.get("permission"), card)
         toward_mac = wire.Pairing.peer(SECRET, "a")
         code, body = peer_call(toward_mac, wire.FACTS["radio"]["routes"]["Utterance"]["method"], wire.path("Utterance"), {"text": "Allow", "id": "u2", "re": card["id"], "act": {"kind": "verdict", "allow": True}}, PEER["schema"])
@@ -348,7 +348,8 @@ with Suite("peers-e2e") as s:
         s.check("with its path, never what it holds", len(kept) == 1 and SECRET_FILE not in words and "holds secrets" in words, words)
         s.check("kept where only its owner can read it", kept and (os.stat(kept[0]).st_mode & 0o777) == 0o600 and SECRET_FILE in open(kept[0]).read(), kept)
         approved = next((m for m in transfers(mac, before_mac)), {})
-        s.check("and the line in his chat marks it secret", [f.get("secret") for f in (approved.get("transfer") or {}).get("files", [])] == [True], approved)
+        s.check("and the line in his chat says only that one secret file went: no name, size or kind", (approved.get("transfer") or {}).get("count") == 1 and approved["transfer"].get("secret") is True
+                and "files" not in approved["transfer"] and "env" not in json.dumps(approved["transfer"]), approved)
         task(mac, held.get("id", "x"), wait=True)
 
         # his approval was for that one transfer: the same file again asks him again
@@ -360,6 +361,12 @@ with Suite("peers-e2e") as s:
         ended = task(mac, again.get("id", "x"), wait=True)
         s.check("denied, nothing goes", ended.get("state") == "TASK_STATE_REJECTED" and refused(ended) == {"refused": "not_approved"} and len(given(w1)) == heard, ended)
         os.remove(os.path.join(shop, ".env"))
+
+        # files it marks secret itself, whatever they look like: refused without a reason, like one that is
+        error, text = tool(mac, "m1", "send_to_agent", {"to": "win/site", "files": ["notes.txt"], "secret": True})
+        s.check("files marked secret are refused without a reason, and nothing is sent", error is True and '"needs_reason"' in text and len(given(w1)) == heard, text)
+        error, text = tool(mac, "m1", "send_to_agent", {"to": "win/site"})
+        s.check("a message with neither words nor files is refused", error is True and len(given(w1)) == heard, text)
 
     with s.section("An agent asks an agent on its own computer"):
         m2 = agent(mac, "m2", s.folder("mac", "site"))

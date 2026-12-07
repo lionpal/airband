@@ -4,26 +4,27 @@
 //! (`sent::look`), each copied into a folder of the tower's own under a new id, its bytes counted and hashed as
 //! they are copied, and offered to the pair the message goes over. The message names them; the other side asks
 //! for each in parts on the pair's sealed channel, as his phone fetches a file an agent sent him, and is given
-//! only what was offered to it. A file from where his secrets live is copied where only he can read it and held:
-//! nothing of it is given until he allows that one transfer on his phone (`hold`), and the approval is used once,
-//! for those bytes, to that agent.
+//! only what was offered to it. A secret transfer (one that names a file from where his secrets live, or that the
+//! agent marks secret) has every file copied where only he can read it and held: nothing of it is given until he
+//! allows that one transfer on his phone (`hold`), and the approval is used once, for those bytes, to that agent.
 //!
 //! The receiving side keeps each file in a folder of the task's own (`~/.airband/inbox/<task>`), checks it is all
 //! there and is the bytes named, and tells the agent each one's path. A secret one is made readable only by its
 //! owner before a byte of it is written, and nothing of what it holds is put into any message or line.
 //!
-//! The log has counts and sizes, never a file's name or where it is.
+//! The log has counts and sizes, and each file as a hash of its name (salted afresh each time the tower starts, so
+//! a name cannot be looked up from it): never a file's name or where it is.
 use super::*;
 use airband_core::agent::{NotShared, SHARE_MOST, ShareOutcome};
-use airband_core::peer::files::{AnswerFiles, AnswerTaken, Attached, Destination, FILES, FileKind, FilePartAsk, PeerFile, PeerTransfer, SecretSend, TransferFile};
+use airband_core::peer::files::{AnswerFiles, AnswerTaken, Attached, Destination, FILE_MOST, FILES, FileKind, FilePartAsk, PeerFile, PeerTransfer, SecretFile, SecretSend, TRANSFER_MOST};
 use airband_core::radio::wire::{Endpoint, Refusal};
 use airband_core::radio::{PeerEnd, PeerParty, PicturePart, Picture};
 use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// The most one file may be: the most he can be sent, or send.
-const MOST: u64 = airband_core::radio::rules::ATTACHMENT_MOST;
+/// The most one file may be.
+const MOST: u64 = FILE_MOST;
 /// How much of a file is read at once while it is copied.
 const READ_AT_ONCE: u64 = 1024 * 1024;
 /// A copy offered to another computer is cleared after this, whether or not it was asked for.
@@ -53,12 +54,13 @@ pub(in crate::tower) struct Offered {
     held: bool,
 }
 
-/// A file an agent named, found fit to go: as it named it, its real path, and whether it is from where his
-/// secrets live.
+/// A file an agent named, found fit to go: as it named it, its real path, whether it goes in a secret transfer,
+/// and whether it is itself from where his secrets live.
 pub(super) struct Named {
     as_named: String,
     real: PathBuf,
     secret: bool,
+    found: bool,
 }
 
 /// A file that came here, where it is kept, and what it was said to be.
@@ -74,15 +76,16 @@ pub(in crate::tower) struct Hold {
     files: Vec<String>,
 }
 
-/// Look at the files an agent named for a message: each must be there, be no larger than he can be sent, and
-/// not be airband's own; one from where his secrets live is marked, and at most one may be. The first that
-/// cannot go says why, and nothing goes.
-pub(super) fn named(cwd: Option<&Path>, files: &[String]) -> Result<Vec<Named>, Refused> {
+/// Look at the files an agent named for a message: each must be there, be no larger than [`FILE_MOST`], and not
+/// be airband's own, and all of them together no more than [`TRANSFER_MOST`]. The first that cannot go says why,
+/// and nothing goes. One from where his secrets live, or `marked` by the agent, makes it a secret transfer: every
+/// file of it is then marked secret.
+pub(super) fn named(cwd: Option<&Path>, files: &[String], marked: bool) -> Result<Vec<Named>, Refused> {
     if let Some(past) = files.get(SHARE_MOST) {
         return Err(Refused::File { file: past.clone(), why: NotShared::TooMany });
     }
     let (home, own) = (config::home(), config::dir());
-    let mut found = Vec::new();
+    let (mut found, mut total) = (Vec::new(), 0u64);
     for file in files.iter().map(|f| f.trim()) {
         let no = |why: NotShared| Refused::File { file: file.to_string(), why };
         let (real, secret) = match sent::look(Path::new(file), cwd, &home, &own).map_err(no)? {
@@ -94,17 +97,39 @@ pub(super) fn named(cwd: Option<&Path>, files: &[String]) -> Result<Vec<Named>, 
         if bytes > MOST {
             return Err(no(NotShared::TooLarge));
         }
-        found.push(Named { as_named: file.to_string(), real, secret });
+        total += bytes;
+        found.push(Named { as_named: file.to_string(), real, secret, found: secret });
     }
-    if found.iter().filter(|n| n.secret).count() > 1 {
-        return Err(Refused::OneSecretAtATime);
+    if total > TRANSFER_MOST {
+        return Err(Refused::TooMuch { bytes: total, most: TRANSFER_MOST });
+    }
+    if marked || found.iter().any(|n| n.secret) {
+        found.iter_mut().for_each(|n| n.secret = true);
     }
     Ok(found)
 }
 
-/// The first secret file among those named, as the agent named it.
+impl Named {
+    /// It goes in a secret transfer.
+    pub(super) fn secret(&self) -> bool {
+        self.secret
+    }
+}
+
+/// The first file among those named that is from where his secrets live, as the agent named it.
 pub(super) fn first_secret(named: &[Named]) -> Option<&str> {
-    named.iter().find(|n| n.secret).map(|n| n.as_named.as_str())
+    named.iter().find(|n| n.found).map(|n| n.as_named.as_str())
+}
+
+/// Each file as the log may say it: a hash of its name, and its size.
+fn in_log(files: &[PeerFile]) -> String {
+    static SALT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let salt = SALT.get_or_init(|| config::random_hex(16));
+    let one = |f: &PeerFile| {
+        let hash = Sha256::new().chain_update(salt.as_bytes()).chain_update(f.name.as_bytes()).finalize();
+        format!("#{} {} KB", &airband_core::encode::hex(&hash)[..8], f.bytes.div_ceil(1024))
+    };
+    files.iter().map(one).collect::<Vec<_>>().join(", ")
 }
 
 /// Copy each file named and offer it to `pair`: a secret one held until he allows it. Slow (copies and hashes);
@@ -121,7 +146,7 @@ pub(super) async fn offer_all(app: &App, pair: &str, named: &[Named]) -> Result<
         }
     }
     let bytes: u64 = offered.iter().map(|f| f.bytes).sum();
-    log(format!("{}: offered {} files ({} KB), {} secret", tag(pair), offered.len(), bytes / 1024, offered.iter().filter(|f| f.secret).count()));
+    log(format!("{}: offered {} files ({} KB){}: {}", tag(pair), offered.len(), bytes / 1024, if offered.iter().any(|f| f.secret) { ", secret" } else { "" }, in_log(&offered)));
     Ok(offered)
 }
 
@@ -251,7 +276,7 @@ pub(super) fn fetch<'a>(app: &'a Arc<App>, pair: &'a str, task: &'a str, files: 
 }
 
 async fn fetch_all(app: &Arc<App>, pair: &str, task: &str, files: &[PeerFile]) -> Result<Vec<Kept>, String> {
-    if files.len() > SHARE_MOST || files.iter().any(|f| f.bytes > MOST) {
+    if files.len() > SHARE_MOST || files.iter().any(|f| f.bytes > MOST) || files.iter().map(|f| f.bytes).sum::<u64>() > TRANSFER_MOST {
         return Err("more, or larger, than one message carries".into());
     }
     if !task.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') || task.is_empty() {
@@ -274,7 +299,8 @@ async fn fetch_all(app: &Arc<App>, pair: &str, task: &str, files: &[PeerFile]) -
         }
     }
     let bytes: u64 = kept.iter().map(|k| k.file.bytes).sum();
-    log(format!("{}: {} files came for task {} ({} KB), {} secret", tag(pair), kept.len(), short_id(task), bytes / 1024, kept.iter().filter(|k| k.file.secret).count()));
+    let came: Vec<PeerFile> = kept.iter().map(|k| k.file.clone()).collect();
+    log(format!("{}: {} files came for task {} ({} KB){}: {}", tag(pair), kept.len(), short_id(task), bytes / 1024, if came.iter().any(|f| f.secret) { ", secret" } else { "" }, in_log(&came)));
     Ok(kept)
 }
 
@@ -342,10 +368,11 @@ pub(super) fn told(kept: &[Kept], answer: bool) -> String {
     format!("\n\n{head}, saved on this computer:\n{}", lines.join("\n"))
 }
 
-/// The line in his chat for files that went: who sent what to whom. Nothing for no files.
+/// The line in his chat for files that went: who sent what to whom, and of a secret transfer only how many.
+/// Nothing for no files.
 pub(super) fn transfer(writer: &PeerEnd, reader: &PeerEnd, files: &[PeerFile], answer: bool) -> Option<PeerTransfer> {
     let party = |e: &PeerEnd| PeerParty { computer: e.computer.clone(), agent: e.agent.clone() };
-    (!files.is_empty()).then(|| PeerTransfer { from: party(writer), to: party(reader), files: files.iter().map(TransferFile::of).collect(), answer })
+    (!files.is_empty()).then(|| PeerTransfer::of(party(writer), party(reader), files, answer))
 }
 
 /// How many files, for the log: nothing for none.
@@ -354,8 +381,11 @@ pub(super) fn count(files: &[PeerFile]) -> String {
 }
 
 /// The pictures among files that went, to show in his chat as pictures, as a picture an agent sends him is shown.
-/// Never a secret one.
+/// None of a secret transfer.
 pub(super) async fn pictures(app: &App, files: &[PeerFile]) -> Vec<Picture> {
+    if files.iter().any(|f| f.secret) {
+        return Vec::new();
+    }
     let paths: Vec<PathBuf> = app.peers.look(|st| files.iter().filter(|f| f.kind == FileKind::Picture && !f.secret).filter_map(|f| st.offered.get(&f.id).map(|o| o.path.clone())).collect());
     if paths.is_empty() {
         return Vec::new();
@@ -363,13 +393,14 @@ pub(super) async fn pictures(app: &App, files: &[PeerFile]) -> Vec<Picture> {
     tokio::task::spawn_blocking(move || paths.iter().filter_map(|p| pictures::keep(p)).collect()).await.unwrap_or_default()
 }
 
-/// What a message that names a secret file waits on: the card on his phone that names the file, the agent that
-/// sends it, the computer and agent it goes to and the agent's reason. Only his answer there lets it go: the
-/// approval it gives is for these bytes, to this agent, once, and over after its time.
+/// What a secret transfer waits on: the card on his phone that names its files, the agent that sends them, the
+/// computer and agent they go to and the agent's reason. Only his answer there lets them go: the approval it gives
+/// is for these bytes, to this agent, once, and over after its time.
 pub(super) struct Asking<'a> {
     pub(super) task: &'a str,
-    pub(super) secret: &'a PeerFile,
     pub(super) files: &'a [PeerFile],
+    /// The agent marked them secret itself.
+    pub(super) marked: bool,
     pub(super) reason: &'a str,
     pub(super) from: PeerParty,
     pub(super) to: PeerParty,
@@ -382,10 +413,13 @@ pub(super) fn ask_him(app: &Arc<App>, a: Asking<'_>) -> (String, u64) {
     let approval = config::random_hex(8);
     let expires = app.peers.with(|st| {
         st.grants.prune(now_ms());
-        st.grants.asked(&approval, &a.secret.sha256, a.destination.clone(), now_ms())
+        st.grants.asked(&approval, &airband_core::peer::files::fingerprint(a.files.iter().map(|f| f.sha256.as_str())), a.destination.clone(), now_ms())
     });
-    let card = SecretSend { approval: approval.clone(), file: a.secret.name.clone(), bytes: a.secret.bytes, sha256: a.secret.sha256.clone(), from: a.from.clone(), to: a.to.clone(), reason: a.reason.to_string(), expires };
-    let what = format!("send the secret file {} ({}) to {} on {}, because: {}", card.file, size(card.bytes), card.to.agent, card.to.computer, card.reason);
+    let card = SecretSend { approval: approval.clone(), files: a.files.iter().map(SecretFile::of).collect(), marked: a.marked, from: a.from.clone(), to: a.to.clone(), reason: a.reason.to_string(), expires };
+    let what = match card.files.as_slice() {
+        [one] => format!("send the secret file {} ({}) to {} on {}, because: {}", one.name, size(one.bytes), card.to.agent, card.to.computer, card.reason),
+        all => format!("send {} secret files ({}; {}) to {} on {}, because: {}", all.len(), all.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(", "), size(all.iter().map(|f| f.bytes).sum()), card.to.agent, card.to.computer, card.reason),
+    };
     let asker = format!("{} · {}", a.from.computer, a.from.agent);
     let permit_id = config::random_hex(8);
     {
@@ -399,13 +433,13 @@ pub(super) fn ask_him(app: &Arc<App>, a: Asking<'_>) -> (String, u64) {
         inner.tell();
     }
     app.peers.with(|st| st.held.insert(a.task.to_string(), Hold { permit: permit_id, files: a.files.iter().map(|f| f.id.clone()).collect() }));
-    log(format!("task {}: a secret file waits for the user's approval", short_id(a.task)));
+    log(format!("task {}: a secret transfer of {} files waits for the user's approval", short_id(a.task), a.files.len()));
     (approval, expires)
 }
 
-/// Wait for his answer to the card for task `task`'s secret file. Whether the approval it gave lets these bytes go
-/// to `destination` now: allowed, in time, and not used before. From then it is used.
-pub(super) async fn approved(app: &Arc<App>, task: &str, approval: &str, sha256: &str, destination: &Destination, expires: u64) -> bool {
+/// Wait for his answer to the card for task `task`'s secret transfer. Whether the approval it gave lets these bytes
+/// (`fingerprint`) go to `destination` now: allowed, in time, and not used before. From then it is used.
+pub(super) async fn approved(app: &Arc<App>, task: &str, approval: &str, fingerprint: &str, destination: &Destination, expires: u64) -> bool {
     let Some(permit_id) = app.peers.look(|st| st.held.get(task).map(|h| h.permit.clone())) else { return false };
     let allowed = loop {
         let left = expires.saturating_sub(now_ms()) / 1000;
@@ -431,7 +465,7 @@ pub(super) async fn approved(app: &Arc<App>, task: &str, approval: &str, sha256:
         if allowed {
             st.grants.allow(approval);
         }
-        let granted = st.grants.take(approval, sha256, destination, now_ms());
+        let granted = st.grants.take(approval, fingerprint, destination, now_ms());
         if granted.is_ok()
             && let Some(hold) = st.held.get(task)
         {
@@ -444,7 +478,7 @@ pub(super) async fn approved(app: &Arc<App>, task: &str, approval: &str, sha256:
         st.held.remove(task);
         granted
     });
-    log(format!("task {}: the user's approval of a secret file: {}", short_id(task), match granted {
+    log(format!("task {}: the user's approval of a secret transfer: {}", short_id(task), match granted {
         Ok(()) => "allowed".to_string(),
         Err(no) => format!("{no:?}"),
     }));
@@ -469,8 +503,8 @@ pub(in crate::tower) async fn answer_files(app: &Arc<App>, ask: AnswerFiles) -> 
         outbound::sender(&inner, &ask.from).map(|(id, _, _)| (id.clone(), inner.find(&id).and_then(|s| s.agent.cwd.clone())))
     };
     let Some((agent, cwd)) = found else { return AnswerTaken::UnknownSender };
-    let task = app.peers.look(|st| st.inbound.iter().filter(|(_, t)| t.agent.as_deref() == Some(agent.as_str()) && t.state == TaskState::Working).max_by_key(|(_, t)| t.rev).map(|(id, t)| (id.clone(), t.pair.clone(), t.answer_files.len())));
-    let Some((task, pair, already)) = task else { return AnswerTaken::NoTask };
+    let task = app.peers.look(|st| st.inbound.iter().filter(|(_, t)| t.agent.as_deref() == Some(agent.as_str()) && t.state == TaskState::Working).max_by_key(|(_, t)| t.rev).map(|(id, t)| (id.clone(), t.pair.clone(), t.answer_files.len(), t.answer_files.iter().map(|f| f.bytes).sum::<u64>())));
+    let Some((task, pair, already, mut total)) = task else { return AnswerTaken::NoTask };
     let mut outcomes = Vec::new();
     let mut offered = Vec::new();
     for (i, file) in ask.files.iter().enumerate() {
@@ -478,11 +512,22 @@ pub(in crate::tower) async fn answer_files(app: &Arc<App>, ask: AnswerFiles) -> 
             outcomes.push(ShareOutcome::Refused { why: NotShared::TooMany });
             continue;
         }
-        let one = match named(cwd.as_deref().map(Path::new), std::slice::from_ref(file)) {
+        let one = match named(cwd.as_deref().map(Path::new), std::slice::from_ref(file), false) {
             Ok(n) if first_secret(&n).is_some() => Err(NotShared::Private),
             Ok(n) => offer_all(app, &pair, &n).await.map_err(why_of),
             Err(no) => Err(why_of(no)),
         };
+        // all of an answer's files together are no more than one message's
+        let one = one.and_then(|files| match files.iter().map(|f| f.bytes).sum::<u64>() {
+            bytes if total + bytes > TRANSFER_MOST => {
+                take_back(app, &files);
+                Err(NotShared::TooLarge)
+            }
+            bytes => {
+                total += bytes;
+                Ok(files)
+            }
+        });
         outcomes.push(match one {
             Ok(mut files) => {
                 let f = files.remove(0);

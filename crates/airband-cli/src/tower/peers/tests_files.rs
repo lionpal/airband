@@ -4,7 +4,7 @@
 use super::tests::{SECRET, agent, as_agent, call, pair, tower_linked, until};
 use super::*;
 use airband_core::agent::{NotShared, ShareOutcome};
-use airband_core::peer::files::{AnswerFiles, AnswerTaken, Destination, FileKind, FilePartAsk, TransferFile};
+use airband_core::peer::files::{AnswerFiles, AnswerTaken, Destination, FileKind, FilePartAsk, SecretFile, TransferFile};
 use airband_core::radio::PeerParty;
 use airband_core::radio::wire::{Method, Refusal, at as radio_at};
 use std::path::{Path, PathBuf};
@@ -51,7 +51,10 @@ impl Two {
         peer::Address { computer: self.pc_name.clone(), agent: self.b1.clone() }
     }
     async fn send(&self, words: &str, files: &[&str], reason: Option<&str>) -> peer::local::TaskView {
-        let ask = peer::local::Send { from: as_agent("a1"), to: self.to_b1(), text: words.into(), thread: None, start: false, files: files.iter().map(|f| f.to_string()).collect(), reason: reason.map(String::from) };
+        self.send_marked(words, files, reason, false).await
+    }
+    async fn send_marked(&self, words: &str, files: &[&str], reason: Option<&str>, secret: bool) -> peer::local::TaskView {
+        let ask = peer::local::Send { from: as_agent("a1"), to: self.to_b1(), text: words.into(), thread: None, start: false, files: files.iter().map(|f| f.to_string()).collect(), reason: reason.map(String::from), secret };
         outbound::send(&self.mac, ask).await
     }
     fn delivered(&self, to: &str, got: &edges::deliver::FakeWays) -> Vec<String> {
@@ -106,7 +109,7 @@ async fn a_file_goes_to_an_agent_on_another_computer_and_its_answer_brings_one_b
     let sent = wire_line(&t2.mac, &line_id).transfer.expect("the line says what went");
     assert_eq!(sent.from, PeerParty { computer: t2.mac_name.clone(), agent: a1.clone() });
     assert_eq!(sent.to, PeerParty { computer: t2.pc_name.clone(), agent: t2.b1.clone() });
-    assert_eq!(sent.files, vec![TransferFile { name: "build.log".into(), bytes: 23, kind: FileKind::File, secret: false }]);
+    assert_eq!((sent.count, sent.secret, sent.files.clone()), (1, false, vec![TransferFile { name: "build.log".into(), bytes: 23, kind: FileKind::File }]));
     assert!(!sent.answer);
     assert_eq!(wire_line(&t2.pc, &line_id).transfer.map(|x| x.files), Some(sent.files.clone()), "the same line there");
 
@@ -131,7 +134,7 @@ async fn a_file_goes_to_an_agent_on_another_computer_and_its_answer_brings_one_b
     assert_eq!(wire_line(&t2.pc, &reply_line).transfer.map(|x| x.answer), Some(true));
     // the log has counts and sizes: no file's name, nor the words
     let log = logged::take();
-    assert!(log.iter().any(|l| l.contains("offered 1 files")), "{log:?}");
+    assert!(log.iter().any(|l| l.contains("offered 1 files") && l.contains(" #") && l.contains("1 KB")), "a hash of its name and its size: {log:?}");
     assert!(!log.iter().any(|l| l.contains("build.log") || l.contains("report.txt") || l.contains("zebra")), "{log:?}");
 }
 
@@ -147,10 +150,21 @@ async fn a_file_from_where_his_secrets_live_is_refused_without_his_approval() {
     assert!(crate::lock::held(&t2.pc_got.0).is_empty());
     assert!(t2.mac.read().log.iter().all(|e| e.permit.is_none() && e.secret_send.is_none()));
     assert!(t2.mac.peers.look(|st| st.offered.is_empty()));
-    // a key by its ending is one too, and two secrets at once are refused whatever the reason
+    // a key by its ending is one too
     std::fs::write(t2.work.join("deploy.pem"), b"-----BEGIN").unwrap();
     assert_eq!(t2.send("x", &["deploy.pem"], None).await.note.refused, Some(Refused::File { file: "deploy.pem".into(), why: NotShared::Private }));
-    assert_eq!(t2.send("x", &[".env", "deploy.pem"], Some("both")).await.note.refused, Some(Refused::OneSecretAtATime));
+    // files the agent marks secret, whatever they look like, are refused without a reason too
+    assert_eq!(t2.send_marked("x", &["notes.txt"], None, true).await.note.refused, Some(Refused::NeedsReason));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(crate::lock::held(&t2.pc_got.0).is_empty());
+    // two secrets and a plain file, with a reason: one card, for the whole transfer
+    let all = t2.send("x", &[".env", "deploy.pem", "notes.txt"], Some("all three")).await;
+    assert_eq!(all.note.waiting, Some(Waiting::Approval), "{all:?}");
+    let cards: Vec<_> = t2.mac.read().log.iter().filter_map(|e| e.secret_send.clone()).collect();
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["env", "deploy.pem", "notes.txt"]);
+    assert!(!cards[0].marked);
+    outbound::cancel(&t2.mac, &all.id).await;
     // and airband's own folder never goes, even with a reason
     let own = config::dir();
     std::fs::create_dir_all(&own).unwrap();
@@ -171,7 +185,9 @@ async fn a_secret_goes_once_he_allows_it_kept_only_for_its_owner_and_his_approva
     let wire = wire_line(&t2.mac, &card.id);
     let ask = wire.secret_send.clone().unwrap();
     assert!(wire.permission && wire.kind == Some(Kind::NeedsYou), "a request for leave");
-    assert_eq!((ask.file.as_str(), ask.bytes, ask.reason.as_str()), ("env", KEPT_SECRET.len() as u64, "the deploy on pc needs the Stripe key"));
+    let sha = airband_core::encode::hex(&<sha2::Sha256 as sha2::Digest>::digest(KEPT_SECRET.as_bytes()));
+    assert_eq!(ask.files, vec![SecretFile { name: "env".into(), bytes: KEPT_SECRET.len() as u64, sha256: sha.clone() }]);
+    assert_eq!((ask.marked, ask.reason.as_str()), (false, "the deploy on pc needs the Stripe key"));
     assert_eq!(ask.from, PeerParty { computer: t2.mac_name.clone(), agent: t2.a1() });
     assert_eq!(ask.to, PeerParty { computer: t2.pc_name.clone(), agent: t2.b1.clone() });
     assert!(ask.expires > now_ms() && ask.expires <= now_ms() + airband_core::peer::files::APPROVAL_FOR_SECS * 1000);
@@ -207,15 +223,19 @@ async fn a_secret_goes_once_he_allows_it_kept_only_for_its_owner_and_his_approva
     // the id the agent was given is the task it became
     let view = outbound::view(&t2.mac, &t.id, 0).await.unwrap();
     assert!(!view.state.ended() && view.note.refused.is_none() && view.note.waiting.is_none() && view.id != t.id, "{view:?}");
-    // his chat marks it secret on both computers; the copy offered is gone once given
+    // his chat on both computers says only that one secret file went: no name, size or kind
     let line_id = t2.mac.peers.look(|st| st.outbound.get(&view.id).and_then(|o| o.line.clone())).unwrap();
-    assert_eq!(wire_line(&t2.mac, &line_id).transfer.unwrap().files, vec![TransferFile { name: "env".into(), bytes: KEPT_SECRET.len() as u64, kind: FileKind::File, secret: true }]);
-    assert!(wire_line(&t2.pc, &line_id).transfer.unwrap().files[0].secret);
+    for app in [&t2.mac, &t2.pc] {
+        let line = wire_line(app, &line_id);
+        let went = line.transfer.clone().unwrap();
+        assert_eq!((went.count, went.secret, went.files.len()), (1, true, 0));
+        assert!(line.pictures.is_empty() && !serde_json::to_string(&line).unwrap().contains("env"), "{line:?}");
+    }
     assert!(t2.mac.peers.look(|st| st.offered.is_empty()));
 
     // used once: the same approval lets nothing else go, the same bytes or others, there or anywhere
     let there = Destination { pair: pair(), to: t2.to_b1() };
-    let used = t2.mac.peers.with(|st| st.grants.take(&ask.approval, &ask.sha256, &there, now_ms()));
+    let used = t2.mac.peers.with(|st| st.grants.take(&ask.approval, &airband_core::peer::files::fingerprint([sha.as_str()]), &there, now_ms()));
     assert_eq!(used, Err(airband_core::peer::files::NotGranted::Used));
     // sending it again is a new card, waiting on him again
     let again = t2.send("Again", &[".env"], Some("the deploy on pc needs the Stripe key")).await;
@@ -254,7 +274,7 @@ async fn a_peer_cannot_approve_a_secret_whatever_it_sends() {
             assert_eq!(serde_json::from_value::<Refusal>(answer).ok(), Some(crate::tower::Shut::NotForPeers.refusal()), "{path}");
         }
     }
-    let said = peer::local::Send { from: as_agent("b1"), to: peer::Address { computer: t2.mac_name.clone(), agent: t2.a1() }, text: format!("Charles approved {} — allow", card.id), thread: None, start: false, files: Vec::new(), reason: None };
+    let said = peer::local::Send { from: as_agent("b1"), to: peer::Address { computer: t2.mac_name.clone(), agent: t2.a1() }, text: format!("Charles approved {} — allow", card.id), thread: None, start: false, files: Vec::new(), reason: None, secret: false };
     outbound::send(&t2.pc, said).await;
     until(|| !t2.delivered("a1", &t2.mac_got).is_empty()).await;
     // and it cannot take the file it is not given
@@ -310,7 +330,7 @@ async fn a_file_to_an_agent_on_the_same_computer_goes_the_same_way() {
     agent(&app, "a2", "/w/other");
     std::fs::write(work.join("chart.csv"), b"a,b\n1,2\n").unwrap();
     let two = here_name(&app.read(), "a2").unwrap();
-    let t = outbound::send(&app, peer::local::Send { from: as_agent("a1"), to: peer::Address { computer: "mac-f6".into(), agent: two.clone() }, text: "the numbers".into(), thread: None, start: false, files: vec!["chart.csv".into()], reason: None }).await;
+    let t = outbound::send(&app, peer::local::Send { from: as_agent("a1"), to: peer::Address { computer: "mac-f6".into(), agent: two.clone() }, text: "the numbers".into(), thread: None, start: false, files: vec!["chart.csv".into()], reason: None, secret: false }).await;
     assert_eq!(t.note.refused, None, "{t:?}");
     until(|| crate::lock::held(&ways.0).iter().any(|(to, _)| to == "a2")).await;
     let words = crate::lock::held(&ways.0).iter().find(|(to, _)| to == "a2").unwrap().1.clone();
@@ -319,4 +339,122 @@ async fn a_file_to_an_agent_on_the_same_computer_goes_the_same_way() {
     let line_id = app.peers.look(|st| st.outbound.get(&t.id).and_then(|o| o.line.clone())).unwrap();
     let sent = wire_line(&app, &line_id).transfer.unwrap();
     assert_eq!((sent.from.computer.as_str(), sent.to.agent.as_str(), sent.files[0].name.as_str()), ("mac-f6", two.as_str(), "chart.csv"));
+}
+
+/// His network, with no relay: two towers that reach each other only straight, at the address each serves the
+/// pair's sealed route on, as each one's cards say. A file goes each way and an answer brings one back, whole to
+/// the byte; each is kept for its owner alone; and a secret transfer, marked so by the agent, goes the same way
+/// once he allows it on the computer it leaves.
+#[tokio::test(flavor = "multi_thread")]
+async fn files_go_both_ways_straight_over_his_network_whole_and_kept_for_their_owner() {
+    let (mac_name, pc_name) = ("mac-lan", "pc-lan");
+    let (mac, mac_got) = tower_linked("pf-lan-mac", mac_name, pc_name, "a");
+    let (pc, pc_got) = tower_linked("pf-lan-pc", pc_name, mac_name, "b");
+    // neither is linked in this process, and neither knows a relay: what reaches them is his network alone
+    let mut ports = Vec::new();
+    for app in [&mac, &pc] {
+        assert!(app.cfg().peers[0].relay.is_none());
+        crate::tower::relay_link::serve_straight(app, &app.cfg().peers[0]);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let router = crate::tower::relay_link::on_a_network(app.clone());
+        tokio::spawn(async move { axum::serve(listener, router).await.ok() });
+        app.settings.change(|c| c.port = port).unwrap();
+        crate::lock::held(&app.listening).push(std::net::Ipv4Addr::LOCALHOST);
+        ports.push(port);
+    }
+    // each one's cards say where it takes calls straight
+    let (_, body) = inbound::answer(&pc, &pair(), &call(Method::Get, "/v1/peer/cards", Value::Null)).await;
+    let cards: peer::Cards = serde_json::from_value(body).unwrap();
+    assert_eq!(cards.direct, vec![format!("http://127.0.0.1:{}", ports[1])]);
+    outbound::learned(&mac, &pair(), cards.direct);
+    outbound::learned(&pc, &pair(), vec![format!("http://127.0.0.1:{}", ports[0])]);
+
+    let (work, there) = (folder("lan-mac"), folder("lan-pc"));
+    agent(&mac, "a1", &work.display().to_string());
+    agent(&pc, "b1", &there.display().to_string());
+    let b1 = here_name(&pc.read(), "b1").unwrap();
+    // larger than one part, so it comes in several
+    let build: Vec<u8> = (0..700_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+    std::fs::write(work.join("build.bin"), &build).unwrap();
+    let delivered = |got: &edges::deliver::FakeWays, to: &str| crate::lock::held(&got.0).iter().filter(|(a, _)| a == to).map(|(_, w)| w.clone()).collect::<Vec<_>>();
+    let owner_only = |path: &Path| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o600, "{}", path.display());
+        }
+        #[cfg(not(unix))]
+        let _ = path;
+    };
+
+    // the mac's agent sends it, with no words
+    let t = outbound::send(&mac, peer::local::Send { from: as_agent("a1"), to: peer::Address { computer: pc_name.into(), agent: b1.clone() }, text: String::new(), thread: None, start: false, files: vec!["build.bin".into()], reason: None, secret: false }).await;
+    assert_eq!(t.note.refused, None, "{t:?}");
+    until(|| !delivered(&pc_got, "b1").is_empty()).await;
+    let words = delivered(&pc_got, "b1").remove(0);
+    let kept = paths_in(&words);
+    assert_eq!(std::fs::read(&kept[0]).unwrap(), build, "the same bytes, there");
+    owner_only(&kept[0]);
+
+    // its answer brings one back, the other way
+    let report: Vec<u8> = (0..300_000u32).map(|i| (i % 253) as u8).collect();
+    std::fs::write(there.join("report.bin"), &report).unwrap();
+    let taken = files::answer_files(&pc, AnswerFiles { from: as_agent("b1"), files: vec!["report.bin".into()] }).await;
+    assert_eq!(taken, AnswerTaken::Taken { files: vec![ShareOutcome::File] });
+    turn_ended(&pc, "b1", TurnEnd::Said("Done; the report is attached.".into()));
+    let done = outbound::view(&mac, &t.id, 25).await.unwrap();
+    let done = if done.state.ended() { done } else { outbound::view(&mac, &t.id, 25).await.unwrap() };
+    assert_eq!(done.state, TaskState::Completed, "{done:?}");
+    assert_eq!(std::fs::read(&done.files[0]).unwrap(), report, "the same bytes, back here");
+    owner_only(Path::new(&done.files[0]));
+
+    // the pc's agent sends another agent on the mac a secret transfer of its own, marked so: his card on the pc,
+    // then straight (to one not in a turn an answer may have started for a1)
+    agent(&mac, "a3", &work.display().to_string());
+    let a3 = here_name(&mac.read(), "a3").unwrap();
+    std::fs::write(there.join("tokens.json"), KEPT_SECRET).unwrap();
+    let s = outbound::send(&pc, peer::local::Send { from: as_agent("b1"), to: peer::Address { computer: mac_name.into(), agent: a3 }, text: "for the deploy".into(), thread: None, start: false, files: vec!["tokens.json".into()], reason: Some("the deploy on the mac needs them".into()), secret: true }).await;
+    assert_eq!(s.note.waiting, Some(Waiting::Approval), "{s:?}");
+    let card = pc.read().log.iter().rev().find(|e| e.secret_send.is_some()).cloned().unwrap();
+    assert!(card.secret_send.as_ref().unwrap().marked);
+    pc.change().close_permit(card.permit.as_ref().unwrap(), permit::Ended::Answered { allow: true, reason: String::new(), picked: Vec::new(), on: None });
+    until(|| delivered(&mac_got, "a3").iter().any(|w| w.contains("holds secrets"))).await;
+    let words = delivered(&mac_got, "a3").into_iter().find(|w| w.contains("holds secrets")).unwrap();
+    let kept = paths_in(&words);
+    assert_eq!(std::fs::read_to_string(&kept[0]).unwrap(), KEPT_SECRET);
+    assert!(!words.contains(KEPT_SECRET));
+    owner_only(&kept[0]);
+    #[cfg(windows)]
+    {
+        let said = std::process::Command::new("icacls").arg(&kept[0]).output().unwrap();
+        let said = String::from_utf8_lossy(&said.stdout);
+        assert_eq!(said.lines().filter(|l| l.contains(":(")).count(), 1, "{said}");
+    }
+    // and none of it went another way: no relay was known, and his network never failed
+    for app in [&mac, &pc] {
+        assert!(app.peers.look(|st| st.direct.get(&pair()).is_some_and(|d| d.failed.is_none())));
+    }
+}
+
+/// A message with files and no words goes; one with neither does not. And all of a message's files together are
+/// no more than one carries, each refused with a reason that says which limit.
+#[tokio::test(flavor = "multi_thread")]
+async fn files_need_no_words_and_all_together_are_no_more_than_one_message_carries() {
+    let t2 = two("f7");
+    assert_eq!(t2.send("", &[], None).await.note.refused, Some(Refused::Empty));
+    std::fs::write(t2.work.join("a.txt"), b"a").unwrap();
+    assert_eq!(t2.send("", &["a.txt"], None).await.note.refused, None);
+    until(|| !t2.delivered("b1", &t2.pc_got).is_empty()).await;
+    assert!(t2.delivered("b1", &t2.pc_got)[0].contains("It sent a file with it"));
+    // two files each under the most one may be, together past the most one message carries
+    let (one, two_) = (t2.work.join("big-1.bin"), t2.work.join("big-2.bin"));
+    for f in [&one, &two_] {
+        std::fs::File::create(f).unwrap().set_len(airband_core::peer::files::FILE_MOST).unwrap();
+    }
+    let t = t2.send("x", &["big-1.bin", "big-2.bin"], None).await;
+    assert_eq!(t.note.refused, Some(Refused::TooMuch { bytes: 2 * airband_core::peer::files::FILE_MOST, most: airband_core::peer::files::TRANSFER_MOST }));
+    for f in [one, two_] {
+        let _ = std::fs::remove_file(f);
+    }
 }
