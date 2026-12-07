@@ -339,7 +339,7 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
         Event::Notice { text, leave: false } => enqueue(&mut inner, &id, true, text, Some(Kind::NeedsYou), Vec::new(), Some(Note::AtKeyboard)),
         // its turn is over with nothing said: it is waiting, like after anything it says. A turn that failed
         // is something he must know, even when nothing says why (`failure::line`).
-        Event::Stopped { why, ended, failure } => {
+        Event::Stopped { why, ended, failure, resets } => {
             let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
             s.waiting = true;
             s.doing = None;
@@ -354,7 +354,7 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
                 // the tool's words can quote his: the log has their length only
                 log(format!("{logged}: its turn failed ({} characters said why, {failure:?})", why.as_deref().map_or(0, |w| w.chars().count())));
                 let now = airband_core::clock::now_secs();
-                let line = airband_core::failure::line(failure, why.as_deref(), |at| airband_core::failure::when(at, now, crate::platform::zone_offset(at)));
+                let line = airband_core::failure::line(failure, why.as_deref(), resets.as_ref(), |at| airband_core::failure::when(at, now, crate::platform::zone_offset(at)));
                 let said = enqueue_with(&mut inner, &id, true, line, Some(Kind::NeedsYou), Vec::new(), Vec::new(), Some(Note::TurnFailed));
                 // one that is the account's is marked, so a radio puts his accounts a tap away
                 if let (Some(said), Some(account)) = (said, failure.and_then(airband_core::failure::Failure::account))
@@ -510,9 +510,11 @@ mod taken_tests {
         assert_eq!(failed("e2", serde_json::json!({ "failure": "usage-limit" })), ("Its turn failed, and it has stopped. It hit its usage limit.".into(), Some(AccountProblem::UsageLimit)));
         assert_eq!(failed("e3", serde_json::json!({ "failure": "sign-in" })), ("Its turn failed, and it has stopped. It needs signing in again.".into(), Some(AccountProblem::SignIn)));
         assert_eq!(failed("e4", serde_json::json!({ "failure": "billing", "why": "Credit balance is too low" })), ("Its turn failed, and it has stopped. Its account has a billing problem.".into(), Some(AccountProblem::Billing)));
-        // the words its transcript showed, with when it resets
-        let (text, account) = failed("e5", serde_json::json!({ "failure": "usage-limit", "why": "You've hit your limit Â· resets 3pm (Europe/London)" }));
+        // with when it resets, as its adapter read it from the tool's words: a phrase as it is, a moment in his time
+        let (text, account) = failed("e5", serde_json::json!({ "failure": "usage-limit", "why": "You've hit your limit, resets 3pm", "resets": "3pm" }));
         assert_eq!((text.as_str(), account), ("Its turn failed, and it has stopped. It hit its usage limit. It resets 3pm.", Some(AccountProblem::UsageLimit)));
+        let (text, _) = failed("e5b", serde_json::json!({ "failure": "usage-limit", "why": "Usage limit reached", "resets": airband_core::clock::now_secs() + 3600 }));
+        assert!(text.starts_with("Its turn failed, and it has stopped. It hit its usage limit. It resets ") && text.ends_with("m."), "{text}");
         // not the account's: the tool's words, unmarked
         assert_eq!(failed("e6", serde_json::json!({ "failure": "service", "why": "API Error: 529 Overloaded" })), ("Its turn failed, and it has stopped. API Error: 529 Overloaded".into(), None));
         // nothing to go on at all

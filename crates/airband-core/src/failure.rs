@@ -1,8 +1,9 @@
-//! Why an agent's turn failed, typed, and the line he is told it in. A tool names a failure by a code of its own
-//! (Claude Code's `rate_limit`, Codex's `usageLimitExceeded`); its row in the catalogue (`failures`) says which
-//! of these each code is, so a code it adds later is read once a later catalogue names it. The words are written
-//! here once, for every tool, and a failure that is the account's (its usage limit, its sign-in, its bill) is
-//! marked so, because switching to another account is what fixes it.
+//! Why an agent's turn failed, typed, and the line he is told it in. A tool names a failure by a code of its own;
+//! its row in the catalogue (`failures`) says which of these each code is, so a code it adds later is read once a
+//! later catalogue names it. The words are written here once, for every tool, and a failure that is the
+//! account's (its usage limit, its sign-in, its bill) is marked so, because switching to another account is what
+//! fixes it. Nothing here knows how any tool writes its words: its adapter reads them, and hands over what they
+//! say already typed ([`Resets`]).
 use serde::{Deserialize, Serialize};
 
 /// Why a turn failed, as its tool's code says it.
@@ -90,38 +91,15 @@ pub fn of(tool: &crate::catalog::Tool, code: &str) -> Option<Failure> {
 /// A failed turn with nothing to go on: no code that says which, and no words of its tool's.
 pub const UNSAID: &str = "Its terminal says why.";
 
-/// When an account's allowance comes back, as a tool's words for a failure say it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// When an account's allowance comes back, as its tool's words for a failure say it. Read out of those words by
+/// the tool's adapter, which knows how its tool writes them; here it is only said.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
 pub enum Resets {
-    /// At a moment, in seconds since 1970 (Claude Code's `…usage limit reached|1765000000`).
+    /// At a moment, in seconds since 1970.
     At(u64),
-    /// As the tool put it ("3pm", "at 3:05 PM"), when it said it in words.
+    /// As the tool put it ("3pm", "at 3:05 PM", "in 2 hours"), when it said it in words.
     Said(String),
-}
-
-/// When the allowance comes back, if a tool's words for its failure say: a moment after a `|` at their end, the
-/// words after "resets", or after "try again" ("at 3:05 PM", "in 2 hours"). A note in brackets after it (the
-/// time zone) is left out.
-pub fn resets_in(words: &str) -> Option<Resets> {
-    let words = words.trim();
-    if let Some((_, tail)) = words.rsplit_once('|') {
-        let digits = tail.trim();
-        if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
-            let at: u64 = digits.parse().ok()?;
-            // a moment written in milliseconds is a far larger number than one in seconds
-            return Some(Resets::At(if at > 100_000_000_000 { at / 1000 } else { at }));
-        }
-    }
-    // lowered letter for letter, so a place in it is the same place in the words
-    let lower = words.to_ascii_lowercase();
-    let after = |mark: &str, keep: bool| -> Option<String> {
-        let start = lower.find(mark)? + mark.len();
-        let rest = &words[start..];
-        let end = rest.find(['(', '\n']).unwrap_or(rest.len());
-        let said = rest[..end].trim().trim_end_matches(['.', ',', ';']).trim();
-        (!said.is_empty()).then(|| if keep { said.to_string() } else { said.trim_start_matches("at ").to_string() })
-    };
-    after("resets ", false).or_else(|| after("try again ", true).filter(|s| s.starts_with("at ") || s.starts_with("in "))).map(Resets::Said)
 }
 
 /// A moment as a person says when it comes, in a time zone `offset` seconds east of UTC, `now` being the moment
@@ -148,24 +126,22 @@ pub fn when(at: u64, now: u64, offset: i64) -> String {
 }
 
 /// The line he is told a failed turn in, after airband's own note that it failed (`radio::Note::TurnFailed`):
-/// - one that is the account's, in airband's words for it, with when its allowance comes back if the tool's
-///   words say (`when` says a moment in his time);
-/// - any other, in the tool's own words when it has any (a moment at their end said in his time), or else in
-///   airband's words for its code;
+/// - one that is the account's, in airband's words for it, with when its allowance comes back if the tool said
+///   (`when` says a moment in his time);
+/// - any other, in the tool's own words when it has any, a moment taken out of them said after them in his
+///   time, or else in airband's words for its code;
 /// - with neither, [`UNSAID`].
-pub fn line(failure: Option<Failure>, words: Option<&str>, when: impl Fn(u64) -> String) -> String {
+pub fn line(failure: Option<Failure>, words: Option<&str>, resets: Option<&Resets>, when: impl Fn(u64) -> String) -> String {
     let words = words.map(str::trim).filter(|w| !w.is_empty());
-    let resets = words.and_then(resets_in).map(|r| match r {
-        Resets::At(at) => when(at),
-        Resets::Said(said) => said,
-    });
     match (failure, words) {
         (Some(f), _) if f.account().is_some() => match resets.filter(|_| f == Failure::UsageLimit) {
-            Some(resets) => format!("{} It resets {resets}.", f.said()),
+            Some(Resets::At(at)) => format!("{} It resets {}.", f.said(), when(*at)),
+            Some(Resets::Said(said)) => format!("{} It resets {said}.", f.said()),
             None => f.said().to_string(),
         },
-        (_, Some(words)) => match (words.rsplit_once('|'), resets_in(words)) {
-            (Some((said, _)), Some(Resets::At(at))) => format!("{}; it resets {}.", said.trim().trim_end_matches('.'), when(at)),
+        // a phrase is still in the tool's words; only a moment was taken out of them
+        (_, Some(words)) => match resets {
+            Some(Resets::At(at)) => format!("{}; it resets {}.", words.trim_end_matches('.'), when(*at)),
             _ => words.to_string(),
         },
         (Some(f), None) => f.said().to_string(),
@@ -209,24 +185,14 @@ mod tests {
                 assert!(failure != Failure::Unknown || kind == "unknown", "{}: {code} is {kind}, which is no kind", tool.id);
             }
         }
-        let claude = crate::catalog::built().tools.iter().find(|t| t.id == "claude-code").unwrap();
-        assert_eq!(of(claude, "rate_limit"), Some(Failure::UsageLimit));
-        assert_eq!(of(claude, "authentication_failed"), Some(Failure::SignIn));
-        assert_eq!(of(claude, "billing_error"), Some(Failure::Billing));
-        assert_eq!(of(claude, "something_new"), None);
     }
 
     #[test]
-    fn when_it_resets_is_read_from_the_tools_words() {
-        assert_eq!(resets_in("Claude AI usage limit reached|1796572800"), Some(Resets::At(1_796_572_800)));
-        assert_eq!(resets_in("Claude AI usage limit reached|1796572800000"), Some(Resets::At(1_796_572_800)), "in milliseconds");
-        assert_eq!(resets_in("You've hit your limit · resets 3pm (Europe/London)"), Some(Resets::Said("3pm".into())));
-        assert_eq!(resets_in("5-hour limit reached ∙ resets at 4am"), Some(Resets::Said("4am".into())));
-        assert_eq!(resets_in("You've hit your usage limit. Try again at 3:05 PM."), Some(Resets::Said("at 3:05 PM".into())));
-        assert_eq!(resets_in("Rate limited. Try again in 2 hours."), Some(Resets::Said("in 2 hours".into())));
-        assert_eq!(resets_in("API Error: Rate limit reached"), None);
-        assert_eq!(resets_in("a | b"), None);
-        assert_eq!(resets_in("Try again later."), None);
+    fn when_it_resets_is_a_moment_or_the_tools_own_phrase_on_the_wire() {
+        assert_eq!(serde_json::to_string(&Resets::At(1_796_572_800)).unwrap(), "1796572800");
+        assert_eq!(serde_json::to_string(&Resets::Said("3pm".into())).unwrap(), "\"3pm\"");
+        assert_eq!(serde_json::from_str::<Resets>("1796572800").unwrap(), Resets::At(1_796_572_800));
+        assert_eq!(serde_json::from_str::<Resets>("\"in 2 hours\"").unwrap(), Resets::Said("in 2 hours".into()));
     }
 
     #[test]
@@ -244,25 +210,28 @@ mod tests {
 
     #[test]
     fn the_account_is_told_in_airbands_words_with_when_it_resets() {
-        let line = |f, w| line(f, w, at);
-        assert_eq!(line(Some(Failure::UsageLimit), None), "It hit its usage limit.");
-        assert_eq!(line(Some(Failure::UsageLimit), Some("Claude AI usage limit reached|1796569200")), "It hit its usage limit. It resets at 3pm.");
-        assert_eq!(line(Some(Failure::UsageLimit), Some("You've hit your limit · resets 3pm (Europe/London)")), "It hit its usage limit. It resets 3pm.");
-        assert_eq!(line(Some(Failure::UsageLimit), Some("Too many requests.")), "It hit its usage limit.");
-        assert_eq!(line(Some(Failure::SignIn), Some("401 Unauthorized")), "It needs signing in again.");
-        assert_eq!(line(Some(Failure::Billing), None), "Its account has a billing problem.");
+        let line = |f, w, r: Option<Resets>| line(f, w, r.as_ref(), at);
+        assert_eq!(line(Some(Failure::UsageLimit), None, None), "It hit its usage limit.");
+        assert_eq!(line(Some(Failure::UsageLimit), Some("Usage limit reached"), Some(Resets::At(1_796_569_200))), "It hit its usage limit. It resets at 3pm.");
+        assert_eq!(line(Some(Failure::UsageLimit), Some("You've hit your limit, resets 3pm"), Some(Resets::Said("3pm".into()))), "It hit its usage limit. It resets 3pm.");
+        assert_eq!(line(Some(Failure::UsageLimit), None, Some(Resets::Said("at 3:05 PM".into()))), "It hit its usage limit. It resets at 3:05 PM.");
+        assert_eq!(line(Some(Failure::UsageLimit), Some("Too many requests."), None), "It hit its usage limit.");
+        // only a usage limit comes back by itself
+        assert_eq!(line(Some(Failure::SignIn), Some("401 Unauthorized"), Some(Resets::At(1_796_569_200))), "It needs signing in again.");
+        assert_eq!(line(Some(Failure::Billing), None, None), "Its account has a billing problem.");
     }
 
     #[test]
     fn any_other_failure_is_told_in_the_tools_words_or_else_airbands() {
-        let line = |f, w| line(f, w, at);
-        assert_eq!(line(Some(Failure::Service), Some("API Error: 529 Overloaded")), "API Error: 529 Overloaded");
-        assert_eq!(line(Some(Failure::Service), None), "The model's service failed or is overloaded.");
-        // the tool's words with no code: as they are, a moment at their end in his time
-        assert_eq!(line(None, Some("Claude AI usage limit reached|1796569200")), "Claude AI usage limit reached; it resets at 3pm.");
-        assert_eq!(line(None, Some("  The model could not be reached. ")), "The model could not be reached.");
+        let line = |f, w, r: Option<Resets>| line(f, w, r.as_ref(), at);
+        assert_eq!(line(Some(Failure::Service), Some("API Error: 529 Overloaded"), None), "API Error: 529 Overloaded");
+        assert_eq!(line(Some(Failure::Service), None, None), "The model's service failed or is overloaded.");
+        // the tool's words with no code: as they are, a moment taken out of them said after them in his time
+        assert_eq!(line(None, Some("Usage limit reached."), Some(Resets::At(1_796_569_200))), "Usage limit reached; it resets at 3pm.");
+        assert_eq!(line(None, Some("Rate limited. Try again in 2 hours."), Some(Resets::Said("in 2 hours".into()))), "Rate limited. Try again in 2 hours.");
+        assert_eq!(line(None, Some("  The model could not be reached. "), None), "The model could not be reached.");
         // nothing to go on
-        assert_eq!(line(None, None), UNSAID);
-        assert_eq!(line(Some(Failure::Unknown), Some("  ")), UNSAID);
+        assert_eq!(line(None, None, None), UNSAID);
+        assert_eq!(line(Some(Failure::Unknown), Some("  "), None), UNSAID);
     }
 }

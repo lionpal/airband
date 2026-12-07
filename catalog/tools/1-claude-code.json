@@ -344,6 +344,15 @@
       "cloud_credential_error": "cloud-credentials",
       "unknown": "unknown"
     },
+    "failure_words": {
+      "moment_after": "|",
+      "resets": [
+        {
+          "after": "resets ",
+          "drop": "at "
+        }
+      ]
+    },
     "account_id": [
       {
         "place": {

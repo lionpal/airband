@@ -477,7 +477,7 @@ pub(crate) fn failed(agent: &Agent) -> crate::adapters::Failed {
 
 /// Why the turn `tail` ends with failed, when it ends with an error the API gave (`isApiErrorMessage`): the words
 /// Claude Code showed him for it ("You've hit your limit Â· resets 3pm", "Claude AI usage limit reached|<moment>"),
-/// and the code it wrote with them (`error`), read by its row. Nothing for a turn that ended any other way, or is
+/// with when it resets read out of them, and the code it wrote with them (`error`), both read by its row. Nothing for a turn that ended any other way, or is
 /// going. Its helpers' records are left out.
 pub(super) fn failed_in(tail: &str) -> crate::adapters::Failed {
     for line in tail.lines().rev() {
@@ -490,9 +490,8 @@ pub(super) fn failed_in(tail: &str) -> crate::adapters::Failed {
                 let parts = entry["message"]["content"].as_array().map(Vec::as_slice).unwrap_or_default();
                 let words = parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("
 ");
-                let words = Some(words.trim().to_string()).filter(|w| !w.is_empty());
                 let failure = entry["error"].as_str().and_then(|code| crate::adapters::failure(super::HARNESS, code));
-                return crate::adapters::Failed { failure, words };
+                return crate::adapters::Failed::read(super::HARNESS, failure, Some(words));
             }
             Some("assistant" | "user") => break,
             _ => {}

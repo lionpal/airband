@@ -81,6 +81,17 @@
       "modelNotFound": "no-model",
       "badRequest": "bad-request"
     },
+    "failure_words": {
+      "resets": [
+        {
+          "after": "try again ",
+          "starts": [
+            "at ",
+            "in "
+          ]
+        }
+      ]
+    },
     "home": ".codex",
     "home_env": "CODEX_HOME",
     "control_socket": "app-server-control/app-server-control.sock",
