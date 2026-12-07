@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -147,6 +148,7 @@ fun App(radio: Radio) {
                 }
             }
             if (paired && !wide) Drawer(radio, view!!) { settings = true }
+            if (paired) LiveOverlay(radio)
             StopAsk(radio)
             // an adding no screen of its own holds (one asked of this phone from another device): a page over all
             if (radio.join != null && radio.joinHeld == 0) JoinPage(radio, hold = false) {}
@@ -271,39 +273,9 @@ private fun Below(radio: Radio, view: DeskView) {
     var barHeight by remember { mutableStateOf(0.dp) }
     val density = LocalDensity.current
     Box(Modifier.fillMaxSize()) {
-        val list = rememberLazyListState()
-        // at the newest unless he has scrolled back: a new message, or the bar under it growing, keeps it in view
-        var atNewest by remember { mutableStateOf(true) }
-        LaunchedEffect(list) {
-            androidx.compose.runtime.snapshotFlow { list.isScrollInProgress to list.canScrollForward }.collect { (moving, more) -> if (moving) atNewest = !more }
-        }
-        LaunchedEffect(view.feed.lastOrNull()?.id, view.sending.size, view.takes.size, view.focus) {
-            atNewest = true
-            list.scrollToItem(maxOf(0, list.layoutInfo.totalItemsCount - 1), Int.MAX_VALUE)
-        }
-        LaunchedEffect(barHeight) {
-            if (atNewest) list.scrollToItem(maxOf(0, list.layoutInfo.totalItemsCount - 1), Int.MAX_VALUE)
-        }
-        // his messages that follow another of his to the same agents within a few minutes: drawn close under it
-        val following = remember(view.feed) {
-            view.feed.zipWithNext().filter { (b, m) -> b.his && m.his && m.to.isNotEmpty() && m.to == b.to && m.at >= b.at && m.at - b.at < 600_000u }.map { it.second.id }.toSet()
-        }
-        LazyColumn(
-            Modifier.fillMaxSize(), state = list,
-            contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 6.dp, bottom = barHeight + 10.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            items(view.feed, key = { it.id }) { m ->
-                when {
-                    m.his -> Mine(radio, m, m.id in following)
-                    m.needsYou -> Question(radio, m)
-                    else -> Report(radio, m)
-                }
-            }
-            items(view.sending, key = { "o:" + it.id }) { Unsent(radio, it) }
-            items(view.takes, key = { "t:" + it.id }) { TakeBanner(radio, it) }
-            item(key = "working") { WorkingFoot(view.working) }
-        }
+        // where he is in each chat, and the way back to the latest (Feed.kt)
+        val place = remember { FeedPlace() }
+        FeedList(radio, view, place, barHeight)
         Box(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .background(Brush.verticalGradient(0f to Palette.ground.copy(alpha = 0f), 0.4f to Palette.ground.copy(alpha = 0.5f), 1f to Palette.ground.copy(alpha = 0.82f)))
@@ -322,6 +294,8 @@ private fun Below(radio: Radio, view: DeskView) {
                 }
                 Bar(radio, view)
             }
+            // scrolled back: a thin pill at the very bottom takes him to the latest again
+            LatestPill(place, !radio.typingOpen && view.feed.isNotEmpty(), Modifier.align(Alignment.BottomCenter).offset(y = 6.dp))
         }
     }
 }
@@ -376,7 +350,7 @@ private fun Unpaired(radio: Radio) {
 /// The bottom of the chat: what he is told, who he is answering, and the buttons (FeedView+Bar.swift).
 @Composable
 private fun Bar(radio: Radio, view: DeskView) {
-    var typingOpen by remember { mutableStateOf(false) }
+    var typingOpen by radio::typingOpen
     var draft by remember { mutableStateOf("") }
     // the + panel: the way to attach, and the commands
     var showQuick by remember { mutableStateOf(false) }
@@ -385,7 +359,7 @@ private fun Bar(radio: Radio, view: DeskView) {
     val allowed = { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
     var afterAllowed by remember { mutableStateOf<(() -> Unit)?>(null) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) afterAllowed?.invoke() else radio.tell("Allow the microphone for airband in Settings to talk.", NoteLevel.WARNING)
+        if (granted) afterAllowed?.invoke() else radio.tellMicMissing()
         afterAllowed = null
     }
     val withMic = { then: () -> Unit -> if (allowed()) then() else { afterAllowed = then; ask.launch(Manifest.permission.RECORD_AUDIO) } }
@@ -400,11 +374,19 @@ private fun Bar(radio: Radio, view: DeskView) {
         }
     }
     val listening = view.mic == MicState.OPEN || view.mic == MicState.REPLY
+    // the hint from the speaker button, and the line that says reading aloud is on (Talking.kt)
+    val speakerHint = speakerHint(radio, view)
+    var joined by remember { mutableStateOf(false) }
+    var joinedNote by remember { mutableStateOf(0) }
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         radio.notice?.let { (text, level) ->
             Text(
                 text, color = when (level) { NoteLevel.ERROR -> Color(0xFFFF453A); NoteLevel.WARNING -> Color(0xFFFF9F0A); else -> Palette.soft }, fontSize = 13.sp,
-                modifier = Modifier.padding(horizontal = 8.dp).fillMaxWidth().frosted(RoundedCornerShape(12.dp)).clickable { radio.notice = null }.padding(horizontal = 12.dp, vertical = 7.dp),
+                modifier = Modifier.padding(horizontal = 8.dp).fillMaxWidth().frosted(RoundedCornerShape(12.dp)).clickable {
+                    // the microphone not allowed: the phone's settings for airband, where it is
+                    if (radio.notice === radio.micNotice) context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null)))
+                    radio.notice = null
+                }.padding(horizontal = 12.dp, vertical = 7.dp),
             )
         }
         view.asking?.let { AskCard(radio, it) }
@@ -416,7 +398,10 @@ private fun Bar(radio: Radio, view: DeskView) {
             typingOpen = true
         }
         // the commands and skills of the agent his words go to, while the box holds "/" and the start of a name
-        if (typingOpen) view.commands?.let { list ->
+        // several agents' at once: each command once per team, with the pile of its agents, and which runs it
+        val rows = remember(view.commands) { if (view.commands != null) radio.desk.commandRows() else null }
+        if (typingOpen && rows != null) CommandPileList(radio, rows, view.commands?.title ?: "") { text -> redraft(text) }
+        else if (typingOpen) view.commands?.let { list ->
             CommandList(radio, list) { picked ->
                 // one of another agent's: his words go to that agent now
                 picked.agent?.let { a -> if (a.id != view.composer.agent) radio.look(a.room, a.id) }
@@ -438,14 +423,17 @@ private fun Bar(radio: Radio, view: DeskView) {
                     to.undo?.let { Text("· $it", color = Palette.soft, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1) }
                 }
             }
-            TypingRow(radio, view, draft, ::redraft, showQuick, { showQuick = !showQuick }) {
+            TypingRow(radio, view, draft, ::redraft, showQuick, { showQuick = !showQuick }, close = { showQuick = false; typingOpen = false }) {
                 showQuick = false
-                // with nothing typed there is still something to send when files are attached
-                if (draft.isBlank() && radio.tray.isEmpty()) typingOpen = false
-                else { val back = radio.send(draft); redraft(back ?: "") }
+                // words nothing could take yet come back to where he typed them
+                radio.send(draft).also { redraft(it ?: "") }
             }
         } else {
-            TalkingStatus(radio, view)
+            // while the panel is open it rests on the buttons: the line above them waits until it closes
+            if (!showQuick) TalkingStatus(radio, view)
+            // what the speaker does, once: a line of its own above the buttons, so it covers none of them
+            if (speakerHint.first && !listening && !showQuick) SpeakerPop(speakerHint.second)
+            Box(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 // +: attach; while he talks, the way out: a cross that closes the microphone and sends nothing
                 val cancellable = view.mic != MicState.SHUT
@@ -459,7 +447,10 @@ private fun Bar(radio: Radio, view: DeskView) {
                 Box(Modifier.size(96.dp, 112.dp), contentAlignment = Alignment.Center) {
                     Box(
                         Modifier.size(88.dp).then(if (view.calling) Modifier.clip(CircleShape).background(Palette.signal) else Modifier.frosted(CircleShape))
-                            .clickable { if (!view.calling) withMic { radio.setCalling(true) } else radio.setCalling(false) },
+                            .clickable {
+                                if (!view.calling) withMic { radio.setCalling(true); joinedNote += 1; joined = true }
+                                else { radio.setCalling(false); joined = false }
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -491,6 +482,9 @@ private fun Bar(radio: Radio, view: DeskView) {
                     Icon(Icons.Filled.Keyboard, "Type", tint = Palette.ink, modifier = Modifier.size(24.dp))
                 }
             }
+            // said once when he joins, then gone: what the green button now does
+            JoinedNote(joinedNote, joined, { joined = false }, Modifier.align(Alignment.TopCenter).offset(y = (-30).dp))
+            }
         }
     }
 }
@@ -501,6 +495,9 @@ private fun Bar(radio: Radio, view: DeskView) {
 private fun TalkingStatus(radio: Radio, view: DeskView) {
     val micOpen = view.mic == MicState.OPEN
     val readying = view.micReadying
+    // what the voice is saying, the words lighting up as it says them
+    val caption = radio.caption
+    if (caption != null && radio.hearing.isEmpty() && !micOpen) { CaptionLine(radio, caption); return }
     if (radio.hearing.isNotEmpty()) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             // whoever it goes to
@@ -582,10 +579,27 @@ fun MicRing(readying: uniffi.airband_radio.Readying, width: Dp = 5.dp, modifier:
 }
 
 /// The box he types in, with the way to attach and the button that sends; empty, it is the way back to talking.
+/// While the keyboard is up, a small button over the far right puts it down.
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun TypingRow(radio: Radio, view: DeskView, draft: String, onDraft: (String) -> Unit, plusOpen: Boolean, plus: () -> Unit, send: () -> Unit) {
+private fun TypingRow(radio: Radio, view: DeskView, draft: String, onDraft: (String) -> Unit, plusOpen: Boolean, plus: () -> Unit, close: () -> Unit, send: () -> String?) {
     val focus = remember { FocusRequester() }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     LaunchedEffect(Unit) { focus.requestFocus() }
+    val keyboard = androidx.compose.foundation.layout.WindowInsets.isImeVisible
+    // the keyboard coming up, however it was brought up, closes what lies over the chat (the live panel, the list
+    // of agents), so the two are never on screen at once
+    LaunchedEffect(keyboard) {
+        if (!keyboard) return@LaunchedEffect
+        if (radio.liveOpen) radio.showLive(false)
+        if (radio.view?.agentsOpen == true) radio.showAgents(false)
+    }
+    var boxSend by followBoxSend(view, draft)
+    // what he pasted or attached is something to send with nothing typed
+    val empty = draft.isBlank() && radio.tray.isEmpty()
+    // what he just sent shows on the button until it has gone; anything typed meanwhile is sent as usual
+    val shows = if (empty) boxSend else null
+    Box(Modifier.fillMaxWidth()) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.size(54.dp).clip(CircleShape).background(if (plusOpen) Palette.ink else Palette.field).clickable(onClick = plus), contentAlignment = Alignment.Center) {
             Icon(Icons.Filled.Add, "Attach", tint = if (plusOpen) Palette.ground else Palette.ink, modifier = Modifier.size(24.dp).rotate(if (plusOpen) 45f else 0f))
@@ -594,15 +608,23 @@ private fun TypingRow(radio: Radio, view: DeskView, draft: String, onDraft: (Str
             if (draft.isEmpty()) Text(view.composer.placeholder, color = Palette.quiet, fontSize = 17.sp)
             BasicTextField(draft, onDraft, Modifier.fillMaxWidth().focusRequester(focus), textStyle = TextStyle(color = Palette.ink, fontSize = 17.sp, fontFamily = Inter), cursorBrush = SolidColor(Palette.signal), maxLines = 4)
         }
-        val empty = draft.isBlank() && radio.tray.isEmpty()
-        Box(Modifier.size(54.dp), contentAlignment = Alignment.Center) {
-        // the microphone, while the listening model gets ready: how far, as around the big one
-        val readying = view.micReadying
-        if (empty && readying != null) MicRing(readying, 3.dp, Modifier.requiredSize(62.dp))
-        Box(Modifier.size(54.dp).clip(CircleShape).background(if (empty) Palette.raised else Palette.ink).clickable(onClick = send), contentAlignment = Alignment.Center) {
-            Icon(if (empty) Icons.Filled.Mic else Icons.Filled.ArrowUpward, if (empty) "Back to talking" else "Send", tint = if (empty) Palette.ink else Palette.ground, modifier = Modifier.size(26.dp))
+        SendButton(view, empty, shows) {
+            if (shows == BoxSend.FAILED && view.sending.isNotEmpty()) {
+                boxSend = BoxSend.GOING
+                radio.sendAgain(view.sending.last())
+            } else if (empty) {
+                // nothing typed: back to talking
+                focusManager.clearFocus()
+                close()
+            } else {
+                boxSend = if (send() == null) BoxSend.GOING else null
+            }
         }
-        }
+    }
+    // not over a list that is open above the box, or the + panel
+    if (keyboard && view.commands == null && view.mentions == null && !plusOpen) HideKeyboard(
+        Modifier.align(Alignment.TopEnd).padding(end = 13.dp).offset(y = -(44.dp + if (view.composer.sendTo != null) 44.dp else 10.dp)),
+    ) { focusManager.clearFocus() }
     }
 }
 
