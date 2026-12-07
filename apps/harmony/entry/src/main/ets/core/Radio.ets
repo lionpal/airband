@@ -7,14 +7,16 @@ import {
   RadioStatus_Sending, NoteLevel, ChoiceJob, Vault, VaultRust, LinksFound, LinksFound_Found, LinksFound_Nothing,
   KeptLinks, KeptLinks_Found, KeptLinks_Nothing, KeptLinks_Unread, LinksNow, JoinView, loadCatalog, pairingLinks,
   keepPairingLinks, colours, RadioException, errorWords, MicState, MicTap, ChatMessage, DeskWhole_Here, DeskMember,
-  DeskRoom, Tapped, DeskOutgoing, LineMark_Unjudged, isPairingLink
+  DeskRoom, Tapped, DeskOutgoing, LineMark_Unjudged, isPairingLink, VoiceChoice
 } from './airband_radio';
 import { nativeVault, setWatching, stopPlaying, log } from 'libairband_ohos.so';
 import { fileIo } from '@kit.CoreFileKit';
+import { media } from '@kit.MediaKit';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { Engines } from './Engines';
+import { Platform } from './Platform';
 
 /** Something he must be told, and how to take it: it goes by itself after a few seconds. */
 export class Notice {
@@ -110,6 +112,10 @@ export class Radio {
   @Trace radioStatus: RadioStatus = new RadioStatus_Idle();
   /** What he has said so far, while he is still speaking. */
   @Trace heard: string = '';
+  /** The voice whose sample is being fetched or played, by name. */
+  @Trace previewing: string | null = null;
+  private clip: media.AVPlayer | null = null;
+  private clipFile: fileIo.File | null = null;
   @Trace notice: Notice | null = null;
   /** A device being added, as the core says it stands, or nothing. */
   @Trace join: JoinView | null = null;
@@ -315,6 +321,11 @@ export class Radio {
     if (v.mic == MicState.Shut && !v.micOpens) {
       return;
     }
+    // every way of opening the microphone asks for it first, whichever button it is
+    if (v.mic == MicState.Shut && !Platform.micAllowed()) {
+      Platform.withMic(this, () => this.talk(re));
+      return;
+    }
     const tap = this.desk.talk(re, v.focus.room, v.focus.agent);
     if (tap == MicTap.Opened) {
       this.heard = '';
@@ -477,6 +488,75 @@ export class Radio {
   }
 
   /** The same, with what went wrong (or nothing) handed back. */
+  /**
+   * Hear a voice's sample, or stop it if it is the one playing. The core fetches it from where it is published,
+   * so it plays before anything is downloaded; the system's player plays it (an .m4a) from a file.
+   */
+  preview(v: VoiceChoice): void {
+    if (this.previewing == v.name) {
+      this.stopClip();
+      return;
+    }
+    this.stopClip();
+    if (this.view !== null && this.view.mic != MicState.Shut) {
+      this.tell('Close the microphone to hear the sample.', NoteLevel.Warning);
+      return;
+    }
+    this.previewing = v.name;
+    this.desk.voicePreviewAsync(v.preview).then(async (data: Uint8Array) => {
+      if (this.previewing != v.name) {
+        return;
+      }
+      const path = this.context.cacheDir + '/preview.m4a';
+      const out = fileIo.openSync(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
+      fileIo.writeSync(out.fd, data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+      fileIo.closeSync(out);
+      const player = await media.createAVPlayer();
+      if (this.previewing != v.name) {
+        player.release();
+        return;
+      }
+      this.clip = player;
+      player.on('stateChange', (state: string) => {
+        if (state == 'initialized') {
+          player.prepare();
+        } else if (state == 'prepared') {
+          player.play();
+        } else if (state == 'completed' && this.clip === player) {
+          this.stopClip();
+        }
+      });
+      player.on('error', (e: Error) => {
+        log('sample: ' + e.message);
+        if (this.clip === player) {
+          this.stopClip();
+          this.tell('The sample could not be played.', NoteLevel.Error);
+        }
+      });
+      this.clipFile = fileIo.openSync(path, fileIo.OpenMode.READ_ONLY);
+      player.fdSrc = { fd: this.clipFile.fd };
+    }).catch((e: Error) => {
+      if (this.previewing == v.name) {
+        this.previewing = null;
+        this.tell(e instanceof RadioException ? errorWords((e as RadioException).error) : 'The sample could not be fetched.', NoteLevel.Error);
+      }
+    });
+  }
+
+  /** The sample playing, or being fetched, stops. */
+  stopClip(): void {
+    this.previewing = null;
+    const player = this.clip;
+    this.clip = null;
+    if (player !== null) {
+      player.release().catch((e: Error) => log('sample: ' + e.message));
+    }
+    if (this.clipFile !== null) {
+      fileIo.closeSync(this.clipFile);
+      this.clipFile = null;
+    }
+  }
+
   work(work: Promise<void>, done: (wrong: string | null) => void): void {
     work.then(() => {
       this.refresh();

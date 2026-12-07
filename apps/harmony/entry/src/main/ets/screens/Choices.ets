@@ -163,9 +163,13 @@ export struct ChoiceCard {
   }
 }
 
-/** A few voices to choose from: a tile each. */
+/**
+ * A few voices to choose from: a tile each, with a sample to hear first where there is one. The samples are
+ * fetched from where each is published, so they play before anything is downloaded or any key is given.
+ */
 @ComponentV2
 export struct VoiceGrid {
+  @Param radio: Radio | null = null;
   @Param choices: Array<VoiceChoice> = [];
   @Param chosen: string = '';
   @Event picked: (v: VoiceChoice) => void = (v: VoiceChoice) => {};
@@ -174,23 +178,34 @@ export struct VoiceGrid {
     Grid() {
       ForEach(this.choices, (v: VoiceChoice) => {
         GridItem() {
-          Column({ space: 1 }) {
-            Text(v.label).fontSize(15).fontFamily(Inter.semibold)
-              .fontColor(this.chosen == v.name ? Palette.ground : Palette.ink)
-            if (v.about.length > 0) {
-              Text(v.about).fontSize(12).fontFamily(Inter.regular).maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .fontColor(this.chosen == v.name ? Palette.ground : Palette.ink)
+          Row({ space: 9 }) {
+            if (v.preview.length > 0 && this.radio !== null) {
+              Stack() {
+                Glyph(this.radio.previewing == v.name ? $r('app.media.ic_stop_circle') : $r('app.media.ic_play_circle'), 28,
+                  this.chosen == v.name ? Palette.ground : Palette.ink)
+              }
+              .accessibilityText((this.radio.previewing == v.name ? 'Stop ' : 'Hear ') + v.label)
+              .onClick(() => this.radio!.preview(v))
             }
+            Column({ space: 1 }) {
+              Text(v.label).fontSize(15).fontFamily(Inter.semibold)
+                .fontColor(this.chosen == v.name ? Palette.ground : Palette.ink)
+              if (v.about.length > 0) {
+                Text(v.about).fontSize(12).fontFamily(Inter.regular).maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .fontColor(this.chosen == v.name ? Palette.ground : Palette.ink)
+              }
+            }
+            .layoutWeight(1)
+            .constraintSize({ minHeight: 30 })
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Start)
+            .onClick(() => this.picked(v))
           }
           .width('100%')
-          .constraintSize({ minHeight: 48 })
-          .justifyContent(FlexAlign.Center)
-          .alignItems(HorizontalAlign.Start)
           .padding({ left: 10, right: 10, top: 9, bottom: 9 })
           .borderRadius(12)
           .backgroundColor(this.chosen == v.name ? Palette.ink : Palette.raised)
-          .onClick(() => this.picked(v))
         }
       }, (v: VoiceChoice) => v.name)
     }
@@ -207,6 +222,7 @@ export struct VoiceGrid {
  */
 @ComponentV2
 struct ServiceEntry {
+  @Param radio: Radio | null = null;
   @Param choice: Choice | null = null;
   @Event use: (key: string | null, told: Map<string, string>, done: (wrong: string | null) => void) => void =
     (key: string | null, told: Map<string, string>, done: (wrong: string | null) => void) => {};
@@ -236,6 +252,7 @@ struct ServiceEntry {
       Column({ space: 10 }) {
         if (this.choice.voices.length > 0) {
           VoiceGrid({
+            radio: this.radio,
             choices: this.choice.voices,
             chosen: this.told.get('voice') ?? this.choice.voice,
             picked: (v: VoiceChoice) => {
@@ -385,6 +402,7 @@ export struct ChoicePicker {
       }
       if (this.open == c.id) {
         ServiceEntry({
+          radio: this.radio,
           choice: c,
           use: (key: string | null, told: Map<string, string>, done: (wrong: string | null) => void) => {
             this.choose(c, key, told, done);
@@ -426,7 +444,7 @@ export struct ChoicePicker {
           }
           if (c.voices.length > 0) {
             VoiceGrid({
-              choices: c.voices, chosen: c.voice, picked: (v: VoiceChoice) => {
+              radio: this.radio, choices: c.voices, chosen: c.voice, picked: (v: VoiceChoice) => {
                 this.radio!.work(this.radio!.desk.chooseVoiceAsync(v.name), (w) => {
                   this.wrong = w;
                 });
