@@ -15,7 +15,8 @@
 //! - it reads none of his words with a model: whom they are for is only what he picked or tagged, and each
 //!   agent answers with the line the script has for it;
 //! - it delivers nothing to any agent and keeps nothing: no database, no receipts, nothing after he leaves;
-//! - it sends no notifications and has no pictures, attachments, accounts, readers to choose or commands;
+//! - it sends no notifications and has no pictures, attachments, accounts or readers to choose; its agents'
+//!   commands are a few the script lists, so the list of them can be tried, and one sent is answered as words are;
 //! - its agents never change on their own, and a stop only ends what the script has an agent doing; one he
 //!   starts is there at once, waiting, and does nothing, whatever it was started with;
 //! - it answers on the phone's own threads, as soon as it is asked, with no network between.
@@ -43,6 +44,10 @@ const HARNESS: &str = "demo";
 pub(crate) struct Script {
     pub(crate) computer: String,
     pub(crate) agents: Vec<Agent>,
+    /// The commands its agents' tool lists, each with the agents that have it: agents of one team share theirs,
+    /// as the agents of one folder do.
+    #[serde(default)]
+    pub(crate) commands: Vec<DemoCommand>,
     pub(crate) lines: Vec<Line>,
     /// What an agent answers to any words of his.
     pub(crate) reply: String,
@@ -68,6 +73,14 @@ impl Agent {
     fn callsign(&self) -> Callsign {
         Callsign { project: self.project.clone(), number: self.number.clone(), named: false, with_team: false }
     }
+}
+
+/// A command of the script's, and the agents that have it.
+#[derive(Deserialize)]
+pub(crate) struct DemoCommand {
+    agents: Vec<AgentId>,
+    #[serde(flatten)]
+    command: airband_core::commands::Command,
 }
 
 /// Something an agent has said by the time the demo opens.
@@ -579,7 +592,7 @@ impl Transport for DemoTower {
                     c.changed();
                 })
             }))
-            .or_else(|| on::<at::Commands>(&asked, |_, _| Ok(airband_core::commands::Commands::default())))
+            .or_else(|| on::<at::Commands>(&asked, |ask, _| Ok(airband_core::commands::Commands { items: self.script.commands.iter().filter(|c| c.agents.contains(&ask.agent)).map(|c| c.command.clone()).collect() })))
             .or_else(|| on::<at::Project>(&asked, |_, ask| self.new_in(&ask)))
             .or_else(|| on::<at::Defaults>(&asked, |_, ask| Ok(self.defaults(ask))))
             // its agents have no settings of their own tool's to change

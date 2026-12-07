@@ -30,6 +30,8 @@ pub use call_card::*;
 mod car;
 mod client_release;
 pub(crate) mod colours;
+mod command_pile;
+pub use command_pile::{DeskCommandAgent, DeskCommandRow};
 mod compose;
 pub use compose::{DeskComposer, DeskIntoBox, DeskMicHint, DeskSendTo};
 mod composer_words;

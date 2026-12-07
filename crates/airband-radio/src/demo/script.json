@@ -6,6 +6,13 @@
     { "id": "demo-site-1", "team": "demo-site", "project": "demo site", "number": "one" },
     { "id": "demo-site-2", "team": "demo-site", "project": "demo site", "number": "two", "doing": "shrinking the photos" }
   ],
+  "commands": [
+    { "agents": ["demo-shop-1", "demo-shop-2", "demo-site-1", "demo-site-2"], "name": "design", "about": "Look over a screen and suggest how it could read better", "hint": "[page]", "kind": "skill", "runs": "here" },
+    { "agents": ["demo-shop-1", "demo-shop-2"], "name": "dataviz", "about": "Draw a chart of the shop's numbers", "hint": "[what to chart]", "kind": "skill", "runs": "here" },
+    { "agents": ["demo-shop-1", "demo-shop-2"], "name": "review", "about": "Review the changes on this branch", "kind": "command", "runs": "here" },
+    { "agents": ["demo-shop-1"], "name": "refunds", "about": "List the refunds still to send", "kind": "command", "runs": "here" },
+    { "agents": ["demo-site-1", "demo-site-2"], "name": "deploy", "about": "Put the site live", "hint": "[staging|live]", "kind": "command", "runs": "here" }
+  ],
   "lines": [
     {
       "id": "demo-line-tax",

@@ -1215,6 +1215,7 @@ mod began;
 mod bound;
 mod call_card;
 mod client_release;
+mod command_pile;
 mod composer_words;
 mod computer_move;
 mod demo;
