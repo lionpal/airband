@@ -115,6 +115,8 @@ function LineMenu(radio: Radio, m: ChatMessage) {
 export struct Report {
   @Param radio: Radio | null = null;
   @Param m: ChatMessage | null = null;
+  /** How wide the line is: its words are kept to it less the button beside them. */
+  @Local wide: number = 0;
 
   picked(): boolean {
     const r = this.radio;
@@ -196,6 +198,7 @@ export struct Report {
             }
           }
           .flexShrink(1)
+          .constraintSize({ maxWidth: this.wide > 0 && (this.m.long || this.unshortened()) ? this.wide - 36 : '100%' })
           .alignItems(HorizontalAlign.Start)
           .onClick(() => {
             if (this.m!.peer !== null) {
@@ -218,6 +221,8 @@ export struct Report {
             }
             .width(30)
             .height(30)
+            // the words give way to it, never it to them
+            .flexShrink(0)
             .borderRadius(15)
             .backgroundColor(Palette.field)
             .accessibilityText(this.whole() ? Words.feed.showShort : Words.feed.showEverything)
@@ -270,6 +275,9 @@ export struct Report {
       .padding({ left: 6, right: 6, top: this.picked() ? 8 : 0, bottom: this.picked() ? 8 : 0 })
       .backgroundColor(this.picked() ? Palette.card : Color.Transparent)
       .borderRadius(16)
+      .onAreaChange((_old: Area, now: Area) => {
+        this.wide = (now.width as number) - 12;
+      })
       .bindContextMenu(this.menu(), ResponseType.LongPress)
     }
   }
