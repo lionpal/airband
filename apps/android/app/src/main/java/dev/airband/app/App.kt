@@ -41,6 +41,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
@@ -164,9 +165,9 @@ private fun team(radio: Radio, view: DeskView): DeskRoom? =
 
 /// One chip in the row of teams.
 @Composable
-private fun Chip(label: String, on: Boolean, dot: AgentState? = null, working: Boolean = false, colour: UByte? = null, badge: Pair<String, UByte?>? = null, unread: UInt = 0u, onTap: () -> Unit) {
+private fun Chip(label: String, on: Boolean, dot: AgentState? = null, working: Boolean = false, colour: UByte? = null, badge: Pair<String, UByte?>? = null, unread: UInt = 0u, opens: Boolean = false, onTap: (() -> Unit)? = null) {
     Row(
-        Modifier.heightIn(min = 40.dp).clip(CircleShape).background(if (on) Palette.ink else Palette.field).clickable(onClick = onTap).padding(horizontal = 14.dp),
+        Modifier.heightIn(min = 40.dp).clip(CircleShape).background(if (on) Palette.ink else Palette.field).then(if (onTap != null) Modifier.clickable(onClick = onTap) else Modifier).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         if (dot != null) StateDot(dot, working)
@@ -176,6 +177,8 @@ private fun Chip(label: String, on: Boolean, dot: AgentState? = null, working: B
             modifier = Modifier.then(if (colour != null) Modifier.underline(Palette.team(colour)) else Modifier).padding(bottom = 3.dp),
         )
         if (!on) Unread(unread)
+        // the chip of where he is opens its menu
+        if (opens) Icon(Icons.Filled.KeyboardArrowDown, null, tint = Palette.ground, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -192,9 +195,18 @@ private fun Teams(radio: Radio, view: DeskView) {
         }
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = if (team != null) 0.dp else 8.dp, end = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (team != null) {
-                Chip(team.name, on = view.focus.agent == null, dot = team.state, working = team.working, colour = team.colour, unread = team.unread) { radio.look(room = team.id) }
+                // looked at itself, the team's chip opens its menu (Rename, its colour, a new agent in it)
+                val teamMenu = view.teamMenu
+                if (view.focus.agent == null && teamMenu != null && teamMenu.room == team.id) TeamMenu(radio, view, teamMenu, team) {
+                    Chip(team.name, on = true, dot = team.state, working = team.working, colour = team.colour, unread = team.unread, opens = true)
+                } else Chip(team.name, on = view.focus.agent == null, dot = team.state, working = team.working, colour = team.colour, unread = team.unread) { radio.look(room = team.id) }
                 team.members.forEach { a ->
-                    Chip(a.number.ifEmpty { a.callsign }, on = view.focus.agent == a.id, dot = a.state, badge = a.badge to team.colour, unread = a.unread) {
+                    val short = a.number.ifEmpty { a.callsign }
+                    // the one he is looking at opens its own menu, as the core builds it
+                    val agentMenu = view.agentMenu
+                    if (view.focus.agent == a.id && agentMenu != null && agentMenu.agent == a.id) AgentMenu(radio, view, agentMenu) {
+                        Chip(short, on = true, dot = a.state, badge = a.badge to team.colour, unread = a.unread, opens = true)
+                    } else Chip(short, on = view.focus.agent == a.id, dot = a.state, badge = a.badge to team.colour, unread = a.unread) {
                         radio.look(room = team.id, agent = if (view.focus.agent == a.id) null else a.id)
                     }
                 }
@@ -207,6 +219,8 @@ private fun Teams(radio: Radio, view: DeskView) {
                 }
             }
         }
+        // a new agent here: it stays where it is while the chips scroll
+        if (team != null) Box(Modifier.padding(end = 10.dp)) { NewAgentPlus(radio, view, team) }
     }
 }
 

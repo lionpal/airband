@@ -72,7 +72,7 @@ import uniffi.airband_radio.DeskTeamPick
 import uniffi.airband_radio.DeskView
 
 /// One of the questions the menu asks before it acts, while it is open.
-private sealed interface Asking {
+internal sealed interface Asking {
     data class RenameTeam(val room: DeskRoom) : Asking
     data class RenameAgent(val agent: DeskMember) : Asking
     data class NewTeam(val agent: DeskMember) : Asking
@@ -249,7 +249,7 @@ private fun PutAway(title: String, agents: List<uniffi.airband_radio.DeskArchive
 
 /// The questions the menu asks before it acts, as the iPhone's alerts ask them.
 @Composable
-private fun Ask(radio: Radio, asking: Asking, done: () -> Unit) {
+internal fun Ask(radio: Radio, asking: Asking, done: () -> Unit) {
     val desk = radio.desk
     var name by remember(asking) {
         mutableStateOf(when (asking) { is Asking.RenameTeam -> asking.room.name; is Asking.RenameAgent -> asking.agent.callsign; else -> "" })
