@@ -44,7 +44,7 @@
       "id": "demo-line-delete",
       "agent": "demo-site-1",
       "minutes_ago": 2,
-      "text": "Wants to run `cd ~/site && du -sh build/old-photos\nrm -r build/old-photos build/thumbs-cache\nfind build -name '*.tmp' -type f -delete\ndf -h . | tail -1`.",
+      "text": "Wants to run `rm -r build/old-photos`.",
       "is": "permission",
       "allow": "Allowed. This is a demo, so nothing was run or deleted.",
       "deny": "Denied. This is a demo, so nothing was going to run."

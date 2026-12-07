@@ -53,8 +53,9 @@ struct FeedView: View {
     /// Where he was in each chat he scrolled back in, by what he is looking at (`chosen`): the message at the
     /// top of the screen. A chat he left at its end has none, and opens at its end again.
     @State private var places: [String: String] = [:]
-    /// The messages on screen now, by id: what is not among them is scrolled away.
-    @State private var onScreen: Set<String> = []
+    /// The messages on screen now, by id: what is not among them is scrolled away. Watched by the bubble alone, so
+    /// the chat is not drawn again each time a line scrolls in or out.
+    @State private var onScreen = OnScreen()
     /// How tall the buttons over the bottom of the chat are now.
     @State private var barHeight: CGFloat = 0
     /// How tall the chat is between the teams and the bottom of what he can see (above the keyboard, when it is up).
@@ -351,18 +352,6 @@ struct FeedView: View {
 
     // MARK: the feed
 
-    /// What waits on him (a question, a request for leave) and is not on screen: the nearest first, those above
-    /// what he is looking at before those below it. Nothing until the chat has said what is on screen.
-    private var waitingAway: [String] {
-        let feed = model.view.feed
-        guard !onScreen.isEmpty else { return [] }
-        let shown = feed.indices.filter { onScreen.contains(feed[$0].id) }
-        guard let top = shown.first, let bottom = shown.last else { return [] }
-        let waiting = feed.indices.filter { feed[$0].needsYou && feed[$0].open && !onScreen.contains(feed[$0].id) }
-        let above = waiting.filter { $0 < top }.sorted(by: >)
-        let below = waiting.filter { $0 > bottom }.sorted()
-        return (above + below).map { feed[$0].id }
-    }
 
     var feed: some View {
         ScrollViewReader { proxy in
@@ -409,19 +398,17 @@ struct FeedView: View {
                     if endShown { places[chosen] = nil }
                 }
             }
-            .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.3) { onScreen = Set($0) }
+            .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.3) { ids in
+                let now = Set(ids)
+                if onScreen.ids != now { onScreen.ids = now }
+            }
             // questions and requests for leave still waiting on him, scrolled away: a bubble under the teams says
             // how many, and each tap brings the nearest of them into view
             .overlay(alignment: .top) {
-                let away = waitingAway
-                if !away.isEmpty {
-                    NeedsYouBubble(count: away.count) {
-                        withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo(away[0], anchor: .center) }
-                    }
-                    .padding(.top, 8).transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
+                NeedsYouAway(onScreen: onScreen) { id in
+                    withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo(id, anchor: .center) }
                 }
             }
-            .animation(.easeOut(duration: 0.2), value: waitingAway.count)
             .scrollDismissesKeyboard(.interactively)
             // the one swipe from the left edge: back, wherever there is a back arrow to go back with; on the view
             // of everyone, where there is none, it pulls the list of agents open under his finger (`drawer`)
@@ -604,6 +591,40 @@ extension FeedView {
             .onAppear { chatWidth = g.size.width }
             .onChange(of: g.size.width) { _, w in chatWidth = w }
         }
+    }
+}
+
+/// Which messages are on screen, by id, as the chat last said.
+final class OnScreen: ObservableObject {
+    @Published var ids: Set<String> = []
+}
+
+/// The bubble when anything that waits on him is scrolled away, and nothing otherwise.
+private struct NeedsYouAway: View {
+    @EnvironmentObject var model: RadioModel
+    @ObservedObject var onScreen: OnScreen
+    let go: (String) -> Void
+
+    /// What waits on him (a question, a request for leave) and is not on screen: the nearest first, those above
+    /// what he is looking at before those below it. Nothing until the chat has said what is on screen.
+    private var away: [String] {
+        let feed = model.view.feed, seen = onScreen.ids
+        guard !seen.isEmpty else { return [] }
+        let shown = feed.indices.filter { seen.contains(feed[$0].id) }
+        guard let top = shown.first, let bottom = shown.last else { return [] }
+        let waiting = feed.indices.filter { feed[$0].needsYou && feed[$0].open && !seen.contains(feed[$0].id) }
+        return (waiting.filter { $0 < top }.sorted(by: >) + waiting.filter { $0 > bottom }.sorted()).map { feed[$0].id }
+    }
+
+    var body: some View {
+        let away = away
+        // its own animation only: nothing of the chat under it is animated by the bubble coming and going
+        ZStack {
+            if let nearest = away.first {
+                NeedsYouBubble(count: away.count) { go(nearest) }.padding(.top, 8).transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: away.isEmpty)
     }
 }
 

@@ -17,6 +17,10 @@ import AppKit
 /// On the main thread: everything the screens draw from changes there. What the core calls from its own threads
 /// (`RadioModel+Host.swift`) is marked `nonisolated` and reaches the screens' state through the main queue.
 @MainActor final class RadioModel: ObservableObject, DeskHost {
+    #if DEBUG
+    /// When the app started: development flags that change over the first seconds count from it.
+    static let launched = Date()
+    #endif
     static let shared = RadioModel()
 
     /// What the screen shows, as the desk last gave it, for the room or agent he is looking at.
@@ -102,6 +106,9 @@ import AppKit
     var connecting: Bool { view.connecting }
 
     init() {
+        #if DEBUG
+        _ = Self.launched
+        #endif
         Timings.mark("init")
         // when this run began, fixed now: a reply to his messages since then brings the speaker's hint
         _ = Hints.since
@@ -419,6 +426,27 @@ import AppKit
                     return m
                 }
                 now.feed = older.reversed() + now.feed
+            }
+            // `-airband.devLongCommand YES` makes the demo's request for leave a command of four lines, open and
+            // answered, as an agent's cleanup script is
+            if Dev.flag("devLongCommand"), now.demo {
+                for i in now.feed.indices where now.feed[i].text.contains("`rm -r build/old-photos`") {
+                    now.feed[i].text = now.feed[i].text.replacingOccurrences(of: "`rm -r build/old-photos`", with: "`cd ~/site && du -sh build/old-photos\nrm -r build/old-photos build/thumbs-cache\nfind build -name '*.tmp' -type f -delete\ndf -h . | tail -1`")
+                    if !now.feed[i].open { now.feed[i].long = true }
+                }
+            }
+            // `-airband.devUnjudged YES` shows the demo's signup report as written, long and with no summary, for
+            // its first eight seconds, as a line waiting on a slow model is; then its summary takes its place
+            if Dev.flag("devUnjudged"), now.demo, let at = now.feed.firstIndex(where: { $0.id == "demo-line-signup" }), Date().timeIntervalSince(Self.launched) < 8 {
+                let summed = now.feed[at]
+                now.feed[at].marks = [.unjudged]
+                now.feed[at].long = true
+                now.feed[at].text = "The signup page loads in 1.1 seconds now, down from 3.4.\n\nWhat I changed:\n- The hero photo is a quarter of its old size.\n- The fonts load after the first paint.\n- The analytics script waits until the page is idle.\n\nNext I'm shrinking the rest of its photos, then the pricing page."
+                // the summary comes: put in place directly, as nothing in the core changed to redraw it
+                DispatchQueue.main.asyncAfter(deadline: .now() + max(0.5, 8.5 - Date().timeIntervalSince(Self.launched))) { [weak self] in
+                    guard let self, let i = self.view.feed.firstIndex(where: { $0.id == summed.id }) else { return }
+                    self.view.feed[i] = summed
+                }
             }
             // `-airband.devAnswerApart YES` makes the demo's question one its agent takes only in its own session, as
             // the core marks it when the tower does not run that agent (the demo runs them all)

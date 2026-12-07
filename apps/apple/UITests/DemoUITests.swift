@@ -693,12 +693,21 @@ final class LivePanelUITests: DemoTestCase {
 
     /// The box open with a few words in it and the keyboard up; then the working line tapped.
     private func typeThenOpenThePanel() {
+        // the chat come to rest at its end first, with the working line on screen
+        XCTAssert(working.waitForExistence(timeout: 10) && until(5) { self.working.isHittable }, "the working line is not on screen before typing")
         app.buttons["Type"].tap()
         XCTAssert(box.waitForExistence(timeout: 5), "Type did not open the text box")
         if !keyboard.exists { box.tap() }
         XCTAssert(keyboard.waitForExistence(timeout: 5), "no keyboard came up")
         box.typeText("Half a thought")
-        XCTAssert(working.waitForExistence(timeout: 10) && working.isHittable, "the working line is not on screen over the keyboard")
+        let shown = working.waitForExistence(timeout: 10) && working.isHittable
+        if !shown {
+            let seen = XCTAttachment(screenshot: app.screenshot())
+            seen.name = "no working line"
+            seen.lifetime = .keepAlways
+            add(seen)
+        }
+        XCTAssert(shown, "the working line is not on screen over the keyboard")
         working.tap()
         XCTAssert(panel.waitForExistence(timeout: 5), "the working line did not open the live panel")
     }
@@ -769,6 +778,21 @@ final class AnswerCardUITests: DemoTestCase {
 
     /// A question once answered is a line like any other: no answers under it, and a tap on it picks its agent
     /// (the bubble over the buttons), as a tap on a report does, and opens nothing.
+    /// A line shown as written while its summary is still being made is picked by a tap like any other, and stays
+    /// picked when the summary takes its place.
+    func testALineAwaitingItsSummaryIsPickedAndStaysPicked() {
+        launch(["-airband.devUnjudged", "YES"])
+        let line = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "What I changed")).firstMatch
+        XCTAssert(line.waitForExistence(timeout: 6), "the line as written is not in the chat")
+        line.tap()
+        let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "tap to deselect")).firstMatch
+        XCTAssert(bubble.waitForExistence(timeout: 3), "a tap on a line awaiting its summary did not pick its agent")
+        // its summary comes: the same line, still picked
+        let summary = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "I'm shrinking its photos next")).firstMatch
+        XCTAssert(summary.waitForExistence(timeout: 12), "the summary did not take the line's place")
+        XCTAssert(bubble.exists, "the pick went when the summary took the line's place")
+    }
+
     func testAnAnsweredQuestionIsPickedLikeAnyLine() {
         launch(["-airband.devLook", "demo-shop-2"])
         let merge = app.buttons["Merge them"].firstMatch
@@ -791,7 +815,7 @@ final class AnswerCardUITests: DemoTestCase {
     /// A request for leave once answered is a line like any other, and its command still reads as code: the marks
     /// around it are drawn, never shown as backticks.
     func testAnAnsweredRequestShowsItsCommandAsCode() {
-        launch(["-airband.devLook", "demo-site-1"])
+        launch(["-airband.devLook", "demo-site-1", "-airband.devLongCommand", "YES"])
         let allow = app.buttons["Allow"].firstMatch
         XCTAssert(allow.waitForExistence(timeout: 10), "the request's Allow is not there")
         allow.tap()
