@@ -6,7 +6,7 @@ import { Palette } from '../core/Theme';
 import { Feed } from '../screens/Feed';
 import { Drawer } from '../screens/Drawer';
 import { Onboarding } from '../screens/Onboarding';
-import { Settings } from '../screens/Settings';
+import { Settings, SettingsBack } from '../screens/Settings';
 import { JoinPage } from '../screens/Join';
 import { PictureWhole } from '../screens/Pictures';
 import { NewAgentCard } from '../screens/NewAgent';
@@ -61,7 +61,11 @@ struct Index {
       return true;
     }
     if (this.settings) {
-      this.settings = false;
+      if (SettingsBack.back !== null) {
+        SettingsBack.back();
+      } else {
+        this.settings = false;
+      }
       return true;
     }
     if (v === null || !this.radio.onboarded || !this.paired()) {

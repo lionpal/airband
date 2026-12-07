@@ -241,6 +241,11 @@ struct BriefPage {
   }
 }
 
+/** The phone's back while Settings is open: a page of it goes back first, then Settings closes. */
+export class SettingsBack {
+  static back: (() => void) | null = null;
+}
+
 @ComponentV2
 export struct Settings {
   @Param radio: Radio | null = null;
@@ -253,9 +258,11 @@ export struct Settings {
   aboutToAppear(): void {
     this.radio!.desk.settingsOpen(true);
     this.radio!.refresh();
+    SettingsBack.back = () => this.back();
   }
 
   aboutToDisappear(): void {
+    SettingsBack.back = null;
     this.radio!.desk.settingsOpen(false);
     this.radio!.refresh();
   }

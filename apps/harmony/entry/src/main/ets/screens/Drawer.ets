@@ -119,6 +119,8 @@ struct MenuRow {
                 .textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
             }
           }
+          // as wide as the name, so the end of it gives way before the marks over the row
+          .width('100%')
         }
       }
       .layoutWeight(1)
