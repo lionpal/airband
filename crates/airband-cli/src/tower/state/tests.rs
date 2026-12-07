@@ -968,3 +968,31 @@ fn a_request_that_stops_waiting_is_marked_how_it_ended_on_every_radio() {
     assert_eq!(c.ended.map(|e| e.how), Some(How::AgentGone));
     assert_eq!(c.text, "Wants to run `make`. The agent ended.", "and a radio that does not read `ended` has it in words");
 }
+
+/// An agent the tower runs, left on a request his phone stopped offering, waits on a prompt no screen shows: it
+/// is stuck, not at work, and he is told so once. One he answered goes on as at work; one heard from since went on.
+#[test]
+fn an_agent_held_here_left_on_a_closed_request_is_stuck_and_he_is_told() {
+    let held = |id: &str| Agent { deliver: Some(airband_core::agent::Deliver::Held), ..agent(id, "/x/shop", None) };
+    let mut inner = Inner::default();
+    joins(&mut inner, &held("a"));
+    joins(&mut inner, &held("b"));
+    let state = |inner: &Inner, id: &str| {
+        let s = inner.find(id).unwrap().clone();
+        inner.state_of(&s, &inner.open_ids())
+    };
+    assert_eq!(state(&inner, "a"), AgentState::Working, "its turn is going");
+    asks_leave(&mut inner, "a", "p1", "run `cmd //c exit`");
+    inner.close_permit("p1", permit::Ended::Gone);
+    assert_eq!(state(&inner, "a"), AgentState::Stalled, "stuck on what nobody can answer");
+    let told = inner.last_said("a").unwrap();
+    assert!(told.notice && told.kind == Some(Kind::Stalled) && told.full.starts_with("Stuck:"), "{:?}", told.full);
+    assert!(inner.stalled().iter().any(|s| s.agent.id == "a"), "a poke is offered");
+    // heard from well after: it went on
+    inner.session("a").unwrap().active_at = now_ms() + 120_000;
+    assert_ne!(state(&inner, "a"), AgentState::Stalled);
+    // answered by him: it goes on, and nothing says it is stuck
+    asks_leave(&mut inner, "b", "p2", "run `make`");
+    inner.close_permit("p2", permit::Ended::Answered { allow: true, reason: String::new(), picked: Vec::new(), on: None });
+    assert_eq!(state(&inner, "b"), AgentState::Working);
+}

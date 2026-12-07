@@ -101,7 +101,9 @@ app asks for that computer to be updated for that feature alone.
 `crates/airband-cli/src/tower/updates.rs` the rest.
 
 1. **When it looks.** Two to ten minutes after the tower starts, then about once a day (24 hours, moved up to two
-   hours either way at random), and within a minute of `airband update now`.
+   hours either way at random), and within a minute of `airband update now`. It also looks within a minute when
+   another of his computers asks it for something it does not know (a `/v1/peer/` route it lacks): that one is
+   newer, and what it asks works only once both run it. At most once an hour.
 2. **What it reads.** `https://airband.dev/releases/latest.json`, which is not signed and is only a pointer:
 
        {"version": "0.9.33", "speaks": {"radio": {"oldest": 8, "newest": 9}, "agent": {"oldest": 1, "newest": 1}},

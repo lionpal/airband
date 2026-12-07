@@ -285,8 +285,7 @@ struct ContextView: View {
     var body: some View {
         page
             #if os(iOS)
-            // away with the thumb: the half button on his edge, or a swipe in from it
-            .overlay { EdgeBack(label: "Close") { dismiss() } }
+            // away with the thumb: a swipe in from either edge
             .swipeInToClose { dismiss() }
             #else
             // on a Mac, Escape

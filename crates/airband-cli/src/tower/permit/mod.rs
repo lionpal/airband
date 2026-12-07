@@ -322,6 +322,10 @@ impl Ended {
 /// note's own ("Needs you at the keyboard: ").
 const AT_KEYBOARD_NOW: &str = "its question is open on the computer now, not on your phone. Your messages to it wait until it is answered there.";
 
+/// What he is told when an agent the tower runs is left on a request his phone no longer offers: it waits for an
+/// answer on this computer, on no screen anyone sees.
+const STUCK_HELD: &str = "Stuck: what it asked went unanswered here, and it is still waiting for that answer on the computer, where nothing shows it. It will not go on by itself: end it, and send what you said to it to another agent.";
+
 /// What the Allow and Deny buttons send: the two answers that need no reading.
 pub(super) use airband_core::radio::{ALLOW, DENY};
 
@@ -402,6 +406,13 @@ impl Inner {
             }
         }
         let at_keyboard = matches!(ended, permit::Ended::AtKeyboard);
+        // one the tower runs has no keyboard anyone sees: what it asked is stuck there, and he is told so, once
+        let held = self.find(&agent_id).is_some_and(|s| s.agent.deliver == Some(airband_core::agent::Deliver::Held) && !s.waiting);
+        if held && ended.unanswered().is_some_and(|how| matches!(how, RequestEnded::AtKeyboard | RequestEnded::Gone)) {
+            log(format!("{}: stuck on what it asked, with no keyboard to answer it at", short_id(&agent_id)));
+            crate::tower::intake::enqueue(self, &agent_id, true, STUCK_HELD.into(), Some(Kind::Stalled), Vec::new(), None);
+            return;
+        }
         if let Some(s) = self.session(&agent_id) {
             s.waiting = ended.still_waits();
             // asked at its keyboard now: it waits on him there until its tool shows it has moved on

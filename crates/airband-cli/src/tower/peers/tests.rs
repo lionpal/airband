@@ -627,3 +627,19 @@ async fn an_agent_airband_launched_is_on_the_list_another_computer_sees() {
     let card = there.iter().find(|c| c.agent == "launched-1").expect("the launched agent is listed");
     assert_eq!(card.team, "airband");
 }
+
+/// A message that could not be given to the agent it was for ends failed with why as its answer, so the computer
+/// that sent it says why, whatever version it is: nothing but this computer's log had it.
+#[tokio::test]
+async fn a_task_that_could_not_be_delivered_answers_why() {
+    let (app, _) = tower("failed-why");
+    let from = airband_core::peer::Teammate { computer: "mac".into(), agent: "a1".into(), callsign: "shop one".into(), hop: 1, to: None, start: false };
+    app.peers.with(|st| {
+        st.inbound.insert("t1".into(), Inbound { pair: pair(), thread: "th".into(), from, words: "hi".into(), message: "m1".into(), agent: None, state: TaskState::Submitted, note: Note::default(), reply: None, receipt: None, permit: None, answer_files: Vec::new(), rev: 0 });
+    });
+    handed(&app, "t1", Handed::Failed("the files it carried did not come (it answered 413)".into()));
+    let t = super::inbound::task_for_test(&app, &pair(), "t1");
+    assert_eq!(t.status.state, TaskState::Failed);
+    let words = t.status.message.expect("an answer that says why").words();
+    assert_eq!(words, "Not delivered: the files it carried did not come (it answered 413).");
+}

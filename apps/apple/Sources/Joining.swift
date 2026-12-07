@@ -330,9 +330,11 @@ extension RadioModel {
 }
 
 /// Settings, Clients: every client paired with his computers, this one first, each with Disconnect but this one.
-/// Asked of each computer as the page opens, off the main thread.
+/// Asked of each computer as the page opens, off the main thread. `inline`: the rows alone, in Settings' own list,
+/// so he sees them without a page to open.
 struct ClientsPage: View {
     @EnvironmentObject var model: RadioModel
+    var inline = false
     @State private var list: ClientsView?
     @State private var loading = false
     /// The row he tapped Disconnect on, while he confirms.
@@ -343,6 +345,30 @@ struct ClientsPage: View {
     @State private var said: String?
 
     var body: some View {
+        if inline { rows } else { page }
+    }
+
+    /// The rows as Settings' list draws them, with what he is asked and told.
+    private var rows: some View {
+        Group {
+            if let list {
+                if list.rows.isEmpty { Text(list.empty).foregroundStyle(Palette.quiet) }
+                ForEach(list.rows, id: \.id) { row($0) }
+                if let note = list.note { Text(note).font(.system(size: 14)).foregroundStyle(Palette.quiet) }
+            } else {
+                HStack(spacing: 10) { ProgressView(); Text(Words.join.clients).foregroundStyle(Palette.quiet) }
+            }
+            if let said { Text(said).font(.system(size: 15)).foregroundStyle(Palette.soft).accessibilityIdentifier("clients-said") }
+        }
+        .confirmationDialog(asking?.disconnect?.title ?? "", isPresented: $asking.isSet(), titleVisibility: .visible, presenting: asking) { row in
+            if let d = row.disconnect { Button(d.confirm, role: .destructive) { disconnect(row, d) } }
+        } message: { row in
+            Text(row.disconnect?.message ?? "")
+        }
+        .onAppear { if list == nil { load() } }
+    }
+
+    private var page: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if let list {
@@ -391,10 +417,10 @@ struct ClientsPage: View {
                     .disabled(busy != nil).accessibilityIdentifier("disconnect-\(r.id)")
             }
         }
-        .padding(16)
+        .padding(inline ? 0 : 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(r.you ? Palette.signal.opacity(0.45) : .clear, lineWidth: 1))
+        .background(inline ? .clear : Palette.card, in: RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(r.you && !inline ? Palette.signal.opacity(0.45) : .clear, lineWidth: 1))
         .accessibilityElement(children: .contain)
     }
 
