@@ -36,6 +36,10 @@ struct NewAgentsSettings: View {
                 Section { Text(wrong).foregroundStyle(Palette.ask) }
             }
         }
+        #if os(macOS)
+        // a Mac's own form runs its rows together: grouped, as the phone draws it
+        .formStyle(.grouped)
+        #endif
         .navigationTitle(page.title)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { model.fetch.async { model.desk.loadNewAgents(); DispatchQueue.main.async { model.refresh() } } }

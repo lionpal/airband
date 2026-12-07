@@ -44,12 +44,12 @@ extension FeedView {
             if showQuick { quickGrid.padding(.bottom, typingOpen ? 0 : -Self.panelOverRow) }
             // the commands and skills of the agent his words go to, while the box holds "/" and the start of a name
             // several agents' at once: each command once per team, with the pile of its agents, and which runs it
-            if typingOpen, model.view.commands != nil, let rows = model.desk.commandRows() {
+            if listsShown, model.view.commands != nil, let rows = model.desk.commandRows() {
                 CommandPileList(rows: rows, title: model.view.commands?.title ?? "", most: chatRoom - 96) { text in
                     draft = text
                     typing = true
                 }
-            } else if typingOpen, let list = model.view.commands {
+            } else if listsShown, let list = model.view.commands {
                 // as tall as the chat's room above the box allows, less the box itself and a little of the chat
                 CommandList(list: list, most: chatRoom - 96) { picked in
                     // one of another agent's: his words go to that agent now
@@ -60,7 +60,7 @@ extension FeedView {
             }
             // the agents he can send to, while the word he types starts with "@": a pick puts its tag in the box,
             // and he stays where he is; the tag sends his words to it
-            if typingOpen, let list = model.view.mentions {
+            if listsShown, let list = model.view.mentions {
                 MentionList(list: list, most: chatRoom - 96) { picked in
                     draft = picked.insert
                     typing = true
@@ -175,6 +175,37 @@ extension FeedView {
     /// stays shut until it is ready. The core says so.
     private var waitingForEars: Bool { !model.micOpens && !model.listening }
 
+    /// The lists of commands and agents show while he types, unless he closed them with Escape for what the box
+    /// holds now.
+    private var listsShown: Bool { typingOpen && listsClosedAt != draft }
+    /// A list of commands or agents is open over the box.
+    private var listOpen: Bool { listsShown && (model.view.commands != nil || model.view.mentions != nil) }
+
+    /// The send button, or Return on a Mac: send what he typed, try again what did not go, or with nothing typed
+    /// go back to talking.
+    func sendFromBox() {
+        let empty = draft.isBlank && model.view.composer.pasted == nil
+        let shows = empty ? boxSend : nil
+        if shows == .failed, let last = model.view.sending.last {
+            boxSend = .going
+            model.sendAgain(last)
+        } else if empty {
+            typing = false
+            typingOpen = false
+        } else {
+            Haptics.tap()
+            // words nothing could take yet come back to where he typed them
+            let back = model.send(draft)
+            draft = back ?? ""
+            if back == nil {
+                // a new field, empty, with the keyboard kept up
+                boxMade += 1
+                DispatchQueue.main.async { typing = true }
+            }
+            boxSend = back == nil ? .going : nil
+        }
+    }
+
     private var typingRow: some View {
         HStack(spacing: 10) {
             // attach, or a quick message, without leaving the keyboard
@@ -187,6 +218,23 @@ extension FeedView {
             .buttonStyle(.plain).accessibilityLabel("Attach").tip("Attach")
             TextField("", text: $draft, prompt: Text(placeholder).foregroundColor(Palette.quiet), axis: .vertical)
                 .lineLimit(1...4).focused($typing).font(.system(size: 17)).id(boxMade)
+                #if os(macOS)
+                // on a Mac, Return sends as in any chat; with Option or Shift it is a new line, as the field makes it
+                // Escape closes the list of commands or agents open over the box; he keeps what he typed
+                .onKeyPress(.escape) {
+                    guard listOpen else { return .ignored }
+                    listsClosedAt = draft
+                    return .handled
+                }
+                .onKeyPress(.return, phases: .down) { press in
+                    guard press.modifiers.isDisjoint(with: [.option, .shift]) else { return .ignored }
+                    // with a list open, Return is the list's: it does not send the "/" or "@" he is picking with
+                    guard !listOpen else { return .ignored }
+                    guard !draft.isBlank || model.view.composer.pasted != nil else { return .handled }
+                    sendFromBox()
+                    return .handled
+                }
+                #endif
                 // room above and below, so lines never touch the box's edge; one line is as tall as the buttons
                 .padding(.horizontal, 14).padding(.vertical, 14).frame(minHeight: 54)
                 .frosted(RoundedRectangle(cornerRadius: 27), strength: 0.8)
@@ -196,26 +244,7 @@ extension FeedView {
             let shows = empty ? boxSend : nil
             // who it goes to, when the core says that is settled, for VoiceOver: the bubble above the box shows it
             let sendLabel = model.view.composer.sendTo.map { "Send to \($0.name)" } ?? "Send"
-            Button {
-                if shows == .failed, let last = model.view.sending.last {
-                    boxSend = .going
-                    model.sendAgain(last)
-                } else if empty {
-                    typing = false
-                    typingOpen = false
-                } else {
-                    Haptics.tap()
-                    // words nothing could take yet come back to where he typed them
-                    let back = model.send(draft)
-                    draft = back ?? ""
-                    if back == nil {
-                        // a new field, empty, with the keyboard kept up
-                        boxMade += 1
-                        DispatchQueue.main.async { typing = true }
-                    }
-                    boxSend = back == nil ? .going : nil
-                }
-            } label: {
+            Button { sendFromBox() } label: {
                 ZStack {
                     switch shows {
                     case .going: ProgressView().tint(Palette.ground)

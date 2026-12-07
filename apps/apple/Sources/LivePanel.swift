@@ -52,6 +52,17 @@ struct LivePanel: View {
         .ignoresSafeArea(edges: .bottom)
         // for the UI tests (apps/apple/UITests), which check all of it is on screen
         .accessibilityElement(children: .contain).accessibilityIdentifier("live-panel")
+        // on a Mac there is no finger to pull it down: Escape, or the button in its corner
+        .closesOnEscape(close)
+        #if os(macOS)
+        .overlay(alignment: .topTrailing) {
+            Button(action: close) {
+                Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(Palette.soft)
+                    .frame(width: 26, height: 26).background(Palette.raised, in: Circle())
+            }
+            .buttonStyle(.plain).padding(10).accessibilityLabel("Close").tip("Close")
+        }
+        #endif
     }
 
     /// The grabber and who is at work: pulled down, the panel goes.
