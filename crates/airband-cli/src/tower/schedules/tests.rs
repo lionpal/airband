@@ -94,3 +94,21 @@ async fn his_answer_to_a_question_goes_back_to_the_agent_that_asked_and_is_kept(
     let kept = asked(&app, &q.id).await.unwrap();
     assert_eq!((kept.state, kept.answer.as_deref()), (Asked::Answered, Some("Send")));
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_check_that_runs_out_of_time_is_stopped_with_what_it_started() {
+    let cwd = std::env::temp_dir().join(format!("airband-gate-group-{}", config::random_hex(4)));
+    std::fs::create_dir_all(&cwd).unwrap();
+    // a check whose shell waits on a child of its own, as one hung on a script it called would
+    let gate = airband_core::schedule::Gate { command: "sleep 60 & echo $! > child; wait".into(), within_seconds: 1 };
+    let gated = fire::gate(&gate, &cwd.to_string_lossy()).await;
+    assert!(matches!(gated, fire::Gated::Failed(ref why) if why.contains("had not finished")));
+    let child: i32 = std::fs::read_to_string(cwd.join("child")).unwrap().trim().parse().unwrap();
+    // the child it started is gone too (reaped by init once killed)
+    let gone = until(|| {
+        // SAFETY: signal 0 only asks whether the process is there
+        (unsafe { libc::kill(child, 0) } != 0).then_some(())
+    });
+    tokio::time::timeout(Duration::from_secs(10), gone).await.expect("the check's child was left running");
+}

@@ -30,13 +30,28 @@ pub(super) async fn gate(gate: &Gate, cwd: &str) -> Gated {
     let (shell, flag) = ("sh", "-c");
     let mut cmd = tokio::process::Command::from(airband_io::child::command(shell));
     cmd.arg(flag).arg(&gate.command).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    // in a group of its own, so a check that runs out of time is stopped with everything it started, not only
+    // its shell
+    #[cfg(unix)]
+    cmd.process_group(0);
     let child = match cmd.spawn() {
         Ok(child) => child,
         Err(e) => return Gated::Failed(format!("its check could not be started ({e})")),
     };
+    #[cfg(unix)]
+    let group = child.id();
     let within = Duration::from_secs(u64::from(gate.within_seconds.max(1)));
     match tokio::time::timeout(within, child.wait_with_output()).await {
-        Err(_) => Gated::Failed(format!("its check had not finished after {} seconds", within.as_secs())),
+        Err(_) => {
+            #[cfg(unix)]
+            if let Some(group) = group.and_then(|g| i32::try_from(g).ok()) {
+                // SAFETY: a signal to the group this check was started as the leader of
+                unsafe {
+                    libc::killpg(group, libc::SIGKILL);
+                }
+            }
+            Gated::Failed(format!("its check had not finished after {} seconds", within.as_secs()))
+        }
         Ok(Err(e)) => Gated::Failed(format!("its check could not be run ({e})")),
         Ok(Ok(out)) => match out.status.code() {
             Some(0) => Gated::Wake(airband_core::prose::clip(String::from_utf8_lossy(&out.stdout).trim(), GATE_SAID)),
