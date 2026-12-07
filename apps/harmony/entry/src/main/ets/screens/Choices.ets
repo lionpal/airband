@@ -485,7 +485,9 @@ export struct ChoicePicker {
         }) {
           this.extra(c)
         }
-      }, (c: Choice) => c.id + (c.chosen ? '+' : '-') + stateKey(c.state))
+        // what is under a card is drawn from its choice as it was, so a card is drawn again when any of it changes:
+        // the voice chosen on it, and the sample playing, too
+      }, (c: Choice) => c.id + (c.chosen ? '+' : '-') + stateKey(c.state) + '/' + c.voice + '/' + (this.radio?.previewing ?? ''))
       if (!this.more && this.all().some((c) => c.more && !c.chosen)) {
         Text('More services').fontSize(15).fontFamily(Inter.semibold).fontColor(Palette.ink)
           .width('100%').height(36)
