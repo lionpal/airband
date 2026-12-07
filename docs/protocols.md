@@ -92,7 +92,8 @@ reads, one older than it reads, one newer, or not this protocol at all. A `schem
    `latest.json` (`speaks: {radio, agent}`, as `airband version --json` prints it), and `airband install`
    refuses a build that cannot read the version a paired phone last spoke. When an app that speaks a new
    version ships, its line in `live-builds.json` changes with it; a version leaves a tower's `oldest` only when
-   no live build speaks it.
+   no live build speaks it. A tower updating itself holds to the same rule from its side (docs/compatibility.md):
+   it takes no release whose `speaks` in `latest.json` does not read what each paired phone last spoke.
 
 What cannot be kept for a build that came before versions: an older app or extension finds an object where it
 kept a bare list or map (notices, arrived, team colours, the trail, model timings, colours) and starts that
