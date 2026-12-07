@@ -271,6 +271,30 @@ async fn an_agents_answer_to_another_computers_agent_is_a_note_never_a_question_
     assert_eq!((kind, between), (Some(Kind::NeedsYou), false));
 }
 
+/// airband one asked airband workflow, on the same computer, and its answer came back: airband one's tool let it
+/// in a moment later (a receipt), not at once. The words that end the turn the answer started are for that agent,
+/// so a note between agents, never a question of his; the turn after is its own again.
+#[tokio::test(flavor = "multi_thread")]
+async fn words_after_an_answer_let_in_later_are_a_note_between_agents() {
+    use airband_core::agent::{AgentEvent, Attention, Came, Event};
+    let (app, _ways) = tower("peer-reply-note");
+    agent(&app, "a1", "/w/airband");
+    // the answer to its own message went to its tool, which will say later whether it lets it in
+    app.change().hand("r1", "a1", "airband workflow".into(), &[]);
+    app.peers.with(|st| st.replies.insert("r1".into(), ("a1".into(), Turn::back(1, "th1"))));
+    assert!(!answering(&app, "a1"), "not the peer's while its tool has not let it in");
+    app.change().came("r1", Came::Delivered);
+    assert!(answering(&app, "a1"), "let in: the turn is the peer's");
+    let a1 = app.read().find("a1").unwrap().agent.clone();
+    let said = |id: &str, text: &str| AgentEvent { id: id.into(), ..AgentEvent::new(a1.clone(), Event::Said { text: text.into(), kind: Some(Attention::NeedsYou), turn: None }) };
+    crate::tower::intake::take(&app, said("e1", "When 0.9.38 is on main, tell me the field's name.")).unwrap();
+    let line = |words: &str| app.read().log.iter().find(|e| e.full == words).map(|e| (e.kind, e.answers_peer)).unwrap();
+    assert_eq!(line("When 0.9.38 is on main, tell me the field's name."), (Some(Kind::Fyi), true));
+    // its next turn is its own: a line to him
+    crate::tower::intake::take(&app, said("e2", "Should I tag 0.9.38?")).unwrap();
+    assert_eq!(line("Should I tag 0.9.38?"), (Some(Kind::NeedsYou), false));
+}
+
 pub(super) async fn until(what: impl Fn() -> bool) {
     for _ in 0..250 {
         if what() {
