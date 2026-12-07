@@ -55,7 +55,7 @@ static class MessageCard
             string.Join("\u0002", m.Options), m.Recommended, m.Permission, m.Multiple, m.NeedsYou, string.Join("\u0002", m.To), m.AnswerApart, taking, m.Peer?.Thread,
             string.Join("\u0002", m.Pictures.Select(p => p.Id + p.OnPhone + p.Sent + p.Video?.Id)), files,
             string.Join("\u0002", m.Links.Select(l => l.Address + l.Title + l.Kind)), whole, picked, latest?.ReadAt, latest?.Sending, follows, opened,
-            LineState.Opens(m), LineState.Command.Contains(m.Id), LineHead.Shape(m), m.Starts, string.Join("\u0002", m.Marks.Select(AirbandRadioMethods.MarkWords)), CallCard.Shape(m));
+            LineState.Opens(m), LineState.Command.Contains(m.Id), LineHead.Shape(m), m.Starts, string.Join("\u0002", m.Marks.Select(AirbandRadioMethods.MarkWords)), CallCard.Shape(m), m.Account);
     }
 
     public static FrameworkElement Build(Radio radio, ChatMessage m, DeskView view, bool picked, DeskLatest? latest, bool follows)
@@ -192,6 +192,8 @@ static class MessageCard
             body.Children.Add(more);
         }
         column.Children.Add(body);
+        // a failure that is the account's: his accounts a click away (AccountLink.cs)
+        if (AccountLink.Of(radio, m) is { } fix) column.Children.Add(fix);
         // all of it could not be had: why, and another try
         if (whole && fetched is DeskWhole.Failed failed)
         {
@@ -257,6 +259,8 @@ static class MessageCard
         toggle.Content = opened ? Radio.Wording.ShowLess : Radio.Wording.ShowAll;
         toggle.Click += (_, _) => LineState.Toggle(LineState.Command, m.Id);
         column.Children.Add(toggle);
+        // a failure that is the account's: his accounts a click away (AccountLink.cs)
+        if (AccountLink.Of(radio, m) is { } fix) column.Children.Add(fix);
         var tall = false;
         if (m.Permission && m.Open)
             text.SizeChanged += (_, e) =>

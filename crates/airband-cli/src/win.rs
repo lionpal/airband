@@ -266,6 +266,22 @@ pub(crate) fn started(pid: u32) -> Option<u64> {
     }
 }
 
+/// How many seconds east of UTC this computer's clock is at moment `at` (seconds since 1970), as Windows turns a
+/// time into its local one. Nought when it cannot be asked.
+pub(crate) fn zone_offset(at: u64) -> i64 {
+    /// Tenths of a microsecond from 1601 to 1970.
+    const AT_1970: u64 = 116_444_736_000_000_000;
+    let ticks = at.saturating_mul(10_000_000).saturating_add(AT_1970);
+    let utc = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+    let mut local = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    // SAFETY: both are FILETIMEs of this frame's own
+    if unsafe { windows_sys::Win32::Storage::FileSystem::FileTimeToLocalFileTime(&utc, &mut local) } == 0 {
+        return 0;
+    }
+    let local = (u64::from(local.dwHighDateTime) << 32) | u64::from(local.dwLowDateTime);
+    (local as i64 - ticks as i64) / 10_000_000
+}
+
 /// End process `pid` outright: Windows has no way to ask a program with no window of its own to finish.
 pub(crate) fn terminate(pid: u32) {
     // SAFETY: the handle is opened here, used once and closed

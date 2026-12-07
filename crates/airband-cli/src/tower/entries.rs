@@ -107,6 +107,9 @@ pub(super) struct Entry {
     /// What airband says about the agent around the tool's words (`full`), when it says something.
     #[serde(default)]
     pub(super) note: Option<airband_core::radio::Note>,
+    /// It tells him of a failed turn that is the account's, which switching accounts fixes.
+    #[serde(default)]
+    pub(super) account: Option<airband_core::failure::AccountProblem>,
     /// It is a message between agents on two of his computers: its conversation and the agent here it is about.
     /// Kept only while the tower runs, as the conversations themselves are (`peers::State`).
     #[serde(default, skip)]
@@ -444,6 +447,7 @@ impl Inner {
             // a request for leave that is over: how it ended, typed, for every radio to fold it
             ended: e.leave.as_ref().and_then(|r| r.over()),
             call: e.leave.as_ref().and_then(|r| r.call.clone()),
+            account: e.account,
         }
     }
     /// Does this line belong in one team's view (`team`), or one agent's (`agent`, its id)? With neither, every

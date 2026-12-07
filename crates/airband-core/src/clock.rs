@@ -36,6 +36,12 @@ fn civil(ms: u64) -> Civil {
     Civil { y: yoe + era * 400 + i64::from(m <= 2), m, d, hour: rest / 3_600_000, minute: rest / 60_000 % 60, second: rest / 1000 % 60, milli: rest % 1000 }
 }
 
+/// The month (1 to 12) and the day of the month of a moment in milliseconds since 1970, in UTC.
+pub fn month_day(ms: u64) -> (i64, i64) {
+    let c = civil(ms);
+    (c.m, c.d)
+}
+
 /// Days since 1970 for a date (Howard Hinnant's `days_from_civil`).
 fn days_from(y: i64, m: i64, d: i64) -> i64 {
     let (y, m) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };

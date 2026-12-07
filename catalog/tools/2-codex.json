@@ -70,6 +70,17 @@
       "command": "split"
     },
     "program": "codex",
+    "failures": {
+      "usageLimitExceeded": "usage-limit",
+      "apiKeySpendLimitExceeded": "billing",
+      "projectSpendLimitExceeded": "billing",
+      "organizationSpendLimitExceeded": "billing",
+      "unauthorized": "sign-in",
+      "serverOverloaded": "service",
+      "internalServerError": "service",
+      "modelNotFound": "no-model",
+      "badRequest": "bad-request"
+    },
     "home": ".codex",
     "home_env": "CODEX_HOME",
     "control_socket": "app-server-control/app-server-control.sock",

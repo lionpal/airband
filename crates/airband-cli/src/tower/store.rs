@@ -85,7 +85,7 @@ enum Written {
 
 /// The columns of `messages`, each with how the table declares it and whether it is written again. The table is
 /// made, written and read from this one list.
-const MESSAGE_COLUMNS: [(&str, &str, Written); 29] = [
+const MESSAGE_COLUMNS: [(&str, &str, Written); 30] = [
     ("seq", "integer primary key", Written::Once),
     ("id", "text not null unique", Written::Once),
     ("at", "integer not null", Written::Always),
@@ -115,6 +115,7 @@ const MESSAGE_COLUMNS: [(&str, &str, Written); 29] = [
     ("background", "integer", Written::Always),
     ("files", "text", Written::Always),
     ("whole", "integer", Written::Always),
+    ("account", "text", Written::Always),
 ];
 
 /// The `messages` table, made from its columns.
@@ -137,7 +138,7 @@ static PUT_MESSAGE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
 });
 
 /// What a message writes under each of [`MESSAGE_COLUMNS`], by the column's name.
-fn message_values(e: &Entry) -> [(&'static str, rusqlite::types::Value); 29] {
+fn message_values(e: &Entry) -> [(&'static str, rusqlite::types::Value); 30] {
     use rusqlite::types::Value;
     let text = |t: Option<String>| t.map_or(Value::Null, Value::Text);
     let json = |v: String| Value::Text(v);
@@ -173,6 +174,7 @@ fn message_values(e: &Entry) -> [(&'static str, rusqlite::types::Value); 29] {
         ("background", flag(e.background)),
         ("files", if e.files.is_empty() { Value::Null } else { json(serde_json::to_string(&e.files).unwrap()) }),
         ("whole", flag(e.whole)),
+        ("account", text(e.account.as_ref().and_then(word))),
     ]
 }
 
@@ -321,6 +323,7 @@ impl Store {
                 aloud: read_json(seq, "aloud", column("aloud")?).unwrap_or_default(),
                 notice: flag("notice")?,
                 note: read_word(seq, "note", column("note")?),
+                account: read_word(seq, "account", column("account")?),
                 files: read_json(seq, "files", column("files")?).unwrap_or_default(),
                 // a conversation between computers is kept only while the tower runs
                 peer: None,
@@ -679,7 +682,7 @@ mod tests {
         let picture = |id: &str| airband_core::radio::Picture { id: id.into(), width: 1, height: 1, bytes: 1, video: None };
         s.put_messages(&[Entry { seq: 1, id: "a".into(), to: vec!["Ada".into(), "Bo".into()], to_agents: vec!["ada".into(), "bo".into()], pictures: vec![picture("p1")], agent: Some("ada".into()), ..Entry::default() }]);
         // an agent turned his words away: it is no longer among those they went to, and the line is touched
-        let changed = Entry { seq: 1, id: "a".into(), to: vec!["Bo".into()], to_agents: vec!["bo".into()], pictures: vec![picture("p2")], files: vec![airband_core::radio::SentFile { name: "report.pdf".into(), bytes: 3, id: Some("ab".repeat(8)) }], agent: Some("bo".into()), note: Some(airband_core::radio::Note::TurnFailed), notice: true, his: true, rev: 2, ..Entry::default() };
+        let changed = Entry { seq: 1, id: "a".into(), to: vec!["Bo".into()], to_agents: vec!["bo".into()], pictures: vec![picture("p2")], files: vec![airband_core::radio::SentFile { name: "report.pdf".into(), bytes: 3, id: Some("ab".repeat(8)) }], agent: Some("bo".into()), note: Some(airband_core::radio::Note::TurnFailed), account: Some(airband_core::failure::AccountProblem::UsageLimit), notice: true, his: true, rev: 2, ..Entry::default() };
         s.put_messages(std::slice::from_ref(&changed));
         drop(s);
         let kept = Store::open(&path).unwrap().load(10).unwrap().1.remove(0);

@@ -143,7 +143,7 @@ is heard through its hooks once they have reported.
 | `model` | The model it runs on and how hard it is set to think (`name`, `effort`), as a person would say them: "Opus 4.7", "high". |
 | `commands` | The commands and skills its tool says this session takes (`list`, each `{ name, about, hint? }`), from a tool that lists them for a session (one held through the Agent Client Protocol): when it opens and again when the list changes. Each list replaces the one before. |
 | `took` | It has taken in what the tower gave it under `receipt` (a `held` delivery): the messages that delivery carried are marked read. For a tool whose own record does not name the receipt. |
-| `stopped` | Its turn is over and it wrote nothing: it was stopped, or had nothing to say. It is waiting from now, as after a `said`. With `why`, the turn failed, and he is told in those words. Optional `ended` says how, when the tool says: `failed`, `interrupted` (he stopped it part way), `disconnected` (the session was taken from under it), or `unsaid` (its record shows it ended and the tool sent no word: the tower found it). |
+| `stopped` | Its turn is over and it wrote nothing: it was stopped, or had nothing to say. It is waiting from now, as after a `said`. With `why`, the turn failed, and he is told in those words. Optional `ended` says how, when the tool says: `failed`, `interrupted` (he stopped it part way), `disconnected` (the session was taken from under it), or `unsaid` (its record shows it ended and the tool sent no word: the tower found it). Optional `failure` says why it failed, typed, when the tool says by a code its catalogue row names (`failures`): `usage-limit`, `sign-in`, `org-not-allowed`, `on-hold`, `billing`, `bad-request`, `no-model`, `service`, `too-long`, `cloud-credentials` or `unknown` (`airband_core::failure`); `why` is then the tool's own words, if any. Every failed turn reaches him, in words made from both (`failure::line`): one with neither is told its terminal says why. |
 | `helpers` | How many helpers it set going in the background are still running (`running`), of the kinds that end by themselves: sent as a turn ends and as each finishes. Their running alone is not work: after its turn has ended it shows at work only while a helper is heard from (one finishing, a subagent's hook, its record written) in the last 15 minutes. |
 | `signoff` | It is gone. |
 
@@ -454,6 +454,11 @@ multiple, read, own_session, queued, seen, cancelled, held_there, permission, pi
   own way (a message to another agent as a line between agents), any other as its server and tool and its
   arguments as short rows (`airband_core::tool_call`). `text` says it in the tower's words for a client that does
   not read `call`. Never sent to a radio of 8.
+- `account`, added within `airband.radio/9` and left out by a tower from before it, is on the line telling him an
+  agent's turn failed for a reason that is its account's, which switching to another account fixes: `usage-limit`,
+  `sign-in` or `billing` (`airband_core::failure::AccountProblem`; a value a client does not know is an account's
+  problem all the same). `text` says what went wrong. A client puts the accounts of the computer the line came
+  from a tap away. Never sent to a radio of 8.
 
 A roster entry is `{ id, callsign, team, harness, waiting, state, subagents, doing, held, terminal, ends, model,
 effort, reach, commands?, tasks?, stops?, taking_over?, gives_back?, settings?, archived?, hidden?, renames?, takes_over?, team_key?, folder_key?, team_colour?, numbered_at? }`. `model` is the model it runs on as a person would say it ("Opus

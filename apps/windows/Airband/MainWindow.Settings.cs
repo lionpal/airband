@@ -26,6 +26,7 @@ public sealed partial class MainWindow
     {
         settings = new SettingsPanel(radio) { Visibility = Visibility.Collapsed };
         settings.Closing += CloseSettings;
+        radio.AccountsAsked += OpenAccounts;
         firstRun = new FirstRunPanel(radio);
         FirstRunHost.Children.Add(firstRun);
         var comma = new KeyboardAccelerator { Key = (VirtualKey)0xBC, Modifiers = VirtualKeyModifiers.Control };

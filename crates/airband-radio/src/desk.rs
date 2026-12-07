@@ -16,6 +16,8 @@ mod alerts;
 mod presence;
 pub use presence::*;
 pub use alerts::*;
+mod account_fix;
+pub use account_fix::*;
 mod agent_words;
 mod attach_words;
 pub use attach_words::*;

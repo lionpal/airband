@@ -394,6 +394,11 @@ pub struct Message {
     /// this. Kept on the line once the request is over. New within `airband.radio/9`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call: Option<crate::tool_call::ToolCall>,
+    /// It tells him of a failure that is his account's (its usage limit, its sign-in, its bill), which switching
+    /// to another account fixes: a client puts the accounts of the computer it came from a tap away. `text` says
+    /// what went wrong. New within `airband.radio/9`; left out by a tower from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<crate::failure::AccountProblem>,
 }
 
 /// A request for leave that is over, as its line carries it ([`Message::ended`]).
