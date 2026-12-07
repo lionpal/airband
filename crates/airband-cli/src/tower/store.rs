@@ -652,11 +652,18 @@ impl Store {
     pub(super) fn log_id(&self) -> Result<String, String> {
         let db = crate::lock::held(&self.db);
         let kept: Option<String> = db.query_row("select value from state where key = 'log'", [], |r| r.get(0)).optional().map_err(|e| format!("the database could not say which chat it keeps ({e})"))?;
-        if let Some(id) = kept {
-            return Ok(id);
+        match kept {
+            Some(id) if id.len() == 16 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) => return Ok(id),
+            // one damaged is set aside, as any kept value this build cannot read is, and the chat is taken as
+            // another: a phone that followed it starts again from the beginning, which is never wrong
+            Some(damaged) => {
+                log("database: what was kept as 'log' is not a chat's id; kept as 'log.unreadable', starting with a new one".to_string());
+                Self::warn("setting state aside", db.execute(KEEP_UNDER, params!["log.unreadable", damaged]));
+            }
+            None => {}
         }
         let id = airband_core::encode::random_hex(8);
-        db.execute("insert into state (key, value) values ('log', ?1)", params![id]).map_err(|e| format!("the database could not keep which chat it keeps ({e})"))?;
+        db.execute(KEEP_UNDER, params!["log", id]).map_err(|e| format!("the database could not keep which chat it keeps ({e})"))?;
         Ok(id)
     }
 
@@ -924,7 +931,14 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(airband_io::files::beside(&path, "-wal"));
         let (s, _) = store("log-id");
-        assert_ne!(s.log_id().unwrap(), id, "a chat made again is another chat");
+        let again = s.log_id().unwrap();
+        assert_ne!(again, id, "a chat made again is another chat");
+        crate::lock::held(&s.db).execute("update state set value = 'damaged' where key = 'log'", []).unwrap();
+        let fresh = s.log_id().unwrap();
+        assert!(fresh.len() == 16 && fresh != again, "a damaged id is another chat: {fresh}");
+        let aside: String = crate::lock::held(&s.db).query_row("select value from state where key = 'log.unreadable'", [], |r| r.get(0)).unwrap();
+        assert_eq!(aside, "damaged", "and what was there is kept, never written over");
+        assert_eq!(s.log_id().unwrap(), fresh);
         let _ = std::fs::remove_file(path);
     }
 
