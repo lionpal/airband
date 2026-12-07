@@ -5,7 +5,7 @@
 import {
   Desk, DeskHost, DeskView, HostDevice, DeviceKind, RadioStatus, RadioStatus_Idle, RadioStatus_Listening,
   RadioStatus_Sending, NoteLevel, ChoiceJob, Vault, VaultRust, LinksFound, LinksFound_Found, LinksFound_Nothing,
-  KeptLinks, KeptLinks_Found, KeptLinks_Nothing, KeptLinks_Unread, LinksNow, JoinView, loadCatalog, pairingLinks,
+  KeptLinks, KeptLinks_Found, KeptLinks_Nothing, KeptLinks_Unread, LinksNow, RadioStatus_Speaking, JoinView, loadCatalog, pairingLinks,
   keepPairingLinks, colours, RadioException, errorWords, MicState, MicTap, ChatMessage, ChatPicture, DeskWhole_Here, DeskMember,
   DeskRoom, Tapped, DeskOutgoing, LineMark_Unjudged, isPairingLink, VoiceChoice
 } from './airband_radio';
@@ -18,15 +18,25 @@ import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { Engines } from './Engines';
 import { Platform } from './Platform';
+import { Caption } from './Caption';
+
+/** What a tap on a notice does, besides taking it away. */
+export enum NoticeAction {
+  None = 0,
+  /** The phone's settings for airband, where the microphone is allowed. */
+  OpenMicrophoneSettings = 1
+}
 
 /** Something he must be told, and how to take it: it goes by itself after a few seconds. */
 export class Notice {
   text: string;
   level: NoteLevel;
+  action: NoticeAction;
 
-  constructor(text: string, level: NoteLevel) {
+  constructor(text: string, level: NoteLevel, action: NoticeAction = NoticeAction.None) {
     this.text = text;
     this.level = level;
+    this.action = action;
   }
 }
 
@@ -73,6 +83,9 @@ class Host implements DeskHost {
   }
   status(status: RadioStatus): void {
     this.radio.radioStatus = status;
+    if (!(status instanceof RadioStatus_Speaking)) {
+      this.radio.caption = null;
+    }
     if (!(status instanceof RadioStatus_Listening) && !(status instanceof RadioStatus_Sending)) {
       this.radio.heard = '';
     }
@@ -84,7 +97,17 @@ class Host implements DeskHost {
     this.radio.heard = text;
     this.radio.refreshSoon();
   }
-  words(text: string, starts: Array<number>, atMs: Array<number>): void {}
+  /** The words of the clip now starting to play, and when each is said; with no words, more of the same clip's. */
+  words(text: string, starts: Array<number>, atMs: Array<number>): void {
+    const now = this.radio.caption;
+    if (text.length == 0) {
+      if (now !== null) {
+        now.more(starts, atMs);
+      }
+      return;
+    }
+    this.radio.caption = new Caption(text, starts, atMs);
+  }
 
   /** Read before the desk opens: a callback must not call back into the core on its own thread. */
   private teamColours: number = colours().teams.length;
@@ -140,6 +163,13 @@ export class Radio {
   @Trace chosenWhole: Map<string, boolean> = new Map<string, boolean>();
   /** Whether he has been through the first run on this phone. */
   @Trace onboarded: boolean = false;
+  /** What the voice is saying now, with when each word is said; nothing when it is not saying anything. */
+  @Trace caption: Caption | null = null;
+  /** While he talks to a live listening service over a slow line: how many seconds of what he said have not
+   * reached it yet, as the core says. Nothing once it has caught up. */
+  @Trace behind: number | null = null;
+  /** The live panel is up: what the agents say and do as it comes in. */
+  @Trace liveOpen: boolean = false;
 
   private front: boolean = true;
   private refreshing: boolean = false;
@@ -278,6 +308,10 @@ export class Radio {
       !(this.radioStatus instanceof RadioStatus_Listening) && !(this.radioStatus instanceof RadioStatus_Sending)) {
       this.heard = '';
     }
+    const behindNow = this.desk.listeningBehind();
+    if (behindNow !== this.behind) {
+      this.behind = behindNow;
+    }
     // an adding that went through: the links it gives are kept as a pairing's are
     const now = this.desk.joinView();
     this.join = now;
@@ -358,6 +392,19 @@ export class Radio {
 
   look(room: string | null, agent: string | null): void {
     this.desk.look(room, agent);
+    this.refresh();
+  }
+
+  /** The core keeps the live panel's lines only while it is up. */
+  showLive(open: boolean): void {
+    this.desk.showLive(open);
+    this.liveOpen = open;
+    this.refresh();
+  }
+
+  /** He let go of the message he opened that is not in the chat. */
+  closeOpening(): void {
+    this.desk.closeOpening();
     this.refresh();
   }
 
@@ -644,8 +691,8 @@ export class Radio {
     });
   }
 
-  tell(text: string, level: NoteLevel): void {
-    const shown = new Notice(text, level);
+  tell(text: string, level: NoteLevel, action: NoticeAction = NoticeAction.None): void {
+    const shown = new Notice(text, level, action);
     this.notice = shown;
     if (this.noticeTimer >= 0) {
       clearTimeout(this.noticeTimer);
