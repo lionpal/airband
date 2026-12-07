@@ -110,14 +110,23 @@ pub enum FirstRunNext {
     Nothing,
 }
 
-/// Which screen of the first run he is on.
+/// Which screen of the first run he is on, and whether this device was added by another of his.
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct FirstRunAt(u32);
+pub(crate) struct FirstRunAt(u32, bool);
+
+/// What a device added by another of his still has to choose: what listens and what speaks are its own; the
+/// rest is his computers', chosen already.
+const OWN_JOBS: [ChoiceJob; 2] = [ChoiceJob::Ears, ChoiceJob::Voice];
 
 impl FirstRunAt {
     /// The first run's screens, for this many jobs, paired or not, with these coding tools chosen.
     fn shown(self, jobs: &[ChoiceJob], paired: bool, tools: bool) -> FirstRun {
         let at = self.0;
+        // added by another of his devices: only this device's own choices, and the last of them finishes
+        if self.1 {
+            let at = at.min(OWN_JOBS.len() as u32 - 1);
+            return FirstRun { at, steps: OWN_JOBS.len() as u32, page: FirstRunPage::Job { job: OWN_JOBS[at as usize] }, go: FirstRunGo::Continue, can_go: true, back: at > 0, paste: false, done: false };
+        }
         let last = jobs.len() as u32 + 1;
         let page = match at {
             0 => FirstRunPage::Tools,
@@ -167,8 +176,17 @@ impl Desk {
 
     /// The first run begins, at this screen (0 for the first). [`DeskSettings::first_run`] says where he is.
     pub fn first_run_open(&self, at: u32) {
-        self.shared.state.lock().unwrap().first_run = Some(FirstRunAt(at));
+        self.shared.state.lock().unwrap().first_run = Some(FirstRunAt(at, false));
         self.settings_open(true);
+    }
+
+    /// This device was added from the first run by another of his devices: the first run goes on with only what
+    /// is this device's own to choose, what listens and what speaks, and the last of those finishes it.
+    pub fn first_run_joined(&self) {
+        if let Some(at) = self.shared.state.lock().unwrap().first_run.as_mut() {
+            *at = FirstRunAt(0, true);
+        }
+        self.shared.host.changed();
     }
 
     /// The main button of the first run: on to the next screen, the end, or the scanner.
@@ -182,6 +200,12 @@ impl Desk {
             let last = jobs.len() as u32 + 1;
             match at.shown(&jobs, paired, tools) {
                 FirstRun { can_go: false, .. } => return FirstRunNext::Nothing,
+                // added by another of his devices: the last of its own choices finishes it
+                FirstRun { at: n, steps, .. } if at.1 && n + 1 >= steps => FirstRunNext::Finish,
+                FirstRun { .. } if at.1 => {
+                    at.0 += 1;
+                    FirstRunNext::Moved
+                }
                 // the last of the choices, for someone paired already: done
                 FirstRun { at: n, .. } if n + 1 == last && paired => FirstRunNext::Finish,
                 FirstRun { at: n, .. } if n < last => {

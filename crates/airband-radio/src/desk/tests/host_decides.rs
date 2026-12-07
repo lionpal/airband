@@ -149,6 +149,27 @@ fn the_first_run_goes_through_each_job_to_the_computer_and_someone_paired_alread
 }
 
 #[test]
+fn a_device_added_by_another_of_his_goes_on_to_choose_only_what_listens_and_what_speaks() {
+    let first_run = |desk: &Desk| desk.view().settings.and_then(|s| s.first_run).expect("a first run is open");
+    let desk = desk_of(two());
+    desk.first_run_open(0);
+    desk.first_run_joined();
+    let ears = first_run(&desk);
+    assert_eq!((ears.page, ears.at, ears.steps, ears.back, ears.can_go, ears.paste, ears.done), (FirstRunPage::Job { job: ChoiceJob::Ears }, 0, 2, false, true, false, false));
+    assert_eq!(desk.first_run_go(), FirstRunNext::Moved);
+    let voice = first_run(&desk);
+    assert_eq!((voice.page, voice.back), (FirstRunPage::Job { job: ChoiceJob::Voice }, true));
+    desk.first_run_back();
+    assert_eq!(first_run(&desk).page, FirstRunPage::Job { job: ChoiceJob::Ears });
+    assert_eq!(desk.first_run_go(), FirstRunNext::Moved);
+    assert_eq!(desk.first_run_go(), FirstRunNext::Finish);
+    // with no first run open it changes nothing
+    desk.first_run_close();
+    desk.first_run_joined();
+    assert!(desk.view().settings.is_none());
+}
+
+#[test]
 fn on_a_mac_the_desk_says_mac_where_the_phone_says_phone() {
     // the kind is the host's, taken once as the desk is made
     let host = Arc::new(Watching(std::sync::atomic::AtomicBool::new(true)));
