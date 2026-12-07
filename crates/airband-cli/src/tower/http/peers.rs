@@ -47,7 +47,8 @@ pub(super) async fn peer_change(State(app): State<Arc<App>>, Sent(change): Sent<
 
 /// An agent here sends a message to an agent on another of his computers: answered at once with its task.
 pub(super) async fn agent_send(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::Send>) -> Answer<agent::at::Send> {
-    if ask.text.trim().is_empty() {
+    // words, files or both: a message with files needs no words
+    if ask.text.trim().is_empty() && ask.files.is_empty() {
         return Err(bad("there is nothing to send"));
     }
     Ok(Json(super::super::peers::send(&app, ask).await))
