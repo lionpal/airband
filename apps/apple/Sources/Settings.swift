@@ -103,7 +103,8 @@ struct SetupView: View {
                 // his airband apps (this one, his phones, the Mac and PC apps), and the ways to add another
                 Section {
                     if model.paired && (!model.view.demo || Dev.text("devJoin") != nil) {
-                        NavigationLink(Words.join.clients) { ClientsPage().environmentObject(model) }
+                        // every one, right here: nothing to open to see them
+                        ClientsPage(inline: true).environmentObject(model)
                     }
                     NavigationLink {
                         AddDevicePage(invites: invites, scan: { scanning = true }, close: { dismiss() }).environmentObject(model)
