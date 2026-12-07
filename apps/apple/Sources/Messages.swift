@@ -149,6 +149,7 @@ private struct LineMenu: View {
         } else {
             Section(m.marks.map { markWords(mark: $0) }.joined(separator: " ")) { copy }
         }
+        DeleteLine(m: m)
     }
     /// The mark a line carries for each thing true of it.
     static func symbol(_ mark: LineMark) -> String {
@@ -159,6 +160,14 @@ private struct LineMenu: View {
     }
     private var copy: some View {
         Button { UIPasteboard.general.string = model.whole(m) } label: { Label("Copy", systemImage: "doc.on.doc") }
+    }
+}
+/// Delete a line from his chat on this phone: his computers keep it (`Desk.deleteLine`).
+struct DeleteLine: View {
+    @EnvironmentObject var model: RadioModel
+    let m: ChatMessage
+    var body: some View {
+        Button(role: .destructive) { model.deleteLine(m.id) } label: { Label("Delete", systemImage: "trash") }
     }
 }
 /// A question. While it is open it has an amber edge and its answers as buttons; once answered the chat draws it
@@ -373,6 +382,7 @@ struct Mine: View {
                         Button(agent.callsign) { model.resend(m, to: agent) }
                     }
                 } label: { Label("Send to someone else", systemImage: "arrowshape.turn.up.right") }
+                DeleteLine(m: m)
             }
             .onTapGesture {
                 guard long else { return }

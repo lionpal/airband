@@ -86,6 +86,7 @@ mod reading;
 mod reading_back;
 pub use reading_back::*;
 mod recent;
+mod removed;
 mod records;
 mod rules;
 mod send;
@@ -388,6 +389,8 @@ pub(crate) struct State {
     demo: KeptDemo,
     /// The agents he pinned to the top of the view of everyone ([`Desk::pin`]).
     pins: pins::KeptPins,
+    /// The lines he deleted from his chat on this phone ([`Desk::delete_line`]).
+    removed: removed::KeptRemoved,
     /// What he pasted to go with his next message, and whether the clipboard holds something to paste ([`Desk::paste`]).
     paste: paste::KeptPaste,
     /// The box he types in, as far as the commands it can offer go.
@@ -620,7 +623,8 @@ impl State {
             .computers
             .iter()
             .flat_map(|s| {
-                s.messages.iter().map(move |m| {
+                // a line he deleted on this phone is not shown, whichever computer has it
+                s.messages.iter().filter(|m| !self.removed.has(&m.id)).map(move |m| {
                     let mut line = ChatMessage {
                         answer_apart: apart(m),
                         station: several.then(|| s.id().to_string()),
@@ -861,7 +865,7 @@ impl Desk {
         let on = device.kind;
         // what an error says this device is, wherever it is made
         crate::link::runs_on(on);
-        let mut state = State { read: ReadMarks::load(&data_dir), colours: Colours::open(&data_dir, device.team_colours), intents: intents::KeptIntents::open(&data_dir), demo: KeptDemo::open(&data_dir), pins: pins::KeptPins::open(&data_dir), paste: paste::KeptPaste::open(&data_dir), slash: slash::Slash::open(&data_dir), ..State::default() };
+        let mut state = State { read: ReadMarks::load(&data_dir), colours: Colours::open(&data_dir, device.team_colours), intents: intents::KeptIntents::open(&data_dir), demo: KeptDemo::open(&data_dir), pins: pins::KeptPins::open(&data_dir), removed: removed::KeptRemoved::open(&data_dir), paste: paste::KeptPaste::open(&data_dir), slash: slash::Slash::open(&data_dir), ..State::default() };
         let chooser = crate::choices::Chooser::open(&data_dir, device);
         // a file of his that could not be read is told once, as the app opens
         let damaged = [state.read.file.opened.take(), state.colours.file.opened.take(), state.intents.file.opened.take(), state.demo.file.opened.take(), state.pins.file.opened.take(), state.paste.file.opened.take()];

@@ -75,6 +75,11 @@ extension RadioModel {
         tell("It was not changed.") { try self.desk.setSetting(agent: agent, setting: setting, value: value, confirmed: confirmed) }
     }
     /// Pin an agent to the top of the view of everyone, or unpin it. Kept on the phone.
+    /// Delete a line from his chat on this phone. His computers keep it.
+    func deleteLine(_ id: String) {
+        if picked == id { pick(nil) }
+        desk.deleteLine(id: id)
+    }
     func pin(_ agent: String, _ pinned: Bool) {
         if pinned { desk.pin(agent: agent) } else { desk.unpin(agent: agent) }
     }

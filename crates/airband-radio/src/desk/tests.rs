@@ -2599,3 +2599,21 @@ fn an_agent_moves_to_his_other_computers_that_are_there_only_while_his_computers
     let moved = desk.move_to_computer("shop two".into(), mini, false);
     assert!(matches!(&moved, Err(RadioError::Told { reason }) if reason == "It's on that computer already."), "{moved:?}");
 }
+
+#[test]
+fn a_line_he_deletes_leaves_his_chat_on_this_phone_and_stays_gone() {
+    let mut state = two();
+    state.computers[0].messages.push(msg("lost", 9, "shop one", "shop", true));
+    state.computers[0].messages.push(msg("kept", 10, "shop one", "shop", false));
+    let desk = desk_of(state);
+    let shown = |desk: &Desk| desk.view().feed.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+    assert!(shown(&desk).contains(&"lost".to_string()));
+    desk.delete_line("lost".into());
+    assert!(!shown(&desk).contains(&"lost".to_string()));
+    assert!(shown(&desk).contains(&"kept".to_string()));
+    // the computer's own chat still has it: only this phone's view leaves it out
+    assert!(desk.shared.state.lock().unwrap().computers[0].messages.iter().any(|m| m.id == "lost"));
+    // deleted twice is deleted once
+    desk.delete_line("lost".into());
+    assert!(!shown(&desk).contains(&"lost".to_string()));
+}
