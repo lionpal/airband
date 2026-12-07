@@ -458,6 +458,12 @@ unsafe extern "C" fn js_stop_playing(env: napi_env, _info: napi_callback_info) -
     unsafe { undefined(env) }
 }
 
+/// `stopRecording()`: the microphone stops, as the core asks when a tap closes it or he cancels.
+unsafe extern "C" fn js_stop_recording(env: napi_env, _info: napi_callback_info) -> napi_value {
+    crate::native::stop_recording();
+    unsafe { undefined(env) }
+}
+
 /// `log(line)`: a line in the system's log, under airband.
 unsafe extern "C" fn js_log(env: napi_env, info: napi_callback_info) -> napi_value {
     unsafe {
@@ -473,13 +479,14 @@ unsafe extern "C" fn js_log(env: napi_env, info: napi_callback_info) -> napi_val
 }
 
 unsafe extern "C" fn register(env: napi_env, exports: napi_value) -> napi_value {
-    let functions: [(&CStr, napi_callback); 7] = [
+    let functions: [(&CStr, napi_callback); 8] = [
         (c"call", js_call),
         (c"callAsync", js_call_async),
         (c"init", js_init),
         (c"setWatching", js_set_watching),
         (c"nativeVault", js_native_vault),
         (c"stopPlaying", js_stop_playing),
+        (c"stopRecording", js_stop_recording),
         (c"log", js_log),
     ];
     for (name, f) in functions {

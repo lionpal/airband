@@ -398,12 +398,17 @@ export struct Bar {
     Row() {
       // +: the commands; while he talks, the way out: a cross that closes the microphone and sends nothing
       Stack() {
-        Glyph($r('app.media.ic_add'), 28, this.view!.mic != MicState.Shut || this.showQuick ? Palette.ground : Palette.ink)
+        if (this.view!.mic != MicState.Shut || this.showQuick) {
+          // the cross, drawn: a tinted icon on the light circle did not show on HarmonyOS
+          Row().width(24).height(3).borderRadius(1.5).backgroundColor(Palette.ground).rotate({ angle: 45 })
+          Row().width(24).height(3).borderRadius(1.5).backgroundColor(Palette.ground).rotate({ angle: -45 })
+        } else {
+          Glyph($r('app.media.ic_add'), 28, Palette.ink)
+        }
       }
       .width(56)
       .height(56)
       .borderRadius(28)
-      .rotate({ angle: this.view!.mic != MicState.Shut || this.showQuick ? 45 : 0 })
       .backgroundColor(this.view!.mic != MicState.Shut || this.showQuick ? Palette.ink : frosted(0.5))
       .onClick(() => {
         if (this.view!.mic != MicState.Shut) {

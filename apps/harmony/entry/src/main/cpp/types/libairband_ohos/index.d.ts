@@ -18,5 +18,7 @@ export const setWatching: (on: boolean) => void;
 export const nativeVault: () => number;
 /** Drop what the speaker has queued. */
 export const stopPlaying: () => void;
+/** Stop the microphone: the core asks for it when a tap closes it or he cancels. */
+export const stopRecording: () => void;
 /** A line in the system's log. */
 export const log: (line: string) => void;

@@ -9,7 +9,7 @@ import {
   keepPairingLinks, colours, RadioException, errorWords, MicState, MicTap, ChatMessage, DeskWhole_Here, DeskMember,
   DeskRoom, Tapped, DeskOutgoing, LineMark_Unjudged, isPairingLink, VoiceChoice
 } from './airband_radio';
-import { nativeVault, setWatching, stopPlaying, log } from 'libairband_ohos.so';
+import { nativeVault, setWatching, stopPlaying, stopRecording, log } from 'libairband_ohos.so';
 import { fileIo } from '@kit.CoreFileKit';
 import { media } from '@kit.MediaKit';
 import { deviceInfo } from '@kit.BasicServicesKit';
@@ -81,6 +81,7 @@ class Host implements DeskHost {
   }
   hearing(text: string): void {
     this.radio.heard = text;
+    this.radio.refreshSoon();
   }
   words(text: string, starts: Array<number>, atMs: Array<number>): void {}
 
@@ -260,6 +261,12 @@ export class Radio {
     if (change.view !== null) {
       this.view = change.view;
     }
+    // his words stay on screen only while the microphone is open or they are being sent: the last of them can
+    // come after the status that ends it
+    if (this.view !== null && this.view.mic == MicState.Shut && this.heard.length > 0 &&
+      !(this.radioStatus instanceof RadioStatus_Listening) && !(this.radioStatus instanceof RadioStatus_Sending)) {
+      this.heard = '';
+    }
     // an adding that went through: the links it gives are kept as a pairing's are
     const now = this.desk.joinView();
     this.join = now;
@@ -327,9 +334,19 @@ export class Radio {
       return;
     }
     const tap = this.desk.talk(re, v.focus.room, v.focus.agent);
+    this.follow(tap);
+  }
+
+  /**
+   * What the core said of a tap: opened, the speaker stops; closed, the microphone stops here, which ends what he
+   * said and has it heard (the core waits for that, as the iPhone's closeMic).
+   */
+  private follow(tap: MicTap): void {
     if (tap == MicTap.Opened) {
       this.heard = '';
       stopPlaying();
+    } else if (tap == MicTap.Closed) {
+      stopRecording();
     }
     this.refresh();
   }
@@ -337,13 +354,13 @@ export class Radio {
   /** He took back what he was saying: the microphone closes and nothing is sent. */
   cancelTalk(): void {
     this.desk.cancelTalk();
+    stopRecording();
     this.heard = '';
     this.refresh();
   }
 
   recordToKeyboard(): void {
-    this.desk.recordToKeyboard();
-    this.refresh();
+    this.follow(this.desk.recordToKeyboard());
   }
 
   inBox(turn: number): void {

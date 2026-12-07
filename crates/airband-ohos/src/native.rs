@@ -554,6 +554,12 @@ pub(crate) extern "C" fn desk_host_record_stop(
     _out: *mut c_void,
     _status: *mut RustCallStatus,
 ) {
+    stop_recording();
+}
+
+/// The microphone stops: what waits in `record_read` finds it shut, and what he said ends there. Called when the
+/// core says a tap closed it (`MicTap::Closed`) or he cancelled, as the iPhone closes its own microphone.
+pub(crate) fn stop_recording() {
     let old = MIC.lock().unwrap_or_else(|e| e.into_inner()).stream.take();
     release_capturer(old);
 }
