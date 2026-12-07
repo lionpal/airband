@@ -260,6 +260,11 @@ class Radio private constructor(context: Context) : DeskHost {
     /// A question's keyboard button was tapped: the screen opens the text box for it.
     var typeNow by mutableStateOf(false)
 
+    /// The New agent card, while it is open, with the team it was opened from (NewAgent.kt).
+    var newAgentAsk by mutableStateOf<NewAgentAsk?>(null)
+    /// Open the New agent card, filled from `room` (a team's room id) when he is in one.
+    fun askNewAgent(room: String?) { newAgentAsk = NewAgentAsk(room) }
+
     fun tap(m: ChatMessage, tapped: Tapped) = call("It was not sent.") { desk.tap(m.id, tapped) }
     fun openWhole(m: ChatMessage) { desk.openWhole(m.id); refresh() }
     fun reconnect() = background { desk.reconnect() }

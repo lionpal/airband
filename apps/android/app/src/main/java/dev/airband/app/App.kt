@@ -121,6 +121,8 @@ fun App(radio: Radio) {
             Settings(radio) { settings = false }
             return@MaterialTheme
         }
+        // the New agent card: a page over the chat
+        radio.newAgentAsk?.let { NewAgentCard(radio, it.room); return@MaterialTheme }
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(Palette.ground).systemBarsPadding().imePadding()) {
             // a wide screen (an unfolded phone, a tablet): the teams and agents stay open down the left, and the
             // chat has the rest, as on an iPad
@@ -142,7 +144,7 @@ fun App(radio: Radio) {
                     Box(Modifier.fillMaxHeight().width(1.dp).background(Palette.raised))
                 }
                 Column(Modifier.weight(1f).fillMaxHeight()) {
-                    Header(radio, view, paired, wide)
+                    Header(radio, view, paired, wide) { settings = true }
                     if (!paired) Unpaired(radio) else Below(radio, view!!)
                 }
             }
@@ -160,12 +162,16 @@ fun Modifier.frosted(shape: Shape, strength: Float = 0.5f): Modifier =
 
 /// The top: the list of agents, the mark and the name, and Poke (FeedView+Top.swift `header`).
 @Composable
-private fun Header(radio: Radio, view: DeskView?, paired: Boolean, wide: Boolean = false) {
+private fun Header(radio: Radio, view: DeskView?, paired: Boolean, wide: Boolean = false, openSettings: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 2.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (paired && !wide) Box(Modifier.clip(CircleShape).clickable { radio.showAgents(true) }) { RoundIcon(Icons.Filled.Menu, 40.dp, 20.dp, description = "Agents") }
-        Image(painterResource(R.drawable.mark), null, Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)))
-        Text("airband", color = Palette.ink, fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp, maxLines = 1)
-        if (view?.unreachable is DeskUnreachable.SomeAway) Text("⚠", color = Palette.ask, fontSize = 15.sp, modifier = Modifier.clickable { radio.reconnect() })
+        // the mark and the name open Settings; at home, talking straight to the computer, the mark has a house
+        Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = openSettings), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            HeaderMark(view?.near == true)
+            Text("airband", color = Palette.ink, fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp, maxLines = 1)
+        }
+        // some of his computers cannot be reached and another can: a small sign, which says which and tries again
+        if (view?.unreachable is DeskUnreachable.SomeAway) AwaySign(radio, view)
         Spacer(Modifier.weight(1f))
         if (paired && view!!.online) Poke(radio, view)
     }
@@ -177,6 +183,7 @@ private fun Poke(radio: Radio, view: DeskView) {
     val none = view.poked.isEmpty()
     val sending = view.poking is DeskPoking.Sending
     val done = view.poking is DeskPoking.Done
+    PokeFailed(radio, view.poking)
     Row(
         Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(13.dp)).background(Palette.raised.copy(alpha = if (none && !done) 0.3f else 1f))
             .clickable(enabled = !none && !sending) { radio.poke() }
@@ -251,7 +258,7 @@ private fun Teams(radio: Radio, view: DeskView) {
             }
         }
         // a new agent here: it stays where it is while the chips scroll
-        if (team != null) Box(Modifier.padding(end = 10.dp)) { NewAgentPlus(radio, view, team) }
+        if (team != null) Box(Modifier.padding(end = 10.dp)) { NewAgentPlus(radio, team) }
     }
 }
 
@@ -335,7 +342,7 @@ private fun Blank(radio: Radio, view: DeskView) {
                 CircularProgressIndicator(color = Palette.quiet)
                 Text(Words.desk.connecting, color = Palette.quiet, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             }
-            view.online -> Text(if (view.noAgents) Words.feed.noAgents else "No messages yet", color = Palette.quiet, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            view.online -> OnlineBlank(radio, view)
             else -> {
                 Icon(Icons.Filled.WifiOff, null, tint = Palette.dim, modifier = Modifier.size(28.dp))
                 Text(view.cannotReach, color = Palette.ink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
