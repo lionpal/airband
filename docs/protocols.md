@@ -55,6 +55,7 @@ reads, one older than it reads, one newer, or not this protocol at all. A `schem
    | `effect` on a reply | not sent | not said: `say` and `done` tell what came of it |
    | `reading` in the feed | not sent | a change of what reads is seen by `reads_failed` alone |
    | `log` in the feed | not sent | a chat made again is seen only when `rev` or `seq` goes back |
+   | `engine_on` in the feed (added within 9) | not sent | not said: the phone shows the agent teams switch as it last set it |
    | `POST seen` | it says "on screen" by `heard`, as 8 did, and is answered as before | it says it by `heard`, as 8 did (`OnScreen::of`) |
    | `state` on a pushed `Notice` | ignored | not said: the tile keeps what it had |
    | `asking` on a pushed `Notice` and `withdraw`, and `count` (added within 9) | ignored: no badge; a `count` comes to the app in the background and is not read | not said: the badge counts that computer as last kept |
@@ -445,6 +446,9 @@ A `Feed` is `{ schema, rev, messages, roster, roster_rev, seq, open, quick, stat
   keeps it in. A radio that sees it change holds lines of another chat (the file was made again, or replaced)
   and starts again from nothing, as when `rev` goes back. Left out for a radio of 8, and by a tower from before
   it; 147 passes over it.
+- `engine_on`: added within `airband.radio/9`: agent teams (the engine that runs the agents defined in memory)
+  are on at this computer, however they were turned on (`POST peer` with `engine`, or `airband engine on`).
+  Left out while off, for a radio of 8, and by a tower from before it.
 
 A message is `{ seq, id, at, from, badge, his, group, team, to, to_agents, kind, text, long, options, recommended,
 multiple, read, own_session, queued, seen, cancelled, held_there, permission, pictures, files, agent, rev, links, open, not_read, note, news, peer?, ended? }`.
