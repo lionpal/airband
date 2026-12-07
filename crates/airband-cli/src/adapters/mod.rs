@@ -135,7 +135,14 @@ pub(crate) struct Permission {
     /// says once the prompt has been settled at the tool, and how. Nothing where the tool writes nothing of it;
     /// then the request stands until he answers or the time runs out.
     pub(crate) settled: Option<fn(&airband_core::agent::CallRecord) -> Watch>,
+    /// How long, in seconds, the tool lets its permission hook run before it ends it with no word: the hook stops
+    /// waiting on him a little before that, however many questions are still to put, and says the prompt is
+    /// asked at the keyboard now. Ended by the tool first, it could say nothing.
+    pub(crate) runs_for: u64,
 }
+
+/// How long before its tool ends a permission hook the hook stops waiting on him, so it can still say so.
+const HOOK_ENDS_SAY_SO: Duration = Duration::from_secs(20);
 
 /// What a tool's own record says of its sessions.
 pub(crate) struct Sessions {
@@ -771,17 +778,19 @@ pub(crate) fn hook(name: Option<&str>) -> Result<(), String> {
     // the harness is about to ask for permission at the keyboard: ask him on the radio first
     if let Some((permission, mut request)) = adapter.permission.and_then(|p| Some((p, (p.ask)(&notification)?))) {
         as_held(&mut request.agent);
+        // the tool ends this hook at its own time, however many of his answers are still to come
+        let by = std::time::Instant::now() + Duration::from_secs(permission.runs_for).saturating_sub(HOOK_ENDS_SAY_SO);
         // several questions in one prompt: each is put to him on its own, and his answers go back together
         let questions = permission.questions.map(|q| q(&notification)).unwrap_or_default();
         if request.question.is_some() && questions.len() > 1 {
             // a hook gives the tool one reply: his answers together
-            if let Some(answers) = ask_each(&request, &questions) {
+            if let Ok(answers) = ask_each_by(&request, &questions, None, Some(by)) {
                 println!("{}", hooks::decision(false, &one_reply(&questions, &answers), true));
             }
             return Ok(());
         }
         // a prompt settled at the tool meanwhile is seen by the tower, which takes the question back
-        if let Some((allow, reason)) = ask_him(&request) {
+        if let Some((allow, reason)) = ask_him_by(&request, by) {
             println!("{}", hooks::decision(allow, &reason, request.question.is_some()));
         }
         // no answer in time, or nobody there: print nothing, and the harness asks in its own way

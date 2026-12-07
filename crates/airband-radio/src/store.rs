@@ -9,6 +9,14 @@ use on_disk::{Chat, Outbox};
 /// A typed message that has not got through after this long is dropped and he is told. An instruction that
 /// arrives hours late, after things have moved on, is worse than one that never arrives.
 pub(crate) const OUTBOX_EXPIRY_MS: u64 = 30 * 60 * 1000;
+/// Something his computer has taken and has not said what came of in this long is not delivered: it answers what
+/// he says in a second or two, and in a minute when a model has to work out who it is for.
+pub(crate) const UNSETTLED_FOR_MS: u64 = 5 * 60 * 1000;
+/// Something his computer handed to an agent's tool is asked after this long at most. By then his computer has
+/// answered it, and answered it again each time it was asked, with the same answer: the tool has yet to say.
+/// What it says still reaches his line in the chat (held at the computer, turned away), which is where the rest
+/// of it shows; the phone stops asking, and the line stops showing as on its way.
+pub(crate) const HANDED_FOR_MS: u64 = 5 * 60 * 1000;
 /// How many chat messages are kept on the device, to show at once when the app opens with no connection.
 pub(crate) const HISTORY_KEEP: usize = 300;
 
@@ -114,6 +122,9 @@ impl Store {
         let (outbox, mut outbox_file) = crate::kept::File::<Outbox>::open(data_dir, "outbox.json", "What you sent that has not gone yet", "");
         tell(outbox_file.opened.take().map(|d| d.told(on)));
         let mut saved = Saved { outbox: outbox.into_outgoing(), ..Saved::default() };
+        // a build before this one asked after what it handed over for as long as the app ran: what it kept
+        // that is long since handed over is settled now, so no line of his shows as on its way for hours
+        saved.outbox.retain(|o| !o.handed_long_ago(now_ms()));
         // what a build from before kept of his words beside the chat comes over first, so the chat alone is at
         // stake when a line of it cannot be read
         let (before, done, damaged) = on_disk::before(data_dir, on);
@@ -295,6 +306,25 @@ mod tests {
         let left = names(&dir);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(left, ["outbox.json", "radio.json.unreadable-2c3d"]);
+    }
+
+    #[test]
+    fn words_a_build_before_kept_as_handed_over_long_ago_are_settled_as_it_opens() {
+        // as 0.9.30 left them on his phone: handed over hours ago, asked after every minute since, and shown as
+        // on their way all that time
+        let dir = folder();
+        let store = Store::open(dir.to_str().unwrap(), None);
+        let hours_ago = now_ms() - 6 * 3600 * 1000;
+        store.change(|s| {
+            s.outbox.push(Outgoing { stage: Stage::Handed, at: hours_ago, ..Outgoing::new("stuck".into(), "Yes".into(), None, None, None, Vec::new(), Vec::new()) });
+            s.outbox.push(Outgoing { stage: Stage::Handed, ..Outgoing::of("handed just now".into()) });
+            s.outbox.push(Outgoing { stage: Stage::Trying, at: hours_ago, ..Outgoing::of("still to go".into()) });
+        });
+        drop(store);
+        let again = Store::open(dir.to_str().unwrap(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+        // the one handed long ago is gone; one just handed is still asked after, and one still to go is kept
+        assert_eq!(waiting(&again).iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>(), ["handed just now", "still to go"]);
     }
 
     #[test]

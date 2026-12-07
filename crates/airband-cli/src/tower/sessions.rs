@@ -40,8 +40,9 @@ pub(super) struct Session {
     /// How far into its harness's record the tower has read what he typed to it at its own keyboard.
     #[serde(default)]
     pub(super) told_upto: u64,
-    /// For one the tower runs itself: what he has said to it while it was in the middle of something. Held
-    /// here, where he can still take it back, until it stops.
+    /// What he has said to it that waits here, where he can still take it back: for one the tower runs itself,
+    /// while it was in the middle of something, until it stops; for one being taken over, until that is over; for
+    /// any, while it is on a choice at its keyboard ([`Session::at_keyboard`]), until it has moved on.
     #[serde(default)]
     pub(super) queue: Vec<Queued>,
     /// Its own tool has listed it among its open sessions. One of these that the tool lists no longer has
@@ -91,6 +92,13 @@ pub(super) struct Session {
     /// something.
     #[serde(default)]
     pub(super) archived: bool,
+    /// It is stopped on a choice at its own keyboard: a request or question of its tool's that was on his phone,
+    /// whose hook stopped waiting for his answer there while its tool still shows it. The line it was asked in.
+    /// Until its tool shows it has moved on (its next step, its turn ending, or its record of the call), it is
+    /// waiting on him, and what he says to it waits here ([`Session::queue`]): typed into its prompt it would be
+    /// taken as the answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) at_keyboard: Option<String>,
     /// When it was given the number it goes by, in milliseconds since 1970: once, when it first appeared or
     /// moved to another team, never worked out again. What decides, of two agents on his computers given the
     /// same number before either knew of the other, which keeps it. Nothing while it has a name of its own; one
@@ -132,7 +140,7 @@ impl Session {
     /// One just met: nothing heard, nothing queued, nothing known of what it is doing.
     pub(super) fn new(agent: Agent, callsign: Callsign, team: TeamId) -> Session {
         let numbered_at = callsign.numbered().then(now_ms);
-        Session { numbered_at, agent, callsign, team, waiting: false, last_heard: None, pictures: Vec::new(), sending: Default::default(), subagents: 0, doing: None, model: None, effort: None, moved: None, reports: 0, told_upto: 0, queue: Vec::new(), listed: false, hooked: false, turn: None, tool_commands: None, tool_commands_rev: Count::default(), tasks: Vec::new(), helpers: 0, active_at: 0, helper_at: 0, calling: false, settings_rev: Count::default(), archived: false }
+        Session { numbered_at, agent, callsign, team, waiting: false, last_heard: None, pictures: Vec::new(), sending: Default::default(), subagents: 0, doing: None, model: None, effort: None, moved: None, reports: 0, told_upto: 0, queue: Vec::new(), listed: false, hooked: false, turn: None, tool_commands: None, tool_commands_rev: Count::default(), tasks: Vec::new(), helpers: 0, active_at: 0, helper_at: 0, calling: false, settings_rev: Count::default(), archived: false, at_keyboard: None }
     }
     /// It is in the room he was looking at, or he was in none.
     pub(super) fn in_room(&self, room: Option<&str>) -> bool {

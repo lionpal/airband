@@ -99,6 +99,11 @@ impl Inner {
     /// whether that work is still running.
     pub(in crate::tower) fn state_at(&self, s: &Session, open: &HashSet<String>, now: u64) -> AgentState {
         let lately = |at: u64| at != 0 && now.saturating_sub(at) < ACTIVE_FOR_MS;
+        // stopped on a choice of its tool's at the keyboard, which was on his phone: it waits on him there, however
+        // its line now reads, until its tool shows it has moved on
+        if s.at_keyboard.is_some() {
+            return AgentState::Asking;
+        }
         if !s.waiting {
             // the tower runs the turn of one it holds, so it knows the turn is going until the turn says it is over
             let held = s.agent.deliver == Some(Deliver::Held);

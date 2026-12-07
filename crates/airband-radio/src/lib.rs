@@ -451,7 +451,7 @@ pub struct SentFrom {
 pub enum NotDelivered {
     /// Half an hour of trying did not get it to his computer. How the last try went is its `trail`.
     Expired,
-    /// His computer took it and in half an hour did not say what came of it.
+    /// His computer took it and in five minutes did not say what came of it.
     NeverSettled,
     /// His computer was away for longer than the relay keeps a message.
     AwayTooLong,
@@ -550,7 +550,8 @@ pub enum Stage {
     /// His computer handed it over, and the tool of an agent it went to has yet to say whether it lets it in: it
     /// may hold it at his computer for him to let in there, or turn it away ([`airband_core::radio::Reply::pending`]).
     /// It holds up nothing behind it, and is never sent again: it leaves the list when his computer says every
-    /// one has it, or is not delivered if one turned it away.
+    /// one has it, or is not delivered if one turned it away; or, when the tool never says, once it has been asked
+    /// after for a few minutes ([`Outgoing::handed_long_ago`]), as handed over.
     Handed,
 }
 
@@ -558,6 +559,11 @@ impl Outgoing {
     /// Something he has just said, not yet tried.
     pub(crate) fn new(id: String, text: String, re: Option<String>, scope: Option<String>, label: Option<String>, attachments: Vec<String>, others: Vec<airband_core::radio::Other>) -> Outgoing {
         Outgoing { id, text, re, at: now_ms(), scope, label, attachments, others, to: Vec::new(), act: None, answers: None, tries: 0, last_tried: 0, trail: Vec::new(), undelivered: None, sent_from: SentFrom::default(), stage: Stage::Trying, taken_at: None, spoken: false, picks: Vec::new(), began_after: None, recent: Vec::new() }
+    }
+    /// His computer handed it over long enough ago ([`store::HANDED_FOR_MS`]) that asking after it again is
+    /// only told the same answer again: it is settled as handed over, and leaves the list.
+    pub(crate) fn handed_long_ago(&self, now: u64) -> bool {
+        self.stage == Stage::Handed && self.undelivered.is_none() && now.saturating_sub(self.taken_at.unwrap_or(self.at)) > store::HANDED_FOR_MS
     }
     /// Words to send, under a new id, with nothing else yet: the rest is set by whoever sends them.
     pub(crate) fn of(text: String) -> Outgoing {
