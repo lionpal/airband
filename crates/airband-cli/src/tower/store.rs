@@ -657,7 +657,7 @@ impl Store {
             // one damaged is set aside, as any kept value this build cannot read is, and the chat is taken as
             // another: a phone that followed it starts again from the beginning, which is never wrong
             Some(damaged) => {
-                log("database: what was kept as 'log' is not a chat's id; kept as 'log.unreadable', starting with a new one".to_string());
+                log("database: what was kept as 'log' is not a chat's id; kept as 'log.unreadable', starting with a new one");
                 Self::warn("setting state aside", db.execute(KEEP_UNDER, params!["log.unreadable", damaged]));
             }
             None => {}
