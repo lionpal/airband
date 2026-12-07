@@ -155,7 +155,8 @@ async fn a_gate_that_finds_nothing_wakes_nobody_and_one_that_fails_tells_him() {
     assert!(said.contains("exited with 3: nope"), "{said}");
     let quiet = until(|| {
         let l = futures_now(list(&app));
-        l.agents.into_iter().find(|a| a.name == "quiet").and_then(|a| a.triggers.into_iter().find_map(|t| t.runs.first().cloned()))
+        // its run, once its gate has ended (slower on some systems than the others' runs)
+        l.agents.into_iter().find(|a| a.name == "quiet").and_then(|a| a.triggers.into_iter().find_map(|t| t.runs.first().cloned())).filter(|r| !matches!(r.state, RunState::Waiting | RunState::Running))
     })
     .await;
     assert_eq!(quiet.state, RunState::Quiet);
