@@ -79,6 +79,8 @@ pub(crate) struct Harness {
     /// What one of its sessions runs with (model, effort, permission mode), as its own typed records say: what a
     /// take-over carries it on with. Blocks: it may read the tool's files or ask its server.
     pub(crate) ran: Option<fn(&Agent) -> Ran>,
+    /// Reading previous conversation points and resuming at one.
+    pub(crate) history: Option<&'static History>,
     /// For a tool whose sessions can be moved to another of his computers (`airband move`): which files make
     /// one, and where they go on the computer it moves to.
     pub(crate) moves: Option<&'static Moves>,
@@ -104,7 +106,7 @@ pub(crate) struct Harness {
 impl Harness {
     /// A tool known by its id and nothing else: every ability is added to what this returns.
     pub(crate) const fn named(name: &'static str) -> Harness {
-        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, record: None, acp: None, ran: None, moves: None, commands: None, mcp: None, advice: None, row: &[] }
+        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, record: None, acp: None, ran: None, history: None, moves: None, commands: None, mcp: None, advice: None, row: &[] }
     }
 }
 
@@ -193,6 +195,17 @@ pub(crate) struct Placing<'a> {
     /// The folder it works in here.
     pub(crate) cwd: &'a str,
     pub(crate) files: &'a [(String, Vec<u8>)],
+}
+
+/// The replies a tool can branch from, and how it persists the selected history.
+pub(crate) struct History {
+    pub(crate) read: fn(&Agent) -> Result<airband_core::history::ConversationHistory, String>,
+    /// Materialize a new native session and return its id. Some tools assign their own.
+    pub(crate) branch: fn(&Agent, &str, &str, &str) -> Result<String, String>,
+}
+
+pub(crate) fn history(name: &str) -> Option<&'static History> {
+    harness(name)?.history
 }
 
 /// How sessions of this tool move, when they can.

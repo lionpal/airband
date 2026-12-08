@@ -596,7 +596,7 @@ impl Transport for DemoTower {
             .or_else(|| on::<at::Project>(&asked, |_, ask| self.new_in(&ask)))
             .or_else(|| on::<at::Defaults>(&asked, |_, ask| Ok(self.defaults(ask))))
             // its agents have no settings of their own tool's to change
-            .or_else(|| on::<at::Settings>(&asked, |ask, _| Ok(airband_core::settings::AgentSettings { agent: ask.agent, settings: Vec::new() })))
+            .or_else(|| on::<at::Settings>(&asked, |ask, _| Ok(airband_core::settings::AgentSettings { history: false, agent: ask.agent, settings: Vec::new() })))
             // everything else is something only a real computer does
             .unwrap_or_else(|| refused(&Refusal::told(self.script.cannot.as_str())));
         // he left while it was being answered, or before

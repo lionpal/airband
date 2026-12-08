@@ -21,6 +21,14 @@ pub(super) async fn move_here(State(app): State<Arc<App>>, Sent(ask): Sent<at::M
     done()
 }
 
+pub(super) async fn conversation_history(State(app): State<Arc<App>>, Ask(q): Ask<at::ConversationHistory>) -> Answer<at::ConversationHistory> {
+    held::history::list(&app, &q.agent).await.map(Json).map_err(no)
+}
+
+pub(super) async fn continue_from(State(app): State<Arc<App>>, Sent(ask): Sent<at::ContinueFrom>) -> Answer<at::ContinueFrom> {
+    held::history::apply(&app, ask).await.map(Json).map_err(no)
+}
+
 /// The commands and skills an agent's tool takes, and whether each runs from here.
 pub(super) async fn agent_commands(State(app): State<Arc<App>>, Ask(q): Ask<at::Commands>) -> Answer<at::Commands> {
     commands::of(&app, &q.agent).await.map(Json).map_err(no)

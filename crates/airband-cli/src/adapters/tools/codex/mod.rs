@@ -22,6 +22,7 @@
 mod keys;
 pub(crate) use keys::Row;
 mod commands;
+mod history;
 use crate::adapters::Still;
 use crate::adapters::env;
 use crate::adapters::hooks::{On, on, text};
@@ -605,6 +606,7 @@ fn home() -> PathBuf {
 /// server, list its open threads and take his words into them.
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: true, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: None, settled: None, runs_for: PERMISSION_HOOK_RUNS }) }),
+    history: Some(&history::HISTORY),
     watch: Some(watch),
     sessions: Some(&crate::adapters::Sessions { open: |_| open().map(crate::adapters::Listing::whole), worked: || worked_in(&home()) }),
     reach: Some(&crate::adapters::Reach { deliver, put_away: None }),

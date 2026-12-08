@@ -18,6 +18,7 @@ use edges::holder::{say, socket, status};
 mod back;
 mod carry;
 mod keyboard;
+pub(super) mod history;
 mod starting;
 #[cfg(test)]
 use carry::*;
