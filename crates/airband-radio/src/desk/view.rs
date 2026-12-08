@@ -253,7 +253,12 @@ impl Desk {
             let from_archived = m.agent.as_deref().is_some_and(|a| put_away.contains(a)) && agent.as_ref() != m.agent.as_ref();
             // in a room, his words said there too, by the room they were sent from: on their way they are for
             // nobody yet, until his computer works out who
-            if m.his { (room.is_none() && agent.is_none()) || m.to_agents.iter().any(about) || (agent.is_none() && room.as_ref().is_some_and(|r| m.room == *r)) } else { !from_archived && room.as_ref().is_none_or(|r| m.room == *r) && agent.as_ref().is_none_or(|a| m.agent.as_ref() == Some(a)) }
+            if m.his { (room.is_none() && agent.is_none()) || m.to_agents.iter().any(about) || (agent.is_none() && room.as_ref().is_some_and(|r| m.room == *r)) } else {
+                // an agent's chat has what it said, and what another agent of his said to it: both sides of a
+                // conversation between two of his agents show in each one's chat
+                let to_it = |a: &String| m.to_agents.contains(a);
+                !from_archived && (agent.as_ref().is_some_and(to_it) || room.as_ref().is_none_or(|r| m.room == *r)) && agent.as_ref().is_none_or(|a| m.agent.as_ref() == Some(a) || to_it(a))
+            }
         };
         // a question his answer to is on its way is answered: the card and his answer change together, once
         let answering = state.answering();
@@ -438,7 +443,8 @@ fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], unread_from:
     // what an agent is waiting on him for: its newest question still open
     let asked = |a: &ChatAgent| all.iter().rev().find(|m| m.needs_you && m.agent.as_deref() == Some(a.id.as_str()) && state.is_open(&m.id));
     for a in agents {
-        let member = DeskMember { defined_as: a.defined_as.clone(), avatar: a.defined_as.as_ref().and_then(|d| state.avatars.get(&d.to_lowercase()).cloned()), pinned: state.pins.has(&a.id), tasks: a.tasks.clone(), take_over: a.take_over, taking_over: state.take_overs.shown(&a.id), tool_name: crate::services::tool_name(&a.harness).unwrap_or_default(), id: a.id.clone(), callsign: a.callsign.clone(), state: a.state, subagents: a.subagents, doing: a.doing.clone(), held: a.held, can_stop: a.stops == Some(true), gives_back: a.gives_back, renames: a.renames && state.with_agent(&a.id).is_some_and(|c| c.online), archives: state.with_agent(&a.id).is_some_and(|c| c.online), move_to: Vec::new(), cannot_move: String::new(), move_to_computers: Vec::new(), terminal: a.terminal, ends: a.ends, unread: unread_from.get(a.id.as_str()).copied().unwrap_or(0), question: asked(a).map(|m| m.text.clone()).unwrap_or_default(), question_id: asked(a).map(|m| m.id.clone()).unwrap_or_default(), harness: a.harness.clone(), badge: a.badge.clone(), model: a.model.clone().unwrap_or_default(), effort: a.effort.clone().unwrap_or_default(), number: a.number.clone(), station: if state.computers.len() > 1 { state.computers.iter().find(|s| s.agents.iter().any(|x| x.id == a.id)).map(|s| s.id().to_string()) } else { None } };
+        let member = DeskMember { defined_as: a.defined_as.clone(), avatar: a.defined_as.as_ref().and_then(|d| state.avatars.get(&d.to_lowercase()).cloned()), pinned: state.pins.has(&a.id), tasks: a.tasks.clone(), take_over: a.take_over, taking_over: state.take_overs.shown(&a.id), tool_name: crate::services::tool_name(&a.harness).unwrap_or_default(), id: a.id.clone(), callsign: a.callsign.clone(), state: a.state, subagents: a.subagents, doing: a.doing.clone(), held: a.held, can_stop: a.stops == Some(true), gives_back: a.gives_back, renames: a.renames && state.with_agent(&a.id).is_some_and(|c| c.online), archives: state.with_agent(&a.id).is_some_and(|c| c.online), move_to: Vec::new(), cannot_move: String::new(), move_to_computers: Vec::new(), terminal: a.terminal, ends: a.ends, unread: unread_from.get(a.id.as_str()).copied().unwrap_or(0), question: asked(a).map(|m| m.text.clone()).unwrap_or_default(), question_id: asked(a).map(|m| m.id.clone()).unwrap_or_default(), harness: a.harness.clone(), badge: a.badge.clone(), model: a.model.clone().unwrap_or_default(), effort: a.effort.clone().unwrap_or_default(), number: a.number.clone(), station: if state.computers.len() > 1 { state.computers.iter().find(|s| s.agents.iter().any(|x| x.id == a.id)).map(|s| s.id().to_string()) } else { None }, agent_card: DeskAgentCard::default() };
+        let member = DeskMember { agent_card: card_of(state, a, &member), ..member };
         // what the team is doing is said in the name of whoever is doing it, without the team's own name
         let doing = a.doing.as_ref().map(|d| match Some(a.number.as_str()).filter(|rest| !rest.is_empty()) {
             Some(who) => format!("{who}: {d}"),
@@ -486,6 +492,24 @@ fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], unread_from:
         }
     }
     rooms
+}
+
+/// An agent's card, from its row and, when it is defined in memory, what the Agents page last found of it.
+fn card_of(state: &State, a: &ChatAgent, m: &DeskMember) -> DeskAgentCard {
+    let defined = a.defined_as.as_ref().and_then(|d| state.defined.iter().find(|x| x.name.eq_ignore_ascii_case(d)));
+    let computer = state.with_agent(&a.id).map(|c| state.computer_name(&c.id()));
+    super::agent_card::card(super::agent_card::Of {
+        callsign: &m.callsign,
+        badge: &m.badge,
+        tool_name: &m.tool_name,
+        model: &m.model,
+        effort: &m.effort,
+        computer,
+        team: Some(a.group.clone()),
+        defined,
+        workers: defined.map(|d| super::agent_card::workers_of(&d.name, &state.defined)).unwrap_or_default(),
+        avatar: m.avatar.clone(),
+    })
 }
 
 /// Why an agent does not move to a team on another computer: its session runs on its own, and a team is one

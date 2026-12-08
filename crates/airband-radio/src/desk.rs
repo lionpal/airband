@@ -27,6 +27,8 @@ mod attach_words;
 pub use attach_words::*;
 pub use agent_words::*;
 mod agents;
+mod agent_card;
+pub use agent_card::{DeskAgentCard, DeskAgentCardWords, agent_card_words, until_words};
 mod defined;
 mod began;
 pub(crate) use began::Began;
@@ -451,6 +453,8 @@ pub(crate) struct State {
     /// The pictures of the agents defined in memory, by name (lowercase): each one's version, as the Agents page
     /// last found them.
     avatars: HashMap<String, String>,
+    /// The agents defined in memory, as the Agents page last found them: what their cards are made from.
+    defined: Vec<defined::DefinedAgent>,
     /// What his computers last said of the settings a new agent can be started with, and the question put
     /// before a default lets new agents do everything ([`new_agents`]).
     new_agents: new_agents::Held,
@@ -601,7 +605,7 @@ impl State {
     pub(crate) fn room_now(&self, room: &str) -> Option<String> {
         Self::room_now_in(&self.computers, room)
     }
-    fn room_now_in(computers: &[Computer], room: &str) -> Option<String> {
+    pub(crate) fn room_now_in(computers: &[Computer], room: &str) -> Option<String> {
         let all = || computers.iter().flat_map(|s| s.agents.iter().map(move |a| (s, a)));
         if all().any(|(_, a)| a.room == room) {
             return Some(room.to_string());
