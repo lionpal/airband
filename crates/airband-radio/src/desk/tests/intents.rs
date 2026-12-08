@@ -280,6 +280,7 @@ fn reached_without_rounds(desk: &Desk, link: &str) -> (StationId, u64) {
     state.epochs += 1;
     let epoch = state.epochs;
     let computer = Computer {
+        account_usage: None,
         messages: Vec::new(),
         radio,
         epoch,

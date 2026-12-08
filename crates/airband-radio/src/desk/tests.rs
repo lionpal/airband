@@ -30,6 +30,7 @@ pub(super) fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: 
     let radio = Radio::start(link.clone(), String::new(), Arc::new(Quiet)).unwrap();
     radio.stop();
     let mut station = Computer {
+        account_usage: None,
         refused: None,
         origin: Origin::Paired(link),
         radio,
@@ -45,7 +46,7 @@ pub(super) fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: 
         reading: None,
         reads_failed: None,
         peer_links: Vec::new(),
-        agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { renames: true, taking_over: None, settings: 0, archived: false, hidden: false, reports_to: None, defined_as: None, gives_back: false, id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false, with_team: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, with_team: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new(), team_key: None, folder_key: None, team_colour: None, numbered_at: None }).collect(),
+        agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { renames: true, taking_over: None, settings: 0, archived: false, hidden: false, reports_to: None, defined_as: None, gives_back: false, id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false, with_team: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, with_team: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new(), team_key: None, folder_key: None, team_colour: None, active_at: None, numbered_at: None }).collect(),
         open: messages.iter().filter(|m| m.needs_you).map(|m| m.id.clone()).collect(),
         epoch: 0,
         was_waiting: Vec::new(),
@@ -1195,6 +1196,26 @@ fn two_computers_with_one_name_are_two_lines_on_the_connection_page() {
     let desk = desk_of(state);
     let reach = desk.reach();
     assert_ne!(reach[0].id, reach[1].id);
+}
+
+#[test]
+fn opening_accounts_asks_only_the_selected_computer_for_names_before_usage() {
+    let body = r#"{"schema":"airband.radio/9","accounts":[{"id":"1","harness":"h","label":"saved"}]}"#;
+    let (port, asked) = tower_answering_after(body, Duration::ZERO);
+    let (other_port, other_asked) = tower_answering_after(body, Duration::ZERO);
+    let computer = station("selected", port, &[], vec![]);
+    let id = computer.id().to_string();
+    let desk = desk_of(State { computers: vec![computer, station("other", other_port, &[], vec![])], ..State::default() });
+    let names = desk.computer_accounts(id.clone(), true, false).unwrap();
+    assert_eq!(names.accounts[0].label, "saved");
+    assert_eq!(names.checked_at, 0);
+    desk.computer_accounts(id, false, false).unwrap();
+    let asked = asked.lock().unwrap();
+    let requests: Vec<_> = asked.iter().filter(|r| r.contains("/v1/radio/accounts")).collect();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].contains("names_only=true"));
+    assert!(!requests[1].contains("names_only"));
+    assert!(!other_asked.lock().unwrap().iter().any(|r| r.contains("/v1/radio/accounts")));
 }
 
 #[test]
@@ -2645,6 +2666,23 @@ fn a_worker_is_left_out_of_the_list_and_the_chat_and_its_own_chat_opens() {
     assert!(!view.feed.iter().any(|m| m.id == "d1") && view.feed.iter().any(|m| m.id == "q1"));
     desk.look(None, Some("backoffice login fix".into()));
     assert!(desk.view().feed.iter().any(|m| m.id == "d1"));
+}
+
+#[test]
+fn the_car_lists_a_worker_without_an_announcement_by_its_last_observed_activity() {
+    let mut state = two();
+    let station = &mut state.computers[0];
+    let id = "backoffice login fix";
+    let worker = station.agents.iter_mut().find(|a| a.id == id).unwrap();
+    worker.reports_to = Some("shop lead".into());
+    worker.active_at = Some(airband_core::clock::now_ms());
+    station.messages.retain(|m| m.agent.as_deref() != Some(id));
+    let desk = desk_of(state);
+    let car = desk.car(Some(id.into()), CarRoom { rows: 20, sections: 1, tabs: 1 });
+    let first = &car.tabs[0].sections[0].rows[1];
+    assert_eq!(first.act, Some(CarAct::Open { agent: id.into() }));
+    assert_eq!(first.detail.as_deref(), Some("now"));
+    assert_eq!(car.agent.unwrap().id, id);
 }
 
 /// The agents list has each worker under its lead, found by its name in memory (its callsign, any case), and a

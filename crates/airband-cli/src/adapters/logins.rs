@@ -241,10 +241,10 @@ fn shape_of(tool: &str) -> Result<Shape, String> {
 }
 
 /// Every saved login of a tool.
-pub(crate) fn list(tool: &str) -> (Vec<Account>, Option<String>) {
+pub(crate) fn list(tool: &str, names_only: bool) -> (Vec<Account>, Option<String>) {
     let Ok(shape) = shape_of(tool) else { return (Vec::new(), None) };
     if let Some(o) = shape.oauth {
-        return oauth::list(tool, o);
+        return oauth::list(tool, o, names_only);
     }
     let live = in_use(tool, &shape);
     let accounts = saved_ids(tool)

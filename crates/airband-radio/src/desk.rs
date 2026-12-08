@@ -207,6 +207,8 @@ pub(crate) struct Computer {
     /// The identifier of its model, as its system gave it: the one it last said, and from the moment it was
     /// paired, the one its pairing link carried. Empty when neither said one.
     model: String,
+    /// Last full account answer, for matching allowances already read on another paired computer.
+    account_usage: Option<(std::time::Instant, airband_core::radio::Accounts)>,
     pub(crate) online: bool,
     /// It answered, and the answer was that it will not talk to this phone as things are (no version of airband's
     /// in common, or it no longer knows this phone): why, as the link said it. Nothing while it talks.
@@ -270,6 +272,7 @@ impl Computer {
             name,
             model,
             online: false,
+            account_usage: None,
             refused: None,
             tried: false,
             answered_at: None,

@@ -155,6 +155,9 @@ pub struct ReadyAnswer {
 pub struct AccountsQuery {
     #[serde(default)]
     pub fresh: bool,
+    /// Only locally known accounts and already cached allowances. An older tower ignores this.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub names_only: bool,
 }
 
 /// The routes, one type each.

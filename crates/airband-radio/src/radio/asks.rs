@@ -23,8 +23,8 @@ impl Radio {
 
     /// The accounts the agents on this computer can run under, and how much of each is used. `fresh` asks the
     /// tower to check again now. Blocks: call it off the main thread.
-    pub(crate) fn accounts(&self, fresh: bool) -> Result<airband_core::radio::Accounts, RadioError> {
-        Ok(self.link.call::<at::Accounts>(None, &wire::AccountsQuery { fresh }, &Nothing {})?)
+    pub(crate) fn accounts(&self, fresh: bool, names_only: bool) -> Result<airband_core::radio::Accounts, RadioError> {
+        Ok(self.link.call::<at::Accounts>(None, &wire::AccountsQuery { fresh, names_only }, &Nothing {})?)
     }
 
     /// Move this computer's sessions of one harness to another account. Returns how things stand afterwards.

@@ -49,11 +49,30 @@ final class Voice: NSObject, @unchecked Sendable {
     /// agent speaks or he does, which mutes the car's own music, and given back as soon as that is over, which
     /// brings the music back. Nothing is held while he waits. The car does its own echo cancelling.
     var inCar: Bool {
-        get { audio.sync { car } }
-        set { audio.async { self.car = newValue } }
+        get { car }
+        set {
+            recLock.lock()
+            carConnected = newValue
+            recLock.unlock()
+            #if os(iOS)
+            if !newValue {
+                audio.async {
+                    if !self.car && self.session.preferredInput?.portType == .carAudio {
+                        try? self.session.setPreferredInput(nil)
+                    }
+                }
+            }
+            #endif
+        }
     }
-    /// `inCar`, as the audio queue reads it.
-    private var car = false
+    // The scene can disconnect during a slow route switch. Looking up the scene must
+    // never block the main thread on that switch.
+    private var carConnected = false
+    private var car: Bool {
+        recLock.lock()
+        defer { recLock.unlock() }
+        return carConnected
+    }
     /// The one queue all of the audio runs on. Never the main thread: opening the audio session takes a moment,
     /// and a tap must not wait for it.
     private let audio = DispatchQueue(label: "dev.airband.audio", qos: .userInitiated)
@@ -75,7 +94,10 @@ final class Voice: NSObject, @unchecked Sendable {
     @objc private func reconfigured(_ note: Notification) {
         audio.async {
             guard self.isRecording, !self.recEngine.isRunning else { return }
-            self.recEngine.prepare()
+            guard Self.hasHardware(self.recEngine.inputNode.inputFormat(forBus: 0)) else {
+                self.halt()
+                return
+            }
             do { try self.recEngine.start() } catch {
                 // left as it was, every read after this is silence and the core waits on a take that never ends,
                 // and his next press finds it still recording: it ends here, with what was caught kept
@@ -88,6 +110,7 @@ final class Voice: NSObject, @unchecked Sendable {
     /// Ask for the microphone. Returns what is missing, or nil when it is granted. The phone's own speech
     /// recognition is never used, so it is never asked for.
     func authorize() async -> String? {
+        if AVAudioApplication.shared.recordPermission == .granted { return nil }
         let mic = await withCheckedContinuation { c in AVAudioApplication.requestRecordPermission { c.resume(returning: $0) } }
         #if os(iOS)
         return mic ? nil : "airband needs the microphone to hear you. Tap to turn it on in Settings."
@@ -100,7 +123,12 @@ final class Voice: NSObject, @unchecked Sendable {
     /// apps' music keeps playing untouched.
     func goOnDuty() {
         audio.async {
-            self.set(.idle)
+            #if os(iOS)
+            // A short tone in the car confirms the voice screen has the speaker, even if
+            // there are no new transmissions to read. Release the route as the tone ends.
+            if self.car && !self.talking && !self.playing && self.set(.speaking) { self.beep(740) }
+            #endif
+            if !self.talking && !self.playing { self.set(.idle) }
             #if os(iOS)
             if self.keepAlive == nil {
                 self.keepAlive = try? AVAudioPlayer(data: Voice.wav(frequency: 0, seconds: 2))
@@ -134,7 +162,7 @@ final class Voice: NSObject, @unchecked Sendable {
     private var pausedOthers = false
 
     /// Set the audio session for what is happening now. On the audio queue only.
-    private func set(_ mode: Mode) {
+    @discardableResult private func set(_ mode: Mode) -> Bool {
         dispatchPrecondition(condition: .onQueue(audio))
         now = mode
         #if os(iOS)
@@ -151,13 +179,21 @@ final class Voice: NSObject, @unchecked Sendable {
                         try? self.session.setActive(false, options: .notifyOthersOnDeactivation)
                     }
                 }
-                return
+                return true
             case _ where car:
                 if session.category != .playAndRecord || session.mode != .default || !session.categoryOptions.isEmpty {
                     try session.setCategory(.playAndRecord, mode: .default, options: [])
                 }
                 try session.setActive(true)
-                return
+                // Some head units offer the phone and the car as separate inputs. Selecting the
+                // car also selects its paired output for play-and-record.
+                if let input = session.availableInputs?.first(where: { $0.portType == .carAudio }),
+                   !session.currentRoute.inputs.contains(where: { $0.uid == input.uid }) {
+                    do { try session.setPreferredInput(input) } catch {
+                        NSLog("airband: the preferred car input was unavailable: \(error.localizedDescription)")
+                    }
+                }
+                return true
             case .idle where pausedOthers:
                 // His music was paused for him to talk: once the closing beep has sounded, the audio is let go
                 // with word to the music app, which plays again, and then taken back mixing, as idle is
@@ -175,7 +211,7 @@ final class Voice: NSObject, @unchecked Sendable {
                     try? self.session.setActive(true)
                     if self.keepAlive?.isPlaying == false { self.keepAlive?.play() }
                 }
-                return
+                return true
             case .idle: // mixing, not ducking: music returns to full volume
                 try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
             case .speaking:
@@ -197,9 +233,11 @@ final class Voice: NSObject, @unchecked Sendable {
             try session.setActive(true)
         } catch {
             NSLog("airband: audio session \(mode): \(error.localizedDescription)")
+            return false
         }
         if !car, keepAlive?.isPlaying == false { keepAlive?.play() }
         #endif
+        return true
     }
 
     #if os(iOS)
@@ -269,14 +307,23 @@ final class Voice: NSObject, @unchecked Sendable {
     private func queue(rate: UInt32, pcm: Data) -> Date {
         playLock.lock()
         defer { playLock.unlock() }
+        if playing && !playEngine.isRunning {
+            player.stop()
+            playing = false
+        }
         if !playing {
             // a rate the system can make no format for (nought) has nothing to play: said, and nothing queued
-            guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(rate), channels: 1, interleaved: false) else {
+            guard rate > 0, let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(rate), channels: 1, interleaved: false) else {
                 NSLog("airband: a clip at \(rate) Hz cannot be played")
                 return queuedUntil
             }
             // never while he talks: speaking's audio cannot record
-            if !isRecording { set(.speaking) }
+            guard !talking, set(.speaking) else { return Date() }
+            guard routeReady({ Self.hasHardware(playEngine.outputNode.outputFormat(forBus: 0)) }) else {
+                NSLog("airband: no speaker output")
+                set(.idle)
+                return Date()
+            }
             if playFormat != format || !playEngine.isRunning {
                 playEngine.stop()
                 if player.engine == nil {
@@ -286,7 +333,11 @@ final class Voice: NSObject, @unchecked Sendable {
                 playEngine.connect(player, to: pace, format: format)
                 playEngine.connect(pace, to: playEngine.mainMixerNode, format: format)
                 playFormat = format
-                do { try playEngine.start() } catch { NSLog("airband: playback did not start: \(error.localizedDescription)") }
+                do { try playEngine.start() } catch {
+                    NSLog("airband: playback did not start: \(error.localizedDescription)")
+                    set(.idle)
+                    return Date()
+                }
             }
             pace.rate = 1
             player.play()
@@ -371,13 +422,16 @@ final class Voice: NSObject, @unchecked Sendable {
         guard let player = try? AVAudioPlayer(data: data) else { return .unreadable }
         audio.async {
             self.stopClipNow()
-            self.set(.speaking)
+            guard !self.talking, self.set(.speaking) else {
+                DispatchQueue.main.async(execute: ended)
+                return
+            }
             // the player says it is over on the main thread: back to the audio queue, in turn
             self.clipEnd.ended = { [weak self] in self?.audio.async { self?.clipOver(player, ended) } }
             self.clip = player
             self.clipTold = ended
             player.delegate = self.clipEnd
-            player.play()
+            if !player.play() { self.clipOver(player, ended) }
         }
         return nil
     }
@@ -436,13 +490,16 @@ final class Voice: NSObject, @unchecked Sendable {
     /// `onScreen`: he pressed the button with the app in front of him, so the phone is in his hand and its own
     /// microphone is used; otherwise he is hands free and his headphones' is.
     func openMic(onScreen: Bool) {
+        // The core starts every manual take on its own capture thread. In the car it uses
+        // the same input for every opener; a second open here could outlive a failed take.
+        if inCar { return }
         let pressed = DispatchTime.now()
         recLock.lock(); opening = true; recLock.unlock()
         audio.async {
             self.recLock.lock()
             let capturing = self.recording
             self.recLock.unlock()
-            let started = capturing ? false : self.start(handsFree: !onScreen, pressed: pressed, his: true)
+            let started = (capturing || self.car) ? false : self.start(handsFree: !onScreen, pressed: pressed, his: true)
             self.recLock.lock(); self.held = started; self.opening = false; self.recLock.unlock()
         }
     }
@@ -490,19 +547,42 @@ final class Voice: NSObject, @unchecked Sendable {
         // Retry on the serial audio queue, before handing a failed capture to the radio.
         if car && AVAudioApplication.shared.recordPermission == .granted {
             Thread.sleep(forTimeInterval: 0.15)
-            return startCapture(handsFree: handsFree, pressed: pressed, his: his)
+            if startCapture(handsFree: handsFree, pressed: pressed, his: his) { return true }
         }
         #endif
+        set(.idle)
         return false
     }
+
+    static func hasHardware(_ format: AVAudioFormat) -> Bool {
+        format.sampleRate.isFinite && format.sampleRate > 0 && format.channelCount > 0
+    }
+
+    /// An active session can precede the head unit exposing the new route. Keep the
+    /// session active while the switch completes, off the main thread.
+    private func routeReady(_ available: () -> Bool) -> Bool {
+        let until = DispatchTime.now() + .milliseconds(800)
+        while !available() && car && DispatchTime.now() < until {
+            Thread.sleep(forTimeInterval: 0.025)
+        }
+        return available()
+    }
+
+    private enum CaptureError: Error { case noInput }
 
     private func startCapture(handsFree: Bool, pressed: DispatchTime, his: Bool) -> Bool {
         halt()
         // what was being read stops as he starts to talk; the rest of it waits until he is done (play)
         stopPlayback()
+        recLock.lock()
         capture += 1
-        recLock.lock(); captured.removeAll(); recLock.unlock()
-        set(.listening(handsFree: handsFree, pressed: his))
+        let take = capture
+        captured.removeAll()
+        recLock.unlock()
+        guard set(.listening(handsFree: handsFree, pressed: his)) else { return false }
+        #if os(iOS)
+        if car && !routeReady({ !session.currentRoute.inputs.isEmpty }) { return false }
+        #endif
         #if os(macOS)
         // a Mac has no audio session to say which microphone: pressed in front of him, its own, as the phone's in
         // his hand; hands free, its input as set (Mac/Input.swift)
@@ -516,42 +596,26 @@ final class Voice: NSObject, @unchecked Sendable {
         // speaker get in. Left off with the phone in his hand (see the top of this file); the car does its own
         let processed = handsFree && !car
         if input.isVoiceProcessingEnabled != processed { try? input.setVoiceProcessingEnabled(processed) }
-        var from = input.outputFormat(forBus: 0)
-        if from.sampleRate == 0 || from.channelCount == 0 {
-            // No input yet: the session was taken from under it (another app's audio, a route that went), and
-            // iOS hands an input with no format until it is set up again. Once more, from inactive.
-            NSLog("airband: the microphone had no input; setting the audio up again")
+        if !car && (!Self.hasHardware(input.inputFormat(forBus: 0)) || !Self.hasHardware(input.outputFormat(forBus: 0))) {
             #if os(iOS)
             try? session.setActive(false, options: .notifyOthersOnDeactivation)
             #endif
             recEngine.stop()
             recEngine.reset()
-            set(.listening(handsFree: handsFree, pressed: his))
-            from = recEngine.inputNode.outputFormat(forBus: 0)
+            guard set(.listening(handsFree: handsFree, pressed: his)) else { return false }
         }
-        guard from.sampleRate > 0, from.channelCount > 0,
+        guard routeReady({ Self.hasHardware(input.inputFormat(forBus: 0)) && Self.hasHardware(input.outputFormat(forBus: 0)) }),
               let to = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Voice.micRate, channels: 1, interleaved: true) else {
             NSLog("airband: no microphone input")
-            set(.idle)
             return false
         }
         recLock.lock(); recording = true; recLock.unlock()
-        // The tap takes whatever format the input has when it is installed (`format: nil`), and the converter
-        // is made from the format of what actually arrives. Naming a format here crashes the app when the
-        // input's has changed since it was read a line ago, which turning voice processing on or off, or a
-        // change of route, does a moment later on a real phone.
-        input.removeTap(onBus: 0)
+        // Use the tap's actual format: a route change can precede the first buffer.
         var converter: AVAudioConverter?
         var first = true
-        input.installTap(onBus: 0, bufferSize: 2048, format: nil) { [weak self] buffer, _ in
+        let receive: AVAudioNodeTapBlock = { [weak self] buffer, _ in
             guard let self else { return }
             let from = buffer.format
-            if first {
-                first = false
-                self.micLog.debug("first sound \(Voice.ms(since: pressed), privacy: .public) ms after the press, at \(from.sampleRate, privacy: .public) Hz")
-                // "your turn", once it is really listening; what he said before it is already caught
-                self.audio.async { if self.isRecording { self.beep(880) } }
-            }
             guard from.sampleRate > 0, from.channelCount > 0 else { return }
             if converter?.inputFormat != from { converter = AVAudioConverter(from: from, to: to) }
             guard let converter else { return }
@@ -570,17 +634,48 @@ final class Voice: NSObject, @unchecked Sendable {
             self.recLock.lock()
             // the core reads this as it comes and keeps it on the phone; how long a take may be is the core's to
             // say, so everything captured is held here until it is read
-            if self.recording { self.captured.append(bytes); self.recLock.signal() }
+            if self.recording && self.capture == take {
+                self.captured.append(bytes)
+                self.recLock.signal()
+                if first {
+                    first = false
+                    self.micLog.debug("first sound \(Voice.ms(since: pressed), privacy: .public) ms after the press")
+                    self.audio.async { if self.capture == take && self.isRecording { self.beep(880) } }
+                }
+            }
             self.recLock.unlock()
         }
-        recEngine.prepare()
-        do { try recEngine.start() } catch {
+        var installed = false
+        do {
+            #if compiler(>=6.4)
+            if #available(iOS 27, macOS 27, *) {
+                try input.installAudioTap(onBus: 0, bufferSize: 2048, format: nil) { buffer, time in
+                    receive(AVAudioPCMBuffer(copying: buffer), time)
+                }
+            } else {
+                input.installTap(onBus: 0, bufferSize: 2048, format: nil, block: receive)
+            }
+            #else
+            input.installTap(onBus: 0, bufferSize: 2048, format: nil, block: receive)
+            #endif
+            installed = true
+            try recEngine.start()
+            if car {
+                // Some head units start the engine before supplying any input. Report the
+                // capture as open only after converted samples are available for the core.
+                let until = Date().addingTimeInterval(1.5)
+                recLock.lock()
+                while captured.isEmpty && recLock.wait(until: until) {}
+                let heard = !captured.isEmpty
+                recLock.unlock()
+                if !heard { throw CaptureError.noInput }
+            }
+        } catch {
             NSLog("airband: microphone did not start\(processed ? " with voice processing" : ""): \(error.localizedDescription)")
-            input.removeTap(onBus: 0)
+            if installed { input.removeTap(onBus: 0) }
             recEngine.stop()
             try? input.setVoiceProcessingEnabled(false)
             recLock.lock(); recording = false; recLock.broadcast(); recLock.unlock()
-            set(.idle)
             return false
         }
         micLog.debug("microphone running \(Voice.ms(since: pressed), privacy: .public) ms after the press")
@@ -641,8 +736,11 @@ final class Voice: NSObject, @unchecked Sendable {
     /// Something went wrong and he may not be looking: two short low notes, the second lower.
     func uhOh() {
         audio.async {
+            let activate = self.car && !self.talking && !self.playing
+            if activate && !self.set(.speaking) { return }
             self.beep(392)
             self.beep(294)
+            if activate { self.set(.idle) }
         }
     }
 

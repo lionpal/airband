@@ -108,6 +108,7 @@ final class AvatarCache: ObservableObject {
 struct AgentCard: View {
     @EnvironmentObject var model: RadioModel
     @Environment(\.dismiss) private var dismiss
+    private static let rowInset: CGFloat = 20
     let agent: DefinedAgent
     /// The agents that report to it straight, by name.
     let workers: [DefinedAgent]
@@ -126,7 +127,7 @@ struct AgentCard: View {
         List {
             Section {
                 // its card, as the agents list and its chat show it; its picture taps to change it
-                AgentIDCard(card: agent.agentCard, colour: model.view.rooms.first { $0.name == agent.agentCard.team }?.colour, state: (agent.state.words, agent.state.colour), picking: { choosing = true })
+                AgentIDCard(card: agent.agentCard, colour: model.view.rooms.first { $0.name == agent.agentCard.team }?.colour, state: (agent.state.words, agent.state.colour), horizontalInset: Self.rowInset, picking: { choosing = true })
                     .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 // running as it was while a change to its file waits on his Allow: it says so, in the ask colour
                 if agent.state == .running, agent.card != nil, let why = agent.why, !why.isEmpty {
@@ -140,7 +141,7 @@ struct AgentCard: View {
             if !workers.isEmpty {
                 Section("Subagents") {
                     ForEach(workers, id: \.name) { worker in
-                        Button { open(worker.name) } label: { AgentIDCard(defined: worker, size: .helper) }
+                        Button { open(worker.name) } label: { AgentIDCard(defined: worker, size: .helper, horizontalInset: Self.rowInset) }
                             .buttonStyle(.plain)
                             .listRowBackground(Color.clear).listRowSeparator(.hidden)
                             .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
@@ -154,6 +155,7 @@ struct AgentCard: View {
                 if let said = agent.lastRun?.said { Text(said).font(.system(size: 14)).foregroundStyle(Palette.soft) }
                 if let next = agent.nextRun { LabeledContent("Next run", value: Date(timeIntervalSince1970: TimeInterval(next) / 1000).formatted(.relative(presentation: .named))) }
             }
+            .listRowInsets(EdgeInsets(top: 8, leading: Self.rowInset, bottom: 8, trailing: Self.rowInset))
             if !agent.may.isEmpty || !agent.asks.isEmpty || !agent.never.isEmpty {
                 Section {
                     rules(AgentIDCard.words.may, agent.may.map { ($0, false) })
