@@ -114,3 +114,46 @@ pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engin
 
 /// The team the chats that make agents are in: the memory folder, by this name.
 pub(in crate::tower) const AGENTS_TEAM: &str = "agents";
+
+/// An agent's picture, by its name, from memory here.
+pub(in crate::tower) async fn avatar(app: &Arc<App>, name: &str) -> Result<airband_core::engine::Avatar, String> {
+    tick(app).await;
+    let listed = app.engine.with(|k| k.listed.iter().find(|a| a.name == name.trim()).cloned()).ok_or_else(|| format!("no agent called {name} is defined in memory"))?;
+    let version = listed.avatar.clone().ok_or_else(|| format!("{} has no picture", listed.name))?;
+    let raw = airband_io::files::read_bytes(&app.engine.dir().join(&listed.name).join(airband_core::engine::AVATAR)).map_err(|e| e.to_string())?.ok_or_else(|| format!("{}'s picture is not on this computer yet", listed.name))?;
+    Ok(airband_core::engine::Avatar { name: listed.name, version, jpeg: airband_core::encode::base64(&raw) })
+}
+
+/// He gave an agent a picture, or took it away: kept in the folder named for it in memory, so every computer has
+/// it. Only how it looks: nothing it may do changes, so there is no card.
+pub(in crate::tower) async fn set_avatar(app: &Arc<App>, ask: airband_core::engine::SetAvatar) -> Result<(), String> {
+    use airband_core::engine::{AVATAR, AVATAR_LARGEST};
+    if !app.cfg().engine_on {
+        return Err(OFF.into());
+    }
+    tick(app).await;
+    let name = app.engine.with(|k| k.listed.iter().find(|a| a.name == ask.name.trim()).map(|a| a.name.clone())).ok_or_else(|| format!("no agent called {} is defined in memory", ask.name.trim()))?;
+    let file = app.engine.dir().join(&name).join(AVATAR);
+    match ask.jpeg.as_deref() {
+        None => match airband_io::files::remove(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("its picture could not be removed: {e}")),
+            _ => {}
+        },
+        Some(b64) => {
+            let raw = airband_core::encode::unbase64(b64).ok_or("the picture did not come whole")?;
+            if raw.len() > AVATAR_LARGEST {
+                return Err(format!("the picture is {} KB; one of at most {} KB is kept (256 by 256 is plenty)", raw.len() / 1024, AVATAR_LARGEST / 1024));
+            }
+            if !raw.starts_with(&[0xFF, 0xD8, 0xFF]) {
+                return Err("the picture is not a JPEG".into());
+            }
+            if let Some(dir) = file.parent() {
+                airband_io::files::make_folder(dir).map_err(|e| e.to_string())?;
+            }
+            airband_io::files::write_atomic(&file, &raw).map_err(|e| format!("its picture could not be kept: {e}"))?;
+        }
+    }
+    tick(app).await;
+    sync::share_later(app);
+    Ok(())
+}

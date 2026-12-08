@@ -59,6 +59,14 @@ allows it with one tap. When the job is done (the issue is fixed), the agent end
 its file is set aside under `finished/` in memory, and the user reads one line, "checkout is done: the fix
 shipped."
 
+### Its picture
+
+The user can give an agent a picture on its card: the phone makes it a square JPEG (256 pixels a side) and the
+tower keeps it as `avatar.jpg` in the folder named for the agent in memory, so it reaches every computer with the
+rest of memory. The agent list carries its version (`avatar`); apps fetch it once per version and show it
+wherever the agent's initials would be, on every session the agent runs in (`defined_as`). It changes only how
+the agent looks, so there is no card for it.
+
 ### Its card: may, asks, never
 
 `may`, `asks` and `never` are the agent's card, a few words a line: what it decides on its own, what it brings
@@ -96,9 +104,9 @@ for the next run, which gets them all.
 Memory is the folder `~/.airband/memory`: the agents' files, and a folder for each agent with what it needs to
 carry on (notes, decisions, promises, lessons, and the scripts and lists its work uses). Every computer with the
 engine on keeps a full copy, so any computer that may run an agent, and any session that takes over from one,
-has it. Any text file is copied, up to 1 MB a file and 10 MB for each folder at the top; never one whose name
-says it holds secrets (keys, certificates, `.env`, credentials) or a hidden one. A file that is not copied (a
-picture, one too big, one past its folder's budget) is never taken as removed: it stays where it is, `airband
+has it. Any file is copied, text as its words and anything else (a picture) as its bytes, up to 1 MB a file and 10 MB for each folder at the top; never one whose name
+says it holds secrets (keys, certificates, `.env`, credentials) or a hidden one. A file that is not copied (one
+too big, or one past its folder's budget) is never taken as removed: it stays where it is, `airband
 engine` lists it with why, and the agent whose folder it is is told on each run until it is dealt with.
 
 An agent defined in memory is told, with its charter, that this is its memory: what it keeps only in its coding
@@ -113,6 +121,25 @@ Memory belongs to the agents defined in it, and there is no permission system. A
 words"). Every other agent, a worker included, reads memory but does not write it. A worker is an ordinary
 session that does what it is given, on whatever tool and model suits the work. It reports in its answer or with
 an event, and the agent that oversees it decides what is remembered.
+
+### Never a secret
+
+Memory goes to every computer and, when the user turns it on, to a git remote, so it never carries a secret. A
+file is left out, wherever it is written, when its name says it holds one (keys, certificates, `.env`,
+credentials) or when what is in it looks like one: a credential of a shape its issuer fixes (the catalogue's
+secret shapes, as the chat's redaction knows them) or a value set for a name that says it is a secret
+(`password = ...`, `API_KEY: ...`, `Authorization: Bearer ...`) that is long enough to be real and is not a
+placeholder. A file left out is listed with why, and its agent is told on each run. Agents are told to keep only
+where a secret is found (a keychain item, a vault entry, an environment variable's name), never the secret.
+
+### Backed up to git
+
+Off unless the user names a remote: `airband engine git <remote>` (`airband engine git off` stops it). Memory
+goes as one repo, for all agents at once, from that computer, a few minutes after it changes: built afresh each
+time beside memory (never the memory folder itself) from exactly what memory holds, so nothing memory leaves out
+is ever pushed, and each file is checked for a secret again before it goes. One commit when anything changed, on
+top of what the remote has; none when nothing did. git runs with the user's own sign-in and never stops to ask
+for one; a remote it cannot reach is said once in the chat. Turn it on for one computer.
 
 ## Any coding tool
 

@@ -9,7 +9,7 @@
 //! - the computer that holds it runs its triggers (`schedules::set_derived`).
 use super::*;
 use std::path::{Path, PathBuf};
-use airband_core::engine::{AGENTS_FOLDER, AgentHead, AgentListed, AgentState, Allowed, Lease, NeverListed, Trigger, split_agent_file, topic_reads};
+use airband_core::engine::{AGENTS_FOLDER, AVATAR, AgentHead, AgentListed, AgentState, Allowed, Lease, NeverListed, Trigger, split_agent_file, topic_reads};
 use airband_core::schedule::{Gate, Schedule, ScheduleState, When};
 use crate::tower::state::Reporting;
 use rusqlite::params;
@@ -102,6 +102,8 @@ struct Read {
     allowed: HashMap<(String, String), u64>,
     refused: HashSet<(String, String)>,
     bound: HashMap<String, String>,
+    /// Each agent's picture in memory (`<name>/avatar.jpg`), and its version.
+    avatars: HashMap<String, String>,
 }
 
 fn read_all(store: &Store) -> Read {
@@ -123,7 +125,15 @@ fn read_all(store: &Store) -> Read {
         let db = store.conn();
         db.prepare("select name, agent from bound").ok().map(|mut q| q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()).unwrap_or_default()
     };
-    Read { docs: memory::under(store, AGENTS_FOLDER), allowed, refused, bound }
+    // each agent's picture, by its path in memory, and its version: the start of its digest
+    let avatars = {
+        let db = store.conn();
+        db.prepare("select path, digest from memory where gone = 0 and path like ?1")
+            .ok()
+            .map(|mut q| q.query_map(params![format!("%/{AVATAR}")], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?.chars().take(16).collect::<String>()))).map(|rows| rows.flatten().collect()).unwrap_or_default())
+            .unwrap_or_default()
+    };
+    Read { docs: memory::under(store, AGENTS_FOLDER), allowed, refused, bound, avatars }
 }
 
 /// The agent on the radio an agent defined in memory runs in, from now on.
@@ -223,7 +233,7 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
     for doc in seen.docs.iter().filter(|d| d.path.ends_with(".md")) {
         let digest = memory::digest(&doc.body);
         let stem = doc.path.rsplit('/').next().unwrap_or(&doc.path).trim_end_matches(".md").to_string();
-        let mut entry = AgentListed { name: stem, path: doc.path.clone(), state: AgentState::Broken, why: None, holder: None, agent: None, reports_to: None, manages: false, purpose: None, card: None, triggers: Vec::new(), harness: None, model: None, computers: Vec::new(), may: Vec::new(), asks: Vec::new(), never: Vec::new() };
+        let mut entry = AgentListed { name: stem, path: doc.path.clone(), state: AgentState::Broken, why: None, holder: None, agent: None, reports_to: None, manages: false, purpose: None, card: None, triggers: Vec::new(), harness: None, model: None, computers: Vec::new(), avatar: None, may: Vec::new(), asks: Vec::new(), never: Vec::new() };
         let (head, charter) = match read(&doc.body) {
             Ok(read) => read,
             Err(why) => {
@@ -236,6 +246,7 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
         entry.reports_to = head.reports_to.as_deref().map(str::trim).filter(|l| !l.is_empty()).map(String::from);
         entry.manages = head.manages;
         entry.purpose = purpose(&charter);
+        entry.avatar = seen.avatars.get(&format!("{}/{AVATAR}", head.name.trim())).cloned();
         entry.harness = head.harness.clone();
         entry.model = head.settings.get("model").cloned();
         entry.may = head.may.clone();

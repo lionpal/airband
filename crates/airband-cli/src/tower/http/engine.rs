@@ -66,6 +66,17 @@ pub(super) async fn phone_agent_file(State(app): State<Arc<App>>, Ask(q): Ask<at
     super::super::engine::phone::file(&app, &q.name).await.map(Json).map_err(no)
 }
 
+/// An agent's picture, for his phone.
+pub(super) async fn phone_agent_avatar(State(app): State<Arc<App>>, Ask(q): Ask<at::AgentAvatar>) -> Answer<at::AgentAvatar> {
+    super::super::engine::phone::avatar(&app, &q.name).await.map(Json).map_err(no)
+}
+
+/// He gave an agent a picture, or took it away.
+pub(super) async fn phone_agent_set_avatar(State(app): State<Arc<App>>, Sent(ask): Sent<at::SetAvatar>) -> Answer<at::SetAvatar> {
+    super::super::engine::phone::set_avatar(&app, ask).await.map_err(no)?;
+    done()
+}
+
 /// He tapped New agent: a chat that helps him hand off one piece of ongoing work.
 pub(super) async fn phone_agent_new(State(app): State<Arc<App>>, Sent(ask): Sent<at::NewAgent>) -> Answer<at::NewAgent> {
     Ok(Json(super::super::engine::phone::new_agent(&app, ask).await))

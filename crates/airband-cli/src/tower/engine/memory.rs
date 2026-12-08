@@ -9,6 +9,10 @@ use std::path::{Path, PathBuf};
 use airband_core::engine::{DOC_LARGEST, Doc, FOLDER_BUDGET, Found, Numbered, Skipped, path_reads};
 use rusqlite::{OptionalExtension, params};
 
+/// Why a file is not copied that holds what looks like a secret: memory goes to every computer and to the user's
+/// backup, so it never carries one.
+pub(in crate::tower) const SECRET: &str = "it holds what looks like a secret (a key, token or password): memory never carries one. Keep only where to find it (a keychain item, a vault entry, an environment variable's name)";
+
 /// How deep the folder is looked into, and how many files at most: memory is notes, not a disk.
 const DEEPEST: usize = 8;
 const MOST_FILES: usize = 5000;
@@ -38,8 +42,8 @@ fn searchable(db: &rusqlite::Connection) -> bool {
 pub(in crate::tower) fn get(store: &Store, path: &str) -> Option<Doc> {
     store
         .conn()
-        .query_row("select path, body, at, by, gone from memory where path = ?1", params![path], |r| {
-            Ok(Doc { path: r.get(0)?, body: r.get(1)?, at: r.get::<_, i64>(2)? as u64, by: r.get(3)?, gone: r.get::<_, i64>(4)? != 0 })
+        .query_row("select path, body, at, by, gone, coalesce(binary, 0) from memory where path = ?1", params![path], |r| {
+            Ok(doc_of(r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? as u64, r.get(3)?, r.get::<_, i64>(4)? != 0, r.get::<_, i64>(5)? != 0))
         })
         .optional()
         .ok()
@@ -49,10 +53,31 @@ pub(in crate::tower) fn get(store: &Store, path: &str) -> Option<Doc> {
 /// Every file kept under a folder of memory (`agents/`), not removed.
 pub(in crate::tower) fn under(store: &Store, folder: &str) -> Vec<Doc> {
     let db = store.conn();
-    let Ok(mut q) = db.prepare("select path, body, at, by from memory where gone = 0 and path like ?1 order by path") else { return Vec::new() };
-    q.query_map(params![format!("{folder}/%")], |r| Ok(Doc { path: r.get(0)?, body: r.get(1)?, at: r.get::<_, i64>(2)? as u64, by: r.get(3)?, gone: false }))
+    let Ok(mut q) = db.prepare("select path, body, at, by, coalesce(binary, 0) from memory where gone = 0 and path like ?1 order by path") else { return Vec::new() };
+    q.query_map(params![format!("{folder}/%")], |r| Ok(doc_of(r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? as u64, r.get(3)?, false, r.get::<_, i64>(4)? != 0)))
         .map(|rows| rows.flatten().collect())
         .unwrap_or_default()
+}
+
+/// A version as kept: a file that is not text has its bytes, in base64, where a text file has its words.
+fn doc_of(path: String, body: String, at: u64, by: String, gone: bool, binary: bool) -> Doc {
+    if binary {
+        Doc { path, body: String::new(), bytes: Some(body), at, by, gone }
+    } else {
+        Doc { path, body, bytes: None, at, by, gone }
+    }
+}
+
+/// What is kept of a version, and what its digest is taken over: its words, or its bytes in base64.
+fn kept_text(doc: &Doc) -> &str {
+    doc.bytes.as_deref().unwrap_or(&doc.body)
+}
+
+/// Every file kept, not removed, in order of path.
+pub(in crate::tower) fn all(store: &Store) -> Vec<Doc> {
+    let db = store.conn();
+    let Ok(mut q) = db.prepare("select path, body, at, by, coalesce(binary, 0) from memory where gone = 0 order by path") else { return Vec::new() };
+    q.query_map([], |r| Ok(doc_of(r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? as u64, r.get(3)?, false, r.get::<_, i64>(4)? != 0))).map(|rows| rows.flatten().collect()).unwrap_or_default()
 }
 
 /// Keep a version, numbered next in this computer's log, and keep search up with it.
@@ -60,8 +85,8 @@ fn put(store: &Store, doc: &Doc) {
     let db = store.conn();
     let n: i64 = db.query_row("select coalesce(max(n), 0) + 1 from memory", [], |r| r.get(0)).unwrap_or(1);
     let kept = db.execute(
-        "insert or replace into memory (path, body, digest, at, by, gone, n) values (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![doc.path, doc.body, digest(&doc.body), doc.at as i64, doc.by, i64::from(doc.gone), n],
+        "insert or replace into memory (path, body, digest, at, by, gone, n, binary) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![doc.path, kept_text(doc), digest(kept_text(doc)), doc.at as i64, doc.by, i64::from(doc.gone), n, i64::from(doc.bytes.is_some())],
     );
     if let Err(e) = kept {
         log(format!("memory: {} could not be kept ({e})", doc.path));
@@ -69,7 +94,7 @@ fn put(store: &Store, doc: &Doc) {
     }
     if searchable(&db) {
         drop(db.execute("delete from memory_search where path = ?1", params![doc.path]));
-        if !doc.gone {
+        if !doc.gone && doc.bytes.is_none() {
             drop(db.execute("insert into memory_search (path, body) values (?1, ?2)", params![doc.path, doc.body]));
         }
     }
@@ -124,39 +149,52 @@ pub(in crate::tower) fn scan(store: &Store, dir: &Path, me: &str) -> (Vec<String
         // one not copied is never taken as removed: it stays wherever it is
         seen.insert(path.clone());
         let mb = |n: usize| format!("{:.1} MB", n as f64 / (1024.0 * 1024.0));
-        let body = match airband_io::files::read_text(&file) {
-            Ok(Some(body)) => body,
-            Ok(None) => continue,
-            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
-                skipped.push(Skipped { path, why: "not a text file: memory copies text (notes, scripts, lists), not pictures or programs".into() });
-                continue;
+        // text as its words; anything else (a picture) as its bytes, in base64
+        let (body, bytes, size) = match airband_io::files::read_text(&file) {
+            Ok(Some(body)) => {
+                let size = body.len();
+                (body, None, size)
             }
+            Ok(None) => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => match airband_io::files::read_bytes(&file) {
+                Ok(Some(raw)) => (String::new(), Some(airband_core::encode::base64(&raw)), raw.len()),
+                Ok(None) => continue,
+                Err(e) => {
+                    skipped.push(Skipped { path, why: format!("it could not be read ({e})") });
+                    continue;
+                }
+            },
             Err(e) => {
                 skipped.push(Skipped { path, why: format!("it could not be read ({e})") });
                 continue;
             }
         };
-        if body.len() > DOC_LARGEST {
-            skipped.push(Skipped { path, why: format!("{} is more than one file may be ({})", mb(body.len()), mb(DOC_LARGEST)) });
+        if bytes.is_none() && airband_core::redact::holds_secret(&body) {
+            skipped.push(Skipped { path, why: SECRET.into() });
+            continue;
+        }
+        if size > DOC_LARGEST {
+            skipped.push(Skipped { path, why: format!("{} is more than one file may be ({})", mb(size), mb(DOC_LARGEST)) });
             continue;
         }
         let top = path.split_once('/').map_or("", |(t, _)| t).to_string();
         let total = used.entry(top.clone()).or_default();
-        if *total + body.len() > FOLDER_BUDGET {
+        if *total + size > FOLDER_BUDGET {
             let folder = if top.is_empty() { "the top of memory".to_string() } else { format!("{top}/") };
             skipped.push(Skipped { path, why: format!("{folder} is past the {} a folder may hold", mb(FOLDER_BUDGET)) });
             continue;
         }
-        *total += body.len();
-        let same = kept.get(&path).is_some_and(|(d, gone)| !gone && *d == digest(&body));
+        *total += size;
+        let doc = Doc { path: path.clone(), body, bytes, at: now, by: me.to_string(), gone: false };
+        let same = kept.get(&path).is_some_and(|(d, gone)| !gone && *d == digest(kept_text(&doc)));
         if !same {
-            put(store, &Doc { path: path.clone(), body, at: now, by: me.to_string(), gone: false });
+            put(store, &doc);
             changed.push(path);
         }
     }
     for (path, (_, gone)) in &kept {
         if !gone && !seen.contains(path) {
-            put(store, &Doc { path: path.clone(), body: String::new(), at: now, by: me.to_string(), gone: true });
+            put(store, &Doc { path: path.clone(), body: String::new(), bytes: None, at: now, by: me.to_string(), gone: true });
             changed.push(path.clone());
         }
     }
@@ -166,7 +204,14 @@ pub(in crate::tower) fn scan(store: &Store, dir: &Path, me: &str) -> (Vec<String
 /// A version from another computer: kept, and written into the folder, when it is newer than the one here.
 /// Whether it was.
 pub(in crate::tower) fn take(store: &Store, dir: &Path, doc: Doc) -> bool {
-    if !path_reads(&doc.path) || doc.body.len() > DOC_LARGEST {
+    let raw = match &doc.bytes {
+        Some(b64) => match airband_core::encode::unbase64(b64) {
+            Some(raw) => raw,
+            None => return false,
+        },
+        None => doc.body.as_bytes().to_vec(),
+    };
+    if !path_reads(&doc.path) || raw.len() > DOC_LARGEST || (doc.bytes.is_none() && airband_core::redact::holds_secret(&doc.body)) {
         return false;
     }
     if get(store, &doc.path).is_some_and(|here| !doc.newer_than(&here)) {
@@ -179,7 +224,7 @@ pub(in crate::tower) fn take(store: &Store, dir: &Path, doc: Doc) -> bool {
             _ => Ok(()),
         }
     } else {
-        file.parent().map_or(Ok(()), airband_io::files::make_folder).and_then(|()| airband_io::files::write_atomic(&file, doc.body.as_bytes()))
+        file.parent().map_or(Ok(()), airband_io::files::make_folder).and_then(|()| airband_io::files::write_atomic(&file, &raw))
     };
     if let Err(e) = written {
         log(format!("memory: {} from {} could not be written ({e})", doc.path, doc.by));
@@ -193,10 +238,10 @@ pub(in crate::tower) fn take(store: &Store, dir: &Path, doc: Doc) -> bool {
 /// told (it has them, or newer); how far into the log they reach; and whether there are more.
 pub(in crate::tower) fn since(store: &Store, n: u64, not_by: &str, most: usize) -> (Vec<Numbered<Doc>>, u64, bool) {
     let db = store.conn();
-    let Ok(mut q) = db.prepare("select n, path, body, at, by, gone from memory where n > ?1 order by n limit ?2") else { return (Vec::new(), n, false) };
+    let Ok(mut q) = db.prepare("select n, path, body, at, by, gone, coalesce(binary, 0) from memory where n > ?1 order by n limit ?2") else { return (Vec::new(), n, false) };
     let rows: Vec<Numbered<Doc>> = q
         .query_map(params![n as i64, (most + 1) as i64], |r| {
-            Ok(Numbered { n: r.get::<_, i64>(0)? as u64, item: Doc { path: r.get(1)?, body: r.get(2)?, at: r.get::<_, i64>(3)? as u64, by: r.get(4)?, gone: r.get::<_, i64>(5)? != 0 } })
+            Ok(Numbered { n: r.get::<_, i64>(0)? as u64, item: doc_of(r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? as u64, r.get(4)?, r.get::<_, i64>(5)? != 0, r.get::<_, i64>(6)? != 0) })
         })
         .map(|rows| rows.flatten().collect())
         .unwrap_or_default();
@@ -225,7 +270,7 @@ pub(in crate::tower) fn search(store: &Store, query: &str, most: usize) -> Vec<F
     }
     // no full-text search in this build: files that have any of the words, newest first
     let words: Vec<String> = query.split_whitespace().filter(|w| w.chars().count() > 1).map(str::to_lowercase).collect();
-    let Ok(mut s) = db.prepare("select path, body, at from memory where gone = 0 order by at desc") else { return Vec::new() };
+    let Ok(mut s) = db.prepare("select path, body, at from memory where gone = 0 and coalesce(binary, 0) = 0 order by at desc") else { return Vec::new() };
     s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)? as u64)))
         .map(|rows| {
             rows.flatten()

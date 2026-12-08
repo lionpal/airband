@@ -121,6 +121,12 @@ pub(crate) struct Config {
     /// install), none of that happens and the tools are not listed; memory is kept. `airband engine on|off`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) engine_on: bool,
+    /// Where memory is backed up, as a git remote (`git@github.com:me/agents-memory.git`), or nothing (as on a new
+    /// install): off. The whole of memory goes as one repo, from this computer, with what never goes anywhere
+    /// left out (a file holding a secret). Signed in as he is with git; airband keeps no key for it.
+    /// `airband engine git <remote> | off`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) memory_git: Option<String>,
     /// He turned off the tower updating itself (`airband update off`): on unless written off, so it is on for a
     /// new install and for one from before it could.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

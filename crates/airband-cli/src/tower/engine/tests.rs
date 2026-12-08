@@ -444,13 +444,16 @@ async fn a_file_memory_does_not_copy_is_listed_with_why_and_never_taken_as_remov
     std::fs::create_dir_all(dir.join("lead")).unwrap();
     std::fs::write(dir.join("lead/due-gate.sh"), "#!/bin/sh\nexit 1\n").unwrap();
     std::fs::write(dir.join("lead/shot.png"), [0x89u8, 0x50, 0x4e, 0x47, 0xff, 0xfe, 0x00, 0x01]).unwrap();
+    std::fs::write(dir.join("lead/video.mov"), vec![0xffu8; airband_core::engine::DOC_LARGEST + 1]).unwrap();
     std::fs::write(dir.join("lead/server.pem"), "-----BEGIN-----").unwrap();
     tick(&app).await;
     let listed = list(&app).await;
     let kept: Vec<String> = futures_now(app.db(|s| memory::get(s, "lead/due-gate.sh"))).into_iter().map(|d| d.body).collect();
     assert_eq!(kept, ["#!/bin/sh\nexit 1\n"], "a script its work needs is copied");
-    assert_eq!(listed.skipped.iter().map(|s| s.path.as_str()).collect::<Vec<_>>(), ["lead/shot.png"], "{:?}", listed.skipped);
-    assert!(listed.skipped[0].why.contains("not a text file"));
+    // a small picture goes as its bytes; one past what a file may be is not copied, and says why
+    assert_eq!(futures_now(app.db(|s| memory::get(s, "lead/shot.png"))).and_then(|d| d.bytes).and_then(|b| airband_core::encode::unbase64(&b)), Some(vec![0x89u8, 0x50, 0x4e, 0x47, 0xff, 0xfe, 0x00, 0x01]));
+    assert_eq!(listed.skipped.iter().map(|s| s.path.as_str()).collect::<Vec<_>>(), ["lead/video.mov"], "{:?}", listed.skipped);
+    assert!(listed.skipped[0].why.contains("more than one file may be"));
     assert!(futures_now(app.db(|s| memory::get(s, "lead/server.pem"))).is_none(), "a secret by its name is never in memory");
 }
 
@@ -508,4 +511,86 @@ async fn new_agent_starts_a_chat_that_helps_him_hand_off_work_or_says_why_not() 
     let off = crate::tower::http::tests::app_on("engine-new-off", serde_json::json!({}), Arc::new(edges::procs::SystemProcs), None);
     let reply = phone::new_agent(&off, airband_core::engine::NewAgent::default()).await;
     assert!(reply.say.contains("agent teams"), "{}", reply.say);
+}
+
+/// His picture for an agent: a JPEG, kept in its folder in memory, listed by version, given back whole, and passed
+/// to another computer byte for byte with the rest of memory. Anything else is refused, and none takes it away.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agents_picture_is_kept_in_memory_and_reaches_another_computer_byte_for_byte() {
+    use airband_core::engine::SetAvatar;
+    let (app, _) = tower("engine-avatar", serde_json::json!({}));
+    write(&app, "agents/lead.md", &file("lead", "keep", "", "You watch research.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "lead", AgentState::Here).await;
+    assert_eq!(state_of(&app, "lead").await.avatar, None, "no picture: its initials");
+
+    let jpeg: Vec<u8> = [0xFF, 0xD8, 0xFF, 0xE0].into_iter().chain((0..2000u32).map(|i| (i * 7 % 251) as u8)).chain([0x00, 0xFF, 0xD9]).collect();
+    let set = |jpeg: Option<Vec<u8>>| SetAvatar { name: "lead".into(), jpeg: jpeg.map(|j| airband_core::encode::base64(&j)) };
+    assert!(phone::set_avatar(&app, set(Some(b"GIF89a not a jpeg".to_vec()))).await.is_err());
+    assert!(phone::set_avatar(&app, set(Some(vec![0xFF; 300 * 1024]))).await.is_err(), "too big");
+    phone::set_avatar(&app, set(Some(jpeg.clone()))).await.unwrap();
+    let version = state_of(&app, "lead").await.avatar.expect("listed by version");
+    let got = phone::avatar(&app, "lead").await.unwrap();
+    assert_eq!((got.version.as_str(), airband_core::encode::unbase64(&got.jpeg).unwrap()), (version.as_str(), jpeg.clone()));
+
+    // to another computer, as memory goes: the same bytes on its disk
+    let docs = app.db(|store| memory::since(store, 0, "nobody", 100).0).await;
+    let pic = docs.into_iter().map(|d| d.item).find(|d| d.path == "lead/avatar.jpg").expect("in the log");
+    assert!(pic.body.is_empty() && pic.bytes.is_some());
+    let (other, _) = tower("engine-avatar-b", serde_json::json!({}));
+    let dir = other.engine.dir();
+    assert!(other.db(move |store| memory::take(store, &dir, pic)).await);
+    assert_eq!(std::fs::read(other.engine.dir().join("lead/avatar.jpg")).unwrap(), jpeg);
+
+    // and taken away
+    phone::set_avatar(&app, set(None)).await.unwrap();
+    assert_eq!(state_of(&app, "lead").await.avatar, None);
+}
+
+/// A file that holds what looks like a secret is never in memory: not copied, listed with why, and its agent told.
+/// Memory backed up to git is memory as it is, as one repo, pushed on top of what the remote has: a commit only
+/// when something changed, and never a secret, nor a file memory does not carry.
+#[tokio::test(flavor = "multi_thread")]
+async fn memory_is_backed_up_to_git_as_one_repo_and_never_with_a_secret() {
+    let (app, _) = tower("engine-backup", serde_json::json!({}));
+    let dir = app.engine.dir();
+    std::fs::create_dir_all(dir.join("lead")).unwrap();
+    std::fs::write(dir.join("lead/brief.md"), "Merchants answer within a week.\n").unwrap();
+    // a key's shape, made here so no key-shaped text sits in the source
+    std::fs::write(dir.join("lead/env-notes.md"), format!("STRIPE_KEY=sk_{}_51Habcdefghijklmnop0123456789\n", "live")).unwrap();
+    std::fs::write(dir.join("lead/server.pem"), "-----BEGIN-----").unwrap();
+    std::fs::write(dir.join("lead/avatar.jpg"), [0xFFu8, 0xD8, 0xFF, 0x00, 0x01]).unwrap();
+    tick(&app).await;
+    let listed = list(&app).await;
+    let skipped: Vec<&str> = listed.skipped.iter().map(|s| s.path.as_str()).collect();
+    assert_eq!(skipped, ["lead/env-notes.md"], "{:?}", listed.skipped);
+    assert!(listed.skipped[0].why.contains("secret"));
+    assert!(futures_now(app.db(|s| memory::get(s, "lead/env-notes.md"))).is_none());
+
+    // a bare repo for a remote
+    let remote = std::env::temp_dir().join(format!("airband-backup-remote-{}", config::random_hex(4)));
+    let git = |args: &[&str], at: &std::path::Path| {
+        #[expect(clippy::disallowed_methods, reason = "a test's own git")]
+        let out = std::process::Command::new("git").args(args).current_dir(at).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    std::fs::create_dir_all(&remote).unwrap();
+    git(&["init", "-q", "--bare", "-b", "main"], &remote);
+    let at = std::env::temp_dir().join(format!("airband-backup-{}", config::random_hex(4)));
+    let url = remote.to_string_lossy().into_owned();
+    let pushed = backup::push(&app, &at, &url).await.unwrap();
+    assert_eq!(pushed, backup::Pushed { files: 2, new: true });
+    let tree = git(&["ls-tree", "-r", "--name-only", "main"], &remote);
+    assert_eq!(tree.lines().collect::<Vec<_>>(), ["lead/avatar.jpg", "lead/brief.md"]);
+    // nothing new: no commit
+    assert_eq!(backup::push(&app, &at, &url).await.unwrap(), backup::Pushed { files: 2, new: false });
+    assert_eq!(git(&["rev-list", "--count", "main"], &remote).trim(), "1");
+    // a change goes as the next commit, from a fresh folder too (another of his computers)
+    std::fs::write(dir.join("lead/brief.md"), "Merchants answer within two weeks.\n").unwrap();
+    tick(&app).await;
+    let elsewhere = std::env::temp_dir().join(format!("airband-backup-{}", config::random_hex(4)));
+    assert!(backup::push(&app, &elsewhere, &url).await.unwrap().new);
+    assert_eq!(git(&["rev-list", "--count", "main"], &remote).trim(), "2");
+    assert_eq!(git(&["show", "main:lead/brief.md"], &remote), "Merchants answer within two weeks.\n");
 }

@@ -62,7 +62,7 @@ pub(crate) fn local(secs: u64) -> String {
 
 const ON: &str = "The engine is on here. Memory is kept in ~/.airband/memory and passed to your other computers that have it on; the agents defined in it run once you allow each on your phone. This is experimental: airband engine off turns it off.";
 const OFF_SAID: &str = "The engine is off here: no agent in memory runs, nothing is passed on, and agents don't have its tools. Memory is kept.";
-const USAGE: &str = "airband engine [on | off | run <agent> [words] | event <topic> [words] | recall <words>] [--json]";
+const USAGE: &str = "airband engine [on | off | run <agent> [words] | event <topic> [words] | recall <words> | git <remote> | git off] [--json]";
 
 /// `airband engine ...`.
 pub(crate) fn command(cfg: Config, args: &[String]) -> Result<(), String> {
@@ -90,6 +90,25 @@ pub(crate) fn command(cfg: Config, args: &[String]) -> Result<(), String> {
             }
             if on {
                 println!("Agents see its tools once their coding tool starts airband's tools again (a new session, or /mcp).");
+            }
+            Ok(())
+        }
+        ["git", "off"] => {
+            crate::config::change(|c| {
+                c.memory_git = None;
+                Ok(())
+            })?;
+            println!("Memory is no longer backed up to git from this computer. What was pushed stays where it is.");
+            Ok(())
+        }
+        ["git", remote] => {
+            crate::config::change(|c| {
+                c.memory_git = Some(remote.to_string());
+                Ok(())
+            })?;
+            println!("Memory will be backed up to {remote} from this computer, as one repo, a few minutes after it changes. It goes with your own git sign-in. A file that holds what looks like a secret is never pushed (nor copied to your other computers); airband engine lists any it leaves out, with why. Turn it on for one computer only.");
+            if !cfg.engine_on {
+                println!("It starts once the engine is on here: airband engine on.");
             }
             Ok(())
         }

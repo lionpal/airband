@@ -86,6 +86,10 @@ pub struct Doc {
     pub path: String,
     #[serde(default)]
     pub body: String,
+    /// A file that is not text (a picture): its bytes, in base64, and `body` empty. An older airband reads past
+    /// this and writes the file empty, which reads as no file of that kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<String>,
     /// When this version was written, in milliseconds since 1970, and on which computer.
     pub at: u64,
     pub by: String,
@@ -395,6 +399,10 @@ pub struct AgentListed {
     /// The computers that may run it, in order: its home first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub computers: Vec<String>,
+    /// The version of its picture, when it has one ([`AVATAR`] in its folder in memory): fetch it by name with
+    /// `GET /v1/radio/agent/avatar`, and keep it by this version. Nothing: its initials.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
     /// Its card's three lists (`AgentHead::may`, `asks`, `never`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub may: Vec<String>,
@@ -402,6 +410,35 @@ pub struct AgentListed {
     pub asks: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub never: Vec<NeverListed>,
+}
+
+/// An agent's picture: this file in the folder named for it in memory, a square JPEG the phone made (256 pixels a
+/// side, as a rule). It goes to every computer with the rest of memory.
+pub const AVATAR: &str = "avatar.jpg";
+/// The most an agent's picture may be, in bytes.
+pub const AVATAR_LARGEST: usize = 256 * 1024;
+
+/// `POST /v1/radio/agent/avatar/set`: the user gave an agent a picture (a square JPEG, in base64), or took it
+/// away (none).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetAvatar {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jpeg: Option<String>,
+}
+
+/// `GET /v1/radio/agent/avatar`: an agent's picture, by its name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AvatarQuery {
+    pub name: String,
+}
+
+/// An agent's picture: its version (as [`AgentListed::avatar`]) and the JPEG, in base64.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Avatar {
+    pub name: String,
+    pub version: String,
+    pub jpeg: String,
 }
 
 /// `POST /v1/radio/agent/new`: the user wants a new agent of their own (New agent, on the Agents page): a chat
@@ -630,7 +667,7 @@ mod tests {
 
     #[test]
     fn the_newest_version_wins_the_same_way_everywhere() {
-        let doc = |at, by: &str| Doc { path: "a.md".into(), body: String::new(), at, by: by.into(), gone: false };
+        let doc = |at, by: &str| Doc { path: "a.md".into(), body: String::new(), bytes: None, at, by: by.into(), gone: false };
         assert!(doc(2, "a").newer_than(&doc(1, "b")));
         assert!(doc(1, "b").newer_than(&doc(1, "a")));
         assert!(!doc(1, "a").newer_than(&doc(1, "a")));
