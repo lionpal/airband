@@ -220,7 +220,9 @@ fn a_named_agent_brief_starts_a_separate_chat_and_returns_its_session() {
 
     let dir = temp("creation-chat");
     let (computer, _) = tower("laptop");
-    computer.makes::<at::NewAgent>(|ask| {
+    let updated = Arc::downgrade(&computer);
+    computer.makes::<at::NewAgent>(move |ask| {
+        updated.upgrade().unwrap().answers::<at::Feed>(&Feed { station: "laptop".into(), roster: vec![entry("builder", "agents")], seq: 2, ..Feed::default() });
         assert_eq!(ask.said.as_deref(), Some("Watch checkout"));
         assert!(ask.change.is_none());
         Ok(Reply {

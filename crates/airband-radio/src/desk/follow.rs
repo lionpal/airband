@@ -16,6 +16,7 @@ pub(super) fn follow(shared: Arc<Shared>, radio: Arc<Radio>, station: StationId,
         let got = radio.followed(if first { 0 } else { 25 });
         first &= got.is_err();
         let Some(round) = take(&shared, &radio, &station, epoch, &got) else { return };
+        shared.moved.notify_all();
         if got.is_ok() {
             super::slash::roster_came(&shared);
             super::agent_menu::due(&shared);
