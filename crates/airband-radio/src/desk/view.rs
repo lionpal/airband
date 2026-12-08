@@ -263,7 +263,9 @@ impl Desk {
         // a question his answer to is on its way is answered: the card and his answer change together, once
         let answering = state.answering();
         // a message between agents on two computers: in the chat of each agent it is about, and their teams'
+        let worker_ids: HashSet<&str> = workers.iter().map(|w| w.id.as_str()).collect();
         let shown = |m: &ChatMessage| match &m.peer {
+            Some(p) if agent.is_none() && p.agents.iter().any(|a| worker_ids.contains(a.as_str())) => false,
             Some(p) => !p.agents.is_empty() && agent.as_ref().is_none_or(|a| p.agents.contains(a)) && room.as_ref().is_none_or(|r| m.room == *r || agents.iter().any(|x| x.room == *r && p.agents.contains(&x.id))),
             None => !m.fyi && here(m),
         };
