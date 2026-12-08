@@ -11,6 +11,9 @@ use super::tell::{owed, settle};
 use super::*;
 use airband_core::peer::Change;
 
+/// How a tower (0.9.40 on) begins its refusal to turn agent teams off while agents are on.
+const ENGINE_STAYS_ON: &str = "Agent teams stay on";
+
 impl Desk {
     /// Whether agents on his computers can message each other. Off until he turns it on.
     pub(crate) fn peers_on(&self) -> bool {
@@ -65,12 +68,25 @@ impl Desk {
 
     /// Run agent teams on his computers, or stop them (experimental): the engine that runs the agents defined in
     /// memory. Every computer is told, now and whenever one is reached; on turns on messages between computers
-    /// there too, which they stand on, and so here as well.
-    pub fn set_engine(&self, on: bool) {
+    /// there too, which they stand on, and so here as well. Off is asked of each computer he reaches first: one
+    /// with agents still on refuses (0.9.40 on), naming them, and then nothing is changed and he is told why.
+    /// Blocks when turning off: call it off the main thread.
+    pub fn set_engine(&self, on: bool) -> Result<(), RadioError> {
+        if !on {
+            let radios: Vec<Arc<Radio>> = self.shared.state.lock().unwrap().computers.iter().filter(|c| c.online).map(|c| c.radio.clone()).collect();
+            for radio in radios {
+                if let Err(RadioError::Told { reason }) = radio.peer(&Change::Engine { on: false })
+                    && reason.starts_with(ENGINE_STAYS_ON)
+                {
+                    return Err(RadioError::Told { reason });
+                }
+            }
+        }
         self.want(|i| {
             let changed = i.want_engine(on);
             if on { i.want_peers(true) || changed } else { changed }
         });
+        Ok(())
     }
 }
 
