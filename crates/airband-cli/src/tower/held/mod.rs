@@ -452,7 +452,7 @@ mod tests {
         let app = crate::tower::http::tests::app("end-gone");
         let agent = airband_core::agent::Agent { cwd: Some("/w/shop".into()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with("h-gone", "test") };
         app.change().check_in(&agent).expect("taken in");
-        app.change().held.push(Kept { id: "h-gone".into(), cwd: "/w/shop".into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None });
+        app.change().held.push(Kept { id: "h-gone".into(), cwd: "/w/shop".into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None, deny: Vec::new() });
         assert_eq!(end_agent(&app, "h-gone").await, Ok(()));
         assert!(app.read().find("h-gone").is_none());
         assert!(app.read().kept_held("h-gone").is_none());
