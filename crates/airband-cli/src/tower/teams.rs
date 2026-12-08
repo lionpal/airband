@@ -79,12 +79,12 @@ impl Inner {
     }
     /// Has a team on this computer this name, other than the team `except` (by id) and those of the project
     /// `key`, which are the same team?
-    fn taken_here_by(&self, name: &str, except: Option<&TeamId>, key: Option<&TeamKey>) -> bool {
+    pub(super) fn taken_here_by(&self, name: &str, except: Option<&TeamId>, key: Option<&TeamKey>) -> bool {
         self.teams.iter().any(|(id, t)| t.name == name && Some(id) != except && (key.is_none() || t.key.as_ref() != key))
     }
     /// Has a team on another of his computers this name, other than one of the project `key`? A name is taken
     /// unless every team there that has it is said to be of that project.
-    fn taken_there(&self, name: &str, key: Option<&TeamKey>) -> bool {
+    pub(super) fn taken_there(&self, name: &str, key: Option<&TeamKey>) -> bool {
         if !self.elsewhere.callsigns.iter().any(|c| c.project == name) {
             return false;
         }

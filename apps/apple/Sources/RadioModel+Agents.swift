@@ -128,9 +128,9 @@ extension RadioModel {
     /// with what is wrong, or nothing once it was sent.
     /// `settings` is what he chose on the card, by setting id, in place of his defaults (a choice's id, or empty
     /// to pass nothing); a setting left out has his default.
-    func startAgent(in room: String, tool: CodingTool?, settings: [String: String] = [:], done: @escaping (String?) -> Void) {
+    func startAgent(in room: String, on computer: String, tool: CodingTool?, settings: [String: String] = [:], done: @escaping (String?) -> Void) {
         let tool = tool ?? onlyTool
-        ask("The agent did not start.", { try self.desk.newAgentSet(room: room, tool: tool, settings: settings) }) { _, wrong in done(wrong) }
+        ask("The agent did not start.", { try self.desk.newAgentSetOn(room: room, computer: computer, tool: tool, settings: settings) }) { _, wrong in done(wrong) }
     }
 
     /// The coding tools he uses, as the catalogue describes them, the one he uses most first.

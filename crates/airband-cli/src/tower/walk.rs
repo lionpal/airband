@@ -149,7 +149,17 @@ fn project_team(app: &App, at: &str, name: TeamName) -> Result<(TeamId, String),
     }
     // the name came from his radio, so he chose it, even where it is the one the folder would give, and it
     // stays his
-    let chosen = inner.chosen_team(name.as_str(), None)?;
+    let key = inner.disk.project_key(at);
+    if let Some(id) = key.as_ref().and_then(|k| inner.team_keyed(k)) {
+        let real = inner.disk.real(at);
+        let team = inner.teams.get_mut(&id).expect("team found by key");
+        team.folder.get_or_insert(real);
+        return Ok((id, team.name.to_string()));
+    }
+    if inner.taken_here_by(name.as_str(), None, key.as_ref()) || inner.taken_there(name.as_str(), key.as_ref()) {
+        return Err(Say::TeamNameTaken(name.as_str()).said());
+    }
+    let chosen = name;
     let called = chosen.to_string();
     let team = inner.new_folder_team(at, chosen, true);
     log(format!("a radio made the team {}", team_tag(&team)));
@@ -164,6 +174,21 @@ mod tests {
         let app = super::super::http::tests::app(name);
         app.change().disk = edges::folders::Disks::of(Arc::new(edges::folders::FakeFolders(folders.iter().map(|f| f.to_string()).collect())));
         app
+    }
+
+    #[test]
+    fn an_existing_project_on_another_computer_can_use_its_team_name_here() {
+        let app = on_disk("same-project", &["/work/shop", "/work/unrelated"]);
+        let key = app.read().disk.project_key("/work/shop").unwrap();
+        {
+            let mut inner = app.change();
+            inner.elsewhere.callsigns.push(Callsign { project: "shop".into(), number: "one".into(), named: false, with_team: false });
+            inner.elsewhere.teams.push(airband_core::radio::KeyedTeam { name: "shop".into(), key });
+        }
+        let make = |folder: &str| project_team(&app, folder, TeamName::new("shop").unwrap());
+        let (first, _) = make("/work/shop").unwrap();
+        assert_eq!(make("/work/shop").unwrap().0, first);
+        assert!(make("/work/unrelated").is_err());
     }
 
     #[tokio::test]

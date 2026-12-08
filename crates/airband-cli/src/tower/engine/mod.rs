@@ -112,10 +112,23 @@ pub(in crate::tower) async fn from_of(app: &Arc<App>, from: Option<&airband_core
         let inner = app.read();
         peers::sender(&inner, from).map(|(id, callsign, _)| (id, callsign)).ok_or("airband does not know this session as one of its agents")?
     };
+    // the agent defined in memory that runs in this session now, by its file's name as it is now: a file renamed
+    // since this session was first bound to it is known by its new name
+    let listed: Vec<(String, Option<String>)> = app.engine.with(|k| k.listed.iter().map(|a| (a.name.clone(), a.agent.clone())).collect());
+    if let Some((name, _)) = listed.iter().find(|(_, agent)| agent.as_deref() == Some(id.as_str())) {
+        return Ok(format!("{station}/{name}"));
+    }
+    // else as it was bound, under its name and the session its file names after " @ " (`agents::bound_key`): of
+    // the names it was ever bound under, one still listed
     let id2 = id.clone();
-    let named: Option<String> = app.db(move |store| store.conn().query_row("select name from bound where agent = ?1", rusqlite::params![id2], |r| r.get(0)).ok()).await;
-    // kept under its name, and the session its file names after " @ " (`agents::bound_key`)
-    let named = named.map(|n| n.split(" @ ").next().unwrap_or(&n).to_string());
+    let names: Vec<String> = app
+        .db(move |store| {
+            let db = store.conn();
+            db.prepare("select name from bound where agent = ?1").ok().map(|mut q| q.query_map(rusqlite::params![id2], |r| r.get::<_, String>(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()).unwrap_or_default()
+        })
+        .await;
+    let names: Vec<String> = names.iter().map(|n| n.split(" @ ").next().unwrap_or(n).to_string()).collect();
+    let named = names.iter().find(|n| listed.iter().any(|(name, _)| name == *n)).or(names.first()).cloned();
     Ok(format!("{station}/{}", named.unwrap_or(callsign)))
 }
 
