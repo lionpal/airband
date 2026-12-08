@@ -162,7 +162,7 @@ async fn the_first_call_after_starting_learns_its_addresses_and_goes_straight() 
     pc.settings.change(|c| c.port = port).unwrap();
     crate::lock::held(&pc.listening).push(std::net::Ipv4Addr::LOCALHOST);
     // nothing known of its addresses here: an ordinary call, not one for its cards
-    assert!(mac.peers.look(|st| st.direct.get(&pair()).is_none()));
+    assert!(mac.peers.look(|st| !st.direct.contains_key(&pair())));
     let to = mac.cfg().peers[0].clone();
     let got = outbound::call(&mac, &to, Method::Get, "/v1/peer/defaults", Value::Null).await;
     assert!(got.is_ok(), "{got:?}");
