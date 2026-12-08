@@ -286,6 +286,9 @@ enum Sent {
 
 /// `airband send "@shop2 leave them"`: say something from the terminal.
 pub(crate) fn send(cfg: &Config, args: &[String]) -> Result<(), String> {
+    if crate::adapters::held() || crate::adapters::env(crate::vars::AGENT_ID).is_some() || crate::adapters::env(crate::vars::INTERNAL).is_some() {
+        return Err("This form of airband send speaks as the user. From an agent, use send_to_agent or airband send '<computer>/<agent>' '<message>' so the tower can identify the sender.".into());
+    }
     // his words, and after a lone `--` words of his that start with dashes
     let read = crate::words("send", args, &["--link"], &["--keep-trying", "--json"])?;
     let words: Vec<&str> = read.rest.iter().chain(&read.after).map(String::as_str).collect();
@@ -337,6 +340,20 @@ pub(crate) fn send(cfg: &Config, args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_or_delivered_agent_cannot_send_on_the_users_radio() {
+        use crate::adapters::test_env;
+        let cfg = serde_json::from_str(r#"{"token":"own","radio_token":"radio"}"#).unwrap();
+        for marker in [crate::vars::HELD, crate::vars::HELD_ID, crate::vars::AGENT_ID, crate::vars::INTERNAL] {
+            test_env::clear();
+            test_env::set(marker, "agent");
+            let error = send(&cfg, &["@worker hello".into(), "--keep-trying".into()]).unwrap_err();
+            assert!(error.contains("send_to_agent"));
+        }
+        test_env::clear();
+        assert!(send(&cfg, &[]).unwrap_err().contains("say what to send"));
+    }
 
     #[test]
     fn what_came_of_something_sent_is_printed_as_a_tag() {
