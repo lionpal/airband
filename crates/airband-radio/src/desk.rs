@@ -226,6 +226,8 @@ pub(crate) struct Computer {
     reads_failed: Option<airband_core::providers::Trouble>,
     /// Agent teams run there, as it last said.
     engine_on: bool,
+    /// How its calls to his other computers go, as it last said.
+    peer_links: Vec<airband_core::radio::PeerLink>,
     agents: Vec<ChatAgent>,
     open: HashSet<String>,
     /// What its radio last said was waiting to go: only for telling what has since left. What is shown as
@@ -278,6 +280,7 @@ impl Computer {
             reading: None,
             reads_failed: None,
             engine_on: false,
+            peer_links: Vec::new(),
             agents: Vec::new(),
             open: HashSet::new(),
             landing: Vec::new(),

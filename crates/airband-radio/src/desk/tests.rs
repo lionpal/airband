@@ -45,6 +45,7 @@ pub(super) fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: 
         reading: None,
         reads_failed: None,
         engine_on: false,
+        peer_links: Vec::new(),
         agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { renames: true, taking_over: None, settings: 0, archived: false, hidden: false, reports_to: None, defined_as: None, gives_back: false, id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false, with_team: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, with_team: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new(), team_key: None, folder_key: None, team_colour: None, numbered_at: None }).collect(),
         open: messages.iter().filter(|m| m.needs_you).map(|m| m.id.clone()).collect(),
         epoch: 0,
@@ -2748,4 +2749,18 @@ fn each_computer_says_how_the_phone_reaches_it() {
     let down = link_line("m".into(), false, false, Some(600));
     assert_eq!((down.line.as_str(), down.down), ("Not answering for 10 min", true));
     assert!(!link_line("m".into(), false, false, None).down, "not reached yet is not down");
+}
+
+/// Under each computer in Settings, its own calls to his others: directly, through the relay, or not getting
+/// through and why.
+#[test]
+fn each_computer_says_how_its_calls_to_the_others_go() {
+    use airband_core::radio::{LinkWay, PeerLink};
+    use super::view::peer_line;
+    let link = |reachable, way, error: Option<&str>| PeerLink { computer: "pc-bb".into(), reachable, way, ok_at: None, error: error.map(Into::into), error_at: None };
+    assert_eq!(peer_line(&link(Some(true), Some(LinkWay::Direct), None)).line, "directly, on your network");
+    assert_eq!(peer_line(&link(Some(true), Some(LinkWay::Relay), Some("timed out"))).line, "through the relay");
+    let down = peer_line(&link(Some(false), None, Some("it did not answer in time")));
+    assert_eq!((down.line.as_str(), down.down), ("not getting through: it did not answer in time", true));
+    assert_eq!(peer_line(&link(None, None, None)).line, "not called yet");
 }

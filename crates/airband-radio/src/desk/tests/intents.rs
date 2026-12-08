@@ -296,6 +296,7 @@ fn reached_without_rounds(desk: &Desk, link: &str) -> (StationId, u64) {
         reading: None,
         reads_failed: None,
         engine_on: false,
+        peer_links: Vec::new(),
         agents: Vec::new(),
         open: HashSet::new(),
         was_waiting: Vec::new(),

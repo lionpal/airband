@@ -371,7 +371,7 @@ impl Desk {
             no_way_in: agent.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)).filter(|a| !a.reaches).map(|a| DeskNoWayIn { agent: a.id.clone(), line: no_way_in(&a.callsign), take_over: a.take_over }),
             takes: takes_shown(&state, &self.shared.senses.takes),
             stations: state.computers.iter().map(|s| state.shown(s)).collect(),
-            links: state.computers.iter().map(|c| link_line(c.id().to_string(), c.online, c.radio.link.is_direct(), c.failing_since.map(|t| t.elapsed().as_secs()))).collect(),
+            links: state.computers.iter().map(|c| DeskLink { to_others: c.peer_links.iter().map(peer_line).collect(), ..link_line(c.id().to_string(), c.online, c.radio.link.is_direct(), c.failing_since.map(|t| t.elapsed().as_secs())) }).collect(),
             main_computer: state.main().map(|s| s.id().to_string()),
             // asked only once every computer can be named to him: each is, from its pairing link on
             choose_main: state.computers.len() > 1 && state.main().is_none() && state.computers.iter().all(|s| !state.computer_name(&s.id()).trim().is_empty()),
@@ -861,5 +861,20 @@ pub(super) fn link_line(computer: String, online: bool, direct: bool, failing_fo
         (false, _, Some(_)) => "Not answering".to_string(),
         (false, _, None) => "Not reached yet".to_string(),
     };
-    DeskLink { computer, line, down: !online && failing_for.is_some() }
+    DeskLink { computer, line, down: !online && failing_for.is_some(), to_others: Vec::new() }
+}
+
+/// How one computer's calls to another go, in words.
+pub(super) fn peer_line(l: &airband_core::radio::PeerLink) -> DeskPeerLine {
+    use airband_core::radio::LinkWay;
+    let (line, down) = match (l.reachable, l.way) {
+        (None, _) => ("not called yet".to_string(), false),
+        (Some(true), Some(LinkWay::Direct)) => ("directly, on your network".to_string(), false),
+        (Some(true), _) => ("through the relay".to_string(), false),
+        (Some(false), _) => (match l.error.as_deref().filter(|e| !e.trim().is_empty()) {
+            Some(why) => format!("not getting through: {why}"),
+            None => "not getting through".to_string(),
+        }, true),
+    };
+    DeskPeerLine { to: l.computer.clone(), line, down }
 }

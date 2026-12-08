@@ -665,6 +665,17 @@ pub struct DeskLink {
     pub line: String,
     /// It is not answering.
     pub down: bool,
+    /// How its own calls to his other computers go, as it says (0.9.42 on): one line each.
+    pub to_others: Vec<DeskPeerLine>,
+}
+
+/// One computer's calls to another of his, in words: "To pc-bb: directly, on your network".
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskPeerLine {
+    pub to: String,
+    pub line: String,
+    /// The last call did not get through.
+    pub down: bool,
 }
 
 /// One paired computer: what every call that names a computer takes (`id`), and what it is called to him.

@@ -78,6 +78,10 @@ struct SetupView: View {
                                 if !model.view.demo, let link = model.view.links.first(where: { $0.computer == c.id }) {
                                     Text(link.line).font(.footnote).foregroundStyle(link.down ? Color.red : .secondary)
                                         .accessibilityIdentifier("link \(c.id)")
+                                    // and how its own calls to his other computers go
+                                    ForEach(link.toOthers, id: \.to) { other in
+                                        Text("To \(other.to): \(other.line)").font(.footnote).foregroundStyle(other.down ? Color.red : .secondary)
+                                    }
                                 }
                             }
                             if !model.view.demo {

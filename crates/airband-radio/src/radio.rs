@@ -584,8 +584,8 @@ impl Radio {
                 s.rev = 0;
             }
         });
-        let (reading, reads_failed, engine_on) = (feed.reading.clone(), feed.reads_failed, feed.engine_on);
-        Ok(Followed { chat: chat_feed(feed), reading, reads_failed, engine_on })
+        let (reading, reads_failed, engine_on, peer_links) = (feed.reading.clone(), feed.reads_failed, feed.engine_on, feed.links.clone());
+        Ok(Followed { chat: chat_feed(feed), reading, reads_failed, engine_on, peer_links })
     }
 
     /// Call mode: transmissions are spoken one at a time and the microphone opens after each. Off by
@@ -737,6 +737,8 @@ pub(crate) struct Followed {
     pub(crate) reads_failed: Option<airband_core::providers::Trouble>,
     /// Agent teams run there (`engine_on`, 0.9.38 on): a computer that does not say has them off, or is older.
     pub(crate) engine_on: bool,
+    /// How its calls to his other computers go, as it says (0.9.42 on).
+    pub(crate) peer_links: Vec<airband_core::radio::PeerLink>,
 }
 
 /// What telling a tower that lines are on screen in front of him comes to, by the version of the protocol spoken
