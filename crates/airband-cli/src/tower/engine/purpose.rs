@@ -3,36 +3,14 @@
 use super::*;
 use rusqlite::params;
 
-fn sentence(text: &str) -> Option<String> {
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let end = text.char_indices().find(|&(i, c)| matches!(c, '.' | '!' | '?') && text[i + c.len_utf8()..].starts_with(' ')).map(|(i,c)| i + c.len_utf8()).unwrap_or(text.len());
-    let first = text[..end].trim();
-    (!first.is_empty() && first.chars().count() <= 175).then(|| first.to_owned())
-}
+use airband_core::engine::{purpose_sentence, stated_goal};
 
 fn authored(charter: &str) -> Option<String> {
     let mut lines = charter.lines();
     while let Some(line) = lines.next() {
         let line = line.trim();
         if line.starts_with('#') && line.trim_start_matches('#').trim().eq_ignore_ascii_case("purpose") {
-            return sentence(&lines.by_ref().skip_while(|s| s.trim().is_empty()).take_while(|s| !s.trim().is_empty() && !s.trim_start().starts_with('#')).collect::<Vec<_>>().join(" "));
-        }
-    }
-    None
-}
-
-/// While no reader is available, use an explicit goal or responsibility from anywhere in the charter.
-fn stated_goal(charter: &str) -> Option<String> {
-    let clauses: Vec<_> = charter.split_inclusive(['.', '!', '?', '\n']).map(str::trim).collect();
-    for prefix in ["Your goal is to ", "Your responsibility is to ", "Your job is to ", "You are responsible for ", "You "] {
-        for clause in &clauses {
-            if let Some(body) = clause.strip_prefix(prefix)
-                && !body.starts_with("are ") && !body.starts_with("must ") && !body.starts_with("should ")
-                && let Some(goal) = sentence(body)
-                && let Some(first) = goal.chars().next()
-            {
-                return Some(format!("{}{}", first.to_uppercase(), &goal[first.len_utf8()..]));
-            }
+            return purpose_sentence(&lines.by_ref().skip_while(|s| s.trim().is_empty()).take_while(|s| !s.trim().is_empty() && !s.trim_start().starts_with('#')).collect::<Vec<_>>().join(" "));
         }
     }
     None
@@ -52,7 +30,7 @@ pub(super) fn for_card(app: &Arc<App>, name: &str, charter: &str, saved: &HashMa
         let tower = app.clone();
         app.tasks.now("agent purpose", async move {
             if let Ok(answer) = judge::ask_model(&tower.settings, prompt).await
-                && let Some(summary) = sentence(&answer)
+                && let Some(summary) = purpose_sentence(&answer)
             {
                 tower.db(move |s| drop(s.conn().execute("insert or replace into agent_purposes values (?1, ?2)", params![digest, summary]))).await;
                 agents::changed(&tower);

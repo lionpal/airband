@@ -218,6 +218,31 @@ pub mod peer_at {
     }
 }
 
+/// A card sentence without cutting a word or printing part of the next sentence.
+pub fn purpose_sentence(text: &str) -> Option<String> {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let end = text.char_indices().find(|&(i, c)| matches!(c, '.' | '!' | '?') && text[i + c.len_utf8()..].starts_with(' ')).map(|(i,c)| i + c.len_utf8()).unwrap_or(text.len());
+    let first = text[..end].trim();
+    (!first.is_empty() && first.chars().count() <= 175).then(|| first.to_owned())
+}
+
+/// While no reader is available, use an explicit goal or responsibility from anywhere in the charter.
+pub fn stated_goal(charter: &str) -> Option<String> {
+    let clauses: Vec<_> = charter.split_inclusive(['.', '!', '?', '\n']).map(str::trim).collect();
+    for prefix in ["Your goal is to ", "Your responsibility is to ", "Your job is to ", "You are responsible for ", "You "] {
+        for clause in &clauses {
+            if let Some(body) = clause.strip_prefix(prefix)
+                && !body.starts_with("are ") && !body.starts_with("must ") && !body.starts_with("should ")
+                && let Some(goal) = purpose_sentence(body)
+                && let Some(first) = goal.chars().next()
+            {
+                return Some(format!("{}{}", first.to_uppercase(), &goal[first.len_utf8()..]));
+            }
+        }
+    }
+    None
+}
+
 /// The head of an agent's file (TOML between `+++` lines), before its charter: all airband reads of it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
