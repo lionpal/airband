@@ -323,6 +323,12 @@ struct FeedView: View {
             if model.view.agentsOpen { withAnimation(.snappy(duration: 0.25)) { model.showAgents(false) } }
         }
         // a question's keyboard button: open the text box, for that question
+        .onChange(of: model.backInBox) { _, words in
+            guard let words else { return }
+            model.backInBox = nil
+            // what was there stays, and the words taken back come after it
+            draft = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? words : draft + "\n" + words
+        }
         .onChange(of: model.typeNow) { _, now in
             guard now else { return }
             model.typeNow = false
