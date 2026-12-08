@@ -65,7 +65,7 @@
     "program": "agy",
     "home": ".gemini",
     "logins": {
-      "kept": [{ "kind": "credential", "service": "gemini:antigravity", "account": "antigravity" }]
+      "kept": [{ "kind": "credential", "service": "gemini", "account": "antigravity", "windows_target": "gemini:antigravity" }]
     },
     "state": "antigravity-cli",
     "hooks_entry": "airband",

@@ -39,8 +39,14 @@ pub(crate) struct Shape {
 pub(crate) enum Kept {
     /// A file, under the tool's folder or his home.
     File { file: String, under: Under },
-    /// An item in the system's credential store: the keychain on a Mac, the Credential Manager on Windows.
-    Credential { service: String, account: String },
+    /// An item in the system's credential store: the keychain on a Mac, by its service and account; the
+    /// Credential Manager on Windows, by its target name (`windows_target`, else the service).
+    Credential {
+        service: String,
+        account: String,
+        #[serde(default)]
+        windows_target: Option<String>,
+    },
 }
 
 /// Where in a kept file the name to show is: a field at `path`, read in the payload of the token at `jwt` when
@@ -82,7 +88,7 @@ fn saved_dir(tool: &str) -> PathBuf {
 fn read_place(tool: &str, place: &Kept, home: &std::path::Path) -> Result<Option<Vec<u8>>, String> {
     match place {
         Kept::File { file, under } => airband_io::files::read_bytes(&folder(tool, *under, home).join(file)).map_err(|e| format!("{file} could not be read: {e}")),
-        Kept::Credential { service, account } => store::read(service, account),
+        Kept::Credential { service, account, windows_target } => store::read(service, account, windows_target.as_deref().unwrap_or(service)),
     }
 }
 
@@ -97,8 +103,8 @@ fn write_place(tool: &str, place: &Kept, home: &std::path::Path, bytes: Option<&
             airband_io::files::write_private(&path, b).map_err(|e| format!("{file} could not be written: {e}"))
         }
         (Kept::File { file, under }, None) => airband_io::files::remove(&folder(tool, *under, home).join(file)).map_err(|e| format!("{file} could not be taken away: {e}")),
-        (Kept::Credential { service, account }, Some(b)) => store::write(service, account, b),
-        (Kept::Credential { service, account }, None) => store::remove(service, account),
+        (Kept::Credential { service, account, windows_target }, Some(b)) => store::write(service, account, windows_target.as_deref().unwrap_or(service), b),
+        (Kept::Credential { service, account, windows_target }, None) => store::remove(service, account, windows_target.as_deref().unwrap_or(service)),
     }
 }
 
@@ -354,20 +360,23 @@ pub(crate) fn add(tool: &str) -> Result<String, String> {
 /// reached, and a tool that keeps its login there cannot have several kept.
 mod store {
     #[cfg(windows)]
-    pub(super) fn read(service: &str, account: &str) -> Result<Option<Vec<u8>>, String> {
-        win::read(service, account)
+    pub(super) fn read(service: &str, account: &str, target: &str) -> Result<Option<Vec<u8>>, String> {
+        let _ = service;
+        win::read(target, account)
     }
     #[cfg(windows)]
-    pub(super) fn write(service: &str, account: &str, bytes: &[u8]) -> Result<(), String> {
-        win::write(service, account, bytes)
+    pub(super) fn write(service: &str, account: &str, target: &str, bytes: &[u8]) -> Result<(), String> {
+        let _ = service;
+        win::write(target, account, bytes)
     }
     #[cfg(windows)]
-    pub(super) fn remove(service: &str, account: &str) -> Result<(), String> {
-        win::remove(service, account)
+    pub(super) fn remove(service: &str, account: &str, target: &str) -> Result<(), String> {
+        let _ = service;
+        win::remove(target, account)
     }
 
     #[cfg(target_os = "macos")]
-    pub(super) fn read(service: &str, account: &str) -> Result<Option<Vec<u8>>, String> {
+    pub(super) fn read(service: &str, account: &str, _target: &str) -> Result<Option<Vec<u8>>, String> {
         match security_framework::passwords::get_generic_password(service, account) {
             Ok(b) => Ok(Some(b)),
             Err(e) if e.code() == -25300 => Ok(None),
@@ -375,11 +384,11 @@ mod store {
         }
     }
     #[cfg(target_os = "macos")]
-    pub(super) fn write(service: &str, account: &str, bytes: &[u8]) -> Result<(), String> {
+    pub(super) fn write(service: &str, account: &str, _target: &str, bytes: &[u8]) -> Result<(), String> {
         security_framework::passwords::set_generic_password(service, account, bytes).map_err(|e| format!("the keychain did not take {service}: {e}"))
     }
     #[cfg(target_os = "macos")]
-    pub(super) fn remove(service: &str, account: &str) -> Result<(), String> {
+    pub(super) fn remove(service: &str, account: &str, _target: &str) -> Result<(), String> {
         match security_framework::passwords::delete_generic_password(service, account) {
             Err(e) if e.code() != -25300 => Err(format!("the keychain did not let go of {service}: {e}")),
             _ => Ok(()),
@@ -387,15 +396,15 @@ mod store {
     }
 
     #[cfg(not(any(windows, target_os = "macos")))]
-    pub(super) fn read(_: &str, _: &str) -> Result<Option<Vec<u8>>, String> {
+    pub(super) fn read(_: &str, _: &str, _: &str) -> Result<Option<Vec<u8>>, String> {
         Err("airband does not reach this system's credential store".into())
     }
     #[cfg(not(any(windows, target_os = "macos")))]
-    pub(super) fn write(_: &str, _: &str, _: &[u8]) -> Result<(), String> {
+    pub(super) fn write(_: &str, _: &str, _: &str, _: &[u8]) -> Result<(), String> {
         Err("airband does not reach this system's credential store".into())
     }
     #[cfg(not(any(windows, target_os = "macos")))]
-    pub(super) fn remove(_: &str, _: &str) -> Result<(), String> {
+    pub(super) fn remove(_: &str, _: &str, _: &str) -> Result<(), String> {
         Err("airband does not reach this system's credential store".into())
     }
 
