@@ -522,7 +522,7 @@ fn card_of(state: &State, a: &ChatAgent, all: &[ChatMessage]) -> DeskAgentCard {
         // what it is doing while it works; the newest thing it said that is not a question to him; what he last asked it
         doing: a.doing.as_deref().filter(|_| a.state == AgentState::Working),
         said: all.iter().rev().find(|x| !x.his && !x.needs_you && x.agent.as_deref() == Some(a.id.as_str())).map(|x| x.text.as_str()),
-        asked: all.iter().rev().find(|x| x.his && x.to_agents.contains(&a.id)).map(|x| x.text.as_str()),
+        asked: (a.state == AgentState::Working).then(|| all.iter().rev().find(|x| x.his && x.to_agents.contains(&a.id))).flatten().map(|x| x.text.as_str()),
     })
 }
 

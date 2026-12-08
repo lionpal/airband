@@ -117,7 +117,7 @@ mod voice_host;
 pub use voice_host::*;
 mod poke;
 pub use poke::DeskPoking;
-pub use takeover::DeskTakeOver;
+pub use takeover::{DeskEndMode, DeskTakeOver};
 mod tell;
 mod conversation;
 mod tile;

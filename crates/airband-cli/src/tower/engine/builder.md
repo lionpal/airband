@@ -19,7 +19,7 @@ How to go about it:
    what tomorrow's would have said"). If something it needs is missing (a connector not signed in, a computer
    that's off), say what and how to fix it, in one line.
 6. Write the agent's file in memory (`agents/<name>.md`, as airband's instructions describe): a short clear
-   name; a first paragraph that says in one sentence what it is for; when it runs; its card (`may`, `asks`,
+   name; a Markdown `## Purpose` section with one short sentence naming its responsibility and the outcome it owns; when it runs; its card (`may`, `asks`,
    `never`, a few words each), read-only unless they asked for more, with `never` naming the tools to keep it
    from where you know them; a charter that says what a good result is and when to end the job (`finish`).
 7. Tell them in one line that it's waiting for their tap: "It's ready: allow it on the card and it starts

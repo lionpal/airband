@@ -20,7 +20,7 @@ struct AgentsMenu: View {
     /// The agent he is about to have its computer take over.
     @State private var taking: DeskMember?
     /// The agent he is about to end.
-    @State private var ending: (id: String, callsign: String)?
+    @State private var ending: EndSessionChoice?
     /// An agent given back to a terminal: what carries it on there, shown for him to copy.
     @State private var givenBack: DeskGivenBack?
     @State private var newTeam = ""
@@ -210,7 +210,7 @@ struct AgentsMenu: View {
                                 }
                                 if !agent.cannotMove.isEmpty { Text(agent.cannotMove) }
                             } label: { Label("Move to", systemImage: "arrow.right.square") }
-                            if !agent.held && !agent.beingTakenOver {
+                            if agent.takeOver && !agent.beingTakenOver {
                                 Button { taking = agent } label: { Label("Take over from the terminal", systemImage: "arrow.down.to.line") }
                             }
                             if agent.canStop {
@@ -223,12 +223,10 @@ struct AgentsMenu: View {
                                 Button { model.archive(agent.id, true) } label: { Label("Archive", systemImage: "archivebox") }
                                 Button { model.hide(agent.id, true) } label: { Label("Hide", systemImage: "eye.slash") }
                             }
-                            if agent.ends {
-                                Button(role: .destructive) { ending = (agent.id, agent.callsign) } label: { Label("End this agent", systemImage: "xmark.circle") }
-                            }
+                            EndSessionButton(id: agent.id, name: agent.callsign, choice: $ending)
                         }
                         .id(MenuRow.agent(agent.id))
-                        workers(under: agent.id, colour: room.colour)
+                        if agent.definedAs == nil { workers(under: agent.id, colour: room.colour) }
                     }
                 }
                 if model.view.online {
@@ -298,10 +296,10 @@ struct AgentsMenu: View {
                                         switch item {
                                         case .show: Button("Show") { model.hide(agent.id, false) }
                                         case .archive: Button("Archive") { model.archive(agent.id, true) }
-                                        case .end: Button("End\u{2026}", role: .destructive) { ending = (agent.id, agent.callsign) }
                                         default: EmptyView()
                                         }
                                     }
+                                    EndSessionButton(id: agent.id, name: agent.callsign, choice: $ending)
                                 }
                             }
                             .opacity(0.55)
@@ -360,10 +358,7 @@ struct AgentsMenu: View {
         } message: {
             Text(givenBack?.command ?? "")
         }
-        .alert("End \(ending?.callsign ?? "")?", isPresented: $ending.isSet()) {
-            Button("End", role: .destructive) { if let agent = ending { model.end(agent.id) }; ending = nil }
-            Button("Cancel", role: .cancel) { ending = nil }
-        }
+        .confirmEnd($ending, model: model)
         .alert("New team", isPresented: $founding.isSet()) {
             TextField("Name", text: $newTeam).textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Move") { if let agent = founding { model.moveAgent(agent, to: .new(name: newTeam)) }; founding = nil }

@@ -341,13 +341,13 @@ final class AgentsListUITests: DemoTestCase {
         XCTAssert(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "shop research")).firstMatch.exists, "its worker is not in the tree")
         keep("agents-tree")
         lead.tap()
-        XCTAssert(app.staticTexts["Decides on its own"].waitForExistence(timeout: 10), "How it works has no Decides on its own")
+        let child = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "shop research")).firstMatch
+        XCTAssert(child.waitForExistence(timeout: 10), "the detail page has no subagent card")
         keep("agent-card")
-        // further down, under its card
-        app.swipeUp()
-        XCTAssert(app.staticTexts["Asks you first"].waitForExistence(timeout: 5) && app.staticTexts["Never"].exists, "How it works has no Asks you first or Never")
-        keep("how-it-works")
-        app.swipeDown()
+        child.tap()
+        XCTAssert(app.navigationBars["shop research"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssert(app.navigationBars["watchdog"].waitForExistence(timeout: 5))
         // its picture: the choice every app gives, of where a new one comes from
         let picture = app.buttons["agent-card-picture"]
         XCTAssert(picture.exists, "the card's picture cannot be tapped")

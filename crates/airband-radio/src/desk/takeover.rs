@@ -29,6 +29,7 @@ pub enum DeskTakeOver {
 /// What goes once an agent has been taken over: what he was trying to say to it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Then {
+    End,
     /// A message of his that did not reach it, by its id: sent again, to it.
     Send { outgoing: String },
     /// His answer to its question: the button he tapped.
@@ -124,8 +125,42 @@ impl TakeOvers {
     }
 }
 
+/// The confirmation an agent's advertised capabilities allow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DeskEndMode {
+    Direct,
+    TakeOver,
+}
+
+fn end_mode(agent: &ChatAgent) -> Option<DeskEndMode> {
+    if agent.archived {
+        None
+    } else if agent.ends {
+        Some(DeskEndMode::Direct)
+    } else if agent.take_over && !agent.held && agent.taking_over != Some(TakingOver::Taking) {
+        Some(DeskEndMode::TakeOver)
+    } else {
+        None
+    }
+}
+
 #[uniffi::export]
 impl Desk {
+    pub fn end_mode(&self, agent: String) -> Option<DeskEndMode> {
+        let state = self.shared.state.lock().unwrap();
+        let computer = state.with_agent(&agent).filter(|c| c.online)?;
+        end_mode(computer.agents.iter().find(|a| a.id == agent)?)
+    }
+
+    /// Execute only the operation the user confirmed, against the current roster.
+    pub fn end_session(&self, agent: String, mode: DeskEndMode) -> Result<(), RadioError> {
+        match (self.end_mode(agent.clone()), mode) {
+            (Some(DeskEndMode::Direct), _) => self.end_agent(agent),
+            (Some(DeskEndMode::TakeOver), DeskEndMode::TakeOver) => self.take_over_then(agent, vec![Then::End]),
+            _ => Err(crate::choices::told("This session cannot be ended from here.")),
+        }
+    }
+
     /// Have its computer take over an agent he started in a terminal. Returns at once: the agent shows it is
     /// being taken over until it has been ([`DeskMember::taking_over`]). Anything of his that did not reach it
     /// because nothing could send it messages goes to it once it has been taken over. Err when no computer
@@ -157,10 +192,15 @@ impl Desk {
     /// Take over `agent`, and once it is done, `then`, and every message of his that it was not reached with
     /// for want of a way in.
     pub(super) fn take_over_then(&self, agent: String, mut then: Vec<Then>) -> Result<(), RadioError> {
-        let held: Vec<String> = self.view().sending.into_iter().filter(|o| o.take_over.as_deref() == Some(agent.as_str())).map(|o| o.id).collect();
-        then.extend(held.into_iter().map(|outgoing| Then::Send { outgoing }));
+        if !then.contains(&Then::End) {
+            let held: Vec<String> = self.view().sending.into_iter().filter(|o| o.take_over.as_deref() == Some(agent.as_str())).map(|o| o.id).collect();
+            then.extend(held.into_iter().map(|outgoing| Then::Send { outgoing }));
+        }
         let (radio, n) = {
             let mut state = self.shared.state.lock().unwrap();
+            if state.take_overs.by_agent.get(&agent).is_some_and(|a| a.failed.is_none() && (a.then.contains(&Then::End) || then.contains(&Then::End))) {
+                return Err(crate::choices::told("A takeover is already in progress."));
+            }
             let radio = state.radio_with_agent(&agent).ok_or_else(|| RadioError::gone("agent"))?;
             (radio, state.take_overs.start(&agent, then))
         };
@@ -184,6 +224,9 @@ impl Desk {
     pub(super) fn then(&self, agent: &str, then: Option<Vec<Then>>) {
         for then in then.into_iter().flatten() {
             match then {
+                Then::End => {
+                    if let Err(e) = self.end_agent(agent.to_string()) { self.shared.host.note(e.said(), NoteLevel::Error); }
+                }
                 Then::Send { outgoing } => {
                     // the computer that has it again is the one the message did not reach it on
                     let radio = self.senders_of(&outgoing).into_iter().find(|r| r.unsent_one(&outgoing).and_then(|o| o.undelivered).is_some_and(|u| u.missed().iter().any(|m| m.agent == agent)));
@@ -207,6 +250,24 @@ mod tests {
 
     fn agent(id: &str, held: bool, taking_over: Option<TakingOver>) -> ChatAgent {
         ChatAgent { renames: false, settings: 0, archived: false, hidden: false, reports_to: None, defined_as: None, gives_back: false, id: id.into(), callsign: id.into(), badge: String::new(), group: String::new(), team: String::new(), room: String::new(), number: String::new(), named: false, with_team: false, number_kept: String::new(), harness: "h".into(), waiting: true, state: AgentState::Idle, subagents: 0, doing: None, held, terminal: true, ends: false, stops: None, model: None, effort: None, reaches: held, take_over: !held, commands: 0, tasks: Vec::new(), taking_over, team_key: None, folder_key: None, team_colour: None, numbered_at: None }
+    }
+    #[test]
+    fn ending_requires_a_supported_session_and_a_successful_takeover() {
+        let mut a = agent("a", false, None);
+        assert_eq!(end_mode(&a), Some(DeskEndMode::TakeOver));
+        a.take_over = false;
+        assert_eq!(end_mode(&a), None);
+        a.ends = true;
+        assert_eq!(end_mode(&a), Some(DeskEndMode::Direct));
+        let mut t = TakeOvers::default();
+        let n = t.start("a", vec![Then::End]);
+        assert_eq!(t.answered("a", n, Ok(UNDER_WAY)), None);
+        assert!(t.roster(&[a]).is_empty());
+        assert_eq!(t.roster(&[agent("a", true, None)]), vec![("a".into(), vec![Then::End])]);
+        assert!(t.roster(&[agent("a", true, None)]).is_empty());
+        let n = t.start("a", vec![Then::End]);
+        t.timed_out("a", n);
+        assert!(t.roster(&[agent("a", true, None)]).is_empty());
     }
     fn send(id: &str) -> Then {
         Then::Send { outgoing: id.into() }

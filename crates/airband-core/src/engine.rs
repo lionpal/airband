@@ -382,7 +382,7 @@ pub struct AgentListed {
     /// It manages the agents that report to it (`AgentHead::manages`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub manages: bool,
-    /// What it is for: the first paragraph of its charter, short.
+    /// What it is for: a short sentence about its responsibility and intended outcome.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
     /// While it waits on his Allow: the id of the open line in his chat that asks, which a verdict answers.

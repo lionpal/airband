@@ -12,10 +12,10 @@ struct AgentsPage: View {
     @State private var wrong: String?
     @State private var working = false
     /// The agent whose own page is open, by name.
-    @State private var opened: String?
+    @State private var opened: [String] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $opened) {
             List {
                 Section {
                     if let page, page.agents.contains(where: { $0.state == .running }) {
@@ -45,7 +45,7 @@ struct AgentsPage: View {
                             Section {
                                 ForEach(team.agents, id: \.name) { agent in
                                     // the card is the button: no chevron beside it
-                                    Button { opened = agent.name } label: {
+                                    Button { opened.append(agent.name) } label: {
                                         AgentIDCard(card: agent.agentCard, colour: colour(of: team.name), state: (agent.state.words, agent.state.colour), size: agent.depth > 0 ? .helper : .whole)
                                             .padding(.leading, CGFloat(agent.depth) * 20)
                                     }
@@ -68,9 +68,9 @@ struct AgentsPage: View {
                     Section { ProgressView().frame(maxWidth: .infinity) }
                 }
             }
-            .navigationDestination(item: $opened) { name in
+            .navigationDestination(for: String.self) { name in
                 if let page, let agent = page.agents.first(where: { $0.name == name }) {
-                    AgentCard(agent: agent, workers: page.agents.filter { $0.reportsTo == agent.name }.map(\.name), reload: { await load() })
+                    AgentCard(agent: agent, workers: page.agents.filter { $0.reportsTo?.caseInsensitiveCompare(agent.name) == .orderedSame }, open: { opened.append($0) }, reload: { await load() })
                 }
             }
             .refreshable { await load() }
