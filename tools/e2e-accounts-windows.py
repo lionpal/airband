@@ -154,7 +154,7 @@ with Suite("accounts-windows") as s:
 
     with s.section("Saving, and listing"):
         sign_in("a@example.com", "t-a-1", "r-a-1")
-        saved = tower.run("accounts", "save")
+        saved = tower.run("accounts", "--tool", "claude-code", "save")
         s.check("the account signed in is saved", saved.returncode == 0, saved.stdout + saved.stderr)
         sealed = os.path.join(home, ".airband", "claude-code", "logins.sealed")
         s.check("sealed in airband's folder, never in the clear", os.path.isfile(sealed) and b"t-a-1" not in open(sealed, "rb").read() and b"r-a-1" not in open(sealed, "rb").read())
