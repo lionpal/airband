@@ -522,7 +522,7 @@ pub struct RunNow {
     pub from: Option<Sender>,
 }
 
-/// `POST /v1/agent/engine/worker`: an agent that manages others (`AgentHead::manages`) makes, changes or retires
+/// `POST /v1/agent/engine/worker`: an agent defined in memory makes, changes or retires
 /// one that reports to it: its whole file, or nothing to retire it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetWorker {

@@ -23,7 +23,7 @@ mod starting;
 use carry::*;
 use starting::*;
 pub(super) use carry::{being_taken_over, can_take_over, carried_as, carried_on, carry_on, carry_on_moved, holder_for, kept_for_take_over, take_over};
-pub(super) use starting::{New, start};
+pub(super) use starting::{New, ask_menu, start};
 pub(super) use keyboard::{after_keyboard, kept_at_keyboard};
 pub(super) use back::{Report, end_copies, give_back, gives_back, pass_on, say_back, sorted};
 pub(super) use crate::hold::NotStarted;
@@ -70,6 +70,35 @@ pub(super) fn holds(inner: &Inner, session: &str) -> bool {
 /// lists. One that speaks the Agent Client Protocol says for itself each time a session of its opens, and what
 /// it last said is what is offered; until the first of its agents has said, nothing is (what he names goes to
 /// the agent as he said it, and one it does not have is refused when it starts).
+/// How often the launchers whose agents say their own settings are asked what a new one can be set to, so a new
+/// agent is offered the tool's own list after a restart, on a computer none of its agents has run on, and when
+/// the tool adds a model.
+pub(super) const ASK_MENUS_EVERY: Duration = Duration::from_secs(12 * 3600);
+
+/// Keep what a launcher's agents said they can be set to, as if one had just opened.
+#[cfg(test)]
+pub(super) fn learn_menu(app: &App, name: &str, offers: airband_core::tools::Offers) {
+    learn(app, &mut app.change(), name, offers);
+}
+
+/// Ask every launcher whose agents say their own settings what a new one can be set to, when its tool is on this
+/// computer (its row's program is found): nothing is fetched for a tool he does not have.
+pub(super) async fn ask_menus(app: &Arc<App>) {
+    let path = crate::programs::own_path();
+    let names: Vec<String> = app
+        .cfg()
+        .launchers
+        .iter()
+        .filter(|(_, l)| l.says_its_settings() && crate::programs::found(&crate::adapters::row_says(&l.harness, airband_core::catalog::ToolKey::Program), &path).is_some())
+        .map(|(n, _)| n.clone())
+        .collect();
+    for name in names {
+        if let Err(why) = ask_menu(app, &name).await {
+            log(format!("{name}: could not ask what its agents can be set to: {why}"));
+        }
+    }
+}
+
 pub(super) fn offers(inner: &Inner, name: &str, launcher: &config::Launcher) -> airband_core::tools::Offers {
     if launcher.says_its_settings() { inner.menus.get(name).cloned().unwrap_or_default() } else { launcher.offers() }
 }

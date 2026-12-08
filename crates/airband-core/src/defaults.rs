@@ -214,9 +214,13 @@ pub struct DefaultRow {
     pub id: String,
     pub role: Role,
     pub name: String,
-    /// Empty when the tool lists them itself and none of its agents has run here yet.
+    /// Empty when the tool lists them itself and it has not been asked yet.
     #[serde(default)]
     pub choices: Vec<SettingChoice>,
+    /// The choice a new agent of the tool opens with when he sets none (the tool's own default), when the tool
+    /// said: shown with [`UNSET`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opens_with: Option<String>,
 }
 
 /// What a setting with no default is shown as: the tool decides.

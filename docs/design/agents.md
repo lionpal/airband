@@ -25,7 +25,7 @@ also = ["laptop"]                 # those that take it over, in order, while hom
 harness = "claude-code"           # its coding tool (the usual)
 session = "keep"                  # keep (one session of its own), fresh (a new one each run), or an agent's name
 reports_to = "owner"              # optional: another agent in memory, which gets what this one would tell the user
-manages = true                    # optional: it makes, changes and retires its own workers (set_worker)
+manages = true                    # optional: says it leads a team (every agent may make its own workers with set_worker)
 may = ["approve replies to merchants"]            # its card: what it decides on its own,
 asks = ["anything that costs money"]              # what it brings to the user first,
 never = ["promises a date", { says = "sends email itself", deny = ["mcp__gmail"] }]   # and what it never does
@@ -171,12 +171,13 @@ tell the user, whatever its tool, since every line an agent says passes through 
 - its other reports wait for the lead's next run, whatever runs it (`reports.<lead>`);
 - its chatter goes nowhere.
 
-A lead whose file says `manages = true` runs its own team. With `set_worker` it makes, changes and retires the
-agents that report to it, on whatever coding tool and model each job needs, and what it writes runs without a
-card: the user's Allow of the lead's file is the approval, given once. The tower knows which agent asks, so a
-file written into memory any other way waits for the user as always. A lead cannot change its own file, take
-over an agent that reports to another or to nobody, or make a worker that manages others. Each change is a quiet
-line in the user's chat, saying how many lines changed (opened, which), and an `agent.allowed` event, and the user can refuse or remove any of them.
+Every agent defined in memory can run its own team. With `set_worker` it makes, changes and retires the agents
+that report to it, on whatever coding tool and model each job needs, and what it writes runs without a card: the
+user's Allow of the root agent above them (the one that reports to nobody) is the approval, given once. Its
+workers can do the same for theirs. The tower knows which agent asks, so a file written into memory any other way
+waits for the user as always. An agent cannot change its own file or take over an agent that reports to another or
+to nobody, so making or changing a root agent always waits for the user. Each change is a quiet line in the
+user's chat, saying how many lines changed (opened, which), and an `agent.allowed` event, and the user can refuse or remove any of them.
 
 The worker's lines stay in the user's chat, quietly: they wake no phone and are not read out on a call, and the
 roster tells a radio whom each reports to, so it can show workers under their lead. Three things stay the
