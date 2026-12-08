@@ -220,6 +220,15 @@ impl Desk {
             None => Ok(()),
         }
     }
+    /// The recent conversation points its computer can restore. Blocks off the UI thread.
+    pub fn conversation_history(&self, agent: String) -> Result<airband_core::history::ConversationHistory, RadioError> {
+        self.agent_radio(&agent)?.conversation_history(agent)
+    }
+
+    pub fn continue_from(&self, agent: String, revision: String, point: String, action: airband_core::history::HistoryAction) -> Result<String, RadioError> {
+        self.agent_radio(&agent)?.continue_from(airband_core::history::ContinueFrom { agent: agent.into(), revision, point, action })
+    }
+
     /// Give an agent its computer runs back to a terminal of his own: its computer ends its copy once it is
     /// between turns, and answers with what carries the same session on in a terminal, for him to copy.
     /// Blocks: call it off the main thread.

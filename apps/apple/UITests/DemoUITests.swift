@@ -185,6 +185,17 @@ final class ChatUITests: DemoTestCase {
         XCTAssert(until(5) { (self.box.value as? String ?? "").contains("Half a thought") }, "what he typed is gone: \(box.value ?? "")")
     }
 
+    /// An agent's chat opens on its card: its name, what it is working on, its computer and its state.
+    func testAnAgentsChatOpensOnItsCard() {
+        openAgent()
+        let card = app.descendants(matching: .any)["agent-card"]
+        XCTAssert(card.waitForExistence(timeout: 10), "the agent's chat has no card at the top")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "agent-chat-card"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     func testKeyboardKeepsTheNewestMessageInView() {
         openAgent()
         // a chat taller than the screen: a few lines typed to the agent, each answered by the demo
@@ -298,8 +309,8 @@ final class AgentChipUITests: DemoTestCase {
 /// The list of agents opens where he left it: scrolled down, an agent picked, and opened again, it is still
 /// scrolled down, from the first frame.
 final class AgentsListUITests: DemoTestCase {
-    /// Beside Settings at the foot of the list, Agents opens his Agents page, with the Agent teams switch at its
-    /// top; Done closes it.
+    /// Beside Settings at the foot of the list, Agents opens his Agents page, with no switch for agent teams:
+    /// they are always on. Done closes it.
     func testAgentsBesideSettingsOpensTheAgentsPage() {
         launch()
         let open = app.buttons["Agents"]
@@ -308,9 +319,10 @@ final class AgentsListUITests: DemoTestCase {
         let page = app.buttons["open-agents-page"]
         XCTAssert(page.waitForExistence(timeout: 10), "there is no Agents button beside Settings")
         page.tap()
-        XCTAssert(app.switches["agents-page-switch"].waitForExistence(timeout: 10), "the Agents page has no Agent teams switch")
+        XCTAssert(app.navigationBars["Agents"].waitForExistence(timeout: 10), "the Agents page did not open")
+        XCTAssertFalse(app.switches["agents-page-switch"].exists, "the Agents page still has a switch for agent teams")
         app.buttons["Done"].tap()
-        XCTAssert(app.switches["agents-page-switch"].waitForNonExistence(timeout: 5), "Done did not close the Agents page")
+        XCTAssert(app.navigationBars["Agents"].waitForNonExistence(timeout: 5), "Done did not close the Agents page")
     }
 
     /// The Agents page's tree: the demo's lead with its two workers under it; tapped, the lead's full card, with

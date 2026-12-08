@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Rewind and fork through the radio routes of a real tower with an isolated native transcript."""
+import json
+import pathlib
+import sys
+import uuid
+
+from harness import Suite, until
+import wire
+
+
+with Suite("history") as suite:
+    project = pathlib.Path(suite.folder("workspace"))
+    document = project / "document.txt"
+    document.write_bytes(b"workspace contents")
+    launcher = {
+        "harness": "claude-code",
+        "argv": [sys.executable, "-c", "import sys; sys.stdin.read()"],
+        "held": {"by": "lines", "fresh": [], "resume": [], "line": "{text}"},
+    }
+    tower = suite.tower(station="history", launcher="fixture", launchers={"fixture": launcher})
+    for variable in ("AIRBAND_HELD", "AIRBAND_HELD_ID", "AIRBAND_INTERNAL"):
+        tower.env.pop(variable, None)
+    tower.write_config(port=wire.free_port())
+    tower.start()
+
+    def post(route, body):
+        return tower.http("POST", wire.path(route), body)
+
+    def get(route, query=""):
+        return tower.http("GET", wire.path(route) + query)
+
+    def roster():
+        return get("Feed", "?since=0")[1]["roster"]
+
+    status, made = post("Project", {"name": "workspace", "folder": str(project)})
+    suite.must("the fixture team opens", status == 200, made)
+    source = until(lambda: next((a["id"] for a in roster() if a.get("held")), None))
+    suite.must("its initial session is held", source, made)
+    created = {source}
+
+    def end_agents():
+        for ident in created:
+            post("End", {"agent": ident})
+
+    suite.on_end(end_agents)
+    folder = pathlib.Path(tower.home, ".claude", "projects", "fixture")
+    folder.mkdir(parents=True, exist_ok=True)
+    ids = [str(uuid.uuid4()) for _ in range(4)]
+    rows = [
+        {"uuid": ident, "sessionId": source, "parentUuid": ids[i-1] if i else None,
+         "type": "assistant" if i % 2 else "user", "message": {"stop_reason": "end_turn" if i % 2 else None,
+         "content": [{"type": "text", "text": f"fixture {i}"}]}}
+        for i, ident in enumerate(ids)
+    ]
+    original = folder / (source + ".jsonl")
+    raw = "".join(json.dumps(row) + "\n" for row in rows)
+    original.write_text(raw)
+    status, history = get("ConversationHistory", "?agent=" + source)
+    suite.must("the picker lists completed replies newest first", status == 200 and [p["id"] for p in history["points"]] == [ids[3], ids[1]], history)
+    selection = {"agent": source, "revision": history["revision"], "point": ids[1]}
+    suite.check("a stale revision is refused", post("ContinueFrom", {**selection, "action": "fork", "revision": "stale"})[0] != 200)
+    for action in ["fork", "rewind"]:
+        request = {**selection, "action": action}
+        status, done = post("ContinueFrom", request)
+        suite.must(action + " opens the continuation", status == 200, done)
+        created.add(done["agent"])
+        suite.check(action + " takes a repeated delivery only once", post("ContinueFrom", request) == (200, done))
+        status, new = get("ConversationHistory", "?agent=" + done["agent"])
+        suite.check(action + " keeps exactly the earlier reply", status == 200 and [p["preview"] for p in new["points"]] == ["fixture 1"], new)
+        old = next(a for a in roster() if a["id"] == source)
+        suite.check(action + " leaves the source in the requested state", bool(old.get("archived")) == (action == "rewind"))
+        suite.check(action + " preserves both original transcript and workspace", original.read_text() == raw and document.read_bytes() == b"workspace contents")

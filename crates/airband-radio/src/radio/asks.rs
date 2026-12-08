@@ -89,6 +89,12 @@ impl Radio {
     pub(crate) fn folders(&self, under: String) -> Result<airband_core::radio::Folders, RadioError> {
         Ok(self.link.call::<at::Folders>(None, &Nothing {}, &airband_core::radio::FoldersAsk { under })?)
     }
+    pub(crate) fn conversation_history(&self, agent: String) -> Result<airband_core::history::ConversationHistory, RadioError> {
+        Ok(self.link.call::<at::ConversationHistory>(None, &airband_core::commands::CommandsQuery { agent: agent.into() }, &Nothing {})?)
+    }
+    pub(crate) fn continue_from(&self, ask: airband_core::history::ContinueFrom) -> Result<String, RadioError> {
+        Ok(self.link.call::<at::ContinueFrom>(None, &Nothing {}, &ask)?.agent.into_string())
+    }
     /// The commands and skills an agent's tool takes, each with whether it runs from here. Blocks.
     pub(crate) fn commands(&self, agent: String) -> Result<airband_core::commands::Commands, RadioError> {
         Ok(self.link.call::<at::Commands>(None, &airband_core::commands::CommandsQuery { agent: agent.into() }, &Nothing {})?)

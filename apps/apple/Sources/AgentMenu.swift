@@ -10,6 +10,7 @@ struct AgentMenuButton<Look: View>: View {
     /// A choice that asks him first, until he answers.
     @State private var confirming: (setting: String, choice: DeskSettingChoice, ask: DeskConfirm)?
     @State private var ending = false
+    @State private var history = false
     @State private var taking: DeskMember?
     @State private var givenBack: DeskGivenBack?
     /// The name he is typing for it, while the box to rename it is open.
@@ -23,6 +24,9 @@ struct AgentMenuButton<Look: View>: View {
 
     var body: some View {
         Menu {
+            if menu.history {
+                Button { history = true } label: { Label("Rewind conversation…", systemImage: "arrow.uturn.backward") }
+            }
             ForEach(Array(menu.items.enumerated()), id: \.offset) { _, item in
                 switch item {
                 case .stop:
@@ -81,6 +85,7 @@ struct AgentMenuButton<Look: View>: View {
         .buttonStyle(.plain)
         .accessibilityLabel(callsign).accessibilityHint("Its menu")
         .accessibilityIdentifier("agent menu")
+        .sheet(isPresented: $history) { ConversationHistorySheet(agent: menu.agent) }
         .alert(confirming?.ask.title ?? "", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })) {
             Button(confirming?.ask.yes ?? "") {
                 if let c = confirming { model.setSetting(menu.agent, c.setting, c.choice.id, confirmed: true) }

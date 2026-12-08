@@ -12,6 +12,7 @@ use serde_json::Value;
 mod keys;
 pub(crate) use keys::Row;
 mod commands;
+mod history;
 mod inbox;
 mod moving;
 mod sessions;
@@ -576,6 +577,7 @@ impl crate::adapters::hooks::Kind for Hook {
 /// its keyboard, list its open sessions and take his words on their sockets, keep a transcript of each, switch
 /// between logins, and move a session to another of his computers.
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
+    history: Some(&history::HISTORY),
     hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: Some(questions), settled: Some(settled), runs_for: PERMISSION_HOOK_RUNS }) }),
     sessions: Some(&crate::adapters::Sessions { open: |_| open_in(&claude_home(), &running), worked: || worked_in(&claude_home()) }),
     socket: Some(&inbox::WAY),

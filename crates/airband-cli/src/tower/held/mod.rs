@@ -18,6 +18,7 @@ use edges::holder::{say, socket, status};
 mod back;
 mod carry;
 mod keyboard;
+pub(super) mod history;
 mod starting;
 #[cfg(test)]
 use carry::*;
@@ -122,15 +123,11 @@ pub(super) async fn tell(app: &Arc<App>, id: &str, text: &str, lines: &[String])
     Ok(())
 }
 async fn told_under(app: &Arc<App>, id: &str, text: &str, receipt: &str) -> Result<(), String> {
-    let kept = app.read().kept_held(id).ok_or_else(|| Say::NoLongerHeld.said())?;
-    let words = || crate::hold::Tell::Say(text.to_string(), receipt.to_string());
-    if tell_holder(&kept, words()).await.is_ok() {
-        return Ok(());
-    }
-    // its holder has gone: carry the session on, then say it. One at a time: another delivery may have
-    // started it again while this one waited, and then it is only told
+    // Replacing or reviving its holder and delivering a turn are one at a time.
     let reviving = app.reviving.one_at_a_time(id);
     let _one = reviving.lock().await;
+    let kept = app.read().kept_held(id).ok_or_else(|| Say::NoLongerHeld.said())?;
+    let words = || crate::hold::Tell::Say(text.to_string(), receipt.to_string());
     if tell_holder(&kept, words()).await.is_ok() {
         return Ok(());
     }

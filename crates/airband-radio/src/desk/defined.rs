@@ -404,6 +404,8 @@ fn demo_agents() -> DefinedAgents {
         agent("shop research", Some("watchdog"), "Finds why a slow shop is slow.", DefinedState::Running, 360),
         agent("shop outreach", Some("watchdog"), "Drafts notes to store owners.", DefinedState::Paused, 1440),
     ]);
+    let cards: Vec<DeskAgentCard> = agents.iter().map(|a| super::agent_card::of_defined(a, &agents)).collect();
+    let agents = agents.into_iter().zip(cards).map(|(a, agent_card)| DefinedAgent { agent_card, ..a }).collect();
     DefinedAgents { on: true, known: true, agents }
 }
 

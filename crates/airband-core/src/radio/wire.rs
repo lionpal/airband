@@ -202,6 +202,9 @@ pub mod at {
         Tools: Post "/v1/radio/tools", Nothing, UsesTools => Done;
         Brief: Post "/v1/radio/brief", Nothing, SummaryBrief => Done;
         ForPhone: Post "/v1/radio/for-phone", Nothing, crate::radio::ForPhone => Done;
+        /// Earlier replies from which a held session can continue.
+        ConversationHistory: Get "/v1/radio/history", crate::commands::CommandsQuery, Nothing => crate::history::ConversationHistory;
+        ContinueFrom: Post "/v1/radio/history/continue", Nothing, crate::history::ContinueFrom => crate::history::Continued;
         /// The commands and skills an agent's tool takes, each with whether it can be run from here.
         Commands: Get "/v1/radio/commands", crate::commands::CommandsQuery, Nothing => crate::commands::Commands;
         /// New in `airband.radio/9`: an agent's settings, each with what it is now, what it can be and how it changes.

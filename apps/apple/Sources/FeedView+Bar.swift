@@ -73,7 +73,7 @@ extension FeedView {
                     HStack(spacing: 5) {
                         Text("to")
                         if let badge = to.badge {
-                            Badge(text: badge, colour: to.colour, size: 16)
+                            Badge(text: badge, colour: to.colour, size: 16, agent: aimedAgent)
                         } else {
                             RoundedRectangle(cornerRadius: 3).fill(Palette.team(to.colour)).frame(width: 10, height: 10)
                         }
@@ -94,12 +94,16 @@ extension FeedView {
                     .overlay(alignment: .topTrailing) {
                         if model.view.commands == nil, model.view.mentions == nil, !showQuick {
                             HStack(spacing: 8) {
-                                // back to talking: what he typed stays in the box, and what he says goes after it
-                                Button(action: backToTalking) {
-                                    RoundIcon("mic.fill", side: 44, glyph: 17, weight: .semibold)
+                                // back to talking: what he typed stays in the box, and what he says goes after it.
+                                // Only with the keyboard up and words in the box: with none, the send button is
+                                // the microphone already
+                                if typing && !draft.isBlank {
+                                    Button(action: backToTalking) {
+                                        RoundIcon("mic.fill", side: 44, glyph: 17, weight: .semibold)
+                                    }
+                                    .buttonStyle(.plain).disabled(waitingForEars).transition(.opacity)
+                                    .accessibilityLabel("Talk, and add it to what you typed").accessibilityIdentifier("back-to-talking")
                                 }
-                                .buttonStyle(.plain).disabled(waitingForEars)
-                                .accessibilityLabel("Talk, and add it to what you typed").accessibilityIdentifier("back-to-talking")
                                 // a Mac has no keyboard on screen to put down
                                 #if os(iOS)
                                 if typing {
@@ -150,13 +154,18 @@ extension FeedView {
         .animation(.easeOut(duration: 0.15), value: atEnd)
         .onChange(of: model.picked) { _, id in if id != nil && typingOpen { typing = true } }
         // the core reads the box: what it holds, and who it is for, decide the list above it
-        .onChange(of: draft) { _, text in model.desk.typing(text: text, agent: aimedAgent) }
+        .onChange(of: draft) { _, text in
+            model.desk.typing(text: text, agent: aimedAgent)
+            UserDefaults.standard.set(text, forKey: Self.keptDraft)
+        }
         .onChange(of: aimedAgent) { _, agent in model.desk.typing(text: draft, agent: agent) }
         // what he said before he moved to the keyboard, made out: after what he has typed since, and then the
         // core lets go of its recording
         .onChange(of: model.view.composer.intoBox) { _, words in takeIntoBox(words) }
         // his words go to an agent as the chat opens: its list is asked for then, so it is here when he types "/"
         .onAppear {
+            // what he had typed when the app was last closed, back in the box
+            if draft.isEmpty, !model.view.demo, let kept = UserDefaults.standard.string(forKey: Self.keptDraft), !kept.isEmpty { draft = kept }
             model.desk.typing(text: draft, agent: aimedAgent)
             takeIntoBox(model.view.composer.intoBox)
         }
@@ -179,6 +188,9 @@ extension FeedView {
         typingOpen = true
         typing = true
     }
+
+    /// Where what he typed and has not sent is kept on the phone.
+    static let keptDraft = "kept-draft"
 
     /// From the box back to talking: the keyboard goes down and the microphone opens. What he typed stays in the
     /// box (`draft` is not touched), and what he says is added after it when he comes back to it.
@@ -366,7 +378,7 @@ extension FeedView {
             HStack(spacing: 6) {
                 // whoever it will go to, with its badge, when that is settled
                 if model.view.composer.showsTo, let agent = aimedAgent, let badge = model.badge(of: agent) {
-                    Badge(text: badge.0, colour: badge.1, size: 16)
+                    Badge(text: badge.0, colour: badge.1, size: 16, agent: agent)
                 }
                 Text(statusLine ?? " ").font(.system(size: 14, weight: .medium)).foregroundStyle(statusLine == nil ? Palette.quiet : Palette.soft)
             }
@@ -379,7 +391,7 @@ extension FeedView {
             if let aim = model.view.composer.to {
                 HStack(spacing: 5) {
                     Text("to")
-                    if let agent = aimedAgent, let badge = model.badge(of: agent) { Badge(text: badge.0, colour: badge.1, size: 16) }
+                    if let agent = aimedAgent, let badge = model.badge(of: agent) { Badge(text: badge.0, colour: badge.1, size: 16, agent: agent) }
                     Text(aim)
                 }
                 .font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.soft)

@@ -25,6 +25,7 @@ impl Fetched {
 /// The menu for one agent.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct DeskAgentMenu {
+    pub history: bool,
     pub agent: String,
     pub items: Vec<DeskMenuItem>,
     /// He put it away: its chat is shown to read, with nothing to say to it until he brings it back.
@@ -118,10 +119,10 @@ pub(super) fn menu(agent: &ChatAgent, can_stop: bool, settings: Option<&AgentSet
                 items.push(DeskMenuItem::End);
             }
         }
-        return DeskAgentMenu { agent: agent.id.clone(), items, archived: false, hidden: true };
+        return DeskAgentMenu { history: false, agent: agent.id.clone(), items, archived: false, hidden: true };
     }
     if agent.archived {
-        return DeskAgentMenu { agent: agent.id.clone(), items: vec![DeskMenuItem::Unarchive], archived: true, hidden: false };
+        return DeskAgentMenu { history: false, agent: agent.id.clone(), items: vec![DeskMenuItem::Unarchive], archived: true, hidden: false };
     }
     let mut items = Vec::new();
     if can_stop && online {
@@ -165,7 +166,7 @@ pub(super) fn menu(agent: &ChatAgent, can_stop: bool, settings: Option<&AgentSet
     if agent.ends && online {
         items.push(DeskMenuItem::End);
     }
-    DeskAgentMenu { agent: agent.id.clone(), items, archived: false, hidden: false }
+    DeskAgentMenu { history: online && settings.is_some_and(|s| s.history), agent: agent.id.clone(), items, archived: false, hidden: false }
 }
 
 impl State {
@@ -203,7 +204,7 @@ pub(super) fn due(shared: &Arc<Shared>) {
     let shared = shared.clone();
     std::thread::spawn(move || {
         // a computer that does not have them (an older airband) shows none: nothing is made up
-        let got = radio.agent_settings(id.clone()).unwrap_or_else(|_| AgentSettings { agent: id.clone().into(), settings: Vec::new() });
+        let got = radio.agent_settings(id.clone()).unwrap_or_else(|_| AgentSettings { history: false, agent: id.clone().into(), settings: Vec::new() });
         shared.state.lock().unwrap().fetched.0.insert(id, (rev, got));
         shared.host.changed();
     });
@@ -286,6 +287,7 @@ mod tests {
     fn settings(changes: Changes) -> AgentSettings {
         let choice = |id: &str, widest: bool| SettingChoice { id: id.into(), name: id.into(), widest };
         AgentSettings {
+            history: false,
             agent: "a1".into(),
             settings: vec![
                 Setting { id: "model".into(), role: Role::Model, name: "Model".into(), now: Some("big".into()), shown: Some("Big".into()), choices: vec![choice("big", false), choice("small", false)], changes },

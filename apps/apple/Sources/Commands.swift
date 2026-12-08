@@ -120,7 +120,7 @@ private struct AgentTag: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            Badge(text: agent.badge, colour: agent.colour, size: 16)
+            Badge(text: agent.badge, colour: agent.colour, size: 16, agent: agent.id)
             Text(agent.callsign).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.soft).lineLimit(1)
         }
         .fixedSize()
@@ -142,7 +142,7 @@ struct MentionList: View {
                 ForEach(list.items, id: \.agent.id) { m in
                     Button { pick(m) } label: {
                         HStack(spacing: 10) {
-                            Badge(text: m.agent.badge, colour: m.agent.colour, size: 24)
+                            Badge(text: m.agent.badge, colour: m.agent.colour, size: 24, agent: m.agent.id)
                             Text(m.agent.callsign).font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
                             Spacer(minLength: 8)
                         }

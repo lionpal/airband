@@ -165,6 +165,19 @@ pub struct Client {
     agent: ureq::Agent,
 }
 
+// The system resolver can return an untyped I/O error for a missing hostname. At
+// this point no connection was made, so trying the relay cannot repeat the request.
+#[derive(Debug)]
+struct SystemResolver;
+impl ureq::unversioned::resolver::Resolver for SystemResolver {
+    fn resolve(&self, uri: &ureq::http::Uri, config: &ureq::config::Config, timeout: ureq::unversioned::transport::NextTimeout) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        ureq::unversioned::resolver::DefaultResolver::default().resolve(uri, config, timeout).map_err(|error| match error {
+            ureq::Error::Io(_) => ureq::Error::HostNotFound,
+            other => other,
+        })
+    }
+}
+
 impl Client {
     /// One that gives up after `timeout`.
     pub fn new(timeout: Duration) -> Client {
@@ -173,7 +186,10 @@ impl Client {
     /// For an address that may not be there at all (his computer's, on a network he may have left): it gives up
     /// on making the connection after `connect`, so finding that out costs a moment and not a minute.
     pub fn quick(timeout: Duration, connect: Duration) -> Client {
-        Client { agent: ureq::Agent::config_builder().timeout_global(Some(timeout)).timeout_connect(Some(connect)).http_status_as_error(false).build().into() }
+        // A redirect means this address received the request. A DNS failure at its
+        // redirect destination must never make a caller replay the original request.
+        let config = ureq::Agent::config_builder().timeout_global(Some(timeout)).timeout_connect(Some(connect)).max_redirects(0).http_status_as_error(false).build();
+        Client { agent: ureq::Agent::with_parts(config, ureq::unversioned::transport::DefaultConnector::default(), SystemResolver) }
     }
     /// For a download that may take as long as it takes: it gives up only on making the connection after
     /// `connect`, or on hearing nothing back for `first` once it is made.
@@ -408,6 +424,14 @@ mod tests {
         assert!(matches!(client.send(Ask::get("http://10.255.255.1:9/")), Err(Error::NotThere)));
         // nor is a name that is not found, on every system
         assert!(matches!(client.send(Ask::get("http://no-such-computer.invalid:9/")), Err(Error::NotThere)));
+    }
+
+    #[test]
+    fn a_direct_address_that_received_a_post_is_never_reported_as_unreached_on_redirect() {
+        let (at, received) = answering("HTTP/1.1 303 See Other\r\nlocation: http://no-such-computer.invalid/\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+        let client = Client::quick(Duration::from_secs(5), Duration::from_millis(300));
+        assert_eq!(client.send(Ask::post(at)).unwrap().status().as_u16(), 303);
+        assert!(received.join().unwrap().starts_with("POST "));
     }
 
     #[test]
