@@ -11,6 +11,8 @@ struct AgentsPage: View {
     /// What went wrong pausing them all, or running them again, while it is shown.
     @State private var wrong: String?
     @State private var working = false
+    /// The agent whose own page is open, by name.
+    @State private var opened: String?
 
     var body: some View {
         NavigationStack {
@@ -42,14 +44,15 @@ struct AgentsPage: View {
                         ForEach(Self.teams(page.agents, team: team(of:)), id: \.name) { team in
                             Section {
                                 ForEach(team.agents, id: \.name) { agent in
-                                    NavigationLink {
-                                        AgentCard(agent: agent, workers: page.agents.filter { $0.reportsTo == agent.name }.map(\.name), reload: { await load() })
-                                    } label: {
+                                    // the card is the button: no chevron beside it
+                                    Button { opened = agent.name } label: {
                                         AgentIDCard(card: agent.agentCard, colour: colour(of: team.name), state: (agent.state.words, agent.state.colour), size: agent.depth > 0 ? .helper : .whole)
                                             .padding(.leading, CGFloat(agent.depth) * 20)
                                     }
+                                    .buttonStyle(.plain)
+                                    // flush with the page's other rows, as wide as they are
                                     .listRowBackground(Color.clear).listRowSeparator(.hidden)
-                                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 12))
+                                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                                 }
                             } header: {
                                 if !team.name.isEmpty {
@@ -63,6 +66,11 @@ struct AgentsPage: View {
                     }
                 } else {
                     Section { ProgressView().frame(maxWidth: .infinity) }
+                }
+            }
+            .navigationDestination(item: $opened) { name in
+                if let page, let agent = page.agents.first(where: { $0.name == name }) {
+                    AgentCard(agent: agent, workers: page.agents.filter { $0.reportsTo == agent.name }.map(\.name), reload: { await load() })
                 }
             }
             .refreshable { await load() }
