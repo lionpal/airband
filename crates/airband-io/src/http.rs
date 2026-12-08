@@ -163,20 +163,36 @@ pub struct Client {
     agent: ureq::Agent,
 }
 
+// The system resolver can return an untyped I/O error for a missing hostname. At
+// this point no connection was made, so trying the relay cannot repeat the request.
+#[derive(Debug)]
+struct SystemResolver;
+impl ureq::unversioned::resolver::Resolver for SystemResolver {
+    fn resolve(&self, uri: &ureq::http::Uri, config: &ureq::config::Config, timeout: ureq::unversioned::transport::NextTimeout) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        ureq::unversioned::resolver::DefaultResolver::default().resolve(uri, config, timeout).map_err(|error| match error {
+            ureq::Error::Io(_) => ureq::Error::HostNotFound,
+            other => other,
+        })
+    }
+}
+
 impl Client {
+    fn configured(config: ureq::config::Config) -> Client {
+        Client { agent: ureq::Agent::with_parts(config, ureq::unversioned::transport::DefaultConnector::default(), SystemResolver) }
+    }
     /// One that gives up after `timeout`.
     pub fn new(timeout: Duration) -> Client {
-        Client { agent: ureq::Agent::config_builder().timeout_global(Some(timeout)).http_status_as_error(false).build().into() }
+        Self::configured(ureq::Agent::config_builder().timeout_global(Some(timeout)).http_status_as_error(false).build())
     }
     /// For an address that may not be there at all (his computer's, on a network he may have left): it gives up
     /// on making the connection after `connect`, so finding that out costs a moment and not a minute.
     pub fn quick(timeout: Duration, connect: Duration) -> Client {
-        Client { agent: ureq::Agent::config_builder().timeout_global(Some(timeout)).timeout_connect(Some(connect)).http_status_as_error(false).build().into() }
+        Self::configured(ureq::Agent::config_builder().timeout_global(Some(timeout)).timeout_connect(Some(connect)).http_status_as_error(false).build())
     }
     /// For a download that may take as long as it takes: it gives up only on making the connection after
     /// `connect`, or on hearing nothing back for `first` once it is made.
     pub fn download(connect: Duration, first: Duration) -> Client {
-        Client { agent: ureq::Agent::config_builder().timeout_connect(Some(connect)).timeout_recv_response(Some(first)).http_status_as_error(false).build().into() }
+        Self::configured(ureq::Agent::config_builder().timeout_connect(Some(connect)).timeout_recv_response(Some(first)).http_status_as_error(false).build())
     }
     /// Send `ask`. An error is only a place that could not be reached, or a body that could not be written.
     pub fn send(&self, ask: Ask) -> Result<Response, Error> {
