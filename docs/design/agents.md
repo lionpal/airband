@@ -51,6 +51,18 @@ hours..."): the agent the user is talking to drafts the file. Nothing in a new o
 user allows that version on a card on their phone, by its home computer. The card shows the whole file. A lead
 is just an agent whose charter says it oversees others. There can be several.
 
+### Creating a named agent
+
+From a chat, the user can ask for a new named agent and refer to work in that conversation. The new
+agent gets its own session. Its charter carries the project and responsibility it needs. It reports
+to the user unless they ask for a worker. From the Agents page on Apple and Android, New named agent opens a fresh
+creation chat. The user can give a brief there or start with the microphone in the chat.
+
+The agent drafting the card looks for the tools that job needs. A server listed in a coding tool's
+settings is a candidate. A small read-only check in the intended environment establishes what it can
+reach. The agent asks about a target or permission when the answer would change the job. A clear
+brief goes straight to the usual Allow card.
+
 ### Kept on by the agent you are talking to
 
 Most ongoing work starts in a conversation: "check the checkout issue again tomorrow." The agent offers, in one

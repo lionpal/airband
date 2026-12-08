@@ -231,6 +231,12 @@ pub(super) async fn launch(app: &Arc<App>, place: &Place, idea: &Idea) -> Result
 /// The same, by the launcher he chose when asked which.
 #[expect(clippy::result_large_err, reason = "either way it is the answer he is given, made once and handed on whole")]
 pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Option<&LauncherId>) -> Result<Reply, Reply> {
+    launch_showing(app, place, idea, by, &idea.task).await
+}
+
+/// A creation chat receives instructions too. Only the user's brief belongs in their feed.
+#[expect(clippy::result_large_err, reason = "either way it is the answer he is given, made once and handed on whole")]
+pub(super) async fn launch_showing(app: &Arc<App>, place: &Place, idea: &Idea, by: Option<&LauncherId>, shown: &str) -> Result<Reply, Reply> {
     let task = idea.task.as_str();
     let say = |s: String| reply(s, false);
     let (project, cwd) = (place.name.as_str(), place.folder.clone());
@@ -280,8 +286,8 @@ pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Op
     };
     // as its tool takes them
     let (model_id, effort_id) = (model.as_ref().map(|c| c.id.clone()), effort.as_ref().map(|c| c.id.clone()));
-    let launching = |said: String| Reply {
-        effect: Some(Box::new(Effect::Launching(Launching { team: project.to_string(), model: model_id.clone(), effort: effort_id.clone(), task: !task.is_empty() }))),
+    let launching = |said: String, agent: Option<String>| Reply {
+        effect: Some(Box::new(Effect::Launching(Launching { agent, team: project.to_string(), model: model_id.clone(), effort: effort_id.clone(), task: !task.is_empty() }))),
         ..say(said)
     };
     let (model, effort) = (model.map(|c| c.name), effort.map(|c| c.name));
@@ -298,12 +304,12 @@ pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Op
         return match held::start(app, &named, &cwd, started_with, task, &line).await {
             Ok(id) if task.is_empty() => {
                 log(format!("started {} by {named}{with}, held by the tower, with nothing to do yet", short_id(&id)));
-                Ok(launching(format!("A new agent is ready in {project}{with}.")))
+                Ok(launching(format!("A new agent is ready in {project}{with}."), Some(id)))
             }
             Ok(id) => {
                 // the task is his words: the log has its length only
                 log(format!("started {} by {named}{with}, held by the tower, with a task of {} characters", short_id(&id), task.chars().count()));
-                Ok(launching(launched(app, place, &with, task, Some(id), line)))
+                Ok(launching(launched(app, place, &with, shown, Some(id.clone()), line), Some(id)))
             }
             Err(why) => {
                 log(format!("a launch by {named} did not start: {why}"));
@@ -328,7 +334,7 @@ pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Op
         Ok(out) if out.status.success() => {
             log(format!("launched by {named}{with}, with a task of {} characters", task.chars().count()));
             // handed off to a program of its own: nothing says which agent it becomes when it reports in
-            Ok(launching(launched(app, place, &with, task, None, line)))
+            Ok(launching(launched(app, place, &with, shown, None, line), None))
         }
         Ok(out) => {
             // what it wrote can hold its command line, and so his task: neither the log nor he is given it

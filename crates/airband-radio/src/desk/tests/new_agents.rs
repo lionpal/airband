@@ -213,3 +213,24 @@ fn a_default_for_a_tool_only_one_computer_starts_shows_and_stays_set() {
     }
     desk.stop();
 }
+
+#[test]
+fn a_named_agent_brief_starts_a_separate_chat_and_returns_its_session() {
+    use airband_core::radio::{Effect, Launching, Reply};
+
+    let dir = temp("creation-chat");
+    let (computer, _) = tower("laptop");
+    computer.makes::<at::NewAgent>(|ask| {
+        assert_eq!(ask.said.as_deref(), Some("Watch checkout"));
+        assert!(ask.change.is_none());
+        Ok(Reply {
+            effect: Some(Box::new(Effect::Launching(Launching { agent: Some("builder".into()), team: "agents".into(), model: None, effort: None, task: true }))),
+            ..Reply::default()
+        })
+    });
+    let desk = desk_with(&dir, vec![(link(1), computer)]);
+    desk.set_links(vec![link(1)]);
+    page(&desk);
+    assert_eq!(desk.start_named_agent_chat(None, Some("Watch checkout".into())).unwrap().as_deref(), Some("builder"));
+    desk.stop();
+}

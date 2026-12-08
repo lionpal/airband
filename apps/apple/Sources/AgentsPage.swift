@@ -7,6 +7,8 @@ struct AgentsPage: View {
     @EnvironmentObject var model: RadioModel
     @Environment(\.dismiss) private var dismiss
     @State private var page: DefinedAgents?
+    @State private var creating = false
+    @State private var brief = ""
     @State private var loading = false
     /// What went wrong pausing them all, or running them again, while it is shown.
     @State private var wrong: String?
@@ -18,6 +20,22 @@ struct AgentsPage: View {
         NavigationStack(path: $opened) {
             List {
                 Section {
+                    if page?.known == true && !model.view.demo {
+                        DisclosureGroup("New named agent", isExpanded: $creating) {
+                            TextField("What should this agent do?", text: $brief, axis: .vertical)
+                                .disabled(working)
+                            if model.view.severalComputers && model.view.mainComputer == nil {
+                                Menu("Open creation chat on…") {
+                                    ForEach(model.view.stations, id: \.id) { computer in
+                                        Button(computer.name) { create(on: computer.id) }
+                                    }
+                                }.disabled(working)
+                            } else {
+                                Button("Open creation chat") { create(on: model.view.mainComputer) }
+                                    .disabled(working)
+                            }
+                        }
+                    }
                     if let page, page.agents.contains(where: { $0.state == .running }) {
                         Button("Pause all") { all(paused: true) }.disabled(working)
                     } else if let page, page.agents.contains(where: { $0.state == .paused }) {
@@ -116,6 +134,28 @@ struct AgentsPage: View {
     /// A team's colour, as the agents list gives it, by the team's name.
     private func colour(of team: String) -> UInt8? {
         model.view.rooms.first { $0.name == team }?.colour
+    }
+
+    private func create(on computer: String?) {
+        guard let desk = model.desk, !working else { return }
+        working = true
+        wrong = nil
+        let said = brief.trimmingCharacters(in: .whitespacesAndNewlines)
+        model.ask("The creation chat did not start.", {
+            try desk.startNamedAgentChat(computer: computer, said: said.isEmpty ? nil : said)
+        }) { result, failed in
+            working = false
+            if let failed {
+                wrong = failed
+                return
+            }
+            let chat = result ?? nil
+            model.look(agent: chat)
+            model.showAgentsPage = false
+            if chat == nil {
+                model.notice = .warning("Open the new agent’s first message to continue.")
+            }
+        }
     }
 
     /// Every running agent paused, or every paused one run again: each told in turn, the page read again after.

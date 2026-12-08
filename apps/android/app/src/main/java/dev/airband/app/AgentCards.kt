@@ -68,11 +68,28 @@ internal fun DefinedAgentsDialog(radio: Radio, close: () -> Unit) {
     var selected by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var creating by remember { mutableStateOf(false) }
+    var brief by remember { mutableStateOf("") }
     var revision by remember { mutableIntStateOf(0) }
     LaunchedEffect(revision) { radio.fetch({ radio.desk.definedAgents() }) { result, problem -> page = result; error = problem } }
     var file by remember(selected) { mutableStateOf<DefinedFile?>(null) }
     val agents = page?.agents.orEmpty()
     val detail = agents.find { it.name == selected }
+    fun create(computer: String?) {
+        if (busy) return
+        busy = true
+        val said = brief.trim().ifEmpty { null }
+        radio.fetch({ radio.desk.startNamedAgentChat(computer, said) }) { chat, problem ->
+            busy = false
+            if (problem != null) error = problem
+            else {
+                close()
+                radio.showAgents(false)
+                radio.look(agent = chat)
+                if (chat == null) radio.tell("Open the new agent’s first message to continue.", NoteLevel.WARNING)
+            }
+        }
+    }
     fun pause(names: List<String>, paused: Boolean) {
         busy = true
         radio.work({ names.forEach { radio.desk.pauseDefined(it, paused) } }) { problem ->
@@ -121,6 +138,19 @@ internal fun DefinedAgentsDialog(radio: Radio, close: () -> Unit) {
                 }
                 detail.agent?.let { id -> TextButton(onClick = { close(); radio.showAgents(false); radio.look(agent = id) }) { Text("Open chat") } }
             } else {
+                val view = radio.view
+                if (page?.known == true && view != null && !view.demo) item {
+                    if (!creating) TextButton(onClick = { creating = true }) { Text("New named agent") }
+                    else Column {
+                        OutlinedTextField(value = brief, onValueChange = { brief = it }, enabled = !busy,
+                            label = { Text("What should this agent do?") })
+                        if (view.severalComputers && view.mainComputer == null) {
+                            view.stations.forEach { computer ->
+                                TextButton(enabled = !busy, onClick = { create(computer.id) }) { Text("Open chat on " + computer.name) }
+                            }
+                        } else TextButton(enabled = !busy, onClick = { create(view.mainComputer) }) { Text("Open creation chat") }
+                    }
+                }
                 if (agents.isEmpty()) item { Text(if (page?.known == true) "No agents are defined in memory yet." else "Update airband on your computers to see your agents here.") }
                 val pauseAll = agents.any { it.state == DefinedState.RUNNING }
                 val affected = agents.filter { it.state == if (pauseAll) DefinedState.RUNNING else DefinedState.PAUSED }

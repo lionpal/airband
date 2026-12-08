@@ -515,6 +515,9 @@ pub enum Effect {
 /// A new agent that is starting.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Launching {
+    /// The new session when the launcher returns its id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     /// The team it starts in, by the name it is called.
     pub team: String,
     /// The model and the effort it was asked to run on, each by its tool's own id; nothing for the tool's own.

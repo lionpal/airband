@@ -310,6 +310,11 @@ impl Desk {
         DefinedAgents { on, known, agents }
     }
 
+    /// Start a fresh creation chat on one computer. Older towers may return no session id.
+    pub fn start_named_agent_chat(&self, computer: Option<String>, said: Option<String>) -> Result<Option<String>, RadioError> {
+        self.station_radio(computer.map(StationId::new).as_ref())?.start_named_agent_chat(said)
+    }
+
     /// One agent's file, whole, and its notes, from the first computer that has it. Blocks.
     pub fn defined_file(&self, name: String) -> Result<DefinedFile, RadioError> {
         let mut last = RadioError::gone("agent");

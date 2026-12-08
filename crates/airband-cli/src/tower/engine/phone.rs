@@ -105,11 +105,12 @@ pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engin
         (Some(change), Some(said)) => format!("{BUILDER}{change}\nThe user said: {said}"),
         (Some(change), None) => format!("{BUILDER}{change}"),
         (None, Some(said)) => format!("{BUILDER}\nThe user said: {said}"),
-        (None, None) => format!("{BUILDER}\nThe user has not said anything yet: start by looking, then greet them with your proposals."),
+        (None, None) => format!("{BUILDER}\nThe user has not said anything yet: ask just “What should this agent do?” and wait for their brief."),
     };
     let place = crate::tower::teams::Place { name: AGENTS_TEAM.into(), folder: folder.to_string_lossy().into_owned() };
     let idea = crate::tower::launch::Idea { project: Some(place.clone()), task, ..Default::default() };
-    match crate::tower::launch::launch(app, &place, &idea).await {
+    let shown = said.unwrap_or(if ask.change.is_some() { "Change named agent" } else { "New named agent" });
+    match crate::tower::launch::launch_showing(app, &place, &idea, None, shown).await {
         Ok(reply) | Err(reply) => reply,
     }
 }

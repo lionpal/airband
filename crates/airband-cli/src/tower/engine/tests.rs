@@ -551,6 +551,21 @@ async fn new_agent_starts_a_chat_that_helps_him_hand_off_work_or_says_why_not() 
     assert!(reply.say.contains("no agent called gone"), "{}", reply.say);
 }
 
+/// The launcher gets the creation instructions. The user's feed keeps only their brief.
+#[cfg(unix)]
+#[tokio::test]
+async fn new_agent_starts_a_chat_with_the_brief_and_keeps_the_instructions_out_of_the_feed() {
+    let (app, _) = tower("creation-brief", serde_json::json!({
+        "launcher": "helper",
+        "launchers": { "helper": { "harness": "test", "argv": ["sh", "-c", "case \"$1\" in *'read-only check'*'Watch checkout') exit 0;; *) exit 1;; esac", "sh", "{task}"] } }
+    }));
+    let reply = phone::new_agent(&app, airband_core::engine::NewAgent { said: Some("Watch checkout".into()), change: None }).await;
+    assert!(matches!(reply.effect.as_deref(), Some(airband_core::radio::Effect::Launching(_))), "{}", reply.say);
+    let inner = app.read();
+    assert!(inner.log.iter().any(|line| line.his && line.full == "Watch checkout"));
+    assert!(inner.log.iter().all(|line| !line.full.contains("read-only check")));
+}
+
 /// His picture for an agent: a JPEG, kept in its folder in memory, listed by version, given back whole, and passed
 /// to another computer byte for byte with the rest of memory. Anything else is refused, and none takes it away.
 #[tokio::test(flavor = "multi_thread")]
