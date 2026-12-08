@@ -101,7 +101,7 @@ private struct GridBox: View {
         let lines = model.desk.recent(agent: agent.id, last: Self.lines)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Badge(text: agent.badge, colour: colour, size: 22)
+                Badge(text: agent.badge, colour: colour, size: 22, agent: agent.id)
                 Text(agent.callsign).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                 Spacer(minLength: 4)
                 StateDot(state: agent.state)

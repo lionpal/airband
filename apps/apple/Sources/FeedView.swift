@@ -5,8 +5,9 @@ import UIKit
 
 struct FeedView: View {
     @EnvironmentObject var model: RadioModel
-    // what he typed and has not sent: kept with the window, so the system closing the app in the background does not lose it
-    @SceneStorage("draft") var draft = ""
+    /// What he typed and has not sent. Also written to the phone as it changes ([`FeedView.keptDraft`]), so the
+    /// system closing the app in the background does not lose it.
+    @State var draft = ""
     /// What the box held when he closed the list of commands or agents with Escape: the list stays closed until
     /// he types on.
     @State var listsClosedAt: String?
@@ -448,7 +449,9 @@ struct FeedView: View {
             .scrollDismissesKeyboard(.interactively)
             // the one swipe from the left edge: back, wherever there is a back arrow to go back with; on the view
             // of everyone, where there is none, it pulls the list of agents open under his finger (`drawer`)
-            .simultaneousGesture(DragGesture(minimumDistance: 20, coordinateSpace: .global).updating($edgeSwiping) { _, on, _ in on = true }.onChanged { g in
+            .simultaneousGesture(DragGesture(minimumDistance: 20, coordinateSpace: .global).updating($edgeSwiping) { g, on, _ in
+                if g.startLocation.x < Drawer.edge && (g.translation.width > abs(g.translation.height) || backDrag > 0 || drawerDrag > 0) { on = true }
+            }.onChanged { g in
                 guard g.startLocation.x < Drawer.edge, g.translation.width > abs(g.translation.height) || backDrag > 0 || drawerDrag > 0 else { return }
                 if team == nil { drawerDrag = max(0, g.translation.width) } else { backDrag = max(0, g.translation.width) }
             }.onEnded { g in
@@ -547,7 +550,9 @@ extension FeedView {
                         .frame(width: width).background(Palette.card.ignoresSafeArea())
                         .offset(x: shown - width)
                         // a swipe left on it closes it, under his finger
-                        .simultaneousGesture(DragGesture(minimumDistance: 16).updating($drawerSwiping) { _, on, _ in on = true }.onChanged { d in
+                        .simultaneousGesture(DragGesture(minimumDistance: 16).updating($drawerSwiping) { d, on, _ in
+                            if open && (-d.translation.width > abs(d.translation.height) || drawerDrag < 0) { on = true }
+                        }.onChanged { d in
                             guard open, d.translation.width < 0, abs(d.translation.width) > abs(d.translation.height) else { return }
                             drawerDrag = d.translation.width
                         }.onEnded { d in
@@ -623,8 +628,9 @@ extension FeedView {
                         .allowsHitTesting(false)
                 }
                 feed
-                    .background(backDrag > 0 ? Palette.ground : .clear)
-                    .shadow(color: .black.opacity(backDrag > 0 ? 0.35 : 0), radius: 12, x: -4)
+                    .background {
+                        if backDrag > 0 { Palette.ground.shadow(color: .black.opacity(0.35), radius: 12, x: -4) }
+                    }
                     .offset(x: backDrag)
             }
             .onAppear { chatWidth = g.size.width }
@@ -753,6 +759,10 @@ private struct FeedRows: View {
     var body: some View {
         let following = following
         VStack(alignment: .leading, spacing: 14) {
+            // an agent's chat opens on its card: who it is, what it does, how it is doing
+            if let only = model.only, let shown = model.card(of: only), !shown.card.name.isEmpty {
+                AgentIDCard(card: shown.card, colour: shown.colour, state: AgentIDCard.state(shown.state)).padding(.bottom, 4)
+            }
             ForEach(model.view.feed, id: \.id) { m in
                 Group {
                     if m.his {

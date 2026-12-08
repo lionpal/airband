@@ -152,7 +152,7 @@ private struct LiveRow: View {
     var body: some View {
         Button(action: open) {
             HStack(alignment: .firstTextBaseline, spacing: 9) {
-                Badge(text: item.badge, colour: item.colour, size: 22).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
+                Badge(text: item.badge, colour: item.colour, size: 22, agent: item.agent).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
                 // wrapped, up to five lines: enough to read what it is doing, never a wall
                 (Text(item.callsign).fontWeight(.semibold).foregroundColor(Palette.soft) + Text("  ") + Text(item.text).foregroundColor(colour))
                     .font(.system(size: 14)).lineLimit(5).truncationMode(.tail).fixedSize(horizontal: false, vertical: true)

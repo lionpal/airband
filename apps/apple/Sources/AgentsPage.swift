@@ -8,9 +8,11 @@ struct AgentsPage: View {
     @Environment(\.dismiss) private var dismiss
     @State private var page: DefinedAgents?
     @State private var loading = false
-    /// What went wrong pausing them all, while it is shown.
+    /// What went wrong pausing them all, or running them again, while it is shown.
     @State private var wrong: String?
     @State private var working = false
+    /// The agent whose own page is open, by name.
+    @State private var opened: String?
 
     var body: some View {
         NavigationStack {
@@ -38,12 +40,26 @@ struct AgentsPage: View {
                             Text("No agents are defined in memory yet.").foregroundStyle(Palette.soft)
                         }
                     } else {
-                        Section {
-                            ForEach(page.agents, id: \.name) { agent in
-                                NavigationLink {
-                                    AgentCard(agent: agent, workers: page.agents.filter { $0.reportsTo == agent.name }.map(\.name), reload: { await load() })
-                                } label: {
-                                    AgentCardRow(agent: agent)
+                        // by team, by name; each lead's helpers under it, smaller
+                        ForEach(Self.teams(page.agents, team: team(of:)), id: \.name) { team in
+                            Section {
+                                ForEach(team.agents, id: \.name) { agent in
+                                    // the card is the button: no chevron beside it
+                                    Button { opened = agent.name } label: {
+                                        AgentIDCard(card: agent.agentCard, colour: colour(of: team.name), state: (agent.state.words, agent.state.colour), size: agent.depth > 0 ? .helper : .whole)
+                                            .padding(.leading, CGFloat(agent.depth) * 20)
+                                    }
+                                    .buttonStyle(.plain)
+                                    // flush with the page's other rows, as wide as they are
+                                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                                }
+                            } header: {
+                                if !team.name.isEmpty {
+                                    HStack(spacing: 8) {
+                                        RoundedRectangle(cornerRadius: 2).fill(Palette.team(colour(of: team.name))).frame(width: 4, height: 16)
+                                        Text(team.name)
+                                    }
                                 }
                             }
                         }
@@ -52,7 +68,11 @@ struct AgentsPage: View {
                     Section { ProgressView().frame(maxWidth: .infinity) }
                 }
             }
-            .accessibilityIdentifier("agents-page")
+            .navigationDestination(item: $opened) { name in
+                if let page, let agent = page.agents.first(where: { $0.name == name }) {
+                    AgentCard(agent: agent, workers: page.agents.filter { $0.reportsTo == agent.name }.map(\.name), reload: { await load() })
+                }
+            }
             .refreshable { await load() }
             .navigationTitle("Agents")
             #if os(iOS)
@@ -69,6 +89,33 @@ struct AgentsPage: View {
         #if os(macOS)
         .frame(minWidth: 540, minHeight: 520)
         #endif
+    }
+
+    /// The agents, by team: teams by name, a team's leads by name, and each lead's helpers under it by name.
+    /// A helper is in its lead's team. Each agent's place under its lead is its `depth`.
+    static func teams(_ agents: [DefinedAgent], team: (DefinedAgent) -> String?) -> [(name: String, agents: [DefinedAgent])] {
+        let byName = { (a: DefinedAgent, b: DefinedAgent) in a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending }
+        let names = Set(agents.map { $0.name.lowercased() })
+        let leads = agents.filter { $0.reportsTo.map { !names.contains($0.lowercased()) } ?? true }
+        func under(_ lead: DefinedAgent, _ seen: Set<String>) -> [DefinedAgent] {
+            agents.filter { $0.reportsTo?.lowercased() == lead.name.lowercased() && !seen.contains($0.name.lowercased()) }.sorted(by: byName)
+                .flatMap { [$0] + under($0, seen.union([lead.name.lowercased(), $0.name.lowercased()])) }
+        }
+        var teams: [String: [DefinedAgent]] = [:]
+        for lead in leads.sorted(by: byName) {
+            teams[team(lead) ?? "", default: []] += [lead] + under(lead, [lead.name.lowercased()])
+        }
+        return teams.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }.map { ($0, teams[$0] ?? []) }
+    }
+
+    /// The team an agent defined in memory works in: its card's, else the team its session is in now.
+    private func team(of agent: DefinedAgent) -> String? {
+        agent.agentCard.team ?? agent.agent.flatMap { model.member($0)?.team.name }
+    }
+
+    /// A team's colour, as the agents list gives it, by the team's name.
+    private func colour(of team: String) -> UInt8? {
+        model.view.rooms.first { $0.name == team }?.colour
     }
 
     /// Every running agent paused, or every paused one run again: each told in turn, the page read again after.

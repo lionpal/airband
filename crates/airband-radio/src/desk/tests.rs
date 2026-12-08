@@ -2655,6 +2655,22 @@ fn workers_are_listed_under_their_lead_and_theirs_under_them() {
     assert_eq!((w.len(), w[0].under.clone(), w[0].lead.as_str()), (1, None, "watchdog"));
 }
 
+/// A worker's card is made as a listed agent's: the menu shows it the same way, with its picture when it has one
+/// in memory and the computer it is on.
+#[test]
+fn a_worker_has_its_own_card_with_its_picture_and_computer() {
+    let mut state = two();
+    for a in state.computers[0].agents.iter_mut().filter(|a| a.id == "backoffice login fix") {
+        a.reports_to = Some("Shop Two".into());
+        a.defined_as = Some("shop research".into());
+    }
+    state.avatars.insert("shop research".into(), "v3".into());
+    let w = desk_of(state).view().workers;
+    let card = &w[0].agent_card;
+    assert_eq!(card.avatar.as_deref(), Some("v3"), "its picture in memory");
+    assert!(card.computer.is_some(), "the computer it is on");
+}
+
 /// watchdog in memory runs in the session called "shop two": its callsign is not its name in memory. Once the
 /// Agents page has said which session it runs in, its worker goes under that row.
 #[test]

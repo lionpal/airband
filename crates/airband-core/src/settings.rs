@@ -121,6 +121,9 @@ pub struct SettingsQuery {
 /// `GET settings`'s answer, and `PUT settings`'s: an agent's settings, in the order of their roles.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentSettings {
+    /// Its tower can continue this session after a selected reply.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub history: bool,
     pub agent: crate::ids::AgentId,
     #[serde(default, deserialize_with = "crate::radio::tolerant::list")]
     pub settings: Vec<Setting>,
