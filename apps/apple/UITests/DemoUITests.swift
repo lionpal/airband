@@ -165,6 +165,26 @@ final class ChatUITests: DemoTestCase {
         app.descendants(matching: .any).matching(identifier: "message").allElementsBoundByIndex.map(\.frame.maxY).max() ?? 0
     }
 
+    /// Typed, then back to talking from beside the keyboard, then back to the box: what he typed is all still
+    /// there, never sent on its own and never lost.
+    func testBackToTalkingFromTheBoxKeepsWhatHeTyped() {
+        openAgent()
+        app.buttons["Type"].tap()
+        XCTAssert(box.waitForExistence(timeout: 5), "Type did not open the text box")
+        box.typeText("Half a thought")
+        let talk = app.buttons["back-to-talking"]
+        XCTAssert(talk.waitForExistence(timeout: 5), "there is no way back to talking beside the keyboard")
+        talk.tap()
+        XCTAssert(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard stayed up")
+        let kept = app.descendants(matching: .any)["typed-kept"]
+        XCTAssert(kept.waitForExistence(timeout: 5), "nothing says what he typed is kept")
+        // talking (where the simulator can listen) adds to it; otherwise the note opens the box again
+        let mic = app.buttons["mic"]
+        if mic.label == "Add to what you typed" { mic.tap() } else { kept.tap() }
+        XCTAssert(box.waitForExistence(timeout: 5), "the box did not open again")
+        XCTAssert(until(5) { (self.box.value as? String ?? "").contains("Half a thought") }, "what he typed is gone: \(box.value ?? "")")
+    }
+
     func testKeyboardKeepsTheNewestMessageInView() {
         openAgent()
         // a chat taller than the screen: a few lines typed to the agent, each answered by the demo
