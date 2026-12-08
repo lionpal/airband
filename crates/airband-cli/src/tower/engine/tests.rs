@@ -396,10 +396,12 @@ async fn his_phone_lists_an_agent_with_its_purpose_and_card_shows_its_file_and_n
     assert!(shown.file.starts_with("+++\nname = \"watchdog\"") && shown.file.contains("More below."), "{}", shown.file);
     assert_eq!(shown.notes.iter().map(|n| n.path.as_str()).collect::<Vec<_>>(), ["watchdog/ledger.md"]);
 
+    assert_eq!(active(&app).await, ["watchdog"], "agent teams stay on under it");
     let cards = app.read().log.iter().filter(|e| e.permit.is_some()).count();
     phone::pause(&app, airband_core::engine::PauseAgent { name: "watchdog".into(), paused: true }).await.unwrap();
     until_state(&app, "watchdog", AgentState::Paused).await;
     assert!(app.schedules.with(|k| k.schedules.is_empty()), "nothing of it runs");
+    assert!(active(&app).await.is_empty(), "paused, agent teams may be turned off");
     let written = std::fs::read_to_string(app.engine.dir().join("agents/watchdog.md")).unwrap();
     assert!(written.contains("paused = true\n") && written.find("paused").unwrap() < written.find("[[when]]").unwrap(), "{written}");
     phone::pause(&app, airband_core::engine::PauseAgent { name: "watchdog".into(), paused: false }).await.unwrap();
@@ -417,6 +419,9 @@ async fn an_agent_defined_in_memory_is_reached_by_its_name_there_whatever_its_se
     answer_card(&app, permit::ALLOW, Some(true));
     until_state(&app, "watchdog", AgentState::Here).await;
     assert_ne!(lead, "watchdog", "its session is called something else");
+    let roster = app.read().roster_entries(&Default::default());
+    assert_eq!(roster.iter().find(|r| r.id.as_str() == "a1").and_then(|r| r.defined_as.clone()).as_deref(), Some("watchdog"), "the roster says which session runs it");
+    assert_eq!(roster.iter().find(|r| r.id.as_str() == "a2").and_then(|r| r.defined_as.clone()), None);
     let ask = |to: &str| airband_core::peer::local::Send { from: airband_core::peer::local::Sender { held: None, agent: Some("a2".into()), ancestors: Vec::new() }, to: airband_core::peer::Address::anywhere(to), text: "Which list goes out tonight?".into(), thread: None, start: false, files: Vec::new(), reason: None, secret: false };
     let sent = crate::tower::peers::outbound::send(&app, ask("watchdog")).await;
     assert_eq!(sent.note.refused, None, "{sent:?}");

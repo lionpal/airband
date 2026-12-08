@@ -10,7 +10,7 @@
 //! What runs a trigger (its gate, its words to its agent, the record of the run) is `schedules`. Off until he
 //! turns it on (`airband engine on`); off, nothing runs, nothing is passed on, and the tools are not listed.
 use super::*;
-use airband_core::engine::{AgentListed, EngineListed, Event, Found, Lease, Ran, Recalled, RunNow};
+use airband_core::engine::{AgentListed, AgentState, EngineListed, Event, Found, Lease, Ran, Recalled, RunNow};
 
 pub(super) mod agents;
 pub(super) mod phone;
@@ -133,6 +133,14 @@ pub(in crate::tower) async fn list(app: &Arc<App>) -> EngineListed {
     let events = app.db(|store| bus::newest(store, EVENTS_LISTED)).await;
     let skipped = app.engine.with(|k| k.skipped.clone());
     EngineListed { on, memory: app.engine.dir().to_string_lossy().into_owned(), agents, events, skipped }
+}
+
+/// The agents defined in memory that are on: allowed and not paused, wherever they run (one waiting on his Allow
+/// does not run yet). Agent teams are not
+/// turned off from his phone under them.
+pub(in crate::tower) async fn active(app: &Arc<App>) -> Vec<String> {
+    tick(app).await;
+    app.engine.with(|k| k.listed.iter().filter(|a| matches!(a.state, AgentState::Here | AgentState::Elsewhere)).map(|a| a.name.clone()).collect())
 }
 
 /// Run an agent held here now, by name.

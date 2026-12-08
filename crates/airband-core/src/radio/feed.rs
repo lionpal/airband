@@ -607,6 +607,11 @@ pub struct RosterEntry {
     /// that reports to nobody, and from a tower from before it. Added within `airband.radio/9`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reports_to: Option<String>,
+    /// The agent in his memory this session runs, by its name there (its file's `name`): what another agent's
+    /// `reports_to` names, whatever this session is called. Nothing for a session that runs no agent defined in
+    /// memory, and from a tower from before it. Added within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defined_as: Option<String>,
 }
 
 fn is_zero(n: &u64) -> bool {

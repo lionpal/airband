@@ -85,6 +85,9 @@ pub(super) struct Inner {
     /// The agents defined in memory that run here, by their name in memory (lowercase): the session each runs in.
     /// A message to an agent by that name reaches it, whatever its session is called.
     pub(super) engine_names: HashMap<String, String>,
+    /// The other way: the name in memory of the agent each session here runs, by the session's id (the roster's
+    /// `defined_as`).
+    pub(super) defined_as: HashMap<String, String>,
     /// The lines that were a run's words to its agent (`schedules::fire`), by id: what an agent says after one of
     /// these is the record of a run it did on its own, not words to him (`engine::reporting::on_its_own`).
     pub(super) run_lines: HashSet<String>,
