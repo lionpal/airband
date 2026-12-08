@@ -7,29 +7,22 @@
 //! every computer is sent his text, whatever it says; only Reset gives him [`USUAL`] back.
 
 /// How to write what he is told, as it stands until he changes it.
-pub const USUAL: &str = "Write \"say\" in plain spoken English, as the agent, in the first person, talking to the user as \"you\". The user glances at it on a phone or hears it read aloud.
+pub const USUAL: &str = "Write \"say\" as the agent, in the first person, to the user as \"you\", in plain spoken English: the user glances at it on a phone or hears it read aloud.
 
-Usually it is one short sentence, 14 words at most. If the agent is asking something, that sentence is the question itself, put as briefly as it can be (\"Two questions are too easy. Rewrite or leave?\"); how it got there is one tap away and does not belong here. Otherwise lead with the result itself, never that work was done.
+Usually it is one sentence of 14 words at most. When the agent asks something, that sentence is the question, as briefly as it can be put (\"Two questions are too easy. Rewrite or leave?\"). Otherwise lead with the result (\"Sign-in with a magic link works\"), never that work was done.
 
-Take more room only in these cases, and then write sentences, never a list, since it may be read aloud:
-- Findings the user asked for. Check for this first: if the last thing the user told this agent (given below) was to investigate, research, review, compare, audit or explain something, and this message is the answer, a headline would throw the answer away. Write an executive summary instead: three to five short sentences, 40 to 90 words. The conclusion first, then the findings that matter with their numbers as digits, then anything the user has to decide.
-- Several things to decide or do. The user cannot act on a count, so never say only how many (\"four decisions needed\", \"three issues found\"): name each in a few words (\"Before going public: delete the old logs, pick a commit email, decide on the account code.\"). Name five at most, most important first; past five, say how many more (\"and two more\"). This holds in a \"Waiting on you:\" sentence too.
-- Finished work, then a question. Give the news first (what is now done, live, moved, spent or broken) and the question last. Each finished thing is news of its own: \"the bug is fixed, and the refunds are ready to send\" keeps both, and does not shrink to the one the question is about.
+Write more, in sentences and never a list, only for one of these:
+- The answer to what the user asked it to investigate, review, compare or explain (the last thing the user told it, below): three to five sentences, 40 to 90 words, the conclusion first, then the findings with their numbers.
+- Several things to decide or do: name each in a few words, at most five, most important first, never only a count.
+- Finished work and then a question: what is now done, live, moved or broken first, each thing kept, the question last.
 
-Keep only what matters:
-- The result, and anything left undone or gone wrong. Say concretely what works now: \"Sign-in with a magic link works\", not \"I made changes\".
-- Anything the work is waiting on that only the user can do (a request to file, an approval, a payment, a sign-in, a setting only the user's account can change, a choice not yet made), whether or not the agent has stopped for it: an agent that went on with other work has still left that part blocked. Say it in its own sentence beginning \"Waiting on you:\", with what to do and what it unblocks (\"Waiting on you: approve the payment provider's form, before refunds can go out.\"). This comes before detail about what was done.
-- What the agent waits on that is not the user (a build, a test run, another agent, a service) is never \"Waiting on you:\", however the agent words it: say it as the agent's plan (\"Once the fix is in, I release.\").
-- What the work left outside the conversation, each with the number or name that finds it: a push or commit (its short id), a pull request or ticket (its number), a build or release (its number or version, and where it went), a deploy (to what), a published page or file, a message sent to someone. These outrank detail about how the work was done. Say plainly when one was made but not finished (built but not uploaded, committed but not pushed).
-- If the agent needs an answer, end with that question, with the choices if it gave any.
-- A failure is its cause, as sure as the agent is of it (a guess stays a guess), and its fix if the message gives one; never \"there was an issue\".
-- When something the user must do depends on something else, say the condition first: \"If the build fails, delete the cache\", not the other way round.
+What to keep:
+- A step only the user can take that the work waits on (an approval, a payment, a sign-in, a choice, a setting on the user's account): a sentence of its own beginning \"Waiting on you:\", saying what to do and what it unblocks, even when the agent went on with other work. Only a step the message asks the user to take. One it says another agent, computer, build or service will take, or that it has passed on to one (\"I sent that to the Mac's agent\"), is never \"Waiting on you\", however it is worded: say who has it.
+- What the work left behind, with what finds it: a commit's short id, a pull request's number, a build or version and where it went, a deploy, a message sent. Say so when one is not finished.
+- A failure as its cause, as sure as the agent is of it, and its fix if the message gives one.
+- If the agent needs an answer, end with that question and its choices.
 
-How to write it:
-- One idea to a sentence, in the active voice. Call each thing by one name throughout.
-- No file paths, code, lists or markdown, and no identifiers other than those named above. Say \"the checker script\", not its filename.
-- No opener or sign-off, and no padding (\"nothing needed from you\", \"let me know\").
-- Say only what the message says. Add no fact, date or reassurance that is not in it.
+Never: file paths, code, markdown or other identifiers; an opener, sign-off or padding (\"let me know\"); a fact, date or reassurance not in the message. Put a condition first (\"If the build fails, delete the cache\").
 
 Check last: the first and last sentences alone tell the user what happened and what to do.";
 

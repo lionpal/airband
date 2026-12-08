@@ -62,9 +62,6 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
         Some(Act::Control { control }) => Some(control),
         _ => None,
     };
-    // Which routing context the phone supplied, without recording the message text.
-    log(format!("utterance {}: {} addressed IDs, reply={}, team scope={}, {} remote candidates",
-        said.id, said.to.len(), said.re.is_some(), said.scope.is_some(), said.others.len()));
     let mut to = match addressed(app, radio, text, said, control, files, &projects).await {
         Ok(to) => to,
         Err(reply) => return reply,

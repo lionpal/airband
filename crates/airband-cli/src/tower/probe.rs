@@ -17,7 +17,7 @@ pub(crate) fn triage(cfg: Config, args: &[String]) -> Result<(), String> {
         return Ok(());
     }
     let asked: Triage = serde_json::from_str(&input).map_err(|e| format!("standard input is not a message as JSON: {e}"))?;
-    let item = Item { notice: false, full: asked.message.trim().to_string(), kind: None, say: None, asked: asked.asked, answers: false, peer: false };
+    let item = Item { notice: false, full: asked.message.trim().to_string(), kind: None, say: None, asked: asked.asked, answers: false, peer: asked.peer };
     let settings = Settings::held(cfg.clone());
     // no model answer is said, never stood in for by the message as written: the eval counts it as a failure
     let j = rt.block_on(judge::summarize_by(&settings, &cfg, &item)).ok_or("no model answered")?;
@@ -26,12 +26,15 @@ pub(crate) fn triage(cfg: Config, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// One message for `airband triage --json`: what the agent wrote, and the last thing he told it, if anything.
+/// One message for `airband triage --json`: what the agent wrote, the last thing he told it, if anything, and
+/// whether one agent sent it to another rather than to him.
 #[derive(Deserialize)]
 struct Triage {
     message: String,
     #[serde(default)]
     asked: Option<String>,
+    #[serde(default)]
+    peer: bool,
 }
 
 /// What `airband triage --json` prints: what he would be given for the message.
