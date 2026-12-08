@@ -312,6 +312,11 @@ struct AgentsMenu: View {
             .overlay(alignment: .top) { Rectangle().fill(Palette.raised).frame(height: 1) }
         }
         .sheet(isPresented: $model.showAgentsPage) { AgentsPage().environmentObject(model) }
+        // workers to put under their leads: which session each lead runs in is asked of his computers
+        .task(id: model.view.workers.map(\.lead)) {
+            guard !model.view.workers.isEmpty, let desk = model.desk else { return }
+            _ = await Task.detached { desk.definedAgents() }.value
+        }
         .darkPage()
         .takeOverAlert($taking)
         .alert("Carry it on in a terminal", isPresented: $givenBack.isSet()) {
