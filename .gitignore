@@ -20,3 +20,13 @@ apps/windows/Airband/bin/
 apps/windows/Airband/obj/
 apps/windows/build/
 apps/windows/store/build/
+# HarmonyOS: the core's ArkTS module and native library, made by scripts/build-harmony.sh; DevEco's own files
+apps/harmony/Generated/
+apps/harmony/entry/libs/
+apps/harmony/entry/src/main/ets/core/airband_radio.ets
+apps/harmony/**/build/
+apps/harmony/**/.hvigor/
+apps/harmony/**/oh_modules/
+apps/harmony/.idea/
+apps/harmony/local.properties
+apps/harmony/**/.preview/
