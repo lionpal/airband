@@ -723,7 +723,16 @@ fn form_fields(params: &Value) -> Option<Vec<Field>> {
         .iter()
         .map(|(key, schema)| {
             let own = [&schema["description"], &schema["title"]].into_iter().filter_map(Value::as_str).map(str::trim).find(|t| !t.is_empty());
-            let text = if one { message.or(own) } else { own.or(message) }.unwrap_or(key).to_string();
+            // codex-acp puts the question in the title, a short heading in the description,
+            // and turn timing in the form message, even for a single question.
+            let prompt = if schema["_meta"]["codex"].is_object() {
+                schema["title"].as_str().map(str::trim).filter(|t| !t.is_empty()).or(own)
+            } else if one {
+                message.or(own)
+            } else {
+                own.or(message)
+            };
+            let text = prompt.unwrap_or(key).to_string();
             let takes = match schema["type"].as_str()? {
                 "string" => offered(schema).map_or(Takes::Words, Takes::One),
                 "array" => Takes::Several(offered(&schema["items"])?),
@@ -899,6 +908,19 @@ mod tests {
         let mut needs_note = form.clone();
         needs_note["requestedSchema"]["required"] = json!(["color", "color_note", "size"]);
         assert_eq!(form_fields(&needs_note).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn codex_forms_show_the_question_rather_than_turn_timing_or_the_short_heading() {
+        let field = json!({ "type": "string", "title": "Should the release wait for CarPlay?",
+            "description": "Release", "_meta": { "codex": { "isOther": false, "isSecret": false } } });
+        let mut form = json!({ "mode": "form",
+            "message": "Codex keeps working while you answer. An answer sent after it finishes is not delivered.",
+            "requestedSchema": { "type": "object", "properties": { "release": field } } });
+        assert_eq!(form_fields(&form).unwrap()[0].asked.text, "Should the release wait for CarPlay?");
+        form["message"] = json!("Codex needs your input to continue.");
+        form["requestedSchema"]["required"] = json!(["release"]);
+        assert_eq!(form_fields(&form).unwrap()[0].asked.text, "Should the release wait for CarPlay?");
     }
 
     #[test]
