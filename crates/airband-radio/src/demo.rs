@@ -510,7 +510,7 @@ impl DemoTower {
         chat.defaults.take(ask.defaults);
         let folder = ask.team.filter(|t| self.script.agents.iter().chain(chat.started.iter()).any(|a| a.team == *t)).map(|t| FolderGuess { shown: format!("~/{t}"), path: t.into_string(), make: false, name: String::new() });
         let choice = |id: &str, name: &str| airband_core::settings::SettingChoice { id: id.into(), name: name.into(), widest: false };
-        let model = DefaultRow { id: "model".into(), role: airband_core::settings::Role::Model, name: "Model".into(), choices: vec![choice("quick", "Quick"), choice("careful", "Careful")] };
+        let model = DefaultRow { opens_with: None, id: "model".into(), role: airband_core::settings::Role::Model, name: "Model".into(), choices: vec![choice("quick", "Quick"), choice("careful", "Careful")] };
         DefaultsHere { defaults: chat.defaults.clone(), tools: vec![ToolDefaults { harness: HARNESS.into(), name: "Demo agent".into(), settings: vec![model] }], folder, usual: Some(HARNESS.into()) }
     }
 

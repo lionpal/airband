@@ -85,7 +85,8 @@ const MODE: &str = "mode";
 /// What a session's settings say it can be set to.
 fn offers(options: &Value) -> Offers {
     let of = |category| setting(options, category).map(|s| s.choices).unwrap_or_default();
-    Offers { models: of(MODEL), efforts: of(EFFORT) }
+    let opens_with = [("model", MODEL), ("effort", EFFORT)].into_iter().filter_map(|(kind, category)| Some((kind.to_string(), setting(options, category)?.now?))).collect();
+    Offers { models: of(MODEL), efforts: of(EFFORT), opens_with }
 }
 
 /// What he asked for that the agent does not have: the setting, and the agent's own ids for what it can be.
@@ -117,6 +118,18 @@ pub(crate) fn run(held: &Held, session: Option<String>, mode: Option<&str>, aske
     drive(held, &session, &me, opening.early, Settings { options: settings, modes });
     post(&me, Event::Signoff);
     Ok(())
+}
+
+/// Open a new session only to say what it can be set to, and the values it opened with: printed as one line of
+/// JSON (`crate::hold::Menu`). Nothing is said in it, and it ends when its holder does.
+pub(crate) fn menu(held: &Held) -> Result<(), String> {
+    use std::io::Write;
+    let mut opening = Opening { held, early: VecDeque::new(), commands: None };
+    let (_, made) = opening.open(None, None)?;
+    let options = &made["configOptions"];
+    let menu = crate::hold::Menu { offers: offers(options), settings: held_settings(options, &made["modes"]) };
+    let line = serde_json::to_string(&menu).map_err(|e| e.to_string())?;
+    writeln!(std::io::stdout(), "{line}").map_err(|e| e.to_string())
 }
 
 /// Tell the tower what the agent did.
@@ -984,6 +997,8 @@ mod tests {
         assert_eq!(o.efforts.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Low", "High"]);
         let s = setting(&options, EFFORT).unwrap();
         assert_eq!((s.id.as_str(), s.now.as_deref()), ("reasoning", Some("low")));
+        // what it opens with when nothing is asked for: the tool's own default, said as such
+        assert_eq!(o.opens_with, [("effort".to_string(), "low".to_string()), ("model".to_string(), "one".to_string())].into());
         // an agent that lists nothing offers nothing
         assert_eq!(offers(&Value::Null), Offers::default());
         use crate::hold::SettingKind;

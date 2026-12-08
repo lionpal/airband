@@ -5,6 +5,8 @@
 //! again and carries on, and whatever the agent was in the middle of goes on undisturbed.
 //!
 //!   airband hold --sock <path> --cwd <folder> --id <agent id> --harness <tool> --by <lines|acp> [--model <name>] [--effort <name>] […] -- <program> [arguments...]
+//!   airband hold --menu --cwd <folder> --id <id> --harness <tool> --by acp -- <program> [arguments...]: open a session only to print
+//!   what it can be set to ([`Menu`]), then end it
 //!
 //! What the tower says to it is one JSON line a connection, answered with one line, the same whatever the program is ([`Tell`]): his
 //! words for the agent, stop what you are doing, finish, and how are you. How that reaches the program is the
@@ -198,6 +200,15 @@ pub(crate) struct HeldSetting {
     pub(crate) now: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) choices: Vec<airband_core::tools::Choice>,
+}
+
+/// What `airband hold --menu` prints: what a new session of the program can be set to, and every setting it lists
+/// with the value it opens with (the tool's own default).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Menu {
+    pub(crate) offers: airband_core::tools::Offers,
+    #[serde(default)]
+    pub(crate) settings: Vec<HeldSetting>,
 }
 
 /// Which of an agent's settings he asked for.

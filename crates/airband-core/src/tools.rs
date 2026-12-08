@@ -207,6 +207,7 @@ impl Launcher {
         Offers {
             models: self.models.iter().map(|(name, id)| Choice { id: id.clone(), name: name.clone() }).collect(),
             efforts: self.efforts.iter().map(|e| Choice { id: e.clone(), name: e.clone() }).collect(),
+            opens_with: Default::default(),
         }
     }
 }
@@ -235,6 +236,10 @@ pub struct Offers {
     pub models: Vec<Choice>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub efforts: Vec<Choice>,
+    /// What a new session opens with when nothing is asked for, by kind (`model`, `effort`), as the agent said:
+    /// the tool's own default, which he is shown as such.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub opens_with: std::collections::BTreeMap<String, String>,
 }
 
 /// How a held agent is driven: the two things a holder knows how to do. A row says which, by name (`by`).
@@ -333,7 +338,7 @@ mod tests {
     #[test]
     fn a_rows_models_are_offered_by_name_with_the_tools_own_id() {
         let row = Launcher { models: [("big".to_string(), "model-big".to_string())].into(), efforts: vec!["high".into()], ..Launcher::default() };
-        assert_eq!(row.offers(), Offers { models: vec![Choice { id: "model-big".into(), name: "big".into() }], efforts: vec![Choice { id: "high".into(), name: "high".into() }] });
+        assert_eq!(row.offers(), Offers { opens_with: Default::default(), models: vec![Choice { id: "model-big".into(), name: "big".into() }], efforts: vec![Choice { id: "high".into(), name: "high".into() }] });
     }
 
     #[test]

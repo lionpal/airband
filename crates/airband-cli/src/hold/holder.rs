@@ -185,12 +185,14 @@ impl By {
 /// Run a coding tool's program held for the tower (`airband hold --sock … --by … -- program args`), driving it
 /// as `--by` says until it ends.
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
-    let read = crate::words("hold", args, &["--sock", "--cwd", "--id", "--harness", "--by", "--line", "--stop", "--session", "--mode", "--model", "--effort", "--settings"], &[])?;
+    let read = crate::words("hold", args, &["--sock", "--cwd", "--id", "--harness", "--by", "--line", "--stop", "--session", "--mode", "--model", "--effort", "--settings"], &["--menu"])?;
     let (named, argv) = (|flag: &str| read.flag(flag).map(String::from), &read.after);
     if let Some(word) = read.rest.first() {
         return Err(format!("airband hold does not take \"{word}\""));
     }
-    let sock = named("sock").ok_or("airband hold needs --sock")?;
+    // only what a session can be set to, printed: no socket, no agent
+    let menu = read.is_on("menu");
+    let sock = if menu { String::new() } else { named("sock").ok_or("airband hold needs --sock")? };
     let (program, rest) = argv.split_first().ok_or("airband hold needs a program after --")?;
     // which of the two drivers: the tower always says, and nothing is assumed when it does not
     let by = read.flag("by").ok_or("airband hold needs --by")?;
@@ -217,7 +219,9 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     // would sit there with nobody answering, and no state to say why
     let state = Arc::new(Mutex::new(State::Starting));
     let (tx, rx) = mpsc::channel::<Msg>();
-    listen(&sock, state.clone(), tx.clone())?;
+    if !menu {
+        listen(&sock, state.clone(), tx.clone())?;
+    }
     // what the program starts goes with it: on Windows by a job this holder is in, which ends all of it when the
     // holder ends (on unix the holder leads a group of its own, ended at the end: `end_group`)
     #[cfg(windows)]
@@ -239,6 +243,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             // a line to write is what a program driven by lines has, and only that
             let done = match &line {
                 Some(line) => lines(&held, line, read.flag("stop"), &settings).map_err(NotStarted::Failed),
+                None if menu => crate::acp::menu(&held).map_err(NotStarted::Failed),
                 None => crate::acp::run(&held, named("session"), read.flag("mode"), crate::acp::Asked { model: named("model"), effort: named("effort") }),
             };
             held.close_input();
@@ -246,6 +251,9 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             done
         }
     };
+    if menu {
+        return outcome.map_err(|e| e.to_string());
+    }
     if let Err(why) = &outcome {
         // it never became an agent: say why to whoever asks, for long enough that the tower has asked
         *crate::lock::held(&state) = match why {

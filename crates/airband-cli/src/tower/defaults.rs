@@ -72,18 +72,28 @@ fn tools_from(app: &App, tools: &[airband_core::catalog::Tool]) -> Vec<ToolDefau
     harnesses
         .into_iter()
         .map(|harness| {
-            let mut rows: Vec<(RowSetting, Vec<Choice>)> = Vec::new();
+            let mut rows: Vec<(RowSetting, Vec<Choice>, Option<String>)> = Vec::new();
             for (name, launcher) in cfg.launchers.iter().filter(|(_, l)| l.harness == harness) {
+                let offers = held::offers(&inner, name, launcher);
                 for row in agent_settings::declared_in(tools, harness, Some(launcher)) {
-                    let choices = agent_settings::listed(&row, None, held::offers(&inner, name, launcher));
-                    match rows.iter_mut().find(|(r, _)| r.id == row.id) {
-                        Some((_, had)) => choices.into_iter().for_each(|c| if !had.iter().any(|h| h.id == c.id) { had.push(c) }),
-                        None => rows.push((row, choices)),
+                    // what the tool opens with when he sets nothing, as it said
+                    let opens = match row.role {
+                        airband_core::settings::Role::Model => offers.opens_with.get("model").cloned(),
+                        airband_core::settings::Role::Effort => offers.opens_with.get("effort").cloned(),
+                        _ => None,
+                    };
+                    let choices = agent_settings::listed(&row, None, offers.clone());
+                    match rows.iter_mut().find(|(r, _, _)| r.id == row.id) {
+                        Some((_, had, was)) => {
+                            choices.into_iter().for_each(|c| if !had.iter().any(|h| h.id == c.id) { had.push(c) });
+                            *was = was.take().or(opens);
+                        }
+                        None => rows.push((row, choices, opens)),
                     }
                 }
             }
-            rows.sort_by_key(|(r, _)| r.role);
-            let settings = rows.into_iter().map(|(row, choices)| DefaultRow { choices: choices.into_iter().map(|c| SettingChoice { widest: row.widest.contains(&c.id), id: c.id, name: c.name }).collect(), id: row.id, role: row.role, name: row.name }).collect();
+            rows.sort_by_key(|(r, _, _)| r.role);
+            let settings = rows.into_iter().map(|(row, choices, opens_with)| DefaultRow { choices: choices.into_iter().map(|c| SettingChoice { widest: row.widest.contains(&c.id), id: c.id, name: c.name }).collect(), id: row.id, role: row.role, name: row.name, opens_with }).collect();
             let name = tools.iter().find(|t| t.id == harness).map_or_else(|| harness.to_string(), |t| t.name.clone());
             ToolDefaults { harness: harness.to_string(), name, settings }
         })
@@ -278,5 +288,22 @@ mod tests {
         assert!(model.choices.iter().any(|c| c.id == "big"), "a model its launcher offers");
         let access = tool.settings.iter().find(|s| s.role == Role::Access).unwrap();
         assert!(access.choices.iter().any(|c| c.widest), "the widest is marked from the row");
+    }
+
+    /// A tool that lists its own settings, asked with none of its agents running: a new agent is offered its
+    /// models and efforts, and what it opens with when he sets nothing is said as its own default, never as his.
+    #[test]
+    fn a_tool_that_lists_its_own_settings_offers_them_and_its_own_default_once_asked() {
+        let app = crate::tower::http::tests::app_with("defaults-asked", serde_json::json!({ "launchers": { "c": { "harness": "codex", "held": { "by": "acp", "program": ["acp"] } } } }));
+        let tools = airband_core::catalog::built().tools.clone();
+        let of = |role: Role| tools_from(&app, &tools).into_iter().find(|t| t.harness == "codex").unwrap().settings.into_iter().find(|s| s.role == role).unwrap();
+        assert!(of(Role::Model).choices.is_empty(), "nothing yet: it has not been asked");
+        let choice = |id: &str| Choice { id: id.into(), name: id.to_uppercase() };
+        let offers = airband_core::tools::Offers { models: vec![choice("sol"), choice("astra")], efforts: vec![choice("low"), choice("high")], opens_with: [("model".to_string(), "sol".to_string()), ("effort".to_string(), "low".to_string())].into() };
+        held::learn_menu(&app, "c", offers);
+        let (model, effort) = (of(Role::Model), of(Role::Effort));
+        assert_eq!(model.choices.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["sol", "astra"]);
+        assert_eq!((model.opens_with.as_deref(), effort.opens_with.as_deref()), (Some("sol"), Some("low")));
+        assert!(app.cfg().agent_defaults.of("codex").is_empty(), "the tool's own default is not made his");
     }
 }

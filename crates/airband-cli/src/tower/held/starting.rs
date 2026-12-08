@@ -15,6 +15,32 @@ pub(super) fn learn(app: &App, inner: &mut Inner, launcher: &str, offers: airban
     }
 }
 
+/// Ask a launcher whose agents say their own settings what a new one can be set to, with none of its agents
+/// running: its program opens a session in an empty folder of airband's own, says what it lists, and ends
+/// (`airband hold --menu`). What it says is kept as an agent's would be. Nothing for any other launcher.
+pub(in crate::tower) async fn ask_menu(app: &Arc<App>, name: &str) -> Result<(), String> {
+    let launcher = app.cfg().launchers.get(name).cloned().ok_or_else(|| format!("no launcher called {name} is configured"))?;
+    let Some(config::Held::Acp { program, .. }) = &launcher.held else { return Ok(()) };
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let folder = crate::config::dir().join("menu");
+    airband_io::files::make_folder(&folder).map_err(|e| e.to_string())?;
+    let mut run = edges::procs::Run { program: me, ..Default::default() };
+    run.set.extend(crate::adapters::own_env(&launcher.harness));
+    run.arg("hold").arg("--menu").arg("--cwd").arg(&folder).arg("--id").arg("menu").arg("--harness").arg(&launcher.harness).arg("--by").arg("acp").arg("--");
+    for a in program {
+        run.arg(a);
+    }
+    run.unset = vec![crate::vars::HELD_ID.into(), crate::vars::HELD.into()];
+    (run.folder, run.reads_out, run.ends_with_job) = (Some(folder), true, true);
+    let out = tokio::time::timeout(STARTS_WITHIN, app.procs.run(run)).await.map_err(|_| "it did not answer in time".to_string())?.map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("it ended without saying").to_string());
+    }
+    let menu: crate::hold::Menu = String::from_utf8_lossy(&out.stdout).lines().rev().find_map(|l| serde_json::from_str(l).ok()).ok_or("it said nothing that reads")?;
+    learn(app, &mut app.change(), name, menu.offers);
+    Ok(())
+}
+
 /// How long a new agent is given to be there. One that speaks the Agent Client Protocol through a program
 /// fetched on first use takes a while the first time.
 pub(super) const STARTS_WITHIN: Duration = Duration::from_secs(150);

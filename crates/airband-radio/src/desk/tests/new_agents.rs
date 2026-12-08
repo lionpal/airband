@@ -25,9 +25,9 @@ fn tools() -> Vec<ToolDefaults> {
         harness: "tool".into(),
         name: "Tool".into(),
         settings: vec![
-            DefaultRow { id: "model".into(), role: Role::Model, name: "Model".into(), choices: vec![choice("big", false), choice("small", false)] },
-            DefaultRow { id: "mode".into(), role: Role::Access, name: "Permissions".into(), choices: vec![choice("ask", false), choice("all", true)] },
-            DefaultRow { id: "voice".into(), role: Role::Speed, name: "Voice".into(), choices: vec![choice("loud", false), choice("quiet", false)] },
+            DefaultRow { opens_with: None, id: "model".into(), role: Role::Model, name: "Model".into(), choices: vec![choice("big", false), choice("small", false)] },
+            DefaultRow { opens_with: None, id: "mode".into(), role: Role::Access, name: "Permissions".into(), choices: vec![choice("ask", false), choice("all", true)] },
+            DefaultRow { opens_with: None, id: "voice".into(), role: Role::Speed, name: "Voice".into(), choices: vec![choice("loud", false), choice("quiet", false)] },
         ],
     }]
 }
