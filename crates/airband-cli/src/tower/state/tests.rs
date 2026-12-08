@@ -1006,6 +1006,11 @@ fn an_agent_held_here_left_on_a_closed_request_is_stuck_and_he_is_told() {
     let told = inner.last_said("a").unwrap();
     assert!(told.notice && told.kind == Some(Kind::Stalled) && told.full.starts_with("Stuck:"), "{:?}", told.full);
     assert!(inner.stalled().iter().any(|s| s.agent.id == "a"), "a poke is offered");
+    joins(&mut inner, &held("form"));
+    asks_leave(&mut inner, "form", "p-form", "a form handled by the tower");
+    inner.close_permit("p-form", permit::Ended::RanOut);
+    assert_ne!(state(&inner, "form"), AgentState::Stalled);
+    assert!(inner.find("form").unwrap().at_keyboard.is_none());
     // heard from well after: it went on
     inner.session("a").unwrap().active_at = now_ms() + 120_000;
     assert_ne!(state(&inner, "a"), AgentState::Stalled);

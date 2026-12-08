@@ -179,6 +179,13 @@ private fun Header(radio: Radio, view: DeskView?, paired: Boolean, wide: Boolean
         // some of his computers cannot be reached and another can: a small sign, which says which and tries again
         if (view?.unreachable is DeskUnreachable.SomeAway) AwaySign(radio, view)
         Spacer(Modifier.weight(1f))
+        view?.agentMenu?.takeIf { it.agent == view.focus.agent && uniffi.airband_radio.DeskMenuItem.Stop in it.items }?.let { menu ->
+            Box(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(13.dp)).background(Palette.raised)
+                .clickable { radio.desk.askStop(menu.agent); radio.refresh() }.padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center) {
+                Text("Stop", color = Palette.ink, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            }
+        }
         if (paired && view!!.online) Poke(radio, view)
     }
 }

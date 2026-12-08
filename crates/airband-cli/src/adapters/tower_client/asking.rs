@@ -147,8 +147,9 @@ fn answered(came: Answer) -> Option<(bool, String)> {
 /// one (`one_reply`), or each answer on its own for one that takes them so. Nothing when any of them goes
 /// unanswered, and then the tool asks all of them at its keyboard as it always has. For any tool whose adapter
 /// gives its questions.
-pub(crate) fn ask_each(request: &PermissionAsk, questions: &[airband_core::agent::Asked]) -> Option<Vec<Answered>> {
-    ask_each_while(request, questions, None).ok()
+pub(crate) fn ask_form_fields(request: &PermissionAsk, questions: &[airband_core::agent::Asked]) -> Option<Vec<Answered>> {
+    // An unanswered ACP form receives a cancel response. There is no keyboard fallback.
+    ask_each_with(request, questions, |one| wait_for_answer(one, None, None, true)).ok()
 }
 
 /// The same, for questions that can also be answered somewhere else meanwhile (at the tool's own screen), as
@@ -234,6 +235,10 @@ pub(crate) fn ask_him_while(request: &PermissionAsk, still: Option<&dyn Fn() -> 
 /// The same, waiting no later than `by` when given: then he did not answer in time, and it is asked at the
 /// keyboard.
 fn ask_him_until(request: &PermissionAsk, still: Option<&dyn Fn() -> Still>, by: Option<std::time::Instant>) -> Answer {
+    wait_for_answer(request, still, by, false)
+}
+
+fn wait_for_answer(request: &PermissionAsk, still: Option<&dyn Fn() -> Still>, by: Option<std::time::Instant>, cancels_on_timeout: bool) -> Answer {
     if by.is_some_and(|by| std::time::Instant::now() >= by) {
         return Answer::Unanswered;
     }
@@ -281,7 +286,7 @@ fn ask_him_until(request: &PermissionAsk, still: Option<&dyn Fn() -> Still>, by:
     {
         heard = still();
     }
-    let ran_out = request.until.is_some_and(|t| airband_core::clock::now_secs() >= t);
+    let ran_out = cancels_on_timeout || request.until.is_some_and(|t| airband_core::clock::now_secs() >= t);
     here.call::<at::PermissionWithdraw>(Some(&asked.id), &airband_core::agent::WithdrawQuery { why: withdrawn_for(heard, ran_out) }, None).ok();
     if heard == Still::Lost { Answer::Lost } else { Answer::Unanswered }
 }

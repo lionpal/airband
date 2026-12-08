@@ -31,6 +31,15 @@ extension FeedView {
             // rather than the banner, which is kept for when none can
             if case .someAway = model.view.unreachable { AwaySign() }
             Spacer(minLength: 4)
+            if let menu = model.view.agentMenu, menu.agent == model.view.focus.agent, menu.items.contains(.stop) {
+                Button { model.desk.askStop(agent: menu.agent) } label: {
+                    Label("Stop", systemImage: "stop.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .fixedSize().padding(.horizontal, 10).frame(minHeight: 44)
+                        .background(Palette.raised, in: RoundedRectangle(cornerRadius: 13))
+                }
+                .buttonStyle(.plain).accessibilityLabel("Stop current turn").accessibilityIdentifier("stop-turn")
+            }
             if model.paired {
                 // Poke: set going again whoever has stopped without finishing, with their badges in it. Faint
                 // until someone has.
