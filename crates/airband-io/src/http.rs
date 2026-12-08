@@ -44,6 +44,8 @@ impl Error {
         match e {
             ureq::Error::ConnectionFailed | ureq::Error::HostNotFound => Error::NotThere,
             ureq::Error::Io(io) if matches!(io.kind(), ErrorKind::ConnectionRefused | ErrorKind::NotFound | ErrorKind::AddrNotAvailable | ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable) => Error::NotThere,
+            // no connection was made in time: nothing was sent, as when one is refused
+            ureq::Error::Timeout(ureq::Timeout::Connect | ureq::Timeout::Resolve) => Error::NotThere,
             ureq::Error::Timeout(_) => Error::TimedOut,
             ureq::Error::Io(io) if io.kind() == ErrorKind::TimedOut => Error::TimedOut,
             ureq::Error::Json(e) => Error::Unreadable(e.to_string()),
@@ -390,6 +392,15 @@ mod tests {
         assert!(sent.starts_with("PUT /v1/radio/settings "), "{sent}");
         let body = sent.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or_default();
         assert_eq!(serde_json::from_str::<airband_core::settings::SetSetting>(body).ok(), Some(ask), "{sent}");
+    }
+
+    /// An address no connection is made to in time is not there either: nothing was sent, so a caller may try
+    /// another way (another computer's own address first, then the relay). An address nothing routes to, so the
+    /// connection is either never answered or refused at once, depending on the network.
+    #[test]
+    fn a_connection_never_made_in_time_is_not_there() {
+        let client = Client::quick(Duration::from_secs(5), Duration::from_millis(300));
+        assert!(matches!(client.send(Ask::get("http://10.255.255.1:9/")), Err(Error::NotThere)));
     }
 
     #[test]

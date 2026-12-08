@@ -68,8 +68,12 @@ pub(in crate::tower) async fn call(app: &App, to: &config::Peer, method: Method,
                 return answer;
             }
             Straight::NotTaken => continue,
-            // it may have been taken, and its answer lost: not sent again another way
-            Straight::Lost(why) => return Err(NotCalled::Unreachable(why)),
+            // it may have been taken, and its answer lost: not sent again another way. The way straight is let be
+            // for a while, so the calls after it go through the relay
+            Straight::Lost(why) => {
+                app.peers.with(|st| st.direct.get_mut(&pair).map(|d| d.failed = Some(std::time::Instant::now())));
+                return Err(NotCalled::Unreachable(why));
+            }
         }
     }
     if !direct.is_empty() {
