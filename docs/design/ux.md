@@ -30,6 +30,8 @@ the user is short, plain, and answered with one tap or one sentence.
 9. **Calm, not gamey.** No levels, scores, badges or decorations. Like an ID badge or a contact card: who it
    is, what it does, how it's doing.
 10. **Easy to stop.** Pause, stop and undo are always one tap away, and say what they will do.
+11. **Nothing reported back.** airband never collects telemetry or analytics. What works is learned by using it
+    and from talking to people, never from data taken off their machines.
 
 ## Agent cards
 

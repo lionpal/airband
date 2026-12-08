@@ -41,6 +41,11 @@ pub(super) async fn worker_set(State(app): State<Arc<App>>, Sent(ask): Sent<agen
     Ok(Json(super::super::engine::workers::set(&app, ask).await))
 }
 
+/// An agent defined in memory whose job is done ends.
+pub(super) async fn agent_finish(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::Finish>) -> Answer<agent::at::Finish> {
+    Ok(Json(super::super::engine::workers::finish(&app, ask).await))
+}
+
 /// An agent puts a question to him: answered at once with the question as kept.
 pub(super) async fn question_ask(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::Ask>) -> Answer<agent::at::Ask> {
     Ok(Json(super::super::schedules::ask(&app, ask).await))
@@ -59,6 +64,11 @@ pub(super) async fn phone_agents(State(app): State<Arc<App>>) -> Answer<at::Agen
 /// One agent's file, whole, and its notes, for his phone.
 pub(super) async fn phone_agent_file(State(app): State<Arc<App>>, Ask(q): Ask<at::AgentFile>) -> Answer<at::AgentFile> {
     super::super::engine::phone::file(&app, &q.name).await.map(Json).map_err(no)
+}
+
+/// He tapped New agent: a chat that helps him hand off one piece of ongoing work.
+pub(super) async fn phone_agent_new(State(app): State<Arc<App>>, Sent(ask): Sent<at::NewAgent>) -> Answer<at::NewAgent> {
+    Ok(Json(super::super::engine::phone::new_agent(&app, ask).await))
 }
 
 /// He paused an agent defined in memory, or let it run again.

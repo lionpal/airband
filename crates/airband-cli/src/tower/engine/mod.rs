@@ -132,7 +132,8 @@ pub(in crate::tower) async fn list(app: &Arc<App>) -> EngineListed {
     }
     let events = app.db(|store| bus::newest(store, EVENTS_LISTED)).await;
     let skipped = app.engine.with(|k| k.skipped.clone());
-    EngineListed { on, memory: app.engine.dir().to_string_lossy().into_owned(), agents, events, skipped }
+    let reach = tokio::task::spawn_blocking(crate::adapters::mcp_servers::reach).await.unwrap_or_default().into_iter().map(|(harness, servers)| airband_core::engine::Reach { harness: harness.to_string(), servers }).collect();
+    EngineListed { on, memory: app.engine.dir().to_string_lossy().into_owned(), agents, events, skipped, reach }
 }
 
 /// The agents defined in memory that are on: allowed and not paused, wherever they run (one waiting on his Allow

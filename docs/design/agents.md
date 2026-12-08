@@ -50,6 +50,15 @@ hours..."): the agent the user is talking to drafts the file. Nothing in a new o
 user allows that version on a card on their phone, by its home computer. The card shows the whole file. A lead
 is just an agent whose charter says it oversees others. There can be several.
 
+### Kept on by the agent you are talking to
+
+Most ongoing work starts in a conversation: "check the checkout issue again tomorrow." The agent offers, in one
+line, to keep doing it itself ("I can check it each morning until it's fixed. Want that?"); on a yes it writes
+the file with `session` naming itself, so the work stays with the agent the user already knows, and the user
+allows it with one tap. When the job is done (the issue is fixed), the agent ends it with `finish` and says why:
+its file is set aside under `finished/` in memory, and the user reads one line, "checkout is done: the fix
+shipped."
+
 ### Its card: may, asks, never
 
 `may`, `asks` and `never` are the agent's card, a few words a line: what it decides on its own, what it brings
@@ -172,7 +181,7 @@ Fixed, whatever a charter says:
 - Between computers: `POST /v1/peer/sync`, on each pair's sealed channel. It works only while messages between
   computers are on, the same switch agents use to ask each other.
 - MCP tools, listed only while the engine is on: `engine`, `run_agent`, `set_worker`, `publish_event`, `recall`,
-  `ask_user`, `get_answer`. `POST /v1/agent/engine/worker` is `set_worker`.
+  `ask_user`, `get_answer`, `finish`. `POST /v1/agent/engine/worker` is `set_worker`; `POST /v1/agent/engine/finish` is `finish`.
 
 ## Not yet
 

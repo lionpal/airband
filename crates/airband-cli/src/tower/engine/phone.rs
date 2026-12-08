@@ -86,3 +86,31 @@ pub(in crate::tower) fn paused_as(body: &str, paused: bool) -> Result<String, St
     }
     Ok(format!("+++\n{head}+++\n{charter}"))
 }
+
+/// What the agent that helps the user hand off work is told first: airband's own, the same everywhere.
+const BUILDER: &str = include_str!("builder.md");
+
+/// He tapped New agent: a chat starts, by his usual coding tool and his defaults, in the memory folder, with an
+/// agent told how to help him hand off one piece of ongoing work, and what he said, if anything.
+pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engine::NewAgent) -> airband_core::radio::Reply {
+    if !app.cfg().engine_on {
+        return airband_core::radio::Reply { say: "Turn on agent teams first, in Settings.".into(), ..Default::default() };
+    }
+    let folder = app.engine.dir();
+    if let Err(e) = airband_io::files::make_folder(&folder) {
+        return airband_core::radio::Reply { say: format!("The memory folder could not be made: {e}"), ..Default::default() };
+    }
+    let said = ask.said.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let task = match said {
+        Some(said) => format!("{BUILDER}\nThe user said: {said}"),
+        None => format!("{BUILDER}\nThe user has not said anything yet: start by looking, then greet them with your proposals."),
+    };
+    let place = crate::tower::teams::Place { name: AGENTS_TEAM.into(), folder: folder.to_string_lossy().into_owned() };
+    let idea = crate::tower::launch::Idea { project: Some(place.clone()), task, ..Default::default() };
+    match crate::tower::launch::launch(app, &place, &idea).await {
+        Ok(reply) | Err(reply) => reply,
+    }
+}
+
+/// The team the chats that make agents are in: the memory folder, by this name.
+pub(in crate::tower) const AGENTS_TEAM: &str = "agents";

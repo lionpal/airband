@@ -404,6 +404,23 @@ pub struct AgentListed {
     pub never: Vec<NeverListed>,
 }
 
+/// `POST /v1/radio/agent/new`: the user wants a new agent of their own (New agent, on the Agents page): a chat
+/// starts, on their defaults, with an agent that helps them hand off one piece of ongoing work, starting from
+/// what they said, if anything.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewAgent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
+}
+
+/// What one coding tool on a computer can reach beyond its built-in tools: the names of the MCP servers in its own
+/// settings, as the tool lists them. Names only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reach {
+    pub harness: String,
+    pub servers: Vec<String>,
+}
+
 /// `GET /v1/radio/agent/file`: one agent defined in memory, by name.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentFileQuery {
@@ -449,6 +466,9 @@ pub struct EngineListed {
     /// The files in the memory folder here that are not copied, and why.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped: Vec<Skipped>,
+    /// What each coding tool on this computer can reach ([`Reach`]): for an agent helping the user hand work off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reach: Vec<Reach>,
 }
 
 /// `POST /v1/agent/engine/run`: run an agent now, by its name, as if a trigger without a gate had fired.
@@ -472,6 +492,21 @@ pub struct SetWorker {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<Sender>,
 }
+
+/// `POST /v1/agent/engine/finish`: the job an agent defined in memory was made for is done (the issue it watched
+/// is resolved), so it ends: asked by the agent itself (its session), or by the lead it reports to. Its file is
+/// set aside in memory under [`FINISHED_FOLDER`], where it can be brought back, and `why` is said to the user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Finish {
+    pub name: String,
+    pub why: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Sender>,
+}
+
+/// Where the files of agents that finished are kept in memory: moved back under [`AGENTS_FOLDER`] unchanged, one
+/// runs again as the user allowed it.
+pub const FINISHED_FOLDER: &str = "finished";
 
 /// What came of a [`SetWorker`]: where its file is, and that it runs; or why not.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

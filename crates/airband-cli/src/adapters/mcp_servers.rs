@@ -101,6 +101,19 @@ impl File {
             Grammar::Toml => self.toml(|form, doc| put_toml(form, doc, Some(exe))),
         }
     }
+    /// The names of the servers listed there, but airband's own: what an agent of this tool can reach beyond its
+    /// built-in tools. Only read, never written; nothing when the file is not there or does not read.
+    pub(crate) fn names(&self) -> Vec<String> {
+        let Ok(Some(text)) = airband_io::files::read_text(&self.path) else { return Vec::new() };
+        let top: Value = match self.form.grammar {
+            Grammar::Json => serde_json::from_str(&text).unwrap_or(Value::Null),
+            Grammar::Toml => text.parse::<toml_edit::DocumentMut>().map(|d| toml_to_json(d.as_item())).unwrap_or(Value::Null),
+        };
+        let table = self.form.at.iter().try_fold(&top, |v, key| v.get(key));
+        let mut names: Vec<String> = table.and_then(Value::as_object).map(|t| t.keys().filter(|k| k.as_str() != NAME).cloned().collect()).unwrap_or_default();
+        names.sort();
+        names
+    }
     /// Take airband's server out, if airband put it there.
     pub(crate) fn unregister(&self) -> Result<Done, String> {
         if !self.path.is_file() {
@@ -277,6 +290,12 @@ pub(crate) fn files() -> Vec<(&'static str, File)> {
     super::HARNESSES.iter().filter_map(|h| Some((h.name, file_of(h.name, (h.mcp?)()?)?))).collect()
 }
 
+/// What each coding tool here can reach beyond its built-in tools, by the names of the MCP servers in its own
+/// settings (never their commands, keys or anything else of them): for an agent working out what to hand off.
+pub(crate) fn reach() -> Vec<(&'static str, Vec<String>)> {
+    files().into_iter().map(|(tool, file)| (tool, file.names())).filter(|(_, names)| !names.is_empty()).collect()
+}
+
 /// A tool's file under `folder`, as its row says.
 fn file_of(tool: &str, folder: PathBuf) -> Option<File> {
     let said = super::tool_row(tool)?.said(airband_core::catalog::ToolKey::McpServers)?;
@@ -329,6 +348,26 @@ mod tests {
         dir
     }
     const EXE: &str = "/x/bin/airband";
+
+    /// What each tool can reach is read from its own list by name only, airband's own left out, in JSON and TOML
+    /// alike; a file not there or not readable reaches nothing.
+    #[test]
+    fn what_a_tool_can_reach_is_the_names_in_its_own_list_but_airbands() {
+        let dir = folder();
+        let claude = file("claude-code", &dir);
+        assert!(claude.names().is_empty(), "no file, nothing");
+        std::fs::write(&claude.path, r#"{"mcpServers":{"linear":{"command":"npx","env":{"KEY":"s3cret"}},"github":{"type":"http"}}}"#).unwrap();
+        claude.register(Path::new(EXE)).unwrap();
+        assert_eq!(claude.names(), ["github", "linear"]);
+        let codex = file("codex", &dir);
+        if let Some(parent) = codex.path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&codex.path, "model = \"x\"\n[mcp_servers.sentry]\ncommand = \"npx\"\n").unwrap();
+        assert_eq!(codex.names(), ["sentry"]);
+        std::fs::write(&claude.path, "{ not json").unwrap();
+        assert!(claude.names().is_empty());
+    }
 
     #[test]
     fn claude_code_gets_a_user_level_server_beside_everything_else_and_loses_exactly_that() {

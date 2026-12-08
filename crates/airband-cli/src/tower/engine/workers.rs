@@ -6,7 +6,7 @@
 //! What it may not do: change its own file, take over an agent that reports to another or to nobody, or make a
 //! worker that manages others. Those wait for him.
 use super::*;
-use airband_core::engine::{AGENTS_FOLDER, Allowed, SetWorker, WorkerSet, topic_word};
+use airband_core::engine::{AGENTS_FOLDER, Allowed, FINISHED_FOLDER, SetWorker, WorkerSet, topic_word};
 
 pub(in crate::tower) async fn set(app: &Arc<App>, ask: SetWorker) -> WorkerSet {
     match set_or_why(app, ask).await {
@@ -74,6 +74,57 @@ async fn set_or_why(app: &Arc<App>, ask: SetWorker) -> Result<String, String> {
     tick(app).await;
     sync::share_later(app);
     Ok(path)
+}
+
+/// An agent defined in memory whose job is done ends, asked by its own session or by the lead it reports to: its
+/// file is set aside in memory (`finished/`), its triggers stop, and his chat says why in one line.
+pub(in crate::tower) async fn finish(app: &Arc<App>, ask: airband_core::engine::Finish) -> WorkerSet {
+    match finish_or_why(app, ask).await {
+        Ok(path) => WorkerSet::Done { path },
+        Err(why) => WorkerSet::Refused { why },
+    }
+}
+
+async fn finish_or_why(app: &Arc<App>, ask: airband_core::engine::Finish) -> Result<String, String> {
+    if !app.cfg().engine_on {
+        return Err(OFF.into());
+    }
+    let why = ask.why.trim().to_string();
+    if why.is_empty() {
+        return Err("say why it is done, in a few words the user will read".into());
+    }
+    tick(app).await;
+    let from = ask.from.as_ref().ok_or("only the agent itself, or its lead, ends it")?;
+    let session = {
+        let inner = app.read();
+        peers::sender(&inner, from).map(|(id, _, _)| id).ok_or("airband does not know this session as one of its agents")?
+    };
+    let listed = app.engine.with(|k| k.listed.clone());
+    let name = ask.name.trim();
+    let me = listed.iter().find(|a| a.name == name).ok_or_else(|| format!("no agent defined in memory is called {name}"))?;
+    let its_own = me.agent.as_deref() == Some(session.as_str());
+    let its_lead = me.reports_to.as_deref().is_some_and(|lead| listed.iter().any(|a| a.name == lead && a.agent.as_deref() == Some(session.as_str())));
+    if !its_own && !its_lead {
+        return Err(format!("only {name} itself, in its own session, or the agent it reports to, ends it"));
+    }
+    let dir = app.engine.dir();
+    let file_name = me.path.rsplit('/').next().unwrap_or(&me.path).to_string();
+    let kept = format!("{FINISHED_FOLDER}/{file_name}");
+    let body = airband_io::files::read_text(&dir.join(&me.path)).map_err(|e| format!("its file could not be read: {e}"))?.ok_or("its file is gone")?;
+    airband_io::files::make_folder(&dir.join(FINISHED_FOLDER)).map_err(|e| e.to_string())?;
+    airband_io::files::write_atomic(&dir.join(&kept), body.as_bytes()).map_err(|e| format!("its file could not be set aside: {e}"))?;
+    airband_io::files::remove(&dir.join(&me.path)).map_err(|e| format!("its file could not be removed: {e}"))?;
+    let words = format!("{name} is done: {why}");
+    {
+        let mut inner = app.change();
+        inner.record(Entry { id: config::random_hex(8), from: name.to_string(), kind: Some(Kind::Fyi), short: Some(words.clone()), full: format!("{words}\n\nIts file is kept in memory as {kept}; to have it run again, ask an agent to move it back to {}.", me.path), ..Entry::default() });
+        inner.tell();
+    }
+    log(format!("engine: {words}"));
+    bus::tower_says(app, "agent.finished", words, None);
+    tick(app).await;
+    sync::share_later(app);
+    Ok(kept)
 }
 
 /// A line in his chat, quietly: what a lead did to its team.

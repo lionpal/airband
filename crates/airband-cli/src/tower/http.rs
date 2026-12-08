@@ -255,6 +255,7 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::Agents, _, _>(r, phone_agents);
     let r = serve::<at::AgentFile, _, _>(r, phone_agent_file);
     let r = serve::<at::PauseAgent, _, _>(r, phone_agent_pause);
+    let r = serve::<at::NewAgent, _, _>(r, phone_agent_new);
     let r = serve::<at::Peer, _, _>(r, peer_change);
     let r = serve::<at::Thread, _, _>(r, peer_thread);
     let r = serve::<at::AddClient, _, _>(r, client_add);
@@ -274,6 +275,7 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<agent::at::Engine, _, _>(r, engine_list);
     let r = serve::<agent::at::RunAgent, _, _>(r, agent_run);
     let r = serve::<agent::at::SetWorker, _, _>(r, worker_set);
+    let r = serve::<agent::at::Finish, _, _>(r, agent_finish);
     let r = serve::<agent::at::Ask, _, _>(r, question_ask);
     let r = serve::<agent::at::Asked, _, _>(r, question_asked);
     // the command line's page about the tower: its type is the command line's own, not part of the wire
