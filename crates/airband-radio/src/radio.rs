@@ -2,6 +2,7 @@
 use super::*;
 use airband_core::radio::wire::{self, Nothing, at};
 mod asks;
+mod engine_asks;
 mod picture;
 mod video;
 mod upload;
@@ -583,8 +584,8 @@ impl Radio {
                 s.rev = 0;
             }
         });
-        let (reading, reads_failed) = (feed.reading.clone(), feed.reads_failed);
-        Ok(Followed { chat: chat_feed(feed), reading, reads_failed })
+        let (reading, reads_failed, engine_on) = (feed.reading.clone(), feed.reads_failed, feed.engine_on);
+        Ok(Followed { chat: chat_feed(feed), reading, reads_failed, engine_on })
     }
 
     /// Call mode: transmissions are spoken one at a time and the microphone opens after each. Off by
@@ -734,6 +735,8 @@ pub(crate) struct Followed {
     pub(crate) reading: Option<airband_core::radio::Reading>,
     /// Why what reads there could not, the last time it was asked. Nothing while it works.
     pub(crate) reads_failed: Option<airband_core::providers::Trouble>,
+    /// Agent teams run there (`engine_on`, 0.9.38 on): a computer that does not say has them off, or is older.
+    pub(crate) engine_on: bool,
 }
 
 /// What telling a tower that lines are on screen in front of him comes to, by the version of the protocol spoken

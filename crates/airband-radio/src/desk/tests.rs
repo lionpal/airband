@@ -44,6 +44,7 @@ pub(super) fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: 
         failing_since: None,
         reading: None,
         reads_failed: None,
+        engine_on: false,
         agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { renames: true, taking_over: None, settings: 0, archived: false, hidden: false, reports_to: None, gives_back: false, id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false, with_team: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, with_team: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new(), team_key: None, folder_key: None, team_colour: None, numbered_at: None }).collect(),
         open: messages.iter().filter(|m| m.needs_you).map(|m| m.id.clone()).collect(),
         epoch: 0,
@@ -1464,6 +1465,27 @@ fn agents_messaging_each_other_is_off_until_he_turns_it_on_and_turned_off_his_co
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Agent teams: off until he turns them on, then owed to every computer; on turns on messages between computers,
+/// which they stand on; off leaves those on. A computer that says they run there (turned on with `airband engine
+/// on`) shows the switch on.
+#[test]
+fn agent_teams_are_off_until_he_turns_them_on_and_on_turns_on_messages_between_computers() {
+    let dir = std::env::temp_dir().join(format!("airband-engine-{}", random_hex(4)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let at = dir.display().to_string();
+    let desk = Desk::alone(&at, Arc::new(Watching(false.into())));
+    desk.shared.state.lock().unwrap().intents = crate::desk::intents::KeptIntents::open(&at);
+    assert!(!desk.engine_on() && !desk.view().settings.is_some_and(|s| s.engine), "off until he turns them on");
+    desk.set_engine(true);
+    let kept = crate::desk::intents::KeptIntents::open(&at).now;
+    assert!(kept.engine.as_ref().unwrap().wanted && kept.engine.unwrap().owed(&StationId::new("mini")));
+    assert!(kept.peers.unwrap().wanted, "on turns on messages between computers");
+    desk.set_engine(false);
+    let kept = crate::desk::intents::KeptIntents::open(&at).now;
+    assert!(!kept.engine.unwrap().wanted && kept.peers.unwrap().wanted, "off leaves messages between computers on");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn agents_starting_agents_is_off_until_he_turns_it_on_and_every_computer_is_owed_it() {
     let dir = std::env::temp_dir().join(format!("airband-peers-start-{}", random_hex(4)));
@@ -2631,6 +2653,31 @@ fn a_worker_is_left_out_of_the_list_and_the_chat_and_its_own_chat_opens() {
     assert!(!view.feed.iter().any(|m| m.id == "d1") && view.feed.iter().any(|m| m.id == "q1"));
     desk.look(None, Some("backoffice login fix".into()));
     assert!(desk.view().feed.iter().any(|m| m.id == "d1"));
+}
+
+/// The agents list has each worker under its lead, found by its name in memory (its callsign, any case), and a
+/// worker of a worker under that; one whose lead is listed nowhere goes under the lead's name, apart.
+#[test]
+fn workers_are_listed_under_their_lead_and_theirs_under_them() {
+    let mut state = two();
+    for a in state.computers[0].agents.iter_mut() {
+        match a.id.as_str() {
+            "backoffice login fix" => a.reports_to = Some("Shop Two".into()),
+            "ff one" => a.reports_to = Some("backoffice login fix".into()),
+            _ => {}
+        }
+    }
+    for a in state.computers[1].agents.iter_mut().filter(|a| a.id == "ff one") {
+        a.reports_to = Some("backoffice login fix".into());
+    }
+    let desk = desk_of(state);
+    let rows: Vec<(String, Option<String>, u32)> = desk.view().workers.into_iter().map(|w| (w.id, w.under, w.depth)).collect();
+    assert_eq!(rows, vec![("backoffice login fix".into(), Some("shop two".into()), 1), ("ff one".into(), Some("shop two".into()), 2)]);
+    // its lead put away: the worker goes under the lead's name
+    let mut state = two();
+    state.computers[0].agents.iter_mut().filter(|a| a.id == "backoffice login fix").for_each(|a| a.reports_to = Some("watchdog".into()));
+    let w = desk_of(state).view().workers;
+    assert_eq!((w.len(), w[0].under.clone(), w[0].lead.as_str()), (1, None, "watchdog"));
 }
 
 /// A poke of agents on two computers is one line in his chat, naming the agents on both, once each computer

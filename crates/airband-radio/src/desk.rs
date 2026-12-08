@@ -27,6 +27,7 @@ mod attach_words;
 pub use attach_words::*;
 pub use agent_words::*;
 mod agents;
+mod defined;
 mod began;
 pub(crate) use began::Began;
 mod call_card;
@@ -223,6 +224,8 @@ pub(crate) struct Computer {
     reading: Option<airband_core::radio::Reading>,
     /// Why it could not, the last time that computer asked it. Nothing while it works.
     reads_failed: Option<airband_core::providers::Trouble>,
+    /// Agent teams run there, as it last said.
+    engine_on: bool,
     agents: Vec<ChatAgent>,
     open: HashSet<String>,
     /// What its radio last said was waiting to go: only for telling what has since left. What is shown as
@@ -274,6 +277,7 @@ impl Computer {
             failing_since: None,
             reading: None,
             reads_failed: None,
+            engine_on: false,
             agents: Vec::new(),
             open: HashSet::new(),
             landing: Vec::new(),

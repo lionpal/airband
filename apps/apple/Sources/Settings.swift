@@ -129,6 +129,9 @@ struct SetupView: View {
                             // off until he turns it on; on, a session can be moved from one computer to another
                             Toggle("Computers can take sessions from each other", isOn: Binding(get: { model.settings?.peersMove == true }, set: { model.desk.setPeersMove(on: $0); model.refresh() }))
                         }
+                        // the engine that runs the agents defined in memory; on turns on the switch above too
+                        Toggle("Agent teams", isOn: Binding(get: { model.settings?.engine == true }, set: { model.desk.setEngine(on: $0); model.refresh() }))
+                            .accessibilityIdentifier("agent-teams")
                     } header: {
                         Text("Experimental")
                     }
