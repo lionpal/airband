@@ -166,9 +166,15 @@ extension RadioModel {
     /// The record of failed requests, for him to copy. Made here and sent nowhere.
     func diagnostics() -> String { desk.diagnostics(notices: Together.folder) }
 
-    /// Take back something he said that is still waiting its turn.
+    /// Take back something he said that is still waiting its turn: its words go back in the box, with the
+    /// keyboard up, to change and send again.
     func unsend(_ m: ChatMessage) {
-        tell("It was not taken back.") { try self.desk.unsend(messageId: m.id) }
+        let words = m.text
+        tell("It was not taken back.", { try self.desk.unsend(messageId: m.id) }) {
+            guard !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            self.backInBox = words
+            self.typeNow = true
+        }
     }
 
     /// Have its computer take over an agent he started in a terminal, so his words reach it as his own.
