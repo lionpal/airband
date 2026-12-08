@@ -90,6 +90,7 @@ async fn an_agent_in_memory_runs_only_once_he_allows_it_and_its_run_ends_with_th
     let Ran::Started { run } = run_now(&app, RunNow { name: "inbox".into(), prompt: Some("Two replies came in.".into()), from: None }).await else { panic!("not run") };
     let words = until(|| ways.0.lock().unwrap().first().cloned()).await;
     assert_eq!(words.0, "a1");
+    assert!(words.1.contains("verify access with the smallest relevant read-only check"));
     assert!(words.1.starts_with("[airband: a run of inbox, when asked;"), "{}", words.1);
     assert!(words.1.contains("Your charter, from your file in airband's memory (agents/inbox.md):\nYou answer the inbox.") && words.1.contains("Two replies came in."), "{}", words.1);
     assert!(words.1.contains("Your memory is airband's memory") && words.1.contains("(inbox/)") && words.1.contains("never keep anything only there"), "it is told where it keeps what it needs: {}", words.1);
