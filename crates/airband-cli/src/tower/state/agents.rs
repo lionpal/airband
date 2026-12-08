@@ -103,7 +103,7 @@ impl Inner {
         // its line now reads, until its tool shows it has moved on
         // one the tower runs has no keyboard anyone sees: stopped on a request his phone no longer offers, it is
         // stuck, however much its turn or its open call say it is at work
-        if self.stuck_on_a_closed_request(s, now) {
+        if self.stuck_on_a_closed_request(s) {
             return AgentState::Stalled;
         }
         if s.at_keyboard.is_some() {
@@ -140,7 +140,7 @@ impl Inner {
     /// Whether an agent the tower runs itself is stopped on a request of its own that closed with no answer from
     /// him: the last thing it said (or the notice that says so), with nothing heard from it since. Its own prompt for it is on no screen
     /// anyone sees, so nothing answers it there; an answer he gave, or one its tool settled itself, is not this.
-    pub(in crate::tower) fn stuck_on_a_closed_request(&self, s: &Session, now: u64) -> bool {
+    pub(in crate::tower) fn stuck_on_a_closed_request(&self, s: &Session) -> bool {
         if s.agent.deliver != Some(Deliver::Held) {
             return false;
         }
@@ -148,7 +148,7 @@ impl Inner {
         // what it asked, closed unanswered; or the line that told him it is stuck on it
         let unanswered = e.kind == Some(Kind::Stalled) && e.notice || e.leave.as_ref().and_then(|r| r.ended).is_some_and(|how| matches!(how, airband_core::radio::RequestEnded::AtKeyboard | airband_core::radio::RequestEnded::Gone | airband_core::radio::RequestEnded::TowerRestarted));
         // heard from since, a minute or more after: it went on
-        let went_on = s.active_at > e.at + 60_000 && now.saturating_sub(s.active_at) < ACTIVE_FOR_MS;
+        let went_on = s.active_at > e.at.saturating_add(60_000);
         unanswered && !went_on
     }
     /// A number that changes when anything a radio shows about the agents does: who is there, what each is

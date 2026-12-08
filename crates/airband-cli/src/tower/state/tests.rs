@@ -1014,6 +1014,8 @@ fn an_agent_held_here_left_on_a_closed_request_is_stuck_and_he_is_told() {
     // heard from well after: it went on
     inner.session("a").unwrap().active_at = now_ms() + 120_000;
     assert_ne!(state(&inner, "a"), AgentState::Stalled);
+    let recovered = inner.find("a").unwrap();
+    assert_ne!(inner.state_at(recovered, &inner.open_ids(), recovered.active_at + 86_400_000), AgentState::Stalled, "later silence does not reopen an old request");
     // answered by him: it goes on, and nothing says it is stuck
     asks_leave(&mut inner, "b", "p2", "run `make`");
     inner.close_permit("p2", permit::Ended::Answered { allow: true, reason: String::new(), picked: Vec::new(), on: None });

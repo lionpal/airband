@@ -179,13 +179,6 @@ private fun Header(radio: Radio, view: DeskView?, paired: Boolean, wide: Boolean
         // some of his computers cannot be reached and another can: a small sign, which says which and tries again
         if (view?.unreachable is DeskUnreachable.SomeAway) AwaySign(radio, view)
         Spacer(Modifier.weight(1f))
-        view?.agentMenu?.takeIf { it.agent == view.focus.agent && uniffi.airband_radio.DeskMenuItem.Stop in it.items }?.let { menu ->
-            Box(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(13.dp)).background(Palette.raised)
-                .clickable { radio.desk.askStop(menu.agent); radio.refresh() }.padding(horizontal = 10.dp),
-                contentAlignment = Alignment.Center) {
-                Text("Stop", color = Palette.ink, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            }
-        }
         if (paired && view!!.online) Poke(radio, view)
     }
 }
@@ -408,6 +401,15 @@ private fun Bar(radio: Radio, view: DeskView) {
     var joined by remember { mutableStateOf(false) }
     var joinedNote by remember { mutableStateOf(0) }
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val menu = view.agentMenu
+        if (menu != null && menu.agent == view.focus.agent && uniffi.airband_radio.DeskMenuItem.Stop in menu.items) {
+            val state = radio.member(menu.agent)?.first?.state ?: view.workers.firstOrNull { it.id == menu.agent }?.state
+            if (state == AgentState.STALLED) {
+                androidx.compose.material3.TextButton(onClick = { radio.desk.askStop(menu.agent); radio.refresh() }) {
+                    Text("Stop stalled turn", color = Palette.ink, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
         radio.notice?.let { (text, level) ->
             Text(
                 text, color = when (level) { NoteLevel.ERROR -> Color(0xFFFF453A); NoteLevel.WARNING -> Color(0xFFFF9F0A); else -> Palette.soft }, fontSize = 13.sp,
