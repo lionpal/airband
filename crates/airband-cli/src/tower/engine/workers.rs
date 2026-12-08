@@ -1,5 +1,5 @@
-//! An agent that manages others (`manages = true` in its file, which the user allowed): it makes, changes and
-//! retires the agents that report to it, through the tower (`set_worker`), and what it writes for them runs
+//! An agent that manages others (`manages = true` in its file, which the user allowed, or one that already has an
+//! agent reporting to it, which he allowed too): it makes, changes and retires the agents that report to it, through the tower (`set_worker`), and what it writes for them runs
 //! without his card. The tower knows which agent asks, so only that one can: a file written into memory any other
 //! way waits for his Allow as always. Each such change is in his chat, quietly, and can be undone by him.
 //!
@@ -25,8 +25,9 @@ async fn set_or_why(app: &Arc<App>, ask: SetWorker) -> Result<String, String> {
     let lead = from.split_once('/').map(|(_, name)| name.to_string()).ok_or("only an agent defined in memory can manage others")?;
     let listed = app.engine.with(|k| k.listed.clone());
     let me = listed.iter().find(|a| a.name == lead).ok_or_else(|| format!("{lead} is not an agent defined in memory"))?;
-    if !me.manages {
-        return Err(format!("{lead}'s file does not say it manages others (manages = true); the user allows that in its file"));
+    // a lead: its file says so, or an agent he allowed already reports to it
+    if !me.manages && !listed.iter().any(|a| a.reports_to.as_deref() == Some(lead.as_str())) {
+        return Err(format!("no agent reports to {lead}, and its file does not say it manages others (manages = true); the user allows that in its file"));
     }
     let name = ask.name.trim().to_string();
     if name.is_empty() || name == lead {
