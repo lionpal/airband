@@ -357,7 +357,8 @@ pub(super) mod tests {
         assert!(app.read().find(&id).unwrap().sending.is_empty(), "sent once");
         let logged = crate::tower::logged::take();
         assert!(logged.iter().any(|l| l.contains("sent 1 pictures and 1 files")), "{logged:?}");
-        assert!(!logged.iter().any(|l| l.contains("report") || l.contains("chart") || l.contains(".env") || l.contains("code/")), "{logged:?}");
+        // its own lines: the log is shared with tests running beside this one, whose lines may say anything
+        assert!(!logged.iter().filter(|l| l.contains("ag-1")).any(|l| l.contains("report") || l.contains("chart") || l.contains(".env") || l.contains("code/")), "{logged:?}");
     }
 
     #[tokio::test(flavor = "multi_thread")]
