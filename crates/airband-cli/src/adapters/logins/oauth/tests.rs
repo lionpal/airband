@@ -3,6 +3,12 @@
 use super::*;
 use vault::Item;
 
+/// What the one row that keeps its logins this way says of them: every test reads logins the way it says.
+const TOOL: &str = "claude-code";
+fn row() -> super::Service {
+    crate::adapters::logins::shape(TOOL).and_then(|s| s.oauth).expect("a row keeps its logins by an account service")
+}
+
 /// Where the bench keeps the login in use.
 fn live() -> Item {
     Item::Keychain("live".into())
@@ -93,6 +99,8 @@ fn bench(service: Service) -> Bench {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("account-file.json"), "{}").unwrap();
     let here = Here {
+        tool: TOOL.into(),
+        o: row(),
         vault: Box::new(vault::Memory::default()),
         api: format!("http://127.0.0.1:{port}"),
         token_url: format!("http://127.0.0.1:{port}/token"),
@@ -125,19 +133,19 @@ fn the_account_record_is_made_from_the_profile_as_claude_code_makes_it() {
         "account": { "uuid": "a-1", "email": "him@example.com", "display_name": "Him", "created_at": "2025-01-01T00:00:00Z" },
         "organization": { "uuid": "o-1", "billing_type": "stripe_subscription", "has_extra_usage_enabled": true, "seat_tier": null }
     });
-    let (email, r) = service::account_record(&profile).unwrap();
+    let (email, r) = service::account_record(&row().profile, &profile).unwrap();
     assert_eq!(email, "him@example.com");
     assert_eq!((r["accountUuid"].as_str(), r["organizationUuid"].as_str(), r["emailAddress"].as_str(), r["displayName"].as_str()), (Some("a-1"), Some("o-1"), Some("him@example.com"), Some("Him")));
     assert_eq!((r["billingType"].as_str(), r["hasExtraUsageEnabled"].as_bool()), (Some("stripe_subscription"), Some(true)));
     assert!(r.get("subscriptionCreatedAt").is_none());
     // without the account's own ids there is no record to write
-    assert!(service::account_record(&json!({ "account": { "email": "him@example.com" } })).is_none());
+    assert!(service::account_record(&row().profile, &json!({ "account": { "email": "him@example.com" } })).is_none());
 }
 
 #[test]
 fn a_field_the_profile_does_not_have_is_left_out_of_the_record_not_made_up() {
     let profile = json!({ "account": { "uuid": "a-1", "email": "him@example.com" }, "organization": { "uuid": "o-1" } });
-    let (_, r) = service::account_record(&profile).unwrap();
+    let (_, r) = service::account_record(&row().profile, &profile).unwrap();
     assert!(r.get("hasExtraUsageEnabled").is_none(), "made up: {r}");
     assert!(r.get("ccOnboardingFlags").is_none(), "made up: {r}");
     for field in ["accountCreatedAt", "claudeCodeTrialEndsAt", "claudeCodeTrialDurationDays", "seatTier"] {
@@ -148,12 +156,12 @@ fn a_field_the_profile_does_not_have_is_left_out_of_the_record_not_made_up() {
 #[test]
 fn limits_come_from_the_usage_answer() {
     let usage = json!({ "five_hour": null, "seven_day": { "utilization": 59.0, "resets_at": "2026-11-25T01:00:00+00:00" }, "seven_day_opus": null });
-    assert_eq!(service::limits_in(&usage), vec![airband_core::radio::Limit { name: "week".into(), used: 0.59, resets_at: Some(1_795_568_400_000) }]);
+    assert_eq!(service::limits_in(&row().usage, &usage), vec![airband_core::radio::Limit { name: "week".into(), used: 0.59, resets_at: Some(1_795_568_400_000) }]);
     let both = json!({ "five_hour": { "utilization": 12, "resets_at": "2026-11-19T10:00:00Z" }, "seven_day": { "utilization": 140.0 } });
-    let limits = service::limits_in(&both);
+    let limits = service::limits_in(&row().usage, &both);
     assert_eq!((limits[0].name.as_str(), limits[0].used, limits[0].resets_at), ("week", 1.0, None));
     assert_eq!((limits[1].name.as_str(), limits[1].used), ("5 hours", 0.12));
-    assert!(service::limits_in(&json!({})).is_empty());
+    assert!(service::limits_in(&row().usage, &json!({})).is_empty());
 }
 
 #[test]
@@ -245,7 +253,7 @@ fn a_switch_saves_the_outgoing_login_and_keeps_what_is_beside_it() {
     assert_eq!(live["claudeAiOauth"]["accessToken"], "b-access");
     assert_eq!(live["mcpOAuth"]["kept"], "beside it");
     assert_eq!(saved::refresh_token_of(&b.here, "a@x").as_deref(), Some("r-a2"));
-    assert_eq!(live::oauth_account(&b.here.account_file).unwrap()["emailAddress"], "b@x");
+    assert_eq!(live::oauth_account(&b.here, &b.here.account_file).unwrap()["emailAddress"], "b@x");
 }
 
 #[test]
@@ -298,10 +306,10 @@ fn n39_a_switch_whose_account_record_cannot_be_written_leaves_the_login_as_it_wa
 #[test]
 fn the_account_file_is_known_to_hold_an_account_by_its_id_never_by_its_email() {
     let chosen = json!({"accountUuid": "person-1", "emailAddress": "a@x"});
-    assert!(same_account(Some(&json!({"accountUuid": "person-1", "emailAddress": "renamed@x"})), &chosen));
-    assert!(!same_account(Some(&json!({"accountUuid": "person-2", "emailAddress": "a@x"})), &chosen), "same email, another person");
-    assert!(!same_account(Some(&json!({"emailAddress": "a@x"})), &chosen), "no id says nothing");
-    assert!(!same_account(None, &chosen));
+    assert!(same_account(Some(&json!({"accountUuid": "person-1", "emailAddress": "renamed@x"})), &chosen, "accountUuid"));
+    assert!(!same_account(Some(&json!({"accountUuid": "person-2", "emailAddress": "a@x"})), &chosen, "accountUuid"), "same email, another person");
+    assert!(!same_account(Some(&json!({"emailAddress": "a@x"})), &chosen, "accountUuid"), "no id says nothing");
+    assert!(!same_account(None, &chosen, "accountUuid"));
 }
 
 use vault::Vault as _;
@@ -365,9 +373,10 @@ fn a_login_the_tool_refreshes_while_switching_is_the_one_kept() {
 
 #[test]
 fn a_login_with_no_access_token_is_said_and_never_sent_as_an_empty_one() {
-    assert!(access_token(&json!({ "accessToken": "" })).is_err());
-    assert!(access_token(&json!({})).is_err());
-    assert_eq!(access_token(&json!({ "accessToken": "at-1" })), Ok("at-1"));
+    let b = bench(Service::default());
+    assert!(access_token(&b.here, &json!({ "accessToken": "" })).is_err());
+    assert!(access_token(&b.here, &json!({})).is_err());
+    assert_eq!(access_token(&b.here, &json!({ "accessToken": "at-1" })), Ok("at-1"));
 }
 
 #[test]
@@ -377,7 +386,7 @@ fn off_the_mac_the_live_login_is_claude_codes_own_file_and_saved_ones_are_sealed
     std::fs::create_dir_all(&claude).unwrap();
     std::fs::create_dir_all(&keys).unwrap();
     crate::vault::tests_folder::set(keys);
-    let files = vault::Files { sealed: dir.join("logins.sealed") };
+    let files = vault::Files { sealed: dir.join("logins.sealed"), credentials_file: row().credentials_file };
     let live = Item::LoginIn(claude.clone());
     // the live login is the file Claude Code reads, as it is
     assert_eq!(files.read(&live, "me").unwrap(), None);

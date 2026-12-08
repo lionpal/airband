@@ -23,7 +23,7 @@
     "told": 0
   },
   "worked": [],
-  "accounts": false,
+  "accounts": true,
   "puts_away": true,
   "put_away": {
     "Err": "OpenCode is not running on this computer."

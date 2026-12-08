@@ -665,7 +665,7 @@
       "at": 2000000
     }
   ],
-  "accounts": false,
+  "accounts": true,
   "puts_away": false,
   "put_away": {
     "Err": "Only an agent airband runs can be ended from here."

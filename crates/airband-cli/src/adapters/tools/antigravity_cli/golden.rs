@@ -40,7 +40,7 @@ fn what_antigravity_cli_reports_is_what_it_reported_before() {
         "installed": installed,
         "looked": looked,
         "worked": folders((adapter.sessions.unwrap().worked)()),
-        "accounts": adapter.accounts.is_some(),
+        "accounts": crate::adapters::logins::shape(adapter.name).is_some(),
         "puts_away": crate::adapters::puts_away(NAME),
         "put_away": put_away(NAME, "c1"),
         "deliver": crate::adapters::deliver(NAME, "c1", "hello"),

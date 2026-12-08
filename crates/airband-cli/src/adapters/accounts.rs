@@ -4,16 +4,10 @@ use airband_core::radio::wire;
 use super::*;
 use airband_core::identity::{AccountIdentity, IdSource, Place, Under};
 
-/// Every account of every harness that has them.
+/// Every account of every tool whose row says where it keeps its login.
 pub(crate) fn accounts() -> Accounts {
     let (mut all, mut notes) = (Vec::new(), Vec::new());
-    for book in HARNESSES.iter().filter_map(|h| h.accounts) {
-        let (accounts, note) = (book.list)();
-        all.extend(accounts);
-        notes.extend(note);
-    }
-    // every other tool whose row says where it keeps its login
-    for tool in kept_by_row() {
+    for tool in super::logins::tools() {
         let (accounts, note) = super::logins::list(&tool);
         all.extend(accounts);
         notes.extend(note);
@@ -21,58 +15,20 @@ pub(crate) fn accounts() -> Accounts {
     let checked_at = airband_core::clock::now_ms();
     Accounts { schema: airband_core::schema::Schema::newest(), accounts: all, note: (!notes.is_empty()).then(|| notes.join(" ")), checked_at }
 }
-/// The tools whose logins airband keeps as their rows say, not by an account book of their own.
-fn kept_by_row() -> Vec<String> {
-    super::logins::tools().into_iter().filter(|t| self::harness(t).and_then(|h| h.accounts).is_none()).collect()
-}
-/// How a tool's accounts are kept: by a book of its own, or as its row says (`logins`).
-enum Keeper {
-    Book(&'static AccountBook),
-    Row(String),
-}
-fn book(harness: &str) -> Result<Keeper, String> {
-    if let Some(b) = self::harness(harness).and_then(|h| h.accounts) {
-        return Ok(Keeper::Book(b));
-    }
-    if super::logins::shape(harness).is_some() {
-        return Ok(Keeper::Row(harness.to_string()));
-    }
-    Err(format!("{} has no accounts to switch between.", called(harness).0))
-}
-impl Keeper {
-    fn save(&self) -> Result<String, String> {
-        match self {
-            Keeper::Book(b) => (b.save)(),
-            Keeper::Row(t) => super::logins::save(t),
-        }
-    }
-    fn add(&self) -> Result<String, String> {
-        match self {
-            Keeper::Book(b) => (b.add)(),
-            Keeper::Row(t) => super::logins::add(t),
-        }
-    }
-    fn forget(&self, id: &str) -> Result<String, String> {
-        match self {
-            Keeper::Book(b) => (b.forget)(id),
-            Keeper::Row(t) => super::logins::forget(t, id),
-        }
-    }
-    fn switch(&self, id: &str) -> Result<std::thread::JoinHandle<()>, String> {
-        match self {
-            Keeper::Book(b) => (b.switch)(id),
-            Keeper::Row(t) => super::logins::switch(t, id).map(|()| std::thread::spawn(|| {})),
-        }
-    }
-}
-pub(crate) fn use_account(harness: &str, id: &str) -> Result<std::thread::JoinHandle<()>, String> {
-    book(harness)?.switch(id)
+
+/// The tool's accounts, when its row says where it keeps its login.
+fn kept(tool: &str) -> Result<String, String> {
+    super::logins::shape(tool).map(|_| tool.to_string()).ok_or_else(|| format!("{} has no accounts to switch between.", called(tool).0))
 }
 
-/// Saved logins sealed by this machine's id alone, sealed again under a secret of his own where this run has one
-/// (only Claude Code's are saved by airband). True when they were.
+pub(crate) fn use_account(harness: &str, id: &str) -> Result<std::thread::JoinHandle<()>, String> {
+    super::logins::switch(&kept(harness)?, id)
+}
+
+/// Saved logins sealed by this machine's id alone, sealed again under a secret of his own where this run has one.
+/// True when they were.
 pub(crate) fn strengthen_saved_logins() -> Result<bool, String> {
-    tools::claude_code::accounts::strengthen()
+    super::logins::strengthen()
 }
 
 /// Where a tool row's identity sources are looked for on this computer, and how its tool's environment and
@@ -216,7 +172,7 @@ fn tool_with(named: Option<&str>, account: &str) -> Result<String, String> {
 
 /// Every tool airband can keep accounts of.
 fn tools_with_accounts() -> Vec<String> {
-    HARNESSES.iter().filter(|h| h.accounts.is_some()).map(|h| h.name.to_string()).chain(kept_by_row()).collect()
+    super::logins::tools()
 }
 
 /// The tool whose accounts the command is about: the one he names with `--tool`, or the only one that has
@@ -262,17 +218,17 @@ pub(crate) fn accounts_command(cfg: &config::Config, args: &[String]) -> Result<
         }
         Some("save") => {
             let harness = chosen_tool(named.or(args.get(1).map(String::as_str)), "save the login in use of")?;
-            println!("Saved {}.", book(&harness)?.save()?)
+            println!("Saved {}.", super::logins::save(&kept(&harness)?)?)
         }
         Some("add") => {
             // `airband accounts add codex`, or asked which
             let harness = chosen_tool(named.or(args.get(1).map(String::as_str)), "add an account to")?;
-            println!("Saved {}. Every account stays signed in; switch with: airband accounts use <account>", book(&harness)?.add()?)
+            println!("Saved {}. Every account stays signed in; switch with: airband accounts use <account>", super::logins::add(&kept(&harness)?)?)
         }
         Some("forget") => {
             let id = args.get(1).ok_or("Which account? airband accounts forget <its email or number>")?;
             let harness = tool_with(named, id)?;
-            println!("Forgot {}.", book(&harness)?.forget(id)?)
+            println!("Forgot {}.", super::logins::forget(&kept(&harness)?, id)?)
         }
         Some(other) => return Err(format!("unknown: accounts {other}. Try: airband accounts [--json], accounts save, accounts add, accounts use <account>, accounts forget <account>")),
     }

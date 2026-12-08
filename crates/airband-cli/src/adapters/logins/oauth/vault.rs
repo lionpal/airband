@@ -1,5 +1,5 @@
-//! Where logins are kept. On a Mac, the keychain, through /usr/bin/security exactly as Claude Code uses it, so
-//! Claude Code's own access to its item never changes (an item written another way would make Claude Code ask
+//! Where logins are kept. On a Mac, the keychain, through /usr/bin/security exactly as the tool uses it, so
+//! the tool's own access to its item never changes (an item written another way would make the tool ask
 //! him for permission). Elsewhere, files (`Files`). The tests keep them in memory instead, so no real login is
 //! ever touched.
 /// What the keychain or the sealed file said went wrong, in words for him.
@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 pub(super) enum Item {
     /// A keychain item, by its service name (a Mac).
     Keychain(String),
-    /// Claude Code's own login file in this folder (where it keeps no keychain item).
+    /// the tool's own login file in this folder (where it keeps no keychain item).
     LoginIn(std::path::PathBuf),
     /// airband's own saved logins, one for each account.
     Saved,
@@ -110,8 +110,8 @@ impl Vault for Keychain {
         let service = self.service(item)?;
         let line = add_line(service, account, data, keychain_file().as_deref())?;
         // On standard input, so the login is never in the process list. `security -i` takes a line of about 4 KB
-        // at most (the login goes as quoted text, half the size of hex). An item already past that is one Claude
-        // Code itself writes as an argument, where other programs he runs can see it for a moment, every time it
+        // at most (the login goes as quoted text, half the size of hex). An item already past that is one the
+        // tool itself writes as an argument, where other programs he runs can see it for a moment, every time it
         // refreshes it: that one is written the same way, and so is no more seen than it already is. Any other
         // that would not fit is not handed over at all.
         let status = if line.len() <= LONGEST_LINE {
@@ -143,22 +143,25 @@ impl Vault for Keychain {
     }
 }
 
-/// Where logins are kept on a computer with no keychain Claude Code uses (Linux, Windows): Claude Code keeps its
+/// Where logins are kept on a computer with no keychain the tool uses (Linux, Windows): the tool keeps its
 /// own in a file, `.credentials.json`, in a folder (`Item::LoginIn`). Saved logins, airband's own, are sealed in
 /// one file in airband's folder (`crate::vault::seal_apart`), never kept in the clear.
 pub(super) struct Files {
     /// The sealed file that holds the saved logins.
     pub(super) sealed: std::path::PathBuf,
+    /// The name of the tool's own login file, in the folder an item names.
+    pub(super) credentials_file: String,
 }
 
 /// What the sealed logins are sealed as: never to be opened as anything else.
+/// The name the first saved logins were sealed under, kept so they open.
 const SEALED_AS: &[u8] = b"airband.claude-logins/1";
 
 impl Files {
-    /// Claude Code's own login file for an item: in the folder it names. A keychain item is not kept here.
+    /// the tool's own login file for an item: in the folder it names. A keychain item is not kept here.
     fn login_file(&self, item: &Item) -> Res<std::path::PathBuf> {
         match item {
-            Item::LoginIn(folder) => Ok(folder.join(super::row(crate::adapters::tools::claude_code::Row::CredentialsFile))),
+            Item::LoginIn(folder) => Ok(folder.join(&self.credentials_file)),
             other => Err(format!("{other:?} is not kept in a file")),
         }
     }
@@ -219,7 +222,7 @@ impl Vault for Files {
 }
 
 /// On Windows a file another program holds open without sharing its deletion (an editor, a backup or a scanner;
-/// Claude Code itself shares it) cannot be replaced, and Windows says only that access is denied: he is told what
+/// the tool itself shares it) cannot be replaced, and Windows says only that access is denied: he is told what
 /// most likely holds it and what to do. Nothing for any other trouble.
 fn held_open(file: &std::path::Path, e: &std::io::Error) -> Option<String> {
     (cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied).then(|| format!("another program has {} open, or it may not be written ({e}). Close what has it open and switch again.", file.display()))
@@ -253,7 +256,7 @@ const LONGEST_LINE: usize = 4032;
 
 /// The line that keeps `data` under `service` and `account`. The login goes as quoted text, its quotes and
 /// backslashes escaped as `security -i` reads them: half the length of hex, so a login as long as the ones
-/// Claude Code keeps fits. One with a control character in it (which a quoted string cannot carry) goes as hex.
+/// the tool keeps fits. One with a control character in it (which a quoted string cannot carry) goes as hex.
 fn add_line(service: &str, account: &str, data: &str, on: Option<&str>) -> Result<String, String> {
     let quotable = |s: &str| !s.chars().any(|c| c == '"' || c == '\\' || c.is_control());
     if !quotable(account) || !quotable(service) || !on.is_none_or(quotable) {
@@ -286,7 +289,7 @@ mod line_tests {
         assert!(line.ends_with(r#" -w "{\"a\":\"b\\\\c\"}"
 "#), "{line}");
         assert!(super::add_line("svc", "me@example.com", "{\n}", None).unwrap().contains(" -X \"7b0a7d\""));
-        // a login like the ones Claude Code keeps, with what airband adds to save it, fits on one line
+        // a login like the ones the tool keeps, with what airband adds to save it, fits on one line
         let saved = serde_json::json!({ "claudeAiOauth": { "accessToken": "t".repeat(110), "refreshToken": "r".repeat(110) }, "mcpOAuth": { "server": "x".repeat(1800) }, "oauthAccount": { "organizationName": "o".repeat(700) } }).to_string();
         assert!(super::add_line("airband", "me@example.com", &saved, None).unwrap().len() <= super::LONGEST_LINE);
     }

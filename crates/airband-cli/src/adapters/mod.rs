@@ -39,7 +39,7 @@ pub(crate) use tower_client::*;
 
 use crate::config;
 use airband_core::agent::{Agent, AgentEvent, PermissionAsk};
-use airband_core::radio::{Account, Accounts};
+use airband_core::radio::Accounts;
 use serde_json::Value;
 use std::io::Read;
 use std::time::Duration;
@@ -79,8 +79,6 @@ pub(crate) struct Harness {
     /// What one of its sessions runs with (model, effort, permission mode), as its own typed records say: what a
     /// take-over carries it on with. Blocks: it may read the tool's files or ask its server.
     pub(crate) ran: Option<fn(&Agent) -> Ran>,
-    /// For a tool whose sessions can be moved between logins while they run.
-    pub(crate) accounts: Option<&'static AccountBook>,
     /// For a tool whose sessions can be moved to another of his computers (`airband move`): which files make
     /// one, and where they go on the computer it moves to.
     pub(crate) moves: Option<&'static Moves>,
@@ -106,7 +104,7 @@ pub(crate) struct Harness {
 impl Harness {
     /// A tool known by its id and nothing else: every ability is added to what this returns.
     pub(crate) const fn named(name: &'static str) -> Harness {
-        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, record: None, acp: None, ran: None, accounts: None, moves: None, commands: None, mcp: None, advice: None, row: &[] }
+        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, record: None, acp: None, ran: None, moves: None, commands: None, mcp: None, advice: None, row: &[] }
     }
 }
 
@@ -440,19 +438,6 @@ pub(crate) struct Glance {
     pub(crate) model: Option<String>,
     /// How hard it is set to think: "high".
     pub(crate) effort: Option<String>,
-}
-
-/// How one harness's accounts are listed, switched and kept. Every function answers in words for him.
-pub(crate) struct AccountBook {
-    /// Every account with how much of it is used, and anything to say about the list as a whole.
-    pub(crate) list: fn() -> (Vec<Account>, Option<String>),
-    /// Make this account the one in use. The swap is done on return; the thread finishes the tidying.
-    pub(crate) switch: fn(&str) -> Result<std::thread::JoinHandle<()>, String>,
-    /// Keep the login in use now. Returns what it is called.
-    pub(crate) save: fn() -> Result<String, String>,
-    /// Sign in to another account, at the computer, and keep it.
-    pub(crate) add: fn() -> Result<String, String>,
-    pub(crate) forget: fn(&str) -> Result<String, String>,
 }
 
 /// What a coding tool's row tells the code that speaks to it (`Tool::with`): the program's name, an address.

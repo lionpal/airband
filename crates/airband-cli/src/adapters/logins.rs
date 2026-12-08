@@ -7,6 +7,9 @@
 //! tool refreshes its login as it works, so the copy goes stale), then puts the chosen one in its places. A
 //! session already running may go on with the login it read when it started: a new one uses the chosen one.
 //!
+//! A tool whose login is kept by an account service (`logins.oauth`) is kept by `oauth` instead: its saved logins
+//! are refreshed so they never lapse, and each one says how much of it is used.
+//!
 //! Adding one: with a tool whose folder can be moved (`home_env`), its sign-in runs with that folder set to an
 //! empty one, so the login in use is never touched. Otherwise the login in use is set aside, the sign-in runs,
 //! what it kept is saved, and the login in use is put back.
@@ -16,11 +19,17 @@ use airband_core::radio::Account;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+pub(crate) mod oauth;
+
 /// What a tool's row says under `logins`.
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct Shape {
     /// Every place its login is kept. All of them together are one login.
+    #[serde(default)]
     pub(crate) kept: Vec<Kept>,
+    /// A login kept by an account service: what `oauth` needs to know of it. With this, `kept` is not read.
+    #[serde(default)]
+    pub(crate) oauth: Option<oauth::Service>,
     /// The arguments to its program that sign in to an account. Empty: the program run bare asks him to sign in
     /// when it has no login.
     #[serde(default)]
@@ -71,7 +80,7 @@ struct About {
 /// The tool's row's `logins`, when it says one that can be read.
 pub(crate) fn shape(tool: &str) -> Option<Shape> {
     let v = tool_row(tool)?.said(airband_core::catalog::ToolKey::Logins)?;
-    serde_json::from_value(v.clone()).ok().filter(|s: &Shape| !s.kept.is_empty())
+    serde_json::from_value(v.clone()).ok().filter(|s: &Shape| !s.kept.is_empty() || s.oauth.is_some())
 }
 
 /// Every tool with a row that says where it keeps its login.
@@ -234,6 +243,9 @@ fn shape_of(tool: &str) -> Result<Shape, String> {
 /// Every saved login of a tool.
 pub(crate) fn list(tool: &str) -> (Vec<Account>, Option<String>) {
     let Ok(shape) = shape_of(tool) else { return (Vec::new(), None) };
+    if let Some(o) = shape.oauth {
+        return oauth::list(tool, o);
+    }
     let live = in_use(tool, &shape);
     let accounts = saved_ids(tool)
         .into_iter()
@@ -250,6 +262,9 @@ pub(crate) fn list(tool: &str) -> (Vec<Account>, Option<String>) {
 /// Keep the login in use now. Saved again over its own copy when it is one already.
 pub(crate) fn save(tool: &str) -> Result<String, String> {
     let shape = shape_of(tool)?;
+    if let Some(o) = shape.oauth {
+        return oauth::save(tool, o);
+    }
     let live = read_all(tool, &shape, &tool_home(tool))?;
     if live.iter().all(Option::is_none) {
         return Err(format!("{} is not signed in to any account here.", called(tool).0));
@@ -260,25 +275,33 @@ pub(crate) fn save(tool: &str) -> Result<String, String> {
     Ok(a.label)
 }
 
-/// Make a saved login the one in use. The one in use is saved back first, so nothing it refreshed is lost.
-pub(crate) fn switch(tool: &str, id: &str) -> Result<(), String> {
+/// Make a saved login the one in use. The swap is done on return; the thread it hands back finishes the tidying.
+pub(crate) fn switch(tool: &str, id: &str) -> Result<std::thread::JoinHandle<()>, String> {
     let shape = shape_of(tool)?;
+    match shape.oauth.clone() {
+        Some(o) => oauth::switch(tool, o, id),
+        None => copied_switch(tool, &shape, id).map(|()| std::thread::spawn(|| {})),
+    }
+}
+
+/// Make a saved copy the one in use. The one in use is saved back first, so nothing it refreshed is lost.
+fn copied_switch(tool: &str, shape: &Shape, id: &str) -> Result<(), String> {
     let id = resolve(tool, id)?;
-    let chosen = read_saved(tool, &shape, &id)?;
+    let chosen = read_saved(tool, shape, &id)?;
     if chosen.iter().all(Option::is_none) {
         return Err("That saved login holds nothing: sign in to it again with airband accounts add.".into());
     }
     let home = tool_home(tool);
-    let live = read_all(tool, &shape, &home)?;
+    let live = read_all(tool, shape, &home)?;
     if live.iter().any(Option::is_some) {
-        let a = about(tool, &shape, &live);
-        let back = in_use(tool, &shape).unwrap_or_else(new_id);
+        let a = about(tool, shape, &live);
+        let back = in_use(tool, shape).unwrap_or_else(new_id);
         if back == id {
             return Ok(());
         }
         write_saved(tool, &back, &live, &a)?;
     }
-    write_all(tool, &shape, &home, &chosen)
+    write_all(tool, shape, &home, &chosen)
 }
 
 /// A saved login by its id, its number in the list (from 1) or what it is shown as.
@@ -297,6 +320,9 @@ fn resolve(tool: &str, said: &str) -> Result<String, String> {
 
 /// Forget a saved login. The one in use stays in use.
 pub(crate) fn forget(tool: &str, said: &str) -> Result<String, String> {
+    if let Some(o) = shape(tool).and_then(|s| s.oauth) {
+        return oauth::forget(tool, o, said);
+    }
     let id = resolve(tool, said)?;
     let label = read_about(tool, &id).map(|a| a.label).unwrap_or_else(|| id.clone());
     airband_io::files::remove_folder(&saved_dir(tool).join(&id)).map_err(|e| e.to_string())?;
@@ -306,6 +332,9 @@ pub(crate) fn forget(tool: &str, said: &str) -> Result<String, String> {
 /// Sign in to another account, at the computer, and keep it. The login in use is left as it was.
 pub(crate) fn add(tool: &str) -> Result<String, String> {
     let shape = shape_of(tool)?;
+    if let Some(o) = shape.oauth {
+        return oauth::add(tool, o, &shape.sign_in);
+    }
     let program = shape.program.clone().unwrap_or_else(|| row_says(tool, airband_core::catalog::ToolKey::Program));
     if program.is_empty() {
         return Err(format!("{}'s row names no program to sign in with.", called(tool).0));
@@ -354,6 +383,18 @@ pub(crate) fn add(tool: &str) -> Result<String, String> {
     let id = saved_ids(tool).into_iter().find(|id| read_about(tool, id).is_some_and(|s| (a.identity != AccountIdentity::None && s.identity == a.identity) || s.label == a.label)).unwrap_or_else(new_id);
     write_saved(tool, &id, &got, &a)?;
     Ok(a.label)
+}
+
+/// Saved logins sealed by this machine's id alone, sealed again under a secret of his own where this run has one.
+/// True when any were.
+pub(crate) fn strengthen() -> Result<bool, String> {
+    let mut any = false;
+    for tool in tools() {
+        if let Some(o) = shape(&tool).and_then(|s| s.oauth) {
+            any |= oauth::strengthen(&tool, &o)?;
+        }
+    }
+    Ok(any)
 }
 
 /// The system's credential store: the keychain on a Mac, the Credential Manager on Windows. Elsewhere none is
