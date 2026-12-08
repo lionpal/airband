@@ -282,7 +282,7 @@ mod tests {
     use airband_core::settings::{Role, Setting, SettingChoice};
 
     fn agent(archived: bool) -> ChatAgent {
-        ChatAgent { renames: true, gives_back: false, hidden: false, reports_to: None, defined_as: None, id: "a1".into(), callsign: "shop one".into(), badge: String::new(), group: String::new(), team: "t".into(), room: String::new(), number: String::new(), number_kept: String::new(), named: false, with_team: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: true, terminal: false, ends: true, stops: Some(true), model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new(), taking_over: None, settings: 0, archived, team_key: None, folder_key: None, team_colour: None, numbered_at: None }
+        ChatAgent { renames: true, gives_back: false, hidden: false, reports_to: None, defined_as: None, id: "a1".into(), callsign: "shop one".into(), badge: String::new(), group: String::new(), team: "t".into(), room: String::new(), number: String::new(), number_kept: String::new(), named: false, with_team: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: true, terminal: false, ends: true, stops: Some(true), model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new(), taking_over: None, settings: 0, archived, team_key: None, folder_key: None, team_colour: None, active_at: None, numbered_at: None }
     }
     fn settings(changes: Changes) -> AgentSettings {
         let choice = |id: &str, widest: bool| SettingChoice { id: id.into(), name: id.into(), widest };

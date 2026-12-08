@@ -249,7 +249,7 @@ mod tests {
     use super::*;
 
     fn agent(id: &str, held: bool, taking_over: Option<TakingOver>) -> ChatAgent {
-        ChatAgent { renames: false, settings: 0, archived: false, hidden: false, reports_to: None, defined_as: None, gives_back: false, id: id.into(), callsign: id.into(), badge: String::new(), group: String::new(), team: String::new(), room: String::new(), number: String::new(), named: false, with_team: false, number_kept: String::new(), harness: "h".into(), waiting: true, state: AgentState::Idle, subagents: 0, doing: None, held, terminal: true, ends: false, stops: None, model: None, effort: None, reaches: held, take_over: !held, commands: 0, tasks: Vec::new(), taking_over, team_key: None, folder_key: None, team_colour: None, numbered_at: None }
+        ChatAgent { renames: false, settings: 0, archived: false, hidden: false, reports_to: None, defined_as: None, gives_back: false, id: id.into(), callsign: id.into(), badge: String::new(), group: String::new(), team: String::new(), room: String::new(), number: String::new(), named: false, with_team: false, number_kept: String::new(), harness: "h".into(), waiting: true, state: AgentState::Idle, subagents: 0, doing: None, held, terminal: true, ends: false, stops: None, model: None, effort: None, reaches: held, take_over: !held, commands: 0, tasks: Vec::new(), taking_over, team_key: None, folder_key: None, team_colour: None, active_at: None, numbered_at: None }
     }
     #[test]
     fn ending_requires_a_supported_session_and_a_successful_takeover() {

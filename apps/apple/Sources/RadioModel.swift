@@ -91,7 +91,9 @@ import AppKit
     @Published var joinHeld = 0
     /// The screens that can show an adding as a sheet (`joinSheet`), the top one last.
     @Published var joinTops: [UUID] = []
-    @Published var accountsLoading = false
+    /// An outstanding list or usage read, by computer. Switching retires its earlier read.
+    @Published var accountReads: [String: UUID] = [:]
+    @Published var accountReadProblems: [String: String] = [:]
     /// The account being switched to: on which computer, and which account.
     struct Switching: Equatable { let station: String; let account: String }
     @Published var switching: Switching?

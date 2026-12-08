@@ -488,8 +488,29 @@ fn same_account(file: Option<&Value>, acct: &Value, field: &str) -> bool {
 // ── what the rest of airband calls ──
 
 /// Every account, with its allowances, and anything he should know about the list.
-pub(crate) fn list(tool: &str, o: Service) -> (Vec<Account>, Option<String>) {
-    list_in(&Here::this_computer(tool, o))
+pub(crate) fn list(tool: &str, o: Service, names_only: bool) -> (Vec<Account>, Option<String>) {
+    let here = Here::this_computer(tool, o);
+    if names_only { local_accounts(&here) } else { list_in(&here) }
+}
+
+/// Only the index and the tool's account record. Both are replaced atomically. Opening Settings
+/// never waits on an allowance check's lock or opens the keychain to refresh a saved login.
+/// A switch still verifies the actual live credentials before it moves anything.
+fn local_accounts(here: &Here) -> (Vec<Account>, Option<String>) {
+    let (mut emails, note) = match saved::index(here) {
+        Ok(emails) => (emails, None),
+        Err(why) => (Vec::new(), Some(why.said())),
+    };
+    let record = live::oauth_account(here, &here.account_file);
+    let live = record.as_ref().and_then(|r| here.field(r, &here.o.account_email));
+    if let Some(email) = live && !emails.iter().any(|e| e == email) {
+        emails.insert(0, email.to_owned());
+    }
+    let accounts = emails.into_iter().map(|email| {
+        let in_use = Some(email.as_str()) == live;
+        Account { label: email.clone(), id: email, harness: here.tool.clone(), live: in_use, ..Account::default() }
+    }).collect();
+    (accounts, note)
 }
 
 /// Make a saved account the one every running session uses. The login is swapped at once; the returned thread

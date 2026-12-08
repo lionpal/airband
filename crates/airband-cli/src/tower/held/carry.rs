@@ -17,11 +17,11 @@ pub(in crate::tower) async fn carry_on(app: &Arc<App>) {
         let reviving = app.reviving.one_at_a_time(&k.id);
         let _one = reviving.lock().await;
         // its holder outlived the last tower, or a delivery started it: it is running, and there is nothing to do
-        let running = status(&k.id).await.is_ok();
+        let holder = edges::holder::reconnected(&k.id).await;
         // one he took back to his terminal is never carried on here: a copy still running is ended once it is
         // between turns, and one gone is let go
         if k.back.is_some() {
-            if running {
+            if holder.is_ok() {
                 if let Some(back) = app.change().held.iter_mut().find(|h| h.id == k.id).and_then(|h| h.back.as_mut()) {
                     back.ending = false;
                 }
@@ -30,7 +30,13 @@ pub(in crate::tower) async fn carry_on(app: &Arc<App>) {
             }
             continue;
         }
-        if running {
+        if let Ok(pid) = holder {
+            // Older holders did not supply an id to child tools or report their PID.
+            if let Some(pid) = pid
+                && let Some(s) = app.change().session(&k.id)
+                && s.agent.deliver == Some(Deliver::Held) && s.agent.pid.is_none() {
+                s.agent.pid = Some(pid);
+            }
             continue;
         }
         if let Err(e) = revive(app, &k).await {

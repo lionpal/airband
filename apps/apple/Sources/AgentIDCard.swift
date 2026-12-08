@@ -14,6 +14,7 @@ struct AgentIDCard: View {
     /// Its state, in a word, and the colour it is said in.
     let state: (words: String, colour: Color)
     var size: Size = .whole
+    var horizontalInset: CGFloat = 12
     var sessionWorkers: Int = 0
     /// The picture is bigger, and taps to change it: the top of its own page.
     var picking: (() -> Void)? = nil
@@ -55,7 +56,7 @@ struct AgentIDCard: View {
             }
             .font(.caption).foregroundStyle(Palette.soft)
         }
-        .padding(12)
+        .padding(.horizontal, horizontalInset).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Palette.card, in: RoundedRectangle(cornerRadius: 22))
         .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(Palette.raised, lineWidth: 1))
@@ -76,7 +77,7 @@ struct AgentIDCard: View {
             Spacer(minLength: 6)
             status.font(.caption)
         }
-        .padding(.vertical, 10).padding(.horizontal, 12)
+        .padding(.vertical, 10).padding(.horizontal, horizontalInset)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Palette.card, in: RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Palette.raised, lineWidth: 1))
@@ -138,7 +139,7 @@ extension AgentIDCard {
     }
 
     /// An agent defined in memory, as the Agents page has it.
-    init(defined: DefinedAgent, size: Size = .whole, picking: (() -> Void)? = nil) {
-        self.init(card: defined.agentCard, colour: nil, state: (defined.state.words, defined.state.colour), size: size, picking: picking)
+    init(defined: DefinedAgent, size: Size = .whole, horizontalInset: CGFloat = 12, picking: (() -> Void)? = nil) {
+        self.init(card: defined.agentCard, colour: nil, state: (defined.state.words, defined.state.colour), size: size, horizontalInset: horizontalInset, picking: picking)
     }
 }

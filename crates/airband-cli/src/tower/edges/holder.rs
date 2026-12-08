@@ -33,8 +33,12 @@ pub(in crate::tower) async fn say(id: &str, line: &[u8]) -> Result<String, Strin
 }
 /// The same, waiting as long as `wait` for the answer.
 async fn say_waiting(id: &str, line: &[u8], wait: Duration) -> Result<String, String> {
+    exchange(connect(id).await?, line, wait).await
+}
+
+async fn exchange(stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin, line: &[u8], wait: Duration) -> Result<String, String> {
     use tokio::io::AsyncBufReadExt;
-    let mut to = tokio::io::BufReader::new(connect(id).await?);
+    let mut to = tokio::io::BufReader::new(stream);
     to.get_mut().write_all(line).await.map_err(|e| e.to_string())?;
     // the end of what is said, for a holder from before one line was all it read
     to.get_mut().shutdown().await.map_err(|e| e.to_string())?;
@@ -94,6 +98,20 @@ impl std::fmt::Display for Unanswered {
 pub(in crate::tower) async fn status(id: &str) -> Result<crate::hold::State, Unanswered> {
     let answer = say(id, format!("{}\n", crate::hold::status_line()).as_bytes()).await.map_err(Unanswered::NotThere)?;
     state(&answer)
+}
+/// When a tower reconnects, the OS identifies the process on the same socket that answered.
+pub(in crate::tower) async fn reconnected(id: &str) -> Result<Option<u32>, Unanswered> {
+    let stream = connect(id).await.map_err(Unanswered::NotThere)?;
+    #[cfg(unix)]
+    let pid = stream.peer_cred().ok().and_then(|cred| cred.pid()).and_then(|pid| u32::try_from(pid).ok());
+    #[cfg(windows)]
+    let pid = {
+        use std::os::windows::io::AsRawHandle;
+        crate::win::pipe_server_pid(stream.as_raw_handle())
+    };
+    let answer = exchange(stream, format!("{}\n", crate::hold::status_line()).as_bytes(), ANSWERS_WITHIN).await.map_err(Unanswered::NotThere)?;
+    state(&answer)?;
+    Ok(pid.filter(|pid| *pid > 1))
 }
 /// A holder's answer to a status ask: a [`crate::hold::State`], in a version this tower reads (one from a holder
 /// from before versions says none, and is read as 1); or that the two speak no version in common.
@@ -180,6 +198,26 @@ pub(in crate::tower) async fn set(id: &str, setting: &str, value: &str) -> SetAn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_surviving_holder_is_identified_by_the_process_answering_its_socket() {
+        use tokio::io::AsyncReadExt;
+        let id = airband_core::encode::uuid_v4();
+        let path = socket(&id);
+        airband_io::files::private_folder(path.parent().unwrap()).unwrap();
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        let holder = async {
+            let (mut peer, _) = listener.accept().await.unwrap();
+            let mut request = String::new();
+            peer.read_to_string(&mut request).await.unwrap();
+            assert_eq!(request.trim(), crate::hold::status_line());
+            peer.write_all(b"{\"state\":\"ready\",\"offers\":{}}\n").await.unwrap();
+        };
+        let ((), pid) = tokio::join!(holder, reconnected(&id));
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(pid.unwrap(), Some(std::process::id()));
+    }
 
     #[test]
     fn words_count_as_given_only_when_the_holder_says_it_took_them() {

@@ -154,6 +154,19 @@ fn a_field_the_profile_does_not_have_is_left_out_of_the_record_not_made_up() {
 }
 
 #[test]
+fn the_first_list_reads_only_names_even_when_a_provider_check_has_the_lock() {
+    let b = bench(Service::default());
+    put_saved(&b, "saved@example.com", login("old", "old-refresh", false));
+    let record = json!({"emailAddress":"live@example.com"});
+    live::set_record(&b.here.account_file, &b.here.o.account_record, &record).unwrap();
+    let (accounts, note) = locked(&b.here, || local_accounts(&b.here)).unwrap();
+    assert_eq!(note, None);
+    assert_eq!(accounts.iter().map(|a| (a.id.as_str(), a.live)).collect::<Vec<_>>(),
+        [("live@example.com", true), ("saved@example.com", false)]);
+    assert!(b.service.lock().unwrap().asked.is_empty());
+}
+
+#[test]
 fn limits_come_from_the_usage_answer() {
     let usage = json!({ "five_hour": null, "seven_day": { "utilization": 59.0, "resets_at": "2026-11-25T01:00:00+00:00" }, "seven_day_opus": null });
     assert_eq!(service::limits_in(&row().usage, &usage), vec![airband_core::radio::Limit { name: "week".into(), used: 0.59, resets_at: Some(1_795_568_400_000) }]);

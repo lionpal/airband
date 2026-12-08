@@ -3,7 +3,7 @@ use super::*;
 
 /// The accounts the harnesses here can run under, and how full each is. `fresh=true` asks again now.
 pub(super) async fn accounts_list(State(app): State<Arc<App>>, Speaking(version): Speaking, Ask(q): Ask<at::Accounts>) -> Answer<at::Accounts> {
-    Ok(Json(airband_core::radio::Accounts { schema: airband_core::schema::Schema::at(version).unwrap_or_default(), ..accounts::list(&app, q.fresh).await }))
+    Ok(Json(airband_core::radio::Accounts { schema: airband_core::schema::Schema::at(version).unwrap_or_default(), ..if q.names_only { accounts::names(&app).await } else { accounts::list(&app, q.fresh).await } }))
 }
 
 /// Switch a harness's sessions to another account. Answers with the accounts as they now stand, or why not.

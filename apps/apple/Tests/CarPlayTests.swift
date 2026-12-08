@@ -8,11 +8,10 @@ final class CarPlayTests: XCTestCase {
     private func row(_ text: String, _ act: CarAct?) -> CarRow { CarRow(text: text, detail: nil, picture: .symbol(name: "mic.fill"), act: act) }
     private var sample: CarView {
         let agents = CarTab(kind: .agents, title: "Agents", symbol: "person.2.fill", needsYou: true, sections: [
-            CarSection(header: nil, rows: [row("Talk to everyone", .talk(agent: nil, re: nil, listen: true))]),
-            CarSection(header: "Waiting on you", rows: [CarRow(text: "shop two", detail: nil, picture: .badge(badge: "S2", colour: 1), act: .open(agent: "a2"))]),
+            CarSection(header: nil, rows: [row("Talk to everyone", .talk(agent: nil, re: nil, listen: true)), CarRow(text: "shop two", detail: "2 minutes ago", picture: .badge(badge: "S2", colour: 1), act: .open(agent: "a2"))]),
         ])
         let teams = CarTab(kind: .teams, title: "Teams", symbol: "square.grid.2x2.fill", needsYou: true, sections: [
-            CarSection(header: "shop", rows: [CarRow(text: "shop two", detail: "Waiting on you", picture: .badge(badge: "S2", colour: 1), act: .open(agent: "a2"))]),
+            CarSection(header: "shop", rows: [CarRow(text: "shop two", detail: "2 minutes ago", picture: .badge(badge: "S2", colour: 1), act: .open(agent: "a2"))]),
         ])
         let computers = CarTab(kind: .computers, title: "Computers", symbol: "desktopcomputer", needsYou: false, sections: [
             CarSection(header: nil, rows: [CarRow(text: "studio", detail: "Can\u{2019}t reach", picture: .computer(picture: .studio), act: nil)]),
@@ -23,7 +22,27 @@ final class CarPlayTests: XCTestCase {
             CarSection(header: "Latest", rows: [row("It wants to push", .read(agent: "a2", message: "q"))]),
         ])
         let states = [CarVoiceKind.ready, .listening, .sending, .speaking, .offline].map { CarVoiceState(kind: $0, titles: ["Waiting"], symbol: "mic.fill", badge: false, buttons: [CarVoiceButton(action: .talk, title: "Talk", symbol: "mic.fill")]) }
-        return CarView(paired: true, launch: .talk(agent: nil, re: nil, listen: false), tabs: [agents, teams, computers], agent: agent, voice: CarVoice(faces: [CarFace(agent: "a2", callsign: "shop two", badge: "S2", colour: 1, working: true)], busy: "shop two working\u{2026}", agent: "a2", with: "shop two", states: states, end: "End", top: "shop two working\u{2026}", topFaces: [], noMic: ["No microphone"]))
+        return CarView(agentPage: 0, agentPages: 1, paired: true, launch: .talk(agent: nil, re: nil, listen: false), tabs: [agents, teams, computers], agent: agent, voice: CarVoice(faces: [CarFace(agent: "a2", callsign: "shop two", badge: "S2", colour: 1, working: true)], busy: "shop two working\u{2026}", agent: "a2", with: "shop two", states: states, end: "End", top: "shop two working\u{2026}", topFaces: [], noMic: ["No microphone"]))
+    }
+
+    func testRosterRowsStayOnOneLineAndOlderAgentsHaveAPageControl() throws {
+        var view = sample
+        view.agentPages = 2
+        var page: UInt32?
+        let tabs = CarTemplates.tabs(view, act: { _ in }, turn: { page = $0 })
+        let list = try XCTUnwrap(tabs.templates.first as? CPListTemplate)
+        let items = try XCTUnwrap(list.sections.first).items
+        let agent = try XCTUnwrap(items[1] as? CPListItem)
+        XCTAssertEqual(agent.text, "shop two · 2 minutes ago")
+        XCTAssertNil(agent.detailText)
+        XCTAssertNil(list.sections.first?.header)
+        XCTAssertEqual(list.trailingNavigationBarButtons.last?.title, "More agents")
+        if CarTemplates.room.rows > 1 {
+            let more = try XCTUnwrap(items.last as? CPListItem)
+            XCTAssertEqual(more.text, "More agents")
+            more.handler?(more, {})
+            XCTAssertEqual(page, 1)
+        }
     }
 
     func testColdStartOpensVoiceOnceWhenBothTheCarAndRadioAreReady() {
@@ -38,13 +57,46 @@ final class CarPlayTests: XCTestCase {
         XCTAssertTrue(launch.take(paired: true))
     }
 
+    func testAudioWaitsForTheVisibleVoiceTemplateAndFailedActionsAreDiscarded() {
+        var screen = CarVoicePresentation()
+        var opened: [String] = []
+        XCTAssertNil(screen.request { opened.append("stale") })
+        XCTAssertNil(screen.finish(false))
+        XCTAssertNil(screen.finish(true))
+        XCTAssertTrue(opened.isEmpty)
+
+        screen = CarVoicePresentation()
+        XCTAssertNil(screen.request { opened.append("first recipient") })
+        XCTAssertNil(screen.request { opened.append("chosen recipient") })
+        let afterPresentation = screen.finish(true)
+        afterPresentation?()
+        XCTAssertEqual(opened, ["chosen recipient"])
+        XCTAssertNil(screen.finish(true))
+        let whileVisible = screen.request { opened.append("mic tap") }
+        whileVisible?()
+        XCTAssertEqual(opened, ["chosen recipient", "mic tap"])
+    }
+
+    func testCarMicButtonCannotRestartCaptureAfterTheCoreRefusesIt() {
+        let voice = Voice()
+        voice.inCar = true
+        XCTAssertFalse(voice.recordStart(rate: 0))
+        // A manual take starts on the core's capture thread. The UI callback for that
+        // same press can arrive afterwards and must never start a second engine.
+        voice.openMic(onScreen: false)
+        XCTAssertFalse(voice.micBusy)
+        voice.recordStop()
+        voice.openMic(onScreen: false)
+        XCTAssertFalse(voice.micBusy)
+    }
+
     private func allowed(_ template: CPTemplate) -> Bool {
         CarTemplates.allowed.contains { type(of: template) == $0 }
     }
 
     func testEveryScreenIsATemplateAppleAllowsThisKindOfApp() {
         let view = sample
-        let tabs = CarTemplates.tabs(view, act: { _ in })
+        let tabs = CarTemplates.tabs(view, act: { _ in }, turn: { _ in })
         let agent = CarTemplates.agent(view.agent!, act: { _ in })
         let voice = CarTemplates.voice(view.voice, badge: { _ in nil }, waiting: nil, press: { _ in })
         for template in [tabs, agent, voice] + tabs.templates { XCTAssertTrue(allowed(template), "\(type(of: template))") }
