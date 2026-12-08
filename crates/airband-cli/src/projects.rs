@@ -218,12 +218,23 @@ pub(crate) fn usable(path: &Path) -> Result<(), Unusable> {
     Ok(())
 }
 
-/// How a folder reads to him: under his home it starts with `~`.
+/// A path under his home as he reads it: `~`, then the rest parted the way the rest itself is.
+pub(crate) fn under_home(rest: &Path) -> String {
+    let rest = rest.display().to_string();
+    if rest.is_empty() {
+        return "~".into();
+    }
+    let sep = if rest.contains('/') { '/' } else if rest.contains('\\') { '\\' } else { std::path::MAIN_SEPARATOR };
+    format!("~{sep}{rest}")
+}
+
+/// How a folder reads to him: under his home it starts with `~`, parted from the rest by the system's own
+/// separator (`~\code\new` on Windows, never `~/code\new`).
 pub(crate) fn shown(path: &Path) -> String {
     let home = config::home();
     for h in [Some(home.clone()), airband_io::files::real_path(&home).ok()].into_iter().flatten() {
         if let Ok(rest) = path.strip_prefix(&h) {
-            return if rest.as_os_str().is_empty() { "~".into() } else { format!("~/{}", rest.display()) };
+            return under_home(rest);
         }
     }
     path.display().to_string()
@@ -284,7 +295,7 @@ mod tests {
         assert_eq!(at, home.join("code").join("new"));
         assert!(at.is_dir(), "made when set");
         assert_eq!(folder(&config::load().unwrap()), at);
-        assert_eq!(shown(&at), format!("~/code{}new", if cfg!(windows) { "\\" } else { "/" }));
+        assert_eq!(shown(&at), if cfg!(windows) { r"~\code\new" } else { "~/code/new" });
         // nothing was left in it
         assert!(airband_io::files::entries(&at).unwrap().is_empty());
     }

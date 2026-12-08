@@ -83,8 +83,7 @@ impl Folders for Disk {
 /// How a path reads under any of these homes.
 fn shown_under(homes: &[std::path::PathBuf], at: &Path) -> String {
     match homes.iter().find_map(|home| at.strip_prefix(home).ok()) {
-        Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
-        Some(rest) => format!("~/{}", rest.display()),
+        Some(rest) => crate::projects::under_home(rest),
         None => at.display().to_string(),
     }
 }

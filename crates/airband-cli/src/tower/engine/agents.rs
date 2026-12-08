@@ -82,7 +82,7 @@ pub(in crate::tower) fn moment(at: &str) -> Result<u64, String> {
 /// Where an agent works on this computer: the memory folder, a team's folder, or a folder.
 fn folder_of(app: &App, folder: Option<&str>) -> Result<String, String> {
     let Some(folder) = folder.map(str::trim).filter(|f| !f.is_empty()) else { return Ok(app.engine.dir().to_string_lossy().into_owned()) };
-    let path = if let Some(rest) = folder.strip_prefix("~/") { Some(config::home().join(rest)) } else { Path::new(folder).is_absolute().then(|| PathBuf::from(folder)) };
+    let path = if let Some(rest) = folder.strip_prefix("~/").or_else(|| folder.strip_prefix("~\\").filter(|_| cfg!(windows))) { Some(config::home().join(rest)) } else { Path::new(folder).is_absolute().then(|| PathBuf::from(folder)) };
     if let Some(path) = path {
         return if airband_io::files::metadata(&path).is_ok_and(|m| m.is_dir()) { Ok(path.to_string_lossy().into_owned()) } else { Err(format!("the folder {folder} is not on this computer")) };
     }
