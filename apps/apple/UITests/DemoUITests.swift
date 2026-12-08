@@ -185,6 +185,17 @@ final class ChatUITests: DemoTestCase {
         XCTAssert(until(5) { (self.box.value as? String ?? "").contains("Half a thought") }, "what he typed is gone: \(box.value ?? "")")
     }
 
+    /// An agent's chat opens on its card: its name and what tool it is, at the top.
+    func testAnAgentsChatOpensOnItsCard() {
+        openAgent()
+        let card = app.descendants(matching: .any)["agent-chat-card"]
+        XCTAssert(card.waitForExistence(timeout: 10), "the agent's chat has no card at the top")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "agent-chat-card"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     func testKeyboardKeepsTheNewestMessageInView() {
         openAgent()
         // a chat taller than the screen: a few lines typed to the agent, each answered by the demo

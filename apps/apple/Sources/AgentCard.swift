@@ -359,3 +359,79 @@ extension DefinedRun {
 extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }
 }
+
+
+/// The card at the top of an agent's chat ([`DeskAgentCard`], the same on every host): its picture, name and
+/// what it is for; its tool, where it is and its team; when it runs and how its last run went; its state when not
+/// simply on. What it may decide, asks first and never does, and its team, one tap further.
+struct AgentChatCard: View {
+    let card: DeskAgentCard
+    @State private var more = false
+    private let words = agentCardWords()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                if let name = card.definedAs, let version = card.avatar {
+                    AgentAvatar(name: name, version: version, size: 44)
+                } else {
+                    Text(card.badge).font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.ink)
+                        .frame(width: 44, height: 44).background(Palette.raised, in: RoundedRectangle(cornerRadius: 10))
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(card.name).font(.system(size: 18, weight: .semibold)).foregroundStyle(Palette.ink)
+                    if let purpose = card.purpose, !purpose.isEmpty {
+                        Text(purpose).font(.system(size: 14)).foregroundStyle(Palette.soft)
+                    }
+                    Text([card.tool.nilIfEmpty, card.computer.map { "on \($0)" }, card.team].compactMap { $0 }.joined(separator: " \u{b7} "))
+                        .font(.system(size: 13)).foregroundStyle(Palette.quiet).lineLimit(2)
+                }
+                Spacer(minLength: 0)
+                if hasMore {
+                    Button { withAnimation(.snappy(duration: 0.2)) { more.toggle() } } label: {
+                        Image(systemName: more ? "chevron.up" : "chevron.down").font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Palette.soft).frame(width: 32, height: 32)
+                    }
+                    .buttonStyle(.plain).accessibilityLabel(more ? "Less about it" : "More about it").accessibilityIdentifier("agent-chat-card-more")
+                }
+            }
+            if let state = card.stateLine {
+                Label(state, systemImage: "exclamationmark.circle").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.ask)
+            }
+            if card.runs != nil || card.lastRunLine != nil || card.nextRun != nil {
+                Text([card.runs.map { "\(words.runs) \($0)" }, card.lastRunLine.map { "\(words.lastRun.lowercased()) \($0)" }, card.nextRun.map { "\(words.nextRun.lowercased()) \(untilWords(at: $0))" }].compactMap { $0 }.joined(separator: " \u{b7} "))
+                    .font(.system(size: 13)).foregroundStyle(Palette.soft)
+            }
+            if more {
+                if let lead = card.reportsTo { line(words.reportsTo, [lead]) }
+                if !card.workers.isEmpty { line(words.workers, card.workers) }
+                if !card.may.isEmpty { line(words.may, card.may) }
+                if !card.asks.isEmpty { line(words.asks, card.asks) }
+                if !card.never.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(words.never).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.quiet)
+                        ForEach(card.never, id: \.says) { n in
+                            HStack(spacing: 5) {
+                                Text(n.says).font(.system(size: 14)).foregroundStyle(Palette.ink)
+                                if n.kept { Image(systemName: "lock.fill").font(.system(size: 10)).foregroundStyle(Palette.quiet).accessibilityLabel(words.enforced) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.card, in: RoundedRectangle(cornerRadius: 16))
+        .accessibilityIdentifier("agent-chat-card")
+    }
+
+    private var hasMore: Bool { card.reportsTo != nil || !card.workers.isEmpty || !card.may.isEmpty || !card.asks.isEmpty || !card.never.isEmpty }
+
+    private func line(_ title: String, _ items: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.quiet)
+            ForEach(items, id: \.self) { Text($0).font(.system(size: 14)).foregroundStyle(Palette.ink) }
+        }
+    }
+}

@@ -143,7 +143,7 @@ struct AgentsMenu: View {
                     .id(MenuRow.room(room.id))
                     ForEach(room.members, id: \.id) { agent in
                         let list = tasks(of: agent)
-                        row(dot: agent.state, title: agent.callsign, strong: false, on: model.only == agent.id, inset: 22, reserve: (agent.station == nil ? 24 : 46) + (list.isEmpty ? 0 : 24) + 24, colour: room.colour, badge: agent.badge, lead: agent.model, engine: under(agent), doing: agent.takingOverLine ?? agent.doing, avatar: agent.definedAs.flatMap { d in agent.avatar.map { (d, $0) } }) {
+                        row(dot: agent.state, title: agent.callsign, strong: false, on: model.only == agent.id, inset: 22, reserve: (agent.station == nil ? 24 : 46) + (list.isEmpty ? 0 : 24) + 24, colour: room.colour, badge: agent.badge, lead: agent.agentCard.line.isEmpty ? agent.model : agent.agentCard.line, engine: under(agent), doing: agent.takingOverLine ?? agent.doing, avatar: agent.definedAs.flatMap { d in agent.avatar.map { (d, $0) } }) {
                             let was = model.only == agent.id
                             model.look(agent: was ? nil : agent.id)
                         }

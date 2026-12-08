@@ -753,6 +753,10 @@ private struct FeedRows: View {
     var body: some View {
         let following = following
         VStack(alignment: .leading, spacing: 14) {
+            // an agent's chat opens on its card: who it is, what it does, how it is doing
+            if let only = model.only, let card = model.member(only)?.agent.agentCard, !card.name.isEmpty {
+                AgentChatCard(card: card).padding(.bottom, 4)
+            }
             ForEach(model.view.feed, id: \.id) { m in
                 Group {
                     if m.his {
