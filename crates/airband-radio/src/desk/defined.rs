@@ -56,6 +56,8 @@ pub struct DefinedAgent {
     /// Its last run, and when the next is due (milliseconds since 1970).
     pub last_run: Option<DefinedRun>,
     pub next_run: Option<u64>,
+    /// Its card, as every host shows it ([`DeskAgentCard`]).
+    pub agent_card: DeskAgentCard,
 }
 
 /// One thing an agent never does. `kept`: airband stops it; otherwise it is the agent's word.
@@ -216,6 +218,7 @@ pub(crate) fn joined(said: Vec<(String, AgentListed)>) -> Vec<DefinedAgent> {
             when,
             last_run,
             next_run,
+            agent_card: DeskAgentCard::default(),
         });
     }
     tree(by)
@@ -255,6 +258,8 @@ fn tree(mut all: Vec<DefinedAgent>) -> Vec<DefinedAgent> {
             place(&name, 0, &ring, &mut out, &mut placed);
         }
     }
+    let cards: Vec<DeskAgentCard> = out.iter().map(|a| super::agent_card::of_defined(a, &out)).collect();
+    out.iter_mut().zip(cards).for_each(|(a, c)| a.agent_card = c);
     out
 }
 
@@ -287,6 +292,7 @@ impl Desk {
         {
             // each lead's session, for the agents list: kept while a computer that holds it is out of reach
             let mut state = self.shared.state.lock().unwrap();
+            state.defined = agents.clone();
             for a in &agents {
                 if let Some(id) = &a.agent {
                     state.leads.insert(a.name.to_lowercase(), id.clone());
@@ -391,6 +397,7 @@ fn demo_agents() -> DefinedAgents {
         when: vec![DefinedWhen::Every { minutes: every }, DefinedWhen::Asked],
         last_run: Some(DefinedRun { at: now - 20 * 60_000, state: DefinedRunState::Done, said: Some("All 12 shops are up; one is slow.".into()) }),
         next_run: Some(now + 100 * 60_000),
+        agent_card: DeskAgentCard::default(),
     };
     let agents = tree(vec![
         agent("watchdog", None, "Keeps your shops up and tells you when one is down.", DefinedState::Running, 120),

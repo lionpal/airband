@@ -35,8 +35,10 @@ the user is short, plain, and answered with one tap or one sentence.
 
 ## Agent cards
 
-A named agent (one defined in memory) is shown as a card. Named agents persist and act on their own, so they
-look distinct from ordinary sessions, which are use-and-delete.
+Every agent is shown as a card, made once in the radio core (`DeskAgentCard`, on each `DeskMember` and each
+`DefinedAgent`) so every app shows the same words. A session he started says who and where it is: its tool, model
+and effort, its computer and team. A named agent (one defined in memory) says more, below: named agents persist and
+act on their own, so their cards say what they are for, when they run and what they may do.
 
 Compact (the Agents list, a worker under its lead):
 
