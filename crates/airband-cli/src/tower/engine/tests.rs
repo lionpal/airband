@@ -93,6 +93,7 @@ async fn an_agent_in_memory_runs_only_once_he_allows_it_and_its_run_ends_with_th
     assert_eq!(words.0, "a1");
     assert!(words.1.starts_with("[airband: a run of inbox, when asked;"), "{}", words.1);
     assert!(words.1.contains("Your charter, from your file in airband's memory (agents/inbox.md):\nYou answer the inbox.") && words.1.contains("Two replies came in."), "{}", words.1);
+    assert!(words.1.contains("Your memory is airband's memory") && words.1.contains("(inbox/)") && words.1.contains("never keep anything only there"), "it is told where it keeps what it needs: {}", words.1);
     until(|| app.schedules.with(|k| k.open.get(&run.id).filter(|r| r.state == RunState::Running).cloned())).await;
     // its turn ends, as the tool reports it: between turns again
     app.change().session("a1").unwrap().waiting = true;
@@ -421,4 +422,29 @@ async fn an_agent_defined_in_memory_is_reached_by_its_name_there_whatever_its_se
     assert_eq!(sent.note.refused, None, "{sent:?}");
     let given = until(|| ways.0.lock().unwrap().iter().find(|(id, words)| id == "a1" && words.contains("Which list goes out tonight?")).cloned()).await;
     assert_eq!(given.0, "a1");
+}
+
+#[test]
+fn a_file_that_names_another_session_never_reaches_one_its_agent_ran_in_before() {
+    assert_eq!(agents::bound_key("watchdog", None), "watchdog");
+    assert_eq!(agents::bound_key("watchdog", Some("keep")), "watchdog");
+    assert_eq!(agents::bound_key("watchdog", Some("storewatchdog watchdog")), "watchdog @ storewatchdog watchdog");
+    assert_ne!(agents::bound_key("watchdog", Some("shop two")), agents::bound_key("watchdog", Some("keep")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_memory_does_not_copy_is_listed_with_why_and_never_taken_as_removed() {
+    let (app, _) = tower("engine-skipped", serde_json::json!({}));
+    let dir = app.engine.dir();
+    std::fs::create_dir_all(dir.join("lead")).unwrap();
+    std::fs::write(dir.join("lead/due-gate.sh"), "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::write(dir.join("lead/shot.png"), [0x89u8, 0x50, 0x4e, 0x47, 0xff, 0xfe, 0x00, 0x01]).unwrap();
+    std::fs::write(dir.join("lead/server.pem"), "-----BEGIN-----").unwrap();
+    tick(&app).await;
+    let listed = list(&app).await;
+    let kept: Vec<String> = futures_now(app.db(|s| memory::get(s, "lead/due-gate.sh"))).into_iter().map(|d| d.body).collect();
+    assert_eq!(kept, ["#!/bin/sh\nexit 1\n"], "a script its work needs is copied");
+    assert_eq!(listed.skipped.iter().map(|s| s.path.as_str()).collect::<Vec<_>>(), ["lead/shot.png"], "{:?}", listed.skipped);
+    assert!(listed.skipped[0].why.contains("not a text file"));
+    assert!(futures_now(app.db(|s| memory::get(s, "lead/server.pem"))).is_none(), "a secret by its name is never in memory");
 }

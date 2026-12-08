@@ -48,6 +48,8 @@ pub(super) struct Kept {
     cards: HashMap<String, (String, String)>,
     /// The agents as last read.
     listed: Vec<AgentListed>,
+    /// The files in the memory folder not copied, as of the last look, and why.
+    pub(in crate::tower) skipped: Vec<airband_core::engine::Skipped>,
     /// A telling of his other computers is on its way.
     telling: bool,
     /// When the engine first looked, this run of the tower.
@@ -76,7 +78,15 @@ pub(in crate::tower) async fn tick(app: &Arc<App>) {
     }
     let me = config::station(&app.cfg());
     let dir = app.engine.dir();
-    let changed = app.db(move |store| memory::scan(store, &dir, &me)).await;
+    let (changed, skipped) = app.db(move |store| memory::scan(store, &dir, &me)).await;
+    let told = app.engine.with(|k| {
+        let new: Vec<String> = skipped.iter().filter(|s| !k.skipped.contains(s)).map(|s| format!("{}: {}", s.path, s.why)).collect();
+        k.skipped = skipped;
+        new
+    });
+    for line in told {
+        log(format!("memory: not copied to his other computers: {line}"));
+    }
     if !changed.is_empty() {
         log(format!("memory: {} changed here", changed.len()));
         sync::share_later(app);
@@ -104,6 +114,8 @@ pub(in crate::tower) async fn from_of(app: &Arc<App>, from: Option<&airband_core
     };
     let id2 = id.clone();
     let named: Option<String> = app.db(move |store| store.conn().query_row("select name from bound where agent = ?1", rusqlite::params![id2], |r| r.get(0)).ok()).await;
+    // kept under its name, and the session its file names after " @ " (`agents::bound_key`)
+    let named = named.map(|n| n.split(" @ ").next().unwrap_or(&n).to_string());
     Ok(format!("{station}/{}", named.unwrap_or(callsign)))
 }
 
@@ -119,7 +131,8 @@ pub(in crate::tower) async fn list(app: &Arc<App>) -> EngineListed {
         a.triggers = triggers.iter().filter(|t| t.schedule.agent_file.as_deref() == Some(a.path.as_str())).cloned().collect();
     }
     let events = app.db(|store| bus::newest(store, EVENTS_LISTED)).await;
-    EngineListed { on, memory: app.engine.dir().to_string_lossy().into_owned(), agents, events }
+    let skipped = app.engine.with(|k| k.skipped.clone());
+    EngineListed { on, memory: app.engine.dir().to_string_lossy().into_owned(), agents, events, skipped }
 }
 
 /// Run an agent held here now, by name.

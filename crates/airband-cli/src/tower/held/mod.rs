@@ -280,7 +280,13 @@ pub(super) async fn end_agent(app: &Arc<App>, id: &str) -> Result<(), String> {
     match reached {
         None => Err(Say::NotRunning.said()),
         Some(Some(Deliver::Held)) if end(app, id).await => Ok(()),
-        Some(Some(Deliver::Held)) => Err("It had already ended.".into()),
+        Some(Some(Deliver::Held)) => {
+            // ended already, as its holder is gone: never left shown as working
+            if let Some(s) = app.change().session(id) {
+                s.waiting = true;
+            }
+            Err("It had already ended.".into())
+        }
         Some(Some(Deliver::Harness { name, session })) => match tokio::task::spawn_blocking(move || crate::adapters::put_away(&name, &session)).await {
             Ok(result) => result,
             Err(_) => Err("That could not be done.".into()),
@@ -295,7 +301,8 @@ pub(super) async fn archive(app: &Arc<App>, id: &str, archived: bool) -> Result<
     let (held, working) = {
         let inner = app.read();
         match inner.find(id) {
-            Some(s) => (s.agent.deliver == Some(Deliver::Held), inner.state_of(s, &inner.open_ids()) == airband_core::radio::AgentState::Working),
+            // one whose holder is gone has ended, whatever it was doing: it is not working
+            Some(s) => (s.agent.deliver == Some(Deliver::Held), inner.kept_held(id).is_some() && inner.state_of(s, &inner.open_ids()) == airband_core::radio::AgentState::Working),
             None => (false, false),
         }
     };

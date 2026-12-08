@@ -69,12 +69,23 @@ for the next run, which gets them all.
 
 ## 4. Memory, on every computer
 
-Memory is the markdown in `~/.airband/memory`. Every computer with the engine on keeps a full copy. Each change
-is a version, and the newest version of a file (by time, then computer) wins everywhere, a removed file included.
+Memory is the folder `~/.airband/memory`: the agents' files, and a folder for each agent with what it needs to
+carry on (notes, decisions, promises, lessons, and the scripts and lists its work uses). Every computer with the
+engine on keeps a full copy, so any computer that may run an agent, and any session that takes over from one,
+has it. Any text file is copied, up to 1 MB a file and 10 MB for each folder at the top; never one whose name
+says it holds secrets (keys, certificates, `.env`, credentials) or a hidden one. A file that is not copied (a
+picture, one too big, one past its folder's budget) is never taken as removed: it stays where it is, `airband
+engine` lists it with why, and the agent whose folder it is is told on each run until it is dealt with.
+
+An agent defined in memory is told, with its charter, that this is its memory: what it keeps only in its coding
+tool's own memory stays on one computer and one tool. Sessions that are not agents defined in memory are told
+nothing of it, and nothing of theirs is copied: most are started for one job and ended.
+
+Each change is a version, and the newest version of a file (by time, then computer) wins everywhere, a removed file included.
 `recall` searches it (SQLite full-text search, best passages first) along with the newest events.
 
 Memory belongs to the agents defined in it, and there is no permission system. An agent keeps its own memory in
-`<name>/`, rewriting rather than appending, and its charter can ask for compaction ("keep brief.md under 500
+`<name>/` (or the folder its charter names), rewriting rather than appending, and its charter can ask for compaction ("keep brief.md under 500
 words"). Every other agent, a worker included, reads memory but does not write it. A worker is an ordinary
 session that does what it is given, on whatever tool and model suits the work. It reports in its answer or with
 an event, and the agent that oversees it decides what is remembered.
@@ -122,6 +133,12 @@ user's: a request for leave to do something on their computer, a notice that the
 keyboard, and the answer to anything the user wrote to the worker themselves. The lead's own messages reach the
 user as any agent's do. Every agent has the two implicit triggers, so any agent can be a lead, and a lead can
 report to another.
+
+The engine owns the session each agent runs in. It starts one in the user's defaults for new agents (and the
+settings in the agent's file), named for the agent, and carries the same session on once it has ended, with the
+same settings. A file that names a session (`session = "<callsign>"`) runs in exactly that one, or that one
+carried on: never another session the agent ran in before. A session the user ends is ended; the next trigger
+carries it on, or starts one, from the agent's file and its memory.
 
 Agents reach each other by the names in their files: `send_to_agent` to `watchdog` reaches the session the agent
 `watchdog` runs in on that computer, whatever the session is called, before any callsign or team of that name.

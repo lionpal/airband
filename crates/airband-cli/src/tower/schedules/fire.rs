@@ -74,11 +74,12 @@ const EVENT_TOLD: usize = 600;
 
 /// What the agent is told: what run this is; its charter, when given; what the trigger says; the events it
 /// waited on; and what its gate printed.
-pub(super) fn words(s: &Schedule, run: &str, charter: Option<&str>, events: &[Event], let_go: usize, gated: Option<&str>) -> String {
+pub(super) fn words(s: &Schedule, run: &str, charter: Option<&str>, events: &[Event], let_go: usize, gated: Option<&str>, memory: &str) -> String {
     let name = s.name.split(" · ").next().unwrap_or(&s.name);
     let mut out = format!("[airband: a run of {name}, {}; run {run}]", s.when.said());
     if let Some(charter) = charter.map(str::trim).filter(|c| !c.is_empty()) {
         out.push_str(&format!("\n\nYou are {name}. Your charter, from your file in airband's memory ({}):\n{charter}", s.agent_file.as_deref().unwrap_or_default()));
+        out.push_str(&format!("\n\n{}", memory_told(name, memory)));
     }
     let asked: Vec<&Event> = events.iter().filter(|e| e.topic == ASKED).collect();
     for part in [Some(s.prompt.trim())].into_iter().flatten().chain(asked.iter().map(|e| e.text.trim())).filter(|p| !p.is_empty()) {
@@ -99,6 +100,47 @@ pub(super) fn words(s: &Schedule, run: &str, charter: Option<&str>, events: &[Ev
     if let Some(g) = gated.filter(|g| !g.is_empty()) {
         out.push_str("\n\nWhat its check printed:\n");
         out.push_str(g);
+    }
+    out
+}
+
+/// What an agent defined in memory is told of its memory, with its charter: what it keeps is in airband's memory,
+/// which every computer that may run it has and any coding tool reads, never in its tool's own memory, which
+/// stays on one computer and one tool. Its session may end and another carry on from that folder.
+pub(super) fn memory_told(name: &str, memory: &str) -> String {
+    format!(
+        "Your memory is airband's memory, the folder {memory}: keep everything you need to carry on there (your notes, \
+         what you decided and why, what you promised, the lessons you learned), in the folder named for you ({name}/) \
+         unless your charter names another, and read it at the start of a run. airband copies it to every computer that \
+         may run you, and any session that takes over from you reads it: your notes, and the scripts and lists your work \
+         needs, up to 10 MB a folder (never secrets: keys and .env files are not copied). Your coding tool's own memory \
+         stays on this computer and with this tool, so never keep anything only there."
+    )
+}
+
+/// How many of an agent's files not copied are told in a run.
+const NOT_COPIED_TOLD: usize = 10;
+
+/// The files in an agent's memory that are not copied to his other computers, told on each of its runs until
+/// they are: in the folder named for it, or one its charter names. Nothing when there are none.
+fn not_copied(app: &App, name: &str, charter: Option<&str>) -> String {
+    let skipped = app.engine.with(|k| k.skipped.clone());
+    let its: Vec<_> = skipped
+        .iter()
+        .filter(|f| {
+            let top = f.path.split_once('/').map_or("", |(t, _)| t);
+            !top.is_empty() && (top == name || charter.is_some_and(|c| c.contains(&format!("{top}/"))))
+        })
+        .collect();
+    if its.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("\n\nFiles in your memory that airband does not copy to the user's other computers, so a session there would not have them (make them smaller, move them, or keep them out of memory):");
+    for f in its.iter().take(NOT_COPIED_TOLD) {
+        out.push_str(&format!("\n- {}: {}", f.path, f.why));
+    }
+    if its.len() > NOT_COPIED_TOLD {
+        out.push_str(&format!("\n- and {} more", its.len() - NOT_COPIED_TOLD));
     }
     out
 }
@@ -148,7 +190,10 @@ pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run, events: Vec<
     let new_session = s.fresh || s.agent.is_none();
     let charter = charter(app, &s).await;
     let tell = charter.as_ref().filter(|(_, digest)| new_session || app.schedules.with(|k| s.agent_file.as_ref().and_then(|f| k.told.get(f)) != Some(digest)));
-    let words = words(&s, &run.id, tell.map(|(c, _)| c.as_str()), &events, let_go, gated.as_deref());
+    let mut words = words(&s, &run.id, tell.map(|(c, _)| c.as_str()), &events, let_go, gated.as_deref(), &app.engine.dir().to_string_lossy());
+    if s.agent_file.is_some() {
+        words.push_str(&not_copied(app, &s.callsign, charter.as_ref().map(|(c, _)| c.as_str())));
+    }
     let got = if new_session { start_fresh(app, &s, &mut run, &words).await } else { to_its_agent(app, &s, &mut run, &words).await };
     if got.is_ok()
         && let (Some(file), Some((_, digest))) = (&s.agent_file, &charter)
@@ -193,6 +238,13 @@ async fn start_fresh(app: &Arc<App>, s: &Schedule, run: &mut Run, words: &str) -
         crate::tower::defaults::for_launcher(app, launcher.as_str(), &l, &s.settings.iter().map(|(k, v)| (k.clone(), Some(v.clone()))).collect())?
     };
     let agent = held::start(app, launcher.as_str(), &s.cwd, new, words, &line).await.map_err(|e| e.to_string())?;
+    // called by its name in memory, as he named it, unless another agent of his has that name
+    if s.agent_file.is_some() {
+        let named = app.change().rename_agent(&agent, &s.callsign);
+        if let Err(why) = named {
+            log(format!("trigger {}: its new agent keeps its own name ({why})", short_id(&s.id)));
+        }
+    }
     // an agent in memory that keeps its session runs in this one from now on
     if !s.fresh {
         crate::tower::engine::agents::bind(app, &s.callsign, &agent).await;

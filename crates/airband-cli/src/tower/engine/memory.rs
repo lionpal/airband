@@ -6,7 +6,7 @@
 //! ([`Doc::newer_than`]); a removed file is a version too, so a removal reaches every computer.
 use super::*;
 use std::path::{Path, PathBuf};
-use airband_core::engine::{DOC_LARGEST, Doc, Found, Numbered, path_reads};
+use airband_core::engine::{DOC_LARGEST, Doc, FOLDER_BUDGET, Found, Numbered, Skipped, path_reads};
 use rusqlite::{OptionalExtension, params};
 
 /// How deep the folder is looked into, and how many files at most: memory is notes, not a disk.
@@ -102,25 +102,52 @@ fn files(dir: &Path) -> Vec<(String, PathBuf)> {
 
 /// Look at the folder: each file new or changed since its kept version is a version written here, now; each kept
 /// file no longer there is removed. What changed, by path.
-pub(in crate::tower) fn scan(store: &Store, dir: &Path, me: &str) -> Vec<String> {
+pub(in crate::tower) fn scan(store: &Store, dir: &Path, me: &str) -> (Vec<String>, Vec<Skipped>) {
     if let Err(e) = airband_io::files::make_folder(dir) {
         log(format!("memory: its folder could not be made ({e})"));
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let kept: HashMap<String, (String, bool)> = {
         let db = store.conn();
-        let Ok(mut q) = db.prepare("select path, digest, gone from memory") else { return Vec::new() };
+        let Ok(mut q) = db.prepare("select path, digest, gone from memory") else { return (Vec::new(), Vec::new()) };
         q.query_map([], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, String>(1)?, r.get::<_, i64>(2)? != 0)))).map(|rows| rows.flatten().collect()).unwrap_or_default()
     };
     let now = now_ms();
     let mut changed = Vec::new();
     let mut seen = HashSet::new();
-    for (path, file) in files(dir) {
+    let mut skipped = Vec::new();
+    // what each folder at the top holds so far, in bytes: in the order of their paths, so every look counts alike
+    let mut used: HashMap<String, usize> = HashMap::new();
+    let mut found = files(dir);
+    found.sort();
+    for (path, file) in found {
+        // one not copied is never taken as removed: it stays wherever it is
         seen.insert(path.clone());
-        let Ok(Some(body)) = airband_io::files::read_text(&file) else { continue };
+        let mb = |n: usize| format!("{:.1} MB", n as f64 / (1024.0 * 1024.0));
+        let body = match airband_io::files::read_text(&file) {
+            Ok(Some(body)) => body,
+            Ok(None) => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                skipped.push(Skipped { path, why: "not a text file: memory copies text (notes, scripts, lists), not pictures or programs".into() });
+                continue;
+            }
+            Err(e) => {
+                skipped.push(Skipped { path, why: format!("it could not be read ({e})") });
+                continue;
+            }
+        };
         if body.len() > DOC_LARGEST {
+            skipped.push(Skipped { path, why: format!("{} is more than one file may be ({})", mb(body.len()), mb(DOC_LARGEST)) });
             continue;
         }
+        let top = path.split_once('/').map_or("", |(t, _)| t).to_string();
+        let total = used.entry(top.clone()).or_default();
+        if *total + body.len() > FOLDER_BUDGET {
+            let folder = if top.is_empty() { "the top of memory".to_string() } else { format!("{top}/") };
+            skipped.push(Skipped { path, why: format!("{folder} is past the {} a folder may hold", mb(FOLDER_BUDGET)) });
+            continue;
+        }
+        *total += body.len();
         let same = kept.get(&path).is_some_and(|(d, gone)| !gone && *d == digest(&body));
         if !same {
             put(store, &Doc { path: path.clone(), body, at: now, by: me.to_string(), gone: false });
@@ -133,7 +160,7 @@ pub(in crate::tower) fn scan(store: &Store, dir: &Path, me: &str) -> Vec<String>
             changed.push(path.clone());
         }
     }
-    changed
+    (changed, skipped)
 }
 
 /// A version from another computer: kept, and written into the folder, when it is newer than the one here.
