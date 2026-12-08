@@ -50,16 +50,22 @@ struct AgentsMenu: View {
         [agent.effort, agent.terminal ? "terminal" : ""].filter { !$0.isEmpty }
     }
 
-    /// The leads of workers whose lead is listed nowhere he can see, by name.
-    private var apartLeads: [String] {
-        var seen: [String] = []
-        for w in model.view.workers where w.under == nil && !seen.contains(w.lead) { seen.append(w.lead) }
-        return seen
-    }
+    /// Group reports once for the list. Keep unlisted leads in their first-seen order.
+    private struct Workers {
+        var byAgent: [String: [DeskReport]] = [:]
+        var byLead: [String: [DeskReport]] = [:]
+        var leads: [String] = []
 
-    /// The workers of agent teams under this agent, each as a card in one row, so a lead with many stays short.
-    @ViewBuilder private func workers(under id: String, colour: UInt8?) -> some View {
-        ForEach(model.view.workers.filter { $0.under == id }, id: \.id) { w in workerRow(w, colour: colour) }
+        init(_ reports: [DeskReport]) {
+            for report in reports {
+                if let agent = report.under {
+                    byAgent[agent, default: []].append(report)
+                } else {
+                    if byLead[report.lead] == nil { leads.append(report.lead) }
+                    byLead[report.lead, default: []].append(report)
+                }
+            }
+        }
     }
 
     private func workersHeader(key: String, title: String, count: Int?, inset: CGFloat) -> some View {
@@ -138,8 +144,9 @@ struct AgentsMenu: View {
     }
 
     var body: some View {
+        let workers = Workers(model.view.workers)
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 row(dot: nil, title: "all agents", strong: true, on: model.room == nil && model.only == nil, inset: 0) {
                     model.look()
                 }
@@ -226,7 +233,9 @@ struct AgentsMenu: View {
                             EndSessionButton(id: agent.id, name: agent.callsign, choice: $ending)
                         }
                         .id(MenuRow.agent(agent.id))
-                        if agent.definedAs == nil { workers(under: agent.id, colour: room.colour) }
+                        if agent.definedAs == nil {
+                            ForEach(workers.byAgent[agent.id] ?? [], id: \.id) { w in workerRow(w, colour: room.colour) }
+                        }
                     }
                 }
                 if model.view.online {
@@ -241,10 +250,11 @@ struct AgentsMenu: View {
                     .buttonStyle(.plain).padding(.top, 6)
                 }
                 // workers whose lead is listed nowhere he can see: under its name
-                ForEach(apartLeads, id: \.self) { lead in
-                    workersHeader(key: "lead:" + lead, title: lead, count: model.view.workers.filter { $0.under == nil && $0.lead == lead }.count, inset: 14)
+                ForEach(workers.leads, id: \.self) { lead in
+                    let reports = workers.byLead[lead] ?? []
+                    workersHeader(key: "lead:" + lead, title: lead, count: reports.count, inset: 14)
                     if leadsOpen.contains("lead:" + lead) {
-                        ForEach(model.view.workers.filter { $0.under == nil && $0.lead == lead }, id: \.id) { w in
+                        ForEach(reports, id: \.id) { w in
                             workerRow(w, colour: nil)
                         }
                     }
