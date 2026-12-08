@@ -416,8 +416,13 @@ mod tests {
         std::fs::write(&f.path, his).unwrap();
         assert_eq!(f.register(Path::new(EXE)).unwrap(), Done::Changed);
         assert_eq!(f.register(Path::new(EXE)).unwrap(), Done::AsItWas);
-        // as `codex mcp add airband -- <program> mcp` writes it, with airband's mark
-        assert_eq!(std::fs::read_to_string(&f.path).unwrap(), format!("{his}\n[mcp_servers.airband]\ncommand = \"{EXE}\"\nargs = [\"mcp\", \"{OURS}\"]\n"));
+        // as `codex mcp add airband -- <program> mcp` writes it, with airband's mark, and what its row adds: the
+        // variable Codex passes on to it, which names the agent it runs for
+        assert_eq!(std::fs::read_to_string(&f.path).unwrap(), format!("{his}\n[mcp_servers.airband]\nenv_vars = [\"AIRBAND_HELD_ID\"]\ncommand = \"{EXE}\"\nargs = [\"mcp\", \"{OURS}\"]\n"));
+        // an entry of airband's from before that is written again with it
+        std::fs::write(&f.path, format!("{his}\n[mcp_servers.airband]\ncommand = \"{EXE}\"\nargs = [\"mcp\", \"{OURS}\"]\n")).unwrap();
+        assert_eq!(f.register(Path::new(EXE)).unwrap(), Done::Changed);
+        assert!(std::fs::read_to_string(&f.path).unwrap().contains("env_vars = [\"AIRBAND_HELD_ID\"]"));
         assert_eq!(f.unregister().unwrap(), Done::Changed);
         assert_eq!(std::fs::read_to_string(&f.path).unwrap(), his);
         // in a file with no servers of his, the table it made goes with its entry
