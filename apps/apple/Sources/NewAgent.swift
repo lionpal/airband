@@ -352,12 +352,25 @@ struct NewAgentSheet: View {
     private func wait(in room: String, _ before: Set<String>) {
         waiting = (room, before)
         arrived()
+        // started, but not shown here in time (another computer slow to list it): the card closes rather than
+        // spin; the agent is in the list when it comes
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(45))
+            guard let waiting, waiting.room == room else { return }
+            self.waiting = nil
+            dismiss()
+        }
     }
 
-    /// The agent it started has shown up in its team: its chat opens, and the card closes.
+    /// The agent it started has shown up: its chat opens, and the card closes. Looked for in the team it was
+    /// started in, and else as any new agent on the computer it was started on: another computer can list it in
+    /// a team it already had for that folder, by another id.
     private func arrived() {
-        guard let waiting, let team = model.view.rooms.first(where: { $0.id == waiting.room }),
-              let agent = team.members.first(where: { !waiting.before.contains($0.id) }) else { return }
+        guard let waiting else { return }
+        let new = { (m: DeskMember) in !waiting.before.contains(m.id) }
+        let inTeam = model.view.rooms.first(where: { $0.id == waiting.room })?.members.first(where: new)
+        let onComputer = computer.isEmpty ? nil : model.view.rooms.flatMap(\.members).first { new($0) && $0.station == computer }
+        guard let agent = inTeam ?? onComputer else { return }
         self.waiting = nil
         model.look(agent: agent.id)
         dismiss()
