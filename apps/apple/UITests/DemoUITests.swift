@@ -325,8 +325,9 @@ final class AgentsListUITests: DemoTestCase {
         XCTAssert(app.navigationBars["Agents"].waitForNonExistence(timeout: 5), "Done did not close the Agents page")
     }
 
-    /// The Agents page's tree: the demo's lead with its two workers under it; tapped, the lead's full card, with
-    /// May / Asks you / Never and its team.
+    /// The Agents page's tree: the demo's lead with its two workers under it; tapped, the lead's own page, with
+    /// how it works (Decides on its own / Asks you first / Never), and its picture, which asks where a new one
+    /// comes from.
     func testAnAgentDefinedInMemoryOpensToItsCard() {
         launch()
         let open = app.buttons["Agents"]
@@ -340,10 +341,19 @@ final class AgentsListUITests: DemoTestCase {
         XCTAssert(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "shop research")).firstMatch.exists, "its worker is not in the tree")
         keep("agents-tree")
         lead.tap()
-        XCTAssert(app.staticTexts["May decide"].waitForExistence(timeout: 10), "the card has no May decide")
-        XCTAssert(app.staticTexts["Never"].exists && app.staticTexts["Asks you"].exists, "the card has no Asks you or Never")
-        XCTAssert(app.buttons["agent-card-picture"].exists, "the card's picture cannot be tapped")
+        XCTAssert(app.staticTexts["Decides on its own"].waitForExistence(timeout: 10), "How it works has no Decides on its own")
         keep("agent-card")
+        // further down, under its card
+        app.swipeUp()
+        XCTAssert(app.staticTexts["Asks you first"].waitForExistence(timeout: 5) && app.staticTexts["Never"].exists, "How it works has no Asks you first or Never")
+        keep("how-it-works")
+        app.swipeDown()
+        // its picture: the choice every app gives, of where a new one comes from
+        let picture = app.buttons["agent-card-picture"]
+        XCTAssert(picture.exists, "the card's picture cannot be tapped")
+        picture.tap()
+        XCTAssert(app.buttons["Photo Library"].waitForExistence(timeout: 5) && app.buttons["Choose File"].exists, "no choice of where the picture comes from")
+        keep("agent-picture-choice")
     }
 
     private func keep(_ name: String) {
