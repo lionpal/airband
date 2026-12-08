@@ -311,15 +311,22 @@ impl Desk {
     }
 
     /// Start a fresh creation chat on one computer. Older towers may return no session id.
-    pub fn start_named_agent_chat(&self, computer: Option<String>, said: Option<String>) -> Result<Option<String>, RadioError> {
+    pub fn start_named_agent_chat(&self, computer: Option<String>, tool: String, settings: HashMap<String, String>) -> Result<Option<String>, RadioError> {
         let (radio, station) = self.station_of(computer.map(StationId::new).as_ref())?;
-        let Some(agent) = radio.start_named_agent_chat(said)? else { return Ok(None) };
+        let Some(agent) = radio.start_named_agent_chat(tool, settings)? else { return Ok(None) };
         // A launch reply can beat the feed. Opening an absent session would clear the chat selection.
         let roster = &self.shared.state;
         let state = roster.wait_for(&self.shared.moved, std::time::Duration::from_secs(8), |s| {
             s.computer(&station).is_some_and(|c| c.online && !c.agents.iter().any(|a| a.id == agent))
         });
-        Ok(state.computer(&station).is_some_and(|c| c.agents.iter().any(|a| a.id == agent)).then_some(agent))
+        let Some(computer) = state.computer(&station).filter(|c| c.agents.iter().any(|a| a.id == agent)) else { return Ok(None) };
+        let name = (1..).map(|n| if n == 1 { "Airband".into() } else { format!("Airband {n}") })
+            .find(|name| computer.agents.iter().all(|a| !a.callsign.eq_ignore_ascii_case(name))).unwrap();
+        drop(state);
+        if self.rename_agent(agent.clone(), name).is_err() {
+            self.shared.host.note("Airband started. Its chat still has the name its coding tool gave it.".into(), NoteLevel::Warning);
+        }
+        Ok(Some(agent))
     }
 
     /// One agent's file, whole, and its notes, from the first computer that has it. Blocks.

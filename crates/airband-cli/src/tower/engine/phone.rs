@@ -87,6 +87,10 @@ const BUILDER: &str = include_str!("builder.md");
 /// He tapped New agent: a chat starts, by his usual coding tool and his defaults, in the memory folder, with an
 /// agent told how to help him hand off one piece of ongoing work, and what he said, if anything.
 pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engine::NewAgent) -> airband_core::radio::Reply {
+    creation_chat(app, ask, None).await
+}
+
+pub(in crate::tower) async fn creation_chat(app: &Arc<App>, ask: airband_core::engine::NewAgent, start: Option<airband_core::engine::StartHelper>) -> airband_core::radio::Reply {
     let folder = app.engine.dir();
     if let Err(e) = airband_io::files::make_folder(&folder) {
         return airband_core::radio::Reply { say: format!("The memory folder could not be made: {e}"), ..Default::default() };
@@ -105,10 +109,11 @@ pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engin
         (Some(change), Some(said)) => format!("{BUILDER}{change}\nThe user said: {said}"),
         (Some(change), None) => format!("{BUILDER}{change}"),
         (None, Some(said)) => format!("{BUILDER}\nThe user said: {said}"),
-        (None, None) => format!("{BUILDER}\nThe user has not said anything yet: ask just “What should this agent do?” and wait for their brief."),
+        (None, None) => format!("{BUILDER}\nThe user has not said anything yet: introduce yourself as Airband, ask “What would you like your agent to do?” and wait for their brief."),
     };
     let place = crate::tower::teams::Place { name: AGENTS_TEAM.into(), folder: folder.to_string_lossy().into_owned() };
-    let idea = crate::tower::launch::Idea { project: Some(place.clone()), task, ..Default::default() };
+    let (tool, settings) = start.map(|s| (Some(s.tool), s.settings)).unwrap_or_default();
+    let idea = crate::tower::launch::Idea { tool, settings, project: Some(place.clone()), task, ..Default::default() };
     let shown = said.unwrap_or(if ask.change.is_some() { "Change named agent" } else { "New named agent" });
     match crate::tower::launch::launch_showing(app, &place, &idea, None, shown).await {
         Ok(reply) | Err(reply) => reply,

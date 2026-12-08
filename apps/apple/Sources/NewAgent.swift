@@ -12,6 +12,10 @@ struct NewAgentSheet: View {
     @Environment(\.dismiss) private var dismiss
     /// The team it was opened from, by its room id: the agent joins it where it works, unless he picks elsewhere.
     let room: String?
+    var helper = false
+    @State private var available: [CodingTool] = []
+    @State private var settingsReady = false
+    private var tools: [CodingTool] { helper ? available : model.usedTools }
     @State private var path: [Step] = []
     @State private var computer = ""
     @State private var tool = ""
@@ -59,7 +63,7 @@ struct NewAgentSheet: View {
     /// What the computer will call a new team: the core names it by the computer's own rule.
     private var teamCalled: String { teamName(written: name) }
     private var ready: Bool {
-        !starting && !computer.isEmpty && (model.usedTools.isEmpty || !tool.isEmpty) && (inTeam || (place != nil && !teamCalled.isEmpty))
+        !starting && !computer.isEmpty && (tools.isEmpty || !tool.isEmpty) && (helper ? (!tool.isEmpty && settingsReady) : (inTeam || (place != nil && !teamCalled.isEmpty)))
     }
     private func inProjects(_ p: Place) -> Bool { p.make && !projects.isEmpty && p.folder == projects }
     private var newInProjects: Place { Place(folder: projects, shown: projectsShown, make: true) }
@@ -67,12 +71,15 @@ struct NewAgentSheet: View {
     var body: some View {
         NavigationStack(path: $path) {
             Form {
+                if helper {
+                    Section { Text("Start a helper called Airband using your coding tool and its permissions on this computer. In chat, Airband will ask what you want your new agent to do.") }
+                }
                 Section {
                     link(.computer, "Computer", value: model.view.stations.first { $0.id == computer }?.name, id: "new-agent-computer")
-                    if !model.usedTools.isEmpty {
-                        link(.tool, "Coding agent", value: model.usedTools.first { $0.id == tool }?.name, id: "new-agent-tool")
+                    if !tools.isEmpty {
+                        link(.tool, "Coding agent", value: tools.first { $0.id == tool }?.name, id: "new-agent-tool")
                     }
-                    link(.folder, "Folder", value: folderShown, id: "new-agent-folder", loading: loading && place == nil && !inTeam)
+                    if !helper { link(.folder, "Folder", value: folderShown, id: "new-agent-folder", loading: loading && place == nil && !inTeam) }
                     if let place, !place.team {
                         HStack {
                             Text("Team")
@@ -97,7 +104,7 @@ struct NewAgentSheet: View {
             }
             .formStyle(.grouped).scrollContentBackground(.hidden).background(Palette.ground.ignoresSafeArea())
             .safeAreaInset(edge: .bottom, spacing: 0) { startButton }
-            .navigationTitle("New agent").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(helper ? "Start Airband" : "New agent").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.foregroundStyle(Palette.soft) } }
             #if os(iOS)
             .toolbarBackground(Palette.ground, for: .navigationBar)
@@ -138,7 +145,7 @@ struct NewAgentSheet: View {
 
     private var startButton: some View {
         Button(action: start) {
-            Text(starting ? "Starting\u{2026}" : "Start").font(.system(size: 18, weight: .semibold))
+            Text(starting ? "Starting\u{2026}" : (helper ? "Start Airband" : "Start")).font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(Palette.ground).frame(maxWidth: 520, minHeight: 56).frame(maxWidth: .infinity)
                 .background(Palette.ink.opacity(ready || starting ? 1 : 0.35), in: RoundedRectangle(cornerRadius: 18))
         }
@@ -162,9 +169,10 @@ struct NewAgentSheet: View {
                 computer = pick
                 (place, name) = (nil, "")
                 load()
+                if !helper { loadSettings() }
             }
         case .tool:
-            choices("Coding agent", model.usedTools.map { Choice(id: $0.id, name: $0.name, asset: Marks.tool($0.id)) }, chosen: tool) { pick in
+            choices("Coding agent", tools.map { Choice(id: $0.id, name: $0.name, asset: Marks.tool($0.id)) }, chosen: tool) { pick in
                 guard pick != tool else { return }
                 tool = pick
                 loadSettings()
@@ -270,19 +278,35 @@ struct NewAgentSheet: View {
 
     /// The tool he used last, when he still uses it; else the only one.
     private var firstTool: String {
-        if model.usedTools.contains(where: { $0.id == lastTool }) { return lastTool }
+        if tools.contains(where: { $0.id == lastTool }) { return lastTool }
         return model.onlyTool?.id ?? ""
     }
 
     /// From where he opened it: the team's computer, else his only one; the tool he used last.
     private func fill() {
-        computer = teamComputer ?? model.onlyComputer ?? ""
+        computer = teamComputer ?? (helper ? model.view.mainComputer : nil) ?? model.onlyComputer ?? ""
         tool = firstTool
         load()
         loadSettings()
     }
 
     private func load() {
+        if helper {
+            available = []
+            tool = ""
+            settings = []
+            settingsReady = false
+            guard !computer.isEmpty else { return }
+            let asked = computer
+            model.ask("Could not load coding agents.", { try self.model.desk.computerTools(computer: asked) }) { found, failed in
+                guard computer == asked else { return }
+                available = found ?? []
+                wrong = failed ?? (available.isEmpty ? "This computer has no coding agents available." : nil)
+                tool = [lastTool, model.onlyTool?.id].compactMap { $0 }.first { id in available.contains { $0.id == id } } ?? available.first?.id ?? ""
+                loadSettings()
+            }
+            return
+        }
         // with no computer picked there is nowhere to list folders from yet
         guard !computer.isEmpty else { (recent, projects, projectsShown, loading) = ([], "", "", false); return }
         loading = true
@@ -317,12 +341,16 @@ struct NewAgentSheet: View {
 
     /// The tool's settings on that computer, with his defaults: changing the computer or the tool asks again.
     private func loadSettings() {
+        settingsReady = false
+        settings = []
         picks = [:]
         guard !computer.isEmpty, !tool.isEmpty else { settings = []; return }
         let asked = (computer, tool)
-        model.agentDefaults(on: computer, tool: tool) { found in
+        model.ask("Could not load these settings.", { try self.model.desk.agentDefaults(computer: asked.0, tool: asked.1) }) { found, failed in
             guard asked == (computer, tool) else { return }
-            settings = found
+            settings = found ?? []
+            settingsReady = failed == nil
+            wrong = failed
         }
     }
 
@@ -330,7 +358,19 @@ struct NewAgentSheet: View {
         guard ready else { return }
         (starting, wrong) = (true, nil)
         if !tool.isEmpty { lastTool = tool }
-        let picked = model.usedTools.first { $0.id == tool }
+        if helper {
+            let (station, harness, settings) = (computer, tool, picks)
+            model.ask("Airband did not start.", { try self.model.desk.startNamedAgentChat(computer: station, tool: harness, settings: settings) }) { result, failed in
+                if let failed { (starting, wrong) = (false, failed); return }
+                let chat = result ?? nil
+                dismiss()
+                model.showAgentsPage = false
+                model.look(agent: chat)
+                if chat == nil { model.notice = .warning("Open Airband’s first message to continue.") }
+            }
+            return
+        }
+        let picked = tools.first { $0.id == tool }
         let before = Set(model.view.rooms.flatMap(\.members).map(\.id))
         if inTeam, let room {
             model.startAgent(in: room, tool: picked, settings: picks) { problem in

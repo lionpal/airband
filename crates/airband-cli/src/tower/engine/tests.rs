@@ -567,6 +567,22 @@ async fn new_agent_starts_a_chat_with_the_brief_and_keeps_the_instructions_out_o
     assert!(inner.log.iter().all(|line| !line.full.contains("read-only check")));
 }
 
+/// Starting Airband honours the chosen tool, even when the tower usually starts a different one.
+#[cfg(unix)]
+#[tokio::test]
+async fn starting_airband_uses_the_chosen_tool_and_opens_with_one_question() {
+    let (app, _) = tower("start-helper", serde_json::json!({
+        "launcher": "usual",
+        "launchers": {
+            "usual": { "harness": "usual-tool", "argv": ["false"] },
+            "chosen": { "harness": "chosen-tool", "argv": ["sh", "-c", "case \"$1\" in *'introduce yourself as Airband'*'What would you like your agent to do?'*) exit 0;; *) exit 1;; esac", "sh", "{task}"] }
+        }
+    }));
+    let start = airband_core::engine::StartHelper { tool: "chosen-tool".into(), settings: Default::default() };
+    let reply = phone::creation_chat(&app, Default::default(), Some(start)).await;
+    assert!(matches!(reply.effect.as_deref(), Some(airband_core::radio::Effect::Launching(_))), "{}", reply.say);
+}
+
 /// His picture for an agent: a JPEG, kept in its folder in memory, listed by version, given back whole, and passed
 /// to another computer byte for byte with the rest of memory. Anything else is refused, and none takes it away.
 #[tokio::test(flavor = "multi_thread")]

@@ -483,6 +483,14 @@ pub struct NewAgent {
     pub change: Option<String>,
 }
 
+/// The tool and overrides the user reviewed before starting the Airband helper.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartHelper {
+    pub tool: String,
+    #[serde(default)]
+    pub settings: std::collections::BTreeMap<String, Option<String>>,
+}
+
 /// What one coding tool on a computer can reach beyond its built-in tools: the names of the MCP servers in its own
 /// settings, as the tool lists them. Names only.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

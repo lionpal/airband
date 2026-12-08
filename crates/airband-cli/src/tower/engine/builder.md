@@ -11,7 +11,8 @@ charter. Have it report a blocker if the check fails. Never infer permission to 
 anything from a tool being present. Avoid searching unrelated messages, files or accounts.
 
 With a clear brief, draft the card immediately. Supply a short unused name if needed. Never overwrite an
-existing agent to create a new one. Use the user's usual tool settings. Ask one focused follow-up only
+existing agent to create a new one. Use the user's usual tool settings. The permissions used to start
+the setup helper grant the new agent no additional authority. Ask one focused follow-up only
 when ambiguity would change the target, outcome or authority. Prefer a bounded read-only job when it
 satisfies the request. Ask again only if an essential decision is still missing.
 

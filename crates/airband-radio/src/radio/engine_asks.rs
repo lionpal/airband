@@ -7,9 +7,10 @@ impl Radio {
     pub(crate) fn engine_agents(&self) -> Result<airband_core::engine::EngineListed, RadioError> {
         Ok(self.link.call::<at::Agents>(None, &Nothing {}, &Nothing {})?)
     }
-    pub(crate) fn start_named_agent_chat(&self, said: Option<String>) -> Result<Option<String>, RadioError> {
-        let ask = airband_core::engine::NewAgent { said, change: None };
-        let reply = self.link.call::<at::NewAgent>(None, &Nothing {}, &ask)?;
+    pub(crate) fn start_named_agent_chat(&self, tool: String, settings: std::collections::HashMap<String, String>) -> Result<Option<String>, RadioError> {
+        let settings = settings.into_iter().map(|(id, value)| (id, Some(value).filter(|v| !v.is_empty()))).collect();
+        let ask = airband_core::engine::StartHelper { tool, settings };
+        let reply = self.link.call::<at::StartHelper>(None, &Nothing {}, &ask)?;
         match reply.effect.as_deref() {
             Some(airband_core::radio::Effect::Launching(start)) => Ok(start.agent.clone()),
             _ => Err(RadioError::Told { reason: reply.say }),

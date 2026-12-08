@@ -55,8 +55,10 @@ is just an agent whose charter says it oversees others. There can be several.
 
 From a chat, the user can ask for a new named agent and refer to work in that conversation. The new
 agent gets its own session. Its charter carries the project and responsibility it needs. It reports
-to the user unless they ask for a worker. From the Agents page on Apple and Android, New named agent opens a fresh
-creation chat. The user can give a brief there or start with the microphone in the chat.
+to the user unless they ask for a worker. From the Agents page on Apple and Android, New named agent shows the
+computer, coding tool and its usual settings, including permissions. The user can change them before
+tapping Start Airband. Airband then opens a fresh chat and asks what the new agent should do. The user
+can speak or type. These settings apply to the helper. The resulting named agent has its own charter.
 
 The agent drafting the card looks for the tools that job needs. A server listed in a coding tool's
 settings is a candidate. A small read-only check in the intended environment establishes what it can
