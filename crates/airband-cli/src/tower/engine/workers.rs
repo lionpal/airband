@@ -16,9 +16,6 @@ pub(in crate::tower) async fn set(app: &Arc<App>, ask: SetWorker) -> WorkerSet {
 }
 
 async fn set_or_why(app: &Arc<App>, ask: SetWorker) -> Result<String, String> {
-    if !app.cfg().engine_on {
-        return Err(OFF.into());
-    }
     tick(app).await;
     // which agent in memory asks: the one whose session this is
     let from = from_of(app, ask.from.as_ref()).await?;
@@ -84,9 +81,6 @@ pub(in crate::tower) async fn finish(app: &Arc<App>, ask: airband_core::engine::
 }
 
 async fn finish_or_why(app: &Arc<App>, ask: airband_core::engine::Finish) -> Result<String, String> {
-    if !app.cfg().engine_on {
-        return Err(OFF.into());
-    }
     let why = ask.why.trim().to_string();
     if why.is_empty() {
         return Err("say why it is done, in a few words the user will read".into());

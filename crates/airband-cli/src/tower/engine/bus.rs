@@ -71,9 +71,6 @@ pub(in crate::tower) async fn publish(app: &Arc<App>, topic: &str, text: &str, f
 
 /// Publish one from the tower itself, if the engine is on: about a run that ended, an answer he gave.
 pub(in crate::tower) fn tower_says(app: &Arc<App>, topic: &str, text: String, about: Option<&str>) {
-    if !app.cfg().engine_on {
-        return;
-    }
     let station = config::station(&app.cfg());
     let from = about.map_or_else(|| station.clone(), |name| format!("{station}/{name}"));
     let (app2, topic) = (app.clone(), topic.to_string());

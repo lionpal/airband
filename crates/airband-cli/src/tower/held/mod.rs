@@ -19,6 +19,7 @@ mod back;
 mod carry;
 mod keyboard;
 pub(super) mod history;
+pub(super) mod recorded;
 mod starting;
 #[cfg(test)]
 use carry::*;
@@ -127,12 +128,16 @@ async fn told_under(app: &Arc<App>, id: &str, text: &str, receipt: &str) -> Resu
     let reviving = app.reviving.one_at_a_time(id);
     let _one = reviving.lock().await;
     let kept = app.read().kept_held(id).ok_or_else(|| Say::NoLongerHeld.said())?;
-    let words = || crate::hold::Tell::Say(text.to_string(), receipt.to_string());
-    if tell_holder(&kept, words()).await.is_ok() {
-        return Ok(());
+    let context = app.read().find(id).and_then(|s| s.recorded.as_ref()).and_then(|r| r.first_message(text));
+    let words = || crate::hold::Tell::Say(context.as_deref().unwrap_or(text).to_owned(), receipt.to_owned());
+    if tell_holder(&kept, words()).await.is_err() {
+        revive(app, &kept).await?;
+        tell_holder(&kept, words()).await?;
     }
-    revive(app, &kept).await?;
-    tell_holder(&kept, words()).await
+    if context.is_some() && let Some(recorded) = app.change().session(id).and_then(|s| s.recorded.as_mut()) {
+        recorded.delivered();
+    }
+    Ok(())
 }
 
 /// How many of what waits go to the agent as its next turn: a command alone, or the words before the next one.

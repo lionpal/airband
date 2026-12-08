@@ -22,7 +22,7 @@ struct ConversationHistorySheet: View {
                             .fontWeight(.semibold)
                         Button("Fork from here") { apply(.fork, selected) }
                     } footer: {
-                        Text("Rewind archives the original chat. Fork keeps both chats open. Both use the files currently in your workspace.")
+                        Text("Rewind archives the original chat. Fork keeps both chats open. Both use the files currently in your workspace. Tools without native rewind continue from recent conversation text recorded by Airband.")
                     }
                     Button("Choose another reply") { self.selected = nil }
                     if applying { ProgressView() }

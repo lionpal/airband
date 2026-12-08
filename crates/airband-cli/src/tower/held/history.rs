@@ -3,10 +3,10 @@
 use super::*;
 use airband_core::history::{ContinueFrom, Continued, ConversationHistory, HistoryAction};
 
-fn source(app: &App, id: &str) -> Result<(Agent, Kept, &'static crate::adapters::History), String> {
+fn source(app: &App, id: &str) -> Result<(Agent, Kept, Option<&'static crate::adapters::History>), String> {
     let inner = app.read();
     let s = inner.find(id).ok_or("This agent is no longer here.")?;
-    let history = crate::adapters::history(&s.agent.harness).ok_or("This tool does not offer conversation history.")?;
+    let history = if s.recorded.is_some() { None } else { crate::adapters::history(&s.agent.harness) };
     let kept = inner.kept_held(id).ok_or("Take over this agent before continuing from an earlier reply.")?;
     if !s.waiting
         || s.archived
@@ -28,7 +28,22 @@ fn source(app: &App, id: &str) -> Result<(Agent, Kept, &'static crate::adapters:
 
 pub(in crate::tower) async fn list(app: &App, id: &str) -> Result<ConversationHistory, String> {
     let (agent, _, history) = source(app, id)?;
-    let mut found = tokio::task::spawn_blocking(move || (history.read)(&agent)).await.map_err(|e| e.to_string())??;
+    let native = match history {
+        Some(history) => tokio::task::spawn_blocking(move || (history.read)(&agent)).await.map_err(|e| e.to_string())?,
+        None => Ok(ConversationHistory::default()),
+    };
+    let mut found = match native {
+        Ok(found) if !found.points.is_empty() => found,
+        other => {
+            let mut recorded = recorded::Recorded::read(&app.read(), id).picker();
+            if recorded.points.is_empty() {
+                other?
+            } else {
+                recorded.revision = format!("recorded:{}", recorded.revision);
+                recorded
+            }
+        }
+    };
     // The same selection may reach us by relay after its direct answer was lost.
     // A fresh picker can intentionally fork the very same reply again.
     found.revision = format!("{}/{}", new_id(), found.revision);
@@ -48,14 +63,20 @@ pub(in crate::tower) async fn apply(app: &Arc<App>, ask: ContinueFrom) -> Result
     }
     let (original, mut kept, history) = source(app, &ask.agent)?;
     let revision = revision.to_owned();
-    let agent = original.clone();
-    let dest = id.clone();
-    let native = tokio::task::spawn_blocking(move || (history.branch)(&agent, &revision, &ask.point, &dest))
-        .await
-        .map_err(|e| e.to_string())??;
     kept.id = id.clone();
-    kept.session = Some(native);
-    let started = spawn(app, &kept, false).await.map_err(|e| e.to_string())?;
+    let recorded = if let Some(revision) = revision.strip_prefix("recorded:") {
+        kept.session = None;
+        Some(recorded::Recorded::read(&app.read(), &ask.agent).through(revision, &ask.point)?)
+    } else {
+        let history = history.ok_or("Reload the conversation and choose a reply again.")?;
+        let agent = original.clone();
+        let dest = id.clone();
+        kept.session = Some(tokio::task::spawn_blocking(move || (history.branch)(&agent, &revision, &ask.point, &dest))
+            .await.map_err(|e| e.to_string())??);
+        None
+    };
+    let started = spawn(app, &kept, recorded.is_some()).await.map_err(|e| e.to_string())?;
+    kept.session = started.session.or(kept.session);
     let new = Agent {
         id: id.clone(),
         harness: original.harness,
@@ -76,6 +97,7 @@ pub(in crate::tower) async fn apply(app: &Arc<App>, ask: ContinueFrom) -> Result
         let registered = inner.check_in(&new).is_some();
         if let Some(s) = inner.session(&id) {
             s.waiting = true;
+            s.recorded = recorded;
         }
         inner.tell();
         registered
