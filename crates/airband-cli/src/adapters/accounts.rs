@@ -12,14 +12,61 @@ pub(crate) fn accounts() -> Accounts {
         all.extend(accounts);
         notes.extend(note);
     }
+    // every other tool whose row says where it keeps its login
+    for tool in kept_by_row() {
+        let (accounts, note) = super::logins::list(&tool);
+        all.extend(accounts);
+        notes.extend(note);
+    }
     let checked_at = airband_core::clock::now_ms();
     Accounts { schema: airband_core::schema::Schema::newest(), accounts: all, note: (!notes.is_empty()).then(|| notes.join(" ")), checked_at }
 }
-fn book(harness: &str) -> Result<&'static AccountBook, String> {
-    self::harness(harness).and_then(|h| h.accounts).ok_or_else(|| format!("{} has no accounts to switch between.", called(harness).0))
+/// The tools whose logins airband keeps as their rows say, not by an account book of their own.
+fn kept_by_row() -> Vec<String> {
+    super::logins::tools().into_iter().filter(|t| self::harness(t).and_then(|h| h.accounts).is_none()).collect()
+}
+/// How a tool's accounts are kept: by a book of its own, or as its row says (`logins`).
+enum Keeper {
+    Book(&'static AccountBook),
+    Row(String),
+}
+fn book(harness: &str) -> Result<Keeper, String> {
+    if let Some(b) = self::harness(harness).and_then(|h| h.accounts) {
+        return Ok(Keeper::Book(b));
+    }
+    if super::logins::shape(harness).is_some() {
+        return Ok(Keeper::Row(harness.to_string()));
+    }
+    Err(format!("{} has no accounts to switch between.", called(harness).0))
+}
+impl Keeper {
+    fn save(&self) -> Result<String, String> {
+        match self {
+            Keeper::Book(b) => (b.save)(),
+            Keeper::Row(t) => super::logins::save(t),
+        }
+    }
+    fn add(&self) -> Result<String, String> {
+        match self {
+            Keeper::Book(b) => (b.add)(),
+            Keeper::Row(t) => super::logins::add(t),
+        }
+    }
+    fn forget(&self, id: &str) -> Result<String, String> {
+        match self {
+            Keeper::Book(b) => (b.forget)(id),
+            Keeper::Row(t) => super::logins::forget(t, id),
+        }
+    }
+    fn switch(&self, id: &str) -> Result<std::thread::JoinHandle<()>, String> {
+        match self {
+            Keeper::Book(b) => (b.switch)(id),
+            Keeper::Row(t) => super::logins::switch(t, id).map(|()| std::thread::spawn(|| {})),
+        }
+    }
 }
 pub(crate) fn use_account(harness: &str, id: &str) -> Result<std::thread::JoinHandle<()>, String> {
-    (book(harness)?.switch)(id)
+    book(harness)?.switch(id)
 }
 
 /// Saved logins sealed by this machine's id alone, sealed again under a secret of his own where this run has one
@@ -126,16 +173,62 @@ fn by_tower(sent: Result<airband_io::http::Said<Accounts>, airband_io::http::Err
     })
 }
 
+/// The tool a command is for: the one he named, the only one that has accounts, or the one he picks when asked.
+fn chosen_tool(named: Option<&str>, to: &str) -> Result<String, String> {
+    if let Some(named) = named {
+        return which_tool(Some(named));
+    }
+    let with = tools_with_accounts();
+    if let [only] = with.as_slice() {
+        return Ok(only.clone());
+    }
+    use std::io::{BufRead, IsTerminal, Write};
+    let names = with.iter().map(|t| format!("{} ({t})", called(t).0)).collect::<Vec<_>>();
+    if !std::io::stdin().is_terminal() {
+        return Err(format!("Say which tool to {to}: airband accounts add <{}>", with.join("|")));
+    }
+    println!("Which tool do you want to {to}?");
+    for (n, name) in names.iter().enumerate() {
+        println!("  {}. {name}", n + 1);
+    }
+    print!("Number: ");
+    std::io::stdout().flush().ok();
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line).map_err(|e| e.to_string())?;
+    let line = line.trim();
+    line.parse::<usize>().ok().and_then(|n| with.get(n.wrapping_sub(1)).cloned()).or_else(|| which_tool(Some(line)).ok()).ok_or_else(|| format!("{line} is not one of them: nothing was done."))
+}
+
+/// The tool an account named in a command is of: the one he named, else the one tool that has an account by that
+/// id, number or label.
+fn tool_with(named: Option<&str>, account: &str) -> Result<String, String> {
+    if let Some(named) = named {
+        return which_tool(Some(named));
+    }
+    let all = accounts();
+    let of: Vec<&str> = all.accounts.iter().filter(|a| a.id == account || a.label.eq_ignore_ascii_case(account)).map(|a| a.harness.as_str()).collect();
+    match of.as_slice() {
+        [one] => Ok(one.to_string()),
+        [] => which_tool(None).map_err(|_| format!("No saved account is {account}. Say which tool: airband accounts --tool <{}> …", tools_with_accounts().join("|"))),
+        _ => Err(format!("Several tools have an account {account}. Say which: airband accounts --tool <{}> …", of.join("|"))),
+    }
+}
+
+/// Every tool airband can keep accounts of.
+fn tools_with_accounts() -> Vec<String> {
+    HARNESSES.iter().filter(|h| h.accounts.is_some()).map(|h| h.name.to_string()).chain(kept_by_row()).collect()
+}
+
 /// The tool whose accounts the command is about: the one he names with `--tool`, or the only one that has
 /// accounts.
-fn which_tool(named: Option<&str>) -> Result<&'static str, String> {
-    let with: Vec<&'static str> = HARNESSES.iter().filter(|h| h.accounts.is_some()).map(|h| h.name).collect();
+fn which_tool(named: Option<&str>) -> Result<String, String> {
+    let with = tools_with_accounts();
     if let Some(named) = named {
-        return with.iter().copied().find(|t| *t == named).ok_or_else(|| format!("{named} has no accounts to switch between here. These do: {}.", with.join(", ")));
+        return with.iter().find(|t| *t == named).cloned().ok_or_else(|| format!("{named} has no accounts to switch between here. These do: {}.", with.join(", ")));
     }
     match with.as_slice() {
         [] => Err("None of your coding tools has accounts to switch between here.".into()),
-        [only] => Ok(only),
+        [only] => Ok(only.clone()),
         many => Err(format!("Say which tool: airband accounts --tool <{}>", many.join("|"))),
     }
 }
@@ -146,7 +239,7 @@ pub(crate) fn accounts_command(cfg: &config::Config, args: &[String]) -> Result<
     // `--json`: the list as data, for a program to read, wherever it comes in the command
     let read = crate::words("accounts", args, &["--tool"], &["--json"])?;
     let (json, args) = (read.is_on("json"), &read.rest);
-    let harness = which_tool(read.flag("tool"))?;
+    let named = read.flag("tool");
     /// How long the tower has to answer: a switch or an added login can take it a while.
     const TOWER_WITHIN: Duration = Duration::from_secs(60);
     let here = super::TowerHere::here(cfg, TOWER_WITHIN);
@@ -158,17 +251,29 @@ pub(crate) fn accounts_command(cfg: &config::Config, args: &[String]) -> Result<
         },
         Some("use") => {
             let id = args.get(1).ok_or("Which account? airband accounts use <its email or number>")?;
+            let harness = tool_with(named, id)?;
             match by_tower(here.call::<wire::at::UseAccount>(None, &wire::Nothing {}, Some(&airband_core::radio::UseAccount { harness: harness.to_string(), id: id.to_string() }))) {
                 ByTower::Said(now) => show(&now?),
                 ByTower::NotRunning => {
-                    use_account(harness, id)?.join().map_err(|_| "The switch ran into trouble partway; check which account is in use: airband accounts".to_string())?;
+                    use_account(&harness, id)?.join().map_err(|_| "The switch ran into trouble partway; check which account is in use: airband accounts".to_string())?;
                     show(&accounts());
                 }
             }
         }
-        Some("save") => println!("Saved {}.", (book(harness)?.save)()?),
-        Some("add") => println!("Saved {}. Every account stays signed in; switch with: airband accounts use <account>", (book(harness)?.add)()?),
-        Some("forget") => println!("Forgot {}.", (book(harness)?.forget)(args.get(1).ok_or("Which account? airband accounts forget <its email or number>")?)?),
+        Some("save") => {
+            let harness = chosen_tool(named.or(args.get(1).map(String::as_str)), "save the login in use of")?;
+            println!("Saved {}.", book(&harness)?.save()?)
+        }
+        Some("add") => {
+            // `airband accounts add codex`, or asked which
+            let harness = chosen_tool(named.or(args.get(1).map(String::as_str)), "add an account to")?;
+            println!("Saved {}. Every account stays signed in; switch with: airband accounts use <account>", book(&harness)?.add()?)
+        }
+        Some("forget") => {
+            let id = args.get(1).ok_or("Which account? airband accounts forget <its email or number>")?;
+            let harness = tool_with(named, id)?;
+            println!("Forgot {}.", book(&harness)?.forget(id)?)
+        }
         Some(other) => return Err(format!("unknown: accounts {other}. Try: airband accounts [--json], accounts save, accounts add, accounts use <account>, accounts forget <account>")),
     }
     Ok(())

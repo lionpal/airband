@@ -32,6 +32,7 @@ mod golden;
 pub(crate) mod move_fixture;
 use tools::HARNESSES;
 mod accounts;
+mod logins;
 mod tower_client;
 pub(crate) use accounts::*;
 pub(crate) use tower_client::*;

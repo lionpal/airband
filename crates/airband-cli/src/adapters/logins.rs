@@ -1,0 +1,473 @@
+//! Several logins for any coding tool whose row says where it keeps the one it is signed in with (`logins`), and
+//! switching between them: `airband accounts --tool <tool>`. Nothing here knows any tool: its row names the
+//! places its login is kept (files, or an item in the system's credential store) and how he signs in to another.
+//!
+//! A saved login is a copy of what those places held, kept in airband's folder in files only he can read (the
+//! tools keep their own login the same way). A switch first saves the login in use back over its saved copy (a
+//! tool refreshes its login as it works, so the copy goes stale), then puts the chosen one in its places. A
+//! session already running may go on with the login it read when it started: a new one uses the chosen one.
+//!
+//! Adding one: with a tool whose folder can be moved (`home_env`), its sign-in runs with that folder set to an
+//! empty one, so the login in use is never touched. Otherwise the login in use is set aside, the sign-in runs,
+//! what it kept is saved, and the login in use is put back.
+use super::*;
+use airband_core::identity::{AccountIdentity, Under};
+use airband_core::radio::Account;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+/// What a tool's row says under `logins`.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct Shape {
+    /// Every place its login is kept. All of them together are one login.
+    pub(crate) kept: Vec<Kept>,
+    /// The arguments to its program that sign in to an account. Empty: the program run bare asks him to sign in
+    /// when it has no login.
+    #[serde(default)]
+    pub(crate) sign_in: Vec<String>,
+    /// Where a login says whom it is for, to show him (an email).
+    #[serde(default)]
+    pub(crate) label: Option<Label>,
+    /// The program that signs in, when it is not the one the row names for the tool.
+    #[serde(default)]
+    pub(crate) program: Option<String>,
+}
+
+/// One place a tool keeps its login.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum Kept {
+    /// A file, under the tool's folder or his home.
+    File { file: String, under: Under },
+    /// An item in the system's credential store: the keychain on a Mac, the Credential Manager on Windows.
+    Credential { service: String, account: String },
+}
+
+/// Where in a kept file the name to show is: a field at `path`, read in the payload of the token at `jwt` when
+/// that is given.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct Label {
+    pub(crate) file: String,
+    #[serde(default)]
+    pub(crate) jwt: Vec<String>,
+    pub(crate) path: Vec<String>,
+}
+
+/// What is kept with a saved login.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct About {
+    label: String,
+    #[serde(default)]
+    identity: AccountIdentity,
+    saved_at: u64,
+}
+
+/// The tool's row's `logins`, when it says one that can be read.
+pub(crate) fn shape(tool: &str) -> Option<Shape> {
+    let v = tool_row(tool)?.said(airband_core::catalog::ToolKey::Logins)?;
+    serde_json::from_value(v.clone()).ok().filter(|s: &Shape| !s.kept.is_empty())
+}
+
+/// Every tool with a row that says where it keeps its login.
+pub(crate) fn tools() -> Vec<String> {
+    airband_core::catalog::built().tools.iter().filter(|t| shape(&t.id).is_some()).map(|t| t.id.clone()).collect()
+}
+
+/// Where airband keeps a tool's saved logins.
+fn saved_dir(tool: &str) -> PathBuf {
+    crate::config::dir().join("logins").join(tool)
+}
+
+/// What one place holds now: nothing when it holds nothing.
+fn read_place(tool: &str, place: &Kept, home: &std::path::Path) -> Result<Option<Vec<u8>>, String> {
+    match place {
+        Kept::File { file, under } => airband_io::files::read_bytes(&folder(tool, *under, home).join(file)).map_err(|e| format!("{file} could not be read: {e}")),
+        Kept::Credential { service, account } => store::read(service, account),
+    }
+}
+
+/// Put what a place is to hold there: nothing takes what is there away.
+fn write_place(tool: &str, place: &Kept, home: &std::path::Path, bytes: Option<&[u8]>) -> Result<(), String> {
+    match (place, bytes) {
+        (Kept::File { file, under }, Some(b)) => {
+            let path = folder(tool, *under, home).join(file);
+            if let Some(dir) = path.parent() {
+                airband_io::files::make_folder(dir).map_err(|e| e.to_string())?;
+            }
+            airband_io::files::write_private(&path, b).map_err(|e| format!("{file} could not be written: {e}"))
+        }
+        (Kept::File { file, under }, None) => airband_io::files::remove(&folder(tool, *under, home).join(file)).map_err(|e| format!("{file} could not be taken away: {e}")),
+        (Kept::Credential { service, account }, Some(b)) => store::write(service, account, b),
+        (Kept::Credential { service, account }, None) => store::remove(service, account),
+    }
+}
+
+/// The folder a file is under: the tool's own (`home`, which a sign-in may have moved) or his home.
+fn folder(tool: &str, under: Under, home: &std::path::Path) -> PathBuf {
+    match under {
+        Under::Home => home.to_path_buf(),
+        Under::User => {
+            let _ = tool;
+            crate::config::home()
+        }
+    }
+}
+
+/// What every place holds now, in the row's order.
+fn read_all(tool: &str, shape: &Shape, home: &std::path::Path) -> Result<Vec<Option<Vec<u8>>>, String> {
+    shape.kept.iter().map(|p| read_place(tool, p, home)).collect()
+}
+
+fn write_all(tool: &str, shape: &Shape, home: &std::path::Path, held: &[Option<Vec<u8>>]) -> Result<(), String> {
+    shape.kept.iter().zip(held).try_for_each(|(p, b)| write_place(tool, p, home, b.as_deref()))
+}
+
+/// Who a login is, and what to show him: from its kept files, by the tool's row. A login nothing names is shown
+/// by a short fingerprint of what it holds.
+fn about(tool: &str, shape: &Shape, held: &[Option<Vec<u8>>]) -> About {
+    let file_doc = |name: &str| {
+        shape.kept.iter().zip(held).find_map(|(p, b)| match p {
+            Kept::File { file, .. } if file == name || file.ends_with(&format!("/{name}")) => b.as_deref().and_then(|b| serde_json::from_slice::<Value>(b).ok()),
+            _ => None,
+        })
+    };
+    let identity = shape
+        .kept
+        .iter()
+        .filter_map(|p| match p {
+            Kept::File { file, .. } => Some(file.rsplit('/').next().unwrap_or(file)),
+            Kept::Credential { .. } => None,
+        })
+        .find_map(|name| file_doc(name).map(|doc| identity_in_copy(tool, name, &doc)).filter(|i| *i != AccountIdentity::None))
+        .unwrap_or_default();
+    let label = shape.label.as_ref().and_then(|l| {
+        let doc = file_doc(&l.file)?;
+        let mut at = &doc;
+        let claims;
+        if !l.jwt.is_empty() {
+            for k in &l.jwt {
+                at = at.get(k)?;
+            }
+            claims = airband_core::identity::jwt_payload(at.as_str()?)?;
+            at = &claims;
+        }
+        for k in &l.path {
+            at = at.get(k)?;
+        }
+        at.as_str().map(String::from)
+    });
+    let label = label.unwrap_or_else(|| {
+        use sha2::Digest;
+        let mut h = sha2::Sha256::new();
+        held.iter().flatten().for_each(|b| h.update(b));
+        format!("login {}", &airband_core::encode::hex(&h.finalize())[..8])
+    });
+    About { label, identity, saved_at: airband_core::clock::now_ms() }
+}
+
+/// A saved login's id: its folder's name.
+fn new_id() -> String {
+    airband_core::encode::random_hex(4)
+}
+
+fn saved_ids(tool: &str) -> Vec<String> {
+    let mut ids: Vec<(u64, String)> = airband_io::files::entries(&saved_dir(tool))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p.is_dir())
+        .filter_map(|p| {
+            let id = p.file_name()?.to_string_lossy().to_string();
+            Some((read_about(tool, &id)?.saved_at, id))
+        })
+        .collect();
+    ids.sort();
+    ids.into_iter().map(|(_, id)| id).collect()
+}
+
+fn read_about(tool: &str, id: &str) -> Option<About> {
+    airband_io::files::read_bytes(&saved_dir(tool).join(id).join("about.json")).ok().flatten().and_then(|b| serde_json::from_slice(&b).ok())
+}
+
+fn read_saved(tool: &str, shape: &Shape, id: &str) -> Result<Vec<Option<Vec<u8>>>, String> {
+    let dir = saved_dir(tool).join(id);
+    (0..shape.kept.len()).map(|n| airband_io::files::read_bytes(&dir.join(n.to_string())).map_err(|e| e.to_string())).collect()
+}
+
+fn write_saved(tool: &str, id: &str, held: &[Option<Vec<u8>>], about: &About) -> Result<(), String> {
+    let dir = saved_dir(tool).join(id);
+    airband_io::files::make_folder(&dir).map_err(|e| format!("airband's folder for saved logins could not be made: {e}"))?;
+    for (n, b) in held.iter().enumerate() {
+        let path = dir.join(n.to_string());
+        match b {
+            Some(b) => airband_io::files::write_private(&path, b).map_err(|e| e.to_string())?,
+            None => airband_io::files::remove(&path).map_err(|e| e.to_string())?,
+        }
+    }
+    airband_io::files::write_private(&dir.join("about.json"), serde_json::to_vec(about).unwrap_or_default()).map_err(|e| e.to_string())
+}
+
+/// The saved login that is the one in use: the one whose account is the live one's, else the one last put in
+/// use, while what is in use is still what was put there.
+fn in_use(tool: &str, shape: &Shape) -> Option<String> {
+    let live = read_all(tool, shape, &tool_home(tool)).ok()?;
+    if live.iter().all(Option::is_none) {
+        return None;
+    }
+    let now = about(tool, shape, &live);
+    let ids = saved_ids(tool);
+    if now.identity != AccountIdentity::None {
+        return ids.into_iter().find(|id| read_about(tool, id).is_some_and(|a| a.identity == now.identity));
+    }
+    ids.into_iter().find(|id| read_about(tool, id).is_some_and(|a| a.label == now.label) || read_saved(tool, shape, id).is_ok_and(|s| s == live))
+}
+
+fn shape_of(tool: &str) -> Result<Shape, String> {
+    shape(tool).ok_or_else(|| format!("{} does not say where it keeps its login, so airband cannot keep several.", called(tool).0))
+}
+
+/// Every saved login of a tool.
+pub(crate) fn list(tool: &str) -> (Vec<Account>, Option<String>) {
+    let Ok(shape) = shape_of(tool) else { return (Vec::new(), None) };
+    let live = in_use(tool, &shape);
+    let accounts = saved_ids(tool)
+        .into_iter()
+        .filter_map(|id| {
+            let a = read_about(tool, &id)?;
+            Some(Account { live: live.as_deref() == Some(id.as_str()), id, harness: tool.to_string(), label: a.label, identity: a.identity, limits: Vec::new(), problem: None })
+        })
+        .collect::<Vec<_>>();
+    let note = (accounts.is_empty() && read_all(tool, &shape, &tool_home(tool)).is_ok_and(|l| l.iter().any(Option::is_some)))
+        .then(|| format!("{} is signed in to an account airband has not saved: airband accounts --tool {tool} save", called(tool).0));
+    (accounts, note)
+}
+
+/// Keep the login in use now. Saved again over its own copy when it is one already.
+pub(crate) fn save(tool: &str) -> Result<String, String> {
+    let shape = shape_of(tool)?;
+    let live = read_all(tool, &shape, &tool_home(tool))?;
+    if live.iter().all(Option::is_none) {
+        return Err(format!("{} is not signed in to any account here.", called(tool).0));
+    }
+    let a = about(tool, &shape, &live);
+    let id = in_use(tool, &shape).unwrap_or_else(new_id);
+    write_saved(tool, &id, &live, &a)?;
+    Ok(a.label)
+}
+
+/// Make a saved login the one in use. The one in use is saved back first, so nothing it refreshed is lost.
+pub(crate) fn switch(tool: &str, id: &str) -> Result<(), String> {
+    let shape = shape_of(tool)?;
+    let id = resolve(tool, id)?;
+    let chosen = read_saved(tool, &shape, &id)?;
+    if chosen.iter().all(Option::is_none) {
+        return Err("That saved login holds nothing: sign in to it again with airband accounts add.".into());
+    }
+    let home = tool_home(tool);
+    let live = read_all(tool, &shape, &home)?;
+    if live.iter().any(Option::is_some) {
+        let a = about(tool, &shape, &live);
+        let back = in_use(tool, &shape).unwrap_or_else(new_id);
+        if back == id {
+            return Ok(());
+        }
+        write_saved(tool, &back, &live, &a)?;
+    }
+    write_all(tool, &shape, &home, &chosen)
+}
+
+/// A saved login by its id, its number in the list (from 1) or what it is shown as.
+fn resolve(tool: &str, said: &str) -> Result<String, String> {
+    let ids = saved_ids(tool);
+    if ids.iter().any(|i| i == said) {
+        return Ok(said.to_string());
+    }
+    if let Ok(n) = said.parse::<usize>()
+        && let Some(id) = ids.get(n.wrapping_sub(1))
+    {
+        return Ok(id.clone());
+    }
+    ids.into_iter().find(|id| read_about(tool, id).is_some_and(|a| a.label.eq_ignore_ascii_case(said))).ok_or_else(|| format!("No saved login of {} is {said}: airband accounts --tool {tool}", called(tool).0))
+}
+
+/// Forget a saved login. The one in use stays in use.
+pub(crate) fn forget(tool: &str, said: &str) -> Result<String, String> {
+    let id = resolve(tool, said)?;
+    let label = read_about(tool, &id).map(|a| a.label).unwrap_or_else(|| id.clone());
+    airband_io::files::remove_folder(&saved_dir(tool).join(&id)).map_err(|e| e.to_string())?;
+    Ok(label)
+}
+
+/// Sign in to another account, at the computer, and keep it. The login in use is left as it was.
+pub(crate) fn add(tool: &str) -> Result<String, String> {
+    let shape = shape_of(tool)?;
+    let program = shape.program.clone().unwrap_or_else(|| row_says(tool, airband_core::catalog::ToolKey::Program));
+    if program.is_empty() {
+        return Err(format!("{}'s row names no program to sign in with.", called(tool).0));
+    }
+    let home_env = row_says(tool, airband_core::catalog::ToolKey::HomeEnv);
+    // a tool whose folder can be moved signs in to an empty one, if every place it keeps its login is in that folder
+    let in_own_folder = !home_env.is_empty() && shape.kept.iter().all(|p| matches!(p, Kept::File { under: Under::Home, .. }));
+    let run = |envs: &[(&str, &std::path::Path)]| -> Result<(), String> {
+        println!("Sign in to the other account in {}. airband keeps the login when it is done{}.", called(tool).0, if shape.sign_in.is_empty() { "; quit it once you are signed in" } else { "" });
+        let mut cmd = airband_io::child::command(&program);
+        cmd.args(&shape.sign_in);
+        for (k, v) in envs {
+            cmd.env(k, v);
+        }
+        let status = cmd.status().map_err(|e| format!("{program} could not be started: {e}"))?;
+        if status.success() || shape.sign_in.is_empty() { Ok(()) } else { Err(format!("{program} did not sign in ({status}).")) }
+    };
+    let (got, a) = if in_own_folder {
+        let fresh = crate::config::dir().join("logins").join(".signing-in").join(new_id());
+        airband_io::files::make_folder(&fresh).map_err(|e| e.to_string())?;
+        let done = run(&[(home_env.as_str(), &fresh)]).and_then(|()| read_all(tool, &shape, &fresh));
+        airband_io::files::remove_folder(&fresh).ok();
+        let got = done?;
+        let a = about(tool, &shape, &got);
+        (got, a)
+    } else {
+        let home = tool_home(tool);
+        let before = read_all(tool, &shape, &home)?;
+        // what is in use is saved first: whatever happens next, it is not lost
+        if before.iter().any(Option::is_some) {
+            let id = in_use(tool, &shape).unwrap_or_else(new_id);
+            write_saved(tool, &id, &before, &about(tool, &shape, &before))?;
+        }
+        write_all(tool, &shape, &home, &vec![None; shape.kept.len()])?;
+        let done = run(&[]).and_then(|()| read_all(tool, &shape, &home));
+        let put_back = write_all(tool, &shape, &home, &before);
+        let got = done?;
+        put_back?;
+        let a = about(tool, &shape, &got);
+        (got, a)
+    };
+    if got.iter().all(Option::is_none) {
+        return Err(format!("{} kept no login: nothing was saved.", called(tool).0));
+    }
+    // the same account again replaces its own saved copy
+    let id = saved_ids(tool).into_iter().find(|id| read_about(tool, id).is_some_and(|s| (a.identity != AccountIdentity::None && s.identity == a.identity) || s.label == a.label)).unwrap_or_else(new_id);
+    write_saved(tool, &id, &got, &a)?;
+    Ok(a.label)
+}
+
+/// The system's credential store: the keychain on a Mac, the Credential Manager on Windows. Elsewhere none is
+/// reached, and a tool that keeps its login there cannot have several kept.
+mod store {
+    #[cfg(windows)]
+    pub(super) fn read(service: &str, account: &str) -> Result<Option<Vec<u8>>, String> {
+        win::read(service, account)
+    }
+    #[cfg(windows)]
+    pub(super) fn write(service: &str, account: &str, bytes: &[u8]) -> Result<(), String> {
+        win::write(service, account, bytes)
+    }
+    #[cfg(windows)]
+    pub(super) fn remove(service: &str, account: &str) -> Result<(), String> {
+        win::remove(service, account)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn read(service: &str, account: &str) -> Result<Option<Vec<u8>>, String> {
+        match security_framework::passwords::get_generic_password(service, account) {
+            Ok(b) => Ok(Some(b)),
+            Err(e) if e.code() == -25300 => Ok(None),
+            Err(e) => Err(format!("the keychain did not give {service}: {e}")),
+        }
+    }
+    #[cfg(target_os = "macos")]
+    pub(super) fn write(service: &str, account: &str, bytes: &[u8]) -> Result<(), String> {
+        security_framework::passwords::set_generic_password(service, account, bytes).map_err(|e| format!("the keychain did not take {service}: {e}"))
+    }
+    #[cfg(target_os = "macos")]
+    pub(super) fn remove(service: &str, account: &str) -> Result<(), String> {
+        match security_framework::passwords::delete_generic_password(service, account) {
+            Err(e) if e.code() != -25300 => Err(format!("the keychain did not let go of {service}: {e}")),
+            _ => Ok(()),
+        }
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    pub(super) fn read(_: &str, _: &str) -> Result<Option<Vec<u8>>, String> {
+        Err("airband does not reach this system's credential store".into())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    pub(super) fn write(_: &str, _: &str, _: &[u8]) -> Result<(), String> {
+        Err("airband does not reach this system's credential store".into())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    pub(super) fn remove(_: &str, _: &str) -> Result<(), String> {
+        Err("airband does not reach this system's credential store".into())
+    }
+
+    /// A generic credential in the Credential Manager, named by its target (`service`), with `account` as its user.
+    #[cfg(windows)]
+    mod win {
+        use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, FILETIME, GetLastError};
+        use windows_sys::Win32::Security::Credentials::{CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree, CredReadW, CredWriteW};
+
+        fn wide(s: &str) -> Vec<u16> {
+            s.encode_utf16().chain(Some(0)).collect()
+        }
+
+        pub(super) fn read(service: &str, _account: &str) -> Result<Option<Vec<u8>>, String> {
+            let target = wide(service);
+            let mut cred: *mut CREDENTIALW = std::ptr::null_mut();
+            // SAFETY: target is a NUL-ended wide string; on success the system gives a credential freed below
+            let ok = unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut cred) };
+            if ok == 0 {
+                // SAFETY: reads this thread's last error
+                let e = unsafe { GetLastError() };
+                return if e == ERROR_NOT_FOUND { Ok(None) } else { Err(format!("the Credential Manager did not give {service} (error {e})")) };
+            }
+            // SAFETY: cred is the system's, valid until freed; its blob is CredentialBlobSize bytes
+            let bytes = unsafe {
+                let c = &*cred;
+                let b = if c.CredentialBlob.is_null() { Vec::new() } else { std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize).to_vec() };
+                CredFree(cred.cast());
+                b
+            };
+            Ok(Some(bytes))
+        }
+
+        pub(super) fn write(service: &str, account: &str, bytes: &[u8]) -> Result<(), String> {
+            let (mut target, mut user) = (wide(service), wide(account));
+            let mut blob = bytes.to_vec();
+            let cred = CREDENTIALW {
+                Flags: 0,
+                Type: CRED_TYPE_GENERIC,
+                TargetName: target.as_mut_ptr(),
+                Comment: std::ptr::null_mut(),
+                LastWritten: FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 },
+                CredentialBlobSize: blob.len() as u32,
+                CredentialBlob: blob.as_mut_ptr(),
+                Persist: CRED_PERSIST_LOCAL_MACHINE,
+                AttributeCount: 0,
+                Attributes: std::ptr::null_mut(),
+                TargetAlias: std::ptr::null_mut(),
+                UserName: user.as_mut_ptr(),
+            };
+            // SAFETY: every pointer in cred lives until the call returns
+            if unsafe { CredWriteW(&cred, 0) } == 0 {
+                // SAFETY: reads this thread's last error
+                return Err(format!("the Credential Manager did not take {service} (error {})", unsafe { GetLastError() }));
+            }
+            Ok(())
+        }
+
+        pub(super) fn remove(service: &str, _account: &str) -> Result<(), String> {
+            let target = wide(service);
+            // SAFETY: target is a NUL-ended wide string
+            if unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) } == 0 {
+                // SAFETY: reads this thread's last error
+                let e = unsafe { GetLastError() };
+                if e != ERROR_NOT_FOUND {
+                    return Err(format!("the Credential Manager did not let go of {service} (error {e})"));
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

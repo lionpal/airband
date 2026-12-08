@@ -64,6 +64,9 @@
     },
     "program": "agy",
     "home": ".gemini",
+    "logins": {
+      "kept": [{ "kind": "credential", "service": "gemini:antigravity", "account": "antigravity" }]
+    },
     "state": "antigravity-cli",
     "hooks_entry": "airband",
     "hooks_file": "config/hooks.json",
