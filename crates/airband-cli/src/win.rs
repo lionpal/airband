@@ -234,14 +234,18 @@ pub(crate) fn owned_by_me(handle: RawHandle) -> bool {
     }
 }
 
+/// The process serving the other end of an open named pipe, as Windows identifies it.
+pub(crate) fn pipe_server_pid(handle: RawHandle) -> Option<u32> {
+    let mut pid = 0;
+    // SAFETY: the caller holds the open pipe and pid is writable.
+    (unsafe { GetNamedPipeServerProcessId(handle as HANDLE, &mut pid) } != 0).then_some(pid)
+}
+
 /// The account the program at the other end of a pipe runs as.
 fn server_runs_as(handle: RawHandle) -> Option<String> {
-    let mut pid = 0u32;
+    let pid = pipe_server_pid(handle)?;
     // SAFETY: the pipe handle is open; the process and its token are opened here, read and closed
     unsafe {
-        if GetNamedPipeServerProcessId(handle as HANDLE, &mut pid) == 0 {
-            return None;
-        }
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if process.is_null() {
             return None;
