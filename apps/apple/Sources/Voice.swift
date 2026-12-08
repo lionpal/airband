@@ -147,7 +147,7 @@ final class Voice: NSObject, @unchecked Sendable {
                 do { try session.setActive(false, options: .notifyOthersOnDeactivation) } catch {
                     // a closing beep is still sounding: let it finish, then give the audio back
                     audio.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-                        guard let self, self.car, !self.isRecording, !self.session.isOtherAudioPlaying else { return }
+                        guard let self, self.car, case .idle = self.now, !self.isRecording, !self.session.isOtherAudioPlaying else { return }
                         try? self.session.setActive(false, options: .notifyOthersOnDeactivation)
                     }
                 }
@@ -484,6 +484,19 @@ final class Voice: NSObject, @unchecked Sendable {
     private static func ms(since t: DispatchTime) -> UInt64 { (DispatchTime.now().uptimeNanoseconds - t.uptimeNanoseconds) / 1_000_000 }
 
     private func start(handsFree: Bool, pressed: DispatchTime, his: Bool) -> Bool {
+        if startCapture(handsFree: handsFree, pressed: pressed, his: his) { return true }
+        #if os(iOS)
+        // A car can still be switching from playback to its microphone when activation first returns.
+        // Retry on the serial audio queue, before handing a failed capture to the radio.
+        if car && AVAudioApplication.shared.recordPermission == .granted {
+            Thread.sleep(forTimeInterval: 0.15)
+            return startCapture(handsFree: handsFree, pressed: pressed, his: his)
+        }
+        #endif
+        return false
+    }
+
+    private func startCapture(handsFree: Bool, pressed: DispatchTime, his: Bool) -> Bool {
         halt()
         // what was being read stops as he starts to talk; the rest of it waits until he is done (play)
         stopPlayback()

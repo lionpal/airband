@@ -26,6 +26,18 @@ final class CarPlayTests: XCTestCase {
         return CarView(paired: true, launch: .talk(agent: nil, re: nil, listen: false), tabs: [agents, teams, computers], agent: agent, voice: CarVoice(faces: [CarFace(agent: "a2", callsign: "shop two", badge: "S2", colour: 1, working: true)], busy: "shop two working\u{2026}", agent: "a2", with: "shop two", states: states, end: "End", top: "shop two working\u{2026}", topFaces: [], noMic: ["No microphone"]))
     }
 
+    func testColdStartOpensVoiceOnceWhenBothTheCarAndRadioAreReady() {
+        var launch = CarVoiceLaunch()
+        XCTAssertFalse(launch.take(paired: true))
+        launch.rootPresented = true
+        XCTAssertFalse(launch.take(paired: false))
+        XCTAssertTrue(launch.take(paired: true))
+        XCTAssertFalse(launch.take(paired: true))
+        launch = CarVoiceLaunch()
+        launch.rootPresented = true
+        XCTAssertTrue(launch.take(paired: true))
+    }
+
     private func allowed(_ template: CPTemplate) -> Bool {
         CarTemplates.allowed.contains { type(of: template) == $0 }
     }
