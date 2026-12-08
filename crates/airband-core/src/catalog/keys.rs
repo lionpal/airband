@@ -73,6 +73,12 @@ crate::row_keys! {
         /// mark at their end (`moment_after`), or a phrase after words of its own (`resets`). Read by the
         /// adapters (`adapters/resets.rs`), so no code holds how one tool writes them.
         FailureWords = "failure_words",
+        /// Where it keeps the login it is signed in with, and how he signs in to another, so `airband accounts`
+        /// can keep several and switch between them for any tool (`adapters/logins.rs` reads its shape).
+        Logins = "logins",
+        /// The environment airband sets for every program of this tool it starts itself (an agent it holds, a
+        /// question it asks the tool): for a tool that tells such a program from his own by a variable.
+        OwnEnv = "own_env",
     }
 }
 

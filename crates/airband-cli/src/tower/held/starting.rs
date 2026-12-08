@@ -39,6 +39,8 @@ pub(super) fn holder_run(cfg: &config::Config, me: std::path::PathBuf, sock: &st
     let launcher = cfg.launchers.get(&kept.launcher).ok_or_else(|| format!("no launcher called {} is configured", kept.launcher))?;
     let held = launcher.held.as_ref().ok_or_else(|| format!("the launcher {} does not hold its agents", kept.launcher))?;
     let mut holder = edges::procs::Run { program: me, ..Default::default() };
+    // what the tool's row has airband set for a program of it airband starts: the holder's program has it
+    holder.set.extend(crate::adapters::own_env(&launcher.harness));
     holder.arg("hold").arg("--sock").arg(sock).arg("--cwd").arg(&kept.cwd).arg("--id").arg(&kept.id).arg("--harness").arg(&launcher.harness);
     // whether the program was started under the id the tower chose: one that was reports under it by itself
     let mut given_id = false;

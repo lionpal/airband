@@ -32,6 +32,7 @@ mod golden;
 pub(crate) mod move_fixture;
 use tools::HARNESSES;
 mod accounts;
+mod logins;
 mod tower_client;
 pub(crate) use accounts::*;
 pub(crate) use tower_client::*;
@@ -463,6 +464,15 @@ pub(crate) fn row_says(tool: &str, what: impl airband_core::catalog::Key) -> Str
 /// A coding tool's row as built into this program: what the code that speaks to it does is never a fetched
 /// copy's to change. The one lookup of a tool's row by its id for that; only names shown to him come from the
 /// copy in use (`called`).
+/// The environment airband sets for a program of this tool it starts itself, as its row says (`own_env`).
+pub(crate) fn own_env(tool: &str) -> Vec<(String, String)> {
+    tool_row(tool)
+        .and_then(|t| t.said(airband_core::catalog::ToolKey::OwnEnv))
+        .and_then(Value::as_object)
+        .map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
+        .unwrap_or_default()
+}
+
 pub(crate) fn tool_row(tool: &str) -> Option<&'static airband_core::catalog::Tool> {
     airband_core::catalog::built().tools.iter().find(|t| t.id == tool)
 }

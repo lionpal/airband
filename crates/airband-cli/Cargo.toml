@@ -48,7 +48,7 @@ libc = "0.2"
 uds_windows = "1.1"
 # processes, this account's security id, the pipes a holder listens on and the jobs that end a holder's programs
 # with it (win.rs), and the tower's keys sealed under his Windows sign-in (vault/held.rs)
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Diagnostics_ToolHelp", "Win32_Security_Cryptography"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Diagnostics_ToolHelp", "Win32_Security_Cryptography", "Win32_Security_Credentials"] }
 
 # the tower's keys sealed with a key kept in his login keyring, where a session's bus offers one (vault/held.rs):
 # spoken to over D-Bus in Rust alone, so nothing more is needed to build it

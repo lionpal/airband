@@ -13,6 +13,8 @@ airband_core::row_keys! {
         Argv = "argv",
         WithShape = "with_shape",
         Brief = "brief",
+        /// The environment the program is run with.
+        Env = "env",
     }
 }
 use super::*;
@@ -226,6 +228,9 @@ pub(super) async fn command(procs: &dyn crate::tower::edges::procs::Procs, model
     // run in the brief's folder: a tool that looks for an agent of its own to be finds the brief there; some
     // tools take the folder they are in from PWD, not from where they were started
     run.set = vec![("PWD".into(), folder.display().to_string()), (INTERNAL_ENV.into(), "1".into())];
+    if let Some(env) = by.with.get(Told::Env.name()).and_then(Value::as_object) {
+        run.set.extend(env.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))));
+    }
     (run.folder, run.input, run.reads_out, run.ends_with_job) = (Some(folder.clone()), Some(prompt), true, true);
     let out = tokio::time::timeout(PROGRAM_ANSWERS_WITHIN, procs.run(run)).await;
     if let Some(file) = shape_file {

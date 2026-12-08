@@ -94,6 +94,11 @@
     },
     "home": ".codex",
     "home_env": "CODEX_HOME",
+    "logins": {
+      "kept": [{ "kind": "file", "file": "auth.json", "under": "home" }],
+      "sign_in": ["login"],
+      "label": { "file": "auth.json", "jwt": ["tokens", "id_token"], "path": ["email"] }
+    },
     "control_socket": "app-server-control/app-server-control.sock",
     "tools": {
       "Bash": {

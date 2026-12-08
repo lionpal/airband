@@ -42,6 +42,11 @@
     },
     "home": ".local/state",
     "home_env": "XDG_STATE_HOME",
+    "logins": {
+      "program": "opencode",
+      "kept": [{ "kind": "file", "file": ".local/share/opencode/auth.json", "under": "user" }],
+      "sign_in": ["auth", "login"]
+    },
     "state": "opencode",
     "service": "service.json",
     "user": "opencode",
