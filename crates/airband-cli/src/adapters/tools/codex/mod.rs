@@ -170,12 +170,16 @@ struct Server {
 impl Server {
     /// Nothing when the server is not running: it is Codex that starts it, never the tower.
     fn connect() -> Option<Server> {
+        Self::with_experimental_api(false)
+    }
+
+    fn with_experimental_api(experimental: bool) -> Option<Server> {
         let stream = Stream::connect(control_socket()).ok()?;
         stream.set_read_timeout(Some(SOCKET_WITHIN)).ok()?;
         stream.set_write_timeout(Some(SOCKET_WITHIN)).ok()?;
         let (socket, _) = tungstenite::client("ws://localhost/", stream).ok()?;
         let mut server = Server { socket, asked: 0 };
-        server.ask("initialize", serde_json::json!({ "clientInfo": { "name": "airband", "title": "airband", "version": env!("CARGO_PKG_VERSION") } }))?;
+        server.ask("initialize", serde_json::json!({ "capabilities": {"experimentalApi": experimental}, "clientInfo": { "name": "airband", "title": "airband", "version": env!("CARGO_PKG_VERSION") } }))?;
         server.socket.send(tungstenite::Message::text(serde_json::json!({ "jsonrpc": "2.0", "method": "initialized" }).to_string())).ok()?;
         Some(server)
     }

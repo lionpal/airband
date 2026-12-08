@@ -7,12 +7,19 @@ use std::collections::HashMap;
 pub(super) static HISTORY: crate::adapters::History = crate::adapters::History { read, branch };
 
 fn uuid(s: &str) -> bool {
-    s.len() == 36 && s.bytes().enumerate().all(|(i, b)| if matches!(i, 8 | 13 | 18 | 23) { b == b'-' } else { b.is_ascii_hexdigit() })
+    s.len() == 36
+        && s.bytes()
+            .enumerate()
+            .all(|(i, b)| if matches!(i, 8 | 13 | 18 | 23) { b == b'-' } else { b.is_ascii_hexdigit() })
 }
 
 fn path(agent: &Agent) -> Result<std::path::PathBuf, String> {
-    if !uuid(&agent.id) { return Err("Invalid session id.".into()); }
-    transcript_of(&claude_home(), &agent.id).map(std::path::PathBuf::from).ok_or_else(|| "Its recent conversation could not be read.".into())
+    if !uuid(&agent.id) {
+        return Err("Invalid session id.".into());
+    }
+    transcript_of(&claude_home(), &agent.id)
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| "Its recent conversation could not be read.".into())
 }
 
 fn read(agent: &Agent) -> Result<ConversationHistory, String> {
@@ -27,10 +34,14 @@ fn read(agent: &Agent) -> Result<ConversationHistory, String> {
 /// tower stops before its first turn. Only the selected reply and its ancestors travel.
 fn branch(agent: &Agent, revision: &str, point: &str, destination: &str) -> Result<String, String> {
     let source = path(agent)?;
-    if !uuid(destination) { return Err("Invalid session id.".into()); }
+    if !uuid(destination) {
+        return Err("Invalid session id.".into());
+    }
     const MAX: u64 = 64 * 1024 * 1024;
     let bytes = airband_io::files::read_part(&source, 0, MAX + 1).map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > MAX { return Err("This session is too large to branch.".into()); }
+    if bytes.len() as u64 > MAX {
+        return Err("This session is too large to branch.".into());
+    }
     let lines = std::str::from_utf8(&bytes).map_err(|_| "Its transcript could not be read.")?;
     let new = branch_lines(lines, &agent.id, revision, point, destination)?;
     airband_io::files::write_new_keeping(&source.with_file_name(format!("{destination}.jsonl")), new).map_err(|e| e.to_string())?;
@@ -46,15 +57,24 @@ fn branch_lines(lines: &str, source: &str, revision: &str, point: &str, destinat
     let mut kept = Vec::new();
     for line in lines.lines().rev() {
         let Ok(mut row) = serde_json::from_str::<Value>(line) else { continue };
-        if row["sessionId"] != source || row["uuid"].as_str() != next.as_deref() { continue; }
+        if row["sessionId"] != source || row["uuid"].as_str() != next.as_deref() {
+            continue;
+        }
         next = row["parentUuid"].as_str().map(String::from);
         row["sessionId"] = destination.into();
         kept.push(serde_json::to_vec(&row).map_err(|e| e.to_string())?);
-        if next.is_none() { break; }
+        if next.is_none() {
+            break;
+        }
     }
-    if next.is_some() { return Err("The beginning of this conversation is unavailable.".into()); }
+    if next.is_some() {
+        return Err("The beginning of this conversation is unavailable.".into());
+    }
     let mut bytes = Vec::new();
-    for row in kept.into_iter().rev() { bytes.extend(row); bytes.push(b'\n'); }
+    for row in kept.into_iter().rev() {
+        bytes.extend(row);
+        bytes.push(b'\n');
+    }
     Ok(bytes)
 }
 
@@ -62,11 +82,16 @@ fn points(lines: &str, session: &str) -> ConversationHistory {
     let mut records = HashMap::new();
     let mut revision = String::new();
     for row in lines.lines().filter_map(|s| serde_json::from_str::<Value>(s).ok()) {
-        if row["sessionId"] != session || row["isSidechain"] == true || row.get("parentUuid").is_none() { continue; }
+        if row["sessionId"] != session || row["isSidechain"] == true || row.get("parentUuid").is_none() {
+            continue;
+        }
         let Some(id) = row["uuid"].as_str().filter(|s| uuid(s)) else { continue };
         let preview = (row["type"] == "assistant" && row["isApiErrorMessage"] != true && row["message"]["stop_reason"] == "end_turn")
             .then(|| row["message"]["content"].as_array()?.iter().find(|p| p["type"] == "text")?["text"].as_str())
-            .flatten().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.chars().take(180).collect::<String>());
+            .flatten()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(180).collect::<String>());
         revision = id.into();
         records.insert(revision.clone(), (row["parentUuid"].as_str().map(String::from), preview));
     }
@@ -76,7 +101,9 @@ fn points(lines: &str, session: &str) -> ConversationHistory {
         let Some((parent, preview)) = records.remove(&id) else { break };
         if let Some(preview) = preview {
             points.push(ConversationPoint { id, preview });
-            if points.len() == 40 { break; }
+            if points.len() == 40 {
+                break;
+            }
         }
         cursor = parent;
     }
@@ -103,7 +130,14 @@ mod tests {
         tool["message"]["stop_reason"] = "tool_use".into();
         let mut side = reply(7, Some(6), "side");
         side["isSidechain"] = true.into();
-        let rows = [root, reply(2, Some(1), "abandoned"), reply(3, Some(1), "selected"), tool, reply(6, Some(5), "later"), side];
+        let rows = [
+            root,
+            reply(2, Some(1), "abandoned"),
+            reply(3, Some(1), "selected"),
+            tool,
+            reply(6, Some(5), "later"),
+            side,
+        ];
         let original = rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
         let current = points(&original, &id(99));
         assert_eq!(current.revision, id(6));
