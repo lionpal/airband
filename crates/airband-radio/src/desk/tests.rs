@@ -2524,6 +2524,23 @@ fn a_message_between_computers_shows_once_in_each_agents_chat_and_opens_its_conv
     assert_eq!(desk.view().thread, None);
 }
 
+/// Reports between a worker and its lead stay in their own chats, even when the
+/// two computers each supplied only their own participant for the shared message.
+#[test]
+fn worker_peer_messages_stay_in_the_participants_chats() {
+    let line = |agent: &str| ChatMessage { agent: None, fyi: true, peer: Some(ChatPeer { thread: "th".into(), agents: vec![agent.into()], writer: None }), ..msg("report", 1, agent, "shop", false) };
+    let mut worker = station("mini", 1, &[("research", "shop")], vec![line("research")]);
+    worker.agents[0].reports_to = Some("lead".into());
+    let lead = station("office", 2, &[("lead", "shop")], vec![line("lead")]);
+    let desk = desk_of(State { computers: vec![worker, lead], ..State::default() });
+    let all = looked(&desk, None, None);
+    assert!(all.feed.is_empty());
+    assert!(looked(&desk, Some(all.rooms[0].id.clone()), None).feed.is_empty());
+    for agent in ["lead", "research"] {
+        assert_eq!(looked(&desk, None, Some(agent.into())).feed[0].id, "report");
+    }
+}
+
 /// What he types as the answer to a line an agent on one computer wrote to an agent on another goes to its
 /// writer, on the computer that has it, by id: the other computer has no such agent to place it with.
 #[test]

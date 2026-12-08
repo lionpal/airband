@@ -495,7 +495,22 @@ impl Desk {
     /// defaults: by setting id, the choice's id, or an empty one to pass nothing. A setting left out has his
     /// default.
     pub fn new_agent_set(&self, room: String, tool: Option<crate::services::CodingTool>, settings: HashMap<String, String>) -> Result<(), RadioError> {
-        let (radio, team, name) = self.shared.state.lock().unwrap().room(&room).ok_or_else(|| RadioError::gone("team"))?;
+        self.new_agent_set_on(room, None, tool, settings)
+    }
+
+    /// Start in this team's folder on the selected computer. A shared room can have different
+    /// local team IDs on each computer; the radio and team ID must come from the same one.
+    pub fn new_agent_set_on(&self, room: String, computer: Option<String>, tool: Option<crate::services::CodingTool>, settings: HashMap<String, String>) -> Result<(), RadioError> {
+        let state = self.shared.state.lock().unwrap();
+        let destination = match computer {
+            Some(id) => {
+                let station = state.computer(&StationId::new(id)).ok_or_else(|| RadioError::gone("computer"))?;
+                station.agents.iter().find(|a| a.room == room).map(|a| (station.radio.clone(), a.team.clone(), a.group.clone()))
+            }
+            None => state.room(&room),
+        };
+        let (radio, team, name) = destination.ok_or_else(|| RadioError::gone("team"))?;
+        drop(state);
         let shown = match &tool {
             Some(tool) => format!("New {} agent in {name}", tool.name),
             None => format!("New agent in {name}"),
