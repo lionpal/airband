@@ -8,9 +8,6 @@ use airband_core::engine::{AgentFile, AgentState, Allowed, Note, PauseAgent};
 const NOTES_MOST: usize = 200;
 
 pub(in crate::tower) async fn file(app: &Arc<App>, name: &str) -> Result<AgentFile, String> {
-    if !app.cfg().engine_on {
-        return Err(OFF.into());
-    }
     tick(app).await;
     let listed = app.engine.with(|k| k.listed.iter().find(|a| a.name == name.trim()).cloned()).ok_or_else(|| format!("no agent called {name} is defined in memory"))?;
     let dir = app.engine.dir();
@@ -39,9 +36,6 @@ pub(in crate::tower) async fn file(app: &Arc<App>, name: &str) -> Result<AgentFi
 }
 
 pub(in crate::tower) async fn pause(app: &Arc<App>, ask: PauseAgent) -> Result<(), String> {
-    if !app.cfg().engine_on {
-        return Err(OFF.into());
-    }
     tick(app).await;
     let name = ask.name.trim();
     let listed = app.engine.with(|k| k.listed.iter().find(|a| a.name == name).cloned()).ok_or_else(|| format!("no agent called {name} is defined in memory"))?;
@@ -93,9 +87,6 @@ const BUILDER: &str = include_str!("builder.md");
 /// He tapped New agent: a chat starts, by his usual coding tool and his defaults, in the memory folder, with an
 /// agent told how to help him hand off one piece of ongoing work, and what he said, if anything.
 pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engine::NewAgent) -> airband_core::radio::Reply {
-    if !app.cfg().engine_on {
-        return airband_core::radio::Reply { say: "Turn on agent teams first, in Settings.".into(), ..Default::default() };
-    }
     let folder = app.engine.dir();
     if let Err(e) = airband_io::files::make_folder(&folder) {
         return airband_core::radio::Reply { say: format!("The memory folder could not be made: {e}"), ..Default::default() };
@@ -139,9 +130,6 @@ pub(in crate::tower) async fn avatar(app: &Arc<App>, name: &str) -> Result<airba
 /// it. Only how it looks: nothing it may do changes, so there is no card.
 pub(in crate::tower) async fn set_avatar(app: &Arc<App>, ask: airband_core::engine::SetAvatar) -> Result<(), String> {
     use airband_core::engine::{AVATAR, AVATAR_LARGEST};
-    if !app.cfg().engine_on {
-        return Err(OFF.into());
-    }
     tick(app).await;
     let name = app.engine.with(|k| k.listed.iter().find(|a| a.name == ask.name.trim()).map(|a| a.name.clone())).ok_or_else(|| format!("no agent called {} is defined in memory", ask.name.trim()))?;
     let file = app.engine.dir().join(&name).join(AVATAR);

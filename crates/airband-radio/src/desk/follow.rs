@@ -151,7 +151,6 @@ fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &R
                 round.reads_trouble = Some(feed.reads_failed.clone());
             }
             computer.reads_failed = followed.reads_failed;
-            computer.engine_on = followed.engine_on;
             computer.peer_links = followed.peer_links.clone();
             computer.agents = feed.agents.clone();
             let taken_over = state.take_overs.roster(&feed.agents);

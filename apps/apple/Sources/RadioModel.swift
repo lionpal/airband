@@ -404,6 +404,14 @@ import AppKit
     func whole(_ m: ChatMessage) -> String { if case .here(let text) = view.whole[m.id] { text } else { m.text } }
 
     func refresh() {
+        #if os(iOS)
+        // A desk update can hold the widget folder's lock while it saves. Give it time to release
+        // that lock before suspension, including when a call keeps refreshing with the screen off.
+        let application = UIApplication.shared
+        let task = application.beginBackgroundTask(withName: "Update shared radio state", expirationHandler: nil)
+        guard task != .invalid else { return }
+        defer { application.endBackgroundTask(task) }
+        #endif
         // what the screen shows is in front of him: read, before it is drawn
         desk.shown()
         // the core says whether anything on the screens changed: only then are they drawn again, and the chat is

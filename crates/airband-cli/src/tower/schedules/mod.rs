@@ -9,7 +9,7 @@
 //! the question's id, and is kept.
 //!
 //! Kept in the tower's database (`schedules`, `runs`, `questions`), so all of it outlives the sessions, the tower
-//! and the computer. Nothing runs while the engine is off here (`engine_on`).
+//! and the computer.
 use super::*;
 use airband_core::engine::{ASKED, Event};
 use airband_core::schedule::{Listed, Run, RunState, Schedule, ScheduleState, When};
@@ -254,9 +254,6 @@ async fn save_run(app: &Arc<App>, r: Run) {
 
 /// One look: each schedule whose time has come is run, and a run that has gone on past its time fails.
 pub(super) async fn tick(app: &Arc<App>) {
-    if !app.cfg().engine_on {
-        return;
-    }
     load(app).await;
     let now = now_secs();
     let due: Vec<(Schedule, u64)> = app.schedules.with(|k| {

@@ -144,7 +144,7 @@ reports under that id (`adapters/mod.rs`, `as_held`).
 
 ## The engine
 
-An experimental feature, off until `airband engine on` (docs/design/agents.md). Nothing of the work is modelled:
+Always on, wherever the tower runs (docs/design/agents.md): an agent runs only once the user allows it. Nothing of the work is modelled:
 an agent that keeps going is one markdown file in memory, `agents/<name>.md`, its settings (TOML between `+++`
 lines: name, folder, home computer and those that take it over, coding tool, session, triggers) and then its
 charter in the user's words. Agents write these with their own file tools when asked; the tower puts each new

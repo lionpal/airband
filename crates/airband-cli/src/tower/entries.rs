@@ -151,7 +151,7 @@ impl Entry {
     /// Words its agent wrote itself: not his, not a request for leave or a question put through that door, not
     /// a notice from its tool, and not airband's own note about it (one is never read out, so its reading stays
     /// at [`Aloud::No`], where everything its agent says starts at [`Aloud::Waiting`]).
-    fn agents_own_words(&self) -> bool {
+    pub(super) fn agents_own_words(&self) -> bool {
         !self.his && self.agent.is_some() && !self.notice && self.leave.is_none() && self.permit.is_none() && self.aloud != Aloud::No
     }
     /// The line in a few words: its summary, else the opening of what it says.

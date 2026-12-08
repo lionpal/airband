@@ -230,9 +230,6 @@ fn holds(app: &App, name: &str, list: &[String], me: &str, now: u64, running: bo
 
 /// Read every agent in memory, and set what runs here.
 pub(in crate::tower) async fn settle(app: &Arc<App>) {
-    if !app.cfg().engine_on {
-        return;
-    }
     let cfg = app.cfg();
     let me = config::station(&cfg);
     let known: HashSet<String> = cfg.peers.iter().map(|p| p.name.clone()).chain([me.clone()]).collect();

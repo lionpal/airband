@@ -106,10 +106,9 @@ pub enum Change {
     /// may take one of this computer's agents and carry its session on there ([`moving`]). A tower that does not
     /// know it refuses it, and gives none away.
     Moves { on: bool },
-    /// His switch for agent teams (experimental, off until he turns it on): the engine that runs the agents
-    /// defined in memory ([`crate::engine`]), as `airband engine on|off` sets it. On turns on messages between
-    /// his computers too, which it stands on, and off leaves them as they are. A tower that does not know it
-    /// refuses it.
+    /// His switch for agent teams ([`crate::engine`]), from a phone of before they always ran: a tower of now
+    /// takes it, on turning on messages between his computers as it always did, and off changing nothing. A
+    /// tower older than the switch refuses it.
     Engine { on: bool },
     Introduce(Introduction),
     /// The pair this tower knows by [`pair_of`] is over: both its channels close.

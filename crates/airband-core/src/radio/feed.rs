@@ -678,9 +678,9 @@ pub struct Feed {
     /// it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub log: String,
-    /// Added within `airband.radio/9`: agent teams (the engine that runs the agents defined in memory) are on
-    /// at this computer, however they were turned on (`POST peer` `engine`, or `airband engine on`). Left out
-    /// while off, and by a tower from before it.
+    /// Added within `airband.radio/9`: agent teams (the engine that runs the agents defined in memory) run at
+    /// this computer. Always sent by a tower of now, where they always run, for a phone that still reads it;
+    /// left out by a tower from before them, or one where they were off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub engine_on: bool,
     /// Added within `airband.radio/9`: how this computer's calls to each of his other computers linked to it go,

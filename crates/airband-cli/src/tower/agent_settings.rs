@@ -152,7 +152,7 @@ pub(super) async fn of(app: &Arc<App>, agent: &str) -> Result<AgentSettings, Str
         use airband_core::settings::Role;
         vec![(Role::Model, is(ran.model).or(of.model.clone())), (Role::Effort, is(ran.effort).or(of.effort.clone())), (Role::Access, is(ran.mode))]
     };
-    Ok(AgentSettings { history: of.held && crate::adapters::history(&of.harness).is_some(), agent: agent.into(), settings: shown(&of, &rows, held.as_deref(), &watched) })
+    Ok(AgentSettings { history: of.held, agent: agent.into(), settings: shown(&of, &rows, held.as_deref(), &watched) })
 }
 
 /// Whether he may make this change, by the same rules the phone keeps: a setting it has, a value it lists, a

@@ -226,8 +226,6 @@ pub(crate) struct Computer {
     reading: Option<airband_core::radio::Reading>,
     /// Why it could not, the last time that computer asked it. Nothing while it works.
     reads_failed: Option<airband_core::providers::Trouble>,
-    /// Agent teams run there, as it last said.
-    engine_on: bool,
     /// How its calls to his other computers go, as it last said.
     peer_links: Vec<airband_core::radio::PeerLink>,
     agents: Vec<ChatAgent>,
@@ -281,7 +279,6 @@ impl Computer {
             failing_since: None,
             reading: None,
             reads_failed: None,
-            engine_on: false,
             peer_links: Vec::new(),
             agents: Vec::new(),
             open: HashSet::new(),

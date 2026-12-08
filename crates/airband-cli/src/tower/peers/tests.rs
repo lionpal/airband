@@ -158,12 +158,11 @@ async fn off_by_default_nothing_is_answered_or_introduced() {
     assert_eq!(app.cfg().peers.len(), 2);
     // the old switch for agents starting agents is taken from a radio that still sends it, and changes nothing
     assert_eq!(introduce(serde_json::json!({ "change": "starts", "on": false })).await, 200);
-    // his switch for agent teams: on turns the engine on, off turns it off and leaves messages between computers on
-    assert!(!app.cfg().engine_on);
-    assert_eq!(introduce(serde_json::json!({ "change": "engine", "on": true })).await, 200);
-    assert!(app.cfg().engine_on && app.cfg().peers_on);
+    // an older phone's switch for agent teams, which are always on now: taken, and off changes nothing
     assert_eq!(introduce(serde_json::json!({ "change": "engine", "on": false })).await, 200);
-    assert!(!app.cfg().engine_on && app.cfg().peers_on);
+    assert!(app.cfg().peers_on);
+    assert_eq!(introduce(serde_json::json!({ "change": "engine", "on": true })).await, 200);
+    assert!(app.cfg().peers_on);
 }
 
 #[tokio::test(flavor = "multi_thread")]
