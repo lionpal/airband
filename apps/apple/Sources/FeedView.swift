@@ -5,7 +5,8 @@ import UIKit
 
 struct FeedView: View {
     @EnvironmentObject var model: RadioModel
-    @State var draft = ""
+    // what he typed and has not sent: kept with the window, so the system closing the app in the background does not lose it
+    @SceneStorage("draft") var draft = ""
     /// What the box held when he closed the list of commands or agents with Escape: the list stays closed until
     /// he types on.
     @State var listsClosedAt: String?

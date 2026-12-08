@@ -92,21 +92,40 @@ extension FeedView {
                     // the keyboard is up: a way to put it down, floating over the foot of the chat at its far
                     // right, above the button that sends. Not over a list that is open above the box
                     .overlay(alignment: .topTrailing) {
-                        // a Mac has no keyboard on screen to put down
-                        #if os(iOS)
-                        if typing, model.view.commands == nil, model.view.mentions == nil, !showQuick {
-                            Button { typing = false } label: {
-                                RoundIcon("keyboard.chevron.compact.down", side: 44, glyph: 17, weight: .semibold)
+                        if model.view.commands == nil, model.view.mentions == nil, !showQuick {
+                            HStack(spacing: 8) {
+                                // back to talking: what he typed stays in the box, and what he says goes after it
+                                Button(action: backToTalking) {
+                                    RoundIcon("mic.fill", side: 44, glyph: 17, weight: .semibold)
+                                }
+                                .buttonStyle(.plain).disabled(waitingForEars)
+                                .accessibilityLabel("Talk, and add it to what you typed").accessibilityIdentifier("back-to-talking")
+                                // a Mac has no keyboard on screen to put down
+                                #if os(iOS)
+                                if typing {
+                                    Button { typing = false } label: {
+                                        RoundIcon("keyboard.chevron.compact.down", side: 44, glyph: 17, weight: .semibold)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .transition(.opacity).accessibilityLabel("Hide the keyboard").accessibilityIdentifier("hide-keyboard")
+                                }
+                                #endif
                             }
-                            .buttonStyle(.plain).padding(.trailing, 13).offset(y: -(44 + (model.view.composer.sendTo != nil ? 44 : 10)))
-                            .transition(.opacity).accessibilityLabel("Hide the keyboard").accessibilityIdentifier("hide-keyboard")
+                            .padding(.trailing, 13).offset(y: -(44 + (model.view.composer.sendTo != nil ? 44 : 10)))
                         }
-                        #endif
                     }
                     .animation(.easeOut(duration: 0.15), value: typing)
             } else {
                 // while the panel is open it rests on the buttons: the line above them waits until it closes
                 if !showQuick { talkingStatus }
+                // he typed before he went back to talking: it is kept, and what he says goes after it
+                if !draft.isBlank && !showQuick {
+                    Text(model.listening ? "Tap \u{2191} to add this to what you typed" : "What you typed is kept")
+                        .font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.soft)
+                        .padding(.horizontal, 12).padding(.vertical, 4).frosted(Capsule())
+                        .onTapGesture { if !model.listening { toKeyboard() } }
+                        .accessibilityIdentifier("typed-kept")
+                }
                 // what the speaker does, once: a line of its own above the buttons, so it covers none of them
                 if speakerHint && !model.listening && !showQuick {
                     speakerPop.transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .bottom)))
@@ -159,6 +178,15 @@ extension FeedView {
         if model.listening { model.recordToKeyboard() }
         typingOpen = true
         typing = true
+    }
+
+    /// From the box back to talking: the keyboard goes down and the microphone opens. What he typed stays in the
+    /// box (`draft` is not touched), and what he says is added after it when he comes back to it.
+    private func backToTalking() {
+        guard !waitingForEars else { return }
+        typing = false
+        withAnimation(.snappy(duration: 0.2)) { typingOpen = false }
+        Task { await model.talk() }
     }
 
     /// Open the list of commands as if he had typed "/": the keyboard, and "/" in the box with the cursor after it.
@@ -456,7 +484,11 @@ extension FeedView {
                 .accessibilityAddTraits(model.calling ? .isSelected : [])
             }
             Spacer(minLength: 0)
-            Button { showQuick = false; Task { await model.talk() } } label: {
+            Button {
+                showQuick = false
+                // what he typed waits in the box: what he said goes after it, and the box opens to send it all
+                if model.listening && !draft.isBlank { toKeyboard() } else { Task { await model.talk() } }
+            } label: {
                 ZStack {
                     if let readying = model.micReadying {
                         // the listening model he chose is getting ready: how far, around the microphone
@@ -473,7 +505,7 @@ extension FeedView {
                 .frame(width: 96, height: 112)
             }
             // not ready yet: it shows how far, and opens nothing
-            .buttonStyle(.plain).disabled(waitingForEars).accessibilityIdentifier("mic").accessibilityLabel(model.listening ? "Send what you said" : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk)).tip(model.listening ? "Send what you said" : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk))
+            .buttonStyle(.plain).disabled(waitingForEars).accessibilityIdentifier("mic").accessibilityLabel(model.listening ? (draft.isBlank ? "Send what you said" : "Add to what you typed") : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk)).tip(model.listening ? "Send what you said" : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk))
             // while it is getting ready the core says again each time it has got further: nothing is asked here
             Spacer(minLength: 0)
             // the keyboard; while he talks, what he said so far goes into the box to carry on typing

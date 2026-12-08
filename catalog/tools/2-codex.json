@@ -67,7 +67,12 @@
       "at": [
         "mcp_servers"
       ],
-      "command": "split"
+      "command": "split",
+      "with": {
+        "env_vars": [
+          "AIRBAND_HELD_ID"
+        ]
+      }
     },
     "program": "codex",
     "failures": {

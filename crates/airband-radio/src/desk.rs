@@ -601,7 +601,7 @@ impl State {
     pub(crate) fn room_now(&self, room: &str) -> Option<String> {
         Self::room_now_in(&self.computers, room)
     }
-    fn room_now_in(computers: &[Computer], room: &str) -> Option<String> {
+    pub(crate) fn room_now_in(computers: &[Computer], room: &str) -> Option<String> {
         let all = || computers.iter().flat_map(|s| s.agents.iter().map(move |a| (s, a)));
         if all().any(|(_, a)| a.room == room) {
             return Some(room.to_string());
