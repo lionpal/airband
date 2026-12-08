@@ -145,3 +145,31 @@ fn its_address_on_this_computers_network_is_tried_first_and_an_overlay_one_only_
     let named = vec!["http://pc.local:7373".to_string(), "http://192.168.1.193:7373".to_string()];
     assert_eq!(outbound::ranked(&named, &[home], None), ["http://192.168.1.193:7373", "http://pc.local:7373"]);
 }
+
+/// A tower that has not yet learnt where another computer takes calls straight (it has just started, and only
+/// some calls ask for its cards) asks for them before its first call, so that call already goes straight: the
+/// relay is not where a computer on his own network is reached after a restart.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_call_after_starting_learns_its_addresses_and_goes_straight() {
+    let (mac, _) = tower_linked("reach-first-mac", "mac-r", "pc-r", "a");
+    let (pc, _) = tower_linked("reach-first-pc", "pc-r", "mac-r", "b");
+    let hits = behind_a_relay(&mac, &pc).await;
+    // the pc serves straight too, and its cards say where
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let router = crate::tower::relay_link::on_a_network(pc.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.ok() });
+    pc.settings.change(|c| c.port = port).unwrap();
+    crate::lock::held(&pc.listening).push(std::net::Ipv4Addr::LOCALHOST);
+    // nothing known of its addresses here: an ordinary call, not one for its cards
+    assert!(mac.peers.look(|st| st.direct.get(&pair()).is_none()));
+    let to = mac.cfg().peers[0].clone();
+    let got = outbound::call(&mac, &to, Method::Get, "/v1/peer/defaults", Value::Null).await;
+    assert!(got.is_ok(), "{got:?}");
+    // its cards came through the relay, once; the call itself went straight
+    assert_eq!(hits.load(SeqCst), 1);
+    assert_eq!(links(&mac).remove(0).way, Some(LinkWay::Direct));
+    // and the next does too, without asking again
+    assert!(outbound::call(&mac, &to, Method::Get, "/v1/peer/defaults", Value::Null).await.is_ok());
+    assert_eq!(hits.load(SeqCst), 1);
+}

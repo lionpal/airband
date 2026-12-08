@@ -35,7 +35,12 @@ pub(super) struct Direct {
     pub(super) last: Option<String>,
     /// The addresses that did not answer when last tried, said in the log once until one answers again.
     pub(super) down: std::collections::HashSet<String>,
+    /// When its cards were last asked for its addresses here, while it has given none.
+    pub(super) asked: Option<std::time::Instant>,
 }
+
+/// How long after asking a computer for its addresses, and being given none, it is asked again.
+const ASK_ADDRESSES_AGAIN: Duration = Duration::from_secs(300);
 
 /// How quickly an address on his network that is not there is given up on: long enough for a computer under
 /// heavy load to connect across his own network.
@@ -49,7 +54,7 @@ pub(super) fn learned(app: &App, pair: &str, addrs: Vec<String>) {
         let known = st.direct.entry(pair.to_string()).or_default();
         if known.addrs != addrs {
             let last = known.last.take().filter(|l| addrs.contains(l));
-            *known = Direct { addrs, last, ..Direct::default() };
+            *known = Direct { addrs, last, asked: known.asked, ..Direct::default() };
         }
     });
 }
@@ -63,9 +68,37 @@ pub(in crate::tower) async fn call(app: &App, to: &config::Peer, method: Method,
         let call = Call { t: now_ms(), id: airband_core::encode::random_hex(12), method, path: path.into(), body, schema: peer::SCHEMA.into(), presence: Default::default() };
         return Ok(Box::pin(inbound::answer(&other, &to.pair(), &call)).await);
     }
+    learn_addresses(app, to, path).await;
     let (got, way) = call_by(app, to, method, path, body).await;
     went(app, to, &got, way);
     got
+}
+
+/// Where a computer takes calls straight is learnt from its cards, which only some calls ask for, and is kept
+/// in memory alone: so before the first call to it since this tower started (and now and then while it has
+/// given none), its cards are asked for, so that call and those after it can go straight.
+async fn learn_addresses(app: &App, to: &config::Peer, path: &str) {
+    let cards = <peer::at::Cards as Endpoint>::PATH;
+    let pair = to.pair();
+    let ask = path != cards
+        && app.peers.with(|st| {
+            let known = st.direct.entry(pair.clone()).or_default();
+            let ask = known.addrs.is_empty() && known.asked.is_none_or(|at| at.elapsed() >= ASK_ADDRESSES_AGAIN);
+            if ask {
+                known.asked = Some(std::time::Instant::now());
+            }
+            ask
+        });
+    if !ask {
+        return;
+    }
+    let (got, way) = call_by(app, to, <peer::at::Cards as Endpoint>::METHOD, cards, Value::Null).await;
+    went(app, to, &got, way);
+    if let Ok((200, body)) = got
+        && let Ok(c) = serde_json::from_value::<peer::Cards>(body)
+    {
+        learned(app, &pair, c.direct);
+    }
 }
 
 /// A link to a computer not called since this tower started.
