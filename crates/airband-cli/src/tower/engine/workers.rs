@@ -46,7 +46,7 @@ async fn set_or_why(app: &Arc<App>, ask: SetWorker) -> Result<String, String> {
             return Err(format!("no agent called {name} reports to {lead}"));
         }
         airband_io::files::remove(&file).map_err(|e| format!("its file could not be removed: {e}"))?;
-        said(app, &lead, format!("{lead} retired {name}, which reported to it."));
+        said(app, &lead, format!("{lead} retired {name}, which reported to it."), None);
         tick(app).await;
         return Ok(path);
     };
@@ -60,12 +60,14 @@ async fn set_or_why(app: &Arc<App>, ask: SetWorker) -> Result<String, String> {
     if let Some(dir) = file.parent() {
         airband_io::files::make_folder(dir).map_err(|e| e.to_string())?;
     }
+    let was = airband_io::files::read_text(&file).ok().flatten();
     airband_io::files::write_atomic(&file, body.as_bytes()).map_err(|e| format!("its file could not be written: {e}"))?;
     // allowed as his Allow of the lead's file says, for this version alone
     let allowed = Allowed { path: path.clone(), digest: memory::digest(&body), at: now_secs(), by: format!("{lead}, which manages its workers") };
     app.db(move |store| sync::keep_allowed(store, &allowed, false)).await;
     let verb = if existing.is_some() { "changed" } else { "made" };
-    said(app, &lead, format!("{lead} {verb} {name}, which reports to it. Its file is {path} in memory."));
+    let (summary, lines) = was.as_deref().map(|was| changed_lines(was, &body)).unwrap_or_default();
+    said(app, &lead, format!("{lead} {verb} {name}, which reports to it{summary}. Its file is {path} in memory."), Some(lines).filter(|l| !l.is_empty()));
     bus::tower_says(app, "agent.allowed", format!("{name}: {verb} by {lead}, which manages it"), None);
     tick(app).await;
     sync::share_later(app);
@@ -123,11 +125,37 @@ async fn finish_or_why(app: &Arc<App>, ask: airband_core::engine::Finish) -> Res
     Ok(kept)
 }
 
-/// A line in his chat, quietly: what a lead did to its team.
-fn said(app: &Arc<App>, lead: &str, words: String) {
+/// What changed between two versions of a file, by line: " (2 lines added, 1 removed)" for his chat line, and the
+/// lines themselves (`+ ` added, `- ` removed) for when he opens it. Lines are compared as a whole, in order of the
+/// new file; one that moved counts as neither.
+fn changed_lines(was: &str, now: &str) -> (String, String) {
+    let mut left: Vec<&str> = was.lines().collect();
+    let mut added = Vec::new();
+    for line in now.lines() {
+        match left.iter().position(|l| *l == line) {
+            Some(i) => drop(left.remove(i)),
+            None => added.push(line),
+        }
+    }
+    if added.is_empty() && left.is_empty() {
+        return (" (nothing in it changed)".into(), String::new());
+    }
+    let count = |n: usize, what: &str| format!("{n} line{} {what}", if n == 1 { "" } else { "s" });
+    let summary = match (added.len(), left.len()) {
+        (a, 0) => count(a, "added"),
+        (0, r) => count(r, "removed"),
+        (a, r) => format!("{}, {r} removed", count(a, "added")),
+    };
+    let lines = added.iter().map(|l| format!("+ {l}")).chain(left.iter().map(|l| format!("- {l}"))).collect::<Vec<_>>().join("\n");
+    (format!(" ({summary})"), lines)
+}
+
+/// A line in his chat, quietly: what a lead did to its team, and when there is one, what changed, for when he opens it.
+fn said(app: &Arc<App>, lead: &str, words: String, more: Option<String>) {
     log(format!("engine: {words}"));
     let mut inner = app.change();
     let id = config::random_hex(8);
-    inner.record(Entry { id, from: lead.to_string(), kind: Some(Kind::Fyi), short: Some(words.clone()), full: words, ..Entry::default() });
+    let full = more.map_or_else(|| words.clone(), |more| format!("{words}\n\n{more}"));
+    inner.record(Entry { id, from: lead.to_string(), kind: Some(Kind::Fyi), short: Some(words), full, ..Entry::default() });
     inner.tell();
 }

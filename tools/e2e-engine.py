@@ -133,14 +133,15 @@ with Suite("engine") as s:
         s.check("the lead is started, held, and told its charter and the event", heard and "You lead the shop agents." in heard[0]["heard"] and "shops.new-list" in heard[0]["heard"] and "120 new stores" in heard[0]["heard"], heard)
         s.check("and it keeps that session", until(lambda: agent(tower, "lead").get("agent")), agent(tower, "lead"))
 
-    with s.section("a changed file waits on the user again"):
+    with s.section("a changed file waits on the user again, and the version he allowed runs meanwhile"):
         write(tower, "agents/quiet.md", f'+++\nname = "quiet"\nsession = "{callsign}"\npaused = true\n+++\nChanged.\n')
-        s.check("asking again", until(lambda: agent(tower, "quiet").get("state") == "asking"), agent(tower, "quiet"))
+        s.check("asking again, on a card", until(lambda: agent(tower, "quiet").get("card") and "waits on the user's Allow" in (agent(tower, "quiet").get("why") or "")), agent(tower, "quiet"))
+        s.check("and it runs as it was", agent(tower, "quiet").get("state") == "here", agent(tower, "quiet"))
 
     with s.section("all of it outlives a restart of the tower"):
         tower.restart()
         after = {a["name"]: a["state"] for a in engine(tower).get("agents", [])}
-        s.check("each agent as it was", after.get("inbox") == "here" and after.get("lead") == "here" and after.get("quiet") == "asking", after)
+        s.check("each agent as it was", after.get("inbox") == "here" and after.get("lead") == "here" and after.get("quiet") == "here", after)
         s.check("with its runs", any(r["state"] == "done" for r in runs_of(tower, "inbox")))
 
     with s.section("memory is searched"):

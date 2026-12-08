@@ -114,17 +114,24 @@ fn futures_now<T>(f: impl std::future::Future<Output = T>) -> T {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_changed_file_stops_until_he_allows_it_and_one_that_does_not_read_says_why() {
+async fn a_changed_file_runs_as_it_was_until_he_allows_it_and_one_that_does_not_read_says_why() {
     let (app, _) = tower("engine-change", serde_json::json!({}));
     write(&app, "agents/lead.md", &file("lead", "keep", "[[when]]\nevery = 120\n", "You watch research.")).await;
     answer_card(&app, permit::ALLOW, Some(true));
     until_state(&app, "lead", AgentState::Here).await;
+    let every = |app: &Arc<App>| app.schedules.with(|k| k.schedules.values().map(|s| format!("{:?}", s.when)).collect::<Vec<_>>().join(","));
     write(&app, "agents/lead.md", &file("lead", "keep", "[[when]]\nevery = 30\n", "You watch research closely.")).await;
     let changed = state_of(&app, "lead").await;
-    assert_eq!(changed.state, AgentState::Asking, "a changed file runs only once he allows the change");
-    assert!(app.schedules.with(|k| k.schedules.is_empty()), "and its triggers stop meanwhile");
+    assert_eq!(changed.state, AgentState::Here, "a change waiting on his Allow stops nothing");
+    assert!(changed.card.is_some() && changed.why.as_deref().unwrap_or("").contains("waits on the user's Allow"), "{changed:?}");
+    assert!(every(&app).contains("120") && !every(&app).contains("30"), "the version he allowed runs meanwhile: {}", every(&app));
     answer_card(&app, permit::DENY, Some(false));
-    until_state(&app, "lead", AgentState::Refused).await;
+    until(|| futures_now(state_of(&app, "lead")).why.filter(|w| w.contains("refused")).map(|_| ())).await;
+    assert_eq!(state_of(&app, "lead").await.state, AgentState::Here, "one he refuses leaves it as it was");
+    assert!(every(&app).contains("120"), "{}", every(&app));
+    write(&app, "agents/lead.md", &file("lead", "keep", "[[when]]\nevery = 45\n", "You watch research.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until(|| every(&app).contains("45").then_some(())).await;
 
     write(&app, "agents/broken.md", "+++\nname = \"broken\"\n[[when]]\nevery = 5\ncron = \"0 9 * * *\"\n+++\nx").await;
     let broken = state_of(&app, "broken").await;
@@ -365,6 +372,14 @@ async fn a_lead_that_manages_others_makes_and_retires_its_own_workers_and_nothin
     assert_eq!(made.reports_to.as_deref(), Some("lead"));
     assert_eq!(cards(), before, "no card for him");
     assert!(app.read().log.iter().any(|e| e.full.contains("lead made inbox")), "his chat says so");
+
+    // changed: his chat line says by how much, and opened, which lines
+    let changed = Some(worker("reports_to = \"lead\"\n").unwrap().replace("You answer the inbox.", "You answer the inbox by noon."));
+    assert!(!matches!(workers::set(&app, SetWorker { name: "inbox".into(), file: changed, from: from() }).await, WorkerSet::Refused { .. }));
+    let line = app.read().log.iter().rev().find(|e| e.full.contains("lead changed inbox")).cloned().expect("said");
+    assert!(line.short.as_deref().unwrap().contains("(1 line added, 1 removed)"), "{:?}", line.short);
+    assert!(line.full.contains("+ You answer the inbox by noon.") && line.full.contains("- You answer the inbox."), "{}", line.full);
+    assert_eq!(cards(), before, "still no card");
 
     // not a worker of its own, not from anyone else
     let refused = |s: WorkerSet| matches!(s, WorkerSet::Refused { .. });

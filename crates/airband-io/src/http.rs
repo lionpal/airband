@@ -47,6 +47,8 @@ impl Error {
             // a name not found, as Windows says it (WSAHOST_NOT_FOUND, WSATRY_AGAIN, WSANO_DATA), which the library
             // passes on as it came
             ureq::Error::Io(io) if cfg!(windows) && io.raw_os_error().is_some_and(|code| matches!(code, 11001 | 11002 | 11004)) => Error::NotThere,
+            // and as the standard library says it elsewhere, where getaddrinfo's failure comes with no kind of its own
+            ureq::Error::Io(io) if io.to_string().starts_with("failed to lookup address information") => Error::NotThere,
             // no connection was made in time: nothing was sent, as when one is refused
             ureq::Error::Timeout(ureq::Timeout::Connect | ureq::Timeout::Resolve) => Error::NotThere,
             ureq::Error::Timeout(_) => Error::TimedOut,
