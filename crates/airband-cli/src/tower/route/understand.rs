@@ -178,7 +178,7 @@ pub(in crate::tower) async fn route(app: &Arc<App>, radio: &str, rest: &str, re:
     let can_start = any_launcher;
     // with agents of another computer on his screen there is always more than one it could be for
     let more_than_these = can_start || !others.is_empty();
-    if let Some(settled) = settled_without_a_model(&scene.all, room.is_some(), more_than_these) {
+    if let Some(settled) = settled_without_a_model(&scene.all, room.is_some() && others.is_empty(), more_than_these) {
         return settled;
     }
     // More than one agent could be meant. His words decide, read against what each has been saying: "ship the
@@ -314,8 +314,8 @@ fn latest(recent: &[airband_core::radio::RecentLine], listed: &[Listed], names: 
 /// in all: past these an agent is listed by its name alone, which he can still say.
 const LISTED_WITH_WORDS: usize = 6;
 const LISTED_WITH_WORDS_IN_ALL: usize = 12;
-/// How many of the agents another of his computers has are listed.
-const LISTED_ELSEWHERE: usize = 8;
+/// Remote agents past this many are still listed by name, without their last message.
+const REMOTE_WITH_WORDS: usize = 8;
 /// How many of the likeliest agents he is offered when he is asked who his words are for.
 const ASKED_AMONG: usize = 3;
 
@@ -366,8 +366,8 @@ fn listing<'a>(scene: &'a Scene, others: &'a [airband_core::radio::Other], began
     }
     let mut marked = scene.began.as_ref().map(|_| 1);
     // the agents he can see that another of his computers has: his words may be for one of them, and may be the
-    // one he began them after. That one first, then those whose lines are in front of him, the newest first: past
-    // the first few the rest are left out, and the agent he is answering never is
+    // one he began them after. That one first, then those whose lines are in front of him, the newest first.
+    // Include recent words for the first few. The others can still be addressed by name.
     let place = |o: &airband_core::radio::Other| {
         if began.is_some_and(|b| b.agent == o.id) {
             0
@@ -377,7 +377,7 @@ fn listing<'a>(scene: &'a Scene, others: &'a [airband_core::radio::Other], began
     };
     let mut others: Vec<&airband_core::radio::Other> = others.iter().collect();
     others.sort_by_key(|o| place(o));
-    for o in others.into_iter().take(LISTED_ELSEWHERE) {
+    for (i, o) in others.into_iter().enumerate() {
         listed.push(Listed::Elsewhere(o));
         let (n, letters) = (listed.len(), o.badge.clone());
         let mark = if marked.is_none() && began.is_some_and(|b| b.agent == o.id) {
@@ -386,6 +386,10 @@ fn listing<'a>(scene: &'a Scene, others: &'a [airband_core::radio::Other], began
         } else {
             String::new()
         };
+        if i >= REMOTE_WITH_WORDS {
+            lines.push(format!("{n}. {} (team {}; letters {letters}; on another of the user's computers{mark})", o.callsign, o.group));
+            continue;
+        }
         lines.push(if o.said.is_empty() { format!("{n}. {} (letters {letters}; on another of the user's computers{mark}; has said nothing yet)", o.callsign) } else { format!("{n}. {} (letters {letters}; on another of the user's computers{mark}; {} ago): {}", o.callsign, ago(o.ago * 1000), o.said) });
     }
     (listed, lines, marked)
@@ -498,7 +502,7 @@ fn prompt(lines: &[String], latest: &[String], last: &str, rest: &str, starting:
     format!(
         "The user runs several coding agents. Each is listed under a number, by its callsign, with the last thing it said, the ones that have spoken since the user last did first, newest first:\n{lines}\n{latest}{last}\n\
          The user now says: \"{rest}\"\n\n\
-         {first}Who is it for? Each agent's letters are the label the user's phone shows for it. If the user names one by its \
+         {first}Who is it for? An explicit address to an agent on another computer takes precedence over a similar local name, recent activity, and the subject of the task. A mention of an agent as the subject of a question does not by itself address that agent. Each agent's letters are the label the user's phone shows for it. If the user names one by its \
          letters (\"to SR\", \"tell M3\", \"S R, go ahead\"; speech may write them apart, or as words that sound \
          like them) it is for that agent and you can be sure of it. A team's name by itself (\"to catalog\", \"catalog, how is…\": the \
          first word or words of its agents' callsigns) names the team, not one of its agents, even when a number \
@@ -614,15 +618,15 @@ fn answered(mut judged: Out, scene: &Scene, listed: &[Listed], marked: Option<us
             ..Idea::default()
         });
     }
-    if scene.all.is_empty() {
-        return Routed::Ask(Vec::new());
-    }
     // who the numbers are
     let meant: Vec<&Listed> = judged.to.iter().filter_map(|n| judge::listed(Some(*n), listed)).collect();
     let here: Vec<Session> = meant.iter().filter_map(|l| if let Listed::Here(s) = l { Some((*s).clone()) } else { None }).collect();
     // one of the agents on another computer, and none here: the radio takes it there
     if let Some(o) = meant.iter().find_map(|l| if let Listed::Elsewhere(o) = l { Some(*o) } else { None }).filter(|_| judged.sure && here.is_empty()) {
         return Routed::Elsewhere(o.clone());
+    }
+    if scene.all.is_empty() {
+        return Routed::Ask(Vec::new());
     }
     // Several agents go to only when he called on them together outright: otherwise he is asked first
     let several = |to: Vec<Session>| if to.len() > 1 && !judged.outright { Routed::Group(likeliest_first(to, scene)) } else { Routed::Sure(to) };
@@ -742,6 +746,23 @@ mod tests {
     }
 
     /// An agent he archived is never one his words are guessed to be for: in its group the one left gets them.
+    #[tokio::test]
+    async fn a_named_remote_agent_beyond_the_recent_messages_can_receive_the_turn() {
+        let app = crate::tower::http::tests::app("route-remote-name");
+        let Ok(scene) = scene(&app, "r", None, None, None, &[]) else { panic!("no reply was tapped") };
+        let peers: Vec<_> = (0..=REMOTE_WITH_WORDS).map(|i| airband_core::radio::Other {
+            id: format!("remote-{i}").into(), callsign: format!("build {i}"), group: "build".into(),
+            team: TeamId::new("build"), badge: format!("B{i}"), said: format!("report {i}"), ago: 1,
+        }).collect();
+        let (listed, lines, marked) = listing(&scene, &peers, None, 0);
+        let last = peers.last().unwrap();
+        assert_eq!(listed.len(), peers.len());
+        assert!(lines.last().unwrap().contains(&last.callsign));
+        assert!(!lines.last().unwrap().contains(&last.said));
+        let verdict: Out = serde_json::from_value(serde_json::json!({"sure": true, "to": [peers.len()]})).unwrap();
+        assert!(matches!(answered(verdict, &scene, &listed, marked, &menus(&app), &[], false), Routed::Elsewhere(o) if o.id == last.id));
+    }
+
     #[tokio::test]
     async fn an_archived_agent_is_never_guessed() {
         use airband_core::agent::Event;
