@@ -132,6 +132,16 @@ pub(in crate::tower) async fn bind(app: &Arc<App>, name: &str, agent: &str) {
     app.db(move |store| drop(store.conn().execute("insert or replace into bound (name, agent) values (?1, ?2)", params![name, agent]))).await;
 }
 
+/// Under which key the session an agent runs in is kept: its name, for the session the engine keeps for it
+/// (`keep`); its name and the session its file names, for one it names. So a file that comes to name another
+/// session never reaches one it ran in before.
+pub(in crate::tower) fn bound_key(name: &str, session: Option<&str>) -> String {
+    match session.map(str::trim) {
+        None | Some("" | "keep" | "fresh") => name.to_string(),
+        Some(named) => format!("{name} @ {named}"),
+    }
+}
+
 /// Something it reads changed (memory, his allows from another computer): looked at again soon.
 pub(in crate::tower) fn changed(app: &Arc<App>) {
     let app2 = app.clone();
@@ -271,8 +281,9 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
         match triggers(app, doc, &head, &seen.bound, allowed_at) {
             Ok((triggers, agent)) => {
                 // the session it runs in is kept, so it is carried on once it has ended
-                if let Some(a) = agent.as_deref().filter(|a| seen.bound.get(&entry.name).map(String::as_str) != Some(*a)) {
-                    bind(app, &entry.name, a).await;
+                let key = bound_key(&entry.name, head.session.as_deref());
+                if let Some(a) = agent.as_deref().filter(|a| seen.bound.get(&key).map(String::as_str) != Some(*a)) {
+                    bind(app, &key, a).await;
                 }
                 held.insert(entry.name.clone());
                 entry.state = AgentState::Here;
@@ -340,8 +351,10 @@ fn triggers(app: &App, doc: &airband_core::engine::Doc, head: &AgentHead, bound:
         "fresh" => None,
         "keep" | "" => bound.get(&name).cloned(),
         callsign => {
+            // the session the file names, or, once that has ended, the same session carried on: never another one
+            // this agent ran in before (under `keep`, or another name)
             let found = app.read().sessions.iter().find(|s| s.callsign.text() == callsign || s.agent.id.as_str() == callsign).map(|s| s.agent.id.clone());
-            Some(found.or_else(|| bound.get(&name).cloned()).ok_or_else(|| format!("no agent called {callsign} is on the radio here"))?)
+            Some(found.or_else(|| bound.get(&bound_key(&name, Some(callsign))).cloned()).ok_or_else(|| format!("no agent called {callsign} is on the radio here"))?)
         }
     };
     let harness = head.harness.clone().filter(|h| !h.trim().is_empty()).unwrap_or_else(|| USUAL_HARNESS.to_string());

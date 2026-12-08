@@ -44,7 +44,7 @@ pub const AGENTS_FOLDER: &str = "agents";
 /// How long events are kept, on every computer: long enough for one that was away to catch up.
 pub const EVENTS_KEPT_SECS: u64 = 3 * 24 * 3600;
 /// The most of a file in memory that is kept and passed on: memory is words, not data.
-pub const DOC_LARGEST: usize = 256 * 1024;
+pub const DOC_LARGEST: usize = 1024 * 1024;
 /// The most of an event's words that are kept.
 pub const EVENT_LONGEST: usize = 4000;
 
@@ -100,15 +100,42 @@ impl Doc {
     }
 }
 
-/// A path in memory may be passed on and written: relative, forward slashes, no `..`, no hidden part, and a
-/// markdown or text file.
+/// How much one folder at the top of memory (an agent's, as a rule) may hold, in bytes: what is past it is not
+/// copied, and the agent is told so.
+pub const FOLDER_BUDGET: usize = 10 * 1024 * 1024;
+
+/// A path in memory may be passed on and written: relative, forward slashes, no `..`, no hidden part, and no
+/// file that holds secrets by its name (keys, certificates, `.env`). Any other file is kept, whatever its kind:
+/// what an agent's work needs (a gate's script, a list) goes with it to every computer that may run it.
 pub fn path_reads(path: &str) -> bool {
     !path.is_empty()
         && path.len() <= 300
         && !path.starts_with('/')
         && !path.contains('\\')
         && path.split('/').all(|p| !p.is_empty() && p != ".." && !p.starts_with('.'))
-        && (path.ends_with(".md") || path.ends_with(".txt"))
+        && !secret_by_name(path.rsplit('/').next().unwrap_or(path))
+}
+
+/// A file whose name says it holds secrets: never put in memory, which is copied to every computer.
+pub fn secret_by_name(name: &str) -> bool {
+    let name = name.to_lowercase();
+    let kind = name.rsplit_once('.').map(|(_, k)| k).unwrap_or("");
+    ["pem", "key", "p12", "pfx", "keychain", "kdbx", "gpg", "asc"].contains(&kind)
+        || name.starts_with("id_rsa")
+        || name.starts_with("id_ed25519")
+        || name.starts_with("id_ecdsa")
+        || name.contains("credentials")
+        || name.contains("secret")
+        || name == "env"
+        || name.ends_with(".env")
+}
+
+/// A file in the memory folder that is not copied to his other computers, and why: the agent whose folder it is
+/// is told, and `airband engine` lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Skipped {
+    pub path: String,
+    pub why: String,
 }
 
 /// His Allow of one version of an agent's file, by its digest: only an allowed version runs, on any computer.
@@ -359,6 +386,9 @@ pub struct EngineListed {
     pub agents: Vec<AgentListed>,
     #[serde(default)]
     pub events: Vec<Event>,
+    /// The files in the memory folder here that are not copied, and why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<Skipped>,
 }
 
 /// `POST /v1/agent/engine/run`: run an agent now, by its name, as if a trigger without a gate had fired.
@@ -448,6 +478,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn memory_keeps_an_agents_notes_and_the_text_files_its_work_uses_and_nothing_hidden_or_outside() {
+        for kept in ["watchdog/brief.md", "watchdog/due-gate.sh", "lists/eu.csv", "a/b/state.json", "notes.txt", "photo.jpg", "bin/tool"] {
+            assert!(path_reads(kept), "{kept}");
+        }
+        for not in ["a/.secret.md", "../x.md", "/abs.md", "a\\b.md", "w/server.pem", "w/id_rsa", "w/prod.env", "w/aws-credentials.json", "w/api.key"] {
+            assert!(!path_reads(not), "{not}");
+        }
+    }
+
+    #[test]
     fn a_lead_is_told_on_topics_that_read() {
         assert_eq!(needs_topic("Shops lead"), "needs.shops-lead");
         assert_eq!(reports_topic("  shops’s  lead "), "reports.shops-s-lead");
@@ -468,10 +508,10 @@ mod tests {
 
     #[test]
     fn a_path_in_memory_is_relative_plain_and_words() {
-        for good in ["brief.md", "shops/notes/replies.md", "agents/lead.md", "a.txt"] {
+        for good in ["brief.md", "shops/notes/replies.md", "agents/lead.md", "a.txt", "x.json"] {
             assert!(path_reads(good), "{good}");
         }
-        for bad in ["/etc/passwd.md", "../x.md", "a/../b.md", ".hidden/x.md", "a/.x.md", "x.json", "a//b.md", "a\\b.md", ""] {
+        for bad in ["/etc/passwd.md", "../x.md", "a/../b.md", ".hidden/x.md", "a/.x.md", "a//b.md", "a\\b.md", ""] {
             assert!(!path_reads(bad), "{bad}");
         }
     }
