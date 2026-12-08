@@ -2,7 +2,7 @@
 // shows, and who hears what he says next. Each row carries the same dot as the teams bar. Hold an agent for what can
 // be done with it; Settings stays at the foot.
 import {
-  AgentState, CodingTool, DeskArchived, DeskMember, DeskRoom, DeskTeamPick_New, DeskTeamPick_Room, DeskView,
+  DeskMenuItem, DeskMenuItem_Archive, DeskMenuItem_End, DeskMenuItem_Show, AgentState, CodingTool, DeskArchived, DeskMember, DeskRoom, DeskTeamPick_New, DeskTeamPick_Room, DeskView,
   RadioException, errorWords
 } from '../core/airband_radio';
 import { Radio } from '../core/Radio';
@@ -285,16 +285,7 @@ export struct Drawer {
     if (a.ends) {
       items.push({
         value: 'End this agent', action: () => {
-          AlertDialog.show({
-            title: 'End ' + a.callsign + '?',
-            message: '',
-            backgroundColor: Palette.card,
-            primaryButton: { value: 'Cancel', fontColor: Palette.soft, action: () => {} },
-            secondaryButton: {
-              value: 'End', fontColor: Palette.red,
-              action: () => r.call('It was not ended.', d.endAgentAsync(a.id))
-            }
-          });
+          this.confirmEnd(a.id, a.callsign);
         }
       });
     }
@@ -334,14 +325,52 @@ export struct Drawer {
       .onClick(toggle)
       if (open) {
         ForEach(agents, (a: DeskArchived) => {
-          MenuRow({
-            title: a.callsign, on: this.view!.focus.agent == a.id, inset: 22, badge: a.badge,
-            tapped: () => this.pick(null, a.id)
-          })
-            .opacity(0.55)
-            .onAreaChange((_: Area, now: Area) => this.placed('agent:' + a.id, now.position.y as number))
+          if (title === 'Hidden') {
+            Stack() { this.apartRow(a) }
+              .width('100%').bindContextMenu(this.hiddenMenu(a), ResponseType.LongPress)
+          } else {
+            this.apartRow(a)
+          }
         }, (a: DeskArchived) => a.id)
       }
+    }
+  }
+
+  confirmEnd(id: string, callsign: string): void {
+    AlertDialog.show({
+      title: 'End ' + callsign + '?',
+      message: '',
+      backgroundColor: Palette.card,
+      primaryButton: { value: 'Cancel', fontColor: Palette.soft, action: () => {} },
+      secondaryButton: {
+        value: 'End', fontColor: Palette.red,
+        action: () => this.radio!.call('It was not ended.', this.radio!.desk.endAgentAsync(id))
+      }
+    });
+  }
+
+  @Builder
+  apartRow(a: DeskArchived) {
+    MenuRow({
+      title: a.callsign, on: this.view!.focus.agent == a.id, inset: 22, badge: a.badge,
+      tapped: () => this.pick(null, a.id)
+    })
+      .opacity(0.55)
+      .onAreaChange((_: Area, now: Area) => this.placed('agent:' + a.id, now.position.y as number))
+  }
+
+  @Builder
+  hiddenMenu(a: DeskArchived) {
+    Menu() {
+      ForEach(this.radio!.desk.hiddenAgentMenu(a.id)?.items ?? [], (item: DeskMenuItem) => {
+        if (item instanceof DeskMenuItem_Show) {
+          MenuItem({ content: 'Show' }).onClick(() => this.radio!.call('It was not shown.', this.radio!.desk.hideAgentAsync(a.id, false)))
+        } else if (item instanceof DeskMenuItem_Archive) {
+          MenuItem({ content: 'Archive' }).onClick(() => this.radio!.call('It was not archived.', this.radio!.desk.archiveAgentAsync(a.id, true)))
+        } else if (item instanceof DeskMenuItem_End) {
+          MenuItem({ content: 'End\u2026' }).onClick(() => this.confirmEnd(a.id, a.callsign))
+        }
+      })
     }
   }
 

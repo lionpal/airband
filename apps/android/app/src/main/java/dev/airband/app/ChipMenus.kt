@@ -149,12 +149,14 @@ fun AgentMenu(radio: Radio, view: DeskView, menu: DeskAgentMenu, chip: @Composab
     var part by remember { mutableStateOf<String?>(null) }
     var asking by remember { mutableStateOf<Asking?>(null) }
     var confirming by remember { mutableStateOf<Triple<String, String, DeskConfirm>?>(null) }
+    var history by remember(menu.agent) { mutableStateOf(false) }
     val (agent, _) = radio.member(menu.agent) ?: (null to null)
     val desk = radio.desk
     fun close() { open = false; part = null }
     Box {
         Box(Modifier.clip(CircleShape).clickable { open = true; part = null }) { chip() }
         DropdownMenu(open, ::close, containerColor = Palette.card, shape = RoundedCornerShape(22.dp)) {
+            if (menu.history) MenuItem("Rewind conversation", null) { close(); history = true }
             menu.items.forEach { item ->
                 when (item) {
                     is DeskMenuItem.Stop -> MenuItem(words.stop, Icons.Filled.Stop) { close(); desk.askStop(menu.agent); radio.refresh() }
@@ -195,12 +197,13 @@ fun AgentMenu(radio: Radio, view: DeskView, menu: DeskAgentMenu, chip: @Composab
                     is DeskMenuItem.Unarchive -> MenuItem(words.unarchive, Icons.Outlined.Unarchive) { close(); radio.call("It was not unarchived.") { desk.archiveAgent(menu.agent, false) } }
                     is DeskMenuItem.Hide -> MenuItem(words.hide, Icons.Outlined.VisibilityOff) { close(); radio.call("It was not hidden.") { desk.hideAgent(menu.agent, true) } }
                     is DeskMenuItem.Show -> MenuItem(words.show, Icons.Outlined.Visibility) { close(); radio.call("It was not shown.") { desk.hideAgent(menu.agent, false) } }
-                    is DeskMenuItem.End -> MenuItem(words.end, Icons.Outlined.HighlightOff, colour = Red) { close(); agent?.let { asking = Asking.End(it) } }
+                    is DeskMenuItem.End -> MenuItem(words.end, Icons.Outlined.HighlightOff, colour = Red) { close(); asking = Asking.End(menu.agent, agent?.callsign ?: view.hidden.firstOrNull { it.id == menu.agent }?.callsign ?: menu.agent) }
                 }
             }
         }
     }
     asking?.let { Ask(radio, it) { asking = null } }
+    if (history) ConversationHistoryDialog(radio, menu.agent) { history = false }
     confirming?.let { (setting, choice, ask) ->
         AlertDialog({ confirming = null }, { TextButton({ confirming = null; radio.call("It was not changed.") { desk.setSetting(menu.agent, setting, choice, true) } }) { Text(ask.yes, color = Palette.ink) } },
             dismissButton = { TextButton({ confirming = null }) { Text(words.cancel, color = Palette.soft) } },

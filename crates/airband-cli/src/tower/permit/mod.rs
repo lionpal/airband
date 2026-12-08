@@ -324,7 +324,7 @@ const AT_KEYBOARD_NOW: &str = "its question is open on the computer now, not on 
 
 /// What he is told when an agent the tower runs is left on a request his phone no longer offers: it waits for an
 /// answer on this computer, on no screen anyone sees.
-const STUCK_HELD: &str = "Stuck: what it asked went unanswered here, and it is still waiting for that answer on the computer, where nothing shows it. It will not go on by itself: end it, and send what you said to it to another agent.";
+const STUCK_HELD: &str = "Stuck: what it asked went unanswered here, and it is still waiting for that answer on the computer, where nothing shows it. Open its chat and tap Stop to interrupt this turn.";
 
 /// What the Allow and Deny buttons send: the two answers that need no reading.
 pub(super) use airband_core::radio::{ALLOW, DENY};

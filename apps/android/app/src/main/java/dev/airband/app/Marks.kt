@@ -45,7 +45,15 @@ import uniffi.airband_radio.DeskWorker
 
 /// Who an agent is, at a glance: its two characters on its team's colour, in a square with rounded corners.
 @Composable
-fun Badge(text: String, colour: UByte?, size: Dp = 22.dp) {
+fun Badge(text: String, colour: UByte?, size: Dp = 22.dp, agent: String? = null) {
+    if (agent != null) {
+        val radio = Radio.get()
+        val card = radio.member(agent)?.first?.agentCard ?: radio.view?.workers?.firstOrNull { it.id == agent }?.agentCard
+        if (card?.avatar != null && card.definedAs != null) {
+            AgentAvatar(radio, card, colour, size)
+            return
+        }
+    }
     Box(Modifier.size(size).background(Palette.team(colour), RoundedCornerShape(size * 0.3f)), contentAlignment = Alignment.Center) {
         Text(text, color = Palette.ground, fontSize = (size.value * 0.5f).sp, fontWeight = FontWeight.Bold, maxLines = 1, lineHeight = (size.value * 0.5f).sp)
     }
@@ -86,7 +94,7 @@ fun StateDot(state: AgentState, working: Boolean = false) {
 @Composable
 fun PinnedAgent(pin: DeskPin) {
     Box(Modifier.padding(horizontal = 0.dp)) {
-        Badge(pin.badge, pin.colour, 34.dp)
+        Badge(pin.badge, pin.colour, 34.dp, pin.agent)
         Box(Modifier.align(Alignment.BottomEnd).offset(3.dp, 3.dp).background(Palette.ground, CircleShape).padding(2.5.dp)) { StateDot(pin.state) }
     }
 }
@@ -97,7 +105,7 @@ fun BadgePile(agents: List<DeskWorker>, most: Int = 5, step: Dp = 16.dp, size: D
     val corner = RoundedCornerShape(size * 7f / 22f)
     Row(horizontalArrangement = Arrangement.spacedBy(-(size - step))) {
         agents.take(most).forEach { a ->
-            Box(Modifier.border(2.dp, ground, corner)) { Badge(a.badge, a.colour, size) }
+            Box(Modifier.border(2.dp, ground, corner)) { Badge(a.badge, a.colour, size, a.id) }
         }
         if (agents.size > most) {
             Box(Modifier.defaultMinSize(size, size).background(Palette.raised, corner).border(2.dp, ground, corner).padding(horizontal = size / 4.4f), contentAlignment = Alignment.Center) {
@@ -124,7 +132,7 @@ fun LineHead(m: ChatMessage, size: TextUnit = 13.sp, weight: FontWeight = FontWe
 @Composable
 fun Who(who: ChatWho, size: TextUnit, weight: FontWeight, colour: Color, badge: Dp) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        if (who.badge.isNotEmpty()) Badge(who.badge, who.colour, badge)
+        if (who.badge.isNotEmpty()) Badge(who.badge, who.colour, badge, who.agent)
         Text(who.name, color = colour, fontSize = size, fontWeight = weight, maxLines = 1, overflow = TextOverflow.Ellipsis)
         who.team?.let { Text(" · $it", color = Palette.quiet, fontSize = size, maxLines = 1, overflow = TextOverflow.Ellipsis) }
     }

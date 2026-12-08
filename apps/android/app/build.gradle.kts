@@ -45,11 +45,25 @@ android {
         }
     }
 
+    // Point this at the publisher's private properties file, outside the checkout.
+    val signingFile = providers.gradleProperty("airbandSigningProperties")
+        .orElse(providers.environmentVariable("AIRBAND_SIGNING_PROPERTIES"))
+    val upload = signingFile.orNull?.let { path ->
+        val source = rootProject.file(path)
+        val keys = Properties().apply { source.inputStream().use { load(it) } }
+        signingConfigs.create("upload") {
+            storeFile = source.parentFile.resolve(keys.getProperty("storeFile"))
+            storePassword = keys.getProperty("storePassword")
+            keyAlias = keys.getProperty("keyAlias")
+            keyPassword = keys.getProperty("keyPassword")
+        }
+    }
     buildTypes {
         // `-PsecondCopy`: a debug build installed beside the first, with its own pairings, to try the demo on a
         // phone that is paired already
         getByName("debug") { if (project.hasProperty("secondCopy")) applicationIdSuffix = ".second" }
         getByName("release") {
+            signingConfig = upload
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

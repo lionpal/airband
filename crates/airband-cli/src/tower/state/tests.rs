@@ -24,6 +24,24 @@ fn names(inner: &Inner) -> Vec<String> {
 }
 
 #[test]
+fn archiving_a_hidden_agent_keeps_one_archived_entry_even_after_it_ends() {
+    for still_running in [true, false] {
+        let mut inner = Inner::default();
+        joins(&mut inner, &agent("a", "/work", None));
+        assert!(inner.hide("a", true));
+        if !still_running {
+            inner.sessions.clear();
+        }
+        assert!(inner.archive("a", true));
+        assert!(!inner.is_hidden(Some("a")));
+        assert!(inner.is_archived(Some("a")));
+        assert_eq!(inner.archived.len(), 1);
+        assert!(inner.archive("a", false));
+        assert!(!inner.is_archived(Some("a")));
+    }
+}
+
+#[test]
 fn a_new_agent_can_be_started_by_name_in_a_folder_a_coding_tool_has_worked_in() {
     let here = std::env::temp_dir().join(format!("airband-recent-{}", config::random_hex(6)));
     let folder = |name: &str| {
@@ -988,9 +1006,16 @@ fn an_agent_held_here_left_on_a_closed_request_is_stuck_and_he_is_told() {
     let told = inner.last_said("a").unwrap();
     assert!(told.notice && told.kind == Some(Kind::Stalled) && told.full.starts_with("Stuck:"), "{:?}", told.full);
     assert!(inner.stalled().iter().any(|s| s.agent.id == "a"), "a poke is offered");
+    joins(&mut inner, &held("form"));
+    asks_leave(&mut inner, "form", "p-form", "a form handled by the tower");
+    inner.close_permit("p-form", permit::Ended::RanOut);
+    assert_ne!(state(&inner, "form"), AgentState::Stalled);
+    assert!(inner.find("form").unwrap().at_keyboard.is_none());
     // heard from well after: it went on
     inner.session("a").unwrap().active_at = now_ms() + 120_000;
     assert_ne!(state(&inner, "a"), AgentState::Stalled);
+    let recovered = inner.find("a").unwrap();
+    assert_ne!(inner.state_at(recovered, &inner.open_ids(), recovered.active_at + 86_400_000), AgentState::Stalled, "later silence does not reopen an old request");
     // answered by him: it goes on, and nothing says it is stuck
     asks_leave(&mut inner, "b", "p2", "run `make`");
     inner.close_permit("p2", permit::Ended::Answered { allow: true, reason: String::new(), picked: Vec::new(), on: None });

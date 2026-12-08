@@ -245,7 +245,7 @@ export struct AgentMenuButton {
 
   callsign(): string {
     const a = this.agent();
-    return a === null ? '' : a.callsign;
+    return a?.callsign ?? this.view?.hidden.find(row => row.id === this.menu?.agent)?.callsign ?? '';
   }
 
   rename(): void {
@@ -279,27 +279,27 @@ export struct AgentMenuButton {
   }
 
   end(): void {
-    const a = this.agent();
-    if (a === null) {
+    const menu = this.menu;
+    if (menu === null) {
       return;
     }
     const r = this.radio!;
     AlertDialog.show({
-      title: 'End ' + a.callsign + '?',
+      title: 'End ' + this.callsign() + '?',
       message: '',
       backgroundColor: Palette.card,
       autoCancel: false,
       primaryButton: { value: 'Cancel', fontColor: Palette.soft, action: () => {} },
       secondaryButton: {
         value: 'End', fontColor: Palette.red,
-        action: () => r.work(r.desk.endAgentAsync(a.id), (wrong: string | null) => {
+        action: () => r.work(r.desk.endAgentAsync(menu.agent), (wrong: string | null) => {
           if (wrong !== null) {
             r.tell(wrong, NoteLevel.Error);
             return;
           }
           // it is gone: back to its team
           const v = r.view;
-          if (v !== null && v.focus.agent == a.id) {
+          if (v !== null && v.focus.agent == menu.agent) {
             r.look(v.focus.room, null);
           }
         })

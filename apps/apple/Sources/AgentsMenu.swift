@@ -20,7 +20,7 @@ struct AgentsMenu: View {
     /// The agent he is about to have its computer take over.
     @State private var taking: DeskMember?
     /// The agent he is about to end.
-    @State private var ending: DeskMember?
+    @State private var ending: (id: String, callsign: String)?
     /// An agent given back to a terminal: what carries it on there, shown for him to copy.
     @State private var givenBack: DeskGivenBack?
     @State private var newTeam = ""
@@ -224,7 +224,7 @@ struct AgentsMenu: View {
                                 Button { model.hide(agent.id, true) } label: { Label("Hide", systemImage: "eye.slash") }
                             }
                             if agent.ends {
-                                Button(role: .destructive) { ending = agent } label: { Label("End this agent", systemImage: "xmark.circle") }
+                                Button(role: .destructive) { ending = (agent.id, agent.callsign) } label: { Label("End this agent", systemImage: "xmark.circle") }
                             }
                         }
                         .id(MenuRow.agent(agent.id))
@@ -292,6 +292,18 @@ struct AgentsMenu: View {
                             row(dot: nil, title: agent.callsign, strong: false, on: model.only == agent.id, inset: 22, badge: agent.badge) {
                                 model.look(agent: agent.id)
                             }
+                            .contextMenu {
+                                if let menu = model.desk.hiddenAgentMenu(agent: agent.id) {
+                                    ForEach(Array(menu.items.enumerated()), id: \.offset) { _, item in
+                                        switch item {
+                                        case .show: Button("Show") { model.hide(agent.id, false) }
+                                        case .archive: Button("Archive") { model.archive(agent.id, true) }
+                                        case .end: Button("End\u{2026}", role: .destructive) { ending = (agent.id, agent.callsign) }
+                                        default: EmptyView()
+                                        }
+                                    }
+                                }
+                            }
                             .opacity(0.55)
                             .id(MenuRow.agent(agent.id))
                         }
@@ -349,7 +361,7 @@ struct AgentsMenu: View {
             Text(givenBack?.command ?? "")
         }
         .alert("End \(ending?.callsign ?? "")?", isPresented: $ending.isSet()) {
-            Button("End", role: .destructive) { if let agent = ending { model.end(agent) }; ending = nil }
+            Button("End", role: .destructive) { if let agent = ending { model.end(agent.id) }; ending = nil }
             Button("Cancel", role: .cancel) { ending = nil }
         }
         .alert("New team", isPresented: $founding.isSet()) {

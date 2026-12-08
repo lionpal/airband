@@ -71,7 +71,7 @@ private fun CommandRow(c: CommandOffer, tap: () -> Unit) {
             Spacer(Modifier.weight(1f))
             val a = c.agent
             if (a != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Badge(a.badge, a.colour, 16.dp)
+                Badge(a.badge, a.colour, 16.dp, a.id)
                 Text(a.callsign, color = Palette.soft, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
             } else c.kind?.let { Text(it, color = Palette.quiet, fontSize = 12.sp, fontWeight = FontWeight.Medium) }
         }
@@ -86,7 +86,7 @@ fun MentionList(list: MentionsView, pick: (MentionOffer) -> Unit) {
     LazyColumn(Modifier.padding(horizontal = 8.dp).fillMaxWidth().heightIn(max = (5 * 48 + 8).dp).clip(RoundedCornerShape(22.dp)).background(Palette.card).padding(vertical = 4.dp)) {
         items(list.items, key = { it.agent.id }) { m ->
             Row(Modifier.fillMaxWidth().height(48.dp).clickable { pick(m) }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Badge(m.agent.badge, m.agent.colour, 24.dp)
+                Badge(m.agent.badge, m.agent.colour, 24.dp, m.agent.id)
                 Text(m.agent.callsign, color = Palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
         }

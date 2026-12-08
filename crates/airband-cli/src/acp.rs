@@ -798,7 +798,7 @@ fn ask_form(held: &Held, params: Value, request: Value, me: Agent) {
             None => json!({ "jsonrpc": "2.0", "id": request, "error": { "code": -32602, "message": "only forms of the protocol's own kinds are filled by this client" } }),
             Some(fields) => {
                 let questions: Vec<airband_core::agent::Asked> = fields.iter().map(|f| f.asked.clone()).collect();
-                let content = adapters::leave::asking(me, "elicitation", &params, &questions, adapters::leave::Rest::Unsaid).and_then(|ask| adapters::ask_each(&ask, &questions)).and_then(|answers| form_content(&fields, &answers));
+                let content = adapters::leave::asking(me, "elicitation", &params, &questions, adapters::leave::Rest::Unsaid).and_then(|ask| adapters::ask_form_fields(&ask, &questions)).and_then(|answers| form_content(&fields, &answers));
                 let result = match content {
                     Some(content) => json!({ "action": "accept", "content": content }),
                     None => json!({ "action": "cancel" }),

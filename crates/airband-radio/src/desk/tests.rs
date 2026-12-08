@@ -2726,8 +2726,9 @@ fn a_hidden_agent_opened_has_its_menu() {
     desk.look(None, Some("backoffice login fix".into()));
     let view = desk.view();
     let menu = view.agent_menu.expect("no menu for a hidden agent opened");
+    assert_eq!(Some(&menu), desk.hidden_agent_menu("backoffice login fix".into()).as_ref());
     assert_eq!(menu.agent, "backoffice login fix");
-    assert_eq!(menu.items, [super::agent_menu::DeskMenuItem::Show]);
+    assert_eq!(menu.items, [super::agent_menu::DeskMenuItem::Show, super::agent_menu::DeskMenuItem::Archive]);
 }
 
 /// Under each computer in Settings: how the phone reaches it, or how long it has not answered.

@@ -76,7 +76,7 @@ sealed class AgentActions(Radio radio, Func<XamlRoot> root)
             // beside Archive, as on the phone: not followed at all, and never ended
             menu.Items.Add(Item(W.Hide, "", () => radio.Hide(id, true)));
         }
-        if (agent.Ends) menu.Items.Add(Item(W.EndAgent, "", () => End(agent)));
+        if (agent.Ends) menu.Items.Add(Item(W.EndAgent, "", () => End(agent.Id, agent.Callsign)));
         return menu;
     }
 
@@ -128,7 +128,7 @@ sealed class AgentActions(Radio radio, Func<XamlRoot> root)
                     menu.Items.Add(Item(W.Show, "", () => radio.Hide(id, false)));
                     break;
                 case DeskMenuItem.End:
-                    menu.Items.Add(Item(W.End, "", () => { if (Agent() is { } a) End(a); }));
+                    menu.Items.Add(Item(W.End, "", () => End(id, Agent()?.Callsign ?? radio.View?.Hidden.FirstOrDefault(a => a.Id == id)?.Callsign ?? id)));
                     break;
             }
         }
@@ -282,10 +282,10 @@ sealed class AgentActions(Radio radio, Func<XamlRoot> root)
         if (await AskName(W.NewTeam, AirbandRadioMethods.AgentNamed(agent.Callsign).MovesToIt, "", W.MoveYes) is { } typed) radio.MoveAgent(agent.Id, new DeskTeamPick.New(typed));
     }
 
-    async void End(DeskMember agent)
+    async void End(string id, string callsign)
     {
-        var dialog = new ContentDialog { Title = AirbandRadioMethods.AgentNamed(agent.Callsign).EndTitle, PrimaryButtonText = W.EndYes, CloseButtonText = W.Cancel, DefaultButton = ContentDialogButton.Close };
-        if (await Show(dialog) == ContentDialogResult.Primary) radio.End(agent);
+        var dialog = new ContentDialog { Title = AirbandRadioMethods.AgentNamed(callsign).EndTitle, PrimaryButtonText = W.EndYes, CloseButtonText = W.Cancel, DefaultButton = ContentDialogButton.Close };
+        if (await Show(dialog) == ContentDialogResult.Primary) radio.End(id);
     }
 
     /// Asks before an agent he started in a terminal is taken over, and takes it over when he says so.

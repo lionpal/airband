@@ -26,6 +26,16 @@ extension FeedView {
 
     var bar: some View {
         VStack(spacing: 10) {
+            if let id = model.only, let menu = model.view.agentMenu, menu.agent == id,
+               menu.items.contains(.stop),
+               (model.member(id)?.agent.state ?? model.view.workers.first(where: { $0.id == id })?.state) == .stalled {
+                Button { model.desk.askStop(agent: id) } label: {
+                    Label("Stop stalled turn", systemImage: "stop.fill")
+                        .font(.system(size: 15, weight: .semibold)).padding(.horizontal, 14)
+                        .frame(minHeight: 44).frosted(Capsule())
+                }
+                .buttonStyle(.plain).accessibilityIdentifier("stop-stalled-turn")
+            }
             if let notice = model.notice {
                 Button {
                     if notice.action == .openMicrophoneSettings { SystemSettings.open(.microphone) }

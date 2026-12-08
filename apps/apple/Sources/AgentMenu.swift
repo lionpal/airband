@@ -20,7 +20,7 @@ struct AgentMenuButton<Look: View>: View {
     @State private var founding = false
     @State private var newTeam = ""
 
-    private var callsign: String { model.member(menu.agent)?.agent.callsign ?? "" }
+    private var callsign: String { model.member(menu.agent)?.agent.callsign ?? model.view.hidden.first { $0.id == menu.agent }?.callsign ?? menu.agent }
 
     var body: some View {
         Menu {
@@ -94,7 +94,7 @@ struct AgentMenuButton<Look: View>: View {
             Button("Cancel", role: .cancel) { confirming = nil }
         }
         .alert("End \(callsign)?", isPresented: $ending) {
-            Button("End", role: .destructive) { if let agent = model.member(menu.agent)?.agent { model.end(agent) } }
+            Button("End", role: .destructive) { model.end(menu.agent) }
             Button("Cancel", role: .cancel) {}
         }
         .selectsAllWhenEditing(renaming)
