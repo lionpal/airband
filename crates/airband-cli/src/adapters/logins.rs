@@ -225,10 +225,14 @@ fn write_saved(tool: &str, id: &str, held: &[Option<Vec<u8>>], about: &About) ->
 /// use, while what is in use is still what was put there.
 fn in_use(tool: &str, shape: &Shape) -> Option<String> {
     let live = read_all(tool, shape, &tool_home(tool)).ok()?;
+    matching_saved(tool, shape, &live)
+}
+
+fn matching_saved(tool: &str, shape: &Shape, live: &[Option<Vec<u8>>]) -> Option<String> {
     if live.iter().all(Option::is_none) {
         return None;
     }
-    let now = about(tool, shape, &live);
+    let now = about(tool, shape, live);
     let ids = saved_ids(tool);
     if now.identity != AccountIdentity::None {
         return ids.into_iter().find(|id| read_about(tool, id).is_some_and(|a| a.identity == now.identity));
@@ -246,7 +250,18 @@ pub(crate) fn list(tool: &str, names_only: bool) -> (Vec<Account>, Option<String
     if let Some(o) = shape.oauth {
         return oauth::list(tool, o, names_only);
     }
-    let live = in_use(tool, &shape);
+    // Reading a credential can wait for someone at the computer. Its saved account
+    // labels are ordinary metadata, so the first list can show them immediately.
+    let read_live = !names_only || shape.kept.iter().all(|place| matches!(place, Kept::File { .. }));
+    let home = tool_home(tool);
+    let held = read_live.then(|| shape.kept.iter().map(|place| {
+        #[cfg(target_os = "macos")]
+        if let Kept::Credential { service, account, .. } = place {
+            return store::read_without_prompt(service, account);
+        }
+        read_place(tool, place, &home)
+    }).collect::<Result<Vec<_>, _>>()).and_then(Result::ok);
+    let live = held.as_deref().and_then(|bytes| matching_saved(tool, &shape, bytes));
     let accounts = saved_ids(tool)
         .into_iter()
         .filter_map(|id| {
@@ -254,7 +269,7 @@ pub(crate) fn list(tool: &str, names_only: bool) -> (Vec<Account>, Option<String
             Some(Account { live: live.as_deref() == Some(id.as_str()), id, harness: tool.to_string(), label: a.label, identity: a.identity, limits: Vec::new(), problem: None })
         })
         .collect::<Vec<_>>();
-    let note = (accounts.is_empty() && read_all(tool, &shape, &tool_home(tool)).is_ok_and(|l| l.iter().any(Option::is_some)))
+    let note = (accounts.is_empty() && held.is_some_and(|places| places.iter().any(Option::is_some)))
         .then(|| format!("{} is signed in to an account airband has not saved: airband accounts --tool {tool} save", called(tool).0));
     (accounts, note)
 }
@@ -420,6 +435,17 @@ mod store {
     pub(super) fn read(service: &str, account: &str, _target: &str) -> Result<Option<Vec<u8>>, String> {
         match security_framework::passwords::get_generic_password(service, account) {
             Ok(b) => Ok(Some(b)),
+            Err(e) if e.code() == -25300 => Ok(None),
+            Err(e) => Err(format!("the keychain did not give {service}: {e}")),
+        }
+    }
+    #[cfg(target_os = "macos")]
+    pub(super) fn read_without_prompt(service: &str, account: &str) -> Result<Option<Vec<u8>>, String> {
+        use security_framework::item::{ItemClass, ItemSearchOptions, SearchResult};
+        let mut query = ItemSearchOptions::new();
+        query.class(ItemClass::generic_password()).service(service).account(account).load_data(true).skip_authenticated_items(true);
+        match query.search() {
+            Ok(items) => Ok(items.into_iter().find_map(|item| match item { SearchResult::Data(bytes) => Some(bytes), _ => None })),
             Err(e) if e.code() == -25300 => Ok(None),
             Err(e) => Err(format!("the keychain did not give {service}: {e}")),
         }

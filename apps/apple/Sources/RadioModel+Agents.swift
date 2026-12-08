@@ -423,20 +423,31 @@ extension RadioModel {
         if Dev.number("devAccounts") > 0 { return }
         #endif
         guard paired, accountReads[station] == nil, switching?.station != station else { return }
-        let read = UUID()
-        accountReads[station] = read
         accountReadProblems[station] = nil
         func fetchAccounts(namesOnly: Bool) {
+            let read = UUID()
+            accountReads[station] = read
+            // A computer on an old tower, or a lost connection, may answer after the
+            // screen has given up. Only this phase of this request may change the list.
+            let deadline = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(namesOnly ? 12 : 15))
+                guard !Task.isCancelled, let self, self.accountReads[station] == read else { return }
+                self.accountReadProblems[station] = namesOnly
+                    ? "The computer didn’t answer. Check its connection and try again."
+                    : "Usage didn’t arrive. You can refresh to try again."
+                self.accountReads[station] = nil
+            }
             ask("This computer’s accounts could not be read.", {
-                try self.desk.computerAccounts(station: station, namesOnly: namesOnly, fresh: fresh)
+                try self.desk.computerAccounts(station: station, namesOnly: namesOnly, fresh: fresh && !namesOnly)
             }) { got, wrong in
+                deadline.cancel()
                 guard self.accountReads[station] == read else { return }
                 if let got, !namesOnly, got.checkedAt == 0, got.accounts.isEmpty, let problem = got.note {
                     // The tower could not finish checking. Keep the local names already on screen.
                     self.accountReadProblems[station] = problem
                 } else if let got {
                     self.storeAccounts(got)
-                    if namesOnly && got.checkedAt == 0 {
+                    if namesOnly && (got.checkedAt == 0 || fresh) {
                         fetchAccounts(namesOnly: false)
                         return
                     }
@@ -446,7 +457,7 @@ extension RadioModel {
                 self.accountReads[station] = nil
             }
         }
-        fetchAccounts(namesOnly: !fresh)
+        fetchAccounts(namesOnly: true)
     }
 
     /// Move one computer's sessions to another of its accounts. Everything about how is the tower's business.

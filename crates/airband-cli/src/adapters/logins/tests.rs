@@ -76,3 +76,16 @@ fn a_login_in_use_that_is_not_saved_is_said() {
     assert!(all.is_empty());
     assert!(note.is_some_and(|n| n.contains("save")));
 }
+
+#[test]
+fn credential_store_accounts_can_be_listed_with_only_saved_metadata() {
+    let h = home("credential-names");
+    let tool = "antigravity-cli";
+    let about = About { label: "saved account".into(), ..Default::default() };
+    write_saved(tool, "one", &[], &about).unwrap();
+    let (names, note) = list(tool, true);
+    assert_eq!(names.len(), 1);
+    assert_eq!(names[0].label, "saved account");
+    assert!(note.is_none());
+    airband_io::files::remove_folder(&h).ok();
+}
