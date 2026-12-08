@@ -11,6 +11,7 @@ use super::*;
 use std::path::{Path, PathBuf};
 use airband_core::engine::{AGENTS_FOLDER, AgentHead, AgentListed, AgentState, Allowed, Lease, Trigger, split_agent_file, topic_reads};
 use airband_core::schedule::{Gate, Schedule, ScheduleState, When};
+use crate::tower::state::Reporting;
 use rusqlite::params;
 
 /// How long a lease lasts unrenewed, and how long a computer not heard from still counts as there.
@@ -212,8 +213,8 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
     for doc in seen.docs.iter().filter(|d| d.path.ends_with(".md")) {
         let digest = memory::digest(&doc.body);
         let stem = doc.path.rsplit('/').next().unwrap_or(&doc.path).trim_end_matches(".md").to_string();
-        let mut entry = AgentListed { name: stem, path: doc.path.clone(), state: AgentState::Broken, why: None, holder: None, agent: None, triggers: Vec::new() };
-        let (head, _charter) = match read(&doc.body) {
+        let mut entry = AgentListed { name: stem, path: doc.path.clone(), state: AgentState::Broken, why: None, holder: None, agent: None, reports_to: None, manages: false, purpose: None, card: None, triggers: Vec::new() };
+        let (head, charter) = match read(&doc.body) {
             Ok(read) => read,
             Err(why) => {
                 entry.why = Some(why);
@@ -222,6 +223,9 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
             }
         };
         entry.name = head.name.trim().to_string();
+        entry.reports_to = head.reports_to.as_deref().map(str::trim).filter(|l| !l.is_empty()).map(String::from);
+        entry.manages = head.manages;
+        entry.purpose = purpose(&charter);
         if !names.insert(entry.name.clone()) {
             entry.why = Some("another agent's file has this name".into());
             listed.push(entry);
@@ -245,6 +249,7 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
                 if asks_here {
                     let before = seen.allowed.keys().any(|(p, _)| *p == doc.path);
                     ask(app, doc, &head, &list, &digest, before);
+                    entry.card = app.engine.with(|k| k.cards.get(&doc.path).filter(|(d, _)| *d == digest).map(|(_, card)| card.clone()));
                 }
             }
             listed.push(entry);
@@ -278,6 +283,25 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
         }
         listed.push(entry);
     }
+    // the agents here that report to another agent in memory: what each would tell him goes to that one
+    let reporting: HashMap<String, Reporting> = listed
+        .iter()
+        .filter(|a| a.state == AgentState::Here)
+        .filter_map(|a| {
+            let lead = a.reports_to.clone().filter(|l| *l != a.name && names.contains(l))?;
+            Some((a.agent.clone()?, Reporting { worker: a.name.clone(), lead }))
+        })
+        .collect();
+    let engine_names: HashMap<String, String> = listed.iter().filter(|a| a.state == AgentState::Here).filter_map(|a| Some((a.name.to_lowercase(), a.agent.clone()?))).collect();
+    {
+        let mut inner = app.change();
+        if inner.reporting != reporting {
+            inner.reporting = reporting;
+        }
+        if inner.engine_names != engine_names {
+            inner.engine_names = engine_names;
+        }
+    }
     app.engine.with(|k| {
         // a lease of an agent no longer held here (removed, refused, paused, broken) is given up
         for (name, lease) in k.mine.iter_mut() {
@@ -290,6 +314,21 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
     });
     schedules::set_derived(app, derived).await;
 }
+
+/// How long an agent's purpose is, at most: a line or two on his screen.
+const PURPOSE_LONGEST: usize = 280;
+
+/// What an agent is for: its charter's first paragraph that is not a heading, short.
+pub(in crate::tower) fn purpose(charter: &str) -> Option<String> {
+    let para = charter
+        .split("\n\n")
+        .map(|p| p.lines().filter(|l| !l.trim_start().starts_with('#')).map(str::trim).collect::<Vec<_>>().join(" "))
+        .find(|p| !p.trim().is_empty())?;
+    Some(airband_core::prose::clip(para.trim(), PURPOSE_LONGEST))
+}
+
+/// What an agent is told when one that reports to it had something for him.
+const NEEDS_PROMPT: &str = "An agent that reports to you had something for the user, which came to you instead (below, with who said it). Decide: deal with it yourself (answer that agent with send_to_agent), put it to the user if only they can decide or must know now (ask_user, or a short message), or keep it for your next update. Don't pass on what the user doesn't need.";
 
 /// An agent's triggers as this computer runs them, and the agent on the radio they go to, if it has one yet.
 fn triggers(app: &App, doc: &airband_core::engine::Doc, head: &AgentHead, bound: &HashMap<String, String>, allowed_at: u64) -> Result<(Vec<Schedule>, Option<String>), String> {
@@ -306,11 +345,18 @@ fn triggers(app: &App, doc: &airband_core::engine::Doc, head: &AgentHead, bound:
         }
     };
     let harness = head.harness.clone().filter(|h| !h.trim().is_empty()).unwrap_or_else(|| USUAL_HARNESS.to_string());
-    // besides its own triggers, each runs when asked to (`run_agent`)
+    // besides its own triggers, each runs when asked to (`run_agent`), when an agent that reports to it has
+    // something for him, and takes the other reports of those with whatever runs it next
     let asked = Trigger { on: Some(airband_core::engine::ASKED.into()), ..Trigger::default() };
+    let needs = Trigger { on: Some(airband_core::engine::needs_topic(&name)), prompt: Some(NEEDS_PROMPT.into()), ..Trigger::default() };
+    let reports = Trigger { on: Some(airband_core::engine::reports_topic(&name)), ..Trigger::default() };
     let mut out = Vec::new();
-    for (i, t) in head.when.iter().chain([&asked]).enumerate() {
-        let when = if t.on.as_deref() == Some(airband_core::engine::ASKED) { When::On { topic: airband_core::engine::ASKED.into() } } else { when_of(t)? };
+    for (i, t) in head.when.iter().chain([&asked, &needs, &reports]).enumerate() {
+        // the implicit topics are taken as they are, whatever a topic an agent may publish is allowed to be
+        let when = match t.on.as_deref() {
+            Some(topic) if i >= head.when.len() => When::On { topic: topic.to_string() },
+            _ => when_of(t)?,
+        };
         out.push(Schedule {
             id: trigger_id(&doc.path, i, t),
             name: format!("{name} · {}", when.said()),
@@ -383,6 +429,7 @@ fn ask(app: &Arc<App>, doc: &airband_core::engine::Doc, head: &AgentHead, list: 
         push::consider(app, &mut inner, &entry);
         inner.tell();
     }
+    app.engine.with(|k| k.cards.insert(doc.path.clone(), (digest.to_string(), entry.clone())));
     log(format!("engine: {} waits on the user's card", doc.path));
     let (app2, path, digest, name) = (app.clone(), doc.path.clone(), digest.to_string(), name.to_string());
     app.tasks.now("an agent's file waiting on its card", async move {
@@ -392,6 +439,7 @@ fn ask(app: &Arc<App>, doc: &airband_core::engine::Doc, head: &AgentHead, list: 
                 other => break other,
             }
         };
+        app2.engine.with(|k| k.cards.remove(&path));
         let me = config::station(&app2.cfg());
         let allowed = Allowed { path: path.clone(), digest: digest.clone(), at: now_secs(), by: me };
         match leave {

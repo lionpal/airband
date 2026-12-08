@@ -12,6 +12,7 @@
     "parameters": {
       "env": "/airband/relay-env",
       "apnsKey": "/airband/apns-key",
+      "fcmServiceAccount": "/airband/fcm-service-account",
       "cloudflareToken": "/airband/cloudflare-dns-token"
     },
     "secrets": {

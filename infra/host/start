@@ -3,14 +3,17 @@
 # server: they go from there into the relay's environment and no further. Run by airband-relay.service.
 set -euo pipefail
 set -a; . /etc/airband/relay.env; set +a
-# the parameter holding Apple's push key is named in relay.env (APNS_KEY_PARAMETER, from infra/deployment.json)
+# the parameters holding Apple's push key and Google's service account are named in relay.env (APNS_KEY_PARAMETER,
+# FCM_SERVICE_ACCOUNT_PARAMETER, from infra/deployment.json). One not made yet comes back as not found and is left
+# out: the relay then does not use that service
+fcm="${FCM_SERVICE_ACCOUNT_PARAMETER:-}"
 eval "$(aws ssm get-parameters --region "$AWS_REGION" --with-decryption --output json \
-  --names "$APNS_KEY_PARAMETER" | python3 -c '
+  --names "$APNS_KEY_PARAMETER" ${fcm:+"$fcm"} | python3 -c '
 import json, shlex, sys
-names = {sys.argv[1]: "APNS_KEY"}
+names = {sys.argv[1]: "APNS_KEY", sys.argv[2]: "FCM_SERVICE_ACCOUNT"}
 for p in json.load(sys.stdin)["Parameters"]:
     print("export %s=%s" % (names[p["Name"]], shlex.quote(p["Value"])))
-' "$APNS_KEY_PARAMETER")"
+' "$APNS_KEY_PARAMETER" "$fcm")"
 # This relay is open: anyone may pair through it, and the relay's own limits bound how much (new channels per
 # address and in all, requests per channel and per address). It sees only sealed messages either way.
 exec /opt/airband/airband-relay

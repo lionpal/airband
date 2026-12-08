@@ -8,9 +8,19 @@
 use super::*;
 use airband_core::settings::{AgentSettings, Changes, CannotChange, SetSetting, needs_confirm};
 
-/// What was last fetched of each agent's settings, by its id: the roster's change count then, and the settings.
+/// What was last fetched of each agent's settings, by its id: the roster's change count then and whether its
+/// computer ran it, and the settings. Taking one over (or giving it back) changes how its settings change
+/// without changing the count, so that is fetched again too.
 #[derive(Default)]
-pub(crate) struct Fetched(HashMap<String, (u64, AgentSettings)>);
+pub(crate) struct Fetched(HashMap<String, ((u64, bool), AgentSettings)>);
+
+impl Fetched {
+    /// What was fetched of this agent is not as it now is: never fetched, its settings changed, or it was taken
+    /// over or given back since.
+    fn stale(&self, agent: &ChatAgent) -> bool {
+        self.0.get(&agent.id).is_none_or(|(had, _)| *had != (agent.settings, agent.held))
+    }
+}
 
 /// The menu for one agent.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -176,10 +186,10 @@ pub(super) fn due(shared: &Arc<Shared>) {
         let Some(id) = state.focus.agent.clone() else { return };
         let Some(computer) = state.with_agent(&id).filter(|c| c.online) else { return };
         let Some(agent) = computer.agents.iter().find(|a| a.id == id && !a.archived) else { return };
-        let rev = agent.settings;
-        if state.fetched.0.get(&id).is_some_and(|(had, _)| *had == rev) {
+        if !state.fetched.stale(agent) {
             return;
         }
+        let rev = (agent.settings, agent.held);
         (id, rev, computer.radio.clone())
     };
     let (id, rev, radio) = ask;
@@ -202,7 +212,7 @@ impl Desk {
         let now = radio.set_setting(&SetSetting { agent: agent.clone().into(), setting, value, confirmed })?;
         {
             let mut state = self.shared.state.lock().unwrap();
-            let rev = state.everyone().into_iter().find(|a| a.id == agent).map_or(0, |a| a.settings);
+            let rev = state.everyone().into_iter().find(|a| a.id == agent).map_or((0, false), |a| (a.settings, a.held));
             state.fetched.0.insert(agent, (rev, now));
         }
         self.shared.host.changed();
@@ -253,7 +263,7 @@ mod tests {
     use airband_core::settings::{Role, Setting, SettingChoice};
 
     fn agent(archived: bool) -> ChatAgent {
-        ChatAgent { renames: true, gives_back: false, hidden: false, id: "a1".into(), callsign: "shop one".into(), badge: String::new(), group: String::new(), team: "t".into(), room: String::new(), number: String::new(), number_kept: String::new(), named: false, with_team: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: true, terminal: false, ends: true, stops: Some(true), model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new(), taking_over: None, settings: 0, archived, team_key: None, folder_key: None, team_colour: None, numbered_at: None }
+        ChatAgent { renames: true, gives_back: false, hidden: false, reports_to: None, id: "a1".into(), callsign: "shop one".into(), badge: String::new(), group: String::new(), team: "t".into(), room: String::new(), number: String::new(), number_kept: String::new(), named: false, with_team: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: true, terminal: false, ends: true, stops: Some(true), model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new(), taking_over: None, settings: 0, archived, team_key: None, folder_key: None, team_colour: None, numbered_at: None }
     }
     fn settings(changes: Changes) -> AgentSettings {
         let choice = |id: &str, widest: bool| SettingChoice { id: id.into(), name: id.into(), widest };
@@ -319,5 +329,18 @@ mod tests {
     fn a_hidden_agents_menu_follows_it_again_and_nothing_else() {
         let m = menu(&ChatAgent { hidden: true, ..agent(false) }, true, Some(&settings(Changes::Live)), true);
         assert_eq!((m.items, m.archived, m.hidden), (vec![DeskMenuItem::Show], false, true));
+    }
+
+    /// He took over one he had started in a terminal: its settings were fetched as one he only watched ("Take
+    /// over to change"), and its computer's count of changes to them is the same. They are fetched again.
+    #[test]
+    fn settings_are_fetched_again_once_it_is_taken_over() {
+        let mut fetched = Fetched::default();
+        let watched = ChatAgent { held: false, ..agent(false) };
+        assert!(fetched.stale(&watched), "never fetched");
+        fetched.0.insert(watched.id.clone(), ((watched.settings, watched.held), settings(Changes::TakeOver)));
+        assert!(!fetched.stale(&watched), "fetched as it is");
+        assert!(fetched.stale(&ChatAgent { held: true, ..watched.clone() }), "taken over since");
+        assert!(fetched.stale(&ChatAgent { settings: 1, ..watched }), "changed since");
     }
 }

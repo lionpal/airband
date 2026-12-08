@@ -362,8 +362,8 @@ files go, is each tool's adapter's (`Harness::moves`); the work in its folder go
 his branch, index or files, and lands in his copy only as a fast-forward of a clean one, else in a new worktree. An agent sends with `airband send <computer>/<agent>` or
 `airband mcp`; the message is delivered framed as another agent's, and its answer comes back as a task's end.
 The tower keeps the hop limit, per-pair limits and his off switch (`airband peers off`) from its own records. A
-team with no agent running gets a card on his phone first, naming who asked, unless he lets agents start agents
-(a second switch under the first, or `airband peers start on`): then it starts at once and his chat says so.
+team with no agent running gets one started at once, as any agent can start subagents of its own, and his chat
+says so.
 The tower puts `airband mcp` in each coding tool's own settings (`adapters/mcp_servers.rs`, by the shape each
 tool's row gives) whether or not the feature is on; the server lists the tools that ask other computers only
 while it is on, so agents know they can ask.

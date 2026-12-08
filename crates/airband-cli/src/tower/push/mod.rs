@@ -273,6 +273,10 @@ impl Decided {
 /// Decided once: at once when no radio says it is showing the chat, else once each that does has asked for what
 /// follows the line or [`GRACE`] has gone by.
 pub(super) fn consider(app: &Arc<App>, inner: &mut Inner, id: &str) {
+    // a line of an agent that reports to another goes to that one, never to him
+    if crate::tower::engine::reporting::divert(app, inner, id) {
+        return;
+    }
     if !app.push.any() {
         return;
     }

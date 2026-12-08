@@ -155,7 +155,8 @@ async fn a_gate_that_finds_nothing_wakes_nobody_and_one_that_fails_tells_him() {
     assert!(said.contains("exited with 3: nope"), "{said}");
     let quiet = until(|| {
         let l = futures_now(list(&app));
-        l.agents.into_iter().find(|a| a.name == "quiet").and_then(|a| a.triggers.into_iter().find_map(|t| t.runs.first().cloned()))
+        // its run, once its gate has ended (slower on some systems than the others' runs)
+        l.agents.into_iter().find(|a| a.name == "quiet").and_then(|a| a.triggers.into_iter().find_map(|t| t.runs.first().cloned())).filter(|r| !matches!(r.state, RunState::Waiting | RunState::Running))
     })
     .await;
     assert_eq!(quiet.state, RunState::Quiet);
@@ -262,4 +263,162 @@ async fn a_computer_takes_an_agent_over_only_when_those_before_it_are_away_and_g
 
 fn agents_holds(app: &Arc<App>, list: &[String], now: u64) -> bool {
     agents::holds_for_test(app, "lead", list, now)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_an_agent_that_reports_to_another_would_tell_him_goes_to_that_one_and_wakes_nobody() {
+    let (app, ways) = tower("engine-reports", serde_json::json!({}));
+    let (worker, lead) = (agent(&app, "w1"), agent(&app, "l1"));
+    write(&app, "agents/lead.md", &file("lead", &lead, "", "You lead the shop's agents.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "lead", AgentState::Here).await;
+    write(&app, "agents/worker.md", &file("worker", &worker, "reports_to = \"lead\"\n", "You check the inbox.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "worker", AgentState::Here).await;
+    assert_eq!(state_of(&app, "worker").await.reports_to.as_deref(), Some("lead"));
+    until(|| app.read().reporting.get("w1").map(|r| r.lead.clone())).await;
+    assert!(app.read().roster_entries(&Default::default()).iter().any(|r| r.id.as_str() == "w1" && r.reports_to.as_deref() == Some("lead")), "his radio is told who it reports to");
+
+    let said = |id: &str, kind: Kind, words: &str| {
+        let mut inner = app.change();
+        inner.record(Entry { id: id.into(), from: worker.clone(), agent: Some("w1".into()), kind: Some(kind), short: Some(words.into()), full: words.into(), aloud: Aloud::Waiting, ..Entry::default() });
+        push::consider(&app, &mut inner, id);
+    };
+    let events = |topic: &str| futures_now(app.db(|s| bus::newest(s, 20))).into_iter().filter(|e| e.topic == topic).collect::<Vec<_>>();
+
+    // a report: not for his ears, and it waits for the lead's next run
+    said("r1", Kind::Report, "Three new stores on the list.");
+    assert!(!app.read().log.iter().find(|e| e.id == "r1").unwrap().aloud.unheard(), "not read out on a call");
+    until(|| events("reports.lead").first().cloned()).await;
+    schedules::tick(&app).await;
+    assert!(ways.0.lock().unwrap().is_empty(), "a report runs nothing by itself");
+    // chatter goes nowhere
+    said("f1", Kind::Fyi, "Looking at the inbox now.");
+
+    // something only he could act on runs the lead at once, with the report that waited
+    said("n1", Kind::NeedsYou, "A merchant asks for a call tomorrow. May I offer 10am?");
+    until(|| events("needs.lead").first().cloned()).await;
+    schedules::tick(&app).await;
+    let words = until(|| ways.0.lock().unwrap().iter().find(|(to, _)| to == "l1").cloned()).await.1;
+    assert!(words.contains("worker: A merchant asks for a call tomorrow") && words.contains("worker: Three new stores on the list."), "{words}");
+    assert!(!words.contains("Looking at the inbox"), "{words}");
+
+    // his own words to it are answered to him, as with any agent
+    app.change().record(Entry { id: "h1".into(), from: HIM.into(), his: true, to_agents: vec!["w1".into()], full: "Anything new?".into(), ..Entry::default() });
+    said("r2", Kind::Report, "Nothing new since this morning.");
+    assert!(app.read().log.iter().find(|e| e.id == "r2").unwrap().aloud.unheard(), "his answer is read out to him");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!events("reports.lead").iter().any(|e| e.text.contains("Nothing new since")), "and does not go to the lead");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_an_agent_ends_a_run_with_is_its_record_and_reaches_him_only_when_it_needs_him_or_is_sent() {
+    let (app, _ways) = tower("engine-record", serde_json::json!({}));
+    let callsign = agent(&app, "a1");
+    write(&app, "agents/inbox.md", &file("inbox", &callsign, "", "You answer the inbox.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "inbox", AgentState::Here).await;
+    let Ran::Started { .. } = run_now(&app, RunNow { name: "inbox".into(), prompt: Some("Look.".into()), from: None }).await else { panic!("not run") };
+    until(|| app.read().run_lines.iter().next().cloned()).await;
+
+    let said = |id: &str, kind: Kind, words: &str| {
+        let mut inner = app.change();
+        inner.record(Entry { id: id.into(), from: callsign.clone(), agent: Some("a1".into()), kind: Some(kind), short: Some(words.into()), full: words.into(), aloud: Aloud::Waiting, ..Entry::default() });
+        push::consider(&app, &mut inner, id);
+    };
+    let unheard = |id: &str| app.read().log.iter().find(|e| e.id == id).unwrap().aloud.unheard();
+    // the end of a run it did on its own: kept, quietly
+    said("r1", Kind::Report, "Nothing needed from you.");
+    assert!(!unheard("r1") && app.read().log.iter().any(|e| e.id == "r1"), "kept in his chat, not read out");
+    // something it needs him for still reaches him
+    said("n1", Kind::NeedsYou, "The merchant wants a call; which day?");
+    assert!(unheard("n1"));
+    // and words it sends him on purpose
+    app.change().meant.insert("m1".into());
+    said("m1", Kind::Report, "Today: three removals filed, one call booked.");
+    assert!(unheard("m1"));
+    // his own words to it are answered to him
+    app.change().record(Entry { id: "h1".into(), from: HIM.into(), his: true, to_agents: vec!["a1".into()], full: "Anything new?".into(), ..Entry::default() });
+    said("r2", Kind::Report, "Nothing new since this morning.");
+    assert!(unheard("r2"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lead_that_manages_others_makes_and_retires_its_own_workers_and_nothing_else_without_his_card() {
+    use airband_core::engine::{SetWorker, WorkerSet};
+    let (app, _ways) = tower("engine-manages", serde_json::json!({}));
+    let lead = agent(&app, "l1");
+    let from = || Some(airband_core::peer::local::Sender { agent: Some("l1".into()), ..Default::default() });
+    write(&app, "agents/lead.md", &file("lead", &lead, "manages = true\n", "You run the shop's team.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "lead", AgentState::Here).await;
+    let worker = |body: &str| Some(format!("+++\nname = \"inbox\"\nsession = \"fresh\"\n{body}[[when]]\nevery = 60\n+++\nYou answer the inbox.\n"));
+
+    // its own worker: written and running, no card
+    let cards = || app.read().log.iter().filter(|e| e.permit.is_some()).count();
+    let before = cards();
+    let set = workers::set(&app, SetWorker { name: "inbox".into(), file: worker("reports_to = \"lead\"\n"), from: from() }).await;
+    assert_eq!(set, WorkerSet::Done { path: "agents/inbox.md".into() });
+    let made = until_state(&app, "inbox", AgentState::Here).await;
+    assert_eq!(made.reports_to.as_deref(), Some("lead"));
+    assert_eq!(cards(), before, "no card for him");
+    assert!(app.read().log.iter().any(|e| e.full.contains("lead made inbox")), "his chat says so");
+
+    // not a worker of its own, not one that would manage others, not from anyone else
+    let refused = |s: WorkerSet| matches!(s, WorkerSet::Refused { .. });
+    assert!(refused(workers::set(&app, SetWorker { name: "inbox".into(), file: worker(""), from: from() }).await), "a worker says whom it reports to");
+    assert!(refused(workers::set(&app, SetWorker { name: "inbox".into(), file: worker("reports_to = \"lead\"\nmanages = true\n"), from: from() }).await));
+    assert!(refused(workers::set(&app, SetWorker { name: "lead".into(), file: worker("reports_to = \"lead\"\n"), from: from() }).await));
+    assert!(refused(workers::set(&app, SetWorker { name: "inbox".into(), file: worker("reports_to = \"lead\"\n"), from: None }).await), "his command line is not the lead");
+
+    // retired: its file goes
+    assert!(!refused(workers::set(&app, SetWorker { name: "inbox".into(), file: None, from: from() }).await));
+    tick(&app).await;
+    assert!(list(&app).await.agents.iter().all(|a| a.name != "inbox"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn his_phone_lists_an_agent_with_its_purpose_and_card_shows_its_file_and_notes_and_pauses_it_without_a_second_card() {
+    let (app, _) = tower("engine-phone", serde_json::json!({}));
+    write(&app, "watchdog/ledger.md", "- promised the shop a reply by Friday\n").await;
+    write(&app, "agents/watchdog.md", &file("watchdog", "keep", "[[when]]\nevery = 120\n", "# Watchdog\n\nYou run the storefront watch for the user.\nYou keep its promises.\n\nMore below.")).await;
+    let asking = state_of(&app, "watchdog").await;
+    assert_eq!(asking.purpose.as_deref(), Some("You run the storefront watch for the user. You keep its promises."));
+    let card = app.read().log.iter().rev().find(|e| e.permit.is_some()).map(|e| e.id.clone()).unwrap();
+    assert_eq!(asking.card.as_deref(), Some(card.as_str()), "the card's line, which his Allow on the page answers");
+    assert!(phone::pause(&app, airband_core::engine::PauseAgent { name: "watchdog".into(), paused: true }).await.is_err(), "a version he has not allowed is not paused for him");
+
+    answer_card(&app, permit::ALLOW, Some(true));
+    let here = until_state(&app, "watchdog", AgentState::Here).await;
+    assert_eq!(here.card, None);
+    let shown = phone::file(&app, "watchdog").await.unwrap();
+    assert!(shown.file.starts_with("+++\nname = \"watchdog\"") && shown.file.contains("More below."), "{}", shown.file);
+    assert_eq!(shown.notes.iter().map(|n| n.path.as_str()).collect::<Vec<_>>(), ["watchdog/ledger.md"]);
+
+    let cards = app.read().log.iter().filter(|e| e.permit.is_some()).count();
+    phone::pause(&app, airband_core::engine::PauseAgent { name: "watchdog".into(), paused: true }).await.unwrap();
+    until_state(&app, "watchdog", AgentState::Paused).await;
+    assert!(app.schedules.with(|k| k.schedules.is_empty()), "nothing of it runs");
+    let written = std::fs::read_to_string(app.engine.dir().join("agents/watchdog.md")).unwrap();
+    assert!(written.contains("paused = true\n") && written.find("paused").unwrap() < written.find("[[when]]").unwrap(), "{written}");
+    phone::pause(&app, airband_core::engine::PauseAgent { name: "watchdog".into(), paused: false }).await.unwrap();
+    until_state(&app, "watchdog", AgentState::Here).await;
+    assert_eq!(app.read().log.iter().filter(|e| e.permit.is_some()).count(), cards, "no card was put to him for his own change");
+    assert!(!std::fs::read_to_string(app.engine.dir().join("agents/watchdog.md")).unwrap().contains("paused"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_defined_in_memory_is_reached_by_its_name_there_whatever_its_session_is_called() {
+    let (app, ways) = tower("engine-named", serde_json::json!({ "peers_on": true }));
+    let lead = agent(&app, "a1");
+    agent(&app, "a2");
+    write(&app, "agents/watchdog.md", &file("watchdog", &lead, "", "You lead.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "watchdog", AgentState::Here).await;
+    assert_ne!(lead, "watchdog", "its session is called something else");
+    let ask = |to: &str| airband_core::peer::local::Send { from: airband_core::peer::local::Sender { held: None, agent: Some("a2".into()), ancestors: Vec::new() }, to: airband_core::peer::Address::anywhere(to), text: "Which list goes out tonight?".into(), thread: None, start: false, files: Vec::new(), reason: None, secret: false };
+    let sent = crate::tower::peers::outbound::send(&app, ask("watchdog")).await;
+    assert_eq!(sent.note.refused, None, "{sent:?}");
+    let given = until(|| ways.0.lock().unwrap().iter().find(|(id, words)| id == "a1" && words.contains("Which list goes out tonight?")).cloned()).await;
+    assert_eq!(given.0, "a1");
 }

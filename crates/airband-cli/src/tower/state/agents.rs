@@ -101,6 +101,11 @@ impl Inner {
         let lately = |at: u64| at != 0 && now.saturating_sub(at) < ACTIVE_FOR_MS;
         // stopped on a choice of its tool's at the keyboard, which was on his phone: it waits on him there, however
         // its line now reads, until its tool shows it has moved on
+        // one the tower runs has no keyboard anyone sees: stopped on a request his phone no longer offers, it is
+        // stuck, however much its turn or its open call say it is at work
+        if self.stuck_on_a_closed_request(s, now) {
+            return AgentState::Stalled;
+        }
         if s.at_keyboard.is_some() {
             return AgentState::Asking;
         }
@@ -131,6 +136,20 @@ impl Inner {
             Some(e) if e.kind == Some(Kind::Stalled) => AgentState::Stalled,
             _ => AgentState::Idle,
         }
+    }
+    /// Whether an agent the tower runs itself is stopped on a request of its own that closed with no answer from
+    /// him: the last thing it said (or the notice that says so), with nothing heard from it since. Its own prompt for it is on no screen
+    /// anyone sees, so nothing answers it there; an answer he gave, or one its tool settled itself, is not this.
+    pub(in crate::tower) fn stuck_on_a_closed_request(&self, s: &Session, now: u64) -> bool {
+        if s.agent.deliver != Some(Deliver::Held) {
+            return false;
+        }
+        let Some(e) = self.last_said(&s.agent.id) else { return false };
+        // what it asked, closed unanswered; or the line that told him it is stuck on it
+        let unanswered = e.kind == Some(Kind::Stalled) && e.notice || e.leave.as_ref().and_then(|r| r.ended).is_some_and(|how| matches!(how, airband_core::radio::RequestEnded::AtKeyboard | airband_core::radio::RequestEnded::Gone | airband_core::radio::RequestEnded::TowerRestarted));
+        // heard from since, a minute or more after: it went on
+        let went_on = s.active_at > e.at + 60_000 && now.saturating_sub(s.active_at) < ACTIVE_FOR_MS;
+        unanswered && !went_on
     }
     /// A number that changes when anything a radio shows about the agents does: who is there, what each is
     /// called, its state, what it is doing.
@@ -165,11 +184,11 @@ impl Inner {
             Some(_) => Reach::Reaches,
             None => Reach::NoWayIn { take_over: crate::tower::held::can_take_over(self, s, &holding.carried) },
         };
-        self.sessions.iter().map(|s| (s, self.state_of(s, &open))).map(|(s, state)| RosterEntry { reach: reach(s), id: s.agent.id.as_str().into(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), waiting: s.waiting, state, subagents: self.subagents_at(s, state, now_ms()), doing: s.doing.clone().filter(|_| state == AgentState::Working), held: s.agent.deliver == Some(Deliver::Held), terminal: matches!(s.agent.deliver, Some(Deliver::Keys { .. } | Deliver::Socket { .. })), ends: match &s.agent.deliver { Some(Deliver::Held) => true, Some(Deliver::Harness { name, .. }) => crate::adapters::puts_away(name), _ => false }, model: s.model.clone(), effort: s.effort.clone(), commands: s.tool_commands_rev.now(), tasks: s.tasks.clone(), stops: Some(crate::tower::held::stops(self, s, holding).is_ok()), taking_over: self.taking_over.get(&s.agent.id).cloned(), gives_back: Some(crate::tower::held::gives_back(self, holding, s)), settings: s.settings_rev.now(), archived: s.archived, hidden: self.is_hidden(Some(&s.agent.id)), renames: Some(true), takes_over: Some(s.agent.deliver.is_some() && crate::tower::held::can_take_over(self, s, &holding.carried)), team_key: self.key_of(&s.team).cloned(), folder_key: s.agent.cwd.as_deref().and_then(|c| self.disk.project_key(c)), team_colour: self.colour_of(&s.team), numbered_at: s.callsign.numbered().then_some(s.numbered_at).flatten() })
+        self.sessions.iter().map(|s| (s, self.state_of(s, &open))).map(|(s, state)| RosterEntry { reach: reach(s), id: s.agent.id.as_str().into(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), waiting: s.waiting, state, subagents: self.subagents_at(s, state, now_ms()), doing: s.doing.clone().filter(|_| state == AgentState::Working), held: s.agent.deliver == Some(Deliver::Held), terminal: matches!(s.agent.deliver, Some(Deliver::Keys { .. } | Deliver::Socket { .. })), ends: match &s.agent.deliver { Some(Deliver::Held) => true, Some(Deliver::Harness { name, .. }) => crate::adapters::puts_away(name), _ => false }, model: s.model.clone(), effort: s.effort.clone(), commands: s.tool_commands_rev.now(), tasks: s.tasks.clone(), stops: Some(crate::tower::held::stops(self, s, holding).is_ok()), taking_over: self.taking_over.get(&s.agent.id).cloned(), gives_back: Some(crate::tower::held::gives_back(self, holding, s)), settings: s.settings_rev.now(), archived: s.archived, hidden: self.is_hidden(Some(&s.agent.id)), renames: Some(true), takes_over: Some(s.agent.deliver.is_some() && crate::tower::held::can_take_over(self, s, &holding.carried)), team_key: self.key_of(&s.team).cloned(), folder_key: s.agent.cwd.as_deref().and_then(|c| self.disk.project_key(c)), team_colour: self.colour_of(&s.team), numbered_at: s.callsign.numbered().then_some(s.numbered_at).flatten(), reports_to: self.reporting.get(s.agent.id.as_str()).map(|r| r.lead.clone()) })
             // and the ones he put away that have ended since: listed for him to find, and nothing more
-            .chain(self.archived.iter().filter(|a| self.find(&a.id).is_none()).map(|a| RosterEntry { reach: Reach::NoWayIn { take_over: false }, id: a.id.as_str().into(), callsign: a.callsign.clone(), team: a.team.clone(), harness: a.harness.clone(), waiting: false, state: AgentState::Idle, subagents: 0, doing: None, held: false, terminal: false, ends: false, model: a.model.clone(), effort: None, commands: 0, tasks: Vec::new(), stops: Some(false), taking_over: None, gives_back: Some(false), settings: 0, archived: true, hidden: false, renames: Some(false), takes_over: None, team_key: self.key_of(&a.team).cloned(), folder_key: None, team_colour: self.colour_of(&a.team), numbered_at: None }))
+            .chain(self.archived.iter().filter(|a| self.find(&a.id).is_none()).map(|a| RosterEntry { reach: Reach::NoWayIn { take_over: false }, id: a.id.as_str().into(), callsign: a.callsign.clone(), team: a.team.clone(), harness: a.harness.clone(), waiting: false, state: AgentState::Idle, subagents: 0, doing: None, held: false, terminal: false, ends: false, model: a.model.clone(), effort: None, commands: 0, tasks: Vec::new(), stops: Some(false), taking_over: None, gives_back: Some(false), settings: 0, archived: true, hidden: false, renames: Some(false), takes_over: None, team_key: self.key_of(&a.team).cloned(), folder_key: None, team_colour: self.colour_of(&a.team), numbered_at: None, reports_to: None }))
             // and the ones he hid that have ended since: listed so he can follow them again
-            .chain(self.hidden.iter().filter(|a| self.find(&a.id).is_none() && !self.is_archived(Some(&a.id))).map(|a| RosterEntry { reach: Reach::NoWayIn { take_over: false }, id: a.id.as_str().into(), callsign: a.callsign.clone(), team: a.team.clone(), harness: a.harness.clone(), waiting: false, state: AgentState::Idle, subagents: 0, doing: None, held: false, terminal: false, ends: false, model: a.model.clone(), effort: None, commands: 0, tasks: Vec::new(), stops: Some(false), taking_over: None, gives_back: Some(false), settings: 0, archived: false, hidden: true, renames: Some(false), takes_over: None, team_key: self.key_of(&a.team).cloned(), folder_key: None, team_colour: self.colour_of(&a.team), numbered_at: None }))
+            .chain(self.hidden.iter().filter(|a| self.find(&a.id).is_none() && !self.is_archived(Some(&a.id))).map(|a| RosterEntry { reach: Reach::NoWayIn { take_over: false }, id: a.id.as_str().into(), callsign: a.callsign.clone(), team: a.team.clone(), harness: a.harness.clone(), waiting: false, state: AgentState::Idle, subagents: 0, doing: None, held: false, terminal: false, ends: false, model: a.model.clone(), effort: None, commands: 0, tasks: Vec::new(), stops: Some(false), taking_over: None, gives_back: Some(false), settings: 0, archived: false, hidden: true, renames: Some(false), takes_over: None, team_key: self.key_of(&a.team).cloned(), folder_key: None, team_colour: self.colour_of(&a.team), numbered_at: None, reports_to: None }))
             .collect()
     }
     /// Put an agent away (`archived`), or bring it back. One that is on the radio is marked; it is also kept

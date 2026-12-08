@@ -95,6 +95,10 @@ pub(super) enum Found {
 pub(super) fn find(inner: &Inner, named: &str) -> Found {
     use airband_core::routing::{self, Listed};
     let named = named.trim().to_lowercase();
+    // an agent defined in memory, by its name there: the session it runs in, whatever that is called
+    if let Some(id) = inner.engine_names.get(&named).filter(|id| inner.sessions.iter().any(|s| s.agent.id == **id)) {
+        return Found::Agent(id.clone());
+    }
     let listed: Vec<Listed> = inner.sessions.iter().map(|s| Listed { id: s.agent.id.clone(), team: s.team.as_str().to_string(), shown: inner.called(s).shown, callsign: s.callsign.clone() }).collect();
     let names = |ids: &[&Listed]| ids.iter().map(|l| l.shown.clone()).collect::<Vec<_>>();
     match routing::agent_called(&listed, &named) {
@@ -210,9 +214,8 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
         line_with(&mut inner, &message.message_id, team, &words, peer_line(&thread, agent.as_deref(), false, writer, reader), transfer, Vec::new());
     }
     let callsign = agent.as_ref().and_then(|a| here_name(&app.read(), a));
-    // started by itself when he lets agents start agents; otherwise his card asks him first
-    let by_itself = app.cfg().peers_start;
-    let note = Note { hop: from.hop, agent: callsign, waiting: start.as_ref().filter(|_| !by_itself).map(|_| Waiting::StartCard), ..Note::default() };
+    // agents start agents, as any agent can start subagents of its own: a new one starts at once (`cards`)
+    let note = Note { hop: from.hop, agent: callsign, ..Note::default() };
     log(format!("{}: a message from another computer, task {} ({} characters, hop {}{})", tag(pair), short_id(&id), words.chars().count(), from.hop, files::count(&attached)));
     let t = task_of(&id, &thread, TaskState::Submitted, None, &note);
     app.peers.with(|st| {
@@ -230,11 +233,11 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
                 handed(&app2, &id2, how);
             });
         }
-        (None, Some((place, team))) if attached.is_empty() => cards::start_for(app, &id, cards::Start { place, team, by_itself }, &from, &thread, framed, message.message_id.clone()),
+        (None, Some((place, team))) if attached.is_empty() => cards::start_for(app, &id, cards::Start { place, team }, &from, &thread, framed, message.message_id.clone()),
         (None, Some((place, team))) => {
             app.tasks.now("a message from another computer, with files", async move {
                 let Some(framed) = with_files(&app2, &pair2, &id2, &attached, framed).await else { return };
-                cards::start_for(&app2, &id2, cards::Start { place, team, by_itself }, &from, &thread, framed, message.message_id.clone());
+                cards::start_for(&app2, &id2, cards::Start { place, team }, &from, &thread, framed, message.message_id.clone());
             });
         }
         (None, None) => {}
@@ -252,7 +255,7 @@ async fn with_files(app: &Arc<App>, pair: &str, task: &str, attached: &[airband_
         Ok(kept) => Some(format!("{framed}{}", files::told(&kept, false))),
         Err(why) => {
             log(format!("{}: the files for task {} did not come: {}", tag(pair), short_id(task), airband_core::prose::clip(&why, 120)));
-            handed(app, task, Handed::Failed);
+            handed(app, task, Handed::Failed(format!("the files it carried did not come ({})", airband_core::prose::clip(&why, 200))));
             None
         }
     }
@@ -262,6 +265,11 @@ async fn with_files(app: &Arc<App>, pair: &str, task: &str, attached: &[airband_
 fn task(app: &App, pair: &str, id: &str) -> Result<a2a::Task, RpcError> {
     settle_receipts(app);
     app.peers.look(|st| st.inbound.get(id).filter(|t| t.pair == pair).map(|t| task_of(id, &t.thread, t.state, t.reply.clone(), &t.note))).ok_or_else(|| RpcError::new(ErrorCode::TaskNotFound, "no such task"))
+}
+
+#[cfg(test)]
+pub(super) fn task_for_test(app: &App, pair: &str, id: &str) -> a2a::Task {
+    task(app, pair, id).unwrap()
 }
 
 /// `CancelTask`: one still waiting is taken back; one at work is marked canceled (what the agent has, it has).

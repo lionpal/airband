@@ -11,9 +11,21 @@ pub(super) async fn peer_change(State(app): State<Arc<App>>, Sent(change): Sent<
             app.settings.change(|cfg| cfg.peers_on = on).map_err(no)?;
             log(format!("messages between his computers turned {} from his phone", if on { "on" } else { "off" }));
         }
-        Change::Starts { on } => {
-            app.settings.change(|cfg| cfg.peers_start = on).map_err(no)?;
-            log(format!("agents starting agents turned {} from his phone", if on { "on" } else { "off" }));
+        // a radio from before agents always started agents: its switch is taken, and changes nothing
+        Change::Starts { .. } => log("a radio sent the old switch for agents starting agents, which is always on now"),
+        Change::Engine { on } => {
+            app.settings
+                .change(|cfg| {
+                    cfg.engine_on = on;
+                    if on {
+                        cfg.peers_on = true;
+                    }
+                })
+                .map_err(no)?;
+            log(format!("agent teams turned {} from the phone", if on { "on, with messages between computers" } else { "off" }));
+            if on {
+                crate::tower::engine::tick(&app).await;
+            }
         }
         Change::Moves { on } => {
             app.settings.change(|cfg| cfg.peers_move = on).map_err(no)?;

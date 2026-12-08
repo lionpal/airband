@@ -67,6 +67,8 @@ import AppKit
     @Published var caption: Caption?
     /// A question's keyboard button was tapped: the screen opens the text box for it.
     @Published var typeNow = false
+    /// Words of his he took back before they went: the box takes them, to change and send again.
+    @Published var backInBox: String?
     /// He opened the microphone and has not sent or taken back what he said, as the core says.
     var micOpen: Bool { view.mic == .open }
     /// The microphone is open, as the core says: his own tap opened it, or on a call it opened by itself for his

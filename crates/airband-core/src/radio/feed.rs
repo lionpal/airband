@@ -602,6 +602,11 @@ pub struct RosterEntry {
     /// agent with a name of its own, and from a tower from before it. Added within `airband.radio/9`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub numbered_at: Option<u64>,
+    /// The agent in his memory it reports to, by name (`reports_to` in its file): what it would tell him goes to
+    /// that one, and its lines come quietly, waking nothing. A radio may show it under that one. Nothing for one
+    /// that reports to nobody, and from a tower from before it. Added within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reports_to: Option<String>,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -668,6 +673,11 @@ pub struct Feed {
     /// it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub log: String,
+    /// Added within `airband.radio/9`: agent teams (the engine that runs the agents defined in memory) are on
+    /// at this computer, however they were turned on (`POST peer` `engine`, or `airband engine on`). Left out
+    /// while off, and by a tower from before it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub engine_on: bool,
 }
 
 /// Where something he said stands on its way to the agents it is for. One of four, never two.

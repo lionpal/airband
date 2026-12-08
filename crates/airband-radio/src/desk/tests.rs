@@ -44,7 +44,7 @@ pub(super) fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: 
         failing_since: None,
         reading: None,
         reads_failed: None,
-        agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { renames: true, taking_over: None, settings: 0, archived: false, hidden: false, gives_back: false, id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false, with_team: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, with_team: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new(), team_key: None, folder_key: None, team_colour: None, numbered_at: None }).collect(),
+        agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { renames: true, taking_over: None, settings: 0, archived: false, hidden: false, reports_to: None, gives_back: false, id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false, with_team: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, with_team: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new(), team_key: None, folder_key: None, team_colour: None, numbered_at: None }).collect(),
         open: messages.iter().filter(|m| m.needs_you).map(|m| m.id.clone()).collect(),
         epoch: 0,
         was_waiting: Vec::new(),
@@ -2616,4 +2616,51 @@ fn a_line_he_deletes_leaves_his_chat_on_this_phone_and_stays_gone() {
     // deleted twice is deleted once
     desk.delete_line("lost".into());
     assert!(!shown(&desk).contains(&"lost".to_string()));
+}
+
+/// A worker of an agent team is its lead's: not in a team, the chips or everyone's chat, and not listed with the
+/// ones he put away or hid; its own chat opens with what it said.
+#[test]
+fn a_worker_is_left_out_of_the_list_and_the_chat_and_its_own_chat_opens() {
+    let mut state = two();
+    state.computers[0].agents.iter_mut().filter(|a| a.id == "backoffice login fix").for_each(|a| a.reports_to = Some("shop lead".into()));
+    let desk = desk_of(state);
+    let view = desk.view();
+    assert!(!view.rooms.iter().flat_map(|r| r.members.iter()).any(|m| m.id == "backoffice login fix"));
+    assert!(view.archived.is_empty() && view.hidden.is_empty(), "a worker is neither put away nor hidden");
+    assert!(!view.feed.iter().any(|m| m.id == "d1") && view.feed.iter().any(|m| m.id == "q1"));
+    desk.look(None, Some("backoffice login fix".into()));
+    assert!(desk.view().feed.iter().any(|m| m.id == "d1"));
+}
+
+/// A poke of agents on two computers is one line in his chat, naming the agents on both, once each computer
+/// has it.
+#[test]
+fn a_poke_of_agents_on_two_computers_is_one_line_naming_both() {
+    let mut state = two();
+    let mut on_mini = msg("p1", 20, "you", "shop", false);
+    (on_mini.to, on_mini.to_agents) = (vec!["shop two".into()], vec!["shop two".into()]);
+    let mut on_macbook = msg("p1", 7, "you", "ff", false);
+    (on_macbook.to, on_macbook.to_agents) = (vec!["ff one".into()], vec!["ff one".into()]);
+    state.computers[0].messages.push(on_mini);
+    state.computers[1].messages.push(on_macbook);
+    let desk = desk_of(state);
+    let lines: Vec<ChatMessage> = desk.view().feed.into_iter().filter(|m| m.id == "p1").collect();
+    assert_eq!(lines.len(), 1, "one line, not one per computer");
+    let mut named = lines[0].to_agents.clone();
+    named.sort();
+    assert_eq!(named, ["ff one", "shop two"]);
+}
+
+/// An agent he hid, opened from the list: its chat shows, with its menu to follow it again.
+#[test]
+fn a_hidden_agent_opened_has_its_menu() {
+    let mut state = two();
+    state.computers[0].agents.iter_mut().filter(|a| a.id == "backoffice login fix").for_each(|a| a.hidden = true);
+    let desk = desk_of(state);
+    desk.look(None, Some("backoffice login fix".into()));
+    let view = desk.view();
+    let menu = view.agent_menu.expect("no menu for a hidden agent opened");
+    assert_eq!(menu.agent, "backoffice login fix");
+    assert_eq!(menu.items, [super::agent_menu::DeskMenuItem::Show]);
 }

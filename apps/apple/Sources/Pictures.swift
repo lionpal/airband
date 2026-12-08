@@ -171,6 +171,8 @@ struct PictureViewer: View {
     @State private var pull: CGFloat = 0
     /// The file of the picture he is drawing on, once he turned the pen on.
     @State private var marking: String?
+    /// The file Save shares: a copy of the one shown, named so the share sheet offers Save Image or Save Video.
+    @State private var saving: URL?
     /// How far he has dragged the pictures sideways, and how wide one is: a phone's pages.
     @State private var slide: CGFloat = 0
     @State private var width: CGFloat = 0
@@ -182,6 +184,15 @@ struct PictureViewer: View {
         return p
     }
 
+    /// The file of the picture or video shown, once it is on the phone: what Save gives the share sheet.
+    private var shownFile: String? {
+        guard let p = m.pictures.first(where: { $0.id == start }) else { return nil }
+        if let video = p.video {
+            if case .here(let path) = model.view.videos[video.id] { return path }
+            return nil
+        }
+        return model.pictureFile(p)
+    }
     /// Which of the message's pictures is shown, for VoiceOver and the UI test: "2 of 4".
     private var place: String {
         "\(index + 1) of \(m.pictures.count)"
@@ -224,6 +235,11 @@ struct PictureViewer: View {
     private var viewer: some View {
         VStack(spacing: 0) {
             ViewerTopBar(close: { dismiss() }) {
+                // to his photos, his files, or anywhere the share sheet goes
+                if let saving {
+                    ShareLink(item: saving) { ViewerGlyph(symbol: "square.and.arrow.down") }
+                        .buttonStyle(.plain).accessibilityLabel("Save").accessibilityIdentifier("viewer-save").tip("Save")
+                }
                 if let drawable {
                     Button { marking = model.pictureFile(drawable) } label: { ViewerGlyph(symbol: "pencil.tip") }
                         .buttonStyle(.plain).accessibilityLabel("Draw").tip("Draw")
@@ -234,6 +250,7 @@ struct PictureViewer: View {
             ViewerReplyBar(reply: ViewerReply(to: m) { way, _ in reply(way) }, dots: m.pictures.count > 1 ? (m.pictures.count, index) : nil)
                 .opacity(1 - away)
         }
+        .task(id: shownFile) { saving = shownFile.flatMap { SavedCopy.url(for: $0) } }
         .presentationBackground(.clear)
         // on a Mac, Escape closes it
         .closesOnEscape { dismiss() }
@@ -696,5 +713,43 @@ struct LinkRow: View {
                 }
             }
         }
+    }
+}
+
+/// A copy of a picture or video, named with what it is, for the share sheet. The phone keeps fetched ones
+/// under names of its own, and without the right extension the sheet offers no Save Image or Save Video.
+enum SavedCopy {
+    static func url(for path: String) -> URL? {
+        let from = URL(fileURLWithPath: path)
+        guard FileManager.default.fileExists(atPath: path) else { return nil }
+        let known = ["jpg", "jpeg", "png", "heic", "gif", "webp", "mp4", "mov", "m4v"]
+        if known.contains(from.pathExtension.lowercased()) { return from }
+        guard let ext = kind(of: from) else { return from }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("saving", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let to = dir.appendingPathComponent(from.deletingPathExtension().lastPathComponent).appendingPathExtension(ext)
+        if !FileManager.default.fileExists(atPath: to.path) {
+            // a hard link where it can, a copy where it cannot
+            if (try? FileManager.default.linkItem(at: from, to: to)) == nil { try? FileManager.default.copyItem(at: from, to: to) }
+        }
+        return FileManager.default.fileExists(atPath: to.path) ? to : from
+    }
+
+    /// What the file is, from its first bytes.
+    private static func kind(of url: URL) -> String? {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? h.close() }
+        let b = [UInt8](h.readData(ofLength: 16))
+        guard b.count >= 12 else { return nil }
+        if b[0] == 0xFF, b[1] == 0xD8 { return "jpg" }
+        if b[0...3] == [0x89, 0x50, 0x4E, 0x47] { return "png" }
+        if b[0...2] == [0x47, 0x49, 0x46] { return "gif" }
+        if b[0...3] == [0x52, 0x49, 0x46, 0x46], b[8...11] == [0x57, 0x45, 0x42, 0x50] { return "webp" }
+        if b[4...7] == [0x66, 0x74, 0x79, 0x70] {
+            let brand = String(decoding: b[8...11], as: UTF8.self)
+            if brand.hasPrefix("hei") || brand.hasPrefix("mif") { return "heic" }
+            return brand == "qt  " ? "mov" : "mp4"
+        }
+        return nil
     }
 }

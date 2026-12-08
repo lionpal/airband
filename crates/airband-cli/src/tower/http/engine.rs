@@ -36,6 +36,11 @@ pub(super) async fn agent_run(State(app): State<Arc<App>>, Sent(ask): Sent<agent
     Ok(Json(super::super::engine::run_now(&app, ask).await))
 }
 
+/// An agent that manages others makes, changes or retires one that reports to it.
+pub(super) async fn worker_set(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::SetWorker>) -> Answer<agent::at::SetWorker> {
+    Ok(Json(super::super::engine::workers::set(&app, ask).await))
+}
+
 /// An agent puts a question to him: answered at once with the question as kept.
 pub(super) async fn question_ask(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::Ask>) -> Answer<agent::at::Ask> {
     Ok(Json(super::super::schedules::ask(&app, ask).await))
@@ -44,4 +49,20 @@ pub(super) async fn question_ask(State(app): State<Arc<App>>, Sent(ask): Sent<ag
 /// Where a question stands, and his answer.
 pub(super) async fn question_asked(State(app): State<Arc<App>>, Path(id): Path<String>) -> Answer<agent::at::Asked> {
     super::super::schedules::asked(&app, &id).await.map(Json).ok_or(No(Refusal::Gone))
+}
+
+/// The agents defined in memory, for his phone.
+pub(super) async fn phone_agents(State(app): State<Arc<App>>) -> Answer<at::Agents> {
+    Ok(Json(super::super::engine::list(&app).await))
+}
+
+/// One agent's file, whole, and its notes, for his phone.
+pub(super) async fn phone_agent_file(State(app): State<Arc<App>>, Ask(q): Ask<at::AgentFile>) -> Answer<at::AgentFile> {
+    super::super::engine::phone::file(&app, &q.name).await.map(Json).map_err(no)
+}
+
+/// He paused an agent defined in memory, or let it run again.
+pub(super) async fn phone_agent_pause(State(app): State<Arc<App>>, Sent(ask): Sent<at::PauseAgent>) -> Answer<at::PauseAgent> {
+    super::super::engine::phone::pause(&app, ask).await.map_err(no)?;
+    done()
 }

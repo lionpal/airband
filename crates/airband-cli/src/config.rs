@@ -104,12 +104,6 @@ pub(crate) struct Config {
     /// off, it is introduced to nothing, opens no channel to another computer, and answers none.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) peers_on: bool,
-    /// Agents starting agents, an experimental setting that goes with messages between computers: on, a message
-    /// from another of his computers for a team with no agent running here starts one with his usual launcher,
-    /// and a line in his chat says so; off (as on a new install), a card on his phone asks him first. By his
-    /// switch on the phone, under the first, or `airband peers start on|off`.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) peers_start: bool,
     /// Giving sessions away, an experimental setting that goes with messages between computers: on, another of
     /// his computers may ask for one of this computer's agents and carry its session on there, after which it
     /// ends here (`airband move`, `peers::moving`). Off (as on a new install), every such request is refused. By
@@ -324,7 +318,7 @@ impl PairedRadio {
 
 impl std::fmt::Debug for Config {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Config").field("port", &self.port).field("station", &self.station).field("relay", &self.relay).field("pairings", &self.pairings).field("peers", &self.peers).field("peers_on", &self.peers_on).field("peers_start", &self.peers_start).field("peers_move", &self.peers_move).finish_non_exhaustive()
+        f.debug_struct("Config").field("port", &self.port).field("station", &self.station).field("relay", &self.relay).field("pairings", &self.pairings).field("peers", &self.peers).field("peers_on", &self.peers_on).field("peers_move", &self.peers_move).finish_non_exhaustive()
     }
 }
 impl std::fmt::Debug for StoredKey {

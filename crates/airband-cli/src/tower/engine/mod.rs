@@ -13,9 +13,12 @@ use super::*;
 use airband_core::engine::{AgentListed, EngineListed, Event, Found, Lease, Ran, Recalled, RunNow};
 
 pub(super) mod agents;
+pub(super) mod phone;
 pub(super) mod bus;
 pub(super) mod memory;
+pub(super) mod reporting;
 pub(super) mod sync;
+pub(super) mod workers;
 
 /// What an agent is told while the engine is off here.
 pub(crate) const OFF: &str = "The engine is off on this computer. The user turns it on with: airband engine on";
@@ -41,6 +44,8 @@ pub(super) struct Kept {
     mine: HashMap<String, Lease>,
     /// Each file put to him on a card, by path: the digest asked about, and when to ask again if unanswered.
     asking: HashMap<String, (String, Option<u64>)>,
+    /// The card open now for each file, by path: the digest it asks about, and its line in his chat.
+    cards: HashMap<String, (String, String)>,
     /// The agents as last read.
     listed: Vec<AgentListed>,
     /// A telling of his other computers is on its way.

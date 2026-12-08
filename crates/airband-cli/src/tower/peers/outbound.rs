@@ -467,12 +467,16 @@ async fn where_to(app: &Arc<App>, cfg: &config::Config, station: &str, asker: &s
     }
 }
 
-/// The agents here that `named` (lowercase) finds, but the one asking, by callsign: those it names, or else those
-/// of the team it names (by their callsigns or the team's name). And every agent here but the one asking.
+/// The agents here that `named` (lowercase) finds, but the one asking: the agent defined in memory of that name,
+/// else by callsign: those it names, or else those of the team it names (by their callsigns or the team's name). And every agent here but the one asking.
 fn here_called(inner: &Inner, named: &str, asker: &str) -> (Vec<(String, String)>, Vec<String>) {
     let others: Vec<&Session> = inner.sessions.iter().filter(|s| s.agent.id != asker).collect();
     let all = others.iter().map(|s| s.callsign.text()).collect();
     let found = |s: &&Session| (s.agent.id.clone(), s.callsign.text());
+    // an agent defined in memory, by its name there: the session it runs in, whatever that is called
+    if let Some(s) = inner.engine_names.get(named).and_then(|id| others.iter().find(|s| s.agent.id == *id)) {
+        return (vec![found(s)], all);
+    }
     let by_name: Vec<(String, String)> = others.iter().filter(|s| inner.called(s).shown == named || s.callsign.text() == named).map(found).collect();
     if !by_name.is_empty() {
         return (by_name, all);

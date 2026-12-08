@@ -99,14 +99,18 @@ pub enum Change {
     /// computer before any introduction, and again whenever he changes it. Off, a computer is introduced to
     /// nothing and answers no other.
     Switch { on: bool },
-    /// His switch for agents starting agents (experimental, off until he turns it on): on, a message for a team
-    /// with no agent running here starts one with his usual launcher, and a line in his chat says so; off, a card
-    /// on his phone asks him first. A tower that does not know it refuses it, and asks as before.
+    /// The old switch for agents starting agents, from a radio before they always could: taken, and changes
+    /// nothing.
     Starts { on: bool },
     /// His switch for giving sessions away (experimental, off until he turns it on): on, another of his computers
     /// may take one of this computer's agents and carry its session on there ([`moving`]). A tower that does not
     /// know it refuses it, and gives none away.
     Moves { on: bool },
+    /// His switch for agent teams (experimental, off until he turns it on): the engine that runs the agents
+    /// defined in memory ([`crate::engine`]), as `airband engine on|off` sets it. On turns on messages between
+    /// his computers too, which it stands on, and off leaves them as they are. A tower that does not know it
+    /// refuses it.
+    Engine { on: bool },
     Introduce(Introduction),
     /// The pair this tower knows by [`pair_of`] is over: both its channels close.
     Stop { pair: String },

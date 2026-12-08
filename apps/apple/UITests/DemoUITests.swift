@@ -633,6 +633,7 @@ final class AgentPictureUITests: DemoTestCase {
         shot("viewer agent picture")
         clear(app.buttons["Close"], of: viewer, "Close")
         clear(app.buttons["Draw"], of: viewer, "the pen")
+        clear(app.buttons["viewer-save"], of: viewer, "Save")
         clear(app.buttons["viewer-mic"], of: viewer, "the microphone")
         clear(app.buttons["viewer-type"], of: viewer, "the keyboard")
         // the keyboard is to the right of the microphone, on its row

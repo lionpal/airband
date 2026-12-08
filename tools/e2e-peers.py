@@ -9,12 +9,11 @@ stand-in agents on `command` delivery (tools/stand_ins/agent.py).
 It covers: the introduction (a radio of the newest version, over the route a phone uses), a message sent with
 `airband send` and its answer read with `airband task --wait`, an answer delivered back to the agent that asked,
 the agents' cards (`airband peers`, this computer's first), an agent asking an agent on its own computer through
-the MCP server (and a name two agents answer to sending nothing), a message for a team with no agent running (a card on the phone that names
-who asked; he denies it, or the asker cancels it), a loop of agents stopped at the hop limit, a thread paused at
+the MCP server (and a name two agents answer to sending nothing), a message for a team with no agent running (an agent started there at
+once, with a line in his chat and no card; and `start_agent` through the MCP server; a radio's old switch for it
+changes nothing), a loop of agents stopped at the hop limit, a thread paused at
 its limit, his off switch on either computer, a peer key that reaches no radio route, airband's MCP server put in
-each coding tool's own settings in the throwaway home while it is on (and taken out exactly when off), agents
-starting agents (his second switch: started at once with a line in his chat, no card; and `start_agent` through
-the MCP server those settings name), files between agents (one sent with `send_to_agent`, kept in the task's own
+each coding tool's own settings in the throwaway home while it is on (and taken out exactly when off), files between agents (one sent with `send_to_agent`, kept in the task's own
 folder there; one sent back with an answer by `attach_to_answer`; no more than eight and none too large; a secret
 file refused without a reason, held on his card with one, which the other computer cannot answer, sent once he
 allows it and kept for its owner alone, and asked again the next time), and that neither the
@@ -394,51 +393,14 @@ with Suite("peers-e2e") as s:
         win.run("report", "--id", "gone", "--harness", "script", "--cwd", empty, "signoff")
         s.must("the team is there with nobody in it", r.returncode == 0 and until(lambda: not any(a.get("id") == "gone" for a in win.roster()), 10), win.roster())
         before = {m["id"] for m in win.messages()}
-        cards = lambda: [m for m in win.messages() if m.get("permission") and m.get("open") and m["id"] not in before]
-        asked = send(mac, "m1", "win/empty", "Start on the docs")
-        s.check("the task waits on a card on his phone", asked.get("note", {}).get("waiting") == "start_card", asked)
-        s.must("a card is put to him", until(cards, 15), win.messages()[-3:])
-        card = cards()[0]
-        s.check("it names the computer and the agent that asked, and only Allow or Deny", card.get("from") == "mac · shop one" and card.get("options") == ["Allow", "Deny"], card)
-        reply = win.utter("Deny", re=card["id"], act={"kind": "verdict", "allow": False})
-        s.check("he denies it from his phone", reply is not None, reply)
-        ended = task(mac, asked["id"], wait=True)
-        s.check("the task ends rejected, not started", ended.get("state") == "TASK_STATE_REJECTED" and refused(ended) == {"refused": "not_started"}, ended)
-
-        before = {m["id"] for m in win.messages()}
-        asked = send(mac, "m1", "win/empty", "Start on the tests")
-        s.must("another card is put to him", until(cards, 15))
-        card = cards()[0]
-        r = mac.run("cancel", asked["id"], "--json")
-        s.check("the agent that asked takes it back", r.returncode == 0 and json.loads(r.stdout).get("state") == "TASK_STATE_CANCELED", r.stdout + r.stderr)
-        s.check("and the card on his phone closes", until(lambda: not any(m["id"] == card["id"] and m.get("open") for m in win.messages()), 10))
-
-        before = {m["id"] for m in win.messages()}
         asked = send(mac, "m1", "win/empty", "Start on the changelog")
-        s.must("a third card is put to him", until(cards, 15))
-        reply = win.utter("Allow", re=cards()[0]["id"], act={"kind": "verdict", "allow": True})
-        s.check("he allows it from his phone", reply is not None, reply)
-        s.check("an agent is started there and given the message", until(lambda: any(g["heard"].strip().splitlines()[-1] == "Start on the changelog" for g in given(started_got)), 30), given(started_got))
-        ended = task(mac, asked["id"], wait=True)
-        s.check("its answer ends the task", ended.get("state") == "TASK_STATE_COMPLETED" and ended.get("reply") == answer_of("Start on the changelog"), ended)
-
-    with s.section("He lets agents start agents"):
-        s.check("off until he turns it on", (win.status() or {}).get("peers_start") is False)
-        code, body = win.http("POST", wire.path("Peer"), {"change": "starts", "on": True})
-        s.must("win takes his second switch", code == 200 and (win.status() or {}).get("peers_start") is True, (code, body))
-        spare = s.folder("win", "spare")
-        win.run("report", "--id", "gone2", "--harness", "script", "--cwd", spare, "checkin")
-        win.run("report", "--id", "gone2", "--harness", "script", "--cwd", spare, "signoff")
-        s.must("another team with nobody in it", until(lambda: not any(a.get("id") == "gone2" for a in win.roster()), 10))
-        before = {m["id"] for m in win.messages()}
-        asked = send(mac, "m1", "win/spare", "Start on the benchmarks")
-        s.check("the task waits on nothing of his", asked.get("state") != "TASK_STATE_REJECTED" and not asked.get("note", {}).get("waiting"), asked)
-        s.check("an agent is started there at once and given the message", until(lambda: any(g["heard"].strip().splitlines()[-1] == "Start on the benchmarks" for g in given(started_got)), 30), given(started_got))
+        s.check("the task waits on nothing of his: agents start agents, always", asked.get("state") != "TASK_STATE_REJECTED" and not asked.get("note", {}).get("waiting"), asked)
+        s.check("an agent is started there at once and given the message", until(lambda: any(g["heard"].strip().splitlines()[-1] == "Start on the changelog" for g in given(started_got)), 30), given(started_got))
         new = [m for m in win.messages() if m["id"] not in before]
         s.check("no card was put to him", not any(m.get("permission") for m in new), new)
-        s.check("and a line in his chat says it started one, and for whom", any(m.get("from") == "mac · shop one" and m.get("text") == "Started an agent in spare for shop one on mac" for m in new), new)
+        s.check("and a line in his chat says it started one, and for whom", any(m.get("from") == "mac · shop one" and m.get("text") == "Started an agent in empty for shop one on mac" for m in new), new)
         ended = task(mac, asked["id"], wait=True)
-        s.check("its answer ends the task", ended.get("state") == "TASK_STATE_COMPLETED" and ended.get("reply") == answer_of("Start on the benchmarks"), ended)
+        s.check("its answer ends the task", ended.get("state") == "TASK_STATE_COMPLETED" and ended.get("reply") == answer_of("Start on the changelog"), ended)
 
         # start_agent, through the MCP server his Claude Code settings name, as agent m1 asks: a new agent in a team
         # that already has one running (the changelog's)
@@ -449,7 +411,7 @@ with Suite("peers-e2e") as s:
         s.check("and a new agent is started there with its first instruction", until(lambda: any(g["heard"].strip().splitlines()[-1] == "Write the release notes" for g in given(started_got)), 30), given(started_got))
         s.check("said in his chat, with no card", any(m.get("text") == "Started an agent in empty for shop one on mac" for m in win.messages() if m["id"] not in before) and not any(m.get("permission") for m in win.messages() if m["id"] not in before))
         code, body = win.http("POST", wire.path("Peer"), {"change": "starts", "on": False})
-        s.check("he turns it off again", code == 200 and (win.status() or {}).get("peers_start") is False, (code, body))
+        s.check("the old switch from a radio is taken and changes nothing", code == 200 and (win.status() or {}).get("peers_start") is True, (code, body))
 
     with s.section("A loop of agents is stopped at the hop limit"):
         fwd_got = agent(win, "w-fwd", fwd, "forward", "mac/loop")

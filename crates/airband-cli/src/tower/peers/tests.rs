@@ -156,10 +156,14 @@ async fn off_by_default_nothing_is_answered_or_introduced() {
     assert!(app.cfg().peers_on);
     assert_eq!(introduce(intro).await, 200);
     assert_eq!(app.cfg().peers.len(), 2);
-    // agents starting agents is off until his own switch for it, which the phone sends the same way
-    assert!(!app.cfg().peers_start);
-    assert_eq!(introduce(serde_json::json!({ "change": "starts", "on": true })).await, 200);
-    assert!(app.cfg().peers_start);
+    // the old switch for agents starting agents is taken from a radio that still sends it, and changes nothing
+    assert_eq!(introduce(serde_json::json!({ "change": "starts", "on": false })).await, 200);
+    // his switch for agent teams: on turns the engine on, off turns it off and leaves messages between computers on
+    assert!(!app.cfg().engine_on);
+    assert_eq!(introduce(serde_json::json!({ "change": "engine", "on": true })).await, 200);
+    assert!(app.cfg().engine_on && app.cfg().peers_on);
+    assert_eq!(introduce(serde_json::json!({ "change": "engine", "on": false })).await, 200);
+    assert!(!app.cfg().engine_on && app.cfg().peers_on);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -199,44 +203,23 @@ async fn an_agent_the_tower_does_not_know_cannot_send_and_one_past_the_hops_is_s
     assert_eq!(send_local(&app, "a1").await.note.refused, Some(Refused::HopLimit { hop: peer::HOP_MOST + 1 }));
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_message_for_a_team_with_no_agent_puts_a_card_to_him_that_names_who_asked() {
-    let (app, ways) = tower("peer-start");
-    agent(&app, "a1", "/w/shop");
-    // the agent goes: its team stays, with its folder
-    app.change().remove("a1");
-    let t = sent_task(&app, send("shop", 1, WORDS, "th")).await;
-    assert_eq!(t.said_by::<Note>(peer::TEAMMATE).and_then(|n| n.waiting), Some(Waiting::StartCard));
-    let card = app.read().log.iter().rev().find(|e| e.permit.is_some()).cloned().expect("a card");
-    assert_eq!(card.from, "windows · airband one");
-    assert_eq!(card.leave.as_ref().unwrap().line().as_deref(), Some("Wants to start an agent in shop for airband one on windows. Allow?"));
-    // a peer can only ask about the task; the card is his
-    let permit = card.permit.clone().unwrap();
-    assert_eq!(app.read().permits.get(&permit).and_then(|p| p.asker.clone()).as_deref(), Some("windows · airband one"));
-    // he says no: the task ends rejected, and nothing was delivered or started
-    app.change().close_permit(&permit, permit::Ended::Answered { allow: false, reason: String::new(), picked: Vec::new(), on: None });
-    let rejected = || app.peers.look(|st| st.inbound.get(&t.id).map(|t| (t.state, t.note.refused.clone())));
-    until(|| rejected() == Some((TaskState::Rejected, Some(Refused::NotStarted)))).await;
-    assert!(crate::lock::held(&ways.0).is_empty());
-}
-
 /// A program that does nothing and ends at once, on this kind of computer.
 const DOES_NOTHING: &[&str] = if cfg!(windows) { &["cmd", "/c", "exit"] } else { &["true"] };
 
 /// A tower that lets agents start agents, with a usual launcher that hands an agent off, and a team whose agent
 /// has gone, in a folder that is there.
-fn tower_that_starts(name: &str, starts: bool) -> (Arc<App>, Arc<FakeWays>, std::path::PathBuf) {
+fn tower_that_starts(name: &str) -> (Arc<App>, Arc<FakeWays>, std::path::PathBuf) {
     let ways = Arc::new(FakeWays::default());
     let folder = std::env::temp_dir().join(format!("airband-peer-start-{}", config::random_hex(4))).join("shop");
     std::fs::create_dir_all(&folder).unwrap();
-    let settings = serde_json::json!({ "station": "mac", "peers_on": true, "peers_start": starts, "peers": [{ "name": "windows", "side": "a", "secret": SECRET }], "launcher": "mine", "launchers": { "mine": { "harness": "tool-one", "argv": DOES_NOTHING } } });
+    let settings = serde_json::json!({ "station": "mac", "peers_on": true, "peers": [{ "name": "windows", "side": "a", "secret": SECRET }], "launcher": "mine", "launchers": { "mine": { "harness": "tool-one", "argv": DOES_NOTHING } } });
     let app = app_on(name, settings, Arc::new(edges::procs::SystemProcs), Some(ways.clone()));
     (app, ways, folder)
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn with_agents_starting_agents_on_one_is_started_at_once_with_a_line_that_says_so_and_no_card() {
-    let (app, _ways, folder) = tower_that_starts("peer-starts", true);
+async fn an_agent_asked_for_by_another_computer_is_started_at_once_with_a_line_that_says_so_and_no_card() {
+    let (app, _ways, folder) = tower_that_starts("peer-starts");
     agent(&app, "a1", &folder.display().to_string());
     app.change().remove("a1");
     let t = sent_task(&app, send("shop", 2, WORDS, "th")).await;
@@ -252,18 +235,6 @@ async fn with_agents_starting_agents_on_one_is_started_at_once_with_a_line_that_
     // the hop limit still holds before anything starts
     let past = sent_task(&app, send("shop", peer::HOP_MOST + 1, WORDS, "th2")).await;
     assert_eq!(refused_of(&past), Some(Refused::HopLimit { hop: peer::HOP_MOST + 1 }));
-    let _ = std::fs::remove_dir_all(folder.parent().unwrap());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_request_to_start_an_agent_puts_his_card_while_he_has_not_let_agents_start_agents() {
-    let (app, _ways, folder) = tower_that_starts("peer-start-asks", false);
-    // an agent is running in that team: a start asks for a new one all the same, by the team's folder name
-    agent(&app, "a1", &folder.display().to_string());
-    let t = sent_task(&app, send_as("shop", 1, WORDS, "th", true)).await;
-    assert_eq!(t.said_by::<Note>(peer::TEAMMATE).and_then(|n| n.waiting), Some(Waiting::StartCard));
-    let card = app.read().log.iter().rev().find(|e| e.permit.is_some()).cloned().expect("a card");
-    assert_eq!(card.leave.as_ref().unwrap().line().as_deref(), Some("Wants to start an agent in shop for airband one on windows. Allow?"));
     // a team that is not here is refused with the teams there are
     let none = sent_task(&app, send_as("nowhere", 1, WORDS, "th3", true)).await;
     assert!(matches!(refused_of(&none), Some(Refused::NoSuchAgent { names }) if names == ["shop"]));
@@ -304,6 +275,30 @@ async fn an_agents_answer_to_another_computers_agent_is_a_note_never_a_question_
     crate::tower::intake::take(&app, said("e2", "Should I tag 0.9.31?")).unwrap();
     let (kind, between, _) = line("Should I tag 0.9.31?");
     assert_eq!((kind, between), (Some(Kind::NeedsYou), false));
+}
+
+/// airband one asked airband workflow, on the same computer, and its answer came back: airband one's tool let it
+/// in a moment later (a receipt), not at once. The words that end the turn the answer started are for that agent,
+/// so a note between agents, never a question of his; the turn after is its own again.
+#[tokio::test(flavor = "multi_thread")]
+async fn words_after_an_answer_let_in_later_are_a_note_between_agents() {
+    use airband_core::agent::{AgentEvent, Attention, Came, Event};
+    let (app, _ways) = tower("peer-reply-note");
+    agent(&app, "a1", "/w/airband");
+    // the answer to its own message went to its tool, which will say later whether it lets it in
+    app.change().hand("r1", "a1", "airband workflow".into(), &[]);
+    app.peers.with(|st| st.replies.insert("r1".into(), ("a1".into(), Turn::back(1, "th1"))));
+    assert!(!answering(&app, "a1"), "not the peer's while its tool has not let it in");
+    app.change().came("r1", Came::Delivered);
+    assert!(answering(&app, "a1"), "let in: the turn is the peer's");
+    let a1 = app.read().find("a1").unwrap().agent.clone();
+    let said = |id: &str, text: &str| AgentEvent { id: id.into(), ..AgentEvent::new(a1.clone(), Event::Said { text: text.into(), kind: Some(Attention::NeedsYou), turn: None }) };
+    crate::tower::intake::take(&app, said("e1", "When 0.9.38 is on main, tell me the field's name.")).unwrap();
+    let line = |words: &str| app.read().log.iter().find(|e| e.full == words).map(|e| (e.kind, e.answers_peer)).unwrap();
+    assert_eq!(line("When 0.9.38 is on main, tell me the field's name."), (Some(Kind::Fyi), true));
+    // its next turn is its own: a line to him
+    crate::tower::intake::take(&app, said("e2", "Should I tag 0.9.38?")).unwrap();
+    assert_eq!(line("Should I tag 0.9.38?"), (Some(Kind::NeedsYou), false));
 }
 
 pub(super) async fn until(what: impl Fn() -> bool) {
@@ -661,4 +656,20 @@ async fn an_agent_airband_launched_is_on_the_list_another_computer_sees() {
     let there = list.computers.iter().find(|c| c.name == "mbp-ll").and_then(|c| c.agents.clone()).expect("the other computer answered");
     let card = there.iter().find(|c| c.agent == "launched-1").expect("the launched agent is listed");
     assert_eq!(card.team, "airband");
+}
+
+/// A message that could not be given to the agent it was for ends failed with why as its answer, so the computer
+/// that sent it says why, whatever version it is: nothing but this computer's log had it.
+#[tokio::test]
+async fn a_task_that_could_not_be_delivered_answers_why() {
+    let (app, _) = tower("failed-why");
+    let from = airband_core::peer::Teammate { computer: "mac".into(), agent: "a1".into(), callsign: "shop one".into(), hop: 1, to: None, start: false };
+    app.peers.with(|st| {
+        st.inbound.insert("t1".into(), Inbound { pair: pair(), thread: "th".into(), from, words: "hi".into(), message: "m1".into(), agent: None, state: TaskState::Submitted, note: Note::default(), reply: None, receipt: None, permit: None, answer_files: Vec::new(), rev: 0 });
+    });
+    handed(&app, "t1", Handed::Failed("the files it carried did not come (it answered 413)".into()));
+    let t = super::inbound::task_for_test(&app, &pair(), "t1");
+    assert_eq!(t.status.state, TaskState::Failed);
+    let words = t.status.message.expect("an answer that says why").words();
+    assert_eq!(words, "Not delivered: the files it carried did not come (it answered 413).");
 }

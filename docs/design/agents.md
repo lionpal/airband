@@ -24,6 +24,8 @@ home = "mini"                     # the computer it runs on; with none, where th
 also = ["laptop"]                 # those that take it over, in order, while home is away
 harness = "claude-code"           # its coding tool (the usual)
 session = "keep"                  # keep (one session of its own), fresh (a new one each run), or an agent's name
+reports_to = "owner"              # optional: another agent in memory, which gets what this one would tell the user
+manages = true                    # optional: it makes, changes and retires its own workers (set_worker)
 
 [settings]                        # the coding tool's own settings for a session started for it
 model = "sonnet"
@@ -97,9 +99,36 @@ messages (a lead). An agent whose work is one computer's folder, browser or mail
 ## Standing in for the user
 
 The user's judgment is written once, in words, in a lead's charter: what a good reply is, when no email is
-needed, when to ask. A worker's charter can say that its replies go to the lead. The lead decides, and asks the
-user (`ask_user`, a card) only when its charter says to or it is unsure. Its runs and events are the record of
-what it decided. Fixed, whatever a charter says:
+needed, when to ask. The lead decides, and asks the user (`ask_user`, a card) only when its charter says to or it
+is unsure. Its runs and events are the record of what it decided.
+
+A worker's file says whom it works for: `reports_to = "<lead>"`. The tower then routes what the worker would
+tell the user, whatever its tool, since every line an agent says passes through the tower:
+- something only the user could act on (the tower reads each line for that, as it does for any agent) runs the
+  lead at once, on `needs.<lead>`; so does the worker's `ask_user`, which the worker is told went to its lead;
+- its other reports wait for the lead's next run, whatever runs it (`reports.<lead>`);
+- its chatter goes nowhere.
+
+A lead whose file says `manages = true` runs its own team. With `set_worker` it makes, changes and retires the
+agents that report to it, on whatever coding tool and model each job needs, and what it writes runs without a
+card: the user's Allow of the lead's file is the approval, given once. The tower knows which agent asks, so a
+file written into memory any other way waits for the user as always. A lead cannot change its own file, take
+over an agent that reports to another or to nobody, or make a worker that manages others. Each change is a quiet
+line in the user's chat and an `agent.allowed` event, and the user can refuse or remove any of them.
+
+The worker's lines stay in the user's chat, quietly: they wake no phone and are not read out on a call, and the
+roster tells a radio whom each reports to, so it can show workers under their lead. Three things stay the
+user's: a request for leave to do something on their computer, a notice that the agent needs them at its
+keyboard, and the answer to anything the user wrote to the worker themselves. The lead's own messages reach the
+user as any agent's do. Every agent has the two implicit triggers, so any agent can be a lead, and a lead can
+report to another.
+
+Agents reach each other by the names in their files: `send_to_agent` to `watchdog` reaches the session the agent
+`watchdog` runs in on that computer, whatever the session is called, before any callsign or team of that name.
+So a worker reaches its lead, and the lead its workers, by the names the user gave them, even after a lead is
+renamed and starts a new session. On another computer, name the computer too (`mini/watchdog`).
+
+Fixed, whatever a charter says:
 - only the user's Allow on a card lets a version of an agent's file run, and a changed file waits for it again;
 - another agent's words are the user's approval only where the user's own charter for that agent says so; and
 - the user can stop it all: `airband engine off`, or `paused = true` in a file.
@@ -110,12 +139,12 @@ what it decided. Fixed, whatever a charter says:
   questions: `POST /v1/agent/ask`, `GET /v1/agent/ask/{id}`.
 - Between computers: `POST /v1/peer/sync`, on each pair's sealed channel. It works only while messages between
   computers are on, the same switch agents use to ask each other.
-- MCP tools, listed only while the engine is on: `engine`, `run_agent`, `publish_event`, `recall`, `ask_user`,
-  `get_answer`.
+- MCP tools, listed only while the engine is on: `engine`, `run_agent`, `set_worker`, `publish_event`, `recall`,
+  `ask_user`, `get_answer`. `POST /v1/agent/engine/worker` is `set_worker`.
 
 ## Not yet
 
-- Budgets: a hard cap on what an agent may spend in tokens.
-- Showing agents and their runs in the app. For now they show in the chat (cards, run lines, failures) and in
-  `airband engine`.
+- Budgets: a hard cap on what an agent, or a lead and its workers together, may spend in tokens.
+- Showing agents and their runs in the app, and workers grouped under their lead. For now they show in the chat
+  (cards, run lines, failures) and in `airband engine`; a worker's lines are there, quiet.
 - Semantic search beside full-text search.

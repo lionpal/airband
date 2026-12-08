@@ -58,7 +58,7 @@ pub(crate) struct Status {
     /// Messages between his computers turned on here (experimental, off unless he turned it on).
     #[serde(default)]
     pub(crate) peers_on: bool,
-    /// Agents starting agents turned on here: one asked for by another computer starts without a card.
+    /// Agents starting agents: always, now that there is no switch for it. Kept for what reads it.
     #[serde(default)]
     pub(crate) peers_start: bool,
     /// The tasks between his computers, both ways: ids, states and hops, never words.
@@ -358,7 +358,7 @@ impl Status {
             unfound,
             peers,
             peers_on: cfg.peers_on,
-            peers_start: cfg.peers_start,
+            peers_start: true,
             peer_tasks,
         }
     }

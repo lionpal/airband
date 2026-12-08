@@ -48,6 +48,10 @@ pub(super) struct Kept {
     /// The digest of the charter each agent in memory was last told, by its file: told again only when it changes
     /// or its session is new.
     told: HashMap<String, String>,
+    /// What a trigger's gate printed for runs that could not reach its agent (busy, or gone), by the trigger's
+    /// id: told with its next run, which comes soon (`fire::RETRY`), whatever its gate then prints. A gate that
+    /// hands its items over as it prints them loses none.
+    pub(super) carried: HashMap<String, Vec<String>>,
 }
 
 impl Book {
@@ -71,6 +75,8 @@ impl Kept {
         let waiting = self.pending.get(id).is_some_and(|(events, _)| !events.is_empty());
         let next = match &s.when {
             // events that arrived run it, once its last run has ended
+            // reports to a lead run nothing by themselves: they go with its next run
+            When::On { topic } if airband_core::engine::rides_along(topic) => None,
             When::On { .. } => (s.state == ScheduleState::On && waiting && !running).then_some(now),
             _ if s.state == ScheduleState::On => next_time(s, running, now),
             _ => None,
@@ -303,7 +309,17 @@ async fn start_run(app: &Arc<App>, mut s: Schedule, due_at: u64, now: u64) -> Op
     }
     let (events, let_go) = app.schedules.with(|k| {
         k.next.remove(&s.id);
-        k.pending.remove(&s.id).unwrap_or_default()
+        let (mut events, mut let_go) = k.pending.remove(&s.id).unwrap_or_default();
+        // and the reports waiting for this agent, whatever runs it
+        let along: Vec<String> = k.schedules.values().filter(|o| o.id != s.id && o.agent_file.is_some() && o.agent_file == s.agent_file && matches!(&o.when, When::On { topic } if airband_core::engine::rides_along(topic))).map(|o| o.id.clone()).collect();
+        for id in along {
+            if let Some((more, gone)) = k.pending.remove(&id) {
+                events.extend(more);
+                let_go += gone;
+            }
+        }
+        events.sort_by_key(|e| e.at);
+        (events, let_go)
     });
     log(format!("trigger {}: runs{}", short_id(&s.id), if events.is_empty() { String::new() } else { format!(" with {} events", events.len()) }));
     save_run(app, run.clone()).await;
@@ -428,34 +444,58 @@ pub(super) fn turn_ended(app: &Arc<App>, agent: &str, said: Option<&str>, failed
 /// A run that ended is an event, so what waits on its agent's work can go on: `run.done`, with what its agent
 /// said, or `run.failed`, with why.
 fn ended(app: &Arc<App>, r: &Run) {
+    ended_with(app, r, None);
+}
+
+fn ended_with(app: &Arc<App>, r: &Run, printed: Option<&str>) {
     let Some(s) = app.schedules.with(|k| k.schedules.get(&r.schedule).cloned()) else { return };
     let (topic, text) = match r.state {
         RunState::Done => ("run.done", r.said.clone().unwrap_or_default()),
         RunState::Failed => ("run.failed", r.why.clone().unwrap_or_default()),
         _ => return,
     };
-    let text = format!("{} ({}): {text}", s.callsign, s.when.said());
+    let mut text = format!("{} ({}): {text}", s.callsign, s.when.said());
+    if let Some(p) = printed.map(str::trim).filter(|p| !p.is_empty()) {
+        text.push_str(&format!("\nIts check had printed this, which it has not been told yet (it goes with its next run, in a few minutes):\n{p}"));
+    }
+    // a failed run of an agent that reports to another wakes that one, whatever its own triggers are
+    if r.state == RunState::Failed
+        && let Some(lead) = s.agent.as_deref().and_then(|a| app.read().reporting.get(a).map(|r| r.lead.clone()))
+    {
+        crate::tower::engine::bus::tower_says(app, &airband_core::engine::needs_topic(&lead), format!("A run failed. {text}"), Some(&s.callsign));
+    }
     crate::tower::engine::bus::tower_says(app, topic, text, Some(&s.callsign));
 }
 
 /// A run failed: a line in his chat that notifies him, in the team of the agent it was for.
 async fn failed(app: &Arc<App>, r: &Run) {
-    let (name, team) = {
+    failed_with(app, r, None).await;
+}
+
+/// A run failed, with what its gate printed when it had printed something the run could not tell its agent:
+/// that goes with `run.failed`, so whoever oversees it can act on it. One of an agent that reports to another is
+/// told to that one, not to him: his chat has it quietly.
+pub(super) async fn failed_with(app: &Arc<App>, r: &Run, printed: Option<&str>) {
+    let (name, team, reports) = {
         let s = app.schedules.with(|k| k.schedules.get(&r.schedule).cloned());
         let inner = app.read();
-        let team = s.as_ref().and_then(|s| s.agent.as_deref()).and_then(|a| inner.find(a)).map(|s| s.team.clone());
-        (s.map(|s| s.name).unwrap_or_default(), team)
+        let agent = s.as_ref().and_then(|s| s.agent.as_deref());
+        let team = agent.and_then(|a| inner.find(a)).map(|s| s.team.clone());
+        let reports = agent.is_some_and(|a| inner.reporting.contains_key(a));
+        (s.map(|s| s.name).unwrap_or_default(), team, reports)
     };
     let why = r.why.clone().unwrap_or_else(|| "no reason was given".into());
     let said = format!("{name} failed: {why}");
     {
         let mut inner = app.change();
         let id = config::random_hex(8);
-        inner.record(Entry { id: id.clone(), from: name.split(" · ").next().unwrap_or(&name).to_string(), team, kind: Some(Kind::Report), short: Some(said.clone()), full: said, ..Entry::default() });
-        push::consider(app, &mut inner, &id);
+        inner.record(Entry { id: id.clone(), from: name.split(" · ").next().unwrap_or(&name).to_string(), team, kind: Some(if reports { Kind::Fyi } else { Kind::Report }), short: Some(said.clone()), full: said, ..Entry::default() });
+        if !reports {
+            push::consider(app, &mut inner, &id);
+        }
         inner.tell();
     }
-    ended(app, r);
+    ended_with(app, r, printed);
 }
 
 /// Every trigger run here, with its newest runs and when it runs next.

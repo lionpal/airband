@@ -685,11 +685,32 @@ impl State {
                 *kept = at;
             }
         }
+        // his words sent to several computers under one id (a poke, say) went to everyone each copy names: the
+        // one copy shown names them all
+        let mut sent_to: HashMap<String, (Vec<String>, Vec<String>)> = HashMap::new();
+        for m in all.iter().filter(|m| m.his) {
+            let (to, to_agents) = sent_to.entry(m.id.clone()).or_default();
+            for t in &m.to {
+                if !to.contains(t) {
+                    to.push(t.clone());
+                }
+            }
+            for t in &m.to_agents {
+                if !to_agents.contains(t) {
+                    to_agents.push(t.clone());
+                }
+            }
+        }
         let mut at = 0;
         all.retain(|m| {
             at += 1;
             shown.get(&m.id) == Some(&(at - 1))
         });
+        for m in all.iter_mut().filter(|m| m.his) {
+            if let Some((to, to_agents)) = sent_to.remove(&m.id) {
+                (m.to, m.to_agents) = (to, to_agents);
+            }
+        }
         for m in &mut all {
             if let (Some(p), Some((agents, writer))) = (m.peer.as_mut(), peers.remove(&m.id)) {
                 p.agents = agents;

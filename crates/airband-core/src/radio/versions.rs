@@ -28,7 +28,7 @@ impl<T: InVersion> InVersion for Option<T> {
 
 impl InVersion for Feed {
     fn in_version(self, version: u32) -> Self {
-        let Feed { schema: _, rev, messages, roster, seq, quick, station, model, direct, reads, reads_failed, open, roster_rev, answers, reading, log } = self;
+        let Feed { schema: _, rev, messages, roster, seq, quick, station, model, direct, reads, reads_failed, open, roster_rev, answers, reading, log, engine_on } = self;
         Feed {
             // it says the version it is in
             schema: crate::schema::Schema::at(version).unwrap_or_default(),
@@ -49,6 +49,8 @@ impl InVersion for Feed {
             reading: if version >= 9 { reading } else { None },
             // which chat this is: optional, new in 9, which 147 passes over; 8 is never sent what it does not have
             log: if version >= 9 { log } else { String::new() },
+            // agent teams on here: added within 9
+            engine_on: version >= 9 && engine_on,
         }
     }
 }
@@ -109,8 +111,8 @@ impl InVersion for Message {
 
 impl InVersion for RosterEntry {
     fn in_version(self, version: u32) -> Self {
-        let RosterEntry { id, callsign, team, harness, waiting, state, subagents, doing, held, terminal, ends, model, effort, reach, commands, tasks, stops, taking_over, gives_back, settings, archived, hidden, renames, takes_over, team_key, folder_key, team_colour, numbered_at } = self;
-        RosterEntry { id, callsign: callsign.in_version(version), team, harness, waiting, state: state.in_version(version), subagents, doing, held, terminal, ends, model, effort, reach: reach.in_version(version), commands, tasks, stops: if version >= 9 { stops } else { None }, taking_over: if version >= 9 { taking_over } else { None }, gives_back: if version >= 9 { gives_back } else { None }, settings: if version >= 9 { settings } else { 0 }, archived: version >= 9 && archived, hidden: version >= 9 && hidden, renames: if version >= 9 { renames } else { None }, takes_over: if version >= 9 { takes_over } else { None }, team_key: if version >= 9 { team_key } else { None }, folder_key: if version >= 9 { folder_key } else { None }, team_colour: if version >= 9 { team_colour } else { None }, numbered_at: if version >= 9 { numbered_at } else { None } }
+        let RosterEntry { id, callsign, team, harness, waiting, state, subagents, doing, held, terminal, ends, model, effort, reach, commands, tasks, stops, taking_over, gives_back, settings, archived, hidden, renames, takes_over, team_key, folder_key, team_colour, numbered_at, reports_to } = self;
+        RosterEntry { id, callsign: callsign.in_version(version), team, harness, waiting, state: state.in_version(version), subagents, doing, held, terminal, ends, model, effort, reach: reach.in_version(version), commands, tasks, stops: if version >= 9 { stops } else { None }, taking_over: if version >= 9 { taking_over } else { None }, gives_back: if version >= 9 { gives_back } else { None }, settings: if version >= 9 { settings } else { 0 }, archived: version >= 9 && archived, hidden: version >= 9 && hidden, renames: if version >= 9 { renames } else { None }, takes_over: if version >= 9 { takes_over } else { None }, team_key: if version >= 9 { team_key } else { None }, folder_key: if version >= 9 { folder_key } else { None }, team_colour: if version >= 9 { team_colour } else { None }, numbered_at: if version >= 9 { numbered_at } else { None }, reports_to: if version >= 9 { reports_to } else { None } }
     }
 }
 
