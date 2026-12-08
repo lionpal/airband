@@ -8,7 +8,7 @@ struct AgentsPage: View {
     @Environment(\.dismiss) private var dismiss
     @State private var page: DefinedAgents?
     @State private var loading = false
-    /// Why agent teams did not turn off, or what went wrong pausing them all, while it is shown.
+    /// What went wrong pausing them all, while it is shown.
     @State private var wrong: String?
     @State private var working = false
 
@@ -16,16 +16,6 @@ struct AgentsPage: View {
         NavigationStack {
             List {
                 Section {
-                    Toggle("Agent teams", isOn: Binding(get: { model.settings?.engine == true || page?.on == true }, set: { on in
-                        wrong = nil
-                        // off is refused while agents are on: the switch stays on and says which to pause
-                        model.ask("Agent teams did not change.", { try model.desk?.setEngine(on: on) }) { _, failed in
-                            wrong = failed
-                            model.refresh()
-                            Task { try? await Task.sleep(for: .seconds(2)); await load() }
-                        }
-                    }))
-                    .accessibilityIdentifier("agents-page-switch")
                     if let page, page.agents.contains(where: { $0.state == .running }) {
                         Button("Pause all") { all(paused: true) }.disabled(working)
                     } else if let page, page.agents.contains(where: { $0.state == .paused }) {
@@ -62,6 +52,7 @@ struct AgentsPage: View {
                     Section { ProgressView().frame(maxWidth: .infinity) }
                 }
             }
+            .accessibilityIdentifier("agents-page")
             .refreshable { await load() }
             .navigationTitle("Agents")
             #if os(iOS)

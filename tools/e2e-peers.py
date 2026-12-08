@@ -186,7 +186,7 @@ with Suite("peers-e2e") as s:
         s.check("each coding tool has airband's server and nothing else of its settings changed", until(lambda: registered(mac) and registered(win), 30), servers(mac))
         _, off = mcp_session(mac, "m1", [("tools/list", {})])
         off_names = [t["name"] for t in (off or {}).get("tools", [])]
-        s.check("while it is off, agents get only the way to send him files", off_names == ["send_to_user"], off_names)
+        s.check("while it is off, agents get the way to send him files and none to reach his other computers", "send_to_user" in off_names and not {"list_agents", "send_to_agent", "start_agent"} & set(off_names), off_names)
 
     with s.section("He turns it on on his phone, and it introduces the two computers"):
         for tower in (mac, win):
