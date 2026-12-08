@@ -15,6 +15,8 @@ import uniffi.airband_radio.NoticeShown
 import uniffi.airband_radio.NoticeTrouble
 import uniffi.airband_radio.OpenedNotice
 import uniffi.airband_radio.SharedFolder
+import uniffi.airband_radio.noticeCarry
+import uniffi.airband_radio.noticeCarryOf
 import uniffi.airband_radio.openNotice
 import uniffi.airband_radio.pairingLinks
 import java.io.File
@@ -24,8 +26,9 @@ import java.io.File
 /// shown in the few fixed words every notification has, so a message is never missed; a count alone, or what an
 /// older computer sends when a line is no longer news, shows nothing. Each push service's own code hands it here.
 object Notices {
-    /// Which agent a tapped notification opens, in the intent it starts the app with.
-    const val AGENT = "airband.agent"
+    /// What a tapped notification carries for the core, in the intent it starts the app with: the core says
+    /// what the tap opens (`noticeResponse`), as on the iPhone.
+    const val CARRY = "airband.carry"
     private const val ASKS = "asks"
     private const val MESSAGES = "messages"
 
@@ -75,7 +78,7 @@ object Notices {
             .setSilent(quiet)
             .setOnlyAlertOnce(note.replacing)
             .setAutoCancel(true)
-            .setContentIntent(opens(context, note.agent, note.tag.hashCode()))
+            .setContentIntent(opens(context, noticeCarry(noticeCarryOf(note)), note.tag.hashCode()))
             .build()
         manager.notify(note.tag, 0, built)
         return NoticeHow.Opened(note.message, note.buttons, note.permission)
@@ -95,9 +98,9 @@ object Notices {
         context.getSystemService(NotificationManager::class.java).notify("plain", System.currentTimeMillis().toInt(), built)
     }
 
-    private fun opens(context: Context, agent: String?, code: Int): PendingIntent {
+    private fun opens(context: Context, carry: String?, code: Int): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        agent?.let { intent.putExtra(AGENT, it) }
+        carry?.let { intent.putExtra(CARRY, it) }
         return PendingIntent.getActivity(context, code, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 

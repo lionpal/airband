@@ -5,7 +5,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import uniffi.airband_radio.NoticeResponse
 import uniffi.airband_radio.isPairingLink
+import uniffi.airband_radio.noticeResponse
 
 /// The one window: the chat, or the first run until a computer is paired. A pairing link it is opened with is
 /// taken as `airband pair` printed it.
@@ -52,8 +54,17 @@ class MainActivity : ComponentActivity() {
         if (Dev.on && intent?.getBooleanExtra("devMicHint", false) == true) Dev.micHint = true
         // `--es devJoin inviter-asking` (or joiner-checking, joiner-showing...): the demo's pretend adding at that stage
         if (Dev.on) intent?.getStringExtra("devJoin")?.let { radio.desk.demoJoin(it); radio.refresh() }
-        // a notification tapped: the agent it is from
-        intent?.getStringExtra(Notices.AGENT)?.let { radio.choose(it) }
+        // a notification tapped: the core says what it opens. A report or question opens on its message, in its
+        // agent's team, and the list of his agents is closed: it has no part in it
+        intent?.getStringExtra(Notices.CARRY)?.let { carry ->
+            when (val todo = noticeResponse(carry, null, null)) {
+                is NoticeResponse.Open -> { radio.desk.showAgents(false); radio.desk.openMessage(todo.station, todo.message, todo.rev, todo.room, todo.agent, todo.from, todo.words) }
+                is NoticeResponse.Look -> { radio.desk.showAgents(false); radio.desk.look(todo.room, todo.agent) }
+                else -> {}
+            }
+            radio.refresh()
+            intent.removeExtra(Notices.CARRY)
+        }
         val link = intent?.dataString ?: return
         if (isPairingLink(link)) radio.pair(link)
     }
