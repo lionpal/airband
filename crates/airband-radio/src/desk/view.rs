@@ -281,7 +281,7 @@ impl Desk {
             behind
         };
         let rooms = rooms(&state, &agents, &all, &unread_from, &unread_in);
-        let listed = listed(&rooms, &all, state.listed_as.as_deref());
+        let listed = listed(&rooms);
         // the list just opened: the order it is shown in now is the one it keeps while it is open
         let keep: Option<Vec<(String, Vec<String>)>> = (state.agents_open && state.listed_as.is_none()).then(|| listed.iter().map(|r| (r.id.clone(), r.members.iter().map(|m| m.id.clone()).collect())).collect());
         // only for the one agent he is looking at alone: from anywhere else it is never clear whom it stops
@@ -415,28 +415,15 @@ impl Desk {
 /// Each team, in one state for all its agents, with its agents: waiting on him when one of them is (a question
 /// open); otherwise working when one of them is, so a team with anyone at work shows at work; then stopped
 /// without finishing; then done.
-/// The teams for the list of his agents ([`DeskView::listed`]): most recently active first, each agent by the
-/// newest line in the chat from it or to it, and a team by its agent active last; one with no line at all
-/// after those with one, by name. With `kept`, the order the list had when it opened, which stays while it is
-/// open: a team or agent not in it comes after the ones that are, in the order of activity.
-fn listed(rooms: &[DeskRoom], all: &[ChatMessage], kept: Option<&[(String, Vec<String>)]>) -> Vec<DeskRoom> {
-    let last = |id: &str| all.iter().filter(|m| m.agent.as_deref() == Some(id) || (m.his && m.to_agents.iter().any(|a| a == id))).map(|m| m.at).max();
+/// The teams for the list of his agents ([`DeskView::listed`]): teams by name, and each team's agents by name, case
+/// left aside, so nothing moves while he looks for one. (It was by activity, and he lost his place as agents
+/// spoke.)
+fn listed(rooms: &[DeskRoom]) -> Vec<DeskRoom> {
     let mut listed: Vec<DeskRoom> = rooms.to_vec();
-    let mut team_last: HashMap<String, Option<u64>> = HashMap::new();
     for r in listed.iter_mut() {
-        r.members.sort_by_cached_key(|m| (std::cmp::Reverse(last(&m.id)), m.callsign.clone()));
-        team_last.insert(r.id.clone(), r.members.iter().filter_map(|m| last(&m.id)).max());
+        r.members.sort_by_cached_key(|m| (m.callsign.to_lowercase(), m.id.clone()));
     }
-    listed.sort_by_cached_key(|r| (std::cmp::Reverse(team_last[&r.id]), r.name.clone()));
-    if let Some(kept) = kept {
-        let at = |id: &str| kept.iter().position(|(r, _)| r == id).unwrap_or(usize::MAX);
-        // a stable sort: what was not there when it opened keeps its order of activity, after the rest
-        listed.sort_by_key(|r| at(&r.id));
-        for r in listed.iter_mut() {
-            let members = kept.iter().find(|(id, _)| *id == r.id).map(|(_, m)| m.as_slice()).unwrap_or(&[]);
-            r.members.sort_by_key(|m| members.iter().position(|x| *x == m.id).unwrap_or(usize::MAX));
-        }
-    }
+    listed.sort_by_cached_key(|r| (r.name.to_lowercase(), r.id.clone()));
     listed
 }
 

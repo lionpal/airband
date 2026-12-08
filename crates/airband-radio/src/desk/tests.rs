@@ -2392,29 +2392,25 @@ fn words_still_being_tried_say_how_the_tries_go_and_their_line_stays_in_the_chat
     assert!(["fresh", "long"].iter().all(|id| v.feed.iter().any(|m| m.id == *id && m.his && m.sending)), "both are his lines in the chat");
 }
 
-/// The list of his agents: the team active last first, and in it the agent active last first; nothing moves
-/// while the list is open, and the next time it opens it is in the order of activity again.
+/// The list of his agents: teams by name, and each team's agents by name, case left aside; whoever speaks, nothing
+/// moves.
 #[test]
-fn his_agents_are_listed_active_last_first_and_stay_put_while_the_list_is_open() {
+fn his_agents_are_listed_by_name_and_do_not_move_when_one_speaks() {
     let said = |id: &str, at: u64, from: &str| ChatMessage { at, ..msg(id, at, from, "", false) };
     let mut state = State::default();
-    // shop one spoke last of all; ff one before it; shop two and ff two never
-    state.computers.push(station("mini", 1, &[("shop one", "shop"), ("shop two", "shop"), ("ff one", "ff"), ("ff two", "ff")], vec![said("a", 10, "ff one"), said("b", 20, "shop one")]));
+    state.computers.push(station("mini", 1, &[("shop two", "shop"), ("Shop one", "shop"), ("ff two", "ff"), ("ff one", "ff")], vec![said("a", 10, "ff two"), said("b", 20, "shop two")]));
     let desk = desk_of(state);
     let order = |v: &DeskView| v.listed.iter().map(|r| (r.name.clone(), r.members.iter().map(|m| m.callsign.clone()).collect::<Vec<_>>())).collect::<Vec<_>>();
     let pair = |team: &str, members: &[&str]| (team.to_string(), members.iter().map(|m| m.to_string()).collect::<Vec<_>>());
     desk.show_agents(true);
     let open = desk.view();
-    assert_eq!(order(&open), [pair("shop", &["shop one", "shop two"]), pair("ff", &["ff one", "ff two"])]);
-    // the chips keep their own order
-    assert_eq!(open.rooms.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["ff", "shop"]);
-    // ff two speaks while the list is open: nothing moves under his finger
+    assert_eq!(order(&open), [pair("ff", &["ff one", "ff two"]), pair("shop", &["Shop one", "shop two"])]);
+    // ff two speaks: nothing moves, now or the next time the list opens
     desk.shared.state.lock().unwrap().changing().computers[0].messages.push(said("c", 30, "ff two"));
     assert_eq!(order(&desk.view()), order(&open));
-    // opened again, it is in the order of activity
     desk.show_agents(false);
     desk.show_agents(true);
-    assert_eq!(order(&desk.view()), [pair("ff", &["ff two", "ff one"]), pair("shop", &["shop one", "shop two"])]);
+    assert_eq!(order(&desk.view()), order(&open));
 }
 
 #[test]
