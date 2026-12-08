@@ -212,7 +212,7 @@
       }
     },
     "program": "claude",
-    "own_env": { "CLAUDE_CODE_ENTRYPOINT": "airband" },
+    "own_env": { "CLAUDE_CODE_ENTRYPOINT": "airband", "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "1" },
     "accounts_api": "https://api.anthropic.com",
     "accounts_token": "https://platform.claude.com/v1/oauth/token",
     "accounts_profile": "/api/oauth/profile",
