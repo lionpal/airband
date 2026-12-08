@@ -1,4 +1,5 @@
 import PhotosUI
+import UniformTypeIdentifiers
 import SwiftUI
 
 /// An agent defined in memory, as a card: who it is, what it does, how it's doing (docs/design/ux.md, Agent
@@ -70,8 +71,11 @@ struct AgentCard: View {
     @State private var wrong: String?
     @State private var working = false
     @State private var picking: PhotosPickerItem?
-    /// The picture picker is open.
+    /// Where its new picture comes from is being asked: the camera, his photos or his files.
     @State private var choosing = false
+    @State private var fromLibrary = false
+    @State private var fromCamera = false
+    @State private var fromFiles = false
 
     var body: some View {
         List {
@@ -97,9 +101,11 @@ struct AgentCard: View {
             }
             if !agent.may.isEmpty || !agent.asks.isEmpty || !agent.never.isEmpty {
                 Section {
-                    rules("May decide", agent.may.map { ($0, false) })
-                    rules("Asks you", agent.asks.map { ($0, false) })
-                    rules("Never", agent.never.map { ($0.says, $0.kept) })
+                    rules(AgentIDCard.words.may, agent.may.map { ($0, false) })
+                    rules(AgentIDCard.words.asks, agent.asks.map { ($0, false) }, colour: Palette.ask)
+                    rules(AgentIDCard.words.never, agent.never.map { ($0.says, $0.kept) })
+                } header: {
+                    Text("How it works")
                 }
             }
             if agent.reportsTo != nil || !workers.isEmpty {
@@ -147,20 +153,44 @@ struct AgentCard: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .photosPicker(isPresented: $choosing, selection: $picking, matching: .images)
-        .onChange(of: picking) { _, item in if let item { setPicture(item) } }
+        // a tap on its picture: the choice every app gives, then that picker
+        .confirmationDialog("Change \(agent.name)'s picture", isPresented: $choosing, titleVisibility: .hidden) {
+            if UIImagePickerController.isSourceTypeAvailable(.camera) { Button("Take Photo") { fromCamera = true } }
+            Button("Photo Library") { fromLibrary = true }
+            Button("Choose File") { fromFiles = true }
+        }
+        .photosPicker(isPresented: $fromLibrary, selection: $picking, matching: .images)
+        .fullScreenCover(isPresented: $fromCamera) {
+            CameraPicker { taken in
+                fromCamera = false
+                if let taken { setPicture { taken } }
+            }
+            .ignoresSafeArea()
+        }
+        .fileImporter(isPresented: $fromFiles, allowedContentTypes: [.image]) { result in
+            guard case .success(let url) = result else { return }
+            setPicture {
+                let opened = url.startAccessingSecurityScopedResource()
+                defer { if opened { url.stopAccessingSecurityScopedResource() } }
+                return (try? Data(contentsOf: url)).flatMap(UIImage.init(data:))
+            }
+        }
+        .onChange(of: picking) { _, item in
+            guard let item else { return }
+            setPicture { (try? await item.loadTransferable(type: Data.self)).flatMap(UIImage.init(data:)) }
+        }
     }
 
-    @ViewBuilder private func rules(_ title: String, _ lines: [(String, Bool)]) -> some View {
+    @ViewBuilder private func rules(_ title: String, _ lines: [(String, Bool)], colour: Color = Palette.soft) -> some View {
         if !lines.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.soft)
+                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(colour)
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(line.0).font(.system(size: 15))
                         if line.1 {
                             Image(systemName: "lock.fill").font(.system(size: 11)).foregroundStyle(Palette.soft)
-                                .accessibilityLabel("airband enforces this")
+                                .accessibilityLabel(AgentIDCard.words.enforced)
                         }
                     }
                 }
@@ -188,14 +218,14 @@ struct AgentCard: View {
     }
 
     /// The picture he picked, cut square from its middle and made 256 pixels, as a JPEG small enough to send.
-    private func setPicture(_ item: PhotosPickerItem) {
+    private func setPicture(_ read: @escaping () async -> UIImage?) {
         guard let desk = model.desk else { return }
         working = true
         wrong = nil
         let name = agent.name
         Task {
             defer { working = false; picking = nil }
-            guard let data = try? await item.loadTransferable(type: Data.self), let picked = UIImage(data: data), let jpeg = Self.square(picked) else {
+            guard let picked = await read(), let jpeg = Self.square(picked) else {
                 wrong = "That picture could not be read."
                 return
             }
@@ -319,4 +349,27 @@ extension DefinedRun {
 
 extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }
+}
+
+/// The camera, for a picture taken now: what it took, or nothing when he cancels.
+struct CameraPicker: UIViewControllerRepresentable {
+    let done: (UIImage?) -> Void
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.delegate = context.coordinator
+        return picker
+    }
+    func updateUIViewController(_ picker: UIImagePickerController, context: Context) {}
+    func makeCoordinator() -> Coordinator { Coordinator(done: done) }
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let done: (UIImage?) -> Void
+        init(done: @escaping (UIImage?) -> Void) { self.done = done }
+        func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            done(info[.originalImage] as? UIImage)
+        }
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { done(nil) }
+    }
 }
