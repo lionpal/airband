@@ -57,15 +57,9 @@ struct AgentsMenu: View {
         return seen
     }
 
-    /// The workers of agent teams under this agent: a closed line with how many, and them once he opens it.
+    /// The workers of agent teams under this agent, each as a card in one row, so a lead with many stays short.
     @ViewBuilder private func workers(under id: String, colour: UInt8?) -> some View {
-        let mine = model.view.workers.filter { $0.under == id }
-        if !mine.isEmpty {
-            workersHeader(key: id, title: mine.count == 1 ? "1 worker" : "\(mine.count) workers", count: nil, inset: 44)
-            if leadsOpen.contains(id) {
-                ForEach(mine, id: \.id) { w in workerRow(w, colour: colour) }
-            }
-        }
+        ForEach(model.view.workers.filter { $0.under == id }, id: \.id) { w in workerRow(w, colour: colour) }
     }
 
     private func workersHeader(key: String, title: String, count: Int?, inset: CGFloat) -> some View {
@@ -86,10 +80,32 @@ struct AgentsMenu: View {
     }
 
     private func workerRow(_ w: DeskReport, colour: UInt8?) -> some View {
-        row(dot: w.state, title: w.callsign, strong: false, on: model.only == w.id, inset: 44 + CGFloat(max(Int(w.depth), 1) - 1) * 18, colour: colour, badge: w.badge) {
-            model.look(agent: w.id)
+        Button {
+            model.look(agent: model.only == w.id ? nil : w.id)
+            dismiss()
+        } label: {
+            AgentIDCard(card: w.agentCard, colour: colour, state: AgentIDCard.state(w.state), size: .helper)
+                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Palette.signal, lineWidth: 2).opacity(model.only == w.id ? 1 : 0))
         }
+        .buttonStyle(.plain)
+        .padding(.leading, 22 + CGFloat(max(Int(w.depth), 1)) * 20).padding(.vertical, 3)
+        .accessibilityAddTraits(model.only == w.id ? .isSelected : [])
         .id(MenuRow.agent(w.id))
+    }
+
+    /// An agent defined in memory, as its card: no dot beside it, its state is on the card.
+    private func namedCard(_ agent: DeskMember, colour: UInt8?) -> some View {
+        Button {
+            model.look(agent: model.only == agent.id ? nil : agent.id)
+            dismiss()
+        } label: {
+            AgentIDCard(member: agent, colour: colour)
+                .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(Palette.signal, lineWidth: 2).opacity(model.only == agent.id ? 1 : 0))
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .topTrailing) { PinToggle(agent: agent).padding(6) }
+        .padding(.leading, 22).padding(.vertical, 4)
+        .accessibilityAddTraits(model.only == agent.id ? .isSelected : [])
     }
 
     /// An agent's task list. Development only: `-airband.devTasks YES` gives the first agent a list, for a screenshot.
@@ -143,6 +159,10 @@ struct AgentsMenu: View {
                     .id(MenuRow.room(room.id))
                     ForEach(room.members, id: \.id) { agent in
                         let list = tasks(of: agent)
+                        Group {
+                        if agent.definedAs != nil {
+                            namedCard(agent, colour: room.colour)
+                        } else {
                         row(dot: agent.state, title: agent.callsign, strong: false, on: model.only == agent.id, inset: 22, reserve: (agent.station == nil ? 24 : 46) + (list.isEmpty ? 0 : 24) + 24, colour: room.colour, badge: agent.badge, lead: agent.model, engine: under(agent), doing: agent.takingOverLine ?? agent.doing, avatar: agent.definedAs.flatMap { d in agent.avatar.map { (d, $0) } }) {
                             let was = model.only == agent.id
                             model.look(agent: was ? nil : agent.id)
@@ -158,10 +178,12 @@ struct AgentsMenu: View {
                             }
                             .padding(.trailing, 12)
                         }
+                        }
+                        }
                         // hold and drag it onto another team; or hold, and pick the team from the list
                         .draggable(agent.id) {
                             HStack(spacing: 8) {
-                                Badge(text: agent.badge, colour: room.colour)
+                                Badge(text: agent.badge, colour: room.colour, agent: agent.id)
                                 Text(agent.callsign).font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.ink)
                             }
                             .padding(.horizontal, 12).padding(.vertical, 8).background(Palette.raised, in: RoundedRectangle(cornerRadius: 12))

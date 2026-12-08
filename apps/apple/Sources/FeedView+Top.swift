@@ -97,10 +97,10 @@ extension FeedView {
     /// What is selected, as the id of its chip: for scrolling the row to it.
     var chosen: String { model.only.map { "agent:" + $0 } ?? model.room.map { "team:" + $0 } ?? "all" }
 
-    private func chip(_ label: String, on: Bool, dot: AgentState? = nil, working: Bool = false, colour: UInt8? = nil, badge: (String, UInt8?)? = nil, unread: UInt32 = 0, opens: Bool = false) -> some View {
+    private func chip(_ label: String, on: Bool, dot: AgentState? = nil, working: Bool = false, colour: UInt8? = nil, badge: (String, UInt8?)? = nil, agent: String? = nil, unread: UInt32 = 0, opens: Bool = false) -> some View {
         HStack(spacing: 7) {
             if let dot { StateDot(state: dot, working: working).id("\(dot)" + (working ? "+" : "")) }
-            if let badge { Badge(text: badge.0, colour: badge.1, size: 20) }
+            if let badge { Badge(text: badge.0, colour: badge.1, size: 20, agent: agent) }
             Text(label).font(.system(size: 14, weight: on ? .semibold : .medium)).lineLimit(1)
                 .padding(.bottom, 2).overlay(alignment: .bottom) { if let colour { Capsule().fill(Palette.team(colour)).frame(height: 2) } }
             if opens { Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)) }
@@ -147,12 +147,12 @@ extension FeedView {
                         // Archive, End), as the core builds it; the team's chip is the way back to all of them
                         if model.only == agent.id, let menu = model.view.agentMenu, menu.agent == agent.id {
                             AgentMenuButton(menu: menu) {
-                                chip(short, on: true, dot: agent.state, badge: (agent.badge, team.colour), unread: agent.unread, opens: true)
+                                chip(short, on: true, dot: agent.state, badge: (agent.badge, team.colour), agent: agent.id, unread: agent.unread, opens: true)
                             }
                             .id("agent:" + agent.id)
                         } else {
                             Button { model.look(room: team.id, agent: model.only == agent.id ? nil : agent.id) } label: {
-                                chip(short, on: model.only == agent.id, dot: agent.state, badge: (agent.badge, team.colour), unread: agent.unread)
+                                chip(short, on: model.only == agent.id, dot: agent.state, badge: (agent.badge, team.colour), agent: agent.id, unread: agent.unread)
                             }
                             .buttonStyle(.plain).id("agent:" + agent.id).accessibilityLabel(agent.unread > 0 ? "\(agent.callsign), \(agent.unread) unread" : agent.callsign)
                         }
@@ -161,11 +161,11 @@ extension FeedView {
                     // one he put away or hid: its own chip, opening its menu (Unarchive, Show, and the rest)
                     if let menu = model.view.agentMenu, menu.agent == apart.id {
                         AgentMenuButton(menu: menu) {
-                            chip(apart.callsign, on: true, badge: (apart.badge, nil), opens: true)
+                            chip(apart.callsign, on: true, badge: (apart.badge, nil), agent: apart.id, opens: true)
                         }
                         .id("agent:" + apart.id)
                     } else {
-                        chip(apart.callsign, on: true, badge: (apart.badge, nil)).id("agent:" + apart.id)
+                        chip(apart.callsign, on: true, badge: (apart.badge, nil), agent: apart.id).id("agent:" + apart.id)
                     }
                 } else {
                     Button { model.look() } label: { chip("all", on: true) }

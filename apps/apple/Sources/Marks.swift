@@ -16,9 +16,16 @@ struct Badge: View {
     let text: String
     let colour: UInt8?
     var size: CGFloat = 22
+    /// The agent it stands for, by id: one defined in memory with a picture shows its picture instead, the same
+    /// everywhere it is drawn.
+    var agent: String? = nil
 
     var body: some View {
-        SquareBadge(text: text, fill: Palette.team(colour), size: size)
+        if let agent, let picture = RadioModel.shared.picture(of: agent) {
+            AgentAvatar(name: picture.name, version: picture.version, size: size, badge: (text, colour)).environmentObject(RadioModel.shared)
+        } else {
+            SquareBadge(text: text, fill: Palette.team(colour), size: size)
+        }
     }
 }
 /// Two small pictures for an agent: the coding tool it is, and the computer it is on when he has several.
@@ -91,7 +98,7 @@ struct LineHead: View {
 
         var body: some View {
             HStack(spacing: 5) {
-                if !who.badge.isEmpty { Badge(text: who.badge, colour: who.colour, size: badge).fixedSize() }
+                if !who.badge.isEmpty { Badge(text: who.badge, colour: who.colour, size: badge, agent: who.agent).fixedSize() }
                 HStack(spacing: 0) {
                     Text(who.name).font(.system(size: size, weight: weight)).foregroundStyle(colour).truncationMode(.tail).layoutPriority(1)
                     // the core leaves out a team not known, and one the agent is named just as
@@ -115,7 +122,7 @@ struct PinnedAgent: View {
 
     var body: some View {
         // a little smaller than a chip, and close together: a row of faces, not of buttons
-        Badge(text: pin.badge, colour: pin.colour, size: 34)
+        Badge(text: pin.badge, colour: pin.colour, size: 34, agent: pin.agent)
             .overlay(alignment: .bottomTrailing) {
                 StateDot(state: pin.state).id(pin.state).padding(2.5).background(Palette.ground, in: Circle()).offset(x: 3, y: 3)
             }
