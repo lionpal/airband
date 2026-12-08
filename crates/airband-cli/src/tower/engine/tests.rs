@@ -44,8 +44,9 @@ fn answer_card(app: &Arc<App>, words: &str, verdict: Option<bool>) {
     permit::answer(app, words, &config::random_hex(6), Some(&entry), verdict, &[], None).expect("taken as his answer");
 }
 
+/// Up to 20 seconds: a busy CI runner can take several to run a turn that takes milliseconds here.
 async fn until<T>(mut look: impl FnMut() -> Option<T>) -> T {
-    for _ in 0..300 {
+    for _ in 0..1000 {
         if let Some(t) = look() {
             return t;
         }
