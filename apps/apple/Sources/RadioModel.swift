@@ -374,9 +374,9 @@ import AppKit
     }
     /// An agent's picture in memory, by the agent's id: its name there and the picture's version. Nothing for one
     /// with no picture: its badge stands for it.
-    func picture(of id: String) -> (name: String, version: String)? {
-        if let m = member(id)?.agent, let name = m.definedAs, let version = m.avatar { return (name, version) }
-        if let w = view.workers.first(where: { $0.id == id }), let name = w.agentCard.definedAs, let version = w.agentCard.avatar { return (name, version) }
+    func picture(of id: String) -> (name: String, version: String?)? {
+        if let m = member(id)?.agent, let name = m.definedAs { return (name, m.avatar) }
+        if let w = view.workers.first(where: { $0.id == id }), let name = w.agentCard.definedAs { return (name, w.agentCard.avatar) }
         return nil
     }
     /// An agent's card, its team's colour and its state, by the agent's id: a listed agent's, or a worker's.

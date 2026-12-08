@@ -15,11 +15,13 @@ struct AgentAvatar: View {
     /// What shows until its picture is here, or when it has none: its badge on its team's colour. Without one,
     /// its initials.
     var badge: (text: String, colour: UInt8?)? = nil
-    @State private var image: UIImage?
+    @ObservedObject private var cache = AvatarCache.shared
+    @State private var loaded: (key: String, image: UIImage)?
+    private var key: String { "\(name)|\(version ?? "")" }
 
     var body: some View {
         Group {
-            if let image {
+            if let image = cache.preview(name: name, version: version) ?? (loaded?.key == key ? loaded?.image : nil) {
                 Image(uiImage: image).resizable().scaledToFill()
             } else if let badge {
                 SquareBadge(text: badge.text, fill: Palette.team(badge.colour), size: size)
@@ -31,7 +33,13 @@ struct AgentAvatar: View {
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size * 0.3))
         .accessibilityHidden(true)
-        .task(id: "\(name)|\(version ?? "")") { image = await AvatarCache.shared.image(name: name, version: version, desk: model.desk) }
+        .task(id: key) {
+            guard let version, let desk = model.desk else { return }
+            let requested = key
+            let image = await cache.image(name: name, version: version, desk: desk)
+            guard !Task.isCancelled else { return }
+            loaded = image.map { (requested, $0) }
+        }
     }
 
     static func initials(_ name: String) -> String {
@@ -41,22 +49,58 @@ struct AgentAvatar: View {
 }
 
 /// The agents' pictures, by name and version: fetched from his computers once, then from here.
-actor AvatarCache {
+@MainActor
+final class AvatarCache: ObservableObject {
     static let shared = AvatarCache()
-    private var kept: [String: UIImage] = [:]
+    private let kept = NSCache<NSString, UIImage>()
+    @Published private var uploading: [String: UIImage] = [:]
+    // A second computer can still list the previous version just after the first one saves.
+    private struct Saved {
+        let version: String
+        let previous: Set<String?>
+        let image: UIImage
+    }
+    @Published private var saved: [String: Saved] = [:]
 
-    func image(name: String, version: String?, desk: Desk?) async -> UIImage? {
-        guard let version, let desk else { return nil }
-        let key = name + "|" + version
-        if let had = kept[key] { return had }
-        let got = await Task.detached { try? desk.definedAvatar(name: name) }.value
-        guard let got, let image = UIImage(data: got.jpeg) else { return nil }
-        kept[key] = image
-        return image
+    func preview(name: String, version: String?) -> UIImage? {
+        if let image = uploading[name] { return image }
+        if let edit = saved[name], version == edit.version || edit.previous.contains(version) { return edit.image }
+        return version.flatMap { kept.object(forKey: "\(name)|\($0)" as NSString) }
     }
 
-    func forget(name: String) {
-        kept = kept.filter { !$0.key.hasPrefix(name + "|") }
+    func begin(name: String, image: UIImage) -> Bool {
+        guard uploading[name] == nil else { return false }
+        uploading[name] = image
+        return true
+    }
+
+    func finish(name: String, previous: String?, version: String?) {
+        guard let image = uploading[name] else { return }
+        if let version {
+            var old: Set<String?> = [previous]
+            if let last = saved[name] {
+                old.formUnion(last.previous)
+                old.insert(last.version)
+            }
+            saved[name] = Saved(version: version, previous: old, image: image)
+            kept.setObject(image, forKey: "\(name)|\(version)" as NSString)
+        }
+        uploading[name] = nil
+    }
+
+    /// A fresh agents list has caught up, or shows a later edit made on another computer.
+    func listed(name: String, version: String?) {
+        guard let edit = saved[name], version == edit.version || !edit.previous.contains(version) else { return }
+        saved[name] = nil
+    }
+
+    func image(name: String, version: String, desk: Desk) async -> UIImage? {
+        let key = "\(name)|\(version)" as NSString
+        if let had = kept.object(forKey: key) { return had }
+        let got = await Task.detached { try? desk.definedAvatar(name: name, version: version) }.value
+        guard let got, got.version == version, let image = UIImage(data: got.jpeg) else { return nil }
+        kept.setObject(image, forKey: key)
+        return image
     }
 }
 
@@ -159,7 +203,7 @@ struct AgentCard: View {
             Button("Photo Library") { fromLibrary = true }
             Button("Choose File") { fromFiles = true }
         }
-        .photosPicker(isPresented: $fromLibrary, selection: $picking, matching: .images)
+        .photosPicker(isPresented: $fromLibrary, selection: $picking, matching: .images, preferredItemEncoding: .current)
         .fullScreenCover(isPresented: $fromCamera) {
             CameraPicker { taken in
                 fromCamera = false
@@ -217,43 +261,59 @@ struct AgentCard: View {
         }
     }
 
-    /// The picture he picked, cut square from its middle and made 256 pixels, as a JPEG small enough to send.
+    /// The picture he picked, cut square from its middle and made small enough to send, keeping its transparency.
     private func setPicture(_ read: @escaping () async -> UIImage?) {
-        guard let desk = model.desk else { return }
+        guard !working, let desk = model.desk else { return }
         working = true
         wrong = nil
         let name = agent.name
+        let previous = agent.avatar
         Task {
-            defer { working = false; picking = nil }
-            guard let picked = await read(), let jpeg = Self.square(picked) else {
+            defer { picking = nil }
+            guard let picked = await read(), let bytes = Self.square(picked), let image = UIImage(data: bytes) else {
+                working = false
                 wrong = "That picture could not be read."
                 return
             }
-            model.ask("The picture was not saved.", { try desk.setDefinedAvatar(name: name, jpeg: jpeg) }) { _, failed in
-                if let failed {
-                    wrong = failed
-                } else {
-                    Task {
-                        await AvatarCache.shared.forget(name: name)
-                        await reload()
-                    }
-                }
+            guard AvatarCache.shared.begin(name: name, image: image) else {
+                working = false
+                return
+            }
+            model.ask("The picture was not saved.", { try desk.setDefinedAvatar(name: name, jpeg: bytes) }) { version, failed in
+                AvatarCache.shared.finish(name: name, previous: previous, version: version ?? nil)
+                working = false
+                if let failed { wrong = failed } else { Task { await reload() } }
             }
         }
     }
 
     static func square(_ image: UIImage) -> Data? {
-        let side: CGFloat = 256
         let size = image.size
-        let scale = side / min(size.width, size.height)
-        let drawn = CGSize(width: size.width * scale, height: size.height * scale)
+        guard min(size.width, size.height) > 0 else { return nil }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
-        let made = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
-            image.draw(in: CGRect(x: (side - drawn.width) / 2, y: (side - drawn.height) / 2, width: drawn.width, height: drawn.height))
-        }
-        for quality in [0.85, 0.7, 0.5, 0.35] {
-            if let jpeg = made.jpegData(compressionQuality: quality), jpeg.count <= 256 * 1024 { return jpeg }
+        for side: CGFloat in [256, 224, 192, 160, 128] {
+            let scale = side / min(size.width, size.height)
+            let drawn = CGSize(width: size.width * scale, height: size.height * scale)
+            let made = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+                image.draw(in: CGRect(x: (side - drawn.width) / 2, y: (side - drawn.height) / 2, width: drawn.width, height: drawn.height))
+            }
+            // Sample the cropped pixels: even an opaque photo can arrive in an RGBA bitmap.
+            guard let pixels = made.cgImage else { return nil }
+            let width = pixels.width, height = pixels.height
+            var rgba = [UInt8](repeating: 0, count: width * height * 4)
+            let opaque = rgba.withUnsafeMutableBytes { bytes -> Bool in
+                let layout = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+                guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                              bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: layout) else { return false }
+                context.draw(pixels, in: CGRect(x: 0, y: 0, width: width, height: height))
+                return stride(from: 3, to: bytes.count, by: 4).allSatisfy { bytes[$0] == 255 }
+            }
+            if opaque {
+                if let jpeg = made.jpegData(compressionQuality: 0.85), jpeg.count <= 256 * 1024 { return jpeg }
+            } else if let png = made.pngData(), png.count <= 256 * 1024 {
+                return png
+            }
         }
         return nil
     }

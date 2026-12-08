@@ -412,13 +412,18 @@ pub struct AgentListed {
     pub never: Vec<NeverListed>,
 }
 
-/// An agent's picture: this file in the folder named for it in memory, a square JPEG the phone made (256 pixels a
+/// An agent's picture: this file in the folder named for it in memory, a square JPEG or PNG the phone made (256 pixels a
 /// side, as a rule). It goes to every computer with the rest of memory.
 pub const AVATAR: &str = "avatar.jpg";
+/// Memory versions a binary file by the digest of its base64 body. The list shows the first 16 hex digits.
+pub fn avatar_version(encoded: &str) -> String {
+    use sha2::{Digest, Sha256};
+    crate::encode::hex(&Sha256::digest(encoded.as_bytes())[..8])
+}
 /// The most an agent's picture may be, in bytes.
 pub const AVATAR_LARGEST: usize = 256 * 1024;
 
-/// `POST /v1/radio/agent/avatar/set`: the user gave an agent a picture (a square JPEG, in base64), or took it
+/// `POST /v1/radio/agent/avatar/set`: the user gave an agent a picture (JPEG or PNG in base64, in the original wire field), or took it
 /// away (none).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetAvatar {
@@ -433,7 +438,7 @@ pub struct AvatarQuery {
     pub name: String,
 }
 
-/// An agent's picture: its version (as [`AgentListed::avatar`]) and the JPEG, in base64.
+/// An agent's picture: its version (as [`AgentListed::avatar`]) and the encoded image, in the original JPEG field.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Avatar {
     pub name: String,

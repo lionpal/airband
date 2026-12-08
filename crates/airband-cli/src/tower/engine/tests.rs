@@ -580,6 +580,19 @@ async fn an_agents_picture_is_kept_in_memory_and_reaches_another_computer_byte_f
     assert!(other.db(move |store| memory::take(store, &dir, pic)).await);
     assert_eq!(std::fs::read(other.engine.dir().join("lead/avatar.jpg")).unwrap(), jpeg);
 
+    // A transparent PNG replaces the JPEG in the same synced slot and has its own version.
+    let png = airband_core::encode::unbase64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=").unwrap();
+    phone::set_avatar(&app, set(Some(png.clone()))).await.unwrap();
+    let got = phone::avatar(&app, "lead").await.unwrap();
+    assert_ne!(got.version, version);
+    assert_eq!(state_of(&app, "lead").await.avatar.as_deref(), Some(got.version.as_str()));
+    assert_eq!(airband_core::encode::unbase64(&got.jpeg).unwrap(), png);
+    let updated = app.db(|store| memory::since(store, 0, "nobody", 100).0).await;
+    let pic = updated.into_iter().map(|d| d.item).find(|d| d.path == "lead/avatar.jpg").unwrap();
+    let dir = other.engine.dir();
+    assert!(other.db(move |store| memory::take(store, &dir, pic)).await);
+    assert_eq!(std::fs::read(other.engine.dir().join("lead/avatar.jpg")).unwrap(), png);
+
     // and taken away
     phone::set_avatar(&app, set(None)).await.unwrap();
     assert_eq!(state_of(&app, "lead").await.avatar, None);
