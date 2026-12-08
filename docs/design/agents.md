@@ -1,6 +1,7 @@
 # Design: agents that keep going
 
-Status: built, experimental. Off until the user turns it on: `airband engine on`. Tested by the tower's tests
+Status: built, and always on wherever the tower runs: there is no switch, and nothing runs until the user allows
+it. Tested by the tower's tests
 (`tower/engine/tests.rs`) and `tools/e2e-engine.py`.
 
 The user wants to hand airband a responsibility by voice ("make sure research finds every copy of our customers'
@@ -201,7 +202,7 @@ Fixed, whatever a charter says:
 - only the user's Allow on a card lets a version of an agent's file run, and a changed file waits for it again:
   meanwhile, and after a Deny, the version allowed last runs as it was, so a change waiting stops nothing;
 - another agent's words are the user's approval only where the user's own charter for that agent says so; and
-- the user can stop it all: `airband engine off`, or `paused = true` in a file.
+- the user can stop any agent: Pause on its card (`paused = true` in its file), or all at once from the Agents page.
 
 ## Wire
 

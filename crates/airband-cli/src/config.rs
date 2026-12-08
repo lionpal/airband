@@ -115,12 +115,6 @@ pub(crate) struct Config {
     /// written to a tool's own settings: a new agent is started with them (`tower::defaults`).
     #[serde(default, skip_serializing_if = "airband_core::defaults::AgentDefaults::is_empty")]
     pub(crate) agent_defaults: airband_core::defaults::AgentDefaults,
-    /// The engine, an experimental feature (docs/design/agents.md): on, memory is kept and passed between his
-    /// computers, events go between them, the agents defined in memory that he allowed run here when this
-    /// computer holds them, and agents here have the tools for it and to put questions to him. Off (as on a new
-    /// install), none of that happens and the tools are not listed; memory is kept. `airband engine on|off`.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) engine_on: bool,
     /// Where memory is backed up, as a git remote (`git@github.com:me/agents-memory.git`), or nothing (as on a new
     /// install): off. The whole of memory goes as one repo, from this computer, with what never goes anywhere
     /// left out (a file holding a secret). Signed in as he is with git; airband keeps no key for it.

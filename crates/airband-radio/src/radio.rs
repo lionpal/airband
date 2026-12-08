@@ -584,8 +584,8 @@ impl Radio {
                 s.rev = 0;
             }
         });
-        let (reading, reads_failed, engine_on, peer_links) = (feed.reading.clone(), feed.reads_failed, feed.engine_on, feed.links.clone());
-        Ok(Followed { chat: chat_feed(feed), reading, reads_failed, engine_on, peer_links })
+        let (reading, reads_failed, peer_links) = (feed.reading.clone(), feed.reads_failed, feed.links.clone());
+        Ok(Followed { chat: chat_feed(feed), reading, reads_failed, peer_links })
     }
 
     /// Call mode: transmissions are spoken one at a time and the microphone opens after each. Off by
@@ -735,8 +735,6 @@ pub(crate) struct Followed {
     pub(crate) reading: Option<airband_core::radio::Reading>,
     /// Why what reads there could not, the last time it was asked. Nothing while it works.
     pub(crate) reads_failed: Option<airband_core::providers::Trouble>,
-    /// Agent teams run there (`engine_on`, 0.9.38 on): a computer that does not say has them off, or is older.
-    pub(crate) engine_on: bool,
     /// How its calls to his other computers go, as it says (0.9.42 on).
     pub(crate) peer_links: Vec<airband_core::radio::PeerLink>,
 }

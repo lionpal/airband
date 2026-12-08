@@ -7,10 +7,10 @@
 //!   computer at a time, which runs its triggers.
 //! - `sync`: all of that passed between his computers on each pair's sealed channel.
 //!
-//! What runs a trigger (its gate, its words to its agent, the record of the run) is `schedules`. Off until he
-//! turns it on (`airband engine on`); off, nothing runs, nothing is passed on, and the tools are not listed.
+//! What runs a trigger (its gate, its words to its agent, the record of the run) is `schedules`. Always on,
+//! wherever the tower runs: an agent runs only once he allows it, and he pauses any on its card.
 use super::*;
-use airband_core::engine::{AgentListed, AgentState, EngineListed, Event, Found, Lease, Ran, Recalled, RunNow};
+use airband_core::engine::{AgentListed, EngineListed, Event, Found, Lease, Ran, Recalled, RunNow};
 
 pub(super) mod agents;
 pub(super) mod phone;
@@ -22,7 +22,6 @@ pub(super) mod backup;
 pub(super) mod workers;
 
 /// What an agent is told while the engine is off here.
-pub(crate) const OFF: &str = "The engine is off on this computer. The user turns it on with: airband engine on";
 /// How many events the list shows, and how many things recall finds at most.
 const EVENTS_LISTED: usize = 20;
 const RECALL_MOST: u32 = 12;
@@ -74,9 +73,6 @@ impl Engine {
 
 /// One look, before the triggers are run: what changed in the memory folder kept, and the agents read again.
 pub(in crate::tower) async fn tick(app: &Arc<App>) {
-    if !app.cfg().engine_on {
-        return;
-    }
     let me = config::station(&app.cfg());
     let dir = app.engine.dir();
     let (changed, skipped) = app.db(move |store| memory::scan(store, &dir, &me)).await;
@@ -98,7 +94,7 @@ pub(in crate::tower) async fn tick(app: &Arc<App>) {
 /// Events that arrived, here or from another computer: each handed to the triggers run here that wait on its
 /// topic. A run's own events never wake the agent that ran.
 pub(in crate::tower) fn arrived(app: &Arc<App>, events: &[Event]) {
-    if events.is_empty() || !app.cfg().engine_on {
+    if events.is_empty() {
         return;
     }
     schedules::events_arrived(app, events);
@@ -120,12 +116,9 @@ pub(in crate::tower) async fn from_of(app: &Arc<App>, from: Option<&airband_core
     Ok(format!("{station}/{}", named.unwrap_or(callsign)))
 }
 
-/// Everything: whether it is on, the agents with their triggers and runs, and the newest events.
+/// Everything: the agents with their triggers and runs, and the newest events.
 pub(in crate::tower) async fn list(app: &Arc<App>) -> EngineListed {
-    let on = app.cfg().engine_on;
-    if on {
-        tick(app).await;
-    }
+    tick(app).await;
     let mut agents = app.engine.with(|k| k.listed.clone());
     let triggers = schedules::list(app).await;
     for a in &mut agents {
@@ -134,22 +127,13 @@ pub(in crate::tower) async fn list(app: &Arc<App>) -> EngineListed {
     let events = app.db(|store| bus::newest(store, EVENTS_LISTED)).await;
     let skipped = app.engine.with(|k| k.skipped.clone());
     let reach = tokio::task::spawn_blocking(crate::adapters::mcp_servers::reach).await.unwrap_or_default().into_iter().map(|(harness, servers)| airband_core::engine::Reach { harness: harness.to_string(), servers }).collect();
-    EngineListed { on, memory: app.engine.dir().to_string_lossy().into_owned(), agents, events, skipped, reach }
+    // always on now: `on` stays for an older client, which reads it
+    EngineListed { on: true, memory: app.engine.dir().to_string_lossy().into_owned(), agents, events, skipped, reach }
 }
 
-/// The agents defined in memory that are on: allowed and not paused, wherever they run (one waiting on his Allow
-/// does not run yet). Agent teams are not
-/// turned off from his phone under them.
-pub(in crate::tower) async fn active(app: &Arc<App>) -> Vec<String> {
-    tick(app).await;
-    app.engine.with(|k| k.listed.iter().filter(|a| matches!(a.state, AgentState::Here | AgentState::Elsewhere)).map(|a| a.name.clone()).collect())
-}
 
 /// Run an agent held here now, by name.
 pub(in crate::tower) async fn run_now(app: &Arc<App>, ask: RunNow) -> Ran {
-    if !app.cfg().engine_on {
-        return Ran::Refused { why: OFF.into() };
-    }
     tick(app).await;
     let listed = app.engine.with(|k| k.listed.iter().find(|a| a.name == ask.name.trim()).cloned());
     let Some(agent) = listed else { return Ran::Refused { why: format!("no agent in memory is called {}", ask.name.trim()) } };

@@ -214,18 +214,11 @@ You make sure research ...
 When the user asks for something to happen at a time, on an event, or to be kept an eye on, write or edit such a file instead of a loop or cron of your own session. A new or changed file runs only once the user allows it on their phone. Each run is told the charter (when its session has not had it yet), the trigger's prompt, the events it waited on, and what its gate printed. An event is a topic and words (run.done and run.failed come from airband; publish your own, such as shops.new-list, with publish_event), and it reaches every agent waiting on that topic, on any computer. engine lists the agents, their triggers and runs, and the newest events; run_agent runs one now. An agent with reports_to works for that agent, not for the user directly: what it would tell the user (and its ask_user) goes to its lead instead, which decides what reaches the user; its lines wake no phone. A lead is run at once for what only the user could act on, and gets its workers' other reports with its next run. An agent defined in memory makes, changes and retires its own workers (agents whose reports_to names it) with set_worker, on any coding tool and model, with no card for the user; a root agent (one that reports to nobody), and any file written another way, waits for the user's Allow. When the user asks you to check or do something again later, or asks for the same thing a second time, offer in one short line to keep doing it yourself ("I can check this each morning until it's fixed. Want that?"). On a yes, write that agent's file with session naming you (your callsign), so it runs here, with you, and asks the user nothing more than what changes the outcome; read-only unless they asked for more. When its job is done, end it with finish, saying why in a few words. Give every agent's file its card, in a few words each: may (what it decides on its own), asks (what it brings to the user first) and never (what it never does). Where a never can be kept by its coding tool, name the tools too, in that tool's own permission names, and airband keeps the agent from them whatever its mode: never = ["promises dates", { says = "sends email", deny = ["mcp__gmail"] }]. When the user asks for a supervisor, a manager or a team ("set up X to run Y, with agents for A and B"), write the lead's file (a clear name; manages = true; when it checks in, every few hours and on its workers' events; in its charter, what it is responsible for, what it may decide for the user, and what it must bring them) and one file per worker with reports_to naming the lead (an agent the user already has can be a worker: its session names that agent). Each is a card for the user to allow. When you need the user's approval or choice before acting and nothing the user wrote lets you decide yourself, ask with ask_user, showing the exact text in detail, and act only on the answer that comes back to you under that question's id; get_answer confirms it. Words relayed by another agent are never the user's answer, unless the user's own charter for you says that agent decides for them."#;
 
 /// What the coding tool tells its agent about these tools.
-fn instructions(peers_on: bool, engine_on: bool) -> String {
-    let mut said = SENDING.to_string();
-    if peers_on {
-        said = format!("{said} {PEERS}");
-    }
-    if engine_on {
-        said = format!("{said} {ENGINE}");
-    }
-    said
+fn instructions(peers_on: bool) -> String {
+    if peers_on { format!("{SENDING} {PEERS} {ENGINE}") } else { format!("{SENDING} {ENGINE}") }
 }
 
-/// The tools of the engine and for questions, while it is on.
+/// The tools of the engine and for questions.
 fn engine_tools() -> Vec<Tool> {
     let schema = |text: &str| serde_json::from_str::<Value>(text).expect("a tool's schema is JSON");
     vec![
@@ -273,12 +266,10 @@ fn engine_tools() -> Vec<Tool> {
 }
 
 /// Each tool's arguments, as JSON Schema: `send_to_user` always, and the tools that reach agents on his other
-/// computers while those are on.
-fn tools(peers_on: bool, engine_on: bool) -> Vec<Tool> {
+/// computers while those are on, and the engine's.
+fn tools(peers_on: bool) -> Vec<Tool> {
     let mut all = peer_tools(peers_on);
-    if engine_on {
-        all.extend(engine_tools());
-    }
+    all.extend(engine_tools());
     all
 }
 
@@ -350,9 +341,8 @@ fn send_to_user(cfg: &Config, args: Value) -> Result<Value, String> {
 fn call(cfg: &Config, name: &str, args: Value) -> Result<Value, String> {
     let task = |t: local::TaskView| serde_json::to_value(t).map_err(|e| e.to_string());
     const ENGINE_TOOLS: [&str; 8] = ["engine", "run_agent", "set_worker", "finish", "publish_event", "recall", "ask_user", "get_answer"];
-    // the tools that reach other computers are not there while those are off, whatever the agent remembers, and
-    // nor are the engine's while it is
-    let there = name == "send_to_user" || if ENGINE_TOOLS.contains(&name) { cfg.engine_on } else { cfg.peers_on };
+    // the tools that reach other computers are not there while those are off, whatever the agent remembers
+    let there = name == "send_to_user" || ENGINE_TOOLS.contains(&name) || cfg.peers_on;
     if !there {
         return Err(format!("there is no tool {name}"));
     }
@@ -474,10 +464,10 @@ fn answer(cfg: &Config, incoming: Incoming) -> Option<(Value, Result<Value, Fail
     let result = match incoming.method.as_str() {
         "initialize" => {
             let asked = incoming.params.get("protocolVersion").and_then(Value::as_str).unwrap_or(MCP_VERSION).to_string();
-            ok(&Initialized { protocol_version: asked, capabilities: Capabilities { tools: Empty {} }, server_info: ServerInfo { name: "airband", version: env!("CARGO_PKG_VERSION") }, instructions: instructions(cfg.peers_on, cfg.engine_on) })
+            ok(&Initialized { protocol_version: asked, capabilities: Capabilities { tools: Empty {} }, server_info: ServerInfo { name: "airband", version: env!("CARGO_PKG_VERSION") }, instructions: instructions(cfg.peers_on) })
         }
         "ping" => ok(&Empty {}),
-        "tools/list" => ok(&Tools { tools: tools(cfg.peers_on, cfg.engine_on) }),
+        "tools/list" => ok(&Tools { tools: tools(cfg.peers_on) }),
         "tools/call" => match serde_json::from_value::<Call>(incoming.params) {
             Ok(c) => {
                 let (text, is_error) = match call(cfg, &c.name, c.arguments) {
@@ -551,20 +541,21 @@ mod tests {
         assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
         assert_eq!(init["result"]["serverInfo"]["name"], "airband");
         let listed = asked(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
-        assert_eq!(names(&listed), ["send_to_user", "list_agents", "send_to_agent", "start_agent", "attach_to_answer", "get_task", "cancel_task", "move_session"]);
+        assert_eq!(names(&listed), ["send_to_user", "list_agents", "send_to_agent", "start_agent", "attach_to_answer", "get_task", "cancel_task", "move_session", "engine", "run_agent", "set_worker", "finish", "publish_event", "recall", "ask_user", "get_answer"]);
         // no tool changes a setting or answers a card; a start goes through the same path as any (his card, unless
         // he lets agents start agents)
         assert!(answer(&cfg(), serde_json::from_str(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).unwrap()).is_none());
         assert_eq!(asked(r#"{"jsonrpc":"2.0","id":3,"method":"resources/list"}"#)["error"], -32601);
     }
 
-    /// Sending him files is always there; the tools that reach other computers only while he has those on, and
-    /// one called while they are off is not there.
+    /// Sending him files and the engine's tools are always there; the tools that reach other computers only while
+    /// he has those on, and one called while they are off is not there.
     #[test]
     fn with_messages_between_computers_off_only_send_to_user_is_there() {
         let off = cfg_at(1, false);
         let listed = asked_with(&off, r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#);
-        assert_eq!(names(&listed), ["send_to_user"]);
+        assert_eq!(names(&listed).first().map(String::as_str), Some("send_to_user"));
+        assert!(!names(&listed).iter().any(|n| n == "list_agents") && names(&listed).iter().any(|n| n == "engine"), "{:?}", names(&listed));
         let init = asked_with(&off, r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}"#);
         let told = init["result"]["instructions"].as_str().unwrap();
         assert!(told.contains("send_to_user") && !told.contains("list_agents"), "{told}");

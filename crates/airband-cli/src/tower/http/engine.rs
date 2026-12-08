@@ -1,13 +1,10 @@
 //! The engine and questions put to him on purpose (`tower/engine`, `tower/schedules`): agent routes, opened by
 //! the tower's own token.
 use super::*;
-use airband_core::engine::{Published, Recalled};
+use airband_core::engine::Published;
 
 /// An event published, from an agent or his command line.
 pub(super) async fn event_publish(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::PublishEvent>) -> Answer<agent::at::PublishEvent> {
-    if !app.cfg().engine_on {
-        return Ok(Json(Published::Refused { why: super::super::engine::OFF.into() }));
-    }
     let from = match super::super::engine::from_of(&app, ask.from.as_ref()).await {
         Ok(from) => from,
         Err(why) => return Ok(Json(Published::Refused { why })),
@@ -20,9 +17,6 @@ pub(super) async fn event_publish(State(app): State<Arc<App>>, Sent(ask): Sent<a
 
 /// Memory and the newest events searched.
 pub(super) async fn recall(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::Recall>) -> Answer<agent::at::Recall> {
-    if !app.cfg().engine_on {
-        return Ok(Json(Recalled::default()));
-    }
     Ok(Json(super::super::engine::recall(&app, &ask.query, ask.most).await))
 }
 
