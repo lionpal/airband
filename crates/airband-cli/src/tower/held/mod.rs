@@ -39,9 +39,9 @@ pub(crate) struct Kept {
     /// The model and effort he asked for when he started it, if he did, or those it ran with when he took it
     /// over from his terminal: what it is set to again each time it is carried on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) model: Option<String>,
+    pub(in crate::tower) model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) effort: Option<String>,
+    pub(in crate::tower) effort: Option<String>,
     /// What the agent's own tool calls its session, when that is not `id`: what carries it on, and how the
     /// tower knows a session it sees elsewhere (a tool's own server) is this agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]

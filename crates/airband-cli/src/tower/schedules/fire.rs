@@ -259,6 +259,13 @@ async fn carry_on(app: &Arc<App>, s: &Schedule, agent: &str) -> Result<(), Strin
         _ => return Err(format!("its agent has ended, and no launcher here carries on {} sessions", s.harness)),
     };
     log(format!("trigger {}: its agent {} has ended; carried on, held", short_id(&s.id), short_id(agent)));
-    let kept = held::Kept { id: agent.to_string(), cwd: s.cwd.clone(), launcher: launcher.as_str().to_string(), ..held::Kept::default() };
+    // carried on with his defaults for new agents and its file's settings, as a fresh one is started: never in
+    // whatever its tool starts in (a mode that asks him what he lets every new agent do)
+    let new = {
+        let cfg = app.cfg();
+        let l = cfg.launchers.get(launcher.as_str()).cloned().ok_or_else(|| format!("no launcher called {} is configured", launcher.as_str()))?;
+        crate::tower::defaults::for_launcher(app, launcher.as_str(), &l, &s.settings.iter().map(|(k, v)| (k.clone(), Some(v.clone()))).collect())?
+    };
+    let kept = held::Kept { id: agent.to_string(), cwd: s.cwd.clone(), launcher: launcher.as_str().to_string(), model: new.model, effort: new.effort, mode: new.mode, ..held::Kept::default() };
     held::carry_on_moved(app, kept, &s.harness).await.map_err(|e| format!("its agent has ended and could not be carried on: {e}"))
 }
