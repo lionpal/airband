@@ -146,6 +146,8 @@ pub(super) struct State {
     /// Where each linked computer takes the pair's sealed calls straight, on his own networks, as its cards said
     /// ([`outbound::call`] tries these before the relay), by pair.
     direct: HashMap<String, outbound::Direct>,
+    /// How the calls to each linked computer have gone since this tower started, by pair ([`links`]).
+    links: HashMap<String, airband_core::radio::PeerLink>,
 }
 
 impl State {
@@ -578,6 +580,23 @@ pub(super) fn his_turn(app: &App, agent: &str) {
     app.peers.with(|st| st.turns.remove(agent));
 }
 
+/// How this tower's calls to each computer linked to it go, for the feed: one for each, called or not yet.
+pub(in crate::tower) fn links(app: &App) -> Vec<airband_core::radio::PeerLink> {
+    let cfg = app.cfg();
+    if !cfg.peers_on {
+        return Vec::new();
+    }
+    app.peers.look(|st| {
+        cfg.peers
+            .iter()
+            .map(|p| {
+                let known = st.links.get(&p.pair()).cloned();
+                airband_core::radio::PeerLink { computer: p.name.clone(), ..known.unwrap_or_else(|| outbound::link_unknown(&p.name)) }
+            })
+            .collect()
+    })
+}
+
 /// What `/v1/status` says of the peers: each linked computer, and the tasks both ways.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct StatusPeer {
@@ -585,6 +604,9 @@ pub(crate) struct StatusPeer {
     pub(crate) pair: String,
     /// How the channel toward this computer is served.
     pub(crate) link: Option<status::Link>,
+    /// How this tower's calls to it have gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) calls: Option<airband_core::radio::PeerLink>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -609,7 +631,8 @@ pub(crate) struct StatusTask {
 pub(super) fn status(app: &App, links: &HashMap<String, status::Link>) -> (Vec<StatusPeer>, Vec<StatusTask>) {
     settle_receipts(app);
     let cfg = app.cfg();
-    let peers = cfg.peers.iter().map(|p| StatusPeer { name: p.name.clone(), pair: p.pair(), link: relay_link::Wanted::Peer(p.clone()).channel().filter(|_| cfg.peers_on).and_then(|c| links.get(&c).copied()) }).collect();
+    let calls = app.peers.look(|st| st.links.clone());
+    let peers = cfg.peers.iter().map(|p| StatusPeer { name: p.name.clone(), pair: p.pair(), link: relay_link::Wanted::Peer(p.clone()).channel().filter(|_| cfg.peers_on).and_then(|c| links.get(&c).copied()), calls: calls.get(&p.pair()).cloned() }).collect();
     let tasks = app.peers.look(|st| {
         let mut all: Vec<StatusTask> = st.inbound.iter().map(|(id, t)| StatusTask { id: id.clone(), inbound: true, pair: t.pair.clone(), thread: t.thread.clone(), state: t.state, note: t.note.clone(), agent: t.agent.clone(), line: Some(t.message.clone()), reply_line: t.reply.as_ref().map(|r| r.message_id.clone()), delivered_back: false }).collect();
         all.extend(st.outbound.iter().map(|(id, t)| StatusTask { id: id.clone(), inbound: false, pair: t.pair.clone(), thread: t.thread.clone(), state: t.state, note: t.note.clone(), agent: Some(t.asker.clone()), line: None, reply_line: t.reply_line.clone(), delivered_back: t.back }));
@@ -623,3 +646,5 @@ pub(super) fn status(app: &App, links: &HashMap<String, status::Link>) -> (Vec<S
 mod tests;
 #[cfg(test)]
 mod tests_files;
+#[cfg(test)]
+mod tests_reach;

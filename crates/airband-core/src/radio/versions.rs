@@ -28,7 +28,7 @@ impl<T: InVersion> InVersion for Option<T> {
 
 impl InVersion for Feed {
     fn in_version(self, version: u32) -> Self {
-        let Feed { schema: _, rev, messages, roster, seq, quick, station, model, direct, reads, reads_failed, open, roster_rev, answers, reading, log, engine_on } = self;
+        let Feed { schema: _, rev, messages, roster, seq, quick, station, model, direct, reads, reads_failed, open, roster_rev, answers, reading, log, engine_on, links } = self;
         Feed {
             // it says the version it is in
             schema: crate::schema::Schema::at(version).unwrap_or_default(),
@@ -51,6 +51,8 @@ impl InVersion for Feed {
             log: if version >= 9 { log } else { String::new() },
             // agent teams on here: added within 9
             engine_on: version >= 9 && engine_on,
+            // how calls to his other computers go: added within 9
+            links: if version >= 9 { links } else { Vec::new() },
         }
     }
 }

@@ -44,6 +44,9 @@ impl Error {
         match e {
             ureq::Error::ConnectionFailed | ureq::Error::HostNotFound => Error::NotThere,
             ureq::Error::Io(io) if matches!(io.kind(), ErrorKind::ConnectionRefused | ErrorKind::NotFound | ErrorKind::AddrNotAvailable | ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable) => Error::NotThere,
+            // a name not found, as Windows says it (WSAHOST_NOT_FOUND, WSATRY_AGAIN, WSANO_DATA), which the library
+            // passes on as it came
+            ureq::Error::Io(io) if cfg!(windows) && io.raw_os_error().is_some_and(|code| matches!(code, 11001 | 11002 | 11004)) => Error::NotThere,
             // no connection was made in time: nothing was sent, as when one is refused
             ureq::Error::Timeout(ureq::Timeout::Connect | ureq::Timeout::Resolve) => Error::NotThere,
             ureq::Error::Timeout(_) => Error::TimedOut,
@@ -401,6 +404,8 @@ mod tests {
     fn a_connection_never_made_in_time_is_not_there() {
         let client = Client::quick(Duration::from_secs(5), Duration::from_millis(300));
         assert!(matches!(client.send(Ask::get("http://10.255.255.1:9/")), Err(Error::NotThere)));
+        // nor is a name that is not found, on every system
+        assert!(matches!(client.send(Ask::get("http://no-such-computer.invalid:9/")), Err(Error::NotThere)));
     }
 
     #[test]

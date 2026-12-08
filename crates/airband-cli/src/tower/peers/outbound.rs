@@ -57,7 +57,53 @@ pub(in crate::tower) async fn call(app: &App, to: &config::Peer, method: Method,
         let call = Call { t: now_ms(), id: airband_core::encode::random_hex(12), method, path: path.into(), body, schema: peer::SCHEMA.into(), presence: Default::default() };
         return Ok(Box::pin(inbound::answer(&other, &to.pair(), &call)).await);
     }
-    let keys = Keys::derive_peer(&to.secret, to.side.other()).map_err(NotCalled::Unreachable)?;
+    let (got, way) = call_by(app, to, method, path, body).await;
+    went(app, to, &got, way);
+    got
+}
+
+/// A link to a computer not called since this tower started.
+pub(super) fn link_unknown(computer: &str) -> airband_core::radio::PeerLink {
+    airband_core::radio::PeerLink { computer: computer.into(), reachable: None, way: None, ok_at: None, error: None, error_at: None }
+}
+
+/// What a call came to, kept as the link's state: an answer of any kind is a call that got through, by the way
+/// it went. A change in whether it gets through is logged, once.
+fn went(app: &App, to: &config::Peer, got: &Result<(u16, Value), NotCalled>, way: airband_core::radio::LinkWay) {
+    let pair = to.pair();
+    let now = now_ms();
+    let changed = app.peers.with(|st| {
+        let link = st.links.entry(pair.clone()).or_insert_with(|| link_unknown(&to.name));
+        let was = (link.reachable, link.way);
+        match got {
+            Ok(_) | Err(NotCalled::OtherVersion) => {
+                link.reachable = Some(true);
+                link.way = Some(way);
+                link.ok_at = Some(now);
+            }
+            Err(NotCalled::Unreachable(why)) => {
+                link.reachable = Some(false);
+                link.error = Some(airband_core::prose::clip(why, 200));
+                link.error_at = Some(now);
+            }
+        }
+        (was != (link.reachable, link.way)).then(|| link.clone())
+    });
+    if let Some(link) = changed {
+        match (link.reachable, link.way) {
+            (Some(true), Some(way)) => log(format!("{}: reached {}", tag(&pair), if way == airband_core::radio::LinkWay::Direct { "straight" } else { "through the relay" })),
+            _ => log(format!("{}: not reached ({})", tag(&pair), link.error.as_deref().unwrap_or("?"))),
+        }
+    }
+}
+
+/// [`call`], and the way it last tried: straight, or the relay.
+async fn call_by(app: &App, to: &config::Peer, method: Method, path: &str, body: Value) -> (Result<(u16, Value), NotCalled>, airband_core::radio::LinkWay) {
+    use airband_core::radio::LinkWay::{Direct, Relay};
+    let keys = match Keys::derive_peer(&to.secret, to.side.other()) {
+        Ok(keys) => keys,
+        Err(why) => return (Err(NotCalled::Unreachable(why)), Relay),
+    };
     let pair = to.pair();
     let direct = app.peers.look(|st| st.direct.get(&pair).filter(|d| d.failed.is_none_or(|at| at.elapsed() >= DIRECT_AGAIN)).map(|d| d.addrs.clone())).unwrap_or_default();
     for base in &direct {
@@ -65,20 +111,25 @@ pub(in crate::tower) async fn call(app: &App, to: &config::Peer, method: Method,
         match straight(&keys, base, &call).await {
             Straight::Answered(answer) => {
                 app.peers.with(|st| st.direct.get_mut(&pair).map(|d| d.failed = None));
-                return answer;
+                return (answer, Direct);
             }
             Straight::NotTaken => continue,
             // it may have been taken, and its answer lost: not sent again another way. The way straight is let be
             // for a while, so the calls after it go through the relay
             Straight::Lost(why) => {
                 app.peers.with(|st| st.direct.get_mut(&pair).map(|d| d.failed = Some(std::time::Instant::now())));
-                return Err(NotCalled::Unreachable(why));
+                return (Err(NotCalled::Unreachable(why)), Direct);
             }
         }
     }
     if !direct.is_empty() {
         app.peers.with(|st| st.direct.get_mut(&pair).map(|d| d.failed = Some(std::time::Instant::now())));
     }
+    (through_relay(&keys, to, method, path, body).await, Relay)
+}
+
+/// A call through the relay the other computer pulls at.
+async fn through_relay(keys: &Keys, to: &config::Peer, method: Method, path: &str, body: Value) -> Result<(u16, Value), NotCalled> {
     // where the other computer pulls; one that said none is reached at no relay this build knows of
     let relay = to.relay.clone().ok_or_else(|| NotCalled::Unreachable("it pulls at no relay, and was not reached straight".into()))?;
     let call = Call { t: now_ms(), id: airband_core::encode::random_hex(12), method, path: path.into(), body, schema: peer::SCHEMA.into(), presence: Default::default() };

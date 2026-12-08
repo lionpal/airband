@@ -1,0 +1,125 @@
+//! A call to another computer when its own addresses on his networks do not answer: it goes through the relay,
+//! and the link says how it went. Before 0.9.41 a connection that timed out was taken as a call that might have
+//! been taken, so it never went through the relay, and a computer away from the other's network could not reach it.
+use super::tests::{pair, tower_linked};
+use super::*;
+use airband_core::radio::LinkWay;
+use airband_core::radio::wire::Method;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+/// The pc served only through a stand-in relay, which hands each sealed call to the pc as the relay hands it to
+/// the tower that pulls, and counts them. The mac is told the pc pulls there.
+async fn behind_a_relay(mac: &Arc<App>, pc: &Arc<App>) -> Arc<AtomicUsize> {
+    crate::tower::relay_link::serve_straight(pc, &pc.cfg().peers[0]);
+    let to = mac.cfg().peers[0].clone();
+    let path = airband_core::relay::Keys::derive_peer(&to.secret, to.side.other()).unwrap().straight("");
+    let hits = Arc::new(AtomicUsize::new(0));
+    let (pc, counted) = (pc.clone(), hits.clone());
+    let relay = axum::Router::new().fallback(move |body: axum::body::Bytes| {
+        let (pc, counted, path) = (pc.clone(), counted.clone(), path.clone());
+        async move {
+            use tower::ServiceExt;
+            counted.fetch_add(1, SeqCst);
+            let req = axum::http::Request::builder().method("POST").uri(path).body(axum::body::Body::from(body)).unwrap();
+            crate::tower::relay_link::on_a_network(pc).oneshot(req).await.unwrap()
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, relay).await.ok() });
+    mac.settings.change(|c| c.peers[0].relay = Some(at)).unwrap();
+    hits
+}
+
+/// An address on this computer that nothing listens at: a connection to it is refused at once.
+fn refusing() -> String {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    format!("http://{}", l.local_addr().unwrap())
+}
+
+/// An address nothing routes to: a connection to it is never answered, as at an address of his home network
+/// from away from it (or refused at once, on a network with no route at all).
+const NEVER_ANSWERS: &str = "http://10.255.255.1:7373";
+
+async fn cards(mac: &Arc<App>) -> Result<(u16, Value), outbound::NotCalled> {
+    let to = mac.cfg().peers[0].clone();
+    outbound::call(mac, &to, Method::Get, "/v1/peer/cards", Value::Null).await
+}
+
+fn failed_at(app: &App) -> Option<std::time::Instant> {
+    app.peers.look(|st| st.direct.get(&pair()).and_then(|d| d.failed))
+}
+
+/// Whichever way the other computer's own address does not answer (no connection in time, a name not found, a
+/// connection refused), the call goes through the relay and is answered, and the link says it got through that way.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_whose_own_addresses_do_not_answer_is_reached_through_the_relay() {
+    let ways = [("never answers", NEVER_ANSWERS.to_string()), ("not found", "http://no-such-computer.invalid:7373".to_string()), ("refuses", refusing())];
+    for (n, (how, addr)) in ways.into_iter().enumerate() {
+        let (mac, _) = tower_linked(&format!("reach-mac-{n}"), "mac-r", "pc-r", "a");
+        let (pc, _) = tower_linked(&format!("reach-pc-{n}"), "pc-r", "mac-r", "b");
+        let hits = behind_a_relay(&mac, &pc).await;
+        outbound::learned(&mac, &pair(), vec![addr]);
+        let got = cards(&mac).await;
+        assert!(matches!(got, Ok((200, _))), "{how}: {got:?}");
+        assert_eq!(hits.load(SeqCst), 1, "{how}: through the relay, once");
+        let link = links(&mac).remove(0);
+        assert_eq!((link.computer.as_str(), link.reachable, link.way), ("pc-r", Some(true), Some(LinkWay::Relay)), "{how}");
+        assert!(link.ok_at.is_some() && link.error.is_none(), "{how}: {link:?}");
+    }
+}
+
+/// Once its own addresses have not answered, the calls in the next minute go straight to the relay, without
+/// trying them again; after it, they are tried again.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_minute_after_its_own_addresses_did_not_answer_calls_go_by_the_relay_alone() {
+    let (mac, _) = tower_linked("reach-again-mac", "mac-r", "pc-r", "a");
+    let (pc, _) = tower_linked("reach-again-pc", "pc-r", "mac-r", "b");
+    let hits = behind_a_relay(&mac, &pc).await;
+    outbound::learned(&mac, &pair(), vec![NEVER_ANSWERS.into()]);
+    assert!(cards(&mac).await.is_ok());
+    let first = failed_at(&mac).expect("its address is let be for a while");
+    // within the minute: not tried again, so when it was given up on is as it was
+    assert!(cards(&mac).await.is_ok());
+    assert_eq!(failed_at(&mac), Some(first));
+    assert_eq!(hits.load(SeqCst), 2);
+    // after it: tried again, and given up on again, later
+    let long_ago = std::time::Instant::now().checked_sub(Duration::from_secs(61)).unwrap();
+    mac.peers.with(|st| st.direct.get_mut(&pair()).map(|d| d.failed = Some(long_ago)));
+    assert!(cards(&mac).await.is_ok());
+    assert!(failed_at(&mac).is_some_and(|at| at > first));
+    assert_eq!(hits.load(SeqCst), 3);
+}
+
+/// A computer reached at its own address says so; one reached no way says why, in words, and the last time it
+/// was reached is kept.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_link_says_how_the_last_call_went_and_why_one_did_not() {
+    let (mac, _) = tower_linked("reach-link-mac", "mac-r", "pc-r", "a");
+    let (pc, _) = tower_linked("reach-link-pc", "pc-r", "mac-r", "b");
+    // nothing called yet: not known
+    assert_eq!(links(&mac), vec![outbound::link_unknown("pc-r")]);
+    // straight, at an address the pc serves on
+    crate::tower::relay_link::serve_straight(&pc, &pc.cfg().peers[0]);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = format!("http://{}", listener.local_addr().unwrap());
+    let router = crate::tower::relay_link::on_a_network(pc.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.ok() });
+    outbound::learned(&mac, &pair(), vec![at]);
+    assert!(cards(&mac).await.is_ok());
+    let link = links(&mac).remove(0);
+    assert_eq!((link.reachable, link.way), (Some(true), Some(LinkWay::Direct)));
+    let reached = link.ok_at;
+    // then no way at all: not there, and no relay
+    outbound::learned(&mac, &pair(), vec![refusing()]);
+    assert!(cards(&mac).await.is_err());
+    let link = links(&mac).remove(0);
+    assert_eq!(link.reachable, Some(false));
+    assert!(link.error.as_deref().is_some_and(|w| w.contains("relay")), "{link:?}");
+    assert!(link.error_at.is_some());
+    assert_eq!(link.ok_at, reached, "when it was last reached is kept");
+    // and the feed carries it
+    let feed = serde_json::to_value(airband_core::radio::Feed { links: links(&mac), ..Default::default() }).unwrap();
+    assert_eq!(feed["links"][0]["reachable"], false);
+    assert_eq!(feed["links"][0]["way"], "direct");
+}

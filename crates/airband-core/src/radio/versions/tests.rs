@@ -106,6 +106,7 @@ pub(crate) fn full() -> Feed {
         answers: vec![Settled { id: "u1".into(), outcome: Outcome::Answered { reply } }],
         log: "a1b2c3d4e5f60718".into(),
         engine_on: true,
+        links: vec![crate::radio::PeerLink { computer: "pc".into(), reachable: Some(true), way: Some(crate::radio::LinkWay::Relay), ok_at: Some(2), error: Some("it did not answer in time".into()), error_at: Some(1) }],
     }
 }
 
@@ -160,7 +161,7 @@ fn a_radio_of_version_8_is_never_sent_a_field_8_does_not_have() {
     // and what 9 added is sent to a radio of 9
     let mut nine = std::collections::BTreeSet::new();
     keys(&serde_json::to_value(full().in_version(9)).unwrap(), "", &mut nine);
-    for added in ["answers[].reply.effect", "answers[].reply.stale_answer", "answers[].reply.ask_all", "roster[].stops", "roster[].taking_over", "roster[].gives_back", "roster[].settings", "roster[].archived", "roster[].hidden", "roster[].renames", "roster[].takes_over", "roster[].callsign.with_team", "roster[].team_key", "roster[].team_key.remote", "roster[].folder_key", "roster[].folder_key.folder", "roster[].team_colour", "messages[].multiple", "messages[].peer", "messages[].peer.thread", "messages[].peer.agent", "messages[].peer.own_answer", "messages[].peer.writer.badge", "messages[].peer.writer.colour", "messages[].whole", "messages[].ended", "messages[].ended.how", "messages[].ended.asked", "messages[].ended.on", "messages[].ended.harness", "messages[].call", "messages[].call.server", "messages[].call.tool", "messages[].call.input", "messages[].account"] {
+    for added in ["answers[].reply.effect", "answers[].reply.stale_answer", "answers[].reply.ask_all", "roster[].stops", "roster[].taking_over", "roster[].gives_back", "roster[].settings", "roster[].archived", "roster[].hidden", "roster[].renames", "roster[].takes_over", "roster[].callsign.with_team", "roster[].team_key", "roster[].team_key.remote", "roster[].folder_key", "roster[].folder_key.folder", "roster[].team_colour", "messages[].multiple", "messages[].peer", "messages[].peer.thread", "messages[].peer.agent", "messages[].peer.own_answer", "messages[].peer.writer.badge", "messages[].peer.writer.colour", "messages[].whole", "messages[].ended", "messages[].ended.how", "messages[].ended.asked", "messages[].ended.on", "messages[].ended.harness", "messages[].call", "messages[].call.server", "messages[].call.tool", "messages[].call.input", "messages[].account", "links", "links[].computer", "links[].reachable", "links[].way", "links[].ok_at", "links[].error", "links[].error_at"] {
         assert!(nine.contains(added), "a feed in version 9 leaves out {added}");
     }
 }

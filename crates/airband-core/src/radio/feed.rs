@@ -683,6 +683,45 @@ pub struct Feed {
     /// while off, and by a tower from before it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub engine_on: bool,
+    /// Added within `airband.radio/9`: how this computer's calls to each of his other computers linked to it go,
+    /// one for each. Current as of this answer; a change in it alone does not end a waiting `GET feed`. Empty
+    /// with no computer linked, and from a tower from before it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::radio::tolerant::list")]
+    pub links: Vec<PeerLink>,
+}
+
+/// How this computer reaches another of his computers it is linked to: what the last call to it came to, and how
+/// it went. Each computer says its own way out, so the way back is what the other computer's tower says.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerLink {
+    /// The other computer, by the name this one knows it by (the one `list_agents` gives).
+    pub computer: String,
+    /// Whether the last call to it got through. Nothing before this tower has called it since it started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reachable: Option<bool>,
+    /// How the last call that got through went. Nothing when none has yet, and for a way this radio does not know.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::radio::tolerant::or_none")]
+    pub way: Option<LinkWay>,
+    /// When a call to it last got through, in ms since the epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ok_at: Option<u64>,
+    /// Why the last call that did not get through did not, in words: kept after calls get through again, with
+    /// `error_at`, so a link that comes and goes shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// When that was, in ms since the epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_at: Option<u64>,
+}
+
+/// How a call to another computer went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkWay {
+    /// Straight to it, at an address of it on his own networks (home network, tailnet).
+    Direct,
+    /// Through the relay.
+    Relay,
 }
 
 /// Where something he said stands on its way to the agents it is for. One of four, never two.
