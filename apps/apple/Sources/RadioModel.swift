@@ -256,7 +256,8 @@ import AppKit
     private func wentAway() {
         Preparing.whileAway()
         // where the sound goes now is the system's to say; whether that is hands free, and whether the call goes on, the core's
-        let handsFree = handsFreeRoute(outputs: AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType.soundOutput))
+        // An idle CarPlay scene releases its audio session so the car can play music.
+        let handsFree = voice.inCar || handsFreeRoute(outputs: AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType.soundOutput))
         if desk.putAway(handsFree: handsFree) {
             voice.goOffDuty()
             refresh()

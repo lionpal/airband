@@ -3,6 +3,18 @@ import SwiftUI
 import Combine
 import UIKit
 
+/// A connection opens voice once, after both its navigation root and paired radio are ready.
+struct CarVoiceLaunch {
+    var rootPresented = false
+    private var opened = false
+
+    mutating func take(paired: Bool) -> Bool {
+        guard rootPresented, paired, !opened else { return false }
+        opened = true
+        return true
+    }
+}
+
 /// The car's screen, drawn from the core's [`CarView`] and nothing else: what is listed, in what order, what
 /// each row says and what a tap does are the core's. This file only turns it into Apple's templates and sends
 /// a tap back as the act the core gave.
@@ -34,6 +46,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private var shownFaces: [String]?
     /// What is up, first to last, as the core counts screens.
     private var stack = CarStack()
+    private var launch = CarVoiceLaunch()
     private var shown: CarView?
     private var watching: Set<AnyCancellable> = []
     private var model: RadioModel { RadioModel.shared }
@@ -55,17 +68,17 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         tabBar = tabs
         shown = view
         stack = CarStack()
-        controller.setRootTemplate(tabs, animated: false, completion: nil)
+        launch = CarVoiceLaunch()
+        devShot = Dev.text("devCar")
+        controller.setRootTemplate(tabs, animated: false) { [weak self, weak controller] success, _ in
+            guard let self, let controller, self.car === controller, success else { return }
+            self.launch.rootPresented = true
+            self.redraw()
+        }
         model.$view.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.redraw() }.store(in: &watching)
         model.$status.combineLatest(model.$view.map(\.mic).removeDuplicates()).receive(on: DispatchQueue.main).sink { [weak self] _ in self?.show() }.store(in: &watching)
         model.$view.map(\.calling).removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] on in if !on { self?.close() } }.store(in: &watching)
-        // a conversation already on when the car connects carries on, on the car's screen; otherwise it opens
-        // as the core says, on the voice screen
-        if let shot = Dev.text("devCar") {
-            // a development build launched for a screenshot: these screens, without a tap
-            devShot = shot
-            redraw()
-        } else if model.calling { open() } else if let launch = view.launch { act(launch) }
+
     }
 
     func templateApplicationScene(_ scene: CPTemplateApplicationScene, didDisconnectInterfaceController controller: CPInterfaceController) {
@@ -113,6 +126,10 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private func redraw() {
         guard let tabBar else { return }
         let view = carView()
+        guard launch.rootPresented else { return }
+        if launch.take(paired: view.paired), devShot == nil {
+            if model.calling { open() } else if let action = view.launch { act(action) }
+        }
         if let shot = devShot { dev(shot, view) }
         // who is working, at the top of the voice screen, as it changes
         top()
@@ -197,13 +214,16 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     /// Look at the agent (or everyone), turn the conversation on, put up the voice screen, then `then`.
     private func converse(agent: String?, re: String? = nil, then: @escaping () -> Void) {
+        guard let controller = car else { return }
         Task { @MainActor in
+            guard self.car === controller else { return }
             if #available(iOS 27, *) {
                 // the lists are under the voice screen: what he is saying goes to whoever he picks, as the core says
                 self.model.address(agent: agent, re: re)
             } else if let agent { self.model.look(agent: agent) } else { self.model.look() }
             // in the car he is told on the car's screen, not the phone's
             if !self.model.calling { await self.model.setCalling(true, tell: false) }
+            guard self.car === controller else { return }
             guard self.model.calling else {
                 // the microphone is not allowed. It can only be allowed on the phone, which he is not asked to touch
                 guard self.stack.fits(.alert) else { return }
