@@ -126,6 +126,10 @@ pub struct Schedule {
     /// The coding tool's settings for a session started for it (model, effort, mode), by the tool's own ids.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub settings: std::collections::BTreeMap<String, String>,
+    /// The tools a session started or carried on for it is kept from, by the tool's own names: its agent's
+    /// `never`, where it names them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deny: Vec<String>,
 }
 
 impl Schedule {

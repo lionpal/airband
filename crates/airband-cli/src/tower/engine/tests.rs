@@ -3,7 +3,7 @@
 use super::*;
 use crate::tower::edges::deliver::FakeWays;
 use crate::tower::http::tests::app_on;
-use airband_core::engine::{AgentState, Published};
+use airband_core::engine::{AgentState, NeverListed, Published};
 use airband_core::schedule::RunState;
 
 const SECRET: &str = "5ec0000000000000000000000000000000000000000000000000000000000007";
@@ -452,4 +452,60 @@ async fn a_file_memory_does_not_copy_is_listed_with_why_and_never_taken_as_remov
     assert_eq!(listed.skipped.iter().map(|s| s.path.as_str()).collect::<Vec<_>>(), ["lead/shot.png"], "{:?}", listed.skipped);
     assert!(listed.skipped[0].why.contains("not a text file"));
     assert!(futures_now(app.db(|s| memory::get(s, "lead/server.pem"))).is_none(), "a secret by its name is never in memory");
+}
+
+/// What its card says it never does is kept where it names tools and its coding tool can be kept from them: each
+/// session started for it is, by its tool's own deny, whatever its permission mode. Words alone are its word.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_an_agent_never_does_is_kept_by_its_tool_where_its_file_names_the_tools() {
+    let launchers: serde_json::Map<String, serde_json::Value> = airband_core::catalog::built().tools.iter().flat_map(|t| t.launchers.iter()).filter(|l| l.harness == "claude-code").map(|l| (l.name.clone(), serde_json::to_value(l).unwrap())).collect();
+    let (app, _) = tower("engine-never", serde_json::json!({ "launchers": launchers }));
+    let head = "may = [\"approve drafts\"]\nasks = [\"spending\"]\nnever = [\"promises dates\", { says = \"sends email\", deny = [\"mcp__gmail\"] }]\n[[when]]\nevery = 120\n";
+    write(&app, "agents/lead.md", &file("lead", "keep", head, "You watch research.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    let lead = until_state(&app, "lead", AgentState::Here).await;
+    assert_eq!((lead.may, lead.asks), (vec!["approve drafts".to_string()], vec!["spending".to_string()]));
+    assert_eq!(lead.never, [NeverListed { says: "promises dates".into(), kept: false }, NeverListed { says: "sends email".into(), kept: true }]);
+    assert_eq!(lead.computers.len(), 1);
+    assert!(app.schedules.with(|k| k.schedules.values().all(|s| s.deny == ["mcp__gmail"])));
+
+    // a tower whose coding tool cannot be kept from tools says so: only the agent's word
+    let (other, _) = tower("engine-never-none", serde_json::json!({}));
+    write(&other, "agents/lead.md", &file("lead", "keep", head, "You watch research.")).await;
+    assert!(state_of(&other, "lead").await.never.iter().all(|n| !n.kept));
+}
+
+/// A job that is done ends: the agent itself (its session) or its lead says so, and nobody else can. Its file is
+/// set aside in memory, its triggers stop, and his chat says why.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_whose_job_is_done_ends_itself_and_its_file_is_set_aside() {
+    use airband_core::engine::{Finish, WorkerSet};
+    let (app, _ways) = tower("engine-finish", serde_json::json!({}));
+    let me = agent(&app, "f1");
+    agent(&app, "f2");
+    write(&app, "agents/checkout.md", &file("checkout", &me, "[[when]]\nevery = 1440\n", "Check the checkout issue each morning until it is fixed.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "checkout", AgentState::Here).await;
+    let from = |id: &str| Some(airband_core::peer::local::Sender { agent: Some(id.into()), ..Default::default() });
+    let ask = |id: &str, why: &str| Finish { name: "checkout".into(), why: why.into(), from: from(id) };
+
+    assert!(matches!(workers::finish(&app, ask("f2", "fixed")).await, WorkerSet::Refused { .. }), "another session cannot end it");
+    assert!(matches!(workers::finish(&app, ask("f1", " ")).await, WorkerSet::Refused { .. }), "it says why");
+    assert_eq!(workers::finish(&app, ask("f1", "the fix shipped and checkout works")).await, WorkerSet::Done { path: "finished/checkout.md".into() });
+    assert!(!app.engine.dir().join("agents/checkout.md").exists() && app.engine.dir().join("finished/checkout.md").exists());
+    assert!(list(&app).await.agents.iter().all(|a| a.name != "checkout"), "it is gone from the agents");
+    assert!(app.schedules.with(|k| k.schedules.is_empty()), "and its triggers with it");
+    assert!(app.read().log.iter().any(|e| e.short.as_deref() == Some("checkout is done: the fix shipped and checkout works")));
+}
+
+/// New agent on his phone starts a chat that helps him hand off work, on his defaults: with agent teams off it
+/// says to turn them on, and a computer that starts no agent says so, in words.
+#[tokio::test(flavor = "multi_thread")]
+async fn new_agent_starts_a_chat_that_helps_him_hand_off_work_or_says_why_not() {
+    let (app, _) = tower("engine-new", serde_json::json!({}));
+    let reply = phone::new_agent(&app, airband_core::engine::NewAgent { said: Some("watch my PRs".into()) }).await;
+    assert!(reply.say.contains("not set up to start"), "{}", reply.say);
+    let off = crate::tower::http::tests::app_on("engine-new-off", serde_json::json!({}), Arc::new(edges::procs::SystemProcs), None);
+    let reply = phone::new_agent(&off, airband_core::engine::NewAgent::default()).await;
+    assert!(reply.say.contains("agent teams"), "{}", reply.say);
 }

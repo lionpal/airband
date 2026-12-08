@@ -55,6 +55,9 @@ pub(crate) struct Kept {
     /// takes none of his words (`back`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::tower) back: Option<back::Back>,
+    /// The tools it is kept from, by its tool's own names, whatever its mode: an agent in memory's `never`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(in crate::tower) deny: Vec<String>,
 }
 
 /// Is this session, as its own tool calls it, an agent the tower holds? Asked by a watcher that sees every
@@ -355,7 +358,7 @@ mod tests {
     #[test]
     fn what_is_kept_of_a_held_agent_off_the_radio_is_let_go() {
         let mut inner = Inner::default();
-        let kept = |id: &str| Kept { id: id.into(), cwd: "/w".into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None };
+        let kept = |id: &str| Kept { id: id.into(), cwd: "/w".into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None, deny: Vec::new() };
         inner.held = vec![kept("on"), kept("off")];
         let on = airband_core::agent::Agent { cwd: Some("/w/shop".into()), ..crate::adapters::agent_with("on", "test") };
         inner.check_in(&on).expect("taken in");
@@ -727,7 +730,7 @@ mod tests {
                 let deliver = launcher.map(|_| Deliver::Held);
                 inner.check_in(&airband_core::agent::Agent { cwd: Some("/w/shop".into()), deliver, ..crate::adapters::agent_with(id, "test") }).unwrap();
                 if let Some(launcher) = launcher {
-                    inner.held.push(Kept { id: id.into(), cwd: "/w/shop".into(), launcher: launcher.into(), model: None, effort: None, session: None, mode: None, back: None });
+                    inner.held.push(Kept { id: id.into(), cwd: "/w/shop".into(), launcher: launcher.into(), model: None, effort: None, session: None, mode: None, back: None, deny: Vec::new() });
                 }
             }
         }
@@ -745,7 +748,7 @@ mod tests {
     use edges::folders::FakeFolders;
 
     fn kept(id: &str, cwd: &str) -> Kept {
-        Kept { id: id.into(), cwd: cwd.into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None }
+        Kept { id: id.into(), cwd: cwd.into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None, deny: Vec::new() }
     }
 
     #[test]
@@ -817,6 +820,15 @@ mod tests {
         assert_eq!(c, Carried { model: Some("claude-fable-5-2".into()), effort: Some("high".into()), mode: Some("default".into()) });
         let argv = program(&c).unwrap();
         assert!(!argv.iter().any(|a| a == "--permission-mode") && argv.windows(2).any(|w| w == ["--effort", "high"]), "{argv:?}");
+        // an agent in memory kept from tools: in bypass, and kept from them all the same, by Claude Code's own deny
+        let denied = Kept { launcher: launcher.clone(), mode: Some("bypassPermissions".into()), deny: vec!["mcp__gmail".into(), "Bash(git push:*)".into()], ..kept("s1", "/w/shop") };
+        let (_, argv) = holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/a.sock"), &denied, false).unwrap();
+        let settings = argv.windows(2).find(|w| w[0] == "--settings").map(|w| w[1].clone()).unwrap_or_else(|| panic!("{argv:?}"));
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&settings).unwrap(), serde_json::json!({ "permissions": { "deny": ["mcp__gmail", "Bash(git push:*)"] } }));
+        assert!(argv.windows(2).any(|w| w == ["--permission-mode", "bypassPermissions"]), "{argv:?}");
+        // and nothing of the kind for one kept from nothing
+        let (_, argv) = holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/a.sock"), &Kept { launcher: launcher.clone(), ..kept("s1", "/w/shop") }, false).unwrap();
+        assert!(!argv.iter().any(|a| a == "--settings"), "{argv:?}");
         // a mode its launcher does not carry, or none known, or no answer yet: left running in its terminal
         use airband_core::tools::Setting;
         let not = |meta| carried_as(&cfg.launchers, &launcher, &crate::adapters::ran(&agent(meta))).unwrap_err();

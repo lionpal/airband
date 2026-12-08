@@ -335,7 +335,7 @@ pub(super) async fn carry_over(app: &Arc<App>, plan: &Plan, carrier: Arc<dyn Car
         return Err(TakeOverFailed::DidNotEnd);
     }
     // kept with it, so it is carried on with the same each time, after a restart too
-    let mut kept = Kept { id: id.to_string(), cwd: cwd.clone(), launcher: launcher.clone(), model: carried.model, effort: carried.effort, session: Some(id.to_string()), mode: carried.mode, back: None };
+    let mut kept = Kept { id: id.to_string(), cwd: cwd.clone(), launcher: launcher.clone(), model: carried.model, effort: carried.effort, session: Some(id.to_string()), mode: carried.mode, back: None, deny: Vec::new() };
     // ending it signed it off; it reports in again from the new process, under the same id
     let started = carrier.start(app, &kept).await.map_err(|e| TakeOverFailed::NotCarriedOn { why: e.to_string() })?;
     kept.session = started.session.or(kept.session);

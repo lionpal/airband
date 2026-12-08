@@ -499,7 +499,7 @@ fn held_claude(app: &Arc<App>, id: &str) {
     let agent = airband_core::agent::Agent { cwd: Some("/w/shop".into()), deliver: Some(airband_core::agent::Deliver::Held), ..crate::adapters::agent_with(id, "claude-code") };
     let mut inner = app.change();
     inner.check_in(&agent).expect("taken in");
-    inner.held.push(crate::tower::held::Kept { id: id.into(), cwd: "/w/shop".into(), launcher: "held claude".into(), model: None, effort: None, session: None, mode: None, back: None });
+    inner.held.push(crate::tower::held::Kept { id: id.into(), cwd: "/w/shop".into(), launcher: "held claude".into(), model: None, effort: None, session: None, mode: None, back: None, deny: Vec::new() });
 }
 
 /// He changes a setting of an agent he started from his phone, from his phone on the same network as the

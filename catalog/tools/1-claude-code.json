@@ -23,6 +23,10 @@
     "with_effort": [
       "--effort",
       "{effort}"
+    ],
+    "with_deny": [
+      "--settings",
+      "{\"permissions\":{\"deny\":{deny}}}"
     ]
   },
   "launchers": [

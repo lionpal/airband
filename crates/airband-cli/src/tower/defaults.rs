@@ -187,7 +187,7 @@ pub(super) fn for_launcher(app: &App, name: &str, launcher: &config::Launcher, c
             }
         }
     };
-    Ok(held::New { model: offered(Role::Model, applied.model, &menu.models)?, effort: offered(Role::Effort, applied.effort, &menu.efforts)?, mode: applied.mode, set: applied.set })
+    Ok(held::New { model: offered(Role::Model, applied.model, &menu.models)?, effort: offered(Role::Effort, applied.effort, &menu.efforts)?, mode: applied.mode, set: applied.set, deny: Vec::new() })
 }
 
 /// What a value is called in its row, or the value itself.

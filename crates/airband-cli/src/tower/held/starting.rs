@@ -62,7 +62,8 @@ pub(super) fn holder_run(cfg: &config::Config, me: std::path::PathBuf, sock: &st
                 Some(mode) => launcher.in_mode(mode).map_err(|unknown| not_in_mode(&unknown))?,
                 None => &[],
             };
-            let argv = launcher.command_in(kept.model.as_deref(), kept.effort.as_deref(), mode, &mut fill);
+            let mode: Vec<String> = mode.iter().cloned().chain(launcher.deny_args(&kept.deny)).collect();
+            let argv = launcher.command_in(kept.model.as_deref(), kept.effort.as_deref(), &mode, &mut fill);
             let session: Vec<String> = if fresh { new } else { resume }.iter().map(&mut fill).collect();
             argv.into_iter().chain(session).collect()
         }
@@ -157,13 +158,13 @@ pub(super) async fn revive(app: &Arc<App>, kept: &Kept) -> Result<(), String> {
 /// `line` is the chat line the task is written as, so the agent taking it in marks that line seen.
 /// Why it did not start is [`NotStarted`]: what he is told, and what only the log is.
 pub(in crate::tower) async fn start(app: &Arc<App>, launcher: &str, cwd: &str, new: New, task: &str, line: &str) -> Result<String, NotStarted> {
-    let New { model, effort, mode, set } = new;
+    let New { model, effort, mode, set, deny } = new;
     let harness = app.cfg().launchers.get(launcher).map(|l| l.harness.clone()).ok_or_else(|| format!("no launcher called {launcher} is configured"))?;
     // nothing is started that no team could hold: it would run with nobody able to speak to it
     if !a_team_can_hold(&app.read(), cwd) {
         return Err(NotStarted::Told("That folder has no name a team could have.".into()));
     }
-    let mut kept = Kept { id: new_id(), cwd: cwd.to_string(), launcher: launcher.to_string(), model, effort, session: None, mode, back: None };
+    let mut kept = Kept { id: new_id(), cwd: cwd.to_string(), launcher: launcher.to_string(), model, effort, session: None, mode, back: None, deny };
     let started = spawn(app, &kept, true).await?;
     kept.session = started.session;
     // the rest of what it starts with, set through its holder before it is given anything to do; one its tool
@@ -208,4 +209,6 @@ pub(in crate::tower) struct New {
     pub(in crate::tower) mode: Option<String>,
     /// Every other setting, by the id its holder knows it by, set once it is there.
     pub(in crate::tower) set: Vec<(String, String)>,
+    /// The tools it is kept from, by its tool's own names (`Kept::deny`).
+    pub(in crate::tower) deny: Vec<String>,
 }

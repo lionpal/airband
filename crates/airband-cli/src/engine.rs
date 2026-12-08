@@ -31,6 +31,11 @@ pub(crate) fn set_worker(cfg: &Config, name: &str, file: Option<String>) -> Resu
     read(tower(cfg).call::<at::SetWorker>(None, &Default::default(), Some(&ask)))
 }
 
+pub(crate) fn finish(cfg: &Config, name: &str, why: &str) -> Result<airband_core::engine::WorkerSet, String> {
+    let ask = airband_core::engine::Finish { name: name.to_string(), why: why.to_string(), from: Some(sender()) };
+    read(tower(cfg).call::<at::Finish>(None, &Default::default(), Some(&ask)))
+}
+
 pub(crate) fn publish(cfg: &Config, topic: &str, text: &str, by_agent: bool) -> Result<Published, String> {
     let ask = Publish { topic: topic.to_string(), text: text.to_string(), from: by_agent.then(sender) };
     read(tower(cfg).call::<at::PublishEvent>(None, &Default::default(), Some(&ask)))

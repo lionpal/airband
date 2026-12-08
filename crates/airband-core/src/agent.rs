@@ -521,6 +521,8 @@ pub mod at {
         RunAgent: Post "/v1/agent/engine/run", Nothing, crate::engine::RunNow => crate::engine::Ran;
         /// An agent that manages others makes, changes or retires one that reports to it.
         SetWorker: Post "/v1/agent/engine/worker", Nothing, crate::engine::SetWorker => crate::engine::WorkerSet;
+        /// An agent defined in memory whose job is done ends: its own session asks, or its lead.
+        Finish: Post "/v1/agent/engine/finish", Nothing, crate::engine::Finish => crate::engine::WorkerSet;
         /// A question put to him on purpose, as a card; his answer comes back to the agent.
         Ask: Post "/v1/agent/ask", Nothing, crate::schedule::Ask => crate::schedule::Question;
         /// Where a question stands, and his answer.
