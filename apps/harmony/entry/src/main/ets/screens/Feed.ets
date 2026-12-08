@@ -510,6 +510,11 @@ struct Below {
   /** His finger (or a glide) is moving the chat now: what comes in does not pull him to the end meanwhile. */
   private scrolling: boolean = false;
 
+  @Computed
+  get feedRows(): Array<Row_> {
+    return this.view === null ? [] : rows(this.view);
+  }
+
   aboutToAppear(): void {
     const v = this.view;
     if (v !== null) {
@@ -605,24 +610,35 @@ struct Below {
    * What waits on him (a question, a request for leave) and is not on screen: the nearest first, those above what
    * he is looking at before those below it. Nothing until the chat has said what is on screen.
    */
-  away(): Array<string> {
+  @Computed
+  get waitingIndices(): Array<number> {
+    const waiting: Array<number> = [];
+    if (this.view !== null) {
+      this.view.feed.forEach((m: ChatMessage, i: number) => {
+        if (m.needsYou && m.open) {
+          waiting.push(i);
+        }
+      });
+    }
+    return waiting;
+  }
+
+  @Computed
+  get away(): Array<string> {
     const v = this.view;
     if (v === null || this.top < 0) {
       return [];
     }
     const above: Array<string> = [];
     const below: Array<string> = [];
-    for (let i = 0; i < v.feed.length; i++) {
-      const m = v.feed[i];
-      if (m.needsYou && m.open) {
-        if (i < this.top) {
-          above.unshift(m.id);
-        } else if (i > this.bottom) {
-          below.push(m.id);
-        }
+    this.waitingIndices.forEach((i: number) => {
+      if (i < this.top) {
+        above.push(v.feed[i].id);
+      } else if (i > this.bottom) {
+        below.push(v.feed[i].id);
       }
-    }
-    return above.concat(below);
+    });
+    return above.reverse().concat(below);
   }
 
   /** Bring a message into view, in the middle of the screen. */
@@ -657,8 +673,8 @@ struct Below {
         }
       } else {
         Stack({ alignContent: Alignment.Bottom }) {
-          List({ space: 14, scroller: this.scroller, initialIndex: rows(this.view!).length - 1 }) {
-            ForEach(rows(this.view!), (r: Row_) => {
+          List({ space: 14, scroller: this.scroller, initialIndex: this.feedRows.length - 1 }) {
+            ForEach(this.feedRows, (r: Row_) => {
               ListItem() {
                 if (r.m !== null) {
                   if (r.m.his) {
@@ -703,8 +719,8 @@ struct Below {
           // questions and requests for leave still waiting on him, scrolled away: a bubble under the teams says
           // how many, and each tap brings the nearest of them into view
           Row() {
-            if (this.away().length > 0) {
-              NeedsYouBubble({ count: this.away().length, go: () => this.goTo(this.away()[0]) })
+            if (this.away.length > 0) {
+              NeedsYouBubble({ count: this.away.length, go: () => this.goTo(this.away[0]) })
                 .transition(TransitionEffect.OPACITY.animation({ duration: 200 }))
             }
           }

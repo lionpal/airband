@@ -6,6 +6,28 @@ import {
 } from '../core/airband_radio';
 import { Palette, Inter } from '../core/Theme';
 
+// Receipt and attachment updates can recreate a row with exactly the same text.
+class ParsedText<T> {
+  private entries: Map<string, Array<T>> = new Map<string, Array<T>>();
+
+  read(text: string, parse: (source: string) => Array<T>): Array<T> {
+    let result = this.entries.get(text);
+    if (result === undefined) {
+      result = parse(text);
+      if (this.entries.size >= 200) {
+        this.entries.delete(this.entries.keys().next().value);
+      }
+    } else {
+      this.entries.delete(text);
+    }
+    this.entries.set(text, result);
+    return result;
+  }
+}
+
+const inlineCache = new ParsedText<ProseSpan>();
+const blockCache = new ParsedText<ProseBlock>();
+
 function family(s: ProseSpan, base: string): string {
   if (s.code) {
     return 'monospace';
@@ -53,8 +75,13 @@ export struct ProseLine {
   @Param base: string = Inter.regular;
   @Param lines: number = -1;
 
+  @Computed
+  get parsedSpans(): Array<ProseSpan> {
+    return inlineCache.read(this.text, proseLine);
+  }
+
   build() {
-    Spans({ spans: proseLine(this.text), textSize: this.textSize, colour: this.colour, base: this.base, lines: this.lines })
+    Spans({ spans: this.parsedSpans, textSize: this.textSize, colour: this.colour, base: this.base, lines: this.lines })
   }
 }
 
@@ -66,8 +93,13 @@ export struct Prose {
   @Param colour: string = Palette.ink;
   @Param selectable: boolean = false;
 
+  @Computed
+  get parsedBlocks(): Array<ProseBlock> {
+    return blockCache.read(this.text, prose);
+  }
+
   build() {
-    Blocks({ blocks: prose(this.text), textSize: this.textSize, colour: this.colour, selectable: this.selectable })
+    Blocks({ blocks: this.parsedBlocks, textSize: this.textSize, colour: this.colour, selectable: this.selectable })
   }
 }
 
