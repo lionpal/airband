@@ -25,12 +25,13 @@ fn live(h: &std::path::Path) -> String {
 #[test]
 fn every_row_that_says_where_its_login_is_kept_can_be_read() {
     let tools = tools();
-    for t in ["codex", "opencode", "antigravity-cli"] {
+    for t in ["claude-code", "codex", "opencode", "antigravity-cli"] {
         assert!(tools.iter().any(|x| x == t), "{t}: {tools:?}");
     }
+    // each is kept one way: as copies of the places it keeps its login, or by its account service
     for t in &tools {
         let s = shape(t).unwrap();
-        assert!(!s.kept.is_empty(), "{t}");
+        assert!(s.kept.is_empty() == s.oauth.is_some(), "{t}");
     }
 }
 

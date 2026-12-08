@@ -16,7 +16,7 @@ fn what_opencode_reports_is_what_it_reported_before() {
         "installed": hooks_put(NAME),
         "looked": looked(&agent),
         "worked": folders((adapter.sessions.unwrap().worked)()),
-        "accounts": adapter.accounts.is_some(),
+        "accounts": crate::adapters::logins::shape(adapter.name).is_some(),
         "puts_away": crate::adapters::puts_away(NAME),
         "put_away": put_away(NAME, "ses_1"),
         "deliver": crate::adapters::deliver(NAME, "ses_1", "hello"),

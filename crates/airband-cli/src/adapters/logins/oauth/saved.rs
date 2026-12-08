@@ -21,6 +21,9 @@ use airband_core::schema::{Said, Speaks, Versioned};
 /// The versions of a saved login's keychain item this build reads, and the one it writes.
 const SAVED_LOGIN: Speaks = Speaks { name: "airband.kept.claude-code.saved-login", oldest: 0, newest: 1 };
 
+/// Where a saved login keeps the tool's account record: the name the first saved logins used, kept so they read.
+pub(super) const RECORD: &str = "oauthAccount";
+
 /// One saved login as it is kept in its keychain item: the email, the tool's own two records as the tool wrote
 /// them (its login, under the tool's own name for it, and its `oauthAccount`), and when it was saved.
 #[derive(serde::Serialize)]
@@ -102,7 +105,7 @@ pub(super) fn keep(here: &Here, email: &str, oauth: &Value, account: &Value) -> 
     if let Some(Said::Newer(v)) = kept.as_ref().map(version_of) {
         return Err(newer_login(email, v).into());
     }
-    let entry = Entry { schema: SAVED_LOGIN.schema(), email, oauth_account: account, saved_at: airband_core::clock::now_ms(), login: [(super::login_key(), oauth)].into() };
+    let entry = Entry { schema: SAVED_LOGIN.schema(), email, oauth_account: account, saved_at: airband_core::clock::now_ms(), login: [(here.o.login_key.clone(), oauth)].into() };
     here.vault.write(&vault::Item::Saved, email, &serde_json::to_string(&entry).expect("a saved login writes"))?;
     if !list.iter().any(|e| e == email) {
         list.push(email.into());
@@ -131,7 +134,7 @@ pub(super) fn resolve(here: &Here, query: &str) -> Res<String> {
 
 /// A saved login's refresh token, compared whole to tell whether it is the very login in use.
 pub(super) fn refresh_token_of(here: &Here, email: &str) -> Option<String> {
-    saved(here, email).ok().flatten()?.get(super::login_key())?.get("refreshToken")?.as_str().map(String::from)
+    saved(here, email).ok().flatten()?.get(&here.o.login_key)?.get(&here.o.login.refresh)?.as_str().map(String::from)
 }
 
 /// The saved login's own record, or a reason to sign in again.

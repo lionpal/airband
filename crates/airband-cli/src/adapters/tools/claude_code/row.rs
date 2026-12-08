@@ -7,8 +7,11 @@ use serde_json::json;
 
 #[test]
 fn every_row_fact_this_code_asks_for_is_there() {
-    // a sign-in is started by the arguments the row lists, none written in the code
-    assert_eq!(super::accounts::sign_in_args().unwrap(), ["auth", "login"]);
+    // its logins are kept by its account service, as its row says; a sign-in is started by the arguments the row
+    // lists, none written in the code
+    let logins = crate::adapters::logins::shape(HARNESS).expect("its row says how its logins are kept");
+    assert_eq!(logins.sign_in, ["auth", "login"]);
+    assert!(logins.oauth.is_some(), "kept by its account service");
 }
 
 #[test]

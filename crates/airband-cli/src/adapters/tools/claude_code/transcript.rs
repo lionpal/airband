@@ -93,7 +93,7 @@ pub(super) fn new_lines(transcript: &str, session: &str, note: &str, first: Firs
     if !super::file_safe(session) {
         return None;
     }
-    let path = super::accounts::dir().join(format!("{session}.{note}"));
+    let path = crate::config::dir().join(HARNESS).join(format!("{session}.{note}"));
     // a note that cannot be read is set aside and started again; one that cannot even be moved, or one a newer
     // build kept, is left as it is, and this transcript is not read until it can be: where the reading had got
     // to is not known
@@ -678,10 +678,10 @@ mod tests {
     fn a_note_from_before_versions_reads_and_one_a_newer_build_kept_is_left_and_nothing_is_read() {
         let home = std::env::temp_dir().join(format!("airband-note-{}", crate::config::random_hex(4)));
         crate::config::tests_home::set(home.clone());
-        airband_io::files::make_folder(&super::super::accounts::dir()).unwrap();
+        airband_io::files::make_folder(&crate::config::dir().join(super::super::HARNESS)).unwrap();
         let transcript = home.join("s1.jsonl");
         std::fs::write(&transcript, "one\ntwo\n").unwrap();
-        let note = super::super::accounts::dir().join("s1.json");
+        let note = crate::config::dir().join(super::super::HARNESS).join("s1.json");
         // from before versions: read where it had got to, and nothing before it again
         std::fs::write(&note, r#"{"at":4,"name":"shop"}"#).unwrap();
         let mut seen = Vec::new();

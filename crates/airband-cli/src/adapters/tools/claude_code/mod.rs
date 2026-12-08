@@ -11,7 +11,6 @@ use serde_json::Value;
 
 mod keys;
 pub(crate) use keys::Row;
-pub(crate) mod accounts;
 mod commands;
 mod inbox;
 mod moving;
@@ -572,7 +571,6 @@ impl crate::adapters::hooks::Kind for Hook {
     }
 }
 
-static ACCOUNTS: crate::adapters::AccountBook = crate::adapters::AccountBook { list: accounts::list, switch: accounts::switch, save: accounts::save, add: accounts::add, forget: accounts::forget };
 
 /// What Claude Code can do: report through hooks, put its permission prompts to him and see them settled at
 /// its keyboard, list its open sessions and take his words on their sockets, keep a transcript of each, switch
@@ -584,7 +582,6 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     glance: Some(glance),
     record: Some(&crate::adapters::Record { touched, told, steps, turn, closing, heard, failed }),
     ran: Some(ran),
-    accounts: Some(&ACCOUNTS),
     moves: Some(&crate::adapters::Moves { files: moving::files, place: moving::place }),
     commands: Some(|agent, _listed| commands::commands(agent)),
     mcp: Some(mcp_folder),

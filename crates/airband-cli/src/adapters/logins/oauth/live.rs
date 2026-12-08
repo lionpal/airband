@@ -1,45 +1,49 @@
 //! The live login: the keychain item the tool keeps it in (JSON, with the maker's own login under
 //! the key its row names beside its other logins), the account record in its account file, and which account it is.
-use super::{login_key, saved, service, tool, Here, Res};
+use super::{saved, service, Here, Res};
 use serde_json::{Map, Value};
 use std::path::Path;
 
-/// The live item, or nothing when Claude Code is not signed in. One that is there and cannot be read is an
+/// The live item, or nothing when the tool is not signed in. One that is there and cannot be read is an
 /// error: replacing it would lose the logins kept beside the maker's own one.
 pub(super) fn blob(here: &Here) -> Res<Option<Map<String, Value>>> {
     let Some(s) = here.vault.read(&here.live, here.user.as_ref().map_err(|e| e.clone())?)? else { return Ok(None) };
-    match serde_json::from_str::<Value>(&s).map_err(|e| format!("{}'s login cannot be read ({e}), so nothing was changed.", tool()))? {
+    match serde_json::from_str::<Value>(&s).map_err(|e| format!("{}'s login cannot be read ({e}), so nothing was changed.", here.tool()))? {
         Value::Object(m) => Ok(Some(m)),
-        _ => Err(format!("{}'s login is not in the form expected, so nothing was changed.", tool()).into()),
+        _ => Err(format!("{}'s login is not in the form expected, so nothing was changed.", here.tool()).into()),
     }
 }
 /// The maker's own login in the live item, when there is one.
-fn oauth(blob: &Map<String, Value>) -> Option<&Value> {
-    blob.get(&login_key())
-}
-fn field<'a>(o: &'a Value, name: &str) -> Option<&'a str> {
-    o.get(name)?.as_str().filter(|t| !t.is_empty())
+fn oauth<'a>(here: &Here, blob: &'a Map<String, Value>) -> Option<&'a Value> {
+    blob.get(&here.o.login_key)
 }
 /// The live login's access token.
 pub(super) fn token(here: &Here) -> Option<String> {
-    oauth(&blob(here).ok()??).and_then(|o| field(o, "accessToken")).map(String::from)
+    oauth(here, &blob(here).ok()??).and_then(|o| here.field(o, &here.o.login.access)).map(String::from)
 }
 
-/// The account record in Claude Code's account file.
-pub(super) fn oauth_account(file: &Path) -> Option<Value> {
+/// The account record in the tool's account file.
+pub(super) fn oauth_account(here: &Here, file: &Path) -> Option<Value> {
+    record_in(file, &here.o.account_record)
+}
+/// The record under `key` in an account file.
+pub(super) fn record_in(file: &Path, key: &str) -> Option<Value> {
     let d: Value = serde_json::from_str(&airband_io::files::read_text(file).ok()??).ok()?;
-    d.get(super::row(crate::adapters::tools::claude_code::Row::AccountRecord)).cloned()
+    d.get(key).cloned()
 }
-/// Set `oauthAccount`, reading the file again just before writing so nothing else in it is lost.
-pub(super) fn set_oauth_account(file: &Path, acct: &Value) -> Res<()> {
-    write_account_file(file, with_oauth_account(file, acct)?)
+/// Set the record, reading the file again just before writing so nothing else in it is lost.
+pub(super) fn set_record(file: &Path, key: &str, acct: &Value) -> Res<()> {
+    write_account_file(file, with_record(file, key, acct)?)
 }
-/// The account file as it is now with `oauthAccount` set, to be written: an error, before anything is changed,
-/// when it cannot be read.
-pub(super) fn with_oauth_account(file: &Path, acct: &Value) -> Res<String> {
+/// The account file as it is now with the account record set, to be written: an error, before anything is
+/// changed, when it cannot be read.
+pub(super) fn with_oauth_account(here: &Here, file: &Path, acct: &Value) -> Res<String> {
+    with_record(file, &here.o.account_record, acct)
+}
+fn with_record(file: &Path, key: &str, acct: &Value) -> Res<String> {
     let text = airband_io::files::read_text(file).map_err(|e| format!("{}: {e}", file.display()))?.ok_or_else(|| format!("{} is not there", file.display()))?;
     let mut d: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
-    d.as_object_mut().ok_or_else(|| format!("{} is not in the form expected", file.display()))?.insert(super::row(crate::adapters::tools::claude_code::Row::AccountRecord), acct.clone());
+    d.as_object_mut().ok_or_else(|| format!("{} is not in the form expected", file.display()))?.insert(key.to_string(), acct.clone());
     serde_json::to_string_pretty(&d).map_err(|e| e.to_string().into())
 }
 /// His own file, which holds his login: whole or not at all, and as private as it was.
@@ -50,7 +54,7 @@ pub(super) fn write_account_file(file: &Path, text: String) -> Res<()> {
 /// Which account the live login is.
 #[derive(PartialEq)]
 pub(super) enum Live {
-    /// Claude Code is not signed in to an account (nothing there, or an API key).
+    /// the tool is not signed in to an account (nothing there, or an API key).
     Out,
     /// This account.
     Known(String),
@@ -63,11 +67,11 @@ pub(super) enum Live {
 /// very same refresh token.
 pub(super) fn who(here: &Here, saved: &[String]) -> Res<Live> {
     let Some(blob) = blob(here)? else { return Ok(Live::Out) };
-    let Some(o) = oauth(&blob) else { return Ok(Live::Out) };
-    if let Some((email, _)) = field(o, "accessToken").and_then(|t| service::profile(here, t)) {
+    let Some(o) = oauth(here, &blob) else { return Ok(Live::Out) };
+    if let Some((email, _)) = here.field(o, &here.o.login.access).and_then(|t| service::profile(here, t)) {
         return Ok(Live::Known(email));
     }
-    let Some(refresh) = field(o, "refreshToken") else { return Ok(Live::Unknown) };
+    let Some(refresh) = here.field(o, &here.o.login.refresh) else { return Ok(Live::Unknown) };
     Ok(saved.iter().find(|e| saved::refresh_token_of(here, e).as_deref() == Some(refresh)).map_or(Live::Unknown, |e| Live::Known(e.clone())))
 }
 

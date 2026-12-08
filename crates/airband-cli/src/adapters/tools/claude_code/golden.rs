@@ -53,7 +53,7 @@ fn what_claude_code_reports_is_what_it_reported_before() {
         "installed": installed,
         "looked": looked,
         "worked": folders((adapter.sessions.unwrap().worked)()),
-        "accounts": adapter.accounts.is_some(),
+        "accounts": crate::adapters::logins::shape(adapter.name).is_some(),
         "puts_away": crate::adapters::puts_away(HARNESS),
         "deliver": crate::adapters::deliver(HARNESS, "s1", "hello"),
         "put_away": put_away(HARNESS, "s1"),
