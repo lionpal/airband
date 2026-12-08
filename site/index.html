@@ -491,7 +491,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   <div class="lead">
     <div class="words">
       <h1 aria-label="Voice-first squad comms for your Claudes, Codexes, OpenCodes, Antigravities, Geminis, Neons and GPTs.">Voice-first<br>squad comms<br>for your<br><span class="turn" id="turn" aria-hidden="true"><b class="in">Claudes.</b></span></h1>
-      <p class="sub">Your coding agents reach you on your phone the moment they need you. Just answer out loud.</p>
+      <p class="sub">When an agent has a question, tap an answer on your phone or reply out loud.</p>
     </div>
     <div class="steps">
     <p class="step"><b>1</b> <span id="where">On your Mac or Linux computer, in a terminal</span> <a class="other" id="other" href="/setup">On Windows?</a></p>
@@ -513,12 +513,9 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     </div>
   </div>
   <ul class="points">
-    <li><b>Never keep an agent waiting.</b><span>Its question reaches your phone the moment it asks.</span></li>
-    <li><b>Skip the wall of text.</b><span>airband shows you the one thing it needs from you. The whole message is a tap away.</span></li>
-    <li><b>Just say your answer.</b><span>It goes to the right agent, without you naming it.</span></li>
-    <li><b>Runs on the plans you already pay for.</b><span>Your Claude, ChatGPT or Gemini subscription does the work. airband has no subscription of its own, and no accounts.</span></li>
-    <li><b>Every account and every computer, one chat.</b><span>No switching logins, no reconnecting each session.</span></li>
-    <li><b>Like air traffic control radio.</b><span>Every agent is on one channel and speaks up when it needs you.</span></li>
+    <li><b>One feed across computers.</b><span>See updates from agents running under different accounts.</span></li>
+    <li><b>Short summaries.</b><span>Tap a summary to read the agent’s full message.</span></li>
+    <li><b>Use your existing plans.</b><span>Your agents use your Claude, ChatGPT or Gemini subscription. airband adds no subscription of its own.</span></li>
   </ul>
   </div>
   <div class="stage" id="stage" role="img" aria-label="Five terminals on two computers, a MacBook Pro and a Mac mini, each with a Claude working on a project, beside one phone, and one empty place. Saying what you want starts a new Claude in the empty place. When one of them needs a decision, its long message arrives on the phone as one sentence with the answers as buttons. A tap or a spoken reply goes back to the terminal that asked, and it carries on.">
@@ -551,13 +548,12 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 
   <section class="more modes">
     <div class="morewords">
-      <h2>Private by design.</h2>
-      <p class="sub2">Keep everything on your own devices, or connect through our relay with end&#8209;to&#8209;end encryption, notifications included.</p>
+      <h2>How your phone connects</h2>
     </div>
     <div class="duo">
       <figure class="way">
         <h3>With the relay</h3>
-        <p class="tag">Works anywhere, with notifications.</p>
+        <p class="tag">Remote access and notifications</p>
         <svg viewBox="-2 -2 334 256" role="img" aria-label="With the relay. Your phone reaches your computer directly on your home network or over Tailscale, and otherwise through our relay. Both ways are end-to-end encrypted, and the relay can't read what it carries."><defs><marker id="m-r" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#3DDC97"/></marker><marker id="s-r" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="3.6" markerHeight="3.6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#3DDC97"/></marker></defs>
           <rect class="box" x="0" y="0" width="130" height="56" rx="14"/><text class="name" x="65" y="25">Your phone</text><text class="what" x="65" y="43">the app</text>
           <rect class="box" x="0" y="196" width="130" height="56" rx="14"/><text class="name" x="65" y="221">Your computer</text><text class="what" x="65" y="239">your agents</text>
@@ -569,13 +565,13 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
           <text class="say" x="273" y="66">encrypted</text><text class="say" x="273" y="196">encrypted</text>
         </svg>
         <ul>
-          <li>Your phone talks to your computer directly at home or over Tailscale, and through our relay anywhere else.</li>
-          <li>Notifications come through Apple, end-to-end encrypted too.</li>
+          <li>Your phone connects directly at home or over Tailscale. Elsewhere it uses the relay.</li>
+          <li>Messages and Apple notifications are end-to-end encrypted.</li>
         </ul>
       </figure>
       <figure class="way">
         <h3>Without the relay</h3>
-        <p class="tag">Nothing goes through our servers.</p>
+        <p class="tag">Direct connection only</p>
         <svg viewBox="-2 -2 334 256" role="img" aria-label="Without the relay. Your phone reaches your computer only directly, on your home network or over Tailscale. Nothing goes through our servers."><defs><marker id="m-d" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#3DDC97"/></marker><marker id="s-d" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="3.6" markerHeight="3.6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#3DDC97"/></marker></defs>
           <rect class="box" x="0" y="0" width="130" height="56" rx="14"/><text class="name" x="65" y="25">Your phone</text><text class="what" x="65" y="43">the app</text>
           <rect class="box" x="0" y="196" width="130" height="56" rx="14"/><text class="name" x="65" y="221">Your computer</text><text class="what" x="65" y="239">your agents</text>
@@ -584,8 +580,8 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
           <rect class="box none" x="200" y="98" width="130" height="56" rx="12"/><text class="what" x="265" y="131">no relay</text>
         </svg>
         <ul>
-          <li>Your phone talks to your computer only directly, at home or over Tailscale.</li>
-          <li>No notifications, since those need the relay.</li>
+          <li>Connect on your home network or over Tailscale.</li>
+          <li>Notifications require the relay.</li>
         </ul>
         <button type="button" class="use" id="usedirect">Pair this way ↑</button>
       </figure>
@@ -594,21 +590,20 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 
   <section class="more perf">
     <div class="morewords">
-      <h2>Using it at work.</h2>
-      <p class="sub2">What a security team asks about, answered plainly. <a href="/architecture#work">The full list for a security review →</a></p>
+      <h2>Security at work</h2>
+      <p class="sub2"><a href="/architecture#work">Security review details →</a></p>
     </div>
     <ul class="facts">
-      <li><b>No accounts.</b>Nothing to sign in to. We hold no list of your devices and nothing you or your agents say.</li>
-      <li><b>It can run with none of it touching our servers.</b>Pair without the relay, and use the speech models that run on the phone.</li>
-      <li><b>End-to-end encrypted with the relay.</b>The relay carries sealed messages it cannot open.</li>
-      <li><b>Open source.</b>Apache 2.0, the relay included. Read it, or host the relay yourself.</li>
+      <li><b>No airband account.</b>We keep no device directory or chat history.</li>
+      <li><b>Local setup.</b>Pair directly and use on-device speech to keep airband traffic off our servers.</li>
+      <li><b>Self-hosting.</b>You can run your own relay. The app and relay are open source under Apache 2.0.</li>
     </ul>
   </section>
 
   <section class="more perf">
     <div class="morewords">
-      <h2>Pick what listens and what speaks.</h2>
-      <p class="sub2">Use the best local models for listening and speaking, so everything stays on your phone. Or use the best speech providers, like ElevenLabs, OpenAI, Gemini and Azure, with your own key.</p>
+      <h2>Speech and voice</h2>
+      <p class="sub2">Run speech models on your phone, or bring your own key for ElevenLabs, OpenAI, Gemini or Azure.</p>
     </div>
     <div class="shots">
       <figure><div class="frame"><img src="/shots/listening.webp" width="600" height="1304" loading="lazy" alt="The Listening page in airband's settings: Fermion Phonon 2.5, which runs on the phone, then ElevenLabs Scribe, Google Gemini, Microsoft Azure and OpenAI, each with its price per hour."></div></figure>
@@ -707,15 +702,15 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
       <div class="carsaid" id="carsaid" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg><p id="carsaidp"></p></div>
     </div>
     <div class="morewords">
-      <h2>Run your agents from the car.</h2>
-      <p class="sub2">Hands-free management of all your agents while driving. They'll speak up if they need anything from you.</p>
+      <h2>CarPlay</h2>
+      <p class="sub2">Hear agent reports and answer questions by voice.</p>
     </div>
   </section>
 
   <section class="more perf">
     <div class="morewords">
-      <h2>Tiny and fast.</h2>
-      <p class="sub2">One 22 MB program on your computer handles all your coding agents.</p>
+      <h2>Memory use</h2>
+      <p class="sub2">One process on your computer handles all your agents.</p>
     </div>
     <div class="mem" id="mem" role="img" aria-label="Memory in use, three bars on one scale. airband: 22 megabytes. airband with its Mac app: 71 megabytes. The Claude desktop app with Remote Control on: 1,670 megabytes.">
       <div class="us"><div class="lab"><span>airband</span><b>22 MB</b></div><div class="track"><div class="mbar" style="--w:1.3%"></div></div></div>
@@ -725,7 +720,6 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   </section>
 
   <section class="try">
-    <h2>Never keep an agent waiting.</h2>
     <button type="button" id="try">Try airband now ↑</button>
   </section>
 
