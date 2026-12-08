@@ -119,6 +119,10 @@ struct AgentCard: View {
                     }
                 }
                 .padding(.vertical, 4)
+                // running as it was while a change to its file waits on his Allow: it says so, in the ask colour
+                if agent.state == .running, agent.card != nil, let why = agent.why, !why.isEmpty {
+                    Label(why, systemImage: "hand.raised").foregroundStyle(DefinedState.asking.colour)
+                }
                 if agent.state != .running {
                     Label(agent.stateLine, systemImage: agent.state == .asking ? "hand.raised" : agent.state == .paused ? "pause.circle" : "exclamationmark.triangle")
                         .foregroundStyle(agent.state.colour)
@@ -319,6 +323,8 @@ extension DefinedAgent {
     /// The compact card's second line: when it runs, and its last run.
     var compactLine: String {
         if state != .running { return stateLine }
+        // a change to its file waits on him: the compact card says so first
+        if card != nil { return "A change waits for you · runs as before" }
         return [whenLine.nilIfEmpty, lastRun.map { "last run " + $0.ago }].compactMap { $0 }.joined(separator: " · ")
     }
 }
