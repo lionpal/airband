@@ -37,7 +37,11 @@ pub(super) fn for_card(app: &Arc<App>, name: &str, charter: &str, saved: &HashMa
             }
         });
     }
-    stated_goal(charter)
+    stated_goal(charter).or_else(|| {
+        // Some older charters are already a single public-facing description.
+        let body = charter.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).collect::<Vec<_>>().join(" ");
+        purpose_sentence(&body).filter(|s| s == &body && !s.starts_with("You "))
+    })
 }
 
 #[cfg(test)]
