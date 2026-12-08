@@ -118,6 +118,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "airband-ohos"
+version = "0.9.34"
+dependencies = [
+ "airband-radio",
+ "uniffi",
+]
+
+[[package]]
 name = "airband-radio"
 version = "0.9.45"
 dependencies = [
@@ -3981,7 +3989,11 @@ dependencies = [
 name = "uniffi-bindgen"
 version = "0.9.45"
 dependencies = [
+ "anyhow",
+ "camino",
+ "heck",
  "uniffi",
+ "uniffi_bindgen",
 ]
 
 [[package]]

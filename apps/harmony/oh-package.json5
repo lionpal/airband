@@ -1,0 +1,6 @@
+{
+  "modelVersion": "5.0.0",
+  "description": "airband for HarmonyOS: the same core as the other phones, drawn with ArkUI.",
+  "dependencies": {},
+  "devDependencies": {}
+}

@@ -1,0 +1,6 @@
+{
+  "name": "libairband_ohos.so",
+  "types": "./index.d.ts",
+  "version": "0.9.34",
+  "description": "The core's native library (crates/airband-ohos), as ArkTS sees it."
+}
