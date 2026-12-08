@@ -186,3 +186,30 @@ fn the_card_has_his_defaults_in_place_and_starts_the_agent_with_what_he_chose() 
     assert_eq!(sent["settings"], serde_json::json!({ "model": "big", "voice": null }));
     assert_eq!((sent["folder"].as_str(), sent["tool"].as_str()), (Some("/w/shop"), Some("tool")));
 }
+
+/// A computer that starts no agent of a tool, and one that does: a default he sets for that tool shows set on the
+/// page, and stays set as both computers answer again.
+#[test]
+fn a_default_for_a_tool_only_one_computer_starts_shows_and_stays_set() {
+    let dir = temp("one-has-it");
+    let (mac, mac_held) = tower("mac");
+    // the mac starts no agent of any tool
+    mac.makes::<at::Defaults>(move |ask| {
+        let mut h = mac_held.lock().unwrap();
+        h.take(ask.defaults.clone());
+        Ok(DefaultsHere { defaults: h.clone(), tools: Vec::new(), folder: None, usual: None })
+    });
+    let (pc, _) = tower("pc");
+    let desk = desk_with(&dir, vec![(link(1), mac), (link(2), pc)]);
+    desk.set_links(vec![link(1), link(2)]);
+    page(&desk);
+    desk.set_new_agent_default("tool".into(), "model".into(), Some("big".into())).unwrap();
+    for _ in 0..3 {
+        desk.load_new_agents();
+        thread::sleep(Duration::from_millis(100));
+        let shown = desk.new_agents();
+        let model = &shown.tools[0].settings[0];
+        assert_eq!((model.value.as_deref(), model.shown.as_str()), (Some("big"), "BIG"));
+    }
+    desk.stop();
+}
