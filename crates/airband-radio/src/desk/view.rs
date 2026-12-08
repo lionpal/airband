@@ -442,7 +442,7 @@ fn listed(rooms: &[DeskRoom]) -> Vec<DeskRoom> {
     listed
 }
 
-fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], unread_from: &HashMap<&str, u32>, unread_in: &HashMap<&str, u32>) -> Vec<DeskRoom> {
+pub(super) fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], unread_from: &HashMap<&str, u32>, unread_in: &HashMap<&str, u32>) -> Vec<DeskRoom> {
     let rank = |s: AgentState| match s {
         AgentState::Idle => 1,
         AgentState::Stalled => 2,

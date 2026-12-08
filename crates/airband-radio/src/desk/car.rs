@@ -1,4 +1,4 @@
-//! What the car's screen shows, decided here and only drawn by the host: his agents, waiting on him first;
+//! What the car's screen shows, decided here and only drawn by the host: his agents, most recently active first;
 //! his teams; his computers; one agent with its latest lines and what he can do about them; and the voice
 //! screen's words and buttons.
 //!
@@ -78,34 +78,6 @@ pub fn car_under_voice(act: CarAct) -> CarAct {
     match act {
         CarAct::Open { agent } => CarAct::Talk { agent: Some(agent), re: None, listen: false },
         other => other,
-    }
-}
-
-/// How an agent stands, for the car, in the order they are listed: the ones waiting on him first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, uniffi::Enum)]
-pub enum CarState {
-    Waiting,
-    Stopped,
-    Working,
-    Done,
-}
-
-impl CarState {
-    fn of(state: AgentState) -> CarState {
-        match state {
-            AgentState::Asking => CarState::Waiting,
-            AgentState::Stalled => CarState::Stopped,
-            AgentState::Working => CarState::Working,
-            AgentState::Idle => CarState::Done,
-        }
-    }
-    fn words(self) -> &'static str {
-        match self {
-            CarState::Waiting => "Waiting on you",
-            CarState::Stopped => "Stopped",
-            CarState::Working => "Working",
-            CarState::Done => "Done",
-        }
     }
 }
 
@@ -252,6 +224,9 @@ pub struct CarRoom {
 /// Everything the car's screens show.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct CarView {
+    /// The displayed page of the Agents list (zero based), and how many pages fit this car.
+    pub agent_page: u32,
+    pub agent_pages: u32,
     pub paired: bool,
     /// What happens when the car connects: the voice screen, ready to talk. Nothing while he is not paired.
     pub launch: Option<CarAct>,
@@ -278,13 +253,14 @@ pub fn working_words(callsigns: Vec<String>, subagents: u32) -> String {
 /// The voice screen state to show for where the conversation is.
 #[uniffi::export]
 pub fn car_voice_kind(status: RadioStatus, mic: MicState) -> CarVoiceKind {
-    match status {
-        RadioStatus::Offline => CarVoiceKind::Offline,
-        RadioStatus::Listening => CarVoiceKind::Listening,
-        RadioStatus::Sending => CarVoiceKind::Sending,
-        RadioStatus::Speaking { .. } => CarVoiceKind::Speaking,
-        RadioStatus::Idle if mic == MicState::Open => CarVoiceKind::Listening,
-        RadioStatus::Idle => CarVoiceKind::Ready,
+    match (mic, status) {
+        (MicState::Open | MicState::Reply, _) => CarVoiceKind::Listening,
+        (MicState::Closing, _) | (_, RadioStatus::Sending) => CarVoiceKind::Sending,
+        (_, RadioStatus::Offline) => CarVoiceKind::Offline,
+        (_, RadioStatus::Speaking { .. }) => CarVoiceKind::Speaking,
+        // Status can arrive from another computer or an already-ended turn. The same
+        // capture state that drives the phone decides whether the car offers Send.
+        (_, RadioStatus::Listening | RadioStatus::Idle) => CarVoiceKind::Ready,
     }
 }
 
@@ -293,27 +269,56 @@ impl Desk {
     /// What the car shows, with `agent`'s screen when one is asked for, fitted to what the car can show.
     /// Changes nothing: nothing is marked read.
     pub fn car(&self, agent: Option<String>, room: CarRoom) -> CarView {
-        let view = self.view();
-        let (said, computers) = {
+        self.car_page(agent, room, 0)
+    }
+
+    /// The same screens with the requested page of agents. A smaller roster clamps to its last page.
+    pub fn car_page(&self, agent: Option<String>, room: CarRoom, page: u32) -> CarView {
+        let mut view = self.view();
+        let (said, computers, activity) = {
             let state = self.shared.state.lock().unwrap();
-            let said: Vec<ChatMessage> = state.merged().iter().map(|m| m.clone().opened(state.is_open(&m.id))).collect();
+            let all = state.merged();
+            // The phone nests workers under their lead. The car can address each of them in its one list.
+            let everyone = state.everyone();
+            let activity = everyone.iter().filter_map(|a| a.active_at.map(|at| (a.id.clone(), at))).collect();
+            let workers: Vec<_> = everyone.into_iter().filter(|a| a.reports_to.is_some() && !a.archived && !a.hidden).collect();
+            if !workers.is_empty() {
+                for group in super::view::rooms(&state, &workers, &all, &HashMap::new(), &HashMap::new()) {
+                    if let Some(room) = view.rooms.iter_mut().find(|r| r.id == group.id) {
+                        room.members.extend(group.members);
+                    } else {
+                        view.rooms.push(group);
+                    }
+                }
+            }
+            let said: Vec<ChatMessage> = all.iter().map(|m| m.clone().opened(state.is_open(&m.id))).collect();
             let computers: Vec<(DeskComputer, bool)> = state.computers.iter().map(|c| (state.shown(c), c.online)).collect();
-            (said, computers)
+            (said, computers, activity)
         };
-        car_view(&view, &said, &computers, agent.as_deref(), room)
+        car_view(&view, &said, &computers, agent.as_deref(), room, page, activity)
     }
 }
 
 /// The car's view, from the desk's view, every line said (oldest first), and each computer with whether it
 /// can be reached.
-pub(crate) fn car_view(view: &DeskView, said: &[ChatMessage], computers: &[(DeskComputer, bool)], agent: Option<&str>, room: CarRoom) -> CarView {
+pub(crate) fn car_view(view: &DeskView, said: &[ChatMessage], computers: &[(DeskComputer, bool)], agent: Option<&str>, room: CarRoom, page: u32, mut activity: HashMap<String, u64>) -> CarView {
     let voice = voice(view);
     if !view.paired {
         let row = CarRow { text: "Not paired with a computer yet".into(), detail: None, picture: None, act: None };
         let tab = CarTab { kind: CarTabKind::Agents, title: "Agents".into(), symbol: "person.2.fill".into(), needs_you: false, sections: vec![CarSection { header: None, rows: vec![row] }] };
-        return CarView { paired: false, launch: None, tabs: vec![tab], agent: None, voice };
+        return CarView { agent_page: 0, agent_pages: 1, paired: false, launch: None, tabs: vec![tab], agent: None, voice };
     }
-    let mut tabs = vec![agents_tab(view), teams_tab(view)];
+    for message in said {
+        if let Some(id) = message.agent.as_deref().filter(|_| !message.his) {
+            if let Some(at) = activity.get_mut(id) {
+                *at = (*at).max(message.at);
+            } else {
+                activity.insert(id.to_string(), message.at);
+            }
+        }
+    }
+    let (agents, agent_page, agent_pages) = agents_tab(view, &activity, room.rows, page);
+    let mut tabs = vec![agents, teams_tab(view, &activity)];
     // his computers only when he has several: with one, the voice screen already says when it cannot be reached
     if computers.len() > 1 {
         tabs.push(computers_tab(computers));
@@ -324,51 +329,48 @@ pub(crate) fn car_view(view: &DeskView, said: &[ChatMessage], computers: &[(Desk
     if let Some(a) = agent.as_mut() {
         fit(&mut a.sections, room);
     }
-    CarView { paired: true, launch: Some(CarAct::Talk { agent: None, re: None, listen: false }), tabs, agent, voice }
+    CarView { agent_page, agent_pages, paired: true, launch: Some(CarAct::Talk { agent: None, re: None, listen: false }), tabs, agent, voice }
 }
 
-/// Where an agent or a team comes in the car's lists: by how it stands (waiting on him first), then by name.
-fn standing(state: AgentState, name: &str) -> (CarState, &str) {
-    (CarState::of(state), name)
+/// The latest thing this agent said or the last recorded run of a named agent.
+fn active(m: &DeskMember, activity: &HashMap<String, u64>) -> Option<u64> {
+    activity.get(m.id.as_str()).copied().max(m.agent_card.last_run.as_ref().map(|run| run.at)).filter(|at| *at > 0)
 }
 
-/// Every agent, in the order the car lists them: by how it stands (waiting on him first), then by name.
-fn ordered(view: &DeskView) -> Vec<(&DeskMember, Option<u8>)> {
-    let mut all: Vec<(&DeskMember, Option<u8>)> = view.rooms.iter().flat_map(|r| r.members.iter().map(move |m| (m, r.colour))).collect();
-    all.sort_by(|(a, _), (b, _)| standing(a.state, &a.callsign).cmp(&standing(b.state, &b.callsign)));
-    all
+fn agent_row(m: &DeskMember, colour: Option<u8>, at: Option<u64>) -> CarRow {
+    CarRow { text: m.callsign.clone(), detail: at.map(super::computer_move::ago_words), picture: Some(CarPicture::Badge { badge: m.badge.clone(), colour }), act: Some(CarAct::Open { agent: m.id.clone() }) }
 }
 
-fn agent_row(m: &DeskMember, colour: Option<u8>, detail: bool) -> CarRow {
-    CarRow { text: m.callsign.clone(), detail: detail.then(|| CarState::of(m.state).words().to_string()), picture: Some(CarPicture::Badge { badge: m.badge.clone(), colour }), act: Some(CarAct::Open { agent: m.id.clone() }) }
+fn recent<'a>(m: &'a DeskMember, activity: &HashMap<String, u64>) -> (std::cmp::Reverse<Option<u64>>, &'a str, &'a str) {
+    (std::cmp::Reverse(active(m, activity)), &m.callsign, &m.id)
 }
 
-/// Talk to everyone, then his agents under how they stand.
-fn agents_tab(view: &DeskView) -> CarTab {
+/// One list of agents across all computers. The car's row limit bounds a page, not the whole roster.
+fn agents_tab(view: &DeskView, activity: &HashMap<String, u64>, capacity: u32, page: u32) -> (CarTab, u32, u32) {
+    let mut all: Vec<_> = view.rooms.iter().flat_map(|r| r.members.iter().map(move |m| (m, r.colour))).collect();
+    all.sort_by(|(a, _), (b, _)| recent(a, activity).cmp(&recent(b, activity)));
     let everyone = CarRow { text: "Talk to everyone".into(), detail: None, picture: Some(CarPicture::Symbol { name: "mic.fill".into() }), act: Some(CarAct::Talk { agent: None, re: None, listen: true }) };
-    let mut sections = vec![CarSection { header: None, rows: vec![everyone] }];
-    for (m, colour) in ordered(view) {
-        let header = CarState::of(m.state).words().to_string();
-        match sections.last_mut() {
-            Some(last) if last.header.as_deref() == Some(header.as_str()) => last.rows.push(agent_row(m, colour, false)),
-            _ => sections.push(CarSection { header: Some(header), rows: vec![agent_row(m, colour, false)] }),
-        }
-    }
-    CarTab { kind: CarTabKind::Agents, title: "Agents".into(), symbol: "person.2.fill".into(), needs_you: waiting(view), sections }
+    // Leave one row for the next page when the whole list does not fit. With one row
+    // the host puts the paging button in the navigation bar instead.
+    let page_size = if capacity > 1 && all.len() + 1 > capacity as usize { capacity - 1 } else { capacity.max(1) } as usize;
+    let pages = u32::try_from((all.len() + 1).div_ceil(page_size)).unwrap_or(u32::MAX);
+    let page = page.min(pages - 1);
+    let rows = std::iter::once(everyone)
+        .chain(all.into_iter().map(|(m, colour)| agent_row(m, colour, active(m, activity))))
+        .skip(page as usize * page_size).take(page_size.min(capacity as usize)).collect();
+    let sections = vec![CarSection { header: None, rows }];
+    (CarTab { kind: CarTabKind::Agents, title: "Agents".into(), symbol: "person.2.fill".into(), needs_you: waiting(view), sections }, page, pages)
 }
 
-/// Each team under its name, the one that most needs him first, with its agents and how each stands.
-fn teams_tab(view: &DeskView) -> CarTab {
+/// Each team under its name, with the most recently active teams and members first.
+fn teams_tab(view: &DeskView, activity: &HashMap<String, u64>) -> CarTab {
     let mut rooms: Vec<&DeskRoom> = view.rooms.iter().collect();
-    rooms.sort_by(|a, b| standing(a.state, &a.name).cmp(&standing(b.state, &b.name)));
-    let sections = rooms
-        .into_iter()
-        .map(|r| {
-            let mut members: Vec<&DeskMember> = r.members.iter().collect();
-            members.sort_by(|a, b| standing(a.state, &a.callsign).cmp(&standing(b.state, &b.callsign)));
-            CarSection { header: Some(r.name.clone()), rows: members.into_iter().map(|m| agent_row(m, r.colour, true)).collect() }
-        })
-        .collect();
+    rooms.sort_by_key(|r| (std::cmp::Reverse(r.members.iter().filter_map(|m| active(m, activity)).max()), &r.name, &r.id));
+    let sections = rooms.into_iter().map(|r| {
+        let mut members: Vec<_> = r.members.iter().collect();
+        members.sort_by(|a, b| recent(a, activity).cmp(&recent(b, activity)));
+        CarSection { header: Some(r.name.clone()), rows: members.into_iter().map(|m| agent_row(m, r.colour, active(m, activity))).collect() }
+    }).collect();
     CarTab { kind: CarTabKind::Teams, title: "Teams".into(), symbol: "square.grid.2x2.fill".into(), needs_you: waiting(view), sections }
 }
 
@@ -445,7 +447,7 @@ fn voice(view: &DeskView) -> CarVoice {
     // longest first, each once: the car shows the longest that fits
     let titles = |long: Option<String>, short: &str| long.into_iter().filter(|t| !t.is_empty() && t != short).chain([short.to_string()]).collect::<Vec<String>>();
     let states = vec![
-        CarVoiceState { kind: CarVoiceKind::Ready, titles: titles(Some(with.as_ref().map_or_else(|| "Agents working\u{2026}".to_string(), |w| format!("{w} working\u{2026}"))), "Working\u{2026}"), symbol: "ellipsis".into(), badge: false, buttons: vec![talk.clone()] },
+        CarVoiceState { kind: CarVoiceKind::Ready, titles: titles(with.as_ref().map(|w| format!("Ready to talk to {w}")), "Ready to talk"), symbol: "mic".into(), badge: false, buttons: vec![talk.clone()] },
         CarVoiceState { kind: CarVoiceKind::Listening, titles: titles(with.as_ref().map(|w| format!("Listening, for {w}")), "Listening"), symbol: "mic.fill".into(), badge: false, buttons: vec![button(CarVoiceAction::Talk, "Send", "arrow.up"), button(CarVoiceAction::Cancel, "Cancel", "xmark")] },
         CarVoiceState { kind: CarVoiceKind::Sending, titles: vec!["Sending".into()], symbol: "arrow.up.circle.fill".into(), badge: false, buttons: Vec::new() },
         CarVoiceState { kind: CarVoiceKind::Speaking, titles: titles(with.as_ref().map(|w| format!("{w} is speaking")), "Speaking"), symbol: "speaker.wave.2.fill".into(), badge: with.is_some(), buttons: vec![talk, button(CarVoiceAction::Quiet, "Quiet", "speaker.slash.fill")] },
@@ -475,11 +477,15 @@ mod tests {
         assert_eq!(working_words(names(&["a", "b", "c", "d", "e", "f", "g"]), 3), "7+3 agents are working");
     }
 
+    fn car_view(view: &DeskView, said: &[ChatMessage], computers: &[(DeskComputer, bool)], agent: Option<&str>, room: CarRoom, page: u32) -> CarView {
+        super::car_view(view, said, computers, agent, room, page, HashMap::new())
+    }
+
     fn member(id: &str, state: AgentState, question: &str) -> DeskMember {
         DeskMember { agent_card: DeskAgentCard::default(), defined_as: None, avatar: None, pinned: false, tasks: Vec::new(), taking_over: None, id: id.into(), callsign: id.into(), state, subagents: 0, doing: None, badge: id[..2].to_uppercase(), model: String::new(), effort: String::new(), number: String::new(), station: None, held: true, terminal: false, ends: false, gives_back: false, renames: false, archives: false, can_stop: false, move_to: Vec::new(), cannot_move: String::new(), move_to_computers: Vec::new(), unread: 0, question: String::new(), question_id: question.into(), harness: "h".into(), tool_name: String::new(), take_over: false }
     }
     fn room(id: &str, members: Vec<DeskMember>) -> DeskRoom {
-        let state = members.iter().map(|m| m.state).min_by_key(|s| CarState::of(*s)).unwrap_or(AgentState::Idle);
+        let state = members.first().map(|m| m.state).unwrap_or(AgentState::Idle);
         DeskRoom { id: id.into(), name: id.into(), state, agents: members.len() as u32, subagents: 0, doing: None, members, colour: Some(1), unread: 0, working: false }
     }
     fn view(rooms: Vec<DeskRoom>, focus: Option<&str>) -> DeskView {
@@ -510,35 +516,29 @@ mod tests {
     }
 
     #[test]
-    fn the_agents_waiting_on_him_come_first_then_stopped_working_and_done() {
-        let car = car_view(&team(), &[], &[(computer("mini"), true)], None, ROOM);
+    fn the_most_recent_agents_come_first_across_teams_in_one_section() {
+        let now = live::now_ms();
+        let said = [said("older", "api one", now - 120_000), said("fresh", "shop two", now), said("earliest", "shop two", now - 600_000)];
+        let car = car_view(&team(), &said, &[], None, ROOM, 0);
         let agents = &car.tabs[0];
-        assert_eq!(agents.kind, CarTabKind::Agents);
         assert!(agents.needs_you);
-        assert_eq!(texts(&agents.sections[0]), ["Talk to everyone"]);
-        let headers: Vec<_> = agents.sections[1..].iter().map(|s| s.header.clone().unwrap()).collect();
-        assert_eq!(headers, ["Waiting on you", "Stopped", "Working", "Done"]);
-        let names: Vec<_> = agents.sections[1..].iter().flat_map(texts).collect();
-        assert_eq!(names, ["shop two", "api two", "shop one", "api one"]);
-        // under a heading that says how they stand, the row does not say it again
-        assert!(agents.sections.iter().flat_map(|s| s.rows.iter()).all(|r| r.detail.is_none()));
-        assert_eq!(agents.sections[1].rows[0].picture, Some(CarPicture::Badge { badge: "SH".into(), colour: Some(1) }));
-    }
-
-    #[test]
-    fn the_team_that_needs_him_comes_first_and_each_agent_says_how_it_stands() {
-        let car = car_view(&team(), &[], &[(computer("mini"), true)], None, ROOM);
+        assert_eq!(agents.sections.len(), 1);
+        assert_eq!(agents.sections[0].header, None);
+        assert_eq!(texts(&agents.sections[0]), ["Talk to everyone", "shop two", "api one", "api two", "shop one"]);
+        let rows = &agents.sections[0].rows;
+        assert_eq!(rows[1].detail.as_deref(), Some("now"));
+        assert_eq!(rows[2].detail.as_deref(), Some("2 minutes ago"));
+        assert!(rows[3].detail.is_none());
+        assert_eq!(rows[1].picture, Some(CarPicture::Badge { badge: "SH".into(), colour: Some(1) }));
         let teams = &car.tabs[1];
-        assert_eq!(teams.kind, CarTabKind::Teams);
-        assert_eq!(teams.sections.iter().map(|s| s.header.clone().unwrap()).collect::<Vec<_>>(), ["shop", "api"]);
+        assert_eq!(teams.sections.iter().map(|s| s.header.as_deref().unwrap()).collect::<Vec<_>>(), ["shop", "api"]);
         assert_eq!(texts(&teams.sections[0]), ["shop two", "shop one"]);
-        assert_eq!(teams.sections[0].rows.iter().map(|r| r.detail.clone().unwrap()).collect::<Vec<_>>(), ["Waiting on you", "Working"]);
     }
 
     #[test]
     fn computers_have_a_tab_only_when_there_are_several_and_say_which_cannot_be_reached() {
-        assert_eq!(car_view(&team(), &[], &[(computer("mini"), true)], None, ROOM).tabs.len(), 2);
-        let car = car_view(&team(), &[], &[(computer("mini"), true), (computer("studio"), false)], None, ROOM);
+        assert_eq!(car_view(&team(), &[], &[(computer("mini"), true)], None, ROOM, 0).tabs.len(), 2);
+        let car = car_view(&team(), &[], &[(computer("mini"), true), (computer("studio"), false)], None, ROOM, 0);
         let tab = &car.tabs[2];
         assert_eq!(tab.kind, CarTabKind::Computers);
         assert_eq!(tab.sections[0].rows.iter().map(|r| r.detail.clone()).collect::<Vec<_>>(), [None, Some("Can\u{2019}t reach".into())]);
@@ -547,11 +547,11 @@ mod tests {
 
     #[test]
     fn it_opens_on_the_voice_screen_ready_to_talk_and_unpaired_it_only_says_so() {
-        let car = car_view(&team(), &[], &[], None, ROOM);
+        let car = car_view(&team(), &[], &[], None, ROOM, 0);
         assert_eq!(car.launch, Some(CarAct::Talk { agent: None, re: None, listen: false }));
         let mut none = team();
         none.paired = false;
-        let car = car_view(&none, &[], &[], Some("shop one"), ROOM);
+        let car = car_view(&none, &[], &[], Some("shop one"), ROOM, 0);
         assert_eq!(car.launch, None);
         assert_eq!(car.agent, None);
         assert!(car.tabs.iter().flat_map(|t| t.sections.iter()).flat_map(|s| s.rows.iter()).all(|r| r.act.is_none()));
@@ -562,7 +562,7 @@ mod tests {
         let mut q = said("q", "shop two", 5);
         (q.needs_you, q.open, q.permission) = (true, true, true);
         let lines = vec![said("a", "shop two", 1), said("b", "shop one", 2), said("c", "shop two", 3), said("d", "shop two", 4), q];
-        let car = car_view(&team(), &lines, &[], Some("shop two"), ROOM);
+        let car = car_view(&team(), &lines, &[], Some("shop two"), ROOM, 0);
         let agent = car.agent.unwrap();
         assert_eq!(agent.title, "shop two");
         assert_eq!(agent.sections[0].header.as_deref(), Some("Answer"));
@@ -580,10 +580,10 @@ mod tests {
     fn a_question_answered_only_in_its_own_session_offers_no_answers_and_options_come_as_offered() {
         let mut q = said("q", "shop two", 5);
         (q.open, q.options, q.answer_apart) = (true, vec!["Ship it".into(), "Wait".into()], true);
-        let car = car_view(&team(), std::slice::from_ref(&q), &[], Some("shop two"), ROOM);
+        let car = car_view(&team(), std::slice::from_ref(&q), &[], Some("shop two"), ROOM, 0);
         assert_eq!(texts(&car.agent.unwrap().sections[0]), ["Reply", "Read aloud"]);
         q.answer_apart = false;
-        let car = car_view(&team(), &[q], &[], Some("shop two"), ROOM);
+        let car = car_view(&team(), &[q], &[], Some("shop two"), ROOM, 0);
         let agent = car.agent.unwrap();
         // its answers, then the one that hands it back to the agent, as on the phone
         assert_eq!(texts(&agent.sections[0]), ["Ship it", "Wait", "YOLO"]);
@@ -593,18 +593,18 @@ mod tests {
 
     #[test]
     fn an_agent_with_nothing_said_offers_reply_only_and_one_gone_has_no_screen() {
-        let car = car_view(&team(), &[], &[], Some("api one"), ROOM);
+        let car = car_view(&team(), &[], &[], Some("api one"), ROOM, 0);
         let agent = car.agent.unwrap();
         assert_eq!(agent.sections.len(), 1);
         assert_eq!(texts(&agent.sections[0]), ["Reply"]);
-        assert_eq!(car_view(&team(), &[], &[], Some("gone"), ROOM).agent, None);
+        assert_eq!(car_view(&team(), &[], &[], Some("gone"), ROOM, 0).agent, None);
     }
 
     #[test]
     fn a_long_line_is_cut_short() {
         let mut long = said("a", "api one", 1);
         long.text = "word ".repeat(60);
-        let car = car_view(&team(), &[long], &[], Some("api one"), ROOM);
+        let car = car_view(&team(), &[long], &[], Some("api one"), ROOM, 0);
         let line = &car.agent.unwrap().sections[1].rows[0].text;
         assert!(line.chars().count() <= LINE && line.ends_with('\u{2026}'));
     }
@@ -616,7 +616,7 @@ mod tests {
         let lines = vec![said("a", "shop two", 1), q];
         let several = [(computer("mini"), true), (computer("studio"), false)];
         for agent in [None, Some("shop two"), Some("api one")] {
-            let car = car_view(&team(), &lines, &several, agent, ROOM);
+            let car = car_view(&team(), &lines, &several, agent, ROOM, 0);
             for (mut screens, act) in acts(&car) {
                 assert!(car_fits(screens.clone()));
                 if let Some(next) = act.opens() {
@@ -639,7 +639,7 @@ mod tests {
 
     #[test]
     fn under_the_voice_screen_picking_an_agent_talks_with_it_and_puts_up_nothing_more() {
-        let car = car_view(&team(), &[], &[], None, ROOM);
+        let car = car_view(&team(), &[], &[], None, ROOM, 0);
         for (screens, act) in acts(&car) {
             let under = car_under_voice(act.clone());
             match act {
@@ -656,31 +656,44 @@ mod tests {
     }
 
     #[test]
-    fn it_keeps_to_the_rows_the_car_can_show_the_waiting_ones_kept() {
-        let car = car_view(&team(), &[], &[], None, CarRoom { rows: 3, sections: 12, tabs: 1 });
-        assert_eq!(car.tabs.len(), 1);
-        let names: Vec<_> = car.tabs[0].sections.iter().flat_map(texts).collect();
-        assert_eq!(names, ["Talk to everyone", "shop two", "api two"]);
+    fn every_agent_is_reachable_on_cars_that_fit_few_rows_or_only_one_section() {
+        for rows in [1, 2, 3, 10] {
+            let room = CarRoom { rows, sections: 1, tabs: 1 };
+            let last = car_view(&team(), &[], &[], None, room, u32::MAX);
+            assert_eq!(last.agent_page + 1, last.agent_pages);
+            let mut names = Vec::new();
+            for page in 0..last.agent_pages {
+                let car = car_view(&team(), &[], &[], None, room, page);
+                assert_eq!(car.tabs.len(), 1);
+                let section = &car.tabs[0].sections[0];
+                assert!(section.rows.len() <= rows as usize);
+                names.extend(section.rows.iter().map(|row| row.text.clone()));
+            }
+            assert_eq!(names, ["Talk to everyone", "api one", "api two", "shop one", "shop two"]);
+        }
     }
 
     #[test]
     fn the_voice_screen_names_the_agent_he_is_talking_with() {
-        let car = car_view(&view(team().rooms, Some("shop two")), &[], &[], None, ROOM);
+        let car = car_view(&view(team().rooms, Some("shop two")), &[], &[], None, ROOM, 0);
         assert_eq!(car.voice.with, "shop two");
-        assert_eq!(car.voice.states[0].titles, ["shop two working\u{2026}", "Working\u{2026}"]);
+        assert_eq!(car.voice.states[0].titles, ["Ready to talk to shop two", "Ready to talk"]);
         assert!(car.voice.states.iter().all(|s| s.buttons.len() <= 2));
-        let car = car_view(&team(), &[], &[], None, ROOM);
+        let car = car_view(&team(), &[], &[], None, ROOM, 0);
         assert_eq!(car.voice.agent, None);
-        assert_eq!(car.voice.states[0].titles, ["Agents working\u{2026}", "Working\u{2026}"]);
+        assert_eq!(car.voice.states[0].titles, ["Ready to talk"]);
         assert_eq!(car.voice.states[4].titles, ["Can\u{2019}t reach your computer.", "Offline"]);
         assert_eq!(car_voice_kind(RadioStatus::Idle, MicState::Open), CarVoiceKind::Listening);
         assert_eq!(car_voice_kind(RadioStatus::Idle, MicState::Shut), CarVoiceKind::Ready);
+        assert_eq!(car_voice_kind(RadioStatus::Listening, MicState::Shut), CarVoiceKind::Ready);
+        assert_eq!(car_voice_kind(RadioStatus::Listening, MicState::Closing), CarVoiceKind::Sending);
+        assert_eq!(car_voice_kind(RadioStatus::Offline, MicState::Reply), CarVoiceKind::Listening);
     }
 
     #[test]
     fn the_voice_screen_says_who_is_working_and_shows_their_badges() {
         // everyone: those working first, on their team's colour
-        let car = car_view(&team(), &[], &[], None, ROOM);
+        let car = car_view(&team(), &[], &[], None, ROOM, 0);
         assert_eq!(car.voice.busy, "shop one is working…");
         // the top says who is working, with only their badges
         assert_eq!(car.voice.top, car.voice.busy);
@@ -690,13 +703,13 @@ mod tests {
         assert_eq!(faces.len(), 4);
         // two by name, more by how many
         let two = view(vec![room("shop", vec![member("shop one", AgentState::Working, ""), member("shop two", AgentState::Working, "")])], None);
-        assert_eq!(car_view(&two, &[], &[], None, ROOM).voice.busy, "shop one and shop two are working…");
+        assert_eq!(car_view(&two, &[], &[], None, ROOM, 0).voice.busy, "shop one and shop two are working…");
         let many = view(vec![room("big", (0..12).map(|n| member(&format!("ag{n}"), AgentState::Working, "")).collect())], None);
-        let car = car_view(&many, &[], &[], None, ROOM);
+        let car = car_view(&many, &[], &[], None, ROOM, 0);
         assert_eq!(car.voice.busy, "12 agents are working…");
         assert_eq!(car.voice.faces.len(), CAR_FACES);
         // talking with one: only that one
-        let car = car_view(&view(team().rooms, Some("shop two")), &[], &[], None, ROOM);
+        let car = car_view(&view(team().rooms, Some("shop two")), &[], &[], None, ROOM, 0);
         assert_eq!(car.voice.faces.iter().map(|f| f.agent.as_str()).collect::<Vec<_>>(), ["shop two"]);
         assert_eq!(car.voice.busy, "");
         // the top of the screen: nobody working, so who he is talking with, and its badge
@@ -704,6 +717,6 @@ mod tests {
         assert_eq!(car.voice.top_faces.iter().map(|f| f.agent.as_str()).collect::<Vec<_>>(), ["shop two"]);
         // nobody working
         let quiet = view(vec![room("api", vec![member("api one", AgentState::Idle, "")])], None);
-        assert_eq!(car_view(&quiet, &[], &[], None, ROOM).voice.busy, "");
+        assert_eq!(car_view(&quiet, &[], &[], None, ROOM, 0).voice.busy, "");
     }
 }

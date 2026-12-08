@@ -6,13 +6,18 @@ use airband_core::identity::{AccountIdentity, IdSource, Place, Under};
 
 /// Every account of every tool whose row says where it keeps its login.
 pub(crate) fn accounts() -> Accounts {
+    read_accounts(false)
+}
+
+/// A first look in Settings reads only local records. The full check also asks the providers.
+pub(crate) fn read_accounts(names_only: bool) -> Accounts {
     let (mut all, mut notes) = (Vec::new(), Vec::new());
     for tool in super::logins::tools() {
-        let (accounts, note) = super::logins::list(&tool);
+        let (accounts, note) = super::logins::list(&tool, names_only);
         all.extend(accounts);
         notes.extend(note);
     }
-    let checked_at = airband_core::clock::now_ms();
+    let checked_at = if names_only { 0 } else { airband_core::clock::now_ms() };
     Accounts { schema: airband_core::schema::Schema::newest(), accounts: all, note: (!notes.is_empty()).then(|| notes.join(" ")), checked_at }
 }
 
@@ -201,7 +206,7 @@ pub(crate) fn accounts_command(cfg: &config::Config, args: &[String]) -> Result<
     let here = super::TowerHere::here(cfg, TOWER_WITHIN);
     let show = |a: &Accounts| print!("{}", shown(a, json));
     match args.first().map(String::as_str) {
-        None => match by_tower(here.call::<wire::at::Accounts>(None, &wire::AccountsQuery { fresh: true }, None)) {
+        None => match by_tower(here.call::<wire::at::Accounts>(None, &wire::AccountsQuery { fresh: true, ..Default::default() }, None)) {
             ByTower::Said(now) => show(&now?),
             ByTower::NotRunning => show(&accounts()),
         },

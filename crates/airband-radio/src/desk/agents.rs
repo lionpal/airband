@@ -63,7 +63,7 @@ impl Desk {
         let radios = self.shared.state.lock().unwrap().named_radios();
         // one after another, not all at once: two computers on the same account asking its provider in the same
         // moment is how one of them gets refused
-        let told: Vec<(DeskComputer, Result<airband_core::radio::Accounts, RadioError>)> = radios.into_iter().map(|(computer, radio)| { let got = radio.accounts(fresh); (computer, got) }).collect();
+        let told: Vec<(DeskComputer, Result<airband_core::radio::Accounts, RadioError>)> = radios.into_iter().map(|(computer, radio)| { let got = radio.accounts(fresh, false); (computer, got) }).collect();
         let answered: Vec<(DeskComputer, airband_core::radio::Accounts)> = told.iter().filter_map(|(c, got)| got.as_ref().ok().map(|a| (c.clone(), a.clone()))).collect();
         let mut filled = StationAccounts::across(&answered).into_iter();
         told.into_iter()
@@ -78,6 +78,28 @@ impl Desk {
                 },
             })
             .collect()
+    }
+    /// Read one computer without waiting for the others. For the first look, ask only for local
+    /// names and any cached usage. A zero check time means the allowances still need to be read.
+    pub fn computer_accounts(&self, station: String, names_only: bool, fresh: bool) -> Result<StationAccounts, RadioError> {
+        let (computer, radio) = self.shared.state.lock().unwrap().named_radios().into_iter()
+            .find(|(computer, _)| computer.id == station).ok_or_else(|| crate::choices::told(UNPAIRED))?;
+        let answer = radio.accounts(fresh, names_only)?;
+        let mut state = self.shared.state.lock().unwrap();
+        let Some(here) = state.computers_mut().find(|c| Arc::ptr_eq(&c.radio, &radio)) else {
+            return Err(crate::choices::told(UNPAIRED));
+        };
+        if answer.checked_at > 0 {
+            here.account_usage = Some((std::time::Instant::now(), answer.clone()));
+        }
+        // Use allowances another computer already answered, without making the open page wait for it.
+        let mut answers = vec![(computer, answer)];
+        for other in state.computers.iter().filter(|c| !Arc::ptr_eq(&c.radio, &radio)) {
+            if let Some((_, cached)) = other.account_usage.as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(300)) {
+                answers.push((state.shown(other), cached.clone()));
+            }
+        }
+        Ok(StationAccounts::across(&answers).remove(0))
     }
     /// Move one computer's sessions to another of its accounts. `station`, `harness` and `id` are as
     /// [`Desk::accounts`] gave them. Blocks: call it off the main thread.

@@ -399,33 +399,67 @@ extension RadioModel {
         voice.hush()
     }
 
-    /// Read every computer's accounts. `fresh` asks each tower to check the allowances again now.
-    func loadAccounts(fresh: Bool) {
+    /// The paired computers are known before a request leaves the phone.
+    var accountStations: [StationAccounts] {
         #if DEBUG
-        // development only: `-airband.devAccounts 1` (or 2, for two computers) shows pretend accounts, for a
-        // screenshot
-        if Dev.number("devAccounts") > 0 { accounts = Self.devAccounts(Dev.number("devAccounts")); return }
+        if Dev.number("devAccounts") > 0 { return Self.devAccounts(Dev.number("devAccounts")) }
         #endif
-        guard paired, !accountsLoading else { return }
-        accountsLoading = true
-        fetch.async {
-            let got = self.desk.accounts(fresh: fresh)
-            DispatchQueue.main.async {
-                self.accounts = got
-                self.accountsLoading = false
+        return computers.map { c in
+            accounts.first { $0.station == c.id } ?? StationAccounts(station: c.id, name: c.name, accounts: [], note: nil, checkedAt: 0)
+        }
+    }
+
+    func storeAccounts(_ got: StationAccounts) {
+        if let i = accounts.firstIndex(where: { $0.station == got.station }) {
+            accounts[i] = got
+        } else {
+            accounts.append(got)
+        }
+    }
+
+    /// Draw the computer's own list, then gather its usage. An older tower returns both together.
+    func loadAccounts(station: String, fresh: Bool) {
+        #if DEBUG
+        if Dev.number("devAccounts") > 0 { return }
+        #endif
+        guard paired, accountReads[station] == nil, switching?.station != station else { return }
+        let read = UUID()
+        accountReads[station] = read
+        accountReadProblems[station] = nil
+        func fetchAccounts(namesOnly: Bool) {
+            ask("This computer’s accounts could not be read.", {
+                try self.desk.computerAccounts(station: station, namesOnly: namesOnly, fresh: fresh)
+            }) { got, wrong in
+                guard self.accountReads[station] == read else { return }
+                if let got, !namesOnly, got.checkedAt == 0, got.accounts.isEmpty, let problem = got.note {
+                    // The tower could not finish checking. Keep the local names already on screen.
+                    self.accountReadProblems[station] = problem
+                } else if let got {
+                    self.storeAccounts(got)
+                    if namesOnly && got.checkedAt == 0 {
+                        fetchAccounts(namesOnly: false)
+                        return
+                    }
+                } else {
+                    self.accountReadProblems[station] = wrong
+                }
+                self.accountReads[station] = nil
             }
         }
+        fetchAccounts(namesOnly: !fresh)
     }
 
     /// Move one computer's sessions to another of its accounts. Everything about how is the tower's business.
     func useAccount(_ station: String, _ a: AccountEntry) {
         guard switching == nil, !a.live else { return }
+        accountReads[station] = nil
+        accountReadProblems[station] = nil
         switching = Switching(station: station, account: a.id)
         accountsProblem = nil
         ask("It did not switch.", { try self.desk.useAccount(station: station, harness: a.harness, id: a.id) }) { now, wrong in
             self.switching = nil
             self.accountsProblem = wrong
-            if let now, let i = self.accounts.firstIndex(where: { $0.station == station }) { self.accounts[i] = now }
+            if let now { self.storeAccounts(now) } else { self.loadAccounts(station: station, fresh: false) }
         }
     }
 

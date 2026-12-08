@@ -16,13 +16,12 @@ struct AccountsView: View {
     /// It opened on that computer once: going back to the list stays there.
     @State private var wentOnce = false
 
-    private var computers: [ComputerAccounts] { accountsByComputer(accounts: model.accounts) }
+    private var computers: [ComputerAccounts] { accountsByComputer(accounts: model.accountStations) }
 
     var body: some View {
         Group {
             if computers.count > 1 {
                 Form {
-                    AccountsState()
                     Section {
                         ForEach(computers, id: \.station) { c in
                             NavigationLink {
@@ -42,8 +41,10 @@ struct AccountsView: View {
                 }
             } else {
                 Form {
-                    AccountsState()
-                    if let only = computers.first { ComputerAccountsSections(computer: only) }
+                    if let only = computers.first {
+                        AccountsState(station: only.station)
+                        ComputerAccountsSections(computer: only)
+                    }
                 }
             }
         }
@@ -51,9 +52,15 @@ struct AccountsView: View {
         .formStyle(.grouped)
         #endif
         .navigationTitle("Accounts").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .primaryAction) { CheckAgain() } }
+        .toolbar {
+            if computers.count == 1, let only = computers.first {
+                ToolbarItem(placement: .primaryAction) { CheckAgain(station: only.station) }
+            }
+        }
+        .task(id: computers.count == 1 ? computers.first?.station : nil) {
+            if computers.count == 1, let only = computers.first { model.loadAccounts(station: only.station, fresh: false) }
+        }
         .onAppear {
-            model.loadAccounts(fresh: false)
             if !wentOnce, computers.count > 1, let opening, computers.contains(where: { $0.station == opening }) { opened = true; wentOnce = true }
         }
         .onChange(of: computers.map(\.station)) { _, now in
@@ -75,9 +82,9 @@ private struct ComputerAccountsPage: View {
 
     var body: some View {
         Form {
-            AccountsState()
+            AccountsState(station: station)
             // read again from the model each time, so a switch shows at once
-            if let c = accountsByComputer(accounts: model.accounts).first(where: { $0.station == station }) {
+            if let c = accountsByComputer(accounts: model.accountStations).first(where: { $0.station == station }) {
                 ComputerAccountsSections(computer: c)
             }
         }
@@ -85,7 +92,8 @@ private struct ComputerAccountsPage: View {
         .formStyle(.grouped)
         #endif
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .primaryAction) { CheckAgain() } }
+        .toolbar { ToolbarItem(placement: .primaryAction) { CheckAgain(station: station) } }
+        .task(id: station) { model.loadAccounts(station: station, fresh: false) }
     }
 }
 
@@ -93,23 +101,28 @@ private struct ComputerAccountsPage: View {
 private struct AccountsState: View {
     @EnvironmentObject var model: RadioModel
 
+    let station: String
+
     var body: some View {
-        if let problem = model.accountsProblem {
+        if let problem = model.accountReadProblems[station] ?? model.accountsProblem {
             Section { Text(problem).foregroundStyle(.red) }
         }
-        if model.accounts.isEmpty && model.accountsLoading {
-            Section { Text("Checking…").foregroundStyle(.secondary) }
+        if model.accountReads[station] != nil {
+            let hasList = model.accounts.contains { $0.station == station }
+            Section { Text(hasList ? "Gathering usage…" : "Loading accounts…").foregroundStyle(.secondary) }
         }
     }
 }
 
-/// Ask every computer again now.
+/// Ask this computer again now.
 private struct CheckAgain: View {
     @EnvironmentObject var model: RadioModel
 
+    let station: String
+
     var body: some View {
-        if model.accountsLoading { ProgressView() } else {
-            Button { model.loadAccounts(fresh: true) } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Check again").tip("Check again")
+        if model.accountReads[station] != nil { ProgressView() } else {
+            Button { model.loadAccounts(station: station, fresh: true) } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Check again").tip("Check again")
         }
     }
 }
@@ -145,7 +158,7 @@ private struct ComputerAccountsSections: View {
         if let note = computer.note {
             Section { Text(note).foregroundStyle(.secondary) }
         }
-        if !(model.accounts.isEmpty && model.accountsLoading) {
+        if !computer.tools.isEmpty || model.accountReads[computer.station] == nil {
             AddAccount()
                 // a switch moves every session on the computer at once: asked first, and warned when the account
                 // has nothing left in one of its windows

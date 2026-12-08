@@ -15,6 +15,24 @@ struct CarVoiceLaunch {
     }
 }
 
+/// The most recent voice action waits until the car has confirmed its template is on screen.
+struct CarVoicePresentation {
+    private(set) var visible = false
+    private var pending: (() -> Void)?
+
+    mutating func request(_ action: (() -> Void)?) -> (() -> Void)? {
+        if visible { return action }
+        if let action { pending = action }
+        return nil
+    }
+
+    mutating func finish(_ success: Bool) -> (() -> Void)? {
+        visible = success
+        defer { pending = nil }
+        return success ? pending : nil
+    }
+}
+
 /// The car's screen, drawn from the core's [`CarView`] and nothing else: what is listed, in what order, what
 /// each row says and what a tap does are the core's. This file only turns it into Apple's templates and sends
 /// a tap back as the act the core gave.
@@ -34,6 +52,11 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     /// The agent whose screen is pushed, by id, and that screen.
     private var agentScreen: (id: String, list: CPListTemplate)?
     private var voiceScreen: CPVoiceControlTemplate?
+    private var presentation = CarVoicePresentation()
+    private var permissionAlert: CPAlertTemplate?
+    static func completed(_ success: Bool, _ error: Error?) {
+        if !success, let error { NSLog("airband: CarPlay template: \(error.localizedDescription)") }
+    }
     /// The voice screen is over the lists (iOS 27 on), not in their place.
     private var overlaid = false
     /// Who the voice screen up now was made for: its words name them, and a state's words cannot change.
@@ -47,6 +70,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     /// What is up, first to last, as the core counts screens.
     private var stack = CarStack()
     private var launch = CarVoiceLaunch()
+    private var agentPage: UInt32 = 0
     private var shown: CarView?
     private var watching: Set<AnyCancellable> = []
     private var model: RadioModel { RadioModel.shared }
@@ -63,8 +87,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         model.voice.inCar = true
         // in the car he is told by voice that his words went, before anything else is read to him
         model.desk.setInCar(car: true)
+        agentPage = 0
         let view = carView()
-        let tabs = CarTemplates.tabs(view, act: { [weak self] in self?.act($0) })
+        let tabs = tabs(for: view)
         tabBar = tabs
         shown = view
         stack = CarStack()
@@ -75,9 +100,11 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             self.launch.rootPresented = true
             self.redraw()
         }
+        Timer.publish(every: 60, tolerance: 5, on: .main, in: .common).autoconnect()
+            .sink { [weak self] _ in self?.redraw() }.store(in: &watching)
         model.$view.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.redraw() }.store(in: &watching)
         model.$status.combineLatest(model.$view.map(\.mic).removeDuplicates()).receive(on: DispatchQueue.main).sink { [weak self] _ in self?.show() }.store(in: &watching)
-        model.$view.map(\.calling).removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] on in if !on { self?.close() } }.store(in: &watching)
+        model.$view.map(\.calling).removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] on in if !on { self?.close() } }.store(in: &watching)
 
     }
 
@@ -85,6 +112,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         watching.removeAll()
         if started && model.calling { Task { @MainActor in await self.model.setCalling(false) } }
         started = false
+        presentation = CarVoicePresentation()
+        permissionAlert = nil
         model.voice.inCar = false
         model.desk.setInCar(car: false)
         (car, tabBar, agentScreen, voiceScreen, shown, voiceFor) = (nil, nil, nil, nil, nil, nil)
@@ -119,40 +148,53 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     /// The core's view, with the screen of the agent that is open, or of this one.
     private func carView(_ agent: String? = nil) -> CarView {
-        model.desk.car(agent: agent ?? agentScreen?.id, room: CarTemplates.room)
+        model.desk.carPage(agent: agent ?? agentScreen?.id, room: CarTemplates.room, page: agentPage)
+    }
+
+    private func turn(to page: UInt32) {
+        agentPage = page
+        redraw()
+    }
+
+    private func tabs(for view: CarView) -> CPTabBarTemplate {
+        CarTemplates.tabs(view, act: { [weak self] in self?.act($0) }, turn: { [weak self] in self?.turn(to: $0) })
     }
 
     /// Draw again what changed: the tabs, and the agent's screen (gone back from, once that agent has gone).
     private func redraw() {
         guard let tabBar else { return }
         let view = carView()
+        agentPage = view.agentPage
         guard launch.rootPresented else { return }
         if launch.take(paired: view.paired), devShot == nil {
-            if model.calling { open() } else if let action = view.launch { act(action) }
+            if model.calling { open(using: view.voice) } else if let action = view.launch { act(action) }
         }
         if let shot = devShot { dev(shot, view) }
         // who is working, at the top of the voice screen, as it changes
-        top()
+        top(view.voice)
         // he picked someone else under the voice screen: its words name them
-        renew()
+        renew(view.voice)
         guard view != shown else { return }
         let before = shown
         shown = view
         if view.tabs.map(\.kind) == before?.tabs.map(\.kind) {
-            for (template, tab) in zip(tabBar.templates, view.tabs) {
-                (template as? CPListTemplate)?.updateSections(CarTemplates.sections(tab.sections, act: { [weak self] in self?.act($0) }))
-                template.showsTabBadge = tab.needsYou
+            for (index, pair) in zip(tabBar.templates, view.tabs).enumerated() {
+                let (template, tab) = pair
+                let paged = tab.kind == .agents && (view.agentPage != before?.agentPage || view.agentPages != before?.agentPages)
+                guard tab != before?.tabs[index] || paged, let list = template as? CPListTemplate else { continue }
+                CarTemplates.update(list, tab: tab, view: view, act: { [weak self] in self?.act($0) }, turn: { [weak self] in self?.turn(to: $0) })
             }
         } else {
-            tabBar.updateTemplates(CarTemplates.tabs(view, act: { [weak self] in self?.act($0) }).templates)
+            tabBar.updateTemplates(tabs(for: view).templates)
         }
         guard let open = agentScreen else { return }
         if let agent = view.agent {
+            guard agent != before?.agent else { return }
             open.list.updateSections(CarTemplates.sections(agent.sections, act: { [weak self] in self?.act($0) }))
         } else if voiceScreen == nil {
             agentScreen = nil
             stack.gone(.agent)
-            car?.popToRootTemplate(animated: true, completion: nil)
+            car?.popToRootTemplate(animated: true, completion: Self.completed)
         }
     }
 
@@ -221,35 +263,67 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
                 // the lists are under the voice screen: what he is saying goes to whoever he picks, as the core says
                 self.model.address(agent: agent, re: re)
             } else if let agent { self.model.look(agent: agent) } else { self.model.look() }
-            // in the car he is told on the car's screen, not the phone's
-            if !self.model.calling { await self.model.setCalling(true, tell: false) }
-            guard self.car === controller else { return }
-            guard self.model.calling else {
-                // the microphone is not allowed. It can only be allowed on the phone, which he is not asked to touch
-                guard self.stack.fits(.alert) else { return }
+            if !self.model.calling, await self.model.voice.authorize() != nil {
+                guard self.car === controller, self.permissionAlert == nil, self.stack.fits(.alert) else { return }
                 self.stack.push(.alert)
                 let ok = CPAlertAction(title: "OK", style: .cancel) { [weak self] _ in
-                    self?.stack.gone(.alert)
-                    self?.car?.dismissTemplate(animated: true, completion: nil)
+                    guard let self, self.car === controller else { return }
+                    self.permissionAlert = nil
+                    self.stack.gone(.alert)
+                    controller.dismissTemplate(animated: true, completion: Self.completed)
                 }
-                self.car?.presentTemplate(CPAlertTemplate(titleVariants: self.carView().voice.noMic, actions: [ok]), animated: true, completion: nil)
+                let alert = CPAlertTemplate(titleVariants: self.carView().voice.noMic, actions: [ok])
+                self.permissionAlert = alert
+                controller.presentTemplate(alert, animated: true) { [weak self] success, error in
+                    Self.completed(success, error)
+                    guard !success, let self, self.permissionAlert === alert else { return }
+                    self.permissionAlert = nil
+                    self.stack.gone(.alert)
+                }
                 return
             }
-            self.started = true
-            self.open()
-            then()
+            guard self.car === controller else { return }
+            // CarPlay grants recording in conjunction with the visible voice template. Even a
+            // dashboard shortcut must wait for presentation before starting any audio.
+            self.open {
+                Task { @MainActor in
+                    guard self.car === controller, self.presentation.visible else { return }
+                    if !self.model.calling { await self.model.setCalling(true, tell: false) }
+                    guard self.car === controller, self.presentation.visible, self.model.calling else { return }
+                    self.started = true
+                    then()
+                }
+            }
         }
     }
 
-    /// Put up the voice screen for the conversation that is on.
-    private func open() {
-        guard voiceScreen == nil, let car, stack.fits(.voice) else { return }
-        let screen = made()
+    private func presented(_ screen: CPVoiceControlTemplate, _ up: Bool, _ error: Error?) {
+        Self.completed(up, error)
+        guard voiceScreen === screen else { return }
+        let action = presentation.finish(up)
+        if up {
+            show()
+            action?()
+        } else {
+            (voiceScreen, voiceFor) = (nil, nil)
+            stack.gone(.voice)
+        }
+    }
+
+    /// Run a voice action only after CarPlay has actually presented the template.
+    private func open(using voice: CarVoice? = nil, then: (() -> Void)? = nil) {
+        if voiceScreen != nil {
+            let action = presentation.request(then)
+            action?()
+            return
+        }
+        guard let car, stack.fits(.voice) else { return }
+        _ = presentation.request(then)
+        let screen = made(voice ?? carView().voice)
         voiceScreen = screen
         stack.push(.voice)
-        let up: (Bool, Error?) -> Void = { [weak self] up, _ in
-            guard let self else { return }
-            if up { self.show() } else if self.voiceScreen === screen { (self.voiceScreen, self.voiceFor) = (nil, nil); self.stack.gone(.voice) }
+        let up: (Bool, Error?) -> Void = { [weak self] success, error in
+            self?.presented(screen, success, error)
         }
         // an SDK before iOS 27's (Xcode 26, as CI has) has no overlay: it builds the screen over everything
         #if compiler(>=6.4)
@@ -265,8 +339,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     }
 
     /// The voice screen for the conversation as it is now, with its buttons.
-    private func made() -> CPVoiceControlTemplate {
-        let voice = carView().voice
+    private func made(_ voice: CarVoice) -> CPVoiceControlTemplate {
         voiceFor = .some(voice.agent)
         let screen = CarTemplates.voice(voice, badge: { [weak self] side in voice.agent.flatMap { self?.badge(of: $0, side: side) } }, waiting: CarTemplates.grid(voice.faces, side: 150), press: { [weak self] in self?.press($0) })
         if #available(iOS 26.4, *) {
@@ -290,17 +363,25 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     /// He picked someone else while the voice screen is over the lists: the same screen, its words for them.
     /// Only what is drawn changes; the microphone and what he is saying are the core's, and carry on.
-    private func renew() {
-        guard overlaid, voiceScreen != nil, let car, let was = voiceFor, was != carView().voice.agent else { return }
+    private func renew(_ voice: CarVoice) {
+        // Keep the visible voice template in place for the duration of a take. Removing
+        // it mid-recording can revoke the car microphone while the phone is still capturing.
+        guard overlaid, presentation.visible, model.view.mic == .shut, let old = voiceScreen, let car,
+              let was = voiceFor, was != voice.agent else { return }
         #if compiler(>=6.4)
         guard #available(iOS 27, *) else { return }
-        let screen = made()
-        voiceScreen = screen
-        car.hideOverlayTemplate(animated: false) { [weak self] _, _ in
-            guard let self, self.voiceScreen === screen else { return }
-            car.showOverlayTemplate(screen, animated: false) { [weak self] up, _ in
-                guard let self, self.voiceScreen === screen else { return }
-                if up { self.show() } else { (self.voiceScreen, self.voiceFor) = (nil, nil); self.stack.gone(.voice) }
+        presentation = CarVoicePresentation()
+        car.hideOverlayTemplate(animated: false) { [weak self] hidden, error in
+            guard let self, self.voiceScreen === old else { return }
+            guard hidden else {
+                Self.completed(false, error)
+                self.presented(old, true, nil)
+                return
+            }
+            let screen = self.made(self.carView().voice)
+            self.voiceScreen = screen
+            car.showOverlayTemplate(screen, animated: false) { [weak self] up, error in
+                self?.presented(screen, up, error)
             }
         }
         #endif
@@ -310,16 +391,17 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         guard voiceScreen != nil else { return }
         voiceScreen = nil
         voiceFor = nil
+        presentation = CarVoicePresentation()
         stack.gone(.voice)
         started = false
         var hidden = false
         #if compiler(>=6.4)
         if overlaid, #available(iOS 27, *) {
-            car?.hideOverlayTemplate(animated: true, completion: nil)
+            car?.hideOverlayTemplate(animated: true, completion: Self.completed)
             hidden = true
         }
         #endif
-        if !hidden { car?.dismissTemplate(animated: true, completion: nil) }
+        if !hidden { car?.dismissTemplate(animated: true, completion: Self.completed) }
         overlaid = false
         redraw()
     }
@@ -340,10 +422,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     /// The top of the voice screen while nobody is speaking: who is working, with their badges, or the agent
     /// he is talking with.
-    private func top() {
+    private func top(_ voice: CarVoice) {
         guard voiceScreen != nil, let speaker, let speakerFace else { return }
         if case .speaking = model.status { return }
-        let voice = carView().voice
         if speaker.title != voice.top { speaker.title = voice.top }
         let faces = voice.topFaces
         let key = faces.map { "\($0.agent) \($0.badge) \($0.colour.map(String.init) ?? "")" }
@@ -364,8 +445,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
                 speakerFace?.image = agent.flatMap { badge(of: $0, side: 28) } ?? UIImage()
                 shownFaces = nil
             }
-        } else {
-            top()
+        } else if let voice = shown?.voice {
+            top(voice)
         }
         guard screen.activeStateIdentifier != wanted else { return }
         screen.activateVoiceControlState(withIdentifier: wanted)
@@ -398,27 +479,52 @@ enum CarTemplates {
 
     /// How much this car can show.
     static var room: CarRoom {
-        CarRoom(rows: UInt32(max(0, CPListTemplate.maximumItemCount)), sections: UInt32(max(0, CPListTemplate.maximumSectionCount)), tabs: UInt32(max(0, CPTabBarTemplate.maximumTabCount)))
+        CarRoom(rows: UInt32(clamping: CPListTemplate.maximumItemCount), sections: UInt32(clamping: CPListTemplate.maximumSectionCount), tabs: UInt32(clamping: CPTabBarTemplate.maximumTabCount))
     }
 
-    static func tabs(_ view: CarView, act: @escaping (CarAct) -> Void) -> CPTabBarTemplate {
+    static func tabs(_ view: CarView, act: @escaping (CarAct) -> Void, turn: @escaping (UInt32) -> Void) -> CPTabBarTemplate {
         CPTabBarTemplate(templates: view.tabs.map { tab in
-            let list = CPListTemplate(title: tab.title, sections: sections(tab.sections, act: act))
+            let list = CPListTemplate(title: tab.title, sections: [])
             list.tabTitle = tab.title
             list.tabImage = UIImage(systemName: tab.symbol)
-            list.showsTabBadge = tab.needsYou
+            update(list, tab: tab, view: view, act: act, turn: turn)
             return list
         })
+    }
+
+    static func update(_ list: CPListTemplate, tab: CarTab, view: CarView, act: @escaping (CarAct) -> Void, turn: @escaping (UInt32) -> Void) {
+        var more: CPListItem?
+        var buttons: [CPBarButton] = []
+        if tab.kind == .agents && view.agentPages > 1 {
+            let page = view.agentPage
+            let next = page + 1 < view.agentPages ? page + 1 : 0
+            let title = next == 0 ? "First agents" : "More agents"
+            if room.rows > 1 {
+                more = CPListItem(text: title, detailText: nil)
+                more?.handler = { _, done in done(); turn(next) }
+            }
+            if page > 0 { buttons.append(CPBarButton(title: "Previous") { _ in turn(page - 1) }) }
+            buttons.append(CPBarButton(title: title) { _ in turn(next) })
+        }
+        list.trailingNavigationBarButtons = buttons
+        list.showsTabBadge = tab.needsYou
+        list.updateSections(sections(tab.sections, more: more, act: act))
     }
 
     static func agent(_ agent: CarAgent, act: @escaping (CarAct) -> Void) -> CPListTemplate {
         CPListTemplate(title: agent.title, sections: sections(agent.sections, act: act))
     }
 
-    static func sections(_ sections: [CarSection], act: @escaping (CarAct) -> Void) -> [CPListSection] {
-        sections.map { section in
-            let items = section.rows.map { row -> CPListItem in
-                let item = CPListItem(text: row.text, detailText: row.detail, image: row.picture.flatMap(picture))
+    static func sections(_ sections: [CarSection], more: CPListItem? = nil, act: @escaping (CarAct) -> Void) -> [CPListSection] {
+        sections.enumerated().map { index, section in
+            var items = section.rows.map { row -> CPListItem in
+                let item: CPListItem
+                if case .open? = row.act {
+                    let text = [row.text, row.detail].compactMap { $0 }.joined(separator: " · ")
+                    item = CPListItem(text: text, detailText: nil, image: row.picture.flatMap(picture))
+                } else {
+                    item = CPListItem(text: row.text, detailText: row.detail, image: row.picture.flatMap(picture))
+                }
                 if let tap = row.act {
                     item.handler = { _, done in
                         act(tap)
@@ -427,13 +533,14 @@ enum CarTemplates {
                 }
                 return item
             }
+            if index == sections.count - 1, let more { items.append(more) }
             return CPListSection(items: items, header: section.header, sectionIndexTitle: nil)
         }
     }
 
     static func picture(_ picture: CarPicture) -> UIImage? {
         switch picture {
-        case .badge(let text, let colour): badge(text, colour: colour, side: 44)
+        case .badge(let text, let colour): badge(text, colour: colour, side: 28)
         case .computer(let shape): RadioModel.glyph(shape).uiImage
         case .symbol(let name): UIImage(systemName: name)
         }
