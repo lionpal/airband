@@ -71,8 +71,15 @@ struct SetupView: View {
                     }
                     ForEach(model.computers, id: \.id) { c in
                         HStack(spacing: 12) {
-                            PicturePicker(computer: c) { model.setPicture($0, of: c.id) }
-                                .accessibilityIdentifier("picture \(c.id)")
+                            VStack(alignment: .leading, spacing: 2) {
+                                PicturePicker(computer: c) { model.setPicture($0, of: c.id) }
+                                    .accessibilityIdentifier("picture \(c.id)")
+                                // how the phone reaches it: directly, through the relay, or not at all
+                                if !model.view.demo, let link = model.view.links.first(where: { $0.computer == c.id }) {
+                                    Text(link.line).font(.footnote).foregroundStyle(link.down ? Color.red : .secondary)
+                                        .accessibilityIdentifier("link \(c.id)")
+                                }
+                            }
                             if !model.view.demo {
                                 Button { forgetting = c } label: {
                                     Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.secondary)
