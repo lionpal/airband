@@ -90,10 +90,6 @@ pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) ->
         return None;
     }
     let me = config::station(&app.cfg());
-    // the engine off here: nothing taken, nothing told
-    if !app.cfg().engine_on {
-        return Some(serde_json::to_value(Sync { from: me, off: true, ..Sync::default() }).unwrap_or_default());
-    }
     let Ok(theirs) = serde_json::from_value::<Sync>(call.body.clone()) else {
         log(format!("engine: a sync from {} did not read", peers::tag(pair)));
         return Some(serde_json::to_value(Sync { from: me, ..Sync::default() }).unwrap_or_default());
@@ -121,7 +117,7 @@ pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) ->
 /// Tell every linked computer what it has not taken, and take what each answers.
 pub(in crate::tower) async fn share(app: &Arc<App>) {
     let cfg = app.cfg();
-    if !cfg.engine_on || !cfg.peers_on || cfg.peers.is_empty() {
+    if !cfg.peers_on || cfg.peers.is_empty() {
         return;
     }
     let me = config::station(&cfg);
@@ -142,7 +138,7 @@ pub(in crate::tower) async fn share(app: &Arc<App>) {
                 }
             };
             let Ok(theirs) = serde_json::from_value::<Sync>(answer) else { break };
-            // the engine off there: it answers with nothing, and has taken nothing
+            // the engine off there (a tower from before it always ran): it answers with nothing, and has taken nothing
             if theirs.off || theirs.from.is_empty() {
                 break;
             }
@@ -186,7 +182,7 @@ fn heard(app: &Arc<App>, station: &str, leases: &[airband_core::engine::Lease]) 
 /// in one go.
 pub(in crate::tower) fn share_later(app: &Arc<App>) {
     let cfg = app.cfg();
-    if !cfg.engine_on || !cfg.peers_on || cfg.peers.is_empty() {
+    if !cfg.peers_on || cfg.peers.is_empty() {
         return;
     }
     if app.engine.with(|k| std::mem::replace(&mut k.telling, true)) {

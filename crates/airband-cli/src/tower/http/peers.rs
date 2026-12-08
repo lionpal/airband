@@ -13,25 +13,14 @@ pub(super) async fn peer_change(State(app): State<Arc<App>>, Sent(change): Sent<
         }
         // a radio from before agents always started agents: its switch is taken, and changes nothing
         Change::Starts { .. } => log("a radio sent the old switch for agents starting agents, which is always on now"),
+        // a radio from before agent teams were always on: on turns on what it always did, messages between his
+        // computers; off changes nothing (each agent is paused on its own, or all from the Agents page)
         Change::Engine { on } => {
-            // never off under agents that would stop with it: they are paused first, each or all at once
-            if !on && app.cfg().engine_on {
-                let active = crate::tower::engine::active(&app).await;
-                if !active.is_empty() {
-                    return Err(no(format!("Agent teams stay on while these agents are on: {}. Pause them first (Pause all on the Agents page), then turn it off.", active.join(", "))));
-                }
-            }
-            app.settings
-                .change(|cfg| {
-                    cfg.engine_on = on;
-                    if on {
-                        cfg.peers_on = true;
-                    }
-                })
-                .map_err(no)?;
-            log(format!("agent teams turned {} from the phone", if on { "on, with messages between computers" } else { "off" }));
-            if on {
-                crate::tower::engine::tick(&app).await;
+            if on && !app.cfg().peers_on {
+                app.settings.change(|cfg| cfg.peers_on = true).map_err(no)?;
+                log("messages between his computers turned on, by an older phone's switch for agent teams");
+            } else {
+                log(format!("an older phone sent its switch for agent teams ({}), which are always on now", if on { "on" } else { "off" }));
             }
         }
         Change::Moves { on } => {

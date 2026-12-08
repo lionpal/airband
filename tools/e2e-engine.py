@@ -89,7 +89,7 @@ def soon(seconds):
 with Suite("engine") as s:
     shop, got, carried = s.folder("code", "shop"), os.path.join(s.work, "got"), os.path.join(s.work, "carried")
     subprocess.run(["git", "init", "-q", shop], check=True)
-    tower = s.tower(station="eng", engine_on=True, launcher="stand-in", launchers={
+    tower = s.tower(station="eng", launcher="stand-in", launchers={
         "stand-in": {"harness": "stand-in", "argv": [sys.executable, AGENT, "held", BIN, "{id}", "{cwd}", carried],
                      "held": {"by": "lines", "fresh": [], "resume": [], "line": '{"text":{text}}', "stop": '{"stop":"{id}"}'}}})
     tower.write_config(port=wire.free_port())

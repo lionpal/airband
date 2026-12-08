@@ -11,8 +11,6 @@ const SECRET: &str = "5ec0000000000000000000000000000000000000000000000000000000
 /// A tower with the engine on, its memory in a folder of its own.
 fn tower(name: &str, settings: serde_json::Value) -> (Arc<App>, Arc<FakeWays>) {
     let ways = Arc::new(FakeWays::default());
-    let mut settings = settings;
-    settings["engine_on"] = true.into();
     let app = app_on(name, settings, Arc::new(edges::procs::SystemProcs), Some(ways.clone()));
     let dir = std::env::temp_dir().join(format!("airband-memory-{name}-{}", config::random_hex(4)));
     std::fs::create_dir_all(&dir).unwrap();
@@ -438,12 +436,10 @@ async fn his_phone_lists_an_agent_with_its_purpose_and_card_shows_its_file_and_n
     assert!(shown.file.starts_with("+++\nname = \"watchdog\"") && shown.file.contains("More below."), "{}", shown.file);
     assert_eq!(shown.notes.iter().map(|n| n.path.as_str()).collect::<Vec<_>>(), ["watchdog/ledger.md"]);
 
-    assert_eq!(active(&app).await, ["watchdog"], "agent teams stay on under it");
     let cards = app.read().log.iter().filter(|e| e.permit.is_some()).count();
     phone::pause(&app, airband_core::engine::PauseAgent { name: "watchdog".into(), paused: true }).await.unwrap();
     until_state(&app, "watchdog", AgentState::Paused).await;
     assert!(app.schedules.with(|k| k.schedules.is_empty()), "nothing of it runs");
-    assert!(active(&app).await.is_empty(), "paused, agent teams may be turned off");
     let written = std::fs::read_to_string(app.engine.dir().join("agents/watchdog.md")).unwrap();
     assert!(written.contains("paused = true\n") && written.find("paused").unwrap() < written.find("[[when]]").unwrap(), "{written}");
     phone::pause(&app, airband_core::engine::PauseAgent { name: "watchdog".into(), paused: false }).await.unwrap();
@@ -543,16 +539,13 @@ async fn an_agent_whose_job_is_done_ends_itself_and_its_file_is_set_aside() {
     assert!(app.read().log.iter().any(|e| e.short.as_deref() == Some("checkout is done: the fix shipped and checkout works")));
 }
 
-/// New agent on his phone starts a chat that helps him hand off work, on his defaults: with agent teams off it
-/// says to turn them on, and a computer that starts no agent says so, in words.
+/// New agent on his phone starts a chat that helps him hand off work, on his defaults: a computer that starts no
+/// agent says so, in words.
 #[tokio::test(flavor = "multi_thread")]
 async fn new_agent_starts_a_chat_that_helps_him_hand_off_work_or_says_why_not() {
     let (app, _) = tower("engine-new", serde_json::json!({}));
     let reply = phone::new_agent(&app, airband_core::engine::NewAgent { said: Some("watch my PRs".into()), change: None }).await;
     assert!(reply.say.contains("not set up to start"), "{}", reply.say);
-    let off = crate::tower::http::tests::app_on("engine-new-off", serde_json::json!({}), Arc::new(edges::procs::SystemProcs), None);
-    let reply = phone::new_agent(&off, airband_core::engine::NewAgent::default()).await;
-    assert!(reply.say.contains("agent teams"), "{}", reply.say);
     // Change on a card that names an agent no longer there says so
     let reply = phone::new_agent(&app, airband_core::engine::NewAgent { said: None, change: Some("gone".into()) }).await;
     assert!(reply.say.contains("no agent called gone"), "{}", reply.say);

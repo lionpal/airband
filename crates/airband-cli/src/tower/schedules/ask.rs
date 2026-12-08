@@ -12,10 +12,6 @@ const SHOWN: usize = 220;
 pub(in crate::tower) async fn ask(app: &Arc<App>, ask: Ask) -> Question {
     let now = now_secs();
     let mut q = Question { id: config::random_hex(8), state: Asked::NotAsked, agent: String::new(), question: ask.question.trim().to_string(), detail: ask.detail.filter(|d| !d.trim().is_empty()), options: Vec::new(), asked: now, answer: None, answered: None, why: None };
-    if !app.cfg().engine_on {
-        q.why = Some(crate::tower::engine::OFF.into());
-        return q;
-    }
     if q.question.is_empty() {
         q.why = Some("there is no question".into());
         return q;

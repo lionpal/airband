@@ -8,7 +8,7 @@ use airband_core::schedule::{Ask, Asked, Cron};
 
 fn tower(name: &str) -> (Arc<App>, Arc<FakeWays>) {
     let ways = Arc::new(FakeWays::default());
-    let app = app_on(name, serde_json::json!({ "engine_on": true }), Arc::new(edges::procs::SystemProcs), Some(ways.clone()));
+    let app = app_on(name, serde_json::json!({}), Arc::new(edges::procs::SystemProcs), Some(ways.clone()));
     (app, ways)
 }
 

@@ -24,9 +24,7 @@ pub(in crate::tower) async fn backup_loop(app: Arc<App>) {
     tokio::time::sleep(FIRST_AFTER).await;
     let mut failing = false;
     loop {
-        if let Some(remote) = app.cfg().memory_git.clone().filter(|r| !r.trim().is_empty())
-            && app.cfg().engine_on
-        {
+        if let Some(remote) = app.cfg().memory_git.clone().filter(|r| !r.trim().is_empty()) {
             match push(&app, &folder(), remote.trim()).await {
                 Ok(_) => failing = false,
                 Err(why) => {
