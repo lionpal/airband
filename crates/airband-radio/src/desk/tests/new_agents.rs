@@ -213,3 +213,21 @@ fn a_default_for_a_tool_only_one_computer_starts_shows_and_stays_set() {
     }
     desk.stop();
 }
+
+#[test]
+fn starting_in_a_shared_room_uses_the_selected_computers_local_team_id() {
+    let desk = desk_of(two());
+    let (room, selected, local_team) = {
+        let mut state = desk.shared.state.lock().unwrap();
+        let room = state.computers[0].agents[0].room.clone();
+        let selected = &mut state.computers[1];
+        selected.agents[0].room = room.clone();
+        (room, selected.id().to_string(), selected.agents[0].team.clone())
+    };
+    desk.new_agent_set_on(room.clone(), Some(selected), None, HashMap::new()).unwrap();
+    assert!(desk.new_agent_set_on(room, Some("missing".into()), None, HashMap::new()).is_err());
+    let state = desk.shared.state.lock().unwrap();
+    assert!(state.computers[0].radio.unsent().is_empty());
+    let sent = state.computers[1].radio.unsent();
+    assert!(matches!(sent[0].act.as_ref(), Some(Act::Launch(l)) if l.team.as_str() == local_team));
+}
