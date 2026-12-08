@@ -816,6 +816,16 @@ mod tests {
     }
 
     #[test]
+    fn a_launcher_given_the_id_on_its_command_line_also_gives_it_to_its_tools() {
+        let held = config::Held::Lines { fresh: vec!["{id}".into()], resume: vec![], line: "{text}".into(), stop: None, settings: Default::default() };
+        let launcher = airband_core::tools::Launcher { name: "l".into(), argv: vec!["tool".into()], harness: "tool".into(), held: Some(held), ..Default::default() };
+        let mut cfg: config::Config = serde_json::from_str(r#"{"token":"own","radio_token":"radio"}"#).unwrap();
+        cfg.launchers.insert("l".into(), launcher);
+        let (run, program) = holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/a.sock"), &kept("a", "/work/shop"), true).unwrap();
+        assert!(program.contains(&"a".into()));
+        assert!(run.set.contains(&(crate::vars::HELD_ID.into(), "a".into())));
+    }
+    #[test]
     fn a_holder_is_told_its_socket_folder_and_program_and_the_agent_its_id_when_the_program_does_not_know_it() {
         let held = airband_core::tools::Held::Lines { fresh: vec!["--new".into()], resume: vec!["--again".into()], line: "{text}".into(), stop: None, settings: Default::default() };
         let launcher = airband_core::tools::Launcher { name: "l".into(), harness: "tool".into(), argv: vec!["tool".into(), "--in".into(), "{cwd}".into()], held: Some(held), ..Default::default() };

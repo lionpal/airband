@@ -110,7 +110,8 @@ struct AgentCard: View {
     @Environment(\.dismiss) private var dismiss
     let agent: DefinedAgent
     /// The agents that report to it straight, by name.
-    let workers: [String]
+    let workers: [DefinedAgent]
+    let open: (String) -> Void
     let reload: () async -> Void
     @State private var wrong: String?
     @State private var working = false
@@ -136,8 +137,18 @@ struct AgentCard: View {
                         .foregroundStyle(agent.state.colour)
                 }
             }
-            Section {
-                if !agent.when.isEmpty { LabeledContent("Runs", value: agent.whenLine) }
+            if !workers.isEmpty {
+                Section("Subagents") {
+                    ForEach(workers, id: \.name) { worker in
+                        Button { open(worker.name) } label: { AgentIDCard(defined: worker, size: .helper) }
+                            .buttonStyle(.plain)
+                            .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
+                    }
+                }
+            }
+            Section("Schedule") {
+                if let runs = agent.agentCard.runs { LabeledContent("Runs", value: runs) }
                 if let computer = agent.computer ?? agent.computers.first { LabeledContent("Where", value: computer) }
                 if let last = agent.lastRun { LabeledContent("Last run", value: last.line) }
                 if let said = agent.lastRun?.said { Text(said).font(.system(size: 14)).foregroundStyle(Palette.soft) }
@@ -150,21 +161,6 @@ struct AgentCard: View {
                     rules(AgentIDCard.words.never, agent.never.map { ($0.says, $0.kept) })
                 } header: {
                     Text("How it works")
-                }
-            }
-            if agent.reportsTo != nil || !workers.isEmpty {
-                Section("Team") {
-                    if let lead = agent.reportsTo { LabeledContent("Reports to", value: lead) }
-                    if !workers.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
-                                ForEach(workers, id: \.self) { w in
-                                    Text(w).font(.system(size: 13, weight: .medium)).padding(.horizontal, 10).padding(.vertical, 5)
-                                        .background(Palette.raised, in: Capsule())
-                                }
-                            }
-                        }
-                    }
                 }
             }
             Section {
@@ -188,11 +184,16 @@ struct AgentCard: View {
             }
             Section {
                 NavigationLink("Its file") { DefinedFileView(name: agent.name) }
+                if let lead = agent.reportsTo { LabeledContent("Reports to", value: lead) }
                 if let tool = [agent.harness, agent.model].compactMap({ $0 }).joined(separator: " · ").nilIfEmpty {
                     LabeledContent("Tool", value: tool)
                 }
             }
         }
+        #if os(iOS)
+        .contentMargins(.top, 4, for: .scrollContent)
+        .listSectionSpacing(12)
+        #endif
         .navigationTitle(agent.name)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

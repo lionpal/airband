@@ -106,6 +106,7 @@ struct Read {
     last_allowed: HashMap<String, (String, String)>,
     /// Each agent's picture in memory (`<name>/avatar.jpg`), and its version.
     avatars: HashMap<String, String>,
+    purposes: HashMap<String, String>,
 }
 
 fn read_all(store: &Store) -> Read {
@@ -139,7 +140,9 @@ fn read_all(store: &Store) -> Read {
         let db = store.conn();
         db.prepare("select path, digest, body from allowed_body").ok().map(|mut q| q.query_map([], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, String>(1)?, r.get::<_, String>(2)?)))).map(|rows| rows.flatten().collect()).unwrap_or_default()).unwrap_or_default()
     };
-    Read { docs: memory::under(store, AGENTS_FOLDER), allowed, refused, bound, avatars, last_allowed }
+    let purposes = store.conn().prepare("select digest, sentence from agent_purposes").ok()
+        .and_then(|mut q| q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).ok().map(|rows| rows.flatten().collect())).unwrap_or_default();
+    Read { purposes, docs: memory::under(store, AGENTS_FOLDER), allowed, refused, bound, avatars, last_allowed }
 }
 
 /// The version of an agent's file allowed last, kept here: what runs while a change to it waits on his Allow.
@@ -254,7 +257,7 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
         entry.name = head.name.trim().to_string();
         entry.reports_to = head.reports_to.as_deref().map(str::trim).filter(|l| !l.is_empty()).map(String::from);
         entry.manages = head.manages;
-        entry.purpose = purpose(&charter);
+        entry.purpose = purpose::for_card(app, &head.name, &charter, &seen.purposes);
         entry.avatar = seen.avatars.get(&format!("{}/{AVATAR}", head.name.trim())).cloned();
         entry.harness = head.harness.clone();
         entry.model = head.settings.get("model").cloned();
@@ -378,18 +381,6 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
         k.listed = listed;
     });
     schedules::set_derived(app, derived).await;
-}
-
-/// How long an agent's purpose is, at most: a line or two on his screen.
-const PURPOSE_LONGEST: usize = 280;
-
-/// What an agent is for: its charter's first paragraph that is not a heading, short.
-pub(in crate::tower) fn purpose(charter: &str) -> Option<String> {
-    let para = charter
-        .split("\n\n")
-        .map(|p| p.lines().filter(|l| !l.trim_start().starts_with('#')).map(str::trim).collect::<Vec<_>>().join(" "))
-        .find(|p| !p.trim().is_empty())?;
-    Some(airband_core::prose::clip(para.trim(), PURPOSE_LONGEST))
 }
 
 /// What an agent is told when one that reports to it had something for him.

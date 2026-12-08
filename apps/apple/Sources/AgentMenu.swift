@@ -9,7 +9,7 @@ struct AgentMenuButton<Look: View>: View {
     @ViewBuilder var look: () -> Look
     /// A choice that asks him first, until he answers.
     @State private var confirming: (setting: String, choice: DeskSettingChoice, ask: DeskConfirm)?
-    @State private var ending = false
+    @State private var ending: EndSessionChoice?
     @State private var history = false
     @State private var taking: DeskMember?
     @State private var givenBack: DeskGivenBack?
@@ -75,10 +75,10 @@ struct AgentMenuButton<Look: View>: View {
                     Button { model.hide(menu.agent, true) } label: { Label("Hide", systemImage: "eye.slash") }
                 case .show:
                     Button { model.hide(menu.agent, false) } label: { Label("Show", systemImage: "eye") }
-                case .end:
-                    Button(role: .destructive) { ending = true } label: { Label("End\u{2026}", systemImage: "xmark.circle") }
+                case .end: EmptyView()
                 }
             }
+            EndSessionButton(id: menu.agent, name: callsign, choice: $ending)
         } label: {
             look()
         }
@@ -93,10 +93,7 @@ struct AgentMenuButton<Look: View>: View {
             }
             Button("Cancel", role: .cancel) { confirming = nil }
         }
-        .alert("End \(callsign)?", isPresented: $ending) {
-            Button("End", role: .destructive) { model.end(menu.agent) }
-            Button("Cancel", role: .cancel) {}
-        }
+        .confirmEnd($ending, model: model)
         .selectsAllWhenEditing(renaming)
         .alert("Rename agent", isPresented: $renaming) {
             TextField("Name", text: $newName).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -145,5 +142,40 @@ struct ArchivedFoot: View {
                 .padding(.horizontal, 22).frame(minHeight: 48).background(Palette.ink, in: RoundedRectangle(cornerRadius: 15))
         }
         .buttonStyle(.plain).padding(.vertical, 12)
+    }
+}
+
+
+struct EndSessionChoice {
+    let id: String
+    let name: String
+    let mode: DeskEndMode
+}
+
+struct EndSessionButton: View {
+    @EnvironmentObject var model: RadioModel
+    let id: String
+    let name: String
+    @Binding var choice: EndSessionChoice?
+
+    var body: some View {
+        if let mode = model.desk?.endMode(agent: id) {
+            Button(role: .destructive) {
+                choice = EndSessionChoice(id: id, name: name, mode: mode)
+            } label: { Label("End", systemImage: "xmark.circle") }
+        }
+    }
+}
+
+extension View {
+    func confirmEnd(_ choice: Binding<EndSessionChoice?>, model: RadioModel) -> some View {
+        alert("End \(choice.wrappedValue?.name ?? "")?", isPresented: choice.isSet(), presenting: choice.wrappedValue) { selected in
+            Button(selected.mode == .takeOver ? "Take over and end" : "End", role: .destructive) {
+                model.end(selected.id, mode: selected.mode)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { selected in
+            if selected.mode == .takeOver { Text("Airband will take over this session from its current terminal and then end it.") }
+        }
     }
 }

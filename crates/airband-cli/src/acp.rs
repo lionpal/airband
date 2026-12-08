@@ -99,7 +99,9 @@ fn no_such(setting: crate::hold::SettingKind, said: &str, has: Option<&Setting>)
 pub(crate) fn run(held: &Held, session: Option<String>, mode: Option<&str>, asked: Asked) -> Result<(), crate::hold::NotStarted> {
     let mut opening = Opening { held, early: VecDeque::new(), commands: None };
     let (session, made) = opening.open(session, mode)?;
-    let me = airband_core::agent::Agent { cwd: Some(held.cwd.clone()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with(held.id.clone(), held.harness.clone()) };
+    // If a tool filters inherited variables, its MCP server and shell commands still
+    // descend from this session's holder. The tower can resolve that process on the roster.
+    let me = airband_core::agent::Agent { pid: Some(std::process::id()), cwd: Some(held.cwd.clone()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with(held.id.clone(), held.harness.clone()) };
     // What it can be set to, as it opens. Then what he asked for.
     let offered = offers(&made["configOptions"]);
     let settings = opening.set_asked(&session, made["configOptions"].clone(), &asked)?;

@@ -68,8 +68,6 @@ pub(super) fn holder_run(cfg: &config::Config, me: std::path::PathBuf, sock: &st
     // what the tool's row has airband set for a program of it airband starts: the holder's program has it
     holder.set.extend(crate::adapters::own_env(&launcher.harness));
     holder.arg("hold").arg("--sock").arg(sock).arg("--cwd").arg(&kept.cwd).arg("--id").arg(&kept.id).arg("--harness").arg(&launcher.harness);
-    // whether the program was started under the id the tower chose: one that was reports under it by itself
-    let mut given_id = false;
     holder.arg("--by").arg(crate::hold::By::of(held).word());
     let program: Vec<String> = match held {
         config::Held::Lines { fresh: new, resume, line, stop, settings } => {
@@ -81,7 +79,6 @@ pub(super) fn holder_run(cfg: &config::Config, me: std::path::PathBuf, sock: &st
                 holder.arg("--settings").arg(serde_json::to_string(settings).map_err(|e| e.to_string())?);
             }
             let mut fill = |a: &String| {
-                given_id |= a.contains("{id}");
                 airband_core::template::filled(a, &[("cwd", &kept.cwd), ("id", &kept.id)])
             };
             // in the permission mode it ran in when he took it over, or not at all; one started here in what its
@@ -122,12 +119,9 @@ pub(super) fn holder_run(cfg: &config::Config, me: std::path::PathBuf, sock: &st
     // that this tower holds it, so it says so when it reports in.
     holder.unset = vec![crate::vars::INTERNAL.into(), crate::vars::HELD_ID.into()];
     holder.set.push((crate::vars::HELD.into(), "1".into()));
-    // a program that does not know the id reports under whatever its tool calls the session: its adapter is
-    // told the id to report under. One its holder reports for has it too: what it runs (airband's MCP server)
-    // says by it which agent asks, or a message it sends to another agent is refused as from nobody
-    if !given_id {
-        holder.set.push((crate::vars::HELD_ID.into(), kept.id.clone()));
-    }
+    // The tool may receive the same ID as an argument, but its child commands and MCP server
+    // need the environment value to identify their own agent to the tower.
+    holder.set.push((crate::vars::HELD_ID.into(), kept.id.clone()));
     Ok((holder, program))
 }
 

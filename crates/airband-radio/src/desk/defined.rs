@@ -204,7 +204,10 @@ pub(crate) fn joined(said: Vec<(String, AgentListed)>) -> Vec<DefinedAgent> {
             manages: a.manages,
             state,
             why: a.why,
-            purpose: a.purpose,
+            // Older towers sent a paragraph addressed to the agent.
+            purpose: a.purpose.as_deref().and_then(|p| {
+                if p.trim_start().starts_with("You ") { airband_core::engine::stated_goal(p) } else { airband_core::engine::purpose_sentence(p) }
+            }),
             computer: holder,
             agent,
             card: a.card,

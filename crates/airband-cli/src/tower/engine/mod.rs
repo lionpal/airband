@@ -13,6 +13,7 @@ use super::*;
 use airband_core::engine::{AgentListed, EngineListed, Event, Found, Lease, Ran, Recalled, RunNow};
 
 pub(super) mod agents;
+mod purpose;
 pub(super) mod phone;
 pub(super) mod bus;
 pub(super) mod memory;
@@ -48,6 +49,8 @@ pub(super) struct Kept {
     cards: HashMap<String, (String, String)>,
     /// The agents as last read.
     listed: Vec<AgentListed>,
+    /// Last attempt to summarize each charter, so overlapping ticks share the work.
+    purpose_attempts: HashMap<String, (String, u64)>,
     /// The files in the memory folder not copied, as of the last look, and why.
     pub(in crate::tower) skipped: Vec<airband_core::engine::Skipped>,
     /// A telling of his other computers is on its way.

@@ -424,7 +424,7 @@ async fn his_phone_lists_an_agent_with_its_purpose_and_card_shows_its_file_and_n
     write(&app, "watchdog/ledger.md", "- promised the shop a reply by Friday\n").await;
     write(&app, "agents/watchdog.md", &file("watchdog", "keep", "[[when]]\nevery = 120\n", "# Watchdog\n\nYou run the storefront watch for the user.\nYou keep its promises.\n\nMore below.")).await;
     let asking = state_of(&app, "watchdog").await;
-    assert_eq!(asking.purpose.as_deref(), Some("You run the storefront watch for the user. You keep its promises."));
+    assert_eq!(asking.purpose.as_deref(), Some("Run the storefront watch for the user."));
     let card = app.read().log.iter().rev().find(|e| e.permit.is_some()).map(|e| e.id.clone()).unwrap();
     assert_eq!(asking.card.as_deref(), Some(card.as_str()), "the card's line, which his Allow on the page answers");
     assert!(phone::pause(&app, airband_core::engine::PauseAgent { name: "watchdog".into(), paused: true }).await.is_err(), "a version he has not allowed is not paused for him");
