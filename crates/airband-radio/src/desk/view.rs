@@ -267,9 +267,10 @@ impl Desk {
             Some(p) => !p.agents.is_empty() && agent.as_ref().is_none_or(|a| p.agents.contains(a)) && room.as_ref().is_none_or(|r| m.room == *r || agents.iter().any(|x| x.room == *r && p.agents.contains(&x.id))),
             None => !m.fyi && here(m),
         };
-        let mut feed: Vec<ChatMessage> = all.iter().filter(|&m| shown(m)).cloned().map(|m| { let open = state.is_open(&m.id) && !answering.contains(&m.id); m.opened(open) }).collect();
-        let extra = feed.len().saturating_sub(FEED_SHOWN);
-        feed.drain(..extra);
+        // Walk back from the newest so old messages outside the screen's window are never cloned.
+        let opened = |m: &ChatMessage| m.clone().opened(state.is_open(&m.id) && !answering.contains(&m.id));
+        let mut feed: Vec<_> = all.iter().rev().filter(|m| shown(m)).take(FEED_SHOWN).map(opened).collect();
+        feed.reverse();
         // what the notifications brought while the app was away, in their words until the chat has it
         feed.extend(brought(&state, &all).into_iter().filter(|m| here(m)));
         // the message he opened from its notification, in the notification's words until the chat has it
@@ -280,9 +281,11 @@ impl Desk {
         let behind: Vec<ChatMessage> = if room.is_none() && agent.is_none() {
             Vec::new()
         } else {
-            let mut behind: Vec<ChatMessage> = all.iter().filter(|m| !m.fyi && !m.agent.as_deref().is_some_and(|a| unfollowed.contains(a))).cloned().map(|m| { let open = state.is_open(&m.id) && !answering.contains(&m.id); m.opened(open) }).collect();
-            behind.extend(on_its_way(&state, &agents));
-            behind.drain(..behind.len().saturating_sub(BEHIND_SHOWN));
+            let pending = on_its_way(&state, &agents);
+            let mut behind: Vec<_> = pending.into_iter().rev().chain(
+                all.iter().rev().filter(|m| !m.fyi && !m.agent.as_deref().is_some_and(|a| unfollowed.contains(a))).map(opened)
+            ).take(BEHIND_SHOWN).collect();
+            behind.reverse();
             behind
         };
         let rooms = rooms(&state, &agents, &all, &unread_from, &unread_in);

@@ -152,7 +152,7 @@ pub(super) async fn of(app: &Arc<App>, agent: &str) -> Result<AgentSettings, Str
         use airband_core::settings::Role;
         vec![(Role::Model, is(ran.model).or(of.model.clone())), (Role::Effort, is(ran.effort).or(of.effort.clone())), (Role::Access, is(ran.mode))]
     };
-    Ok(AgentSettings { agent: agent.into(), settings: shown(&of, &rows, held.as_deref(), &watched) })
+    Ok(AgentSettings { history: of.held && crate::adapters::history(&of.harness).is_some(), agent: agent.into(), settings: shown(&of, &rows, held.as_deref(), &watched) })
 }
 
 /// Whether he may make this change, by the same rules the phone keeps: a setting it has, a value it lists, a
@@ -316,7 +316,7 @@ mod tests {
     #[test]
     fn the_widest_access_is_refused_without_his_yes_and_a_value_it_lists_is_taken_with_it() {
         let rows = vec![row("mode", Role::Access, &["ask", "all"], &["all"])];
-        let now = AgentSettings { agent: "a1".into(), settings: shown(&agent(true, false, Some(lines_launcher(&["mode"]))), &rows, Some(&[held_said("mode", "ask")]), &[]) };
+        let now = AgentSettings { history: false, agent: "a1".into(), settings: shown(&agent(true, false, Some(lines_launcher(&["mode"]))), &rows, Some(&[held_said("mode", "ask")]), &[]) };
         let ask = |value: &str, confirmed: bool| SetSetting { agent: "a1".into(), setting: "mode".into(), value: value.into(), confirmed };
         assert!(matches!(checked(&now, &rows, &ask("all", false)), Err(Refused::BadAsk(_))));
         assert_eq!(checked(&now, &rows, &ask("all", true)).map(|s| s.id.as_str()), Ok("mode"));
@@ -330,11 +330,11 @@ mod tests {
         // and so it is for one whose setting does not change while it runs, and one in his terminal: neither an
         // update nor taking it over gets it there
         for changes in [shown(&agent(true, false, Some(lines_launcher(&[]))), &rows, Some(&[]), &[]), shown(&agent(true, false, Some(lines_launcher(&["mode"]))), &rows, None, &[]), shown(&agent(false, true, None), &rows, None, &[])] {
-            let now = AgentSettings { agent: "a1".into(), settings: changes };
+            let now = AgentSettings { history: false, agent: "a1".into(), settings: changes };
             assert!(matches!(checked(&now, &not_live, &ask("all", false)), Err(Refused::Told(t)) if t.contains("End it")), "{:?}", now.settings[0].changes);
         }
         // one in his terminal: take it over first
-        let watched = AgentSettings { agent: "a1".into(), settings: shown(&agent(false, true, None), &rows, None, &[]) };
+        let watched = AgentSettings { history: false, agent: "a1".into(), settings: shown(&agent(false, true, None), &rows, None, &[]) };
         assert_eq!(checked(&watched, &rows, &ask("ask", false)), Err(Refused::Told("Take over to change it.".into())));
     }
 
