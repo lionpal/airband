@@ -109,6 +109,13 @@ sealed partial class FeedPanel
             }
             return was.line;
         }
+        // one agent's chat opens with its card (AgentCardView.cs), the first thing in it, scrolled away with the lines
+        if (view.Focus.Agent is { } shownAgent && radio.Member(shownAgent) is { } member)
+        {
+            var card = member.agent.AgentCard;
+            var colour = member.team.Colour;
+            fresh.Add(Kept("card:" + shownAgent, AgentCardView.Shape(card, colour), () => AgentCardView.Build(card, colour)));
+        }
         foreach (var m in view.Feed)
         {
             // he reads every message whole (Settings): a long one's whole text is fetched as it is shown

@@ -122,6 +122,8 @@ pub struct DeskMember {
     pub tasks: Vec<AgentTask>,
     /// He pinned it to the top of the view of everyone ([`Desk::pin`]).
     pub pinned: bool,
+    /// Its card: compact as its row in a list, whole at the top of its chat ([`DeskAgentCard`]).
+    pub agent_card: DeskAgentCard,
 }
 
 /// An agent he pinned, at the top of the view of everyone beside "all": its badge on its team's colour, and the
