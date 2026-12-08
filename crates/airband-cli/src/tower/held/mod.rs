@@ -279,13 +279,21 @@ pub(super) async fn end_agent(app: &Arc<App>, id: &str) -> Result<(), String> {
     let reached = app.read().find(id).map(|s| s.agent.deliver.clone());
     match reached {
         None => Err(Say::NotRunning.said()),
-        Some(Some(Deliver::Held)) if end(app, id).await => Ok(()),
         Some(Some(Deliver::Held)) => {
-            // ended already, as its holder is gone: never left shown as working
-            if let Some(s) = app.change().session(id) {
-                s.waiting = true;
+            let kept = app.read().kept_held(id);
+            let reached = match &kept {
+                Some(kept) => tell_holder(kept, crate::hold::Tell::End).await.is_ok(),
+                None => false,
+            };
+            let mut inner = app.change();
+            inner.held.retain(|k| k.id != id);
+            // its process has gone, so nothing will sign it off: it is taken off here, as it would have been
+            if !reached {
+                log(format!("{}: ended; its process had already gone", short_id(id)));
+                inner.remove(id);
+                inner.tell();
             }
-            Err("It had already ended.".into())
+            Ok(())
         }
         Some(Some(Deliver::Harness { name, session })) => match tokio::task::spawn_blocking(move || crate::adapters::put_away(&name, &session)).await {
             Ok(result) => result,
@@ -432,6 +440,21 @@ mod tests {
         assert_eq!(holder_for(&several, "tool-one"), launch::Starts::Which(vec![LauncherId::new("a"), LauncherId::new("b")]));
         // none of another tool's launchers, however they are held
         assert_eq!(holder_for(&several, "tool-three"), launch::Starts::Nobody);
+    }
+
+    /// He ended a held agent whose process had already gone: nothing would ever sign it off, so it is taken off
+    /// at once, and not left on his radio as one he cannot end.
+    #[tokio::test]
+    async fn ending_an_agent_whose_process_has_gone_takes_it_off() {
+        let app = crate::tower::http::tests::app("end-gone");
+        let agent = airband_core::agent::Agent { cwd: Some("/w/shop".into()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with("h-gone", "test") };
+        app.change().check_in(&agent).expect("taken in");
+        app.change().held.push(Kept { id: "h-gone".into(), cwd: "/w/shop".into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None });
+        assert_eq!(end_agent(&app, "h-gone").await, Ok(()));
+        assert!(app.read().find("h-gone").is_none());
+        assert!(app.read().kept_held("h-gone").is_none());
+        // and one that is not there is said as that
+        assert!(end_agent(&app, "h-gone").await.is_err());
     }
 
     /// A take-over he asked for is said on the roster while it is under way, and what came of it after: a
