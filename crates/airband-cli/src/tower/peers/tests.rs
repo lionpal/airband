@@ -463,6 +463,25 @@ async fn send_to(app: &Arc<App>, from: &str, to: peer::Address, words: &str) -> 
     outbound::send(app, peer::local::Send { from: as_agent(from), to, text: words.into(), thread: None, start: false, files: Vec::new(), reason: None, secret: false }).await
 }
 
+/// A held agent is reported with its holder's process, and a program it runs that was not given its id (an MCP
+/// server of a session started before it was, or of a tool that passes no variables on) is known as that agent
+/// by the processes it runs under, and by nothing else: a process under no agent's names nobody.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_a_held_agent_runs_is_known_by_its_holder_among_the_processes_it_runs_under() {
+    let (app, _) = tower_linked("held-ancestry", "pc", "mac", "a");
+    const HOLDER: u32 = 48_123;
+    {
+        let mut inner = app.change();
+        inner.check_in(&airband_core::agent::Agent { cwd: Some("/w/shop".into()), deliver: Some(Deliver::Held), pid: Some(HOLDER), ..crate::adapters::agent_with("held-1", "codex") }).unwrap();
+    }
+    let under = |ancestors: Vec<u32>| outbound::sender(&app.read(), &peer::local::Sender { held: None, agent: None, ancestors });
+    // the MCP server, under the tool's own processes (npx, node), under the holder, under the tower
+    assert_eq!(under(vec![9_001, 9_002, HOLDER, 4]).map(|(id, _, _)| id).as_deref(), Some("held-1"));
+    assert_eq!(under(vec![9_001, 9_002]), None, "under no agent: nobody");
+    // its id, when it was given it, names it as before
+    assert_eq!(outbound::sender(&app.read(), &peer::local::Sender { held: Some("held-1".into()), agent: None, ancestors: Vec::new() }).map(|(id, _, _)| id).as_deref(), Some("held-1"));
+}
+
 /// The agents on this computer are listed first, marked as here, without the agent that asks; his other
 /// computers after, as before.
 #[tokio::test(flavor = "multi_thread")]

@@ -94,12 +94,20 @@ fn no_such(setting: crate::hold::SettingKind, said: &str, has: Option<&Setting>)
     crate::hold::NoSuch { setting, asked: said.to_string(), can_be: has.map(|s| s.choices.iter().map(|c| c.id.clone()).collect()).unwrap_or_default() }
 }
 
+/// The agent as this holder reports it. Its process is the holder's own, which everything the agent runs is
+/// started under: so the tower knows which agent asks by the processes a program runs under (airband's MCP
+/// server, `airband send`) even when the program was not given the agent's id, as in a session started before it
+/// was, or by a tool that passes no variables on to what it runs.
+fn reported(held: &Held) -> airband_core::agent::Agent {
+    airband_core::agent::Agent { cwd: Some(held.cwd.clone()), deliver: Some(Deliver::Held), pid: Some(std::process::id()), ..crate::adapters::agent_with(held.id.clone(), held.harness.clone()) }
+}
+
 /// Open a session (a new one, or `session` carried on), set it to what he asked for, say the agent is ready,
 /// and drive it until it ends. An error is the agent never having started.
 pub(crate) fn run(held: &Held, session: Option<String>, mode: Option<&str>, asked: Asked) -> Result<(), crate::hold::NotStarted> {
     let mut opening = Opening { held, early: VecDeque::new(), commands: None };
     let (session, made) = opening.open(session, mode)?;
-    let me = airband_core::agent::Agent { cwd: Some(held.cwd.clone()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with(held.id.clone(), held.harness.clone()) };
+    let me = reported(held);
     // What it can be set to, as it opens. Then what he asked for.
     let offered = offers(&made["configOptions"]);
     let settings = opening.set_asked(&session, made["configOptions"].clone(), &asked)?;
@@ -822,6 +830,16 @@ fn option(params: &Value, allow: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a holder reports is the agent under its own process, held, with the id the tower gave it: what a
+    /// program the agent runs is known by (see the tower's `sender`).
+    #[test]
+    fn the_agent_is_reported_under_its_holders_own_process() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let held = Held { id: "a".into(), harness: "t".into(), cwd: "/x".into(), rx, tx, to_program: std::sync::Arc::new(std::sync::Mutex::new(None)), state: std::sync::Arc::new(std::sync::Mutex::new(crate::hold::State::Starting)), errors: Default::default() };
+        let me = reported(&held);
+        assert_eq!((me.id.as_str(), me.pid, me.deliver), ("a", Some(std::process::id()), Some(Deliver::Held)));
+    }
 
     /// A form as the protocol's elicitation page has one (agentclientprotocol.com/protocol/v1/elicitation).
     fn form() -> Value {
