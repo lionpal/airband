@@ -136,8 +136,8 @@ impl Desk {
         self.shared.host.changed();
         outcome
     }
-    /// Send what he typed. Who it is for, in this order: tags at its start (`@shop2`, `@shop`, `@all`); the
-    /// message `re` if he picked one; the `agent` he is looking at; otherwise the tower works it out from his
+    /// Send what he typed. Who it is for, in this order: tags at its start (`@shop2`, `@shop`, `@all`); the one
+    /// agent its opening addresses by name ("To the MBP Astra agent, ..."); the message `re` if he picked one; the `agent` he is looking at; otherwise the tower works it out from his
     /// words, among the agents of the `room` he is in or among all of them. It goes to the computer that has
     /// whoever that is. Returns his words when nothing could take them yet (he has several computers and has
     /// not chosen the main one, or none is paired), to put back where he types: nothing he typed is let go.
@@ -367,6 +367,13 @@ fn route(shared: &Arc<Shared>, text: String, pasted: Option<&str>, label: Option
         // as it was then
         let room = room.map(|r| state.room_now(&r).unwrap_or(r));
         let re = re.filter(|_| !tagged);
+        // words that open by naming one agent ("To the MBP Astra agent, ...") are for it, wherever he is looking
+        // and whichever computer has it. Naming the one they go to already changes nothing
+        let now_to = re.as_ref().and_then(|id| state.message(id)).and_then(|(_, m)| m.agent.clone()).or(agent.clone());
+        let (re, agent) = match addressed(&state, &text).filter(|to| !tagged && now_to.as_ref() != Some(to)) {
+            Some(to) => (None, Some(to)),
+            None => (re, agent),
+        };
         // a message he picked that an agent on one computer wrote to an agent on another: his answer is for its
         // writer, addressed to it by id on the computer that has it. Either computer's copy of the line may be the
         // one he picked, and only the writer's computer can place words for it
@@ -504,6 +511,29 @@ fn others(state: &State, pick: &StationId, room: Option<&str>) -> Vec<airband_co
             airband_core::radio::Other { id: a.id.as_str().into(), callsign: a.callsign.clone(), badge: a.badge.clone(), group: a.group.clone(), team: airband_core::ids::TeamId::new(a.team.clone()), said: last.map(|m| m.text.chars().take(OTHER_SAID_MOST).collect()).unwrap_or_default(), ago: last.map(|m| now.saturating_sub(m.at) / 1000).unwrap_or(0) }
         })
         .collect()
+}
+/// How many words his opening may run to and still be read as whom his words are for.
+const ADDRESS_MOST: usize = 12;
+
+/// The agent his words open by addressing, by its id: "To the MBP Astra agent working on Airband, ...". Their
+/// opening, up to the first comma, colon or full stop, starts with "to" and holds every word of one agent's
+/// name, on any computer. Nothing when they do not open so, or the opening names nobody or more than one: then
+/// they go as they would have. Words that only talk about an agent never open with "to" and its name.
+fn addressed(state: &State, text: &str) -> Option<String> {
+    let words = |s: &str| s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect::<Vec<String>>();
+    let (opening, _) = text.split_once([',', ':', '.', '\n'])?;
+    let opening = words(opening);
+    if opening.first().map(String::as_str) != Some("to") || opening.len() > ADDRESS_MOST {
+        return None;
+    }
+    let named: Vec<&ChatAgent> = state.everyone().into_iter().filter(|a| !a.archived).filter(|a| {
+        let name = words(&a.callsign);
+        !name.is_empty() && name.iter().all(|w| opening[1..].contains(w))
+    }).collect();
+    match named.as_slice() {
+        [only] => Some(only.id.clone()),
+        _ => None,
+    }
 }
 /// Every computer that has someone his words tag, read the way the tower reads tags, in his list's order.
 /// Nothing when they tag nobody.

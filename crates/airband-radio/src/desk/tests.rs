@@ -450,6 +450,47 @@ fn a_tag_that_names_agents_on_two_computers_goes_to_both() {
     assert_eq!((sent(0).len(), sent(1).len()), (1, 2));
 }
 
+/// Two agents called astra, one on each computer, and he is looking at the one on pc-bb.
+fn two_astras() -> Desk {
+    let state = State {
+        computers: vec![station("pc-bb", 1, &[("pc bb airband pc astra", "pc bb airband")], Vec::new()), station("Charles's MacBook Pro", 2, &[("airband mbp astra", "airband")], Vec::new())],
+        ..State::default()
+    };
+    let desk = desk_of(state);
+    desk.look(None, Some("pc bb airband pc astra".into()));
+    desk
+}
+fn sent_to(desk: &Desk, i: usize) -> Vec<Vec<String>> {
+    desk.shared.state.lock().unwrap().computers[i].radio.unsent().into_iter().map(|o| o.to).collect()
+}
+
+#[test]
+fn words_that_open_by_naming_an_agent_on_another_computer_go_to_it_and_not_to_the_one_he_looks_at() {
+    let long = "x".repeat(1800);
+    let said = format!("To the MBP Astra agent working on Airband, {long}");
+    // said aloud, as a turn of his is sent once it is heard
+    let desk = two_astras();
+    assert_eq!(deliver_his(&desk.shared, said.clone(), None, None, Some("pc bb airband pc astra".into()), Some("take-1".into()), None), None);
+    assert_eq!((sent_to(&desk, 0), sent_to(&desk, 1)), (vec![], vec![vec!["airband mbp astra".to_string()]]));
+    // typed, the same
+    let desk = two_astras();
+    assert_eq!(desk.send(said, None, None, Some("pc bb airband pc astra".into())), None);
+    assert_eq!((sent_to(&desk, 0), sent_to(&desk, 1)), (vec![], vec![vec!["airband mbp astra".to_string()]]));
+}
+
+#[test]
+fn words_that_talk_about_another_agent_or_name_two_stay_with_the_one_he_looks_at() {
+    let desk = two_astras();
+    let mut texts = vec!["Ask yourself whether the MBP Astra agent was right about the build", "the MBP Astra agent said it is fixed, can you check"];
+    // "astra" alone is both of them: not one picked for him
+    texts.push("To the Astra agent on Airband, check the build");
+    for (n, text) in texts.into_iter().enumerate() {
+        assert_eq!(desk.send(text.into(), None, None, Some("pc bb airband pc astra".into())), None);
+        assert_eq!((sent_to(&desk, 0).len(), sent_to(&desk, 1).len()), (n + 1, 0), "{text}");
+    }
+    assert!(sent_to(&desk, 0).iter().all(|to| to == &["pc bb airband pc astra".to_string()]));
+}
+
 #[test]
 fn his_words_sent_to_two_computers_are_one_line_in_his_chat() {
     // `@all` goes to each computer, and he said it once: one line, on its way and once it is in the chat
