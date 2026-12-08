@@ -297,7 +297,14 @@ impl Desk {
         let pinned = state.pinned(&rooms);
         let archived: Vec<DeskArchived> = archived.iter().map(|a| DeskArchived { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone() }).collect();
         let hidden: Vec<DeskArchived> = hidden.iter().map(|a| DeskArchived { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone() }).collect();
-        let workers = reports(&agents, &workers, &state.leads);
+        let mut reported = reports(&agents, &workers, &state.leads);
+        // each worker's card, as a listed agent's
+        for w in reported.iter_mut() {
+            if let Some(a) = workers.iter().find(|a| a.id == w.id) {
+                w.agent_card = card_of(&state, a, &all);
+            }
+        }
+        let workers = reported;
         // the agents in what he is looking at that are in this state, each with its team's colour
         let in_state = |state: AgentState, one: Option<&String>| -> Vec<DeskWorker> {
             rooms
@@ -444,7 +451,7 @@ fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], unread_from:
     let asked = |a: &ChatAgent| all.iter().rev().find(|m| m.needs_you && m.agent.as_deref() == Some(a.id.as_str()) && state.is_open(&m.id));
     for a in agents {
         let member = DeskMember { defined_as: a.defined_as.clone(), avatar: a.defined_as.as_ref().and_then(|d| state.avatars.get(&d.to_lowercase()).cloned()), pinned: state.pins.has(&a.id), tasks: a.tasks.clone(), take_over: a.take_over, taking_over: state.take_overs.shown(&a.id), tool_name: crate::services::tool_name(&a.harness).unwrap_or_default(), id: a.id.clone(), callsign: a.callsign.clone(), state: a.state, subagents: a.subagents, doing: a.doing.clone(), held: a.held, can_stop: a.stops == Some(true), gives_back: a.gives_back, renames: a.renames && state.with_agent(&a.id).is_some_and(|c| c.online), archives: state.with_agent(&a.id).is_some_and(|c| c.online), move_to: Vec::new(), cannot_move: String::new(), move_to_computers: Vec::new(), terminal: a.terminal, ends: a.ends, unread: unread_from.get(a.id.as_str()).copied().unwrap_or(0), question: asked(a).map(|m| m.text.clone()).unwrap_or_default(), question_id: asked(a).map(|m| m.id.clone()).unwrap_or_default(), harness: a.harness.clone(), badge: a.badge.clone(), model: a.model.clone().unwrap_or_default(), effort: a.effort.clone().unwrap_or_default(), number: a.number.clone(), station: if state.computers.len() > 1 { state.computers.iter().find(|s| s.agents.iter().any(|x| x.id == a.id)).map(|s| s.id().to_string()) } else { None }, agent_card: DeskAgentCard::default() };
-        let member = DeskMember { agent_card: card_of(state, a, &member, all), ..member };
+        let member = DeskMember { agent_card: card_of(state, a, all), ..member };
         // what the team is doing is said in the name of whoever is doing it, without the team's own name
         let doing = a.doing.as_ref().map(|d| match Some(a.number.as_str()).filter(|rest| !rest.is_empty()) {
             Some(who) => format!("{who}: {d}"),
@@ -495,20 +502,20 @@ fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], unread_from:
 }
 
 /// An agent's card, from its row and, when it is defined in memory, what the Agents page last found of it.
-fn card_of(state: &State, a: &ChatAgent, m: &DeskMember, all: &[ChatMessage]) -> DeskAgentCard {
+fn card_of(state: &State, a: &ChatAgent, all: &[ChatMessage]) -> DeskAgentCard {
     let defined = a.defined_as.as_ref().and_then(|d| state.defined.iter().find(|x| x.name.eq_ignore_ascii_case(d)));
     let computer = state.with_agent(&a.id).map(|c| state.computer_name(&c.id()));
     super::agent_card::card(super::agent_card::Of {
-        callsign: &m.callsign,
-        badge: &m.badge,
-        tool_name: &m.tool_name,
-        model: &m.model,
-        effort: &m.effort,
+        callsign: &a.callsign,
+        badge: &a.badge,
+        tool_name: &crate::services::tool_name(&a.harness).unwrap_or_default(),
+        model: a.model.as_deref().unwrap_or_default(),
+        effort: a.effort.as_deref().unwrap_or_default(),
         computer,
         team: Some(a.group.clone()),
         defined,
         workers: defined.map(|d| super::agent_card::workers_of(&d.name, &state.defined)).unwrap_or_default(),
-        avatar: m.avatar.clone(),
+        avatar: a.defined_as.as_ref().and_then(|d| state.avatars.get(&d.to_lowercase()).cloned()),
         // what it is doing while it works; the newest thing it said that is not a question to him; what he last asked it
         doing: a.doing.as_deref().filter(|_| a.state == AgentState::Working),
         said: all.iter().rev().find(|x| !x.his && !x.needs_you && x.agent.as_deref() == Some(a.id.as_str())).map(|x| x.text.as_str()),
@@ -839,7 +846,7 @@ pub(super) fn reports(listed: &[&ChatAgent], workers: &[&ChatAgent], leads: &Has
             if !placed.insert(w.id.clone()) {
                 continue;
             }
-            out.push(DeskReport { id: w.id.clone(), callsign: w.callsign.clone(), badge: w.badge.clone(), state: w.state, lead: w.reports_to.clone().unwrap_or_default(), under: under.map(Into::into), depth });
+            out.push(DeskReport { id: w.id.clone(), callsign: w.callsign.clone(), badge: w.badge.clone(), state: w.state, lead: w.reports_to.clone().unwrap_or_default(), under: under.map(Into::into), depth, agent_card: DeskAgentCard::default() });
             let theirs = names_of(w);
             if !theirs.is_empty() {
                 put(&theirs, under, depth + 1, workers, names_of, out, placed);
@@ -862,7 +869,7 @@ pub(super) fn reports(listed: &[&ChatAgent], workers: &[&ChatAgent], leads: &Has
     }
     // a ring of workers reporting to each other: each at the foot
     for w in workers.iter().filter(|w| !placed.contains(&w.id)) {
-        out.push(DeskReport { id: w.id.clone(), callsign: w.callsign.clone(), badge: w.badge.clone(), state: w.state, lead: w.reports_to.clone().unwrap_or_default(), under: None, depth: 1 });
+        out.push(DeskReport { id: w.id.clone(), callsign: w.callsign.clone(), badge: w.badge.clone(), state: w.state, lead: w.reports_to.clone().unwrap_or_default(), under: None, depth: 1, agent_card: DeskAgentCard::default() });
     }
     out
 }
