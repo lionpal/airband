@@ -530,9 +530,14 @@ fn picked(settings: HashMap<String, String>) -> BTreeMap<String, Option<String>>
 
 /// One setting as an agent's own menu shows one ([`DeskSetting`]), with his default chosen.
 fn as_menu(harness: &str, tool: &str, row: &DefaultRow, defaults: &AgentDefaults) -> DeskSetting {
-    let shown = setting_shown(harness, row, defaults.value(harness, &row.id).filter(|v| row.choices.is_empty() || row.choices.iter().any(|c| c.id == *v)), Some(tool));
-    let choices = shown.choices.into_iter().map(|c| DeskSettingChoice { id: c.id, name: c.name, chosen: c.chosen, asks_first: c.asks_first }).collect();
-    DeskSetting { id: shown.id, name: shown.name, now: shown.shown, choices, editable: true, note: None }
+    let value = defaults.value(harness, &row.id).filter(|v| row.choices.is_empty() || row.choices.iter().any(|c| c.id == *v));
+    let unset = value.is_none();
+    let shown = setting_shown(harness, row, value, Some(tool));
+    // nothing chosen: the tool opens with its own, which the computer says: named, as "Codex's default (Low)"
+    let opens = row.opens_with.as_ref().and_then(|o| row.choices.iter().find(|c| c.id == *o)).map(|c| format!("{tool}\u{2019}s default ({})", c.name));
+    let choices = shown.choices.into_iter().map(|c| DeskSettingChoice { name: if c.id == UNSET { opens.clone().unwrap_or(c.name) } else { c.name }, id: c.id, chosen: c.chosen, asks_first: c.asks_first }).collect();
+    let now = if unset { opens.unwrap_or(shown.shown) } else { shown.shown };
+    DeskSetting { id: shown.id, name: shown.name, now, choices, editable: true, note: None }
 }
 
 impl Desk {
@@ -611,4 +616,24 @@ fn card(room: &str, team: &str, here: Vec<(StationId, DefaultsHere)>, name_of: i
         None
     };
     DeskNewAgentCard { room: room.into(), team: team.into(), words, computers, computer: Some(station.to_string()), tools: tools_of(h, tool_now.as_deref()), tool: tool_now, folder, settings, can_start: note.is_none(), note }
+}
+
+#[cfg(test)]
+mod opens_with_tests {
+    use super::*;
+    use airband_core::settings::SettingChoice;
+
+    /// Nothing chosen for a setting: the card names what the tool opens with, not the first choice and not a
+    /// bare "Tool's default"; chosen, it shows the choice.
+    #[test]
+    fn a_setting_left_unset_names_what_the_tool_opens_with() {
+        let choice = |id: &str, name: &str| SettingChoice { id: id.into(), name: name.into(), widest: false };
+        let row = DefaultRow { id: "effort".into(), role: airband_core::settings::Role::Effort, name: "Effort".into(), choices: vec![choice("medium", "Medium"), choice("low", "Low")], opens_with: Some("low".into()) };
+        let menu = as_menu("codex", "Codex", &row, &AgentDefaults::default());
+        assert_eq!(menu.now, "Codex\u{2019}s default (Low)");
+        assert!(!menu.choices.iter().any(|c| c.chosen && c.id != UNSET), "a choice is picked for him: {:?}", menu.choices);
+        let mut defaults = AgentDefaults::default();
+        assert!(defaults.set("codex", "effort", Some("medium".into()), "phone", 1));
+        assert_eq!(as_menu("codex", "Codex", &row, &defaults).now, "Medium");
+    }
 }
