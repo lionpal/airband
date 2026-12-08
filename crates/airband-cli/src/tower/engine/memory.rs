@@ -9,6 +9,10 @@ use std::path::{Path, PathBuf};
 use airband_core::engine::{DOC_LARGEST, Doc, FOLDER_BUDGET, Found, Numbered, Skipped, path_reads};
 use rusqlite::{OptionalExtension, params};
 
+/// Why a file is not copied that holds what looks like a secret: memory goes to every computer and to the user's
+/// backup, so it never carries one.
+pub(in crate::tower) const SECRET: &str = "it holds what looks like a secret (a key, token or password): memory never carries one. Keep only where to find it (a keychain item, a vault entry, an environment variable's name)";
+
 /// How deep the folder is looked into, and how many files at most: memory is notes, not a disk.
 const DEEPEST: usize = 8;
 const MOST_FILES: usize = 5000;
@@ -67,6 +71,13 @@ fn doc_of(path: String, body: String, at: u64, by: String, gone: bool, binary: b
 /// What is kept of a version, and what its digest is taken over: its words, or its bytes in base64.
 fn kept_text(doc: &Doc) -> &str {
     doc.bytes.as_deref().unwrap_or(&doc.body)
+}
+
+/// Every file kept, not removed, in order of path.
+pub(in crate::tower) fn all(store: &Store) -> Vec<Doc> {
+    let db = store.conn();
+    let Ok(mut q) = db.prepare("select path, body, at, by, coalesce(binary, 0) from memory where gone = 0 order by path") else { return Vec::new() };
+    q.query_map([], |r| Ok(doc_of(r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? as u64, r.get(3)?, false, r.get::<_, i64>(4)? != 0))).map(|rows| rows.flatten().collect()).unwrap_or_default()
 }
 
 /// Keep a version, numbered next in this computer's log, and keep search up with it.
@@ -158,6 +169,10 @@ pub(in crate::tower) fn scan(store: &Store, dir: &Path, me: &str) -> (Vec<String
                 continue;
             }
         };
+        if bytes.is_none() && airband_core::redact::holds_secret(&body) {
+            skipped.push(Skipped { path, why: SECRET.into() });
+            continue;
+        }
         if size > DOC_LARGEST {
             skipped.push(Skipped { path, why: format!("{} is more than one file may be ({})", mb(size), mb(DOC_LARGEST)) });
             continue;
@@ -196,7 +211,7 @@ pub(in crate::tower) fn take(store: &Store, dir: &Path, doc: Doc) -> bool {
         },
         None => doc.body.as_bytes().to_vec(),
     };
-    if !path_reads(&doc.path) || raw.len() > DOC_LARGEST {
+    if !path_reads(&doc.path) || raw.len() > DOC_LARGEST || (doc.bytes.is_none() && airband_core::redact::holds_secret(&doc.body)) {
         return false;
     }
     if get(store, &doc.path).is_some_and(|here| !doc.newer_than(&here)) {

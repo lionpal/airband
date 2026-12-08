@@ -18,6 +18,7 @@ pub(super) mod bus;
 pub(super) mod memory;
 pub(super) mod reporting;
 pub(super) mod sync;
+pub(super) mod backup;
 pub(super) mod workers;
 
 /// What an agent is told while the engine is off here.

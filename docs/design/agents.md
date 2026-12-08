@@ -122,6 +122,25 @@ words"). Every other agent, a worker included, reads memory but does not write i
 session that does what it is given, on whatever tool and model suits the work. It reports in its answer or with
 an event, and the agent that oversees it decides what is remembered.
 
+### Never a secret
+
+Memory goes to every computer and, when the user turns it on, to a git remote, so it never carries a secret. A
+file is left out, wherever it is written, when its name says it holds one (keys, certificates, `.env`,
+credentials) or when what is in it looks like one: a credential of a shape its issuer fixes (the catalogue's
+secret shapes, as the chat's redaction knows them) or a value set for a name that says it is a secret
+(`password = ...`, `API_KEY: ...`, `Authorization: Bearer ...`) that is long enough to be real and is not a
+placeholder. A file left out is listed with why, and its agent is told on each run. Agents are told to keep only
+where a secret is found (a keychain item, a vault entry, an environment variable's name), never the secret.
+
+### Backed up to git
+
+Off unless the user names a remote: `airband engine git <remote>` (`airband engine git off` stops it). Memory
+goes as one repo, for all agents at once, from that computer, a few minutes after it changes: built afresh each
+time beside memory (never the memory folder itself) from exactly what memory holds, so nothing memory leaves out
+is ever pushed, and each file is checked for a secret again before it goes. One commit when anything changed, on
+top of what the remote has; none when nothing did. git runs with the user's own sign-in and never stops to ask
+for one; a remote it cannot reach is said once in the chat. Turn it on for one computer.
+
 ## Any coding tool
 
 Nothing here belongs to one tool. An agent's file names its tool (`harness`: Claude Code, Codex, Gemini, any tool

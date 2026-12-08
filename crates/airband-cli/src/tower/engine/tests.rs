@@ -546,3 +546,51 @@ async fn an_agents_picture_is_kept_in_memory_and_reaches_another_computer_byte_f
     phone::set_avatar(&app, set(None)).await.unwrap();
     assert_eq!(state_of(&app, "lead").await.avatar, None);
 }
+
+/// A file that holds what looks like a secret is never in memory: not copied, listed with why, and its agent told.
+/// Memory backed up to git is memory as it is, as one repo, pushed on top of what the remote has: a commit only
+/// when something changed, and never a secret, nor a file memory does not carry.
+#[tokio::test(flavor = "multi_thread")]
+async fn memory_is_backed_up_to_git_as_one_repo_and_never_with_a_secret() {
+    let (app, _) = tower("engine-backup", serde_json::json!({}));
+    let dir = app.engine.dir();
+    std::fs::create_dir_all(dir.join("lead")).unwrap();
+    std::fs::write(dir.join("lead/brief.md"), "Merchants answer within a week.\n").unwrap();
+    // a key's shape, made here so no key-shaped text sits in the source
+    std::fs::write(dir.join("lead/env-notes.md"), format!("STRIPE_KEY=sk_{}_51Habcdefghijklmnop0123456789\n", "live")).unwrap();
+    std::fs::write(dir.join("lead/server.pem"), "-----BEGIN-----").unwrap();
+    std::fs::write(dir.join("lead/avatar.jpg"), [0xFFu8, 0xD8, 0xFF, 0x00, 0x01]).unwrap();
+    tick(&app).await;
+    let listed = list(&app).await;
+    let skipped: Vec<&str> = listed.skipped.iter().map(|s| s.path.as_str()).collect();
+    assert_eq!(skipped, ["lead/env-notes.md"], "{:?}", listed.skipped);
+    assert!(listed.skipped[0].why.contains("secret"));
+    assert!(futures_now(app.db(|s| memory::get(s, "lead/env-notes.md"))).is_none());
+
+    // a bare repo for a remote
+    let remote = std::env::temp_dir().join(format!("airband-backup-remote-{}", config::random_hex(4)));
+    let git = |args: &[&str], at: &std::path::Path| {
+        #[expect(clippy::disallowed_methods, reason = "a test's own git")]
+        let out = std::process::Command::new("git").args(args).current_dir(at).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    std::fs::create_dir_all(&remote).unwrap();
+    git(&["init", "-q", "--bare", "-b", "main"], &remote);
+    let at = std::env::temp_dir().join(format!("airband-backup-{}", config::random_hex(4)));
+    let url = remote.to_string_lossy().into_owned();
+    let pushed = backup::push(&app, &at, &url).await.unwrap();
+    assert_eq!(pushed, backup::Pushed { files: 2, new: true });
+    let tree = git(&["ls-tree", "-r", "--name-only", "main"], &remote);
+    assert_eq!(tree.lines().collect::<Vec<_>>(), ["lead/avatar.jpg", "lead/brief.md"]);
+    // nothing new: no commit
+    assert_eq!(backup::push(&app, &at, &url).await.unwrap(), backup::Pushed { files: 2, new: false });
+    assert_eq!(git(&["rev-list", "--count", "main"], &remote).trim(), "1");
+    // a change goes as the next commit, from a fresh folder too (another of his computers)
+    std::fs::write(dir.join("lead/brief.md"), "Merchants answer within two weeks.\n").unwrap();
+    tick(&app).await;
+    let elsewhere = std::env::temp_dir().join(format!("airband-backup-{}", config::random_hex(4)));
+    assert!(backup::push(&app, &elsewhere, &url).await.unwrap().new);
+    assert_eq!(git(&["rev-list", "--count", "main"], &remote).trim(), "2");
+    assert_eq!(git(&["show", "main:lead/brief.md"], &remote), "Merchants answer within two weeks.\n");
+}

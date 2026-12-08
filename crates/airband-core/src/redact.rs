@@ -48,6 +48,47 @@ pub enum Form {
 }
 
 /// `text` with every credential in it replaced by its prefix and a row of dots.
+/// Whether `text` holds what looks like a secret: a credential of a shape its issuer fixes (as [`redact`] finds
+/// them), or a value set for a name that says it is one (`password = "…"`, `API_KEY: …`, `Authorization:
+/// Bearer …`) that is long enough to be real and is not a placeholder. Used to keep such a file out of what is
+/// copied or published (memory, a backup of it); never to judge meaning.
+pub fn holds_secret(text: &str) -> bool {
+    redact(text) != text || text.lines().any(assigns_secret)
+}
+
+/// One line that sets a value for a name that says it is a secret, the value real-looking.
+fn assigns_secret(line: &str) -> bool {
+    const NAMES: [&str; 9] = ["password", "passwd", "secret", "api_key", "apikey", "api-key", "access_key", "private_key", "token"];
+    const PLACEHOLDERS: [&str; 9] = ["<", "${", "{{", "xxx", "***", "your", "example", "changeme", "redacted"];
+    let lower = line.to_lowercase();
+    if let Some(at) = lower.find("bearer ") {
+        let value = line[at + 7..].trim().trim_matches(|c| c == '"' || c == '\'');
+        let value = value.split_whitespace().next().unwrap_or("");
+        if value.len() >= 20 && !PLACEHOLDERS.iter().any(|p| value.to_lowercase().contains(p)) {
+            return true;
+        }
+    }
+    for name in NAMES {
+        let mut from = 0;
+        while let Some(found) = lower[from..].find(name) {
+            let end = from + found + name.len();
+            from = end;
+            // the name ends a word made of letters, digits, _ and - (DB_PASSWORD, apiKey), then = or :
+            let rest = lower[end..].trim_start_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '-');
+            let rest = rest.trim_start_matches(|c: char| c == '"' || c == '\'' || c.is_whitespace());
+            let Some(rest) = rest.strip_prefix('=').or_else(|| rest.strip_prefix(':')) else { continue };
+            let start = line.len() - rest.len();
+            let value = line[start..].trim().trim_start_matches(['"', '\'', '`']);
+            let value: String = value.chars().take_while(|c| !c.is_whitespace() && !matches!(c, '"' | '\'' | '`' | ',' | ';')).collect();
+            let low = value.to_lowercase();
+            if value.len() >= 12 && value.chars().any(|c| c.is_ascii_digit()) && value.chars().any(char::is_alphabetic) && !PLACEHOLDERS.iter().any(|p| low.contains(p)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub fn redact(text: &str) -> String {
     let shapes = &crate::catalog::built().secrets;
     // nothing that could start one: the usual case, and no copy is made for it beyond the return
@@ -127,6 +168,33 @@ impl std::fmt::Debug for Withheld<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_secret_set_by_name_or_of_a_known_shape_is_found_and_words_about_one_are_not() {
+        // made here, so no key-shaped text sits in the source
+        let (gh, stripe) = (format!("GITHUB_TOKEN=gh{}_0123456789abcdefghijABCDEFGHIJ012345", "p"), format!("STRIPE_API_KEY: sk_{}_51Habcdefghijklmnop0123456789", "live"));
+        for secret in [
+            gh.as_str(),
+            "db password = \"hunter2-Correct-Horse-42\"",
+            stripe.as_str(),
+            "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYzQ8Rkt42Lw",
+            "curl -H 'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc123def456'",
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ\n-----END OPENSSH PRIVATE KEY-----",
+        ] {
+            assert!(holds_secret(secret), "{secret}");
+        }
+        for fine in [
+            "The password is in 1Password, item \"shop admin\".",
+            "API_KEY=<your key here>",
+            "token: ${GITHUB_TOKEN}",
+            "secret: changeme123456",
+            "Set password = to something strong.",
+            "the token budget is 4096 a run",
+            "passwords: rotate them every 90 days",
+        ] {
+            assert!(!holds_secret(fine), "{fine}");
+        }
+    }
 
     #[test]
     fn nothing_that_holds_a_secret_or_his_words_writes_them_in_its_debug_form() {

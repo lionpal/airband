@@ -371,6 +371,7 @@ impl Desk {
             no_way_in: agent.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)).filter(|a| !a.reaches).map(|a| DeskNoWayIn { agent: a.id.clone(), line: no_way_in(&a.callsign), take_over: a.take_over }),
             takes: takes_shown(&state, &self.shared.senses.takes),
             stations: state.computers.iter().map(|s| state.shown(s)).collect(),
+            links: state.computers.iter().map(|c| link_line(c.id().to_string(), c.online, c.radio.link.is_direct(), c.failing_since.map(|t| t.elapsed().as_secs()))).collect(),
             main_computer: state.main().map(|s| s.id().to_string()),
             // asked only once every computer can be named to him: each is, from its pairing link on
             choose_main: state.computers.len() > 1 && state.main().is_none() && state.computers.iter().all(|s| !state.computer_name(&s.id()).trim().is_empty()),
@@ -849,4 +850,16 @@ pub(super) fn reports(listed: &[&ChatAgent], workers: &[&ChatAgent], leads: &Has
         out.push(DeskReport { id: w.id.clone(), callsign: w.callsign.clone(), badge: w.badge.clone(), state: w.state, lead: w.reports_to.clone().unwrap_or_default(), under: None, depth: 1 });
     }
     out
+}
+
+/// The words for how the phone reaches a computer: `failing_for`, how long it has not answered, in seconds.
+pub(super) fn link_line(computer: String, online: bool, direct: bool, failing_for: Option<u64>) -> DeskLink {
+    let line = match (online, direct, failing_for) {
+        (true, true, _) => "Reached directly, on your network".to_string(),
+        (true, false, _) => "Reached through the relay".to_string(),
+        (false, _, Some(s)) if s >= 120 => format!("Not answering for {} min", s / 60),
+        (false, _, Some(_)) => "Not answering".to_string(),
+        (false, _, None) => "Not reached yet".to_string(),
+    };
+    DeskLink { computer, line, down: !online && failing_for.is_some() }
 }

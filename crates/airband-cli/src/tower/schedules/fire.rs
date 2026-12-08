@@ -113,7 +113,7 @@ pub(super) fn memory_told(name: &str, memory: &str) -> String {
          what you decided and why, what you promised, the lessons you learned), in the folder named for you ({name}/) \
          unless your charter names another, and read it at the start of a run. airband copies it to every computer that \
          may run you, and any session that takes over from you reads it: your notes, and the scripts and lists your work \
-         needs, up to 10 MB a folder (never secrets: keys and .env files are not copied). Your coding tool's own memory \
+         needs, up to 10 MB a folder. Never write a secret there (a key, token or password): a file holding one is not copied anywhere, so keep only where to find it (a keychain item, a vault entry, an environment variable's name). Your coding tool's own memory \
          stays on this computer and with this tool, so never keep anything only there."
     )
 }
