@@ -102,6 +102,8 @@ struct Read {
     allowed: HashMap<(String, String), u64>,
     refused: HashSet<(String, String)>,
     bound: HashMap<String, String>,
+    /// The body of the version of each agent's file allowed last, by path: (digest, body).
+    last_allowed: HashMap<String, (String, String)>,
     /// Each agent's picture in memory (`<name>/avatar.jpg`), and its version.
     avatars: HashMap<String, String>,
 }
@@ -133,7 +135,17 @@ fn read_all(store: &Store) -> Read {
             .map(|mut q| q.query_map(params![format!("%/{AVATAR}")], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?.chars().take(16).collect::<String>()))).map(|rows| rows.flatten().collect()).unwrap_or_default())
             .unwrap_or_default()
     };
-    Read { docs: memory::under(store, AGENTS_FOLDER), allowed, refused, bound, avatars }
+    let last_allowed = {
+        let db = store.conn();
+        db.prepare("select path, digest, body from allowed_body").ok().map(|mut q| q.query_map([], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, String>(1)?, r.get::<_, String>(2)?)))).map(|rows| rows.flatten().collect()).unwrap_or_default()).unwrap_or_default()
+    };
+    Read { docs: memory::under(store, AGENTS_FOLDER), allowed, refused, bound, avatars, last_allowed }
+}
+
+/// The version of an agent's file allowed last, kept here: what runs while a change to it waits on his Allow.
+async fn keep_allowed_body(app: &Arc<App>, path: &str, digest: &str, body: &str) {
+    let (path, digest, body) = (path.to_string(), digest.to_string(), body.to_string());
+    app.db(move |store| drop(store.conn().execute("insert or replace into allowed_body (path, digest, body) values (?1, ?2, ?3)", params![path, digest, body]))).await;
 }
 
 /// The agent on the radio an agent defined in memory runs in, from now on.
@@ -266,23 +278,44 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
         }
         entry.computers = list.clone();
         let key = (doc.path.clone(), digest.clone());
-        let Some(allowed_at) = seen.allowed.get(&key).copied() else {
-            if seen.refused.contains(&key) {
-                entry.state = AgentState::Refused;
-                entry.why = Some("the user refused this version of its file".into());
-            } else {
-                entry.state = AgentState::Asking;
-                entry.why = Some("this version of its file waits on the user's Allow".into());
-                let asks_here = list[0] == me || (!known.contains(&list[0]) && doc.by == me);
-                if asks_here {
-                    let before = seen.allowed.keys().any(|(p, _)| *p == doc.path);
-                    ask(app, doc, &head, &list, &digest, before);
-                    entry.card = app.engine.with(|k| k.cards.get(&doc.path).filter(|(d, _)| *d == digest).map(|(_, card)| card.clone()));
+        let (doc, head, allowed_at) = match seen.allowed.get(&key).copied() {
+            Some(at) => {
+                // kept, so that a change waiting on his Allow leaves this version running
+                if seen.last_allowed.get(&doc.path).is_none_or(|(d, _)| *d != digest) {
+                    keep_allowed_body(app, &doc.path, &digest, &doc.body).await;
                 }
+                (doc.clone(), head, at)
             }
-            listed.push(entry);
-            continue;
+            None => {
+                let refused = seen.refused.contains(&key);
+                if refused {
+                    entry.state = AgentState::Refused;
+                    entry.why = Some("the user refused this version of its file".into());
+                } else {
+                    entry.state = AgentState::Asking;
+                    entry.why = Some("this version of its file waits on the user's Allow".into());
+                    let asks_here = list[0] == me || (!known.contains(&list[0]) && doc.by == me);
+                    if asks_here {
+                        let before = seen.allowed.keys().any(|(p, _)| *p == doc.path);
+                        ask(app, doc, &head, &list, &digest, before);
+                        entry.card = app.engine.with(|k| k.cards.get(&doc.path).filter(|(d, _)| *d == digest).map(|(_, card)| card.clone()));
+                    }
+                }
+                // the version he allowed last runs on meanwhile: a change waiting, or one he refused, stops nothing
+                let before = seen.last_allowed.get(&doc.path).and_then(|(d, body)| seen.allowed.get(&(doc.path.clone(), d.clone())).map(|at| (body.clone(), *at)));
+                let Some((body, at)) = before else {
+                    listed.push(entry);
+                    continue;
+                };
+                let Ok((old, _)) = read(&body) else {
+                    listed.push(entry);
+                    continue;
+                };
+                entry.why = Some(if refused { "the user refused a change to its file: it runs as it was" } else { "a change to its file waits on the user's Allow: it runs as it was meanwhile" }.into());
+                (airband_core::engine::Doc { body, ..doc.clone() }, old, at)
+            }
         };
+        let doc = &doc;
         if head.paused {
             entry.state = AgentState::Paused;
             listed.push(entry);
@@ -445,7 +478,7 @@ fn ask(app: &Arc<App>, doc: &airband_core::engine::Doc, head: &AgentHead, list: 
         return;
     }
     let name = head.name.trim();
-    let what = if before { format!("let the agent \"{name}\" run as its changed file says") } else { format!("let a new agent, \"{name}\", run") };
+    let what = if before { format!("let the agent \"{name}\" run as its changed file says (until then it runs as before)") } else { format!("let a new agent, \"{name}\", run") };
     let folder = head.folder.clone().unwrap_or_else(|| "the memory folder".into());
     let triggers: Vec<String> = head
         .when

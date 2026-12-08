@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "0.9.34",
+  "description": "The app: its screens, and the core (libairband_ohos.so, from scripts/build-harmony.sh).",
+  "main": "",
+  "author": "",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "libairband_ohos.so": "file:./src/main/cpp/types/libairband_ohos"
+  }
+}
