@@ -172,16 +172,16 @@ private fun Chat(radio: Radio, view: DeskView, place: FeedPlace, bar: Dp, chosen
 /// before those below it.
 @Composable
 private fun NeedsYouAway(view: DeskView, list: LazyListState, modifier: Modifier, go: (Int) -> Unit) {
-    val away by remember(view.feed) {
+    val waiting = remember(view.feed) { view.feed.indices.filter { view.feed[it].needsYou && view.feed[it].open } }
+    val away by remember(list, waiting, view.feed.size) {
         derivedStateOf {
-            val seen = list.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet()
-            val shown = view.feed.indices.filter { view.feed[it].id in seen }
-            val top = shown.firstOrNull()
-            val bottom = shown.lastOrNull()
-            if (top == null || bottom == null) emptyList()
+            if (waiting.isEmpty()) emptyList()
             else {
-                val waiting = view.feed.indices.filter { view.feed[it].needsYou && view.feed[it].open && view.feed[it].id !in seen }
-                waiting.filter { it < top }.sortedDescending() + waiting.filter { it > bottom }.sorted()
+                val visible = list.layoutInfo.visibleItemsInfo
+                val top = visible.firstOrNull()?.index
+                val bottom = visible.lastOrNull()?.index
+                if (top == null || bottom == null || top >= view.feed.size) emptyList()
+                else waiting.filter { it < top }.asReversed() + waiting.filter { it > bottom }
             }
         }
     }

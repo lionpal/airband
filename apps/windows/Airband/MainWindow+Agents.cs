@@ -100,7 +100,7 @@ public sealed partial class MainWindow
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, string.Join(", ", new[] { m.Callsign, m.Effort, m.Terminal ? AW.Terminal : "", AirbandRadioMethods.SpokenState(m.State) }.Where(s => s.Length > 0)));
         var doing = AirbandRadioMethods.TakingOverLine(m.TakingOver) ?? m.Doing;
         var station = m.Station is { } s ? radio.View?.Stations.FirstOrDefault(c => c.Id == s) : null;
-        var shape = string.Join("\u0001", m.Callsign, m.Badge, room.Colour, m.State, m.Model, m.Effort, m.Terminal, doing, m.Question, m.Pinned, m.Harness, m.ToolName, station?.Picture, station?.Name,
+        var shape = string.Join("\u0001", m.Callsign, m.Badge, room.Colour, m.State, m.Model, m.Effort, m.Terminal, doing, m.Question, m.Pinned, m.Harness, m.ToolName, m.AgentCard.Name, m.AgentCard.Runs, m.AgentCard.Purpose, station?.Picture, station?.Name,
             string.Join("\u0002", m.Tasks.Select(t => t.Title + t.Status)), m.Renames, m.Archives, m.Ends, m.CanStop, m.GivesBack, m.Held, string.Join(",", m.MoveTo), m.CannotMove);
         if (rowShapes.TryGetValue(item, out var was) && was == shape) return;
         rowShapes[item] = shape;
@@ -115,10 +115,12 @@ public sealed partial class MainWindow
         row.Children.Add(Marks.Badge(m.Badge, room.Colour, 20));
 
         // the name, and one line under it: the model and how hard it thinks, or what it is doing, in green, while it works
+        var card = m.AgentCard;
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        words.Children.Add(new TextBlock { Text = m.Callsign, TextTrimming = TextTrimming.CharacterEllipsis });
-        var engine = string.Join(" · ", new[] { m.Effort, m.Terminal ? AW.Terminal : "" }.Where(x => x.Length > 0));
-        var lead = m.Model.Length > 0 ? m.Model + (doing != null || engine.Length > 0 ? " · " : "") : "";
+        words.Children.Add(new TextBlock { Text = card.Name, TextTrimming = TextTrimming.CharacterEllipsis });
+        // an agent defined in memory says when it runs, as its card does; a session, what it runs on
+        var engine = card.Runs ?? string.Join(" · ", new[] { m.Effort, m.Terminal ? AW.Terminal : "" }.Where(x => x.Length > 0));
+        var lead = card.Runs == null && m.Model.Length > 0 ? m.Model + (doing != null || engine.Length > 0 ? " · " : "") : "";
         if (lead.Length > 0 || engine.Length > 0 || doing != null)
         {
             var under = new TextBlock { FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Palette.Brush(Palette.Quiet) };
@@ -169,7 +171,7 @@ public sealed partial class MainWindow
         Grid.SetColumn(end, 2);
         row.Children.Add(end);
         row.Background = Palette.Clear;
-        ToolTipService.SetToolTip(words, string.IsNullOrEmpty(m.Question) ? doing ?? AirbandRadioMethods.SpokenState(m.State) : m.Question);
+        ToolTipService.SetToolTip(words, string.IsNullOrEmpty(m.Question) ? doing ?? card.Purpose ?? AirbandRadioMethods.SpokenState(m.State) : m.Question);
 
         item.Content = row;
         item.ContextFlyout = Live(() => radio.Member(id) is { } now ? Actions.RowMenu(now.agent) : null);

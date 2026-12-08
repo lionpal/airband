@@ -29,7 +29,11 @@ import androidx.compose.ui.unit.sp
 /// What an agent wrote, with its inline styles: `code`, **bold** and *italic*, as the iPhone reads them
 /// (Markdown's inline syntax, the lines kept as they are). Code is set a little smaller than the words around it:
 /// a monospaced letter is wider than a plain one.
-fun prose(text: String, size: TextUnit, codeColour: Color? = null): AnnotatedString = buildAnnotatedString {
+@androidx.compose.runtime.Composable
+fun prose(text: String, size: TextUnit, codeColour: Color? = null): AnnotatedString =
+    androidx.compose.runtime.remember(text, size, codeColour) { inlineProse(text, size, codeColour) }
+
+private fun inlineProse(text: String, size: TextUnit, codeColour: Color?): AnnotatedString = buildAnnotatedString {
     var i = 0
     fun run(close: String, style: SpanStyle): Boolean {
         val open = close.length
