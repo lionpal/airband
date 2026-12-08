@@ -30,10 +30,13 @@ impl Desk {
         let (radio, station) = self.station_of(computer.map(StationId::new).as_ref())?;
         let room = room_id(&station, &radio.new_project(name, folder, make, tool.filter(|t| !t.is_empty()))?);
         // he is shown the team at once, and it stays open, empty, until its first agent shows up
-        {
+        // a team it already had for that folder is listed by its project's room: that one, as the list has it
+        let room = {
             let mut state = self.shared.state.lock().unwrap();
+            let room = State::room_now_in(&state.computers, &room).unwrap_or(room);
             state.focus = Focus { room: Some(room.clone()), agent: None, made: Some(room.clone()) };
-        }
+            room
+        };
         self.shared.host.changed();
         Ok(room)
     }
