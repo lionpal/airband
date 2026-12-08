@@ -300,8 +300,9 @@ async fn words_after_an_answer_let_in_later_are_a_note_between_agents() {
     assert_eq!(line("Should I tag 0.9.38?"), (Some(Kind::NeedsYou), false));
 }
 
+/// Waits up to 20 s: a test that starts a real process can take seconds when every test runs at once.
 pub(super) async fn until(what: impl Fn() -> bool) {
-    for _ in 0..250 {
+    for _ in 0..1000 {
         if what() {
             return;
         }
