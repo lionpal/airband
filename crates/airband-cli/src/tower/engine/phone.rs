@@ -101,9 +101,20 @@ pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engin
         return airband_core::radio::Reply { say: format!("The memory folder could not be made: {e}"), ..Default::default() };
     }
     let said = ask.said.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let task = match said {
-        Some(said) => format!("{BUILDER}\nThe user said: {said}"),
-        None => format!("{BUILDER}\nThe user has not said anything yet: start by looking, then greet them with your proposals."),
+    let changing = match ask.change.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) => {
+            tick(app).await;
+            let path = app.engine.with(|k| k.listed.iter().find(|a| a.name == name).map(|a| a.path.clone()));
+            let Some(path) = path else { return airband_core::radio::Reply { say: format!("There's no agent called {name} any more."), ..Default::default() } };
+            Some(format!("\nThe user tapped Change on the agent \"{name}\": its file is {path} in memory. Read it, then ask in one short line what they'd like different, and change only that (keep everything else as it is). The changed file waits for their tap, like a new one; say so in one line."))
+        }
+        None => None,
+    };
+    let task = match (changing, said) {
+        (Some(change), Some(said)) => format!("{BUILDER}{change}\nThe user said: {said}"),
+        (Some(change), None) => format!("{BUILDER}{change}"),
+        (None, Some(said)) => format!("{BUILDER}\nThe user said: {said}"),
+        (None, None) => format!("{BUILDER}\nThe user has not said anything yet: start by looking, then greet them with your proposals."),
     };
     let place = crate::tower::teams::Place { name: AGENTS_TEAM.into(), folder: folder.to_string_lossy().into_owned() };
     let idea = crate::tower::launch::Idea { project: Some(place.clone()), task, ..Default::default() };
