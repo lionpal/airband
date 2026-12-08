@@ -40,6 +40,12 @@ pub struct DeskAgentCard {
     pub never: Vec<super::defined::DefinedNever>,
     /// The compact card's second line, after its name: when it runs, else its tool, and where.
     pub line: String,
+    /// What it is working on, in a few words: what it is doing now, else what he last asked it. Shown after
+    /// "Working on".
+    pub working_on: Option<String>,
+    /// What it has done lately, in a few words: the start of the newest thing it said, else how its last run
+    /// ended. Shown after "Lately".
+    pub lately: Option<String>,
 }
 
 /// What a card's parts are called, word for word.
@@ -55,6 +61,9 @@ pub struct DeskAgentCardWords {
     pub may: String,
     pub asks: String,
     pub never: String,
+    /// Before what it is working on, and what it did lately.
+    pub working_on: String,
+    pub lately: String,
     /// Beside a "never" airband stops, for a screen reader: the lock says it to the eye.
     pub enforced: String,
 }
@@ -69,11 +78,13 @@ pub fn agent_card_words() -> DeskAgentCardWords {
         last_run: "Last run".into(),
         next_run: "Next run".into(),
         reports_to: "Reports to".into(),
-        workers: "Workers".into(),
-        may: "May decide".into(),
-        asks: "Asks you".into(),
+        workers: "Helpers".into(),
+        may: "Decides on its own".into(),
+        asks: "Asks you first".into(),
         never: "Never".into(),
-        enforced: "airband enforces this".into(),
+        working_on: "Working on".into(),
+        lately: "Lately".into(),
+        enforced: "airband makes sure of this".into(),
     }
 }
 
@@ -181,6 +192,29 @@ pub(super) struct Of<'a> {
     /// Its workers, by name, when it is defined in memory.
     pub workers: Vec<String>,
     pub avatar: Option<String>,
+    /// What it is doing now, as its computer says; the newest thing it said; and the newest thing he asked it.
+    pub doing: Option<&'a str>,
+    pub said: Option<&'a str>,
+    pub asked: Option<&'a str>,
+}
+
+/// The longest a "Working on" or "Lately" line is, in characters.
+const SHORT: usize = 90;
+
+/// The start of something said, as one short line: its first sentence or line, without the marks Markdown puts
+/// at a line's start, cut at a word with an ellipsis when it is still too long. Nothing when there are no words.
+pub(super) fn short(text: &str) -> Option<String> {
+    let line = text.lines().map(|l| l.trim().trim_start_matches(['#', '*', '-', '>', ' ']).trim()).find(|l| !l.is_empty())?;
+    let line = line.replace("**", "").replace('`', "");
+    // the first sentence: up to a full stop, question or exclamation mark that ends a word
+    let end = line.char_indices().find(|&(i, c)| matches!(c, '.' | '?' | '!') && line[i + c.len_utf8()..].starts_with(' ')).map(|(i, c)| i + c.len_utf8());
+    let first = end.map_or(line.as_str(), |e| &line[..e]).trim();
+    if first.chars().count() <= SHORT {
+        return Some(first.to_string());
+    }
+    let cut: String = first.chars().take(SHORT).collect();
+    let at_word = cut.rfind(' ').filter(|&i| i > SHORT / 2).map_or(cut.as_str(), |i| &cut[..i]);
+    Some(format!("{}\u{2026}", at_word.trim_end_matches([',', ';', ':', ' '])))
 }
 
 pub(super) fn card(of: Of) -> DeskAgentCard {
@@ -211,13 +245,15 @@ pub(super) fn card(of: Of) -> DeskAgentCard {
         asks: d.map(|d| d.asks.clone()).unwrap_or_default(),
         never: d.map(|d| d.never.clone()).unwrap_or_default(),
         line,
+        working_on: of.doing.and_then(short).or_else(|| of.asked.and_then(short)),
+        lately: of.said.and_then(short).or_else(|| d.and_then(|d| d.last_run.as_ref()).and_then(|r| r.said.as_deref()).and_then(short)),
     }
 }
 
 /// The card of an agent defined in memory, from the Agents page alone: for one with no session to show.
 pub(super) fn of_defined(d: &DefinedAgent, all: &[DefinedAgent]) -> DeskAgentCard {
     let badge = super::agent_card::initials(&d.name);
-    card(Of { callsign: &d.name, badge: &badge, tool_name: "", model: "", effort: "", computer: None, team: None, defined: Some(d), workers: workers_of(&d.name, all), avatar: None })
+    card(Of { callsign: &d.name, badge: &badge, tool_name: "", model: "", effort: "", computer: None, team: None, defined: Some(d), workers: workers_of(&d.name, all), avatar: None, doing: None, said: None, asked: None })
 }
 
 /// Who reports to this one straight, by name.
@@ -262,6 +298,17 @@ mod tests {
     }
 
     #[test]
+    fn what_it_is_working_on_and_did_lately_is_the_start_of_what_was_said_kept_short() {
+        assert_eq!(short("## Done\n\nThe **settings** pages match now. Next the menus.").as_deref(), Some("Done"));
+        assert_eq!(short("The settings pages match now. Next the menus.").as_deref(), Some("The settings pages match now."));
+        assert_eq!(short("v0.9.47 is out").as_deref(), Some("v0.9.47 is out"));
+        assert_eq!(short("  \n "), None);
+        let long = "word ".repeat(40);
+        let cut = short(&long).unwrap();
+        assert!(cut.ends_with('\u{2026}') && cut.chars().count() <= SHORT + 1, "{cut}");
+    }
+
+    #[test]
     fn how_long_until_a_run_is_said_in_the_largest_whole_unit() {
         assert_eq!(until(0), "now");
         assert_eq!(until(61_000), "in 2 minutes");
@@ -282,21 +329,24 @@ mod tests {
 
     #[test]
     fn a_session_he_started_says_who_and_where_it_is_and_nothing_it_does_not_have() {
-        let c = card(Of { callsign: "airband two", badge: "A2", tool_name: "Codex", model: "gpt-6.2", effort: "high", computer: Some("pc".into()), team: Some("airband".into()), defined: None, workers: Vec::new(), avatar: None });
+        let c = card(Of { callsign: "airband two", badge: "A2", tool_name: "Codex", model: "gpt-6.2", effort: "high", computer: Some("pc".into()), team: Some("airband".into()), defined: None, workers: Vec::new(), avatar: None, doing: Some("running the checks"), said: Some("## Done\n\nThe **settings** pages match now. Next the menus."), asked: Some("make the windows app match") });
         assert_eq!(c.name, "airband two");
         assert_eq!(c.tool, "Codex · gpt-6.2 · high");
         assert_eq!(c.line, "Codex · gpt-6.2 · high · on pc");
         assert_eq!((c.purpose, c.runs, c.state_line, c.defined_as), (None, None, None, None));
+        assert_eq!(c.working_on.as_deref(), Some("running the checks"));
+        assert_eq!(c.lately.as_deref(), Some("Done"));
     }
 
     #[test]
     fn an_agent_defined_in_memory_says_what_it_is_for_when_it_runs_and_how_its_last_run_went() {
         let mut d = defined("watchdog");
-        let c = card(Of { callsign: "watchdog", badge: "WA", tool_name: "Claude Code", model: "", effort: "", computer: None, team: None, defined: Some(&d), workers: vec!["shop research".into()], avatar: None });
+        let c = card(Of { callsign: "watchdog", badge: "WA", tool_name: "Claude Code", model: "", effort: "", computer: None, team: None, defined: Some(&d), workers: vec!["shop research".into()], avatar: None, doing: None, said: None, asked: None });
         assert_eq!(c.purpose.as_deref(), Some("Keeps your shops up."));
         assert_eq!(c.runs.as_deref(), Some("every 2 hours, when asked, and when its workers report"));
         assert_eq!(c.line, "every 2 hours, when asked, and when its workers report · on mini");
         assert_eq!(c.last_run_line.as_deref(), Some("Failed"));
+        assert_eq!((c.working_on.as_deref(), c.lately.as_deref()), (None, None));
         assert_eq!((c.avatar.as_deref(), c.defined_as.as_deref(), c.state_line), (Some("v1"), Some("watchdog"), None));
         d.state = DefinedState::Paused;
         assert_eq!(of_defined(&d, &[]).state_line.as_deref(), Some("Paused"));

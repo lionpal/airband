@@ -114,7 +114,11 @@ sealed partial class FeedPanel
         {
             var card = member.agent.AgentCard;
             var colour = member.team.Colour;
-            fresh.Add(Kept("card:" + shownAgent, AgentCardView.Shape(card, colour), () => AgentCardView.Build(card, colour)));
+            var state = member.agent.State;
+            // the computer it is on, drawn as its picture: the one named, else his only one
+            var stations = radio.View?.Stations ?? [];
+            var picture = (member.agent.Station is { } s ? stations.FirstOrDefault(c => c.Id == s) : stations.Length == 1 ? stations[0] : null)?.Picture;
+            fresh.Add(Kept("card:" + shownAgent, AgentCardView.Shape(card, colour, state, picture), () => AgentCardView.Build(card, colour, state, picture)));
         }
         foreach (var m in view.Feed)
         {

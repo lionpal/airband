@@ -39,6 +39,11 @@ Every agent is shown as a card, made once in the radio core (`DeskAgentCard`, on
 `DefinedAgent`) so every app shows the same words. A session he started says who and where it is: its tool, model
 and effort, its computer and team. A named agent (one defined in memory) says more, below: named agents persist and
 act on their own, so their cards say what they are for, when they run and what they may do.
+Every card says, in a few plain words, what the agent is working on and what it did lately (`working_on`, `lately`):
+what it is doing now, else what he last asked it; and the start of the newest thing it said. The card is drawn in
+the app's own look: its badge large in its team's colour (its picture when it has one, changed by tapping it, which
+opens the system's Take Photo / Photo Library / Choose File), its computer drawn as its picture, a dot and a word for
+how it is doing, and no ids, paths or model names. The Agents page shows each agent as its card.
 
 Compact (the Agents list, a worker under its lead):
 
