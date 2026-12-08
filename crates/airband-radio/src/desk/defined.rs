@@ -166,7 +166,18 @@ impl Desk {
             on |= listed.on;
             said.extend(listed.agents.into_iter().map(|a| (computer.clone(), a)));
         }
-        DefinedAgents { on, known, agents: joined(said) }
+        let agents = joined(said);
+        {
+            // each lead's session, for the agents list: kept while a computer that holds it is out of reach
+            let mut state = self.shared.state.lock().unwrap();
+            for a in &agents {
+                if let Some(id) = &a.agent {
+                    state.leads.insert(a.name.to_lowercase(), id.clone());
+                }
+            }
+        }
+        self.shared.host.changed();
+        DefinedAgents { on, known, agents }
     }
 
     /// One agent's file, whole, and its notes, from the first computer that has it. Blocks.

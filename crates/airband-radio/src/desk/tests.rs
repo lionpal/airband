@@ -2680,6 +2680,17 @@ fn workers_are_listed_under_their_lead_and_theirs_under_them() {
     assert_eq!((w.len(), w[0].under.clone(), w[0].lead.as_str()), (1, None, "watchdog"));
 }
 
+/// watchdog in memory runs in the session called "shop two": its callsign is not its name in memory. Once the
+/// Agents page has said which session it runs in, its worker goes under that row.
+#[test]
+fn a_worker_goes_under_its_lead_found_by_the_session_it_runs_in() {
+    let mut state = two();
+    state.computers[0].agents.iter_mut().filter(|a| a.id == "backoffice login fix").for_each(|a| a.reports_to = Some("watchdog".into()));
+    state.leads.insert("watchdog".into(), "shop two".into());
+    let w = desk_of(state).view().workers;
+    assert_eq!((w.len(), w[0].under.as_deref(), w[0].lead.as_str()), (1, Some("shop two"), "watchdog"));
+}
+
 /// A poke of agents on two computers is one line in his chat, naming the agents on both, once each computer
 /// has it.
 #[test]

@@ -292,7 +292,7 @@ impl Desk {
         let pinned = state.pinned(&rooms);
         let archived: Vec<DeskArchived> = archived.iter().map(|a| DeskArchived { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone() }).collect();
         let hidden: Vec<DeskArchived> = hidden.iter().map(|a| DeskArchived { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone() }).collect();
-        let workers = reports(&agents, &workers);
+        let workers = reports(&agents, &workers, &state.leads);
         // the agents in what he is looking at that are in this state, each with its team's colour
         let in_state = |state: AgentState, one: Option<&String>| -> Vec<DeskWorker> {
             rooms
@@ -802,36 +802,48 @@ fn newer<T: PartialEq + Clone>(given: &mut Option<T>, now: T) -> Option<T> {
 }
 
 /// The workers, each under the row of the listed agent at the top of its chain, parents before their own workers.
-/// A lead is found by its name in memory, which is its callsign (any case).
-pub(super) fn reports(listed: &[&ChatAgent], workers: &[&ChatAgent]) -> Vec<DeskReport> {
-    let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
-    let lead_of = |w: &ChatAgent| w.reports_to.clone().unwrap_or_default();
+/// A lead is found by its session (`leads`, from the Agents page: its name in memory to its session's id), else
+/// by its callsign (any case), else not at all: then its workers go under its name, apart.
+pub(super) fn reports(listed: &[&ChatAgent], workers: &[&ChatAgent], leads: &HashMap<String, String>) -> Vec<DeskReport> {
+    let is = |a: &ChatAgent, lead: &str| match leads.get(&lead.trim().to_lowercase()) {
+        Some(id) => a.id == *id,
+        None => a.callsign.trim().eq_ignore_ascii_case(lead.trim()),
+    };
+    // the name in memory each listed agent and worker goes by, as its workers name it
+    let names_of = |a: &ChatAgent| -> Vec<String> { workers.iter().filter_map(|w| w.reports_to.clone()).filter(|l| is(a, l)).collect() };
     let mut out = Vec::new();
     let mut placed: HashSet<String> = HashSet::new();
-    fn put(lead: &str, under: Option<&str>, depth: u32, workers: &[&ChatAgent], out: &mut Vec<DeskReport>, placed: &mut HashSet<String>) {
-        let mut mine: Vec<&&ChatAgent> = workers.iter().filter(|w| w.reports_to.as_deref().is_some_and(|l| l.trim().eq_ignore_ascii_case(lead.trim()))).collect();
+    fn put(names: &[String], under: Option<&str>, depth: u32, workers: &[&ChatAgent], names_of: &dyn Fn(&ChatAgent) -> Vec<String>, out: &mut Vec<DeskReport>, placed: &mut HashSet<String>) {
+        let mut mine: Vec<&&ChatAgent> = workers.iter().filter(|w| w.reports_to.as_deref().is_some_and(|l| names.iter().any(|n| n.trim().eq_ignore_ascii_case(l.trim())))).collect();
         mine.sort_by_key(|w| w.callsign.to_lowercase());
         for w in mine {
             if !placed.insert(w.id.clone()) {
                 continue;
             }
-            out.push(DeskReport { id: w.id.clone(), callsign: w.callsign.clone(), badge: w.badge.clone(), state: w.state, lead: lead.to_string(), under: under.map(Into::into), depth });
-            put(&w.callsign, under, depth + 1, workers, out, placed);
+            out.push(DeskReport { id: w.id.clone(), callsign: w.callsign.clone(), badge: w.badge.clone(), state: w.state, lead: w.reports_to.clone().unwrap_or_default(), under: under.map(Into::into), depth });
+            let theirs = names_of(w);
+            if !theirs.is_empty() {
+                put(&theirs, under, depth + 1, workers, names_of, out, placed);
+            }
         }
     }
     for a in listed {
-        put(&a.callsign, Some(&a.id), 1, workers, &mut out, &mut placed);
+        let names = names_of(a);
+        if !names.is_empty() {
+            put(&names, Some(&a.id), 1, workers, &names_of, &mut out, &mut placed);
+        }
     }
     // the rest: their lead is not listed here (on no computer he reaches, or put away), so under its name
-    let mut leads: Vec<String> = workers.iter().filter(|w| !placed.contains(&w.id)).map(|w| lead_of(w)).filter(|l| !workers.iter().any(|w| same(&w.callsign, l) && !placed.contains(&w.id))).collect();
-    leads.sort_by_key(|l| l.to_lowercase());
-    leads.dedup_by(|a, b| same(a, b));
-    for lead in leads {
-        put(&lead, None, 1, workers, &mut out, &mut placed);
+    let rest: Vec<&ChatAgent> = workers.iter().copied().filter(|w| !placed.contains(&w.id)).collect();
+    let mut apart: Vec<String> = rest.iter().filter_map(|w| w.reports_to.clone()).filter(|l| !rest.iter().any(|w| is(w, l))).collect();
+    apart.sort_by_key(|l| l.to_lowercase());
+    apart.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    for lead in apart {
+        put(std::slice::from_ref(&lead), None, 1, workers, &names_of, &mut out, &mut placed);
     }
     // a ring of workers reporting to each other: each at the foot
     for w in workers.iter().filter(|w| !placed.contains(&w.id)) {
-        out.push(DeskReport { id: w.id.clone(), callsign: w.callsign.clone(), badge: w.badge.clone(), state: w.state, lead: lead_of(w), under: None, depth: 1 });
+        out.push(DeskReport { id: w.id.clone(), callsign: w.callsign.clone(), badge: w.badge.clone(), state: w.state, lead: w.reports_to.clone().unwrap_or_default(), under: None, depth: 1 });
     }
     out
 }

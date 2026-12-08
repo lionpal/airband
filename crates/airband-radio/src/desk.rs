@@ -442,6 +442,9 @@ pub(crate) struct State {
     files: HashMap<String, DeskVideo>,
     /// Each agent's settings as last fetched ([`agent_menu`]).
     fetched: agent_menu::Fetched,
+    /// The agents defined in memory that run in a session, by name in memory (lowercase): that session's id, as
+    /// the Agents page last found them ([`defined`]). What puts a worker under its lead in the agents list.
+    leads: HashMap<String, String>,
     /// What his computers last said of the settings a new agent can be started with, and the question put
     /// before a default lets new agents do everything ([`new_agents`]).
     new_agents: new_agents::Held,
