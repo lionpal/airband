@@ -77,7 +77,7 @@ def servers(tower):
 def registered(tower):
     claude, codex, opencode = servers(tower)
     return (claude == {"type": "stdio", "env": {}, "command": BIN, "args": MARK}
-            and codex == SEEDED[".codex/config.toml"] + f'\n[mcp_servers.airband]\ncommand = {json.dumps(BIN)}\nargs = ["mcp", "--put-there-by-airband"]\n'
+            and codex == SEEDED[".codex/config.toml"] + f'\n[mcp_servers.airband]\nenv_vars = ["AIRBAND_HELD_ID"]\ncommand = {json.dumps(BIN)}\nargs = ["mcp", "--put-there-by-airband"]\n'
             and opencode == {"type": "local", "command": [BIN, *MARK]})
 
 

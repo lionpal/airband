@@ -99,12 +99,12 @@ mod tests {
     async fn a_computer_away_during_a_change_catches_up_from_a_peer() {
         let mac = tower("defaults-peer-mac", "mac-de", "pc-de", "a");
         let pc = tower("defaults-peer-pc", "pc-de", "mac-de", "b");
-        outbound::in_process::link("pc-de", &pc);
         outbound::in_process::link("mac-de", &mac);
-        // the pc is away: his phone tells only the mac
+        // the pc is away (nothing reaches it): his phone tells only the mac, which tells the pc and does not reach it
         radio_tells(&mac, chose(Some("plan"), 100, "phone"));
         assert_eq!(pc.cfg().agent_defaults.value("claude-code", "mode"), None);
         // the pc back, it reaches the mac (as it starts)
+        outbound::in_process::link("pc-de", &pc);
         share(&pc).await;
         assert_eq!(pc.cfg().agent_defaults.value("claude-code", "mode"), Some("plan"));
         // and a change on the pc reaches the mac the other way
