@@ -30,6 +30,8 @@ struct AgentsMenu: View {
     @State private var archivedOpen = false
     /// The list of the agents he hid is open.
     @State private var hiddenOpen = false
+    /// The leads whose workers he opened, by row id ("lead:<name>" for one listed nowhere).
+    @State private var leadsOpen: Set<String> = []
     /// The agent he is about to move to another of his computers, and which.
     @State private var movingTo: ComputerMove?
     /// Where the list is scrolled to, while it is open.
@@ -46,6 +48,48 @@ struct AgentsMenu: View {
     /// row, not more words.
     private func under(_ agent: DeskMember) -> [String] {
         [agent.effort, agent.terminal ? "terminal" : ""].filter { !$0.isEmpty }
+    }
+
+    /// The leads of workers whose lead is listed nowhere he can see, by name.
+    private var apartLeads: [String] {
+        var seen: [String] = []
+        for w in model.view.workers where w.under == nil && !seen.contains(w.lead) { seen.append(w.lead) }
+        return seen
+    }
+
+    /// The workers of agent teams under this agent: a closed line with how many, and them once he opens it.
+    @ViewBuilder private func workers(under id: String, colour: UInt8?) -> some View {
+        let mine = model.view.workers.filter { $0.under == id }
+        if !mine.isEmpty {
+            workersHeader(key: id, title: mine.count == 1 ? "1 worker" : "\(mine.count) workers", count: nil, inset: 44)
+            if leadsOpen.contains(id) {
+                ForEach(mine, id: \.id) { w in workerRow(w, colour: colour) }
+            }
+        }
+    }
+
+    private func workersHeader(key: String, title: String, count: Int?, inset: CGFloat) -> some View {
+        Button {
+            withAnimation(.snappy(duration: 0.2)) { if leadsOpen.contains(key) { leadsOpen.remove(key) } else { leadsOpen.insert(key) } }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: leadsOpen.contains(key) ? "chevron.down" : "chevron.right").font(.system(size: 11, weight: .semibold))
+                Text(title).font(.system(size: 14, weight: .medium))
+                if let count { Text("\(count)").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.dim) }
+                Spacer()
+            }
+            .foregroundStyle(Palette.soft).padding(.leading, inset).frame(minHeight: 36).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(count.map { "\(title), \($0) workers" } ?? title)
+        .accessibilityIdentifier("workers-" + key)
+    }
+
+    private func workerRow(_ w: DeskReport, colour: UInt8?) -> some View {
+        row(dot: w.state, title: w.callsign, strong: false, on: model.only == w.id, inset: 44 + CGFloat(max(Int(w.depth), 1) - 1) * 18, colour: colour, badge: w.badge) {
+            model.look(agent: w.id)
+        }
+        .id(MenuRow.agent(w.id))
     }
 
     /// An agent's task list. Development only: `-airband.devTasks YES` gives the first agent a list, for a screenshot.
@@ -162,6 +206,7 @@ struct AgentsMenu: View {
                             }
                         }
                         .id(MenuRow.agent(agent.id))
+                        workers(under: agent.id, colour: room.colour)
                     }
                 }
                 if model.view.online {
@@ -174,6 +219,15 @@ struct AgentsMenu: View {
                         .foregroundStyle(Palette.soft).padding(.horizontal, 14).frame(minHeight: 44)
                     }
                     .buttonStyle(.plain).padding(.top, 6)
+                }
+                // workers whose lead is listed nowhere he can see: under its name
+                ForEach(apartLeads, id: \.self) { lead in
+                    workersHeader(key: "lead:" + lead, title: lead, count: model.view.workers.filter { $0.under == nil && $0.lead == lead }.count, inset: 14)
+                    if leadsOpen.contains("lead:" + lead) {
+                        ForEach(model.view.workers.filter { $0.under == nil && $0.lead == lead }, id: \.id) { w in
+                            workerRow(w, colour: nil)
+                        }
+                    }
                 }
                 // the agents he put away, faded, at the very foot: closed until he opens it
                 if !model.view.archived.isEmpty {
@@ -232,18 +286,32 @@ struct AgentsMenu: View {
         .onDisappear { place.left(rows) }
         // Settings stays at the bottom, whatever the list above it is scrolled to
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Button(action: openSetup) {
-                HStack(spacing: 10) {
-                    Image(systemName: "gearshape").font(.system(size: 17, weight: .medium))
-                    Text("Settings").font(.system(size: 17, weight: .medium))
-                    Spacer()
+            // the agents defined in memory, as a tree, beside Settings
+            HStack(spacing: 0) {
+                Button { model.showAgentsPage = true } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "person.3").font(.system(size: 17, weight: .medium))
+                        Text("Agents").font(.system(size: 17, weight: .medium))
+                        Spacer()
+                    }
+                    .padding(.leading, 26).frame(minHeight: 52).contentShape(Rectangle())
                 }
-                .foregroundStyle(Palette.ink).padding(.horizontal, 26).frame(minHeight: 52)
-                .background(Palette.ground)
-                .overlay(alignment: .top) { Rectangle().fill(Palette.raised).frame(height: 1) }
+                .buttonStyle(.plain).accessibilityLabel("Agents page").accessibilityIdentifier("open-agents-page")
+                Button(action: openSetup) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "gearshape").font(.system(size: 17, weight: .medium))
+                        Text("Settings").font(.system(size: 17, weight: .medium))
+                        Spacer()
+                    }
+                    .padding(.leading, 14).frame(minHeight: 52).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
+            .foregroundStyle(Palette.ink)
+            .background(Palette.ground)
+            .overlay(alignment: .top) { Rectangle().fill(Palette.raised).frame(height: 1) }
         }
+        .sheet(isPresented: $model.showAgentsPage) { AgentsPage().environmentObject(model) }
         .darkPage()
         .takeOverAlert($taking)
         .alert("Carry it on in a terminal", isPresented: $givenBack.isSet()) {

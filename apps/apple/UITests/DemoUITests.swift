@@ -278,6 +278,21 @@ final class AgentChipUITests: DemoTestCase {
 /// The list of agents opens where he left it: scrolled down, an agent picked, and opened again, it is still
 /// scrolled down, from the first frame.
 final class AgentsListUITests: DemoTestCase {
+    /// Beside Settings at the foot of the list, Agents opens his Agents page, with the Agent teams switch at its
+    /// top; Done closes it.
+    func testAgentsBesideSettingsOpensTheAgentsPage() {
+        launch()
+        let open = app.buttons["Agents"]
+        XCTAssert(open.waitForExistence(timeout: 20), "there is no button for the list of agents")
+        open.tap()
+        let page = app.buttons["open-agents-page"]
+        XCTAssert(page.waitForExistence(timeout: 10), "there is no Agents button beside Settings")
+        page.tap()
+        XCTAssert(app.switches["agents-page-switch"].waitForExistence(timeout: 10), "the Agents page has no Agent teams switch")
+        app.buttons["Done"].tap()
+        XCTAssert(app.switches["agents-page-switch"].waitForNonExistence(timeout: 5), "Done did not close the Agents page")
+    }
+
     func testTheListOpensWhereHeLeftIt() throws {
         launch()
         let open = app.buttons["Agents"]

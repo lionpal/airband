@@ -53,6 +53,9 @@ pub struct DeskSettings {
     /// His computers can take sessions from each other (`airband move`), which ends them where they were:
     /// experimental, off until he turns it on, and shown only while messages between computers are on.
     pub peers_move: bool,
+    /// Agent teams run on his computers: the engine that runs the agents defined in memory. Experimental, and
+    /// shown only while messages between computers are on, which it turns on.
+    pub engine: bool,
     /// The first run, while he is going through it.
     pub first_run: Option<FirstRun>,
 }
@@ -260,6 +263,7 @@ impl Desk {
             peers: self.peers_on(),
             peers_start: self.peers_start_on(),
             peers_move: self.peers_move_on(),
+            engine: self.engine_on(),
         })
     }
 }

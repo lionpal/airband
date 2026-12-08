@@ -25,6 +25,12 @@ impl Desk {
     pub(crate) fn peers_move_on(&self) -> bool {
         self.shared.state.lock().unwrap().intents.now.peers_move.as_ref().is_some_and(|i| i.wanted)
     }
+    /// Whether agent teams run: as he last set it here, or on, when any computer he can reach says they run
+    /// there (turned on there, with `airband engine on`).
+    pub(crate) fn engine_on(&self) -> bool {
+        let state = self.shared.state.lock().unwrap();
+        state.intents.now.engine.as_ref().is_some_and(|i| i.wanted) || state.computers.iter().any(|c| c.online && c.engine_on)
+    }
 }
 
 #[uniffi::export]
@@ -56,6 +62,16 @@ impl Desk {
     pub fn set_peers_move(&self, on: bool) {
         self.want(|i| i.want_peers_move(on));
     }
+
+    /// Run agent teams on his computers, or stop them (experimental): the engine that runs the agents defined in
+    /// memory. Every computer is told, now and whenever one is reached; on turns on messages between computers
+    /// there too, which they stand on, and so here as well.
+    pub fn set_engine(&self, on: bool) {
+        self.want(|i| {
+            let changed = i.want_engine(on);
+            if on { i.want_peers(true) || changed } else { changed }
+        });
+    }
 }
 
 /// Tell one computer whether his computers can message each other, if it has not taken it yet; on, introduce
@@ -72,6 +88,10 @@ pub(super) fn tell_peers(shared: &Arc<Shared>, radio: &Arc<Radio>, station: &Sta
     if let Some((rev, on)) = owed(shared, IntentKind::PeersMove, station, epoch, |i| &i.peers_move) {
         let reach = Reach::of(radio.peer(&Change::Moves { on }));
         settle(shared, IntentKind::PeersMove, station, rev, |i| &mut i.peers_move, &reach);
+    }
+    if let Some((rev, on)) = owed(shared, IntentKind::Engine, station, epoch, |i| &i.engine) {
+        let reach = Reach::of(radio.peer(&Change::Engine { on }));
+        settle(shared, IntentKind::Engine, station, rev, |i| &mut i.engine, &reach);
     }
     introduce_owed(shared, station);
 }

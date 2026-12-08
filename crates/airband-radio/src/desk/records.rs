@@ -261,6 +261,9 @@ pub struct DeskView {
     pub archived: Vec<DeskArchived>,
     /// The agents he hid: not followed at all, listed apart from the ones he put away, for him to follow again.
     pub hidden: Vec<DeskArchived>,
+    /// The workers of agent teams, each under its lead in the agents list (closed until he opens it), parents
+    /// before their own workers. Out of the chips and the chats of everyone and the teams.
+    pub workers: Vec<DeskReport>,
     /// Looking at one team or agent: the end of everyone's chat, the way back, drawn behind as he swipes back
     /// to it. Empty on the view of everyone.
     pub behind: Vec<ChatMessage>,
@@ -382,6 +385,22 @@ pub enum DeskWhole {
     Failed { why: String },
 }
 
+/// A worker of an agent team, as the agents list shows it under its lead.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskReport {
+    pub id: String,
+    pub callsign: String,
+    pub badge: String,
+    pub state: AgentState,
+    /// The lead it reports to, by its name in memory.
+    pub lead: String,
+    /// The row in the agents list it goes under: the agent at the top of its chain that is listed. Nothing when
+    /// no lead of its is listed: then it goes under its lead's name, apart.
+    pub under: Option<String>,
+    /// How far under that row: 1 for a worker of it, 2 for a worker of a worker.
+    pub depth: u32,
+}
+
 /// An agent he put away, as the agents list shows it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct DeskArchived {
@@ -457,6 +476,8 @@ pub enum IntentKind {
     PeersStart,
     /// Whether one of his computers can take a session from another (experimental).
     PeersMove,
+    /// Whether agent teams run on his computers (experimental).
+    Engine,
     /// His choices about his teams: what he called each, and where he put the agents of a folder. Never listed
     /// among what his computers do not have yet.
     Teams,
