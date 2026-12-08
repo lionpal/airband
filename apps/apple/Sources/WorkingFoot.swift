@@ -94,6 +94,7 @@ struct BadgePile: View {
             // past `most`, how many more, as the last tile
             if agents.count > most {
                 Text("+\(agents.count - most)").font(.system(size: size / 2, weight: .bold)).foregroundStyle(Palette.soft)
+                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, size / 4.4).frame(minWidth: size, minHeight: size)
                     .background(Palette.raised, in: RoundedRectangle(cornerRadius: corner))
                     .overlay(RoundedRectangle(cornerRadius: corner).strokeBorder(ground, lineWidth: 2).padding(-1))

@@ -71,3 +71,39 @@ with Suite("history") as suite:
         old = next(a for a in roster() if a["id"] == source)
         suite.check(action + " leaves the source in the requested state", bool(old.get("archived")) == (action == "rewind"))
         suite.check(action + " preserves both original transcript and workspace", original.read_text() == raw and document.read_bytes() == b"workspace contents")
+
+    # A launcher without a native fork operation uses only the conversation the tower observed.
+    capture = pathlib.Path(suite.folder("portable"), "received.txt")
+    program = "import sys; f=open(sys.argv[1], 'a', buffering=1); [f.write(s) for s in sys.stdin]"
+    custom = {**launcher, "harness": "custom-acp-fixture", "argv": [sys.executable, "-u", "-c", program, str(capture)]}
+    portable = suite.tower("portable-tower", launcher="other", launchers={"other": custom})
+    for variable in ("AIRBAND_HELD", "AIRBAND_HELD_ID", "AIRBAND_INTERNAL"):
+        portable.env.pop(variable, None)
+    portable.write_config(port=wire.free_port())
+    portable.start()
+
+    def call(method, route, body=None, query=""):
+        return portable.http(method, wire.path(route) + query, body)
+
+    status, opened = call("POST", "Project", {"name": "workspace", "folder": str(project)})
+    suite.must("an unregistered harness starts", status == 200, opened)
+    parent = until(lambda: next((a["id"] for a in portable.roster() if a.get("held")), None))
+    portable_ids = {parent}
+    suite.on_end(lambda: [call("POST", "End", {"agent": ident}) for ident in portable_ids])
+    for reply in ["earlier portable reply", "later portable reply"]:
+        result = portable.run("report", "--id", parent, "--harness", custom["harness"], "--cwd", str(project), "said", reply)
+        suite.must("the custom agent reports " + reply, result.returncode == 0, result.stderr)
+    status, history = call("GET", "ConversationHistory", query="?agent=" + parent)
+    suite.must("portable history lists both replies", status == 200 and len(history["points"]) == 2, history)
+    ask = {"agent": parent, "revision": history["revision"], "point": history["points"][1]["id"], "action": "rewind"}
+    status, continued = call("POST", "ContinueFrom", ask)
+    suite.must("a custom agent rewinds", status == 200, continued)
+    child = continued["agent"]
+    portable_ids.add(child)
+    portable.restart()
+    status, again = call("GET", "ConversationHistory", query="?agent=" + child)
+    suite.must("the inherited cutoff survives a restart", status == 200 and [p["preview"] for p in again["points"]] == ["earlier portable reply"], again)
+    suite.check("the branch waits for his next message", not capture.exists() or not capture.read_text())
+    portable.utter("continue the portable test", to=[child])
+    received = until(lambda: capture.read_text() if capture.exists() and "continue the portable test" in capture.read_text() else None)
+    suite.check("the custom harness receives only the selected history with the next prompt", received and "earlier portable reply" in received and "later portable reply" not in received, received)
