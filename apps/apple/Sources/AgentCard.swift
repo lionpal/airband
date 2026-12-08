@@ -11,19 +11,24 @@ struct AgentAvatar: View {
     let name: String
     let version: String?
     var size: CGFloat = 40
+    /// What shows until its picture is here, or when it has none: its badge on its team's colour. Without one,
+    /// its initials.
+    var badge: (text: String, colour: UInt8?)? = nil
     @State private var image: UIImage?
 
     var body: some View {
         Group {
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
+            } else if let badge {
+                SquareBadge(text: badge.text, fill: Palette.team(badge.colour), size: size)
             } else {
                 Text(Self.initials(name)).font(.system(size: size * 0.4, weight: .semibold)).foregroundStyle(Palette.ink)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(Palette.raised)
             }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: size * 0.24))
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.3))
         .accessibilityHidden(true)
         .task(id: "\(name)|\(version ?? "")") { image = await AvatarCache.shared.image(name: name, version: version, desk: model.desk) }
     }
@@ -54,40 +59,6 @@ actor AvatarCache {
     }
 }
 
-/// The compact card: a row in the Agents tree, a worker under its lead.
-struct AgentCardRow: View {
-    let agent: DefinedAgent
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            if agent.depth > 0 {
-                HStack(spacing: 0) {
-                    Color.clear.frame(width: CGFloat(agent.depth - 1) * 18)
-                    Image(systemName: "arrow.turn.down.right").font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.dim)
-                }
-                .padding(.top, 12)
-                .accessibilityHidden(true)
-            }
-            AgentAvatar(name: agent.name, version: agent.avatar, size: 36)
-            VStack(alignment: .leading, spacing: 2) {
-                Text([agent.name, agent.purpose.map { Self.short($0) }].compactMap { $0 }.joined(separator: " · "))
-                    .font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
-                Text(agent.compactLine).font(.system(size: 13)).foregroundStyle(agent.state == .running ? Palette.soft : agent.state.colour).lineLimit(1)
-                if let computer = agent.computer {
-                    Text("on \(computer)").font(.system(size: 13)).foregroundStyle(Palette.dim).lineLimit(1)
-                }
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    /// What it is for, cut to a few words for the row.
-    static func short(_ purpose: String) -> String {
-        let first = purpose.split(separator: ".").first.map(String.init) ?? purpose
-        return first.count > 40 ? String(first.prefix(38)) + "…" : first
-    }
-}
-
 /// The full card: tapped in the tree.
 struct AgentCard: View {
     @EnvironmentObject var model: RadioModel
@@ -99,26 +70,15 @@ struct AgentCard: View {
     @State private var wrong: String?
     @State private var working = false
     @State private var picking: PhotosPickerItem?
-    @State private var shownVersion: String?
+    /// The picture picker is open.
+    @State private var choosing = false
 
     var body: some View {
         List {
             Section {
-                HStack(alignment: .top, spacing: 14) {
-                    PhotosPicker(selection: $picking, matching: .images) {
-                        AgentAvatar(name: agent.name, version: shownVersion ?? agent.avatar, size: 64)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Change \(agent.name)'s picture")
-                    .accessibilityIdentifier("agent-card-picture")
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(agent.name).font(.system(size: 22, weight: .semibold))
-                        if let purpose = agent.purpose, !purpose.isEmpty {
-                            Text(purpose).font(.system(size: 15)).foregroundStyle(Palette.soft)
-                        }
-                    }
-                }
-                .padding(.vertical, 4)
+                // its card, as the agents list and its chat show it; its picture taps to change it
+                AgentIDCard(card: agent.agentCard, colour: model.view.rooms.first { $0.name == agent.agentCard.team }?.colour, state: (agent.state.words, agent.state.colour), picking: { choosing = true })
+                    .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 // running as it was while a change to its file waits on his Allow: it says so, in the ask colour
                 if agent.state == .running, agent.card != nil, let why = agent.why, !why.isEmpty {
                     Label(why, systemImage: "hand.raised").foregroundStyle(DefinedState.asking.colour)
@@ -187,6 +147,7 @@ struct AgentCard: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .photosPicker(isPresented: $choosing, selection: $picking, matching: .images)
         .onChange(of: picking) { _, item in if let item { setPicture(item) } }
     }
 

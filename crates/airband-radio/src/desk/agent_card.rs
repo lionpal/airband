@@ -253,7 +253,7 @@ pub(super) fn card(of: Of) -> DeskAgentCard {
 /// The card of an agent defined in memory, from the Agents page alone: for one with no session to show.
 pub(super) fn of_defined(d: &DefinedAgent, all: &[DefinedAgent]) -> DeskAgentCard {
     let badge = super::agent_card::initials(&d.name);
-    card(Of { callsign: &d.name, badge: &badge, tool_name: "", model: "", effort: "", computer: None, team: None, defined: Some(d), workers: workers_of(&d.name, all), avatar: None, doing: None, said: None, asked: None })
+    card(Of { callsign: &d.name, badge: &badge, tool_name: "", model: "", effort: "", computer: d.computer.clone().or_else(|| d.computers.first().cloned()), team: None, defined: Some(d), workers: workers_of(&d.name, all), avatar: d.avatar.clone(), doing: None, said: None, asked: None })
 }
 
 /// Who reports to this one straight, by name.
@@ -353,6 +353,14 @@ mod tests {
         d.state = DefinedState::Broken;
         d.why = Some("no purpose".into());
         assert_eq!(of_defined(&d, &[]).state_line.as_deref(), Some("Can't run: no purpose"));
+    }
+
+    /// Made from the Agents page alone, a card still says the computer it is on and carries its picture.
+    #[test]
+    fn a_card_from_the_agents_page_has_its_computer_and_picture() {
+        let d = defined("watchdog");
+        let c = of_defined(&d, std::slice::from_ref(&d));
+        assert_eq!((c.computer.as_deref(), c.avatar.as_deref(), c.defined_as.as_deref()), (Some("mini"), Some("v1"), Some("watchdog")));
     }
 
     #[test]

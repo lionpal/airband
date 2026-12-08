@@ -5,8 +5,9 @@ import UIKit
 
 struct FeedView: View {
     @EnvironmentObject var model: RadioModel
-    // what he typed and has not sent: kept with the window, so the system closing the app in the background does not lose it
-    @SceneStorage("draft") var draft = ""
+    /// What he typed and has not sent. Also written to the phone as it changes ([`FeedView.keptDraft`]), so the
+    /// system closing the app in the background does not lose it.
+    @State var draft = ""
     /// What the box held when he closed the list of commands or agents with Escape: the list stays closed until
     /// he types on.
     @State var listsClosedAt: String?
@@ -758,6 +759,10 @@ private struct FeedRows: View {
     var body: some View {
         let following = following
         VStack(alignment: .leading, spacing: 14) {
+            // an agent's chat opens on its card: who it is, what it does, how it is doing
+            if let only = model.only, let shown = model.card(of: only), !shown.card.name.isEmpty {
+                AgentIDCard(card: shown.card, colour: shown.colour, state: AgentIDCard.state(shown.state)).padding(.bottom, 4)
+            }
             ForEach(model.view.feed, id: \.id) { m in
                 Group {
                     if m.his {

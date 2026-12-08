@@ -88,7 +88,7 @@ struct BadgePile: View {
         let corner = size * 7 / 22
         HStack(spacing: -(size - step)) {
             ForEach(Array(agents.prefix(most)), id: \.id) { a in
-                Badge(text: a.badge, colour: a.colour, size: size)
+                Badge(text: a.badge, colour: a.colour, size: size, agent: a.id)
                     .overlay(RoundedRectangle(cornerRadius: corner).strokeBorder(ground, lineWidth: 2).padding(-1))
             }
             // past `most`, how many more, as the last tile

@@ -35,7 +35,7 @@ struct CommandPileList: View {
                     ForEach(asking.agents, id: \.agent.id) { a in
                         Button { picked(model.desk.pickCommand(row: asking.row, agent: a.agent.id)) } label: {
                             HStack(spacing: 10) {
-                                Badge(text: a.agent.badge, colour: a.agent.colour, size: 24)
+                                Badge(text: a.agent.badge, colour: a.agent.colour, size: 24, agent: a.agent.id)
                                 Text(a.agent.callsign).font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
                                 if let computer = a.computer {
                                     Text(computer).font(.system(size: 13)).foregroundStyle(Palette.quiet).lineLimit(1)
@@ -108,7 +108,7 @@ private struct Pile: View {
     var body: some View {
         HStack(spacing: -6) {
             ForEach(Array(agents.prefix(Self.most).enumerated()), id: \.offset) { _, a in
-                Badge(text: a.badge, colour: a.colour, size: 18)
+                Badge(text: a.badge, colour: a.colour, size: 18, agent: a.id)
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Palette.card, lineWidth: 1.5))
             }
             if agents.count > Self.most {

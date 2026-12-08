@@ -394,7 +394,7 @@ pub enum DeskWhole {
 }
 
 /// A worker of an agent team, as the agents list shows it under its lead.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct DeskReport {
     pub id: String,
     pub callsign: String,
@@ -407,6 +407,8 @@ pub struct DeskReport {
     pub under: Option<String>,
     /// How far under that row: 1 for a worker of it, 2 for a worker of a worker.
     pub depth: u32,
+    /// Its card, as a listed agent's: its picture, computer, what it is working on and what it did lately.
+    pub agent_card: super::agent_card::DeskAgentCard,
 }
 
 /// An agent he put away, as the agents list shows it.
