@@ -137,7 +137,9 @@ struct AgentsPage: View {
         guard !loading else { return }
         loading = true
         guard let desk = model.desk else { loading = false; return }
-        page = await Task.detached { desk.definedAgents() }.value
+        let latest = await Task.detached { desk.definedAgents() }.value
+        for agent in latest.agents { AvatarCache.shared.listed(name: agent.name, version: agent.avatar) }
+        page = latest
         loading = false
     }
 }

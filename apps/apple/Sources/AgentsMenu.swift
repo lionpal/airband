@@ -163,7 +163,7 @@ struct AgentsMenu: View {
                         if agent.definedAs != nil {
                             namedCard(agent, colour: room.colour)
                         } else {
-                        row(dot: agent.state, title: agent.callsign, strong: false, on: model.only == agent.id, inset: 22, reserve: (agent.station == nil ? 24 : 46) + (list.isEmpty ? 0 : 24) + 24, colour: room.colour, badge: agent.badge, lead: agent.model, engine: under(agent), doing: agent.takingOverLine ?? agent.doing, avatar: agent.definedAs.flatMap { d in agent.avatar.map { (d, $0) } }) {
+                        row(dot: agent.state, title: agent.callsign, strong: false, on: model.only == agent.id, inset: 22, reserve: (agent.station == nil ? 24 : 46) + (list.isEmpty ? 0 : 24) + 24, colour: room.colour, badge: agent.badge, lead: agent.model, engine: under(agent), doing: agent.takingOverLine ?? agent.doing, avatar: agent.definedAs.map { ($0, agent.avatar) }) {
                             let was = model.only == agent.id
                             model.look(agent: was ? nil : agent.id)
                         }
@@ -401,7 +401,7 @@ struct AgentsMenu: View {
         }
     }
 
-    private func row(dot: AgentState?, title: String, strong: Bool, on: Bool, inset: CGFloat, reserve: CGFloat = 0, colour: UInt8? = nil, badge: String? = nil, lead: String = "", engine: [String] = [], doing: String? = nil, avatar: (name: String, version: String)? = nil, pick: @escaping () -> Void) -> some View {
+    private func row(dot: AgentState?, title: String, strong: Bool, on: Bool, inset: CGFloat, reserve: CGFloat = 0, colour: UInt8? = nil, badge: String? = nil, lead: String = "", engine: [String] = [], doing: String? = nil, avatar: (name: String, version: String?)? = nil, pick: @escaping () -> Void) -> some View {
         Button {
             // (every pick goes through look(), which lets go of a message he had picked)
             pick()
@@ -411,7 +411,7 @@ struct AgentsMenu: View {
                 if let dot { StateDot(state: dot).id(dot) }
                 // an agent's badge on its team's colour; a team's own row carries the colour as a small mark
                 // an agent defined in memory with a picture: the picture in place of its badge
-                if let avatar { AgentAvatar(name: avatar.name, version: avatar.version, size: 22) } else if let colour, let badge { Badge(text: badge, colour: colour) } else if let colour { RoundedRectangle(cornerRadius: 3).fill(Palette.team(colour)).frame(width: 10, height: 10) }
+                if let avatar { AgentAvatar(name: avatar.name, version: avatar.version, size: 22, badge: badge.map { ($0, colour) }) } else if let colour, let badge { Badge(text: badge, colour: colour) } else if let colour { RoundedRectangle(cornerRadius: 3).fill(Palette.team(colour)).frame(width: 10, height: 10) }
                 // the name, with the model and thinking level it runs on small underneath, and the computer it is on
                 // when there are several; then what it is doing in what room is left
                 VStack(alignment: .leading, spacing: 0) {

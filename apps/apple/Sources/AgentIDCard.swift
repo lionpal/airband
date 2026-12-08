@@ -90,8 +90,8 @@ struct AgentIDCard: View {
 
     /// Its picture in memory, else its badge on its team's colour.
     @ViewBuilder private func picture(_ side: CGFloat) -> some View {
-        if let name = card.definedAs, let version = card.avatar {
-            AgentAvatar(name: name, version: version, size: side, badge: (card.badge, colour))
+        if let name = card.definedAs {
+            AgentAvatar(name: name, version: card.avatar, size: side, badge: (card.badge, colour))
         } else {
             SquareBadge(text: card.badge, fill: Palette.team(colour), size: side)
         }

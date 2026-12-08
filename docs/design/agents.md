@@ -62,8 +62,8 @@ shipped."
 
 ### Its picture
 
-The user can give an agent a picture on its card: the phone makes it a square JPEG (256 pixels a side) and the
-tower keeps it as `avatar.jpg` in the folder named for the agent in memory, so it reaches every computer with the
+The user can give an agent a picture on its card: the phone makes it a square picture (up to 256 pixels a side), using PNG for transparency and JPEG for opaque pictures and the
+tower keeps either encoding at the existing sync path `avatar.jpg` in the folder named for the agent in memory, so it reaches every computer with the
 rest of memory. The agent list carries its version (`avatar`); apps fetch it once per version and show it
 wherever the agent's initials would be, on every session the agent runs in (`defined_as`). It changes only how
 the agent looks, so there is no card for it.

@@ -319,12 +319,13 @@ impl Desk {
         Err(last)
     }
 
-    /// An agent's picture, as JPEG, with its version: what [`DefinedAgent::avatar`] names, to keep it by. Asked of
+    /// An agent's picture, as JPEG or PNG, with its version: what [`DefinedAgent::avatar`] names, to keep it by. Asked of
     /// each computer he reaches until one has it. Blocks.
-    pub fn defined_avatar(&self, name: String) -> Result<DefinedAvatar, RadioError> {
+    pub fn defined_avatar(&self, name: String, version: String) -> Result<DefinedAvatar, RadioError> {
         let mut last = RadioError::gone("picture");
         for radio in self.online_radios() {
             match radio.engine_avatar(name.clone()) {
+                Ok(a) if a.version != version || airband_core::engine::avatar_version(&a.jpeg) != version => continue,
                 Ok(a) => match airband_core::encode::unbase64(&a.jpeg) {
                     Some(jpeg) => return Ok(DefinedAvatar { version: a.version, jpeg }),
                     None => last = RadioError::gone("picture"),
@@ -335,9 +336,9 @@ impl Desk {
         Err(last)
     }
 
-    /// Give an agent a picture: a square JPEG of 256 pixels, 256 KB at most, made on the phone. Nothing takes
+    /// Give an agent a picture: a square JPEG or PNG of up to 256 pixels, 256 KB at most, made on the phone. Nothing takes
     /// its picture away. Kept in memory, so every computer has it. Blocks.
-    pub fn set_defined_avatar(&self, name: String, jpeg: Option<Vec<u8>>) -> Result<(), RadioError> {
+    pub fn set_defined_avatar(&self, name: String, jpeg: Option<Vec<u8>>) -> Result<Option<String>, RadioError> {
         if jpeg.as_ref().is_some_and(|j| j.len() > 256 * 1024) {
             return Err(RadioError::Told { reason: "That picture is too big.".into() });
         }
@@ -345,7 +346,18 @@ impl Desk {
         let mut last = RadioError::gone("agent");
         for radio in self.online_radios() {
             match radio.set_engine_avatar(name.clone(), jpeg.clone()) {
-                Ok(()) => return Ok(()),
+                Ok(()) => {
+                    let version = jpeg.as_deref().map(airband_core::engine::avatar_version);
+                    let mut state = self.shared.state.lock().unwrap();
+                    if let Some(v) = &version {
+                        state.avatars.insert(name.to_lowercase(), v.clone());
+                    } else {
+                        state.avatars.remove(&name.to_lowercase());
+                    }
+                    drop(state);
+                    self.shared.host.changed();
+                    return Ok(version);
+                }
                 Err(e) => last = e,
             }
         }
