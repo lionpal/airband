@@ -176,7 +176,7 @@ agents that report to it, on whatever coding tool and model each job needs, and 
 card: the user's Allow of the lead's file is the approval, given once. The tower knows which agent asks, so a
 file written into memory any other way waits for the user as always. A lead cannot change its own file, take
 over an agent that reports to another or to nobody, or make a worker that manages others. Each change is a quiet
-line in the user's chat and an `agent.allowed` event, and the user can refuse or remove any of them.
+line in the user's chat, saying how many lines changed (opened, which), and an `agent.allowed` event, and the user can refuse or remove any of them.
 
 The worker's lines stay in the user's chat, quietly: they wake no phone and are not read out on a call, and the
 roster tells a radio whom each reports to, so it can show workers under their lead. Three things stay the
@@ -197,7 +197,8 @@ So a worker reaches its lead, and the lead its workers, by the names the user ga
 renamed and starts a new session. On another computer, name the computer too (`mini/watchdog`).
 
 Fixed, whatever a charter says:
-- only the user's Allow on a card lets a version of an agent's file run, and a changed file waits for it again;
+- only the user's Allow on a card lets a version of an agent's file run, and a changed file waits for it again:
+  meanwhile, and after a Deny, the version allowed last runs as it was, so a change waiting stops nothing;
 - another agent's words are the user's approval only where the user's own charter for that agent says so; and
 - the user can stop it all: `airband engine off`, or `paused = true` in a file.
 
