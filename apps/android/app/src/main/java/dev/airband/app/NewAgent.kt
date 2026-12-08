@@ -195,11 +195,22 @@ fun NewAgentCard(radio: Radio, room: String?) {
     // the agent it started has shown up in its team: its chat opens, and the card closes
     LaunchedEffect(view.rooms, waiting) {
         val (r, before) = waiting ?: return@LaunchedEffect
-        val agent = view.rooms.firstOrNull { it.id == r }?.members?.firstOrNull { it.id !in before } ?: return@LaunchedEffect
+        val room = view.rooms.firstOrNull { it.id == r && it.members.any { m -> m.id !in before } }
+            ?: view.rooms.firstOrNull { team -> team.members.any { it.id !in before && it.station == computer } }
+            ?: return@LaunchedEffect
+        val agent = room.members.first { it.id !in before && (room.id == r || it.station == computer) }
         waiting = null
         if (view.agentsOpen) radio.showAgents(false)
-        radio.look(r, agent.id)
+        radio.look(room.id, agent.id)
         close()
+    }
+
+    LaunchedEffect(waiting) {
+        if (waiting != null) {
+            kotlinx.coroutines.delay(45_000)
+            waiting = null
+            close()
+        }
     }
 
     fun start() {

@@ -246,7 +246,11 @@ class Radio private constructor(context: Context) : DeskHost {
     /// His words could not be placed and he has said who they are for, or let them go.
     fun choose(agent: String?) { if (agent != null) desk.choose(agent) else desk.dropAsk(); refresh() }
     fun chooseAll() { desk.chooseAll(); refresh() }
-    fun unsend(m: ChatMessage) = call("It was not taken back.") { desk.unsend(m.id) }
+    var returnedWords by mutableStateOf("")
+    fun unsend(m: ChatMessage) = work({ desk.unsend(m.id) }) { problem ->
+        if (problem != null) tell(problem, NoteLevel.ERROR)
+        else if (m.text.isNotBlank()) returnedWords = listOf(returnedWords, m.text).filter { it.isNotBlank() }.joinToString(" ")
+    }
     fun sendAgain(o: uniffi.airband_radio.DeskOutgoing) { desk.sendAgain(o.id); refresh() }
     fun discardUnsent(o: uniffi.airband_radio.DeskOutgoing): String? = desk.discardUnsent(o.id).also { refresh() }
     /// Fetch what the agent actually wrote; the core keeps it (`view.whole`).

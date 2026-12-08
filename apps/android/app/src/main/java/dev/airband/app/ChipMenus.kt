@@ -149,12 +149,14 @@ fun AgentMenu(radio: Radio, view: DeskView, menu: DeskAgentMenu, chip: @Composab
     var part by remember { mutableStateOf<String?>(null) }
     var asking by remember { mutableStateOf<Asking?>(null) }
     var confirming by remember { mutableStateOf<Triple<String, String, DeskConfirm>?>(null) }
+    var history by remember(menu.agent) { mutableStateOf(false) }
     val (agent, _) = radio.member(menu.agent) ?: (null to null)
     val desk = radio.desk
     fun close() { open = false; part = null }
     Box {
         Box(Modifier.clip(CircleShape).clickable { open = true; part = null }) { chip() }
         DropdownMenu(open, ::close, containerColor = Palette.card, shape = RoundedCornerShape(22.dp)) {
+            if (menu.history) MenuItem("Rewind conversation", null) { close(); history = true }
             menu.items.forEach { item ->
                 when (item) {
                     is DeskMenuItem.Stop -> MenuItem(words.stop, Icons.Filled.Stop) { close(); desk.askStop(menu.agent); radio.refresh() }
@@ -201,6 +203,7 @@ fun AgentMenu(radio: Radio, view: DeskView, menu: DeskAgentMenu, chip: @Composab
         }
     }
     asking?.let { Ask(radio, it) { asking = null } }
+    if (history) ConversationHistoryDialog(radio, menu.agent) { history = false }
     confirming?.let { (setting, choice, ask) ->
         AlertDialog({ confirming = null }, { TextButton({ confirming = null; radio.call("It was not changed.") { desk.setSetting(menu.agent, setting, choice, true) } }) { Text(ask.yes, color = Palette.ink) } },
             dismissButton = { TextButton({ confirming = null }) { Text(words.cancel, color = Palette.soft) } },

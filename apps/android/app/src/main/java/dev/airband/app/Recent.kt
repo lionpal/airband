@@ -133,7 +133,7 @@ private object Camera {
 @Composable
 fun RecentStrip(radio: Radio, done: () -> Unit) {
     val context = LocalContext.current
-    var allowed by remember { mutableStateOf(Library.allowed(context)) }
+    var allowed by remember { mutableStateOf(BuildConfig.FLAVOR == "huawei" && Library.allowed(context)) }
     // where the camera writes what it takes, kept while the camera is open, through the app being recreated
     var taking by rememberSaveable { mutableStateOf<String?>(null) }
     val most = (Attaching.rules.recentAtOnce.toInt() * 3).coerceAtLeast(24)
@@ -167,7 +167,7 @@ fun RecentStrip(radio: Radio, done: () -> Unit) {
     ) {
         if (AttachKind.PHOTO in Attaching.rules.kinds) CameraCell(Icons.Outlined.PhotoCamera, "Take a photo") { open(false) }
         if (AttachKind.VIDEO in Attaching.rules.kinds) CameraCell(Icons.Outlined.Videocam, "Take a video") { open(true) }
-        if (!allowed) {
+        if (!allowed && BuildConfig.FLAVOR == "huawei") {
             Column(
                 Modifier.width(184.dp).fillMaxHeight().background(Palette.raised).clickable { ask.launch(Library.asks) }.padding(horizontal = 12.dp),
                 verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,

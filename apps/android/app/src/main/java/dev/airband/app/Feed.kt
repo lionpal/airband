@@ -81,9 +81,11 @@ fun FeedList(radio: Radio, view: DeskView, place: FeedPlace, bar: Dp) {
 
 @Composable
 private fun Chat(radio: Radio, view: DeskView, place: FeedPlace, bar: Dp, chosen: String, ticker: Ticker) {
+    val member = view.focus.agent?.let(radio::member)
+    val header = if (member == null) 0 else 1
     val saved = remember { place.places[chosen]?.let { (id, offset) -> view.feed.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.let { it to offset } } }
     // from the first frame where it opens: where he was, or the foot of the chat
-    val list = rememberLazyListState(saved?.first ?: (view.feed.size + view.sending.size + view.takes.size), saved?.second ?: 0)
+    val list = rememberLazyListState(header + (saved?.first ?: (view.feed.size + view.sending.size + view.takes.size)), saved?.second ?: 0)
     val scope = rememberCoroutineScope()
     val last = { maxOf(0, list.layoutInfo.totalItemsCount - 1) }
     LaunchedEffect(Unit) {
@@ -130,10 +132,10 @@ private fun Chat(radio: Radio, view: DeskView, place: FeedPlace, bar: Dp, chosen
     }
     // opened from a notification: once the chat has it, that message is brought into view
     val opening = view.opening
-    LaunchedEffect(opening) {
+    LaunchedEffect(opening, header) {
         if (opening?.state !is OpeningState.Here) return@LaunchedEffect
         val at = view.feed.indexOfFirst { it.id == opening.message }
-        if (at >= 0) list.animateScrollToItem(at, -list.layoutInfo.viewportSize.height / 3)
+        if (at >= 0) list.animateScrollToItem(at + header, -list.layoutInfo.viewportSize.height / 3)
     }
     // his messages that follow another of his to the same agents within a few minutes: drawn close under it
     val following = remember(view.feed) {
@@ -145,6 +147,7 @@ private fun Chat(radio: Radio, view: DeskView, place: FeedPlace, bar: Dp, chosen
             contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 6.dp, bottom = bar + 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            if (member != null) item(key = "agent-card") { AgentCard(radio, member.first.agentCard, member.second.colour) }
             items(view.feed, key = { it.id }) { m ->
                 // the message he opened from its notification
                 val marked = opening?.message == m.id && opening.state is OpeningState.Here
@@ -163,7 +166,7 @@ private fun Chat(radio: Radio, view: DeskView, place: FeedPlace, bar: Dp, chosen
             // who is at work, where a chat shows who is typing; a tap slides up the live panel
             item(key = "working") { WorkingFoot(view.working, ticker) { radio.showLive(true) } }
         }
-        NeedsYouAway(view, list, Modifier.align(Alignment.TopCenter).padding(top = 8.dp)) { at -> scope.launch { list.animateScrollToItem(at, -list.layoutInfo.viewportSize.height / 3) } }
+        NeedsYouAway(view, list, header, Modifier.align(Alignment.TopCenter).padding(top = 8.dp)) { at -> scope.launch { list.animateScrollToItem(at, -list.layoutInfo.viewportSize.height / 3) } }
     }
 }
 
@@ -171,8 +174,8 @@ private fun Chat(radio: Radio, view: DeskView, place: FeedPlace, bar: Dp, chosen
 /// otherwise: how many, and each tap brings the nearest of them into view, those above what he is looking at
 /// before those below it.
 @Composable
-private fun NeedsYouAway(view: DeskView, list: LazyListState, modifier: Modifier, go: (Int) -> Unit) {
-    val waiting = remember(view.feed) { view.feed.indices.filter { view.feed[it].needsYou && view.feed[it].open } }
+private fun NeedsYouAway(view: DeskView, list: LazyListState, header: Int, modifier: Modifier, go: (Int) -> Unit) {
+    val waiting = remember(view.feed, header) { view.feed.indices.filter { view.feed[it].needsYou && view.feed[it].open }.map { it + header } }
     val away by remember(list, waiting, view.feed.size) {
         derivedStateOf {
             if (waiting.isEmpty()) emptyList()
@@ -180,7 +183,7 @@ private fun NeedsYouAway(view: DeskView, list: LazyListState, modifier: Modifier
                 val visible = list.layoutInfo.visibleItemsInfo
                 val top = visible.firstOrNull()?.index
                 val bottom = visible.lastOrNull()?.index
-                if (top == null || bottom == null || top >= view.feed.size) emptyList()
+                if (top == null || bottom == null || top >= view.feed.size + header) emptyList()
                 else waiting.filter { it < top }.asReversed() + waiting.filter { it > bottom }
             }
         }

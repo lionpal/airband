@@ -209,13 +209,13 @@ private fun team(radio: Radio, view: DeskView): DeskRoom? =
 
 /// One chip in the row of teams.
 @Composable
-private fun Chip(label: String, on: Boolean, dot: AgentState? = null, working: Boolean = false, colour: UByte? = null, badge: Pair<String, UByte?>? = null, unread: UInt = 0u, opens: Boolean = false, onTap: (() -> Unit)? = null) {
+private fun Chip(label: String, on: Boolean, dot: AgentState? = null, working: Boolean = false, colour: UByte? = null, badge: Pair<String, UByte?>? = null, agent: String? = null, unread: UInt = 0u, opens: Boolean = false, onTap: (() -> Unit)? = null) {
     Row(
         Modifier.heightIn(min = 40.dp).clip(CircleShape).background(if (on) Palette.ink else Palette.field).then(if (onTap != null) Modifier.clickable(onClick = onTap) else Modifier).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         if (dot != null) StateDot(dot, working)
-        if (badge != null) Badge(badge.first, badge.second, 20.dp)
+        if (badge != null) Badge(badge.first, badge.second, 20.dp, agent)
         Text(
             label, color = if (on) Palette.ground else Palette.ink, fontSize = 14.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1,
             modifier = Modifier.then(if (colour != null) Modifier.underline(Palette.team(colour)) else Modifier).padding(bottom = 3.dp),
@@ -253,8 +253,8 @@ private fun Teams(radio: Radio, view: DeskView) {
                     // the one he is looking at opens its own menu, as the core builds it
                     val agentMenu = view.agentMenu
                     if (view.focus.agent == a.id && agentMenu != null && agentMenu.agent == a.id) AgentMenu(radio, view, agentMenu) {
-                        Chip(short, on = true, dot = a.state, badge = a.badge to team.colour, unread = a.unread, opens = true)
-                    } else Chip(short, on = view.focus.agent == a.id, dot = a.state, badge = a.badge to team.colour, unread = a.unread) {
+                        Chip(short, agent = a.id, on = true, dot = a.state, badge = a.badge to team.colour, unread = a.unread, opens = true)
+                    } else Chip(short, agent = a.id, on = view.focus.agent == a.id, dot = a.state, badge = a.badge to team.colour, unread = a.unread) {
                         radio.look(room = team.id, agent = if (view.focus.agent == a.id) null else a.id)
                     }
                 }
@@ -366,7 +366,7 @@ private fun Unpaired(radio: Radio) {
 @Composable
 private fun Bar(radio: Radio, view: DeskView) {
     var typingOpen by radio::typingOpen
-    var draft by remember { mutableStateOf("") }
+    var draft by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     // the + panel: the way to attach, and the commands
     var showQuick by remember { mutableStateOf(false) }
     fun redraft(text: String) { draft = text; radio.typing(text, view.composer.agent) }
@@ -378,6 +378,13 @@ private fun Bar(radio: Radio, view: DeskView) {
         afterAllowed = null
     }
     val withMic = { then: () -> Unit -> if (allowed()) then() else { afterAllowed = then; ask.launch(Manifest.permission.RECORD_AUDIO) } }
+    LaunchedEffect(radio.returnedWords) {
+        if (radio.returnedWords.isNotBlank()) {
+            redraft(listOf(draft, radio.returnedWords).filter { it.isNotBlank() }.joinToString(" "))
+            radio.returnedWords = ""
+            typingOpen = true
+        }
+    }
     LaunchedEffect(radio.typeNow) { if (radio.typeNow) { radio.typeNow = false; typingOpen = true } }
     LaunchedEffect(view.mic) { if (view.mic != MicState.SHUT) typingOpen = false }
     // what he said before he moved to the keyboard, made out: after what he has typed since
@@ -442,7 +449,7 @@ private fun Bar(radio: Radio, view: DeskView) {
                     to.undo?.let { Text("· $it", color = Palette.soft, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1) }
                 }
             }
-            TypingRow(radio, view, draft, ::redraft, showQuick, { showQuick = !showQuick }, close = { showQuick = false; typingOpen = false }) {
+            TypingRow(radio, view, draft, ::redraft, showQuick, { showQuick = !showQuick }, talk = { withMic { showQuick = false; typingOpen = false; radio.talk() } }, close = { showQuick = false; typingOpen = false }) {
                 showQuick = false
                 // words nothing could take yet come back to where he typed them
                 radio.send(draft).also { redraft(it ?: "") }
@@ -450,6 +457,10 @@ private fun Bar(radio: Radio, view: DeskView) {
         } else {
             // while the panel is open it rests on the buttons: the line above them waits until it closes
             if (!showQuick) TalkingStatus(radio, view)
+            if (!showQuick && draft.isNotBlank()) {
+                Text(if (listening) "Tap \u2191 to add this to what you typed" else "What you typed is kept",
+                    color = Palette.soft, fontSize = 13.sp, modifier = Modifier.clickable(enabled = !listening) { typingOpen = true })
+            }
             // what the speaker does, once: a line of its own above the buttons, so it covers none of them
             if (speakerHint.first && !listening && !showQuick) SpeakerPop(speakerHint.second)
             Box(Modifier.fillMaxWidth()) {
@@ -494,10 +505,10 @@ private fun Bar(radio: Radio, view: DeskView) {
                     else if (listening) Box(Modifier.size(104.dp).clip(CircleShape).background(Palette.signal.copy(alpha = 0.25f)))
                     Box(
                         Modifier.size(88.dp).clip(CircleShape).background(if (listening) Palette.signal else if (waiting) Palette.raised else Palette.ink)
-                            .clickable(enabled = !waiting) { showQuick = false; if (listening) radio.talk() else withMic { radio.talk() } },
+                            .clickable(enabled = !waiting) { showQuick = false; if (listening && draft.isNotBlank()) { radio.recordToKeyboard(); typingOpen = true } else if (listening) radio.talk() else withMic { radio.talk() } },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(if (listening) Icons.Filled.ArrowUpward else Icons.Filled.Mic, if (listening) "Send what you said" else labelWords(ButtonWords.TALK), tint = if (waiting) Palette.soft else Palette.ground, modifier = Modifier.size(38.dp))
+                        Icon(if (listening) Icons.Filled.ArrowUpward else Icons.Filled.Mic, if (listening && draft.isNotBlank()) "Add to what you typed" else if (listening) "Send what you said" else labelWords(ButtonWords.TALK), tint = if (waiting) Palette.soft else Palette.ground, modifier = Modifier.size(38.dp))
                     }
                 }
                 Spacer(Modifier.weight(1f))
@@ -606,7 +617,7 @@ fun MicRing(readying: uniffi.airband_radio.Readying, width: Dp = 5.dp, modifier:
 /// While the keyboard is up, a small button over the far right puts it down.
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun TypingRow(radio: Radio, view: DeskView, draft: String, onDraft: (String) -> Unit, plusOpen: Boolean, plus: () -> Unit, close: () -> Unit, send: () -> String?) {
+private fun TypingRow(radio: Radio, view: DeskView, draft: String, onDraft: (String) -> Unit, plusOpen: Boolean, plus: () -> Unit, talk: () -> Unit, close: () -> Unit, send: () -> String?) {
     val focus = remember { FocusRequester() }
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     LaunchedEffect(Unit) { focus.requestFocus() }
@@ -646,9 +657,14 @@ private fun TypingRow(radio: Radio, view: DeskView, draft: String, onDraft: (Str
         }
     }
     // not over a list that is open above the box, or the + panel
-    if (keyboard && view.commands == null && view.mentions == null && !plusOpen) HideKeyboard(
+    if (keyboard && view.commands == null && view.mentions == null && !plusOpen) {
+        Box(Modifier.align(Alignment.TopEnd).padding(end = 66.dp).offset(y = -(44.dp + if (view.composer.sendTo != null) 44.dp else 10.dp)).size(44.dp).frosted(CircleShape).clickable(enabled = view.micOpens, onClick = talk), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.Mic, "Back to talking", tint = Palette.ink)
+        }
+        HideKeyboard(
         Modifier.align(Alignment.TopEnd).padding(end = 13.dp).offset(y = -(44.dp + if (view.composer.sendTo != null) 44.dp else 10.dp)),
     ) { focusManager.clearFocus() }
+    }
     }
 }
 

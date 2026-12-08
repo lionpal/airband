@@ -29,6 +29,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.LruCache
+import androidx.compose.material.icons.filled.Save
 import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
@@ -52,6 +53,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
@@ -112,6 +114,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.airband_radio.ChatFile
 import uniffi.airband_radio.ChatLink
@@ -273,6 +276,26 @@ private fun PictureViewer(radio: Radio, m: ChatMessage, start: String, close: ()
     val withMic = rememberWithMic(radio)
     // the picture shown, when it is a picture (not a video) the phone has a file of
     val shown = m.pictures.getOrNull(pages.currentPage)
+    val savePath = shown?.let { picture ->
+        picture.video?.let { (radio.view?.videos?.get(it.id) as? DeskVideo.Here)?.path }
+            ?: if (picture.video == null) pictureFile(radio, picture) else null
+    }
+    var saving by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val saveScope = androidx.compose.runtime.rememberCoroutineScope()
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+        val source = saving
+        saving = null
+        if (uri != null && source != null) saveScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    requireNotNull(context.contentResolver.openOutputStream(uri)).use { output ->
+                        File(source).inputStream().use { input -> input.copyTo(output) }
+                    }
+                }.isSuccess
+            }
+            if (!ok) radio.tell("The file could not be saved.", uniffi.airband_radio.NoteLevel.ERROR)
+        }
+    }
     val drawable = shown?.takeIf { it.video == null && (it.onPhone != null || radio.pictureFiles[it.id] != null) }
 
     /// The microphone or the keyboard: the picture in the tray as an upload (`drawn`, with his lines, when he drew),
@@ -304,6 +327,10 @@ private fun PictureViewer(radio: Radio, m: ChatMessage, start: String, close: ()
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.alpha(1f - away)) {
             ViewerTopBar(close) {
+                if (savePath != null) Box(Modifier.clickable {
+                    saving = savePath
+                    save.launch(File(savePath).name)
+                }) { ViewerGlyph(Icons.Filled.Save, "Save to device") }
                 if (drawable != null) Box(Modifier.clickable { marking = pictureFile(radio, drawable) }) { ViewerGlyph(Icons.Filled.Edit, "Draw") }
             }
         }
@@ -544,6 +571,21 @@ fun SentFiles(files: List<ChatFile>) {
 
 /// The files an agent sent him that have no picture (a PDF, a zip, a log), each a chip by its name and size. A tap
 /// fetches it from his computer, with a ring while it comes, and opens it on the phone; once fetched it opens at once.
+private fun pdfPreview(path: String): Bitmap? = runCatching {
+    android.os.ParcelFileDescriptor.open(File(path), android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { file ->
+        android.graphics.pdf.PdfRenderer(file).use { pdf ->
+            if (pdf.pageCount == 0) return null
+            pdf.openPage(0).use { page ->
+                val scale = 640.0 / maxOf(page.width, page.height, 1)
+                Bitmap.createBitmap(maxOf(1, (page.width * scale).toInt()), maxOf(1, (page.height * scale).toInt()), Bitmap.Config.ARGB_8888).also {
+                    it.eraseColor(android.graphics.Color.WHITE)
+                    page.render(it, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                }
+            }
+        }
+    }
+}.getOrNull()
+
 @Composable
 fun AgentFiles(radio: Radio, m: ChatMessage) {
     val context = LocalContext.current
@@ -568,6 +610,16 @@ fun AgentFiles(radio: Radio, m: ChatMessage) {
         m.files.forEach { f ->
             val id = f.id
             val fetching = id?.let { files?.get(it) }
+            if (id != null && f.name.endsWith(".pdf", ignoreCase = true) && f.bytes <= 20_000_000uL) {
+                LaunchedEffect(id) { if (fetching == null) radio.desk.openFile(m.id, f) }
+                (fetching as? DeskVideo.Here)?.path?.let { path ->
+                    val preview by produceState<Bitmap?>(null, path) {
+                        value = withContext(Dispatchers.IO) { pdfPreview(path) }
+                    }
+                    preview?.let { Image(it.asImageBitmap(), "Open " + f.name,
+                        Modifier.width(220.dp).clickable { show(path) }.aspectRatio(it.width.toFloat() / it.height)) }
+                }
+            }
             FileChip(
                 f.name, f.bytes,
                 Modifier.clickable(enabled = id != null) {

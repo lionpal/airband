@@ -104,6 +104,8 @@ fun AgentsPanel(radio: Radio, view: DeskView, openSettings: () -> Unit, pinned: 
     val close = { if (!pinned) radio.showAgents(false) }
     run {
         var asking by remember { mutableStateOf<Asking?>(null) }
+        var definedOpen by remember { mutableStateOf(false) }
+        if (definedOpen) DefinedAgentsDialog(radio) { definedOpen = false }
         var archivedOpen by remember { mutableStateOf(false) }
         var hiddenOpen by remember { mutableStateOf(false) }
         val focus = view.focus
@@ -128,6 +130,16 @@ fun AgentsPanel(radio: Radio, view: DeskView, openSettings: () -> Unit, pinned: 
                         AgentRow(radio, view, room, agent, on = focus.agent == agent.id, ask = { asking = it }, drag = drag, refused = { notMoved = it }) {
                             pick(room.id, if (focus.agent == agent.id) null else agent.id)
                         }
+                        view.workers.filter { it.under == agent.id }.forEach { worker ->
+                            AgentCard(radio, worker.agentCard, room.colour, Modifier.padding(start = 22.dp).clickable { pick(null, worker.id) })
+                        }
+                    }
+                }
+                view.workers.filter { it.under == null }.groupBy { it.lead }.forEach { (lead, workers) ->
+                    var expanded by remember(lead) { mutableStateOf(false) }
+                    MenuRow(null, lead + " (" + workers.size + ")", strong = true, on = false, inset = 0.dp) { expanded = !expanded }
+                    if (expanded) workers.forEach { worker ->
+                        AgentCard(radio, worker.agentCard, null, Modifier.padding(start = 22.dp).clickable { pick(null, worker.id) })
                     }
                 }
                 if (view.online) Row(
@@ -143,6 +155,7 @@ fun AgentsPanel(radio: Radio, view: DeskView, openSettings: () -> Unit, pinned: 
                 // the agents he hid, apart from the ones he put away: not followed at all, still running
                 PutAway("Hidden", view.hidden, hiddenOpen, top = 6.dp, focus.agent, { hiddenOpen = !hiddenOpen }, hiddenRadio = radio, ask = { asking = it }) { pick(null, it) }
             }
+            MenuRow(null, "Agents", strong = true, on = false, inset = 0.dp) { definedOpen = true }
             // Settings stays at the bottom, whatever the list above it is scrolled to
             Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.raised))
             Row(
@@ -168,7 +181,7 @@ fun AgentsPanel(radio: Radio, view: DeskView, openSettings: () -> Unit, pinned: 
 @OptIn(ExperimentalFoundationApi::class)
 private fun MenuRow(
     dot: AgentState?, title: String, strong: Boolean, on: Boolean, inset: Dp, reserve: Dp = 0.dp, colour: UByte? = null, badge: String? = null,
-    lead: String = "", engine: List<String> = emptyList(), doing: String? = null, onHold: (() -> Unit)? = null, onTap: () -> Unit,
+    avatar: (@Composable () -> Unit)? = null, lead: String = "", engine: List<String> = emptyList(), doing: String? = null, onHold: (() -> Unit)? = null, onTap: () -> Unit,
 ) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(14.dp)).background(if (on) Palette.card else Color.Transparent)
@@ -177,7 +190,7 @@ private fun MenuRow(
     ) {
         if (dot != null) StateDot(dot)
         // an agent's badge on its team's colour; a team's own row carries the colour as a small mark
-        if (colour != null && badge != null) Badge(badge, colour) else if (colour != null) Box(Modifier.size(10.dp).background(Palette.team(colour), RoundedCornerShape(3.dp)))
+        if (avatar != null) avatar() else if (colour != null && badge != null) Badge(badge, colour) else if (colour != null) Box(Modifier.size(10.dp).background(Palette.team(colour), RoundedCornerShape(3.dp)))
         Column(Modifier.weight(1f)) {
             Text(title, color = Palette.ink, fontSize = 17.sp, fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (lead.isNotEmpty() || engine.isNotEmpty() || doing != null) {
@@ -216,7 +229,6 @@ private fun TeamRow(radio: Radio, view: DeskView, room: DeskRoom, on: Boolean, o
 private fun AgentRow(radio: Radio, view: DeskView, room: DeskRoom, agent: DeskMember, on: Boolean, ask: (Asking) -> Unit, drag: AgentDrag, refused: (String) -> Unit, onTap: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val desk = radio.desk
-    val engine = listOf(agent.effort, if (agent.terminal) "terminal" else "").filter { it.isNotEmpty() }
     val doing = agent.takingOverLine ?: agent.doing
     // held, its menu; held and moved, it is dragged, and dropped on a team (or one of its agents) it joins that team
     Box(Modifier.dropOn(drag, "agent:" + agent.id, room.id).holdOrDrag(
@@ -231,8 +243,8 @@ private fun AgentRow(radio: Radio, view: DeskView, room: DeskRoom, agent: DeskMe
         onCancel = { drag.agent = null },
     )) {
         MenuRow(
-            agent.state, agent.callsign, strong = false, on = on, inset = 22.dp, reserve = agent.marksWidth(), colour = room.colour, badge = agent.badge,
-            lead = agent.model, engine = engine, doing = doing, onTap = onTap,
+            agent.state, agent.agentCard.name, strong = false, on = on, inset = 22.dp, reserve = agent.marksWidth(), colour = room.colour, badge = agent.badge,
+            avatar = { AgentAvatar(radio, agent.agentCard, room.colour) }, engine = listOf(agent.agentCard.line), doing = doing ?: agent.agentCard.workingOn, onTap = onTap,
         )
         // how far along its task list is (a tap for the list); which tool it is, and which computer it is on when there
         // are several; then its pin last, at the edge, away from the marks a tap on the row passes over
@@ -301,11 +313,13 @@ private fun PutAway(title: String, agents: List<uniffi.airband_radio.DeskArchive
 @Composable
 internal fun Ask(radio: Radio, asking: Asking, done: () -> Unit) {
     val desk = radio.desk
-    var name by remember(asking) {
+    val initialName by remember(asking) {
         mutableStateOf(when (asking) { is Asking.RenameTeam -> asking.room.name; is Asking.RenameAgent -> asking.agent.callsign; else -> "" })
     }
+    var value by remember(asking) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(initialName, androidx.compose.ui.text.TextRange(0, initialName.length))) }
+    val name = value.text
     val clipboard = LocalClipboardManager.current
-    val field = @Composable { OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("Name") }) }
+    val field = @Composable { OutlinedTextField(value, { value = it }, singleLine = true, label = { Text("Name") }) }
     val button = @Composable { label: String, colour: Color, act: () -> Unit -> TextButton({ done(); act() }) { Text(label, color = colour) } }
     val cancel = @Composable { TextButton(done) { Text("Cancel", color = Palette.soft) } }
     when (asking) {

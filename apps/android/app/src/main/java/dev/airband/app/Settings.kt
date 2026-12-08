@@ -220,6 +220,13 @@ private fun SettingsList(radio: Radio, open: (Page) -> Unit, scan: () -> Unit, c
             }
             view.stations.forEach { c ->
                 ComputerRow(c, forgets = !view.demo, pick = { radio.desk.setComputerPicture(c.id, it); radio.refresh() }) { forgetting = c }
+                if (!view.demo) view.links.firstOrNull { it.computer == c.id }?.let { link ->
+                    Text(link.line, color = if (link.down) Red else Palette.soft, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp))
+                    link.toOthers.forEach { other ->
+                        Text("To " + other.to + ": " + other.line, color = if (other.down) Red else Palette.soft,
+                            fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp))
+                    }
+                }
                 Line()
             }
             // the ways to pair another computer (`airband pair`), on a page of their own
