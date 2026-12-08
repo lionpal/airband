@@ -233,6 +233,8 @@ pub mod at {
         AgentAvatar: Get "/v1/radio/agent/avatar", crate::engine::AvatarQuery, Nothing => crate::engine::Avatar;
         /// The user gave an agent a picture, or took it away.
         SetAvatar: Post "/v1/radio/agent/avatar/set", Nothing, crate::engine::SetAvatar => Done;
+        /// An agent defined in memory run now, as if a trigger had fired (Run now, on its card).
+        RunAgent: Post "/v1/radio/agent/run", Nothing, crate::engine::RunNow => crate::engine::Ran;
         /// A chat with an agent that helps the user hand off one piece of ongoing work.
         NewAgent: Post "/v1/radio/agent/new", Nothing, crate::engine::NewAgent => crate::radio::Reply;
         /// Added within `airband.radio/9`: every client paired with this computer.
