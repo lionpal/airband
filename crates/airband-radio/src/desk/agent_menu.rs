@@ -1,6 +1,6 @@
 //! The menu at the top of one agent's own chat, in place of its Stop button: Stop, each of its settings with
 //! what it is now (a submenu to pick another), Rename, Move to another team, Take over, Archive, Hide and End;
-//! for one he put away, Unarchive; for one he hid, Show.
+//! for one he put away, Unarchive; for one he hid, Show, Archive and End when available.
 //! What it holds, what can be picked and what asks him first is all decided here (by the core's rules,
 //! `airband_core::settings`); the host only draws [`DeskAgentMenu`]. A setting is changed at once
 //! ([`Desk::set_setting`]) and never kept for later: while its computer is away the values are shown as last
@@ -111,7 +111,14 @@ fn note(changes: Changes, online: bool) -> Option<String> {
 /// The menu for `agent`, from what its computer says of it and its settings as last fetched.
 pub(super) fn menu(agent: &ChatAgent, can_stop: bool, settings: Option<&AgentSettings>, online: bool) -> DeskAgentMenu {
     if agent.hidden {
-        return DeskAgentMenu { agent: agent.id.clone(), items: vec![DeskMenuItem::Show], archived: false, hidden: true };
+        let mut items = vec![DeskMenuItem::Show];
+        if online {
+            items.push(DeskMenuItem::Archive);
+            if agent.ends {
+                items.push(DeskMenuItem::End);
+            }
+        }
+        return DeskAgentMenu { agent: agent.id.clone(), items, archived: false, hidden: true };
     }
     if agent.archived {
         return DeskAgentMenu { agent: agent.id.clone(), items: vec![DeskMenuItem::Unarchive], archived: true, hidden: false };
@@ -204,6 +211,14 @@ pub(super) fn due(shared: &Arc<Shared>) {
 
 #[uniffi::export]
 impl Desk {
+    /// The menu opened from a hidden row without changing which chat is on screen.
+    pub fn hidden_agent_menu(&self, agent: String) -> Option<DeskAgentMenu> {
+        let state = self.shared.state.lock().unwrap();
+        let computer = state.with_agent(&agent)?;
+        let a = computer.agents.iter().find(|a| a.id == agent && a.hidden)?;
+        Some(menu(a, false, None, computer.online))
+    }
+
     /// Change one of an agent's settings, now: `confirmed` once he said yes to the question the menu put first
     /// ([`DeskSettingChoice::asks_first`]). Fails with why, and is never kept to try later. Blocks: call it off
     /// the main thread.
@@ -228,6 +243,9 @@ impl Desk {
             let mut state = self.shared.state.lock().unwrap();
             for a in state.computers_mut().flat_map(|s| s.agents.iter_mut()).filter(|a| a.id == agent) {
                 a.archived = archived;
+                if archived {
+                    a.hidden = false;
+                }
             }
             if archived && state.focus.agent.as_deref() == Some(agent.as_str()) {
                 state.focus.agent = None;
@@ -326,9 +344,16 @@ mod tests {
     }
 
     #[test]
-    fn a_hidden_agents_menu_follows_it_again_and_nothing_else() {
+    fn a_hidden_agents_menu_can_archive_and_end_it_when_supported() {
         let m = menu(&ChatAgent { hidden: true, ..agent(false) }, true, Some(&settings(Changes::Live)), true);
-        assert_eq!((m.items, m.archived, m.hidden), (vec![DeskMenuItem::Show], false, true));
+        assert_eq!((m.items, m.archived, m.hidden), (vec![DeskMenuItem::Show, DeskMenuItem::Archive, DeskMenuItem::End], false, true));
+    }
+
+    #[test]
+    fn hidden_agents_keep_their_online_and_end_capability_checks() {
+        let a = ChatAgent { hidden: true, ends: false, ..agent(false) };
+        assert_eq!(menu(&a, false, None, true).items, [DeskMenuItem::Show, DeskMenuItem::Archive]);
+        assert_eq!(menu(&a, false, None, false).items, [DeskMenuItem::Show]);
     }
 
     /// He took over one he had started in a terminal: its settings were fetched as one he only watched ("Take

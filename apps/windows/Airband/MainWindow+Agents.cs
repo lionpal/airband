@@ -365,7 +365,9 @@ public sealed partial class MainWindow
             var again = new MenuFlyoutItem { Text = back, Icon = new FontIcon { Glyph = glyph } };
             again.Click += (_, _) => bring(id);
             menu.Items.Add(again);
-            item.ContextFlyout = menu;
+            item.ContextFlyout = list == hiddenItem
+                ? Live(() => radio.Desk.HiddenAgentMenu(id) is { } hidden ? Actions.ChatMenu(hidden) : null)
+                : menu;
             list.MenuItems.Add(item);
         }
         return shape;

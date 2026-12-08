@@ -230,15 +230,19 @@ private fun Chip(label: String, on: Boolean, dot: AgentState? = null, working: B
 @Composable
 private fun Teams(radio: Radio, view: DeskView) {
     val team = team(radio, view)
+    val hiddenMenu = view.agentMenu?.takeIf { it.hidden }
     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (team != null) Box(Modifier.padding(start = 8.dp, end = 6.dp)) {
+        if (team != null || hiddenMenu != null) Box(Modifier.padding(start = 8.dp, end = 6.dp)) {
             Box(Modifier.size(40.dp).clip(CircleShape).background(Palette.field).clickable { radio.look() }, contentAlignment = Alignment.Center) {
                 Icon(Icons.Filled.ChevronLeft, "All teams", tint = Palette.ink)
             }
             Unread(view.unreadElsewhere, Modifier.align(Alignment.TopEnd).offset(5.dp, (-4).dp))
         }
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = if (team != null) 0.dp else 8.dp, end = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (team != null) {
+            if (hiddenMenu != null) {
+                val hidden = view.hidden.firstOrNull { it.id == hiddenMenu.agent }
+                AgentMenu(radio, view, hiddenMenu) { Chip(hidden?.callsign ?: hiddenMenu.agent, on = true, opens = true) }
+            } else if (team != null) {
                 // looked at itself, the team's chip opens its menu (Rename, its colour, a new agent in it)
                 val teamMenu = view.teamMenu
                 if (view.focus.agent == null && teamMenu != null && teamMenu.room == team.id) TeamMenu(radio, view, teamMenu, team) {

@@ -108,8 +108,8 @@ extension RadioModel {
         tell("It did not move.") { try self.desk.moveToComputer(agent: agent.id, computer: computer.id, workspace: workspace) }
     }
 
-    func end(_ agent: DeskMember) {
-        tell("It did not end.", { try self.desk.endAgent(agent: agent.id) }) { if self.only == agent.id { self.look(room: self.room) } }
+    func end(_ id: String) {
+        tell("It did not end.", { try self.desk.endAgent(agent: id) }) { if self.only == id { self.look(room: self.room) } }
     }
 
     /// Open the New agent card, filled from `room` (a team's [`DeskRoom.id`]) when he is in one.

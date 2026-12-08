@@ -193,7 +193,7 @@ struct Teams {
 
   build() {
     Row() {
-      if (this.team() !== null) {
+      if (this.team() !== null || this.view?.agentMenu?.hidden) {
         Stack({ alignContent: Alignment.TopEnd }) {
           Stack() {
             Glyph($r('app.media.ic_chevron_left'), 22, Palette.ink)
@@ -210,7 +210,11 @@ struct Teams {
       }
       Scroll(this.scroller) {
         Row({ space: 6 }) {
-          if (this.team() !== null) {
+          if (this.view!.agentMenu?.hidden) {
+            AgentMenuButton({ radio: this.radio, view: this.view, menu: this.view!.agentMenu, chip: 'chip:agent:' + this.view!.agentMenu!.agent }) {
+              Chip({ label: this.view!.hidden.find(a => a.id === this.view!.agentMenu!.agent)?.callsign ?? this.view!.agentMenu!.agent, on: true, opens: true })
+            }
+          } else if (this.team() !== null) {
             // looked at itself, the team's chip opens its menu (Rename, its colour, a new agent in it)
             if (this.view!.focus.agent === null && this.view!.teamMenu !== null &&
               this.view!.teamMenu.room == this.team()!.id) {

@@ -195,7 +195,11 @@ impl Inner {
     /// as it is now, so it is still listed for him once it has ended. False when there is no such agent.
     pub(in crate::tower) fn archive(&mut self, id: &str, archived: bool) -> bool {
         let snapshot = self.find(id).map(|s| super::sessions::Archived { id: id.to_string(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), model: s.model.clone() });
+        let snapshot = snapshot.or_else(|| self.hidden.iter().find(|a| archived && a.id == id).cloned());
         let known = snapshot.is_some() || self.archived.iter().any(|a| a.id == id);
+        if archived {
+            self.hidden.retain(|a| a.id != id);
+        }
         self.archived.retain(|a| a.id != id);
         if let Some(s) = self.session(id) {
             s.archived = archived;

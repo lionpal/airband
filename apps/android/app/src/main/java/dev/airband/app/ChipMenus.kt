@@ -195,7 +195,7 @@ fun AgentMenu(radio: Radio, view: DeskView, menu: DeskAgentMenu, chip: @Composab
                     is DeskMenuItem.Unarchive -> MenuItem(words.unarchive, Icons.Outlined.Unarchive) { close(); radio.call("It was not unarchived.") { desk.archiveAgent(menu.agent, false) } }
                     is DeskMenuItem.Hide -> MenuItem(words.hide, Icons.Outlined.VisibilityOff) { close(); radio.call("It was not hidden.") { desk.hideAgent(menu.agent, true) } }
                     is DeskMenuItem.Show -> MenuItem(words.show, Icons.Outlined.Visibility) { close(); radio.call("It was not shown.") { desk.hideAgent(menu.agent, false) } }
-                    is DeskMenuItem.End -> MenuItem(words.end, Icons.Outlined.HighlightOff, colour = Red) { close(); agent?.let { asking = Asking.End(it) } }
+                    is DeskMenuItem.End -> MenuItem(words.end, Icons.Outlined.HighlightOff, colour = Red) { close(); asking = Asking.End(menu.agent, agent?.callsign ?: view.hidden.firstOrNull { it.id == menu.agent }?.callsign ?: menu.agent) }
                 }
             }
         }

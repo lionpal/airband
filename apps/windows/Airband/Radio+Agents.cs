@@ -66,11 +66,11 @@ sealed partial class Radio
     public void Hide(string agent, bool hidden) =>
         Tell(hidden ? "It was not hidden." : "It was not shown again.", () => Desk.HideAgent(agent, hidden));
 
-    public void End(DeskMember agent) => Ask<bool>("It did not end.", () => { Desk.EndAgent(agent.Id); return true; }, (done, wrong) =>
+    public void End(string id) => Ask<bool>("It did not end.", () => { Desk.EndAgent(id); return true; }, (done, wrong) =>
     {
         if (wrong != null) Problem?.Invoke(wrong);
         // its chat is gone with it: back to its team
-        else if (View?.Focus.Agent == agent.Id) Look(View.Focus.Room);
+        else if (View?.Focus.Agent == id) Look(View.Focus.Room);
     });
 
     public void GiveBack(string agent, Action<DeskGivenBack> then) => Ask("It was not given back.", () => Desk.GiveBack(agent), (given, wrong) =>
