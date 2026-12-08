@@ -95,6 +95,10 @@ pub(super) enum Found {
 pub(super) fn find(inner: &Inner, named: &str) -> Found {
     use airband_core::routing::{self, Listed};
     let named = named.trim().to_lowercase();
+    // an agent defined in memory, by its name there: the session it runs in, whatever that is called
+    if let Some(id) = inner.engine_names.get(&named).filter(|id| inner.sessions.iter().any(|s| s.agent.id == **id)) {
+        return Found::Agent(id.clone());
+    }
     let listed: Vec<Listed> = inner.sessions.iter().map(|s| Listed { id: s.agent.id.clone(), team: s.team.as_str().to_string(), shown: inner.called(s).shown, callsign: s.callsign.clone() }).collect();
     let names = |ids: &[&Listed]| ids.iter().map(|l| l.shown.clone()).collect::<Vec<_>>();
     match routing::agent_called(&listed, &named) {

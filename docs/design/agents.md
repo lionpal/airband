@@ -123,6 +123,11 @@ keyboard, and the answer to anything the user wrote to the worker themselves. Th
 user as any agent's do. Every agent has the two implicit triggers, so any agent can be a lead, and a lead can
 report to another.
 
+Agents reach each other by the names in their files: `send_to_agent` to `watchdog` reaches the session the agent
+`watchdog` runs in on that computer, whatever the session is called, before any callsign or team of that name.
+So a worker reaches its lead, and the lead its workers, by the names the user gave them, even after a lead is
+renamed and starts a new session. On another computer, name the computer too (`mini/watchdog`).
+
 Fixed, whatever a charter says:
 - only the user's Allow on a card lets a version of an agent's file run, and a changed file waits for it again;
 - another agent's words are the user's approval only where the user's own charter for that agent says so; and

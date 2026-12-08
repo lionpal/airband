@@ -406,3 +406,19 @@ async fn his_phone_lists_an_agent_with_its_purpose_and_card_shows_its_file_and_n
     assert_eq!(app.read().log.iter().filter(|e| e.permit.is_some()).count(), cards, "no card was put to him for his own change");
     assert!(!std::fs::read_to_string(app.engine.dir().join("agents/watchdog.md")).unwrap().contains("paused"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_defined_in_memory_is_reached_by_its_name_there_whatever_its_session_is_called() {
+    let (app, ways) = tower("engine-named", serde_json::json!({ "peers_on": true }));
+    let lead = agent(&app, "a1");
+    agent(&app, "a2");
+    write(&app, "agents/watchdog.md", &file("watchdog", &lead, "", "You lead.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "watchdog", AgentState::Here).await;
+    assert_ne!(lead, "watchdog", "its session is called something else");
+    let ask = |to: &str| airband_core::peer::local::Send { from: airband_core::peer::local::Sender { held: None, agent: Some("a2".into()), ancestors: Vec::new() }, to: airband_core::peer::Address::anywhere(to), text: "Which list goes out tonight?".into(), thread: None, start: false, files: Vec::new(), reason: None, secret: false };
+    let sent = crate::tower::peers::outbound::send(&app, ask("watchdog")).await;
+    assert_eq!(sent.note.refused, None, "{sent:?}");
+    let given = until(|| ways.0.lock().unwrap().iter().find(|(id, words)| id == "a1" && words.contains("Which list goes out tonight?")).cloned()).await;
+    assert_eq!(given.0, "a1");
+}

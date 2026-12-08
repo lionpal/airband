@@ -292,10 +292,14 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
             Some((a.agent.clone()?, Reporting { worker: a.name.clone(), lead }))
         })
         .collect();
+    let engine_names: HashMap<String, String> = listed.iter().filter(|a| a.state == AgentState::Here).filter_map(|a| Some((a.name.to_lowercase(), a.agent.clone()?))).collect();
     {
         let mut inner = app.change();
         if inner.reporting != reporting {
             inner.reporting = reporting;
+        }
+        if inner.engine_names != engine_names {
+            inner.engine_names = engine_names;
         }
     }
     app.engine.with(|k| {
