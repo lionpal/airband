@@ -261,6 +261,8 @@ pub struct DeskView {
     pub archived: Vec<DeskArchived>,
     /// The agents he hid: not followed at all, listed apart from the ones he put away, for him to follow again.
     pub hidden: Vec<DeskArchived>,
+    /// How the phone reaches each of his computers ([`DeskLink`]).
+    pub links: Vec<DeskLink>,
     /// The workers of agent teams, each under its lead in the agents list (closed until he opens it), parents
     /// before their own workers. Out of the chips and the chats of everyone and the teams.
     pub workers: Vec<DeskReport>,
@@ -648,6 +650,17 @@ pub struct DeskRecent {
 pub enum DeskTeamPick {
     Room { room: String },
     New { name: String },
+}
+
+/// How the phone reaches one of his computers, in words for under its name in Settings: straight on his own
+/// network, through the relay, or not at all and for how long.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskLink {
+    /// The computer, by [`DeskComputer::id`].
+    pub computer: String,
+    pub line: String,
+    /// It is not answering.
+    pub down: bool,
 }
 
 /// One paired computer: what every call that names a computer takes (`id`), and what it is called to him.

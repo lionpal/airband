@@ -2738,3 +2738,14 @@ fn a_hidden_agent_opened_has_its_menu() {
     assert_eq!(menu.agent, "backoffice login fix");
     assert_eq!(menu.items, [super::agent_menu::DeskMenuItem::Show]);
 }
+
+/// Under each computer in Settings: how the phone reaches it, or how long it has not answered.
+#[test]
+fn each_computer_says_how_the_phone_reaches_it() {
+    use super::view::link_line;
+    assert_eq!(link_line("m".into(), true, true, None).line, "Reached directly, on your network");
+    assert_eq!(link_line("m".into(), true, false, None).line, "Reached through the relay");
+    let down = link_line("m".into(), false, false, Some(600));
+    assert_eq!((down.line.as_str(), down.down), ("Not answering for 10 min", true));
+    assert!(!link_line("m".into(), false, false, None).down, "not reached yet is not down");
+}
