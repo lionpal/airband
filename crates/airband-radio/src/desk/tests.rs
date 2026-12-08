@@ -2760,3 +2760,24 @@ fn each_computer_says_how_its_calls_to_the_others_go() {
     assert_eq!((down.line.as_str(), down.down), ("not getting through: it did not answer in time", true));
     assert_eq!(peer_line(&link(None, None, None)).line, "not called yet");
 }
+
+/// Two of his agents on one computer talk: each one's chat has both sides, what it said and what the other
+/// said to it; a third agent's chat has neither.
+#[test]
+fn a_conversation_between_two_agents_shows_in_each_ones_chat() {
+    let mut ask = msg("ask", 1, "pc astra", "airband", false);
+    ask.to_agents = vec!["airband android".into()];
+    let mut answer = msg("answer", 2, "airband android", "airband", false);
+    answer.to_agents = vec!["pc astra".into()];
+    let mut state = State::default();
+    state.computers.push(station("pc", 1, &[("pc astra", "airband"), ("airband android", "airband"), ("other one", "airband")], vec![ask, answer]));
+    state.computers[0].settle_rooms();
+    let desk = desk_of(state);
+    let ids = |v: &DeskView| v.feed.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+    for who in ["pc astra", "airband android"] {
+        desk.look(None, Some(who.into()));
+        assert_eq!(ids(&desk.view()), ["ask", "answer"], "{who}'s chat");
+    }
+    desk.look(None, Some("other one".into()));
+    assert!(ids(&desk.view()).is_empty(), "a third agent's chat shows their conversation");
+}
