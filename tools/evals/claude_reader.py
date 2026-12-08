@@ -17,14 +17,18 @@ def main():
     p.add_argument("--cost-log", required=True)
     p.add_argument("--real-home", required=True)
     a = p.parse_args()
+    # UTF-8 both ways, as the tower writes and reads it: on Windows the default is the old code page, which
+    # cannot read a closing curly quote
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")
     prompt = sys.stdin.read()
     env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR",)}
     # his own home, for his login only; the tower's own calls never report to a tower
-    env.update(HOME=a.real_home, AIRBAND_INTERNAL="1")
+    env.update(HOME=a.real_home, USERPROFILE=a.real_home, AIRBAND_INTERNAL="1")
     with tempfile.TemporaryDirectory(prefix="airband-eval-reader-") as cwd:
         r = subprocess.run(["claude", "-p", "--model", a.model, "--setting-sources", "", "--no-session-persistence", "--strict-mcp-config",
                             "--tools", "", "--system-prompt", BRIEF, "--output-format", "json"],
-                           input=prompt, capture_output=True, text=True, cwd=cwd, env=env, timeout=180)
+                           input=prompt, capture_output=True, text=True, encoding="utf-8", cwd=cwd, env=env, timeout=180)
     try:
         out = json.loads(r.stdout)
     except json.JSONDecodeError:

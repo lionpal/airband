@@ -34,12 +34,12 @@ REAL_HOME = os.path.expanduser("~")
 def read_jsonl(path):
     if not os.path.exists(path):
         return []
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return [json.loads(line) for line in f if line.strip()]
 
 
 def append(path, row):
-    with open(path, "a") as f:
+    with open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps(row) + "\n")
 
 
@@ -78,7 +78,8 @@ def generate(a):
         json.dump({"token": "eval-own", "radio_token": "eval-radio", "relay": None, "lan": False,
                    "summarizer": {"kind": "command", "offer": "own", "argv": reader}}, f)
     env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR",)}
-    env.update(HOME=home)
+    # airband on Windows finds its home by USERPROFILE before HOME
+    env.update(HOME=home, USERPROFILE=home)
     try:
         made(a, env, work, responses, log, done)
     finally:
@@ -93,8 +94,8 @@ def made(a, env, work, responses, log, done):
                 continue
             if spent(log) >= a.budget_usd:
                 sys.exit(f"stopped: {a.condition} has spent ${spent(log):.2f} of its ${a.budget_usd:.2f}")
-            ask = json.dumps({"message": c["message"], "asked": c.get("asked")})
-            r = subprocess.run([a.airband, "triage", "--json"], input=ask, capture_output=True, text=True, env=env, cwd=work, timeout=300)
+            ask = json.dumps({"message": c["message"], "asked": c.get("asked"), "peer": c.get("peer", False)})
+            r = subprocess.run([a.airband, "triage", "--json"], input=ask, capture_output=True, text=True, encoding="utf-8", env=env, cwd=work, timeout=300)
             row = {"case_id": c["id"], "trial": trial, "condition": a.condition, "model": SUMMARY_MODEL, "build": a.airband}
             try:
                 row.update(json.loads(r.stdout))
@@ -105,7 +106,7 @@ def made(a, env, work, responses, log, done):
 
 
 def judged_block():
-    text = open(RUBRIC).read()
+    text = open(RUBRIC, encoding="utf-8").read()
     return text.split("<!-- judge:begin -->")[1].split("<!-- judge:end -->")[0].strip()
 
 
@@ -172,7 +173,7 @@ def ask_judge(prompt, log):
     with tempfile.TemporaryDirectory(prefix="airband-eval-judge-") as cwd:
         r = subprocess.run(["claude", "-p", "--model", JUDGE_MODEL, "--setting-sources", "", "--no-session-persistence", "--strict-mcp-config", "--tools", "",
                             "--system-prompt", "You grade answers strictly against a rubric. Reply with the JSON asked for and nothing else.", "--output-format", "json"],
-                           input=prompt, capture_output=True, text=True, cwd=cwd, env=env, timeout=300)
+                           input=prompt, capture_output=True, text=True, encoding="utf-8", cwd=cwd, env=env, timeout=300)
     try:
         out = json.loads(r.stdout)
     except json.JSONDecodeError:

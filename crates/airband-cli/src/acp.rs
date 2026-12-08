@@ -339,7 +339,7 @@ fn set(held: &Held, session: &str, settings: &Settings, category: &str, value: &
 fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut settings: Settings) {
     // changes asked and not yet answered: the request, the kind and value, and where the answer goes
     let mut changing: Vec<(u64, String, String, std::sync::mpsc::Sender<crate::hold::Answer>)> = Vec::new();
-    let (mut waiting, mut running, mut said, mut next_id) = (VecDeque::<(String, String)>::new(), None::<u64>, String::new(), 10u64);
+    let (mut waiting, mut running, mut said, mut next_id) = (VecDeque::<(String, String)>::new(), None::<u64>, Words::default(), 10u64);
     let mut early: VecDeque<Msg> = early.into_iter().map(Msg::Tell).collect();
     let record = Record::of(held, me, session);
     // where the record stood as the running turn began, and a turn ended by the protocol and not yet by the record
@@ -423,7 +423,7 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
                     // failed never got going there, and is over now.
                     (None, done) if done.as_u64().is_some() && done.as_u64() == running => {
                         running = None;
-                        let text = std::mem::take(&mut said);
+                        let text = said.take();
                         let by_protocol = match (text.trim(), v.get("error")) {
                             ("", Some(e)) => Event::Stopped { why: Some(e["message"].as_str().unwrap_or("the agent gave no reason").to_string()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None, resets: None },
                             ("", None) => Event::Stopped { why: None, ended: None, failure: None, resets: None },
@@ -461,7 +461,7 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
             && let Some((text, receipt)) = waiting.pop_front() {
                 next_id += 1;
                 running = Some(next_id);
-                said.clear();
+                said = Words::default();
                 // where its tool's record stands as the turn begins: the turn is read from after here
                 mark = record.as_ref().and_then(|r| r.of.mark());
                 send(held, json!({ "jsonrpc": "2.0", "id": next_id, "method": "session/prompt", "params": { "sessionId": session, "prompt": [{ "type": "text", "text": text }] } }));
@@ -476,19 +476,47 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
     }
 }
 
+/// What a turn says, as it goes: the words it wrote after its last step. What an agent writes before a step is
+/// what it is about to do, a note on the way (Codex writes several a turn), not what it has to tell him; and his
+/// summary of a turn read from all of them takes a plan given on the way for where the turn ended. The words
+/// before the last step are what it said only when it wrote nothing after it. The same words a tool that
+/// reports through its hooks gives for a turn: the last thing it wrote.
+#[derive(Default)]
+struct Words {
+    now: String,
+    before: String,
+}
+
+impl Words {
+    fn push(&mut self, text: &str) {
+        self.now.push_str(text);
+    }
+    /// It takes a step: what it wrote so far was on the way.
+    fn step(&mut self) {
+        if !self.now.trim().is_empty() {
+            self.before = std::mem::take(&mut self.now);
+        }
+    }
+    /// What the turn said, taken: what it wrote after its last step, or before it when nothing came after.
+    fn take(&mut self) -> String {
+        let (now, before) = (std::mem::take(&mut self.now), std::mem::take(&mut self.before));
+        if now.trim().is_empty() { before } else { now }
+    }
+}
+
 /// A turn ended before the agent said it was done: its words so far, or a stop.
-fn cut_short(said: &mut String) -> Event {
-    match std::mem::take(said).trim() {
+fn cut_short(said: &mut Words) -> Event {
+    match said.take().trim() {
         "" => Event::Stopped { why: None, ended: None, failure: None, resets: None },
         text => Event::Said { text: text.to_string(), kind: None, turn: None },
     }
 }
 
 /// Part of a turn as it goes: words of what it says, or a step it is taking.
-fn on_update(update: &Value, said: &mut String, me: &Agent) {
+fn on_update(update: &Value, said: &mut Words, me: &Agent) {
     match update["sessionUpdate"].as_str() {
         Some("agent_message_chunk") => match serde_json::from_value::<Block>(update["content"].clone()) {
-            Ok(Block::Text { text }) => said.push_str(&text),
+            Ok(Block::Text { text }) => said.push(&text),
             Ok(block) => {
                 if let Some(sent) = sent_of(block) {
                     send_to_him(me, sent);
@@ -498,10 +526,7 @@ fn on_update(update: &Value, said: &mut String, me: &Agent) {
         },
         // what it is doing right now, in the agent's own few words for the step
         Some("tool_call") => {
-            // what it writes after a step is a new paragraph of what it says
-            if !said.trim_end().is_empty() && !said.ends_with("\n\n") {
-                *said = format!("{}\n\n", said.trim_end());
-            }
+            said.step();
             if let Some(title) = update["title"].as_str().filter(|t| !t.trim().is_empty()) {
                 post(me, Event::Activity { text: airband_core::prose::clip(title, crate::tower::DOING_LONGEST) });
             }
@@ -977,10 +1002,33 @@ mod tests {
 
     #[test]
     fn a_turn_ended_part_way_keeps_its_words_or_says_it_stopped() {
-        let mut said = " Half the refunds are sent ".to_string();
+        let mut said = Words::default();
+        said.push(" Half the refunds are sent ");
         assert_eq!(cut_short(&mut said), Event::Said { text: "Half the refunds are sent".into(), kind: None, turn: None });
-        assert!(said.is_empty());
         assert_eq!(cut_short(&mut said), Event::Stopped { why: None, ended: None, failure: None, resets: None });
+    }
+
+    /// pc astra, a Codex agent airband holds, wrote six notes on the way and then its answer: his summary was
+    /// made from all seven, and took a note on the way ("the installed tower is still on the earlier
+    /// behavior") for where it ended. What the turn says is what it wrote after its last step.
+    #[test]
+    fn a_turn_says_what_it_wrote_after_its_last_step_and_not_its_notes_on_the_way() {
+        let me = crate::adapters::agent_with("a", "codex");
+        let mut said = Words::default();
+        let text = |t: &str| json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": t } });
+        let step = json!({ "sessionUpdate": "tool_call", "title": "" });
+        for u in [text("I'll read the logs."), step.clone(), text("The test build is still running."), step.clone(), text("The fix is on main. "), text("The Mac tower needs a build; I sent that to MBP Astra.")] {
+            on_update(&u, &mut said, &me);
+        }
+        assert_eq!(said.take(), "The fix is on main. The Mac tower needs a build; I sent that to MBP Astra.");
+        // a turn that ended on a step says what it wrote before that step
+        for u in [text("Checking."), step.clone(), text("Found it: the cache was stale."), step.clone()] {
+            on_update(&u, &mut said, &me);
+        }
+        assert_eq!(said.take(), "Found it: the cache was stale.");
+        // and a turn that only took steps said nothing
+        on_update(&step, &mut said, &me);
+        assert_eq!(said.take(), "");
     }
 
     #[test]
