@@ -350,6 +350,28 @@ async fn what_an_agent_ends_a_run_with_is_its_record_and_reaches_him_only_when_i
     assert!(unheard("r2"));
 }
 
+/// A lead whose file was renamed after its session was bound to it (the Mac mini's watchdog, once "storewatchdog
+/// lead") is known by its new name: its workers report to that name, and set_worker from its session is taken as
+/// that lead's, not refused as from an agent no longer defined.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lead_whose_file_was_renamed_still_manages_its_workers_under_its_new_name() {
+    use airband_core::engine::{SetWorker, WorkerSet};
+    let (app, _ways) = tower("engine-renamed", serde_json::json!({}));
+    let lead = agent(&app, "l9");
+    let from = || Some(airband_core::peer::local::Sender { agent: Some("l9".into()), ..Default::default() });
+    write(&app, "agents/lead.md", &file("storewatchdog lead", &lead, "manages = true\n", "You run the shop's team.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "storewatchdog lead", AgentState::Here).await;
+    // renamed in its file, the same session: allowed again, and bound under the new name too
+    write(&app, "agents/lead.md", &file("watchdog", &lead, "manages = true\n", "You run the shop's team.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "watchdog", AgentState::Here).await;
+    let worker = Some("+++\nname = \"research\"\nsession = \"fresh\"\nreports_to = \"watchdog\"\n[[when]]\nevery = 60\n+++\nYou research.\n".to_string());
+    let set = workers::set(&app, SetWorker { name: "research".into(), file: worker, from: from() }).await;
+    assert_eq!(set, WorkerSet::Done { path: "agents/research.md".into() }, "taken as the lead's under its new name");
+    assert!(app.read().log.iter().any(|e| e.full.contains("watchdog made research")), "his chat names it as it is now");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lead_that_manages_others_makes_and_retires_its_own_workers_and_nothing_else_without_his_card() {
     use airband_core::engine::{SetWorker, WorkerSet};
