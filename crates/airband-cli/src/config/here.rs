@@ -13,6 +13,18 @@ pub(crate) fn lan_addrs() -> Vec<std::net::Ipv4Addr> {
         .collect()
 }
 
+/// This computer's own networks, each as its address and netmask there: what a call to another computer orders
+/// that one's addresses by (`peers::outbound::ranked`).
+pub(crate) fn own_nets() -> Vec<(std::net::Ipv4Addr, std::net::Ipv4Addr)> {
+    interfaces()
+        .into_iter()
+        .filter_map(|i| match i.addr {
+            if_addrs::IfAddr::V4(a) if !a.ip.is_loopback() => Some((a.ip, a.netmask)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// This machine's network interfaces as the system gives them. None, said in the log, when it gives none.
 fn interfaces() -> Vec<if_addrs::Interface> {
     if_addrs::get_if_addrs().unwrap_or_else(|e| {

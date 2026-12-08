@@ -123,3 +123,25 @@ async fn the_link_says_how_the_last_call_went_and_why_one_did_not() {
     assert_eq!(feed["links"][0]["reachable"], false);
     assert_eq!(feed["links"][0]["way"], "direct");
 }
+
+/// The order another computer's addresses are tried in: its address on this computer's own network first, then
+/// its other private ones, and its overlay address (Tailscale's range) last, and not at all from a computer with
+/// none of its own, where it never answers. The one that answered last goes first, whatever it is.
+#[test]
+fn its_address_on_this_computers_network_is_tried_first_and_an_overlay_one_only_from_the_overlay() {
+    use std::net::Ipv4Addr;
+    let card: Vec<String> = ["http://100.80.149.74:7373", "http://10.0.0.9:7373", "http://192.168.1.193:7373"].map(String::from).to_vec();
+    let home = (Ipv4Addr::new(192, 168, 1, 61), Ipv4Addr::new(255, 255, 255, 0));
+    let tailnet = (Ipv4Addr::new(100, 101, 2, 3), Ipv4Addr::new(255, 192, 0, 0));
+    // on his home network, with no overlay address: home first, the other private one, and no overlay
+    assert_eq!(outbound::ranked(&card, &[home], None), ["http://192.168.1.193:7373", "http://10.0.0.9:7373"]);
+    // on the overlay too: it comes last
+    assert_eq!(outbound::ranked(&card, &[home, tailnet], None), ["http://192.168.1.193:7373", "http://10.0.0.9:7373", "http://100.80.149.74:7373"]);
+    // away from home, on the overlay alone: neither private one is on its network, and the overlay is still last
+    assert_eq!(outbound::ranked(&card, &[tailnet], None), ["http://10.0.0.9:7373", "http://192.168.1.193:7373", "http://100.80.149.74:7373"]);
+    // the one that answered last goes first
+    assert_eq!(outbound::ranked(&card, &[home, tailnet], Some("http://100.80.149.74:7373"))[0], "http://100.80.149.74:7373");
+    // a name, not an address, is kept, after the private ones
+    let named = vec!["http://pc.local:7373".to_string(), "http://192.168.1.193:7373".to_string()];
+    assert_eq!(outbound::ranked(&named, &[home], None), ["http://192.168.1.193:7373", "http://pc.local:7373"]);
+}

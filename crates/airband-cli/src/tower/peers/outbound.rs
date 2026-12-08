@@ -31,10 +31,15 @@ pub(super) struct Direct {
     pub(super) addrs: Vec<String>,
     /// When none of them could be reached: the relay alone is tried for a while after.
     pub(super) failed: Option<std::time::Instant>,
+    /// The address that answered last: tried first.
+    pub(super) last: Option<String>,
+    /// The addresses that did not answer when last tried, said in the log once until one answers again.
+    pub(super) down: std::collections::HashSet<String>,
 }
 
-/// How quickly an address on his network that is not there is given up on.
-const DIRECT_CONNECT: Duration = Duration::from_millis(700);
+/// How quickly an address on his network that is not there is given up on: long enough for a computer under
+/// heavy load to connect across his own network.
+const DIRECT_CONNECT: Duration = Duration::from_millis(1500);
 /// How long the relay alone is tried after none of a computer's addresses on his networks could be reached.
 const DIRECT_AGAIN: Duration = Duration::from_secs(60);
 
@@ -43,7 +48,8 @@ pub(super) fn learned(app: &App, pair: &str, addrs: Vec<String>) {
     app.peers.with(|st| {
         let known = st.direct.entry(pair.to_string()).or_default();
         if known.addrs != addrs {
-            *known = Direct { addrs, failed: None };
+            let last = known.last.take().filter(|l| addrs.contains(l));
+            *known = Direct { addrs, last, ..Direct::default() };
         }
     });
 }
@@ -97,6 +103,36 @@ fn went(app: &App, to: &config::Peer, got: &Result<(u16, Value), NotCalled>, way
     }
 }
 
+/// The order another computer's addresses are tried in, from this one: the one that answered last; then those on
+/// a network this computer is on itself; other private ones; anything else; and an address on a private network
+/// laid over the internet (100.64.0.0/10) last, and only when this computer has one there too: from one that has
+/// none it never answers. Two computers on one network reach each other there, not through the overlay.
+pub(super) fn ranked(addrs: &[String], own: &[(std::net::Ipv4Addr, std::net::Ipv4Addr)], last: Option<&str>) -> Vec<String> {
+    let overlay = |a: std::net::Ipv4Addr| a.octets()[0] == 100 && (64..128).contains(&a.octets()[1]);
+    let on_overlay = own.iter().any(|(a, _)| overlay(*a));
+    let host = |url: &str| url.split("://").nth(1).and_then(|rest| rest.split([':', '/']).next()).and_then(|h| h.parse::<std::net::Ipv4Addr>().ok());
+    let mut kept: Vec<(u8, String)> = addrs
+        .iter()
+        .filter_map(|url| {
+            let rank = match host(url) {
+                _ if last == Some(url.as_str()) => 0,
+                Some(a) if overlay(a) => {
+                    if !on_overlay {
+                        return None;
+                    }
+                    4
+                }
+                Some(a) if own.iter().any(|(mine, mask)| u32::from(*mine) & u32::from(*mask) == u32::from(a) & u32::from(*mask)) => 1,
+                Some(a) if a.is_private() => 2,
+                _ => 3,
+            };
+            Some((rank, url.clone()))
+        })
+        .collect();
+    kept.sort_by_key(|(rank, _)| *rank);
+    kept.into_iter().map(|(_, url)| url).collect()
+}
+
 /// [`call`], and the way it last tried: straight, or the relay.
 async fn call_by(app: &App, to: &config::Peer, method: Method, path: &str, body: Value) -> (Result<(u16, Value), NotCalled>, airband_core::radio::LinkWay) {
     use airband_core::radio::LinkWay::{Direct, Relay};
@@ -105,18 +141,32 @@ async fn call_by(app: &App, to: &config::Peer, method: Method, path: &str, body:
         Err(why) => return (Err(NotCalled::Unreachable(why)), Relay),
     };
     let pair = to.pair();
-    let direct = app.peers.look(|st| st.direct.get(&pair).filter(|d| d.failed.is_none_or(|at| at.elapsed() >= DIRECT_AGAIN)).map(|d| d.addrs.clone())).unwrap_or_default();
+    let known = app.peers.look(|st| st.direct.get(&pair).filter(|d| d.failed.is_none_or(|at| at.elapsed() >= DIRECT_AGAIN)).map(|d| (d.addrs.clone(), d.last.clone())));
+    let direct = known.map(|(addrs, last)| ranked(&addrs, &config::own_nets(), last.as_deref())).unwrap_or_default();
     for base in &direct {
         let call = Call { t: now_ms(), id: airband_core::encode::random_hex(12), method, path: path.into(), body: body.clone(), schema: peer::SCHEMA.into(), presence: Default::default() };
         match straight(&keys, base, &call).await {
             Straight::Answered(answer) => {
-                app.peers.with(|st| st.direct.get_mut(&pair).map(|d| d.failed = None));
+                let again = app.peers.with(|st| {
+                    st.direct.get_mut(&pair).is_some_and(|d| {
+                        d.failed = None;
+                        d.last = Some(base.clone());
+                        d.down.remove(base)
+                    })
+                });
+                if again {
+                    log(format!("{}: {base} answers again", tag(&pair)));
+                }
                 return (answer, Direct);
             }
-            Straight::NotTaken => continue,
+            Straight::NotTaken(why) => {
+                down(app, &pair, base, &why);
+                continue;
+            }
             // it may have been taken, and its answer lost: not sent again another way. The way straight is let be
             // for a while, so the calls after it go through the relay
             Straight::Lost(why) => {
+                down(app, &pair, base, &why);
                 app.peers.with(|st| st.direct.get_mut(&pair).map(|d| d.failed = Some(std::time::Instant::now())));
                 return (Err(NotCalled::Unreachable(why)), Direct);
             }
@@ -126,6 +176,14 @@ async fn call_by(app: &App, to: &config::Peer, method: Method, path: &str, body:
         app.peers.with(|st| st.direct.get_mut(&pair).map(|d| d.failed = Some(std::time::Instant::now())));
     }
     (through_relay(&keys, to, method, path, body).await, Relay)
+}
+
+/// An address of another computer did not answer: said in the log the first time, with why, until it answers again.
+fn down(app: &App, pair: &str, base: &str, why: &str) {
+    let first = app.peers.with(|st| st.direct.get_mut(pair).is_some_and(|d| d.down.insert(base.to_string())));
+    if first {
+        log(format!("{}: {base} did not answer ({why})", tag(pair)));
+    }
 }
 
 /// A call through the relay the other computer pulls at.
@@ -159,7 +217,7 @@ async fn through_relay(keys: &Keys, to: &config::Peer, method: Method, path: &st
 enum Straight {
     Answered(Result<(u16, Value), NotCalled>),
     /// It was not taken there (nothing answered, or it was refused before it was opened): another way may try.
-    NotTaken,
+    NotTaken(String),
     /// It may have been taken and its answer lost.
     Lost(String),
 }
@@ -180,7 +238,8 @@ async fn straight(keys: &Keys, base: &str, call: &Call) -> Straight {
             None => Straight::Lost("its answer did not open".into()),
         },
         // not served there, or not opened: nothing of it was done
-        Ok(Ok(_)) | Ok(Err(airband_io::http::Error::NotThere)) => Straight::NotTaken,
+        Ok(Ok((status, _))) => Straight::NotTaken(format!("it answered {status}")),
+        Ok(Err(e @ airband_io::http::Error::NotThere)) => Straight::NotTaken(e.to_string()),
         Ok(Err(e)) => Straight::Lost(e.to_string()),
         Err(e) => Straight::Lost(e.to_string()),
     }
