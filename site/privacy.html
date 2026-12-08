@@ -47,18 +47,18 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0 0; }
     <a class="gh" href="https://github.com/lionpal/airband"><svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
   </div>
   <h1>Privacy Policy</h1>
-  <p class="when">Last updated: December 5, 2026</p>
+  <p class="when">Last updated: December 8, 2026</p>
 
   <p>This Privacy Policy describes Our policies and procedures on the collection, use and disclosure of Your information when You use the Service and tells You about Your privacy rights and how the law protects You.</p>
 <p>We use Your Personal data to provide and improve the Service. By using the Service, You agree to the collection and use of information in accordance with this Privacy Policy.</p>
 
   <h2>In plain words</h2>
-  <p>airband is an app for iPhone, Mac and Windows, and a program on the computer that runs your agents. It has no accounts. The apps have no analytics and no tracking, and nothing in them reports back to us.</p>
+  <p>airband connects apps on Android, iPhone, iPad, Mac, and Windows to a program on the computer that runs your agents. You do not need an airband account. The apps do not include analytics or advertising trackers.</p>
 
   <h2>What stays on your devices</h2>
   <ul>
     <li>Your messages, your agents' messages and your settings are kept on your phone and your computers.</li>
-    <li>API keys you enter, and the links that pair the apps with your computer, are stored encrypted on the device that uses them: in the Keychain on an iPhone or Mac, and with Windows' Data Protection, for your Windows account only, on a PC.</li>
+    <li>API keys you enter, and the links that pair the apps with your computer, are stored encrypted on the device that uses them: in the Keychain on iPhone or Mac, encrypted with a key in Android Keystore on Android, and protected by Windows Data Protection under your Windows account on a PC.</li>
     <li>When you talk, the recording stays on the device you said it to. It is deleted once your computer has the message, or when you discard it. On a PC it is kept in a folder only your Windows account can open.</li>
     <li>Logs stay on the device that wrote them. A diagnostic is only ever shared if you copy it and send it yourself.</li>
     <li>Models that run on your phone, your Mac, your PC or your computer send nothing anywhere.</li>
@@ -69,7 +69,8 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0 0; }
   <ul>
     <li>If your computer is off, the relay holds the encrypted messages for it for up to seven days, then deletes them.</li>
     <li>For each pairing the relay keeps a random name for the connection and two codes that let it tell your devices from anyone else's. Neither says who you are.</li>
-    <li>To send a notification to your phone, your computer hands the relay an encrypted note, your phone's notification address and the delivery details Apple needs, such as whether to make a sound. The relay passes them to Apple and does not keep or record them.</li>
+    <li>To send a notification, your computer gives the relay an encrypted message and your phone&rsquo;s push token. The relay forwards them to Apple Push Notification service on iPhone or Firebase Cloud Messaging on Android and does not log them. Your phone decrypts the message.</li>
+    <li>The Google Play app registers with Firebase Cloud Messaging when it starts. Google uses a <a href="https://firebase.google.com/docs/projects/manage-installations">Firebase installation ID</a> and issues a push token for this installation. The app gives the token to your paired computers so they can send notifications.</li>
     <li>The Mac and Windows apps have no notification address. They show notifications themselves, from messages they already have, while they run. None go through the relay, Apple or Microsoft.</li>
     <li>For a request that fails, the relay records the time, the kind of request, its result, how long it took, its size, how many requests were waiting on that connection, and the first six characters of that random name. These records are kept for two weeks. The relay also counts requests by internet address, in memory, to limit abuse.</li>
   </ul>
@@ -79,6 +80,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0 0; }
   <p>You pick what writes your summaries, what listens and what speaks. If you pick a service from another company, such as Anthropic, OpenAI, Google or ElevenLabs, the text or audio for that job goes from your device to that company, under your own login or key and their terms. It does not pass through us.</p>
   <p>Summaries are made by your computer: it sends your agents' messages to the model you picked, with keys and tokens in them masked first.</p>
   <p>Listening and speaking happen in the app you talk to, on your phone, Mac or PC. With a model in the app, your voice never leaves that device. With a service, the app sends the audio or the text directly to that company, with a key you entered in that app. The program that runs your agents never receives your voice, only your words.</p>
+  <p>If you enter a custom speech service address, use HTTPS to encrypt the connection. An HTTP address can expose the audio or text to others on the network.</p>
   <p>The apps use the microphone only while you talk: from when you press to talk, or when a call waits for your reply, until you stop.</p>
   <p>When you enter a key, the app asks that company once whether the key works, before keeping it. The key goes to that company and nowhere else.</p>
   <p>Your coding agents talk to their own providers as they always have.</p>
