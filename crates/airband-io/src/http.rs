@@ -177,22 +177,22 @@ impl ureq::unversioned::resolver::Resolver for SystemResolver {
 }
 
 impl Client {
-    fn configured(config: ureq::config::Config) -> Client {
-        Client { agent: ureq::Agent::with_parts(config, ureq::unversioned::transport::DefaultConnector::default(), SystemResolver) }
-    }
     /// One that gives up after `timeout`.
     pub fn new(timeout: Duration) -> Client {
-        Self::configured(ureq::Agent::config_builder().timeout_global(Some(timeout)).http_status_as_error(false).build())
+        Client { agent: ureq::Agent::config_builder().timeout_global(Some(timeout)).http_status_as_error(false).build().into() }
     }
     /// For an address that may not be there at all (his computer's, on a network he may have left): it gives up
     /// on making the connection after `connect`, so finding that out costs a moment and not a minute.
     pub fn quick(timeout: Duration, connect: Duration) -> Client {
-        Self::configured(ureq::Agent::config_builder().timeout_global(Some(timeout)).timeout_connect(Some(connect)).http_status_as_error(false).build())
+        // A redirect means this address received the request. A DNS failure at its
+        // redirect destination must never make a caller replay the original request.
+        let config = ureq::Agent::config_builder().timeout_global(Some(timeout)).timeout_connect(Some(connect)).max_redirects(0).http_status_as_error(false).build();
+        Client { agent: ureq::Agent::with_parts(config, ureq::unversioned::transport::DefaultConnector::default(), SystemResolver) }
     }
     /// For a download that may take as long as it takes: it gives up only on making the connection after
     /// `connect`, or on hearing nothing back for `first` once it is made.
     pub fn download(connect: Duration, first: Duration) -> Client {
-        Self::configured(ureq::Agent::config_builder().timeout_connect(Some(connect)).timeout_recv_response(Some(first)).http_status_as_error(false).build())
+        Client { agent: ureq::Agent::config_builder().timeout_connect(Some(connect)).timeout_recv_response(Some(first)).http_status_as_error(false).build().into() }
     }
     /// Send `ask`. An error is only a place that could not be reached, or a body that could not be written.
     pub fn send(&self, ask: Ask) -> Result<Response, Error> {
@@ -422,6 +422,14 @@ mod tests {
         assert!(matches!(client.send(Ask::get("http://10.255.255.1:9/")), Err(Error::NotThere)));
         // nor is a name that is not found, on every system
         assert!(matches!(client.send(Ask::get("http://no-such-computer.invalid:9/")), Err(Error::NotThere)));
+    }
+
+    #[test]
+    fn a_direct_address_that_received_a_post_is_never_reported_as_unreached_on_redirect() {
+        let (at, received) = answering("HTTP/1.1 303 See Other\r\nlocation: http://no-such-computer.invalid/\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+        let client = Client::quick(Duration::from_secs(5), Duration::from_millis(300));
+        assert_eq!(client.send(Ask::post(at)).unwrap().status().as_u16(), 303);
+        assert!(received.join().unwrap().starts_with("POST "));
     }
 
     #[test]
