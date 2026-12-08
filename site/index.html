@@ -1468,12 +1468,22 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   let at = 0;
   setInterval(() => {
     if (document.hidden) return;
-    const was = turn.querySelector("b.in"), next = document.createElement("b");
+    const next = document.createElement("b");
     // any word but the one showing
     at = (at + 1 + Math.floor(Math.random() * (words.length - 1))) % words.length;
     next.textContent = words[at];
     turn.appendChild(next);
-    requestAnimationFrame(() => requestAnimationFrame(() => { next.classList.add("in"); if (was) { was.classList.remove("in"); was.classList.add("out"); setTimeout(() => was.remove(), 500); } }));
+    // every other word goes, not only the one showing when this began: a phone that holds back frames for a while
+    // runs two turns' frames together, and a word that came in then and was not sent out stayed under the next ones
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      for (const b of turn.querySelectorAll("b")) {
+        if (b === next || b.classList.contains("out")) continue;
+        b.classList.remove("in");
+        b.classList.add("out");
+        setTimeout(() => b.remove(), 500);
+      }
+      next.classList.add("in");
+    }));
   }, 2400);
 })();
 </script>

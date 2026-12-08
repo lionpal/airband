@@ -45,7 +45,7 @@ pub(super) fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: 
         reading: None,
         reads_failed: None,
         engine_on: false,
-        agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { renames: true, taking_over: None, settings: 0, archived: false, hidden: false, reports_to: None, gives_back: false, id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false, with_team: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, with_team: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new(), team_key: None, folder_key: None, team_colour: None, numbered_at: None }).collect(),
+        agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { renames: true, taking_over: None, settings: 0, archived: false, hidden: false, reports_to: None, defined_as: None, gives_back: false, id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false, with_team: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, with_team: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new(), team_key: None, folder_key: None, team_colour: None, numbered_at: None }).collect(),
         open: messages.iter().filter(|m| m.needs_you).map(|m| m.id.clone()).collect(),
         epoch: 0,
         was_waiting: Vec::new(),
@@ -1476,11 +1476,11 @@ fn agent_teams_are_off_until_he_turns_them_on_and_on_turns_on_messages_between_c
     let desk = Desk::alone(&at, Arc::new(Watching(false.into())));
     desk.shared.state.lock().unwrap().intents = crate::desk::intents::KeptIntents::open(&at);
     assert!(!desk.engine_on() && !desk.view().settings.is_some_and(|s| s.engine), "off until he turns them on");
-    desk.set_engine(true);
+    desk.set_engine(true).unwrap();
     let kept = crate::desk::intents::KeptIntents::open(&at).now;
     assert!(kept.engine.as_ref().unwrap().wanted && kept.engine.unwrap().owed(&StationId::new("mini")));
     assert!(kept.peers.unwrap().wanted, "on turns on messages between computers");
-    desk.set_engine(false);
+    desk.set_engine(false).unwrap();
     let kept = crate::desk::intents::KeptIntents::open(&at).now;
     assert!(!kept.engine.unwrap().wanted && kept.peers.unwrap().wanted, "off leaves messages between computers on");
     let _ = std::fs::remove_dir_all(dir);
@@ -2689,6 +2689,22 @@ fn a_worker_goes_under_its_lead_found_by_the_session_it_runs_in() {
     state.leads.insert("watchdog".into(), "shop two".into());
     let w = desk_of(state).view().workers;
     assert_eq!((w.len(), w[0].under.as_deref(), w[0].lead.as_str()), (1, Some("shop two"), "watchdog"));
+}
+
+/// A lead that says its name in memory (0.9.40 on) is found by it, whatever its callsign, with nothing asked of
+/// the Agents page.
+#[test]
+fn a_worker_goes_under_the_agent_that_says_it_is_its_lead() {
+    let mut state = two();
+    for a in state.computers[0].agents.iter_mut() {
+        match a.id.as_str() {
+            "backoffice login fix" => a.reports_to = Some("Watchdog".into()),
+            "shop two" => a.defined_as = Some("watchdog".into()),
+            _ => {}
+        }
+    }
+    let w = desk_of(state).view().workers;
+    assert_eq!((w.len(), w[0].under.as_deref()), (1, Some("shop two")));
 }
 
 /// A poke of agents on two computers is one line in his chat, naming the agents on both, once each computer

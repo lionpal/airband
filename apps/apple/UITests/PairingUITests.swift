@@ -202,7 +202,7 @@ final class PairingUITests: DemoTestCase {
     func testFirstRunOffersTheWayIn() {
         app.launchArguments = ["-airband.onboarded", "NO", "-airband.devNoPush", "YES"]
         app.launch()
-        let way = app.buttons["Already using airband on a computer?"]
+        let way = app.buttons["Already using airband?"]
         XCTAssert(way.waitForExistence(timeout: 30), "the first run does not offer it")
         shot("first-run")
         way.tap()

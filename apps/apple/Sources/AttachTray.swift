@@ -1,5 +1,6 @@
 // The tray of what he attached, above the composer.
 import AVFoundation
+import PDFKit
 import QuickLook
 import SwiftUI
 #if os(iOS)
@@ -238,6 +239,13 @@ struct AgentFiles: View {
             ForEach(Array(m.files.enumerated()), id: \.offset) { _, file in
                 let picked = Picked(name: file.name, bytes: file.bytes)
                 let fetching = file.id.flatMap { model.view.files[$0] }
+                // a PDF shows its first page above its chip, as a picture does; a tap opens it whole
+                if Self.previews(file), case .here(let path) = fetching {
+                    Button { open(file) } label: { PDFFirstPage(path: path) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("PDF, \(picked.name), first page")
+                        .accessibilityHint("Opens it")
+                }
                 Button { open(file) } label: {
                     HStack(spacing: 10) {
                         ZStack {
@@ -267,6 +275,12 @@ struct AgentFiles: View {
                 .accessibilityIdentifier("file")
             }
         }
+        // a PDF small enough is fetched as the message shows, for its first page
+        .onAppear {
+            for file in m.files where Self.previews(file) {
+                if let id = file.id, model.view.files[id] == nil { model.openFile(m, file) }
+            }
+        }
         .onChange(of: model.view.files) { _, now in
             guard let id = opening, case .here(let path) = now[id] else { return }
             opening = nil
@@ -279,6 +293,11 @@ struct AgentFiles: View {
     }
 
     /// Markdown in its own page; anything else (a PDF, a picture, a document) as QuickLook draws it.
+    /// A PDF from his computer that is fetched for its first page without his tap: one of 20 MB at most.
+    static func previews(_ file: ChatFile) -> Bool {
+        file.id != nil && file.name.lowercased().hasSuffix(".pdf") && file.bytes <= 20_000_000
+    }
+
     private func show(_ url: URL, name: String) {
         if ["md", "markdown", "mdown"].contains(url.pathExtension.lowercased()) { markdown = (url, name) } else { shown = url }
     }
@@ -317,5 +336,33 @@ struct MarkdownFile: View {
             .closesOnEscape { dismiss() }
         }
         .preferredColorScheme(.dark)
+    }
+}
+
+/// The first page of a PDF on the phone, drawn once, at the width a picture in the chat has.
+struct PDFFirstPage: View {
+    let path: String
+    @State private var page: UIImage?
+
+    var body: some View {
+        Group {
+            if let page {
+                Image(uiImage: page).resizable().scaledToFit()
+            } else {
+                Color.white.opacity(0.06)
+            }
+        }
+        .frame(width: 220, height: page.map { 220 * $0.size.height / max($0.size.width, 1) } ?? 285)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.08), lineWidth: 1))
+        .task(id: path) {
+            let path = path
+            page = await Task.detached {
+                guard let doc = PDFDocument(url: URL(fileURLWithPath: path)), let first = doc.page(at: 0) else { return nil as UIImage? }
+                let box = first.bounds(for: .mediaBox)
+                let width: CGFloat = 660
+                return first.thumbnail(of: CGSize(width: width, height: width * box.height / max(box.width, 1)), for: .mediaBox)
+            }.value
+        }
     }
 }
