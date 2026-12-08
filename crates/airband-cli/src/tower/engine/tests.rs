@@ -366,10 +366,9 @@ async fn a_lead_that_manages_others_makes_and_retires_its_own_workers_and_nothin
     assert_eq!(cards(), before, "no card for him");
     assert!(app.read().log.iter().any(|e| e.full.contains("lead made inbox")), "his chat says so");
 
-    // not a worker of its own, not one that would manage others, not from anyone else
+    // not a worker of its own, not from anyone else
     let refused = |s: WorkerSet| matches!(s, WorkerSet::Refused { .. });
     assert!(refused(workers::set(&app, SetWorker { name: "inbox".into(), file: worker(""), from: from() }).await), "a worker says whom it reports to");
-    assert!(refused(workers::set(&app, SetWorker { name: "inbox".into(), file: worker("reports_to = \"lead\"\nmanages = true\n"), from: from() }).await));
     assert!(refused(workers::set(&app, SetWorker { name: "lead".into(), file: worker("reports_to = \"lead\"\n"), from: from() }).await));
     assert!(refused(workers::set(&app, SetWorker { name: "inbox".into(), file: worker("reports_to = \"lead\"\n"), from: None }).await), "his command line is not the lead");
 
@@ -379,48 +378,31 @@ async fn a_lead_that_manages_others_makes_and_retires_its_own_workers_and_nothin
     assert!(list(&app).await.agents.iter().all(|a| a.name != "inbox"));
 }
 
-/// A lead he gave a worker manages its workers without saying so in its file: it adds another, and changes it,
-/// with no card. One that nobody reports to, and whose file does not say it manages others, does not.
+/// Any agent he allowed makes and changes its own workers with no card, without saying it manages others, and its
+/// worker can make workers of its own: only a root agent waits for him.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_lead_with_a_worker_he_allowed_makes_and_changes_its_workers_without_his_card() {
+async fn any_agent_makes_and_changes_its_own_workers_without_his_card_and_only_a_root_agent_waits_for_him() {
     use airband_core::engine::{SetWorker, WorkerSet};
     let (app, _ways) = tower("engine-parent", serde_json::json!({}));
     let lead = agent(&app, "p1");
-    let from = || Some(airband_core::peer::local::Sender { agent: Some("p1".into()), ..Default::default() });
-    let worker = |name: &str, body: &str| Some(format!("+++
-name = \"{name}\"
-session = \"fresh\"
-{body}[[when]]
-every = 60
-+++
-You answer the inbox.
-"));
+    let from = |id: &str| Some(airband_core::peer::local::Sender { agent: Some(id.into()), ..Default::default() });
+    let worker = |name: &str, body: &str| Some(format!("+++\nname = \"{name}\"\nsession = \"fresh\"\n{body}[[when]]\nevery = 60\n+++\nYou answer the inbox.\n"));
     let refused = |s: WorkerSet| matches!(s, WorkerSet::Refused { .. });
     write(&app, "agents/lead.md", &file("lead", &lead, "", "You run the shop's team.")).await;
     answer_card(&app, permit::ALLOW, Some(true));
     until_state(&app, "lead", AgentState::Here).await;
-    // nobody reports to it yet: it may not make one
-    assert!(refused(workers::set(&app, SetWorker { name: "inbox".into(), file: worker("inbox", "reports_to = \"lead\"
-"), from: from() }).await));
-
-    // he gives it a worker, with his Allow
-    write(&app, "agents/first.md", &worker("first", "reports_to = \"lead\"
-").unwrap()).await;
-    answer_card(&app, permit::ALLOW, Some(true));
-    until_state(&app, "first", AgentState::Here).await;
 
     let cards = || app.read().log.iter().filter(|e| e.permit.is_some()).count();
     let before = cards();
-    assert_eq!(workers::set(&app, SetWorker { name: "inbox".into(), file: worker("inbox", "reports_to = \"lead\"
-"), from: from() }).await, WorkerSet::Done { path: "agents/inbox.md".into() });
+    // its first worker, then a change to it
+    assert_eq!(workers::set(&app, SetWorker { name: "inbox".into(), file: worker("inbox", "reports_to = \"lead\"\n"), from: from("p1") }).await, WorkerSet::Done { path: "agents/inbox.md".into() });
     until_state(&app, "inbox", AgentState::Here).await;
-    assert!(!refused(workers::set(&app, SetWorker { name: "first".into(), file: worker("first", "reports_to = \"lead\"
-").map(|f| f.replace("You answer the inbox.", "You answer the inbox, and file it.")), from: from() }).await), "it changes the one he gave it");
+    assert!(!refused(workers::set(&app, SetWorker { name: "inbox".into(), file: worker("inbox", "reports_to = \"lead\"\n").map(|f| f.replace("You answer the inbox.", "You answer the inbox, and file it.")), from: from("p1") }).await));
     assert_eq!(cards(), before, "no card for him");
-    // still never a worker that manages others
-    assert!(refused(workers::set(&app, SetWorker { name: "inbox".into(), file: worker("inbox", "reports_to = \"lead\"
-manages = true
-"), from: from() }).await));
+
+    // a root agent is never made this way: a worker names its lead
+    assert!(refused(workers::set(&app, SetWorker { name: "boss".into(), file: worker("boss", ""), from: from("p1") }).await), "a root agent waits for him");
+    assert!(refused(workers::set(&app, SetWorker { name: "lead".into(), file: worker("lead", "reports_to = \"lead\"\n"), from: from("p1") }).await), "nor its own file");
 }
 
 #[tokio::test(flavor = "multi_thread")]

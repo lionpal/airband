@@ -1,10 +1,10 @@
-//! An agent that manages others (`manages = true` in its file, which the user allowed, or one that already has an
-//! agent reporting to it, which he allowed too): it makes, changes and retires the agents that report to it, through the tower (`set_worker`), and what it writes for them runs
-//! without his card. The tower knows which agent asks, so only that one can: a file written into memory any other
-//! way waits for his Allow as always. Each such change is in his chat, quietly, and can be undone by him.
+//! Any agent defined in memory makes, changes and retires the agents that report to it, through the tower
+//! (`set_worker`), and what it writes for them runs without his card: his Allow of the root agent above them is
+//! the approval. The tower knows which agent asks, so only that one can: a file written into memory any other way
+//! waits for his Allow as always. Each such change is in his chat, quietly, and can be undone by him.
 //!
-//! What it may not do: change its own file, take over an agent that reports to another or to nobody, or make a
-//! worker that manages others. Those wait for him.
+//! What it may not do: change its own file, take over an agent that reports to another or to nobody. A root agent
+//! (one that reports to nobody) is made and changed only with his Allow.
 use super::*;
 use airband_core::engine::{AGENTS_FOLDER, Allowed, FINISHED_FOLDER, SetWorker, WorkerSet, topic_word};
 
@@ -24,10 +24,8 @@ async fn set_or_why(app: &Arc<App>, ask: SetWorker) -> Result<String, String> {
     let from = from_of(app, ask.from.as_ref()).await?;
     let lead = from.split_once('/').map(|(_, name)| name.to_string()).ok_or("only an agent defined in memory can manage others")?;
     let listed = app.engine.with(|k| k.listed.clone());
-    let me = listed.iter().find(|a| a.name == lead).ok_or_else(|| format!("{lead} is not an agent defined in memory"))?;
-    // a lead: its file says so, or an agent he allowed already reports to it
-    if !me.manages && !listed.iter().any(|a| a.reports_to.as_deref() == Some(lead.as_str())) {
-        return Err(format!("no agent reports to {lead}, and its file does not say it manages others (manages = true); the user allows that in its file"));
+    if !listed.iter().any(|a| a.name == lead) {
+        return Err(format!("{lead} is not an agent defined in memory"));
     }
     let name = ask.name.trim().to_string();
     if name.is_empty() || name == lead {
@@ -58,9 +56,6 @@ async fn set_or_why(app: &Arc<App>, ask: SetWorker) -> Result<String, String> {
     }
     if head.reports_to.as_deref().map(str::trim) != Some(lead.as_str()) {
         return Err(format!("a worker {lead} manages says so in its file: reports_to = \"{lead}\""));
-    }
-    if head.manages {
-        return Err("a worker cannot manage others; only the user allows that".into());
     }
     if let Some(dir) = file.parent() {
         airband_io::files::make_folder(dir).map_err(|e| e.to_string())?;
