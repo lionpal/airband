@@ -445,6 +445,9 @@ pub(crate) struct State {
     /// The agents defined in memory that run in a session, by name in memory (lowercase): that session's id, as
     /// the Agents page last found them ([`defined`]). What puts a worker under its lead in the agents list.
     leads: HashMap<String, String>,
+    /// The pictures of the agents defined in memory, by name (lowercase): each one's version, as the Agents page
+    /// last found them.
+    avatars: HashMap<String, String>,
     /// What his computers last said of the settings a new agent can be started with, and the question put
     /// before a default lets new agents do everything ([`new_agents`]).
     new_agents: new_agents::Held,

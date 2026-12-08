@@ -61,6 +61,10 @@ pub struct DeskWorker {
 pub struct DeskMember {
     pub id: String,
     pub callsign: String,
+    /// For an agent defined in memory: its name there, and its picture's version when it has one, shown in
+    /// place of its badge ([`super::defined`]).
+    pub defined_as: Option<String>,
+    pub avatar: Option<String>,
     pub state: AgentState,
     pub subagents: u32,
     pub doing: Option<String>,

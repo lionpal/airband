@@ -293,6 +293,34 @@ final class AgentsListUITests: DemoTestCase {
         XCTAssert(app.switches["agents-page-switch"].waitForNonExistence(timeout: 5), "Done did not close the Agents page")
     }
 
+    /// The Agents page's tree: the demo's lead with its two workers under it; tapped, the lead's full card, with
+    /// May / Asks you / Never and its team.
+    func testAnAgentDefinedInMemoryOpensToItsCard() {
+        launch()
+        let open = app.buttons["Agents"]
+        XCTAssert(open.waitForExistence(timeout: 20), "there is no button for the list of agents")
+        open.tap()
+        let page = app.buttons["open-agents-page"]
+        XCTAssert(page.waitForExistence(timeout: 10), "there is no Agents button beside Settings")
+        page.tap()
+        let lead = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "watchdog")).firstMatch
+        XCTAssert(lead.waitForExistence(timeout: 10), "the tree has no watchdog")
+        XCTAssert(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "shop research")).firstMatch.exists, "its worker is not in the tree")
+        keep("agents-tree")
+        lead.tap()
+        XCTAssert(app.staticTexts["May decide"].waitForExistence(timeout: 10), "the card has no May decide")
+        XCTAssert(app.staticTexts["Never"].exists && app.staticTexts["Asks you"].exists, "the card has no Asks you or Never")
+        XCTAssert(app.buttons["agent-card-picture"].exists, "the card's picture cannot be tapped")
+        keep("agent-card")
+    }
+
+    private func keep(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     func testTheListOpensWhereHeLeftIt() throws {
         launch()
         let open = app.buttons["Agents"]

@@ -11,6 +11,15 @@ impl Radio {
     pub(crate) fn engine_agent_file(&self, name: String) -> Result<airband_core::engine::AgentFile, RadioError> {
         Ok(self.link.call::<at::AgentFile>(None, &airband_core::engine::AgentFileQuery { name }, &Nothing {})?)
     }
+    /// An agent's picture. Blocks.
+    pub(crate) fn engine_avatar(&self, name: String) -> Result<airband_core::engine::Avatar, RadioError> {
+        Ok(self.link.call::<at::AgentAvatar>(None, &airband_core::engine::AvatarQuery { name }, &Nothing {})?)
+    }
+    /// Give an agent a picture, or take it away (`jpeg` nothing). Blocks.
+    pub(crate) fn set_engine_avatar(&self, name: String, jpeg: Option<String>) -> Result<(), RadioError> {
+        self.link.call::<at::SetAvatar>(None, &Nothing {}, &airband_core::engine::SetAvatar { name, jpeg })?;
+        Ok(())
+    }
     /// Pause an agent defined in memory, or let it run again. Blocks.
     pub(crate) fn pause_engine_agent(&self, name: String, paused: bool) -> Result<(), RadioError> {
         self.link.call::<at::PauseAgent>(None, &Nothing {}, &airband_core::engine::PauseAgent { name, paused })?;
