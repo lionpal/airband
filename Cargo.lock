@@ -119,7 +119,7 @@ dependencies = [
 
 [[package]]
 name = "airband-ohos"
-version = "0.9.46"
+version = "0.9.47"
 dependencies = [
  "airband-radio",
  "uniffi",
