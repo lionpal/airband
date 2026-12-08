@@ -28,17 +28,29 @@ fn source(app: &App, id: &str) -> Result<(Agent, Kept, &'static crate::adapters:
 
 pub(in crate::tower) async fn list(app: &App, id: &str) -> Result<ConversationHistory, String> {
     let (agent, _, history) = source(app, id)?;
-    tokio::task::spawn_blocking(move || (history.read)(&agent)).await.map_err(|e| e.to_string())?
+    let mut found = tokio::task::spawn_blocking(move || (history.read)(&agent)).await.map_err(|e| e.to_string())??;
+    // The same selection may reach us by relay after its direct answer was lost.
+    // A fresh picker can intentionally fork the very same reply again.
+    found.revision = format!("{}/{}", new_id(), found.revision);
+    Ok(found)
 }
 
 pub(in crate::tower) async fn apply(app: &Arc<App>, ask: ContinueFrom) -> Result<Continued, String> {
     let lock = app.reviving.one_at_a_time(&ask.agent);
     let _one = lock.lock().await;
+    use sha2::{Digest, Sha256};
+    let (_, revision) = ask.revision.split_once('/').ok_or("Reload the conversation and choose a reply again.")?;
+    let digest = Sha256::digest(serde_json::to_vec(&ask).map_err(|e| e.to_string())?);
+    let id = airband_core::encode::hex(&digest[..16]);
+    let id = format!("{}-{}-4{}-a{}-{}", &id[..8], &id[8..12], &id[13..16], &id[17..20], &id[20..]);
+    if app.read().kept_held(&id).is_some() {
+        return Ok(Continued { agent: id.into() });
+    }
     let (original, mut kept, history) = source(app, &ask.agent)?;
-    let id = new_id();
+    let revision = revision.to_owned();
     let agent = original.clone();
     let dest = id.clone();
-    let native = tokio::task::spawn_blocking(move || (history.branch)(&agent, &ask.revision, &ask.point, &dest))
+    let native = tokio::task::spawn_blocking(move || (history.branch)(&agent, &revision, &ask.point, &dest))
         .await
         .map_err(|e| e.to_string())??;
     kept.id = id.clone();
