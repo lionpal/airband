@@ -8,19 +8,35 @@ struct AgentsPage: View {
     @Environment(\.dismiss) private var dismiss
     @State private var page: DefinedAgents?
     @State private var loading = false
+    /// Why agent teams did not turn off, or what went wrong pausing them all, while it is shown.
+    @State private var wrong: String?
+    @State private var working = false
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
                     Toggle("Agent teams", isOn: Binding(get: { model.settings?.engine == true || page?.on == true }, set: { on in
-                        model.desk.setEngine(on: on)
-                        model.refresh()
-                        Task { try? await Task.sleep(for: .seconds(2)); await load() }
+                        wrong = nil
+                        // off is refused while agents are on: the switch stays on and says which to pause
+                        model.ask("Agent teams did not change.", { try model.desk?.setEngine(on: on) }) { _, failed in
+                            wrong = failed
+                            model.refresh()
+                            Task { try? await Task.sleep(for: .seconds(2)); await load() }
+                        }
                     }))
                     .accessibilityIdentifier("agents-page-switch")
+                    if let page, page.agents.contains(where: { $0.state == .running }) {
+                        Button("Pause all") { all(paused: true) }.disabled(working)
+                    } else if let page, page.agents.contains(where: { $0.state == .paused }) {
+                        Button("Run all again") { all(paused: false) }.disabled(working)
+                    }
                 } footer: {
-                    Text("Agents defined in memory run on your computers, start their own workers, and report back to you here.")
+                    if let wrong {
+                        Text(wrong).foregroundStyle(Color.red)
+                    } else {
+                        Text("Agents defined in memory run on your computers, start their own workers, and report back to you here.")
+                    }
                 }
                 if let page {
                     if !page.known {
@@ -62,6 +78,21 @@ struct AgentsPage: View {
         #if os(macOS)
         .frame(minWidth: 540, minHeight: 520)
         #endif
+    }
+
+    /// Every running agent paused, or every paused one run again: each told in turn, the page read again after.
+    private func all(paused: Bool) {
+        guard let desk = model.desk, let page else { return }
+        let names = page.agents.filter { $0.state == (paused ? .running : .paused) }.map(\.name)
+        working = true
+        wrong = nil
+        model.ask(paused ? "Not every agent was paused." : "Not every agent runs again.", {
+            for name in names { try desk.pauseDefined(name: name, paused: paused) }
+        }) { _, failed in
+            working = false
+            wrong = failed
+            Task { await load() }
+        }
     }
 
     private func load() async {

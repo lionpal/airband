@@ -130,7 +130,10 @@ struct SetupView: View {
                             Toggle("Computers can take sessions from each other", isOn: Binding(get: { model.settings?.peersMove == true }, set: { model.desk.setPeersMove(on: $0); model.refresh() }))
                         }
                         // the engine that runs the agents defined in memory; on turns on the switch above too
-                        Toggle("Agent teams", isOn: Binding(get: { model.settings?.engine == true }, set: { model.desk.setEngine(on: $0); model.refresh() }))
+                        Toggle("Agent teams", isOn: Binding(get: { model.settings?.engine == true }, set: { on in
+                            // off is refused while agents are on: he is told which, to pause them first
+                            model.tell("Agent teams did not change.", { try model.desk?.setEngine(on: on) }) { model.refresh() }
+                        }))
                             .accessibilityIdentifier("agent-teams")
                     } header: {
                         Text("Experimental")

@@ -802,12 +802,15 @@ fn newer<T: PartialEq + Clone>(given: &mut Option<T>, now: T) -> Option<T> {
 }
 
 /// The workers, each under the row of the listed agent at the top of its chain, parents before their own workers.
-/// A lead is found by its session (`leads`, from the Agents page: its name in memory to its session's id), else
-/// by its callsign (any case), else not at all: then its workers go under its name, apart.
+/// A lead is found by the name in memory it says it has (`defined_as`, 0.9.40 on), else by its session (`leads`,
+/// from the Agents page: its name in memory to its session's id), else by its callsign (any case), else not at
+/// all: then its workers go under its name, apart.
 pub(super) fn reports(listed: &[&ChatAgent], workers: &[&ChatAgent], leads: &HashMap<String, String>) -> Vec<DeskReport> {
-    let is = |a: &ChatAgent, lead: &str| match leads.get(&lead.trim().to_lowercase()) {
-        Some(id) => a.id == *id,
-        None => a.callsign.trim().eq_ignore_ascii_case(lead.trim()),
+    let is = |a: &ChatAgent, lead: &str| match (&a.defined_as, leads.get(&lead.trim().to_lowercase())) {
+        // the name it says it has in memory (0.9.40 on)
+        (Some(name), _) => name.trim().eq_ignore_ascii_case(lead.trim()),
+        (None, Some(id)) => a.id == *id,
+        (None, None) => a.callsign.trim().eq_ignore_ascii_case(lead.trim()),
     };
     // the name in memory each listed agent and worker goes by, as its workers name it
     let names_of = |a: &ChatAgent| -> Vec<String> { workers.iter().filter_map(|w| w.reports_to.clone()).filter(|l| is(a, l)).collect() };
