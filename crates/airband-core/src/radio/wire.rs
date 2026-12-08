@@ -229,6 +229,10 @@ pub mod at {
         AgentFile: Get "/v1/radio/agent/file", crate::engine::AgentFileQuery, Nothing => crate::engine::AgentFile;
         /// Added within `airband.radio/9`: pause an agent defined in memory, or let it run again.
         PauseAgent: Post "/v1/radio/agent/pause", Nothing, crate::engine::PauseAgent => Done;
+        /// An agent's picture, by its name.
+        AgentAvatar: Get "/v1/radio/agent/avatar", crate::engine::AvatarQuery, Nothing => crate::engine::Avatar;
+        /// The user gave an agent a picture, or took it away.
+        SetAvatar: Post "/v1/radio/agent/avatar/set", Nothing, crate::engine::SetAvatar => Done;
         /// A chat with an agent that helps the user hand off one piece of ongoing work.
         NewAgent: Post "/v1/radio/agent/new", Nothing, crate::engine::NewAgent => crate::radio::Reply;
         /// Added within `airband.radio/9`: every client paired with this computer.

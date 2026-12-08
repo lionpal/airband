@@ -217,7 +217,7 @@ mod tests {
     use super::*;
 
     fn listed(name: &str, state: Engine, reports_to: Option<&str>) -> AgentListed {
-        AgentListed { name: name.into(), path: format!("agents/{name}.md"), state, why: None, holder: None, agent: None, reports_to: reports_to.map(Into::into), manages: false, purpose: None, card: None, triggers: Vec::new(), harness: None, model: None, computers: Vec::new(), may: Vec::new(), asks: Vec::new(), never: Vec::new() }
+        AgentListed { name: name.into(), path: format!("agents/{name}.md"), state, why: None, holder: None, agent: None, reports_to: reports_to.map(Into::into), manages: false, purpose: None, card: None, triggers: Vec::new(), harness: None, model: None, computers: Vec::new(), avatar: None, may: Vec::new(), asks: Vec::new(), never: Vec::new() }
     }
 
     /// watchdog on the mini, its three workers on the MacBook: one tree, each worker under it, the computer that

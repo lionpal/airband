@@ -59,6 +59,14 @@ allows it with one tap. When the job is done (the issue is fixed), the agent end
 its file is set aside under `finished/` in memory, and the user reads one line, "checkout is done: the fix
 shipped."
 
+### Its picture
+
+The user can give an agent a picture on its card: the phone makes it a square JPEG (256 pixels a side) and the
+tower keeps it as `avatar.jpg` in the folder named for the agent in memory, so it reaches every computer with the
+rest of memory. The agent list carries its version (`avatar`); apps fetch it once per version and show it
+wherever the agent's initials would be, on every session the agent runs in (`defined_as`). It changes only how
+the agent looks, so there is no card for it.
+
 ### Its card: may, asks, never
 
 `may`, `asks` and `never` are the agent's card, a few words a line: what it decides on its own, what it brings
@@ -96,9 +104,9 @@ for the next run, which gets them all.
 Memory is the folder `~/.airband/memory`: the agents' files, and a folder for each agent with what it needs to
 carry on (notes, decisions, promises, lessons, and the scripts and lists its work uses). Every computer with the
 engine on keeps a full copy, so any computer that may run an agent, and any session that takes over from one,
-has it. Any text file is copied, up to 1 MB a file and 10 MB for each folder at the top; never one whose name
-says it holds secrets (keys, certificates, `.env`, credentials) or a hidden one. A file that is not copied (a
-picture, one too big, one past its folder's budget) is never taken as removed: it stays where it is, `airband
+has it. Any file is copied, text as its words and anything else (a picture) as its bytes, up to 1 MB a file and 10 MB for each folder at the top; never one whose name
+says it holds secrets (keys, certificates, `.env`, credentials) or a hidden one. A file that is not copied (one
+too big, or one past its folder's budget) is never taken as removed: it stays where it is, `airband
 engine` lists it with why, and the agent whose folder it is is told on each run until it is dealt with.
 
 An agent defined in memory is told, with its charter, that this is its memory: what it keeps only in its coding
