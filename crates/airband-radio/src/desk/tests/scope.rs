@@ -131,3 +131,17 @@ fn words_said_in_a_room_that_reached_nobody_are_offered_to_that_rooms_agents_alo
     let choices: Vec<String> = desk.view().asking.expect("he is asked").choices.into_iter().map(|c| c.id).collect();
     assert_eq!(choices, ["airband one", "airband two"]);
 }
+
+/// A new agent started in a folder whose team is keyed to a project: the room the computer's new-team call
+/// gives back (this computer and its team) is the project's room the list shows it in, so the New agent card
+/// finds it there and closes.
+#[test]
+fn a_team_made_where_one_is_keyed_is_the_room_the_list_shows() {
+    let mut pc = station("pc", 3, &[("lionpal one", "C:\\Users\\him\\Companies\\lionpal\\lionpal")], Vec::new());
+    pc.agents.iter_mut().for_each(|a| a.team_key = Some(TeamKey::Named("lionpal".into())));
+    pc.settle_rooms();
+    let listed = pc.agents[0].room.clone();
+    let given = crate::desk::ids::room_id(&pc.id(), "C:\\Users\\him\\Companies\\lionpal\\lionpal");
+    assert_ne!(given, listed, "the test needs the two to differ");
+    assert_eq!(State::room_now_in(&[pc], &given), Some(listed));
+}

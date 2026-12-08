@@ -799,6 +799,18 @@ mod tests {
         assert_eq!(carried.iter().map(|k| k.id.as_str()).collect::<Vec<_>>(), ["a"]);
     }
 
+    /// An agent its holder reports for (the Agent Client Protocol) is given its id as well: airband's MCP server,
+    /// which its tool runs, says by it which agent sends a message, or the message is refused as from nobody.
+    #[test]
+    fn an_agent_its_holder_reports_for_is_given_its_id_for_what_it_runs() {
+        let held = airband_core::tools::Held::Acp { program: vec!["acp".into()], mode: None };
+        let launcher = airband_core::tools::Launcher { name: "l".into(), harness: "tool".into(), held: Some(held), ..Default::default() };
+        let mut cfg: config::Config = serde_json::from_str(r#"{"token":"own","radio_token":"radio"}"#).unwrap();
+        cfg.launchers = [("l".to_string(), launcher)].into();
+        let (run, _) = holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/a.sock"), &kept("a", "/work/shop"), true).unwrap();
+        assert!(run.set.contains(&("AIRBAND_HELD_ID".into(), "a".into())), "{:?}", run.set);
+    }
+
     #[test]
     fn a_holder_is_told_its_socket_folder_and_program_and_the_agent_its_id_when_the_program_does_not_know_it() {
         let held = airband_core::tools::Held::Lines { fresh: vec!["--new".into()], resume: vec!["--again".into()], line: "{text}".into(), stop: None, settings: Default::default() };

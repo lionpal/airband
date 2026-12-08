@@ -253,7 +253,12 @@ impl Desk {
             let from_archived = m.agent.as_deref().is_some_and(|a| put_away.contains(a)) && agent.as_ref() != m.agent.as_ref();
             // in a room, his words said there too, by the room they were sent from: on their way they are for
             // nobody yet, until his computer works out who
-            if m.his { (room.is_none() && agent.is_none()) || m.to_agents.iter().any(about) || (agent.is_none() && room.as_ref().is_some_and(|r| m.room == *r)) } else { !from_archived && room.as_ref().is_none_or(|r| m.room == *r) && agent.as_ref().is_none_or(|a| m.agent.as_ref() == Some(a)) }
+            if m.his { (room.is_none() && agent.is_none()) || m.to_agents.iter().any(about) || (agent.is_none() && room.as_ref().is_some_and(|r| m.room == *r)) } else {
+                // an agent's chat has what it said, and what another agent of his said to it: both sides of a
+                // conversation between two of his agents show in each one's chat
+                let to_it = |a: &String| m.to_agents.contains(a);
+                !from_archived && (agent.as_ref().is_some_and(to_it) || room.as_ref().is_none_or(|r| m.room == *r)) && agent.as_ref().is_none_or(|a| m.agent.as_ref() == Some(a) || to_it(a))
+            }
         };
         // a question his answer to is on its way is answered: the card and his answer change together, once
         let answering = state.answering();
