@@ -255,6 +255,51 @@ pub struct AgentHead {
     pub manages: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<Trigger>,
+    /// What it decides on its own, in a few words each: shown on its card.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub may: Vec<String>,
+    /// What it brings to the user before doing: shown on its card.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asks: Vec<String>,
+    /// What it never does: shown on its card, each kept by airband when it names the tools it means (`deny`),
+    /// and only the agent's word when it does not.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub never: Vec<Never>,
+}
+
+/// One thing an agent never does: words alone (its word), or words with the tools airband refuses it for them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Never {
+    Said(String),
+    Kept {
+        says: String,
+        /// Its coding tool's names for the tools it may not use, `*` for any run of characters
+        /// (`mcp__*gmail*__send*`, `Bash(git push*)`).
+        deny: Vec<String>,
+    },
+}
+
+impl Never {
+    pub fn says(&self) -> &str {
+        match self {
+            Never::Said(s) | Never::Kept { says: s, .. } => s,
+        }
+    }
+    pub fn deny(&self) -> &[String] {
+        match self {
+            Never::Said(_) => &[],
+            Never::Kept { deny, .. } => deny,
+        }
+    }
+}
+
+/// One line of an agent's card under "never": the words, and whether airband keeps it to them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NeverListed {
+    pub says: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
 }
 
 /// One trigger of an agent: exactly one of `cron`, `every` (minutes), `at` (a local or exact time) or `on` (an
@@ -342,6 +387,21 @@ pub struct AgentListed {
     pub card: Option<String>,
     #[serde(default)]
     pub triggers: Vec<Listed>,
+    /// Its coding tool and model, as its file says (none: the defaults).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The computers that may run it, in order: its home first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub computers: Vec<String>,
+    /// Its card's three lists (`AgentHead::may`, `asks`, `never`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub may: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asks: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub never: Vec<NeverListed>,
 }
 
 /// `GET /v1/radio/agent/file`: one agent defined in memory, by name.
@@ -485,6 +545,23 @@ mod tests {
         for not in ["a/.secret.md", "../x.md", "/abs.md", "a\\b.md", "w/server.pem", "w/id_rsa", "w/prod.env", "w/aws-credentials.json", "w/api.key"] {
             assert!(!path_reads(not), "{not}");
         }
+    }
+
+    #[test]
+    fn an_agents_card_says_what_it_may_do_asks_about_and_never_does_kept_where_tools_are_named() {
+        let head: AgentHead = serde_json::from_value(serde_json::json!({
+            "name": "watchdog",
+            "may": ["approve outreach drafts"],
+            "asks": ["anything that costs money"],
+            "never": ["promises a merchant a date", { "says": "sends email itself", "deny": ["mcp__gmail", "Bash(sendmail:*)"] }],
+        })).unwrap();
+        assert_eq!(head.may, ["approve outreach drafts"]);
+        assert_eq!(head.asks, ["anything that costs money"]);
+        assert_eq!(head.never.iter().map(Never::says).collect::<Vec<_>>(), ["promises a merchant a date", "sends email itself"]);
+        assert!(head.never[0].deny().is_empty());
+        assert_eq!(head.never[1].deny(), ["mcp__gmail", "Bash(sendmail:*)"]);
+        // a never with tools named and no words, or a word airband does not read, is not a file that runs
+        assert!(serde_json::from_value::<AgentHead>(serde_json::json!({ "name": "a", "never": [{ "deny": ["Write"] }] })).is_err());
     }
 
     #[test]

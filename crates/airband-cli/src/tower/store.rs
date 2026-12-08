@@ -1121,7 +1121,7 @@ mod tests {
         let s_a = inner.session("a").unwrap();
         (s_a.waiting, s_a.last_heard, s_a.subagents, s_a.model, s_a.effort, s_a.reports, s_a.told_upto) = (true, Some("m1".into()), 2, Some("Opus 5.5".into()), Some("high".into()), 3, 77);
         (s_a.queue, s_a.listed, s_a.hooked, s_a.turn) = (vec![Queued { line: "m2".into(), words: "and the tests".into() }], true, true, Some("turn-9".into()));
-        inner.held.push(held::Kept { id: "h1".into(), cwd: "/x/shop".into(), launcher: "some-launcher".into(), model: Some("haiku".into()), effort: Some("low".into()), session: Some("tool-session".into()), mode: Some("bypassPermissions".into()), back: None });
+        inner.held.push(held::Kept { id: "h1".into(), cwd: "/x/shop".into(), launcher: "some-launcher".into(), model: Some("haiku".into()), effort: Some("low".into()), session: Some("tool-session".into()), mode: Some("bypassPermissions".into()), back: None, deny: Vec::new() });
         inner.tools = vec!["some-tool".into()];
         inner.links.made("a", "https://example.com/preview/7", Some("A preview".into()), Some("artifact".into()));
         inner.links.said("a", "m3", "The preview is up.");

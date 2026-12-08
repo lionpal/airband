@@ -329,7 +329,7 @@ pub(super) mod tests {
             let cwd = format!("/w/{}", WORLD.project);
             for a in WORLD.agents {
                 inner.check_in(&airband_core::agent::Agent { cwd: Some(cwd.clone()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with(a.id, "test") }).unwrap();
-                inner.held.push(held::Kept { id: a.id.into(), cwd: cwd.clone(), launcher: "held".into(), model: None, effort: None, session: None, mode: None, back: None });
+                inner.held.push(held::Kept { id: a.id.into(), cwd: cwd.clone(), launcher: "held".into(), model: None, effort: None, session: None, mode: None, back: None, deny: Vec::new() });
                 inner.session(a.id).unwrap().waiting = !a.working;
             }
             for l in WORLD.lines {

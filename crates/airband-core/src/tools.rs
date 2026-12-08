@@ -42,6 +42,10 @@ pub struct Launcher {
     /// carried on by it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub with_mode: BTreeMap<String, Vec<String>>,
+    /// The arguments that keep an agent from tools, whatever its permission mode, with `{deny}` filled in as a
+    /// JSON array of the tool's own names for them. None: its tool cannot be kept from a tool this way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub with_deny: Vec<String>,
     /// When set, the tower does not hand the agent off: it keeps the process in a holder of its own
     /// (`airband hold`) and gives it his words as his own turns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -160,6 +164,16 @@ impl Launcher {
         }
         options.extend(mode.iter().cloned());
         self.argv.iter().flat_map(|a| if a == "{options}" { options.clone() } else { vec![fill(a)] }).collect()
+    }
+
+    /// The arguments that keep an agent from the tools in `deny` (its tool's own names), none when there are none
+    /// or its tool cannot be kept from them this way.
+    pub fn deny_args(&self, deny: &[String]) -> Vec<String> {
+        if deny.is_empty() {
+            return Vec::new();
+        }
+        let list = serde_json::to_string(deny).unwrap_or_default();
+        self.with_deny.iter().map(|a| crate::template::filled(a, &[("deny", &list)])).collect()
     }
 
     /// The arguments that carry an agent on in the permission mode `mode`, as its tool calls it. `Err` for a

@@ -237,6 +237,7 @@ async fn start_fresh(app: &Arc<App>, s: &Schedule, run: &mut Run, words: &str) -
         let l = cfg.launchers.get(launcher.as_str()).cloned().ok_or_else(|| format!("no launcher called {} is configured", launcher.as_str()))?;
         crate::tower::defaults::for_launcher(app, launcher.as_str(), &l, &s.settings.iter().map(|(k, v)| (k.clone(), Some(v.clone()))).collect())?
     };
+    let new = held::New { deny: s.deny.clone(), ..new };
     let agent = held::start(app, launcher.as_str(), &s.cwd, new, words, &line).await.map_err(|e| e.to_string())?;
     // called by its name in memory, as he named it, unless another agent of his has that name
     if s.agent_file.is_some() {
@@ -282,6 +283,10 @@ async fn to_its_agent(app: &Arc<App>, s: &Schedule, run: &mut Run, words: &str) 
     if app.schedules.with(|k| !k.schedules.contains_key(&s.id)) {
         return Err("it was removed".into());
     }
+    // the tools its file now keeps it from, for the next time its session is started or carried on
+    if let Some(k) = app.change().held.iter_mut().find(|k| k.id == agent && k.deny != s.deny) {
+        k.deny = s.deny.clone();
+    }
     let team = app.read().find(&agent).map(|a| a.team.clone());
     let line = line(app, s, team, Some(&agent), words);
     // the run is the agent's turn before its words go: one quick enough ends it before delivery returns
@@ -318,6 +323,6 @@ async fn carry_on(app: &Arc<App>, s: &Schedule, agent: &str) -> Result<(), Strin
         let l = cfg.launchers.get(launcher.as_str()).cloned().ok_or_else(|| format!("no launcher called {} is configured", launcher.as_str()))?;
         crate::tower::defaults::for_launcher(app, launcher.as_str(), &l, &s.settings.iter().map(|(k, v)| (k.clone(), Some(v.clone()))).collect())?
     };
-    let kept = held::Kept { id: agent.to_string(), cwd: s.cwd.clone(), launcher: launcher.as_str().to_string(), model: new.model, effort: new.effort, mode: new.mode, ..held::Kept::default() };
+    let kept = held::Kept { id: agent.to_string(), cwd: s.cwd.clone(), launcher: launcher.as_str().to_string(), model: new.model, effort: new.effort, mode: new.mode, deny: s.deny.clone(), ..held::Kept::default() };
     held::carry_on_moved(app, kept, &s.harness).await.map_err(|e| format!("its agent has ended and could not be carried on: {e}"))
 }

@@ -26,6 +26,9 @@ harness = "claude-code"           # its coding tool (the usual)
 session = "keep"                  # keep (one session of its own), fresh (a new one each run), or an agent's name
 reports_to = "owner"              # optional: another agent in memory, which gets what this one would tell the user
 manages = true                    # optional: it makes, changes and retires its own workers (set_worker)
+may = ["approve replies to merchants"]            # its card: what it decides on its own,
+asks = ["anything that costs money"]              # what it brings to the user first,
+never = ["promises a date", { says = "sends email itself", deny = ["mcp__gmail"] }]   # and what it never does
 
 [settings]                        # the coding tool's own settings for a session started for it
 model = "sonnet"
@@ -46,6 +49,18 @@ Agents write these files with their own file tools when the user asks ("watch re
 hours..."): the agent the user is talking to drafts the file. Nothing in a new or changed version runs until the
 user allows that version on a card on their phone, by its home computer. The card shows the whole file. A lead
 is just an agent whose charter says it oversees others. There can be several.
+
+### Its card: may, asks, never
+
+`may`, `asks` and `never` are the agent's card, a few words a line: what it decides on its own, what it brings
+to the user first, what it never does. The Allow card shows them above the file, and the app shows them on the
+agent's card. A `never` in words alone is the agent's word. A `never` that names tools (`deny`, in the coding
+tool's own permission names: `mcp__gmail`, `Bash(git push:*)`, `Write`) is kept by airband: each session started
+or carried on for the agent is kept from those tools by its tool's own deny rules, whatever its permission mode,
+bypass included. A coding tool's row says how (`with_deny`; Claude Code takes `--settings` with
+`permissions.deny`); where it cannot, every `never` is only the agent's word, and the card says so (`kept`). A
+changed `never` takes effect the next time the agent's session is started or carried on. An agent that runs in a
+session the user started themselves (`session` naming it) is kept from nothing.
 
 ## 2. Triggers: a time, an event, or being asked
 
@@ -162,6 +177,5 @@ Fixed, whatever a charter says:
 ## Not yet
 
 - Budgets: a hard cap on what an agent, or a lead and its workers together, may spend in tokens.
-- Showing agents and their runs in the app, and workers grouped under their lead. For now they show in the chat
-  (cards, run lines, failures) and in `airband engine`; a worker's lines are there, quiet.
+- A `never` kept by coding tools other than Claude Code (their rows say no `with_deny` yet).
 - Semantic search beside full-text search.

@@ -9,7 +9,7 @@
 //! - the computer that holds it runs its triggers (`schedules::set_derived`).
 use super::*;
 use std::path::{Path, PathBuf};
-use airband_core::engine::{AGENTS_FOLDER, AgentHead, AgentListed, AgentState, Allowed, Lease, Trigger, split_agent_file, topic_reads};
+use airband_core::engine::{AGENTS_FOLDER, AgentHead, AgentListed, AgentState, Allowed, Lease, NeverListed, Trigger, split_agent_file, topic_reads};
 use airband_core::schedule::{Gate, Schedule, ScheduleState, When};
 use crate::tower::state::Reporting;
 use rusqlite::params;
@@ -223,7 +223,7 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
     for doc in seen.docs.iter().filter(|d| d.path.ends_with(".md")) {
         let digest = memory::digest(&doc.body);
         let stem = doc.path.rsplit('/').next().unwrap_or(&doc.path).trim_end_matches(".md").to_string();
-        let mut entry = AgentListed { name: stem, path: doc.path.clone(), state: AgentState::Broken, why: None, holder: None, agent: None, reports_to: None, manages: false, purpose: None, card: None, triggers: Vec::new() };
+        let mut entry = AgentListed { name: stem, path: doc.path.clone(), state: AgentState::Broken, why: None, holder: None, agent: None, reports_to: None, manages: false, purpose: None, card: None, triggers: Vec::new(), harness: None, model: None, computers: Vec::new(), may: Vec::new(), asks: Vec::new(), never: Vec::new() };
         let (head, charter) = match read(&doc.body) {
             Ok(read) => read,
             Err(why) => {
@@ -236,6 +236,12 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
         entry.reports_to = head.reports_to.as_deref().map(str::trim).filter(|l| !l.is_empty()).map(String::from);
         entry.manages = head.manages;
         entry.purpose = purpose(&charter);
+        entry.harness = head.harness.clone();
+        entry.model = head.settings.get("model").cloned();
+        entry.may = head.may.clone();
+        entry.asks = head.asks.clone();
+        let can_deny = can_deny(&cfg, &head);
+        entry.never = head.never.iter().map(|n| NeverListed { says: n.says().to_string(), kept: can_deny && !n.deny().is_empty() }).collect();
         if !names.insert(entry.name.clone()) {
             entry.why = Some("another agent's file has this name".into());
             listed.push(entry);
@@ -247,6 +253,7 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
                 list.push(also.clone());
             }
         }
+        entry.computers = list.clone();
         let key = (doc.path.clone(), digest.clone());
         let Some(allowed_at) = seen.allowed.get(&key).copied() else {
             if seen.refused.contains(&key) {
@@ -398,12 +405,22 @@ fn triggers(app: &App, doc: &airband_core::engine::Doc, head: &AgentHead, bound:
             last_ended: None,
             agent_file: Some(doc.path.clone()),
             settings: head.settings.clone(),
+            deny: head.never.iter().flat_map(|n| n.deny().iter().cloned()).collect(),
         });
     }
     Ok((out, agent))
 }
 
 /// Put a version he has not allowed to him on a card, once (again only after one went unanswered a while).
+/// Whether its coding tool, as this computer starts it, can be kept from tools (`Launcher::with_deny`): only then is
+/// a `never` that names tools kept by airband.
+fn can_deny(cfg: &config::Config, head: &AgentHead) -> bool {
+    match crate::tower::held::holder_for(cfg, head.harness.as_deref().unwrap_or(USUAL_HARNESS)) {
+        crate::tower::launch::Starts::This(l) => cfg.launchers.get(l.as_str()).is_some_and(|l| !l.with_deny.is_empty()),
+        _ => false,
+    }
+}
+
 fn ask(app: &Arc<App>, doc: &airband_core::engine::Doc, head: &AgentHead, list: &[String], digest: &str, before: bool) {
     let now = now_secs();
     let asked = app.engine.with(|k| {
@@ -430,8 +447,13 @@ fn ask(app: &Arc<App>, doc: &airband_core::engine::Doc, head: &AgentHead, list: 
             }
         })
         .collect();
+    // what it may decide, asks about and never does, as its card says them: a never kept by its tool, or its word
+    let lines = |title: &str, items: Vec<String>| if items.is_empty() { String::new() } else { format!("{title}:\n{}\n", items.iter().map(|i| format!("- {i}")).collect::<Vec<_>>().join("\n")) };
+    let enforced = can_deny(&app.cfg(), head);
+    let never = head.never.iter().map(|n| if n.deny().is_empty() || !enforced { n.says().to_string() } else { format!("{} (airband enforces this)", n.says()) }).collect();
+    let card = format!("{}{}{}", lines("May decide", head.may.clone()), lines("Asks you", head.asks.clone()), lines("Never", never));
     let full = format!(
-        "Agent \"{name}\" ({} in memory)\nRuns on: {}\nWorks in: {folder}, with {}\nTriggers:\n{}\n\nIts file, whole:\n{}",
+        "Agent \"{name}\" ({} in memory)\nRuns on: {}\nWorks in: {folder}, with {}\nTriggers:\n{}\n{card}\nIts file, whole:\n{}",
         doc.path,
         list.join(", then "),
         head.harness.as_deref().unwrap_or(USUAL_HARNESS),

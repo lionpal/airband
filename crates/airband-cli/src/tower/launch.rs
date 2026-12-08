@@ -294,7 +294,7 @@ pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Op
     // the chat line the task is written as, named before the agent is told it, so its taking it in marks that line
     let line = config::random_hex(8);
     if launcher.held.is_some() {
-        let started_with = held::New { model: model_id.clone(), effort: effort_id.clone(), mode: new.mode.clone(), set: new.set.clone() };
+        let started_with = held::New { model: model_id.clone(), effort: effort_id.clone(), mode: new.mode.clone(), set: new.set.clone(), deny: Vec::new() };
         return match held::start(app, &named, &cwd, started_with, task, &line).await {
             Ok(id) if task.is_empty() => {
                 log(format!("started {} by {named}{with}, held by the tower, with nothing to do yet", short_id(&id)));

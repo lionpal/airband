@@ -343,7 +343,7 @@ mod tests {
         let mut inner = state::Inner::default();
         let a = airband_core::agent::Agent { cwd: Some("/w/shop".into()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with("a1", "some-tool") };
         inner.check_in(&a).expect("taken in");
-        inner.held = vec![held::Kept { id: "a1".into(), cwd: "/w/shop".into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None }];
+        inner.held = vec![held::Kept { id: "a1".into(), cwd: "/w/shop".into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None, deny: Vec::new() }];
         let launcher = config::Launcher { with_mode: [("plan".to_string(), vec!["--plan".to_string()])].into(), ..lines_launcher(&["mode"]) };
         let count = |inner: &state::Inner| inner.roster_entries(&held::Holding::default())[0].settings;
         assert_eq!(count(&inner), 0);

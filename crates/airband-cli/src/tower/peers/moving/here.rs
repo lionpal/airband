@@ -134,7 +134,7 @@ pub(super) async fn arrive(app: &Arc<App>, peer: &config::Peer, ask: &Move, o: &
     }
     // all is in place here: only now does it end there
     end_there(app, peer, &o.ticket).await?;
-    let kept = held::Kept { id: o.agent.clone(), cwd, launcher, model: carried.model, effort: carried.effort, session: Some(o.session.clone()), mode: carried.mode, back: None };
+    let kept = held::Kept { id: o.agent.clone(), cwd, launcher, model: carried.model, effort: carried.effort, session: Some(o.session.clone()), mode: carried.mode, back: None, deny: Vec::new() };
     Ok(Arrived { kept, work: work_said })
 }
 

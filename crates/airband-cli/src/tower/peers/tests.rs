@@ -645,7 +645,7 @@ async fn an_agent_airband_launched_is_on_the_list_another_computer_sees() {
     {
         let mut inner = mbp.change();
         let team = inner.folder_team(&folder).expect("a team for its folder");
-        inner.held.push(held::Kept { id: "launched-1".into(), cwd: folder.clone(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None });
+        inner.held.push(held::Kept { id: "launched-1".into(), cwd: folder.clone(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None, deny: Vec::new() });
         inner.check_in(&airband_core::agent::Agent { id: "launched-1".into(), harness: "claude-code".into(), cwd: Some(folder.clone()), name: None, title: None, pid: None, deliver: Some(Deliver::Held), meta: Default::default() }).expect("taken in");
         if let Some(s) = inner.session("launched-1") {
             s.waiting = true;
