@@ -445,6 +445,18 @@ mod tests {
         assert_eq!(holder_for(&several, "tool-three"), launch::Starts::Nobody);
     }
 
+    /// A held agent is started with what its tool's row has airband set for a program of it airband starts (Claude
+    /// Code's `CLAUDE_CODE_ENTRYPOINT`, which tells its own runs from his).
+    #[test]
+    fn a_held_agent_is_started_with_what_its_tools_row_has_airband_set() {
+        let held = airband_core::tools::Held::Lines { fresh: Vec::new(), resume: Vec::new(), line: "{text}".into(), stop: None, settings: Default::default() };
+        let launcher = airband_core::tools::Launcher { name: "l".into(), harness: "claude-code".into(), argv: vec!["claude".into()], held: Some(held), ..Default::default() };
+        let mut cfg: config::Config = serde_json::from_str(r#"{"token":"own","radio_token":"radio"}"#).unwrap();
+        cfg.launchers = [("l".to_string(), launcher)].into();
+        let (run, _) = holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/a.sock"), &kept("a", "/work/shop"), true).unwrap();
+        assert!(run.set.contains(&("CLAUDE_CODE_ENTRYPOINT".into(), "airband".into())), "{:?}", run.set);
+    }
+
     /// He ended a held agent whose process had already gone: nothing would ever sign it off, so it is taken off
     /// at once, and not left on his radio as one he cannot end.
     #[tokio::test]
