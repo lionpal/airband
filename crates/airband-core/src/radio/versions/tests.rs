@@ -72,6 +72,7 @@ pub(crate) fn full() -> Feed {
         team_colour: Some(2),
         numbered_at: Some(7),
         reports_to: Some("lead".into()),
+        defined_as: Some("worker".into()),
     };
     let reply = Reply {
         say: "x".into(),

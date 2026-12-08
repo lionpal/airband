@@ -304,6 +304,7 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
         })
         .collect();
     let engine_names: HashMap<String, String> = listed.iter().filter(|a| a.state == AgentState::Here).filter_map(|a| Some((a.name.to_lowercase(), a.agent.clone()?))).collect();
+    let defined_as: HashMap<String, String> = listed.iter().filter(|a| a.state == AgentState::Here).filter_map(|a| Some((a.agent.clone()?, a.name.clone()))).collect();
     {
         let mut inner = app.change();
         if inner.reporting != reporting {
@@ -311,6 +312,11 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
         }
         if inner.engine_names != engine_names {
             inner.engine_names = engine_names;
+        }
+        // the roster says which session runs which agent
+        if inner.defined_as != defined_as {
+            inner.defined_as = defined_as;
+            inner.tell();
         }
     }
     app.engine.with(|k| {

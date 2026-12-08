@@ -14,6 +14,13 @@ pub(super) async fn peer_change(State(app): State<Arc<App>>, Sent(change): Sent<
         // a radio from before agents always started agents: its switch is taken, and changes nothing
         Change::Starts { .. } => log("a radio sent the old switch for agents starting agents, which is always on now"),
         Change::Engine { on } => {
+            // never off under agents that would stop with it: they are paused first, each or all at once
+            if !on && app.cfg().engine_on {
+                let active = crate::tower::engine::active(&app).await;
+                if !active.is_empty() {
+                    return Err(no(format!("Agent teams stay on while these agents are on: {}. Pause them first (Pause all on the Agents page), then turn it off.", active.join(", "))));
+                }
+            }
             app.settings
                 .change(|cfg| {
                     cfg.engine_on = on;

@@ -262,7 +262,7 @@ impl DemoTower {
                 };
                 let project = chat.teams.get(&a.team).cloned().unwrap_or_else(|| a.project.clone());
                 let callsign = Callsign { project, ..chat.named.get(&a.id).cloned().unwrap_or_else(|| a.callsign()) };
-                RosterEntry { id: a.id.to_string().into(), callsign, team: a.team.clone(), harness: HARNESS.into(), waiting: asking, state, subagents: 0, doing, held: true, terminal: false, ends: false, model: None, effort: None, reach: Reach::Reaches, commands: 0, tasks: Vec::new(), stops: Some(stopping(state).is_ok()), taking_over: None, gives_back: None, settings: 0, archived: false, hidden: false, renames: Some(true), takes_over: None, team_key: None, folder_key: None, team_colour: chat.colours.get(&a.team).copied(), numbered_at: None, reports_to: None }
+                RosterEntry { id: a.id.to_string().into(), callsign, team: a.team.clone(), harness: HARNESS.into(), waiting: asking, state, subagents: 0, doing, held: true, terminal: false, ends: false, model: None, effort: None, reach: Reach::Reaches, commands: 0, tasks: Vec::new(), stops: Some(stopping(state).is_ok()), taking_over: None, gives_back: None, settings: 0, archived: false, hidden: false, renames: Some(true), takes_over: None, team_key: None, folder_key: None, team_colour: chat.colours.get(&a.team).copied(), numbered_at: None, reports_to: None, defined_as: None }
             })
             .collect()
     }
