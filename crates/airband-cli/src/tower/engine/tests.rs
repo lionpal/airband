@@ -506,11 +506,14 @@ async fn an_agent_whose_job_is_done_ends_itself_and_its_file_is_set_aside() {
 #[tokio::test(flavor = "multi_thread")]
 async fn new_agent_starts_a_chat_that_helps_him_hand_off_work_or_says_why_not() {
     let (app, _) = tower("engine-new", serde_json::json!({}));
-    let reply = phone::new_agent(&app, airband_core::engine::NewAgent { said: Some("watch my PRs".into()) }).await;
+    let reply = phone::new_agent(&app, airband_core::engine::NewAgent { said: Some("watch my PRs".into()), change: None }).await;
     assert!(reply.say.contains("not set up to start"), "{}", reply.say);
     let off = crate::tower::http::tests::app_on("engine-new-off", serde_json::json!({}), Arc::new(edges::procs::SystemProcs), None);
     let reply = phone::new_agent(&off, airband_core::engine::NewAgent::default()).await;
     assert!(reply.say.contains("agent teams"), "{}", reply.say);
+    // Change on a card that names an agent no longer there says so
+    let reply = phone::new_agent(&app, airband_core::engine::NewAgent { said: None, change: Some("gone".into()) }).await;
+    assert!(reply.say.contains("no agent called gone"), "{}", reply.say);
 }
 
 /// His picture for an agent: a JPEG, kept in its folder in memory, listed by version, given back whole, and passed

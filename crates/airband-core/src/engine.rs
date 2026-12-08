@@ -448,6 +448,9 @@ pub struct Avatar {
 pub struct NewAgent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<String>,
+    /// Change on an agent's card: the agent, by name, the chat is about changing instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<String>,
 }
 
 /// What one coding tool on a computer can reach beyond its built-in tools: the names of the MCP servers in its own

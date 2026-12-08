@@ -77,6 +77,11 @@ pub(super) async fn phone_agent_set_avatar(State(app): State<Arc<App>>, Sent(ask
     done()
 }
 
+/// He tapped Run now on an agent's card.
+pub(super) async fn phone_agent_run(State(app): State<Arc<App>>, Sent(ask): Sent<at::RunAgent>) -> Answer<at::RunAgent> {
+    Ok(Json(super::super::engine::run_now(&app, airband_core::engine::RunNow { from: None, ..ask }).await))
+}
+
 /// He tapped New agent: a chat that helps him hand off one piece of ongoing work.
 pub(super) async fn phone_agent_new(State(app): State<Arc<App>>, Sent(ask): Sent<at::NewAgent>) -> Answer<at::NewAgent> {
     Ok(Json(super::super::engine::phone::new_agent(&app, ask).await))
