@@ -37,6 +37,8 @@ struct Prose: View {
     /// and run a command of several lines into one. A break inside a pair of backticks is carried through as a
     /// line separator, which draws as a new line.
     static func marked(_ text: String) -> AttributedString {
+        let key = text as NSString
+        if let hit = inlineMarks.object(forKey: key) { return hit.value }
         var kept = ""
         var rest = Substring(text)
         while let open = rest.firstIndex(of: "`"), let close = rest[rest.index(after: open)...].firstIndex(of: "`") {
@@ -52,7 +54,21 @@ struct Prose: View {
             rest = ""
         }
         kept += rest
-        return (try? AttributedString(markdown: kept, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+        let value = (try? AttributedString(markdown: kept, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+        inlineMarks.setObject(Marked(value), forKey: key, cost: text.utf8.count)
+        return value
+    }
+
+    // Rows and permission cards reuse the parse. Font and colour are applied by each caller.
+    private static let inlineMarks: NSCache<NSString, Marked> = {
+        let cache = NSCache<NSString, Marked>()
+        cache.countLimit = 256
+        cache.totalCostLimit = 512 * 1024
+        return cache
+    }()
+    private final class Marked {
+        let value: AttributedString
+        init(_ value: AttributedString) { self.value = value }
     }
 
     /// Reading a long message takes a moment and a view is drawn many times: each text is read once.
