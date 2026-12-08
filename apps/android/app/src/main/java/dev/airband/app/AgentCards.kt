@@ -34,7 +34,7 @@ internal fun AgentAvatar(radio: Radio, card: DeskAgentCard, colour: UByte?, size
         if (name != null && version != null) {
             val key = name to version
             value = pictures.get(key) ?: withContext(Dispatchers.IO) {
-                val avatar = try { radio.desk.definedAvatar(name) } catch (_: RadioException) { return@withContext null }
+                val avatar = try { radio.desk.definedAvatar(name, version) } catch (_: RadioException) { return@withContext null }
                 if (avatar.version != version) return@withContext null
                 BitmapFactory.decodeByteArray(avatar.jpeg, 0, avatar.jpeg.size)?.also { pictures.put(key, it) }
             }
