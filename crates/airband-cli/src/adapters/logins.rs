@@ -252,7 +252,11 @@ pub(crate) fn list(tool: &str, names_only: bool) -> (Vec<Account>, Option<String
     }
     // Reading a credential can wait for someone at the computer. Its saved account
     // labels are ordinary metadata, so the first list can show them immediately.
-    let read_live = !names_only || shape.kept.iter().all(|place| matches!(place, Kept::File { .. }));
+    // Another tool's keychain item is read only to say which of his saved logins is in use: with none saved, it
+    // is left alone. Reading it asks him on a Mac whenever that tool has written it again since.
+    let saved = saved_ids(tool);
+    let files_only = shape.kept.iter().all(|place| matches!(place, Kept::File { .. }));
+    let read_live = (!names_only || files_only) && (files_only || !saved.is_empty());
     let home = tool_home(tool);
     let held = read_live.then(|| shape.kept.iter().map(|place| {
         #[cfg(target_os = "macos")]
@@ -262,7 +266,7 @@ pub(crate) fn list(tool: &str, names_only: bool) -> (Vec<Account>, Option<String
         read_place(tool, place, &home)
     }).collect::<Result<Vec<_>, _>>()).and_then(Result::ok);
     let live = held.as_deref().and_then(|bytes| matching_saved(tool, &shape, bytes));
-    let accounts = saved_ids(tool)
+    let accounts = saved
         .into_iter()
         .filter_map(|id| {
             let a = read_about(tool, &id)?;
