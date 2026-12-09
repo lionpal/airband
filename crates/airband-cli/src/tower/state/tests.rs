@@ -24,6 +24,23 @@ fn names(inner: &Inner) -> Vec<String> {
 }
 
 #[test]
+fn disconnecting_a_tool_removes_only_its_external_sessions() {
+    let mut inner = Inner::default();
+    for (id, harness, held) in [("external", "agy", false), ("managed", "agy", true), ("selected", "codex", false)] {
+        let mut a = agent(id, "/work", None);
+        a.harness = harness.into();
+        a.deliver = held.then_some(Deliver::Held);
+        joins(&mut inner, &a);
+        inner.session(id).unwrap().listed = true;
+    }
+    inner.uses_tools(vec!["codex".into()]);
+    assert!(!inner.follows_tool("agy"));
+    assert!(inner.find("external").is_none());
+    assert!(inner.find("managed").is_some());
+    assert!(inner.find("selected").is_some());
+}
+
+#[test]
 fn archiving_a_hidden_agent_keeps_one_archived_entry_even_after_it_ends() {
     for still_running in [true, false] {
         let mut inner = Inner::default();

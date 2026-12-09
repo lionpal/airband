@@ -234,6 +234,20 @@ impl Inner {
     pub(super) fn uses_tools(&mut self, tools: Vec<String>) {
         if self.tools != tools {
             self.tools = tools;
+            self.remove_unselected_sessions();
+        }
+    }
+
+    /// Before a phone has chosen its coding tools, keep the previous discovery behavior.
+    pub(super) fn follows_tool(&self, name: &str) -> bool {
+        self.tools.is_empty() || self.tools.iter().any(|tool| tool == name)
+    }
+
+    /// Drop automatic roster entries for disconnected tools without touching their processes or history.
+    pub(super) fn remove_unselected_sessions(&mut self) {
+        let ids: Vec<_> = self.sessions.iter().filter(|s| (s.listed || s.hooked) && s.agent.deliver != Some(Deliver::Held) && !self.follows_tool(&s.agent.harness)).map(|s| s.agent.id.clone()).collect();
+        for id in ids {
+            self.remove(&id);
         }
     }
 

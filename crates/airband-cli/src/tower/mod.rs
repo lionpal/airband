@@ -134,6 +134,7 @@ use sessions::*;
 use teams::*;
 use state::*;
 use store::*;
+pub(crate) use store::installed_tools;
 use say::{Say, Shut, Unteamed, Waiting};
 
 use crate::config::{self, Config, Summarizer};
