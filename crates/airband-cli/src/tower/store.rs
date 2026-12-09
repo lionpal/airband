@@ -190,6 +190,19 @@ fn message_values(e: &Entry) -> [(&'static str, rusqlite::types::Value); 30] {
     ]
 }
 
+/// Offline and older towers: check only the local session PIDs for a terminal command. Open the
+/// database read-only so checking a caller cannot create a database, migrate it or change any state.
+pub(crate) fn saved_caller(path: &std::path::Path, ancestors: &[u32]) -> Result<bool, String> {
+    if !path.try_exists().map_err(|e| e.to_string())? {
+        return Ok(false);
+    }
+    let db = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| e.to_string())?;
+    let ancestors = serde_json::to_string(ancestors).expect("process ids serialize");
+    db.query_row("select exists(select 1 from state, json_each(state.value) as session
+        where state.key='sessions' and json_extract(session.value,'$.agent.pid') in (select value from json_each(?1)))",
+        [ancestors], |r| r.get(0)).map_err(|e| format!("Could not identify this command from the saved sessions: {e}"))
+}
+
 impl Store {
     /// The database file, and the log and index the database keeps beside it (`-wal`, `-shm`), readable by him
     /// alone. Each that is not there yet is made so when it is; the database makes them on its first write.
@@ -760,6 +773,20 @@ pub(super) use airband_core::encode::word;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_offline_caller_check_uses_the_saved_session_pid_without_creating_any_state() {
+        let file = std::env::temp_dir().join(format!("airband-caller-{}", crate::config::random_hex(10)));
+        assert!(!super::saved_caller(&file, &[10, 20]).unwrap());
+        assert!(!file.exists());
+        let db = rusqlite::Connection::open(&file).unwrap();
+        db.execute_batch("create table state(key text primary key, value text not null)").unwrap();
+        db.execute("insert into state values('sessions', ?1)", [r#"[{"agent":{"id":"worker","pid":20}},{"agent":{"id":"other"}}]"#]).unwrap();
+        assert!(super::saved_caller(&file, &[30, 20]).unwrap());
+        assert!(!super::saved_caller(&file, &[40, 1]).unwrap());
+        drop(db);
+        std::fs::remove_file(file).unwrap();
+    }
 
     #[test]
     #[cfg(unix)]

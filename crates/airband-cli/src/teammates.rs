@@ -32,8 +32,21 @@ pub(crate) fn sender() -> local::Sender {
 }
 
 /// Whether a command issued by a coding session must carry its agent identity.
-pub(crate) fn in_agent_session() -> bool {
-    crate::adapters::held() || crate::adapters::env(crate::vars::AGENT_ID).is_some() || crate::adapters::env(crate::vars::INTERNAL).is_some()
+pub(crate) fn command_sender(cfg: &Config) -> Result<Option<local::Sender>, String> {
+    let caller = sender();
+    if crate::adapters::held() || caller.agent.is_some() || crate::adapters::env(crate::vars::INTERNAL).is_some() {
+        return Ok(Some(caller));
+    }
+    let checked = tower(cfg, Duration::from_secs(2)).call::<at::Caller>(None, &Default::default(), Some(&caller));
+    let agent = match checked {
+        // A human can send to a pairing link or queue a message while the local tower is stopped.
+        // Older towers also keep session PIDs, though they don't answer the caller endpoint.
+        Err(airband_io::http::Error::NotThere | airband_io::http::Error::TimedOut) | Ok(Said::Trouble(404 | 405)) => {
+            crate::tower::saved_caller(&crate::config::dir().join("airband.db"), &caller.ancestors)?
+        }
+        other => read(other)?,
+    };
+    Ok(agent.then_some(caller))
 }
 
 /// Whether `airband send`'s words are a message for another computer's agent rather than his own words from

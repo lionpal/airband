@@ -268,6 +268,7 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::ClientMe, _, _>(r, client_me);
     let r = serve::<at::RemoveClient, _, _>(r, client_remove);
     let r = serve::<agent::at::Send, _, _>(r, agent_send);
+    let r = serve::<agent::at::Caller, _, _>(r, agent_caller);
     let r = serve::<agent::at::Peers, _, _>(r, agent_peers);
     let r = serve::<agent::at::Agents, _, _>(r, agent_agents);
     let r = serve::<agent::at::Move, _, _>(r, agent_move);
@@ -322,6 +323,24 @@ pub(super) mod tests {
         let push = push::Wake::load(&store, saver.keeper()).unwrap();
         let reached = reached::Reached::load(&store, saver.keeper()).unwrap();
         Arc::new(App { push, reached, settings: Settings::held(cfg), store, saver, inner: Mutex::new(Inner::default()), worked: Default::default(), events_taken: Default::default(), readers: Default::default(), kick: Notify::new(), changed: tokio::sync::watch::channel(0).0, said: Mutex::new(HashMap::new()), accounts: accounts::Kept::default(), commands: Default::default(), served: Default::default(), trail: Default::default(), reviving: Default::default(), tasks: Default::default(), watching: Default::default(), attachments: attachments::Attachments::new(procs.clone()), procs, deliverer, listening: Default::default(), replies: Default::default(), peers: Default::default(), schedules: Default::default(), engine: Default::default() })
+    }
+
+    #[tokio::test]
+    async fn the_caller_check_distinguishes_a_terminal_agents_descendant_from_the_users_shell() {
+        let app = app("command-caller");
+        let agent: airband_core::agent::Agent = serde_json::from_value(serde_json::json!({
+            "id": "fixture-worker", "harness": "fixture", "cwd": "/work/example", "pid": 43121
+        })).unwrap();
+        app.change().check_in(&agent);
+        for (ancestors, known) in [(vec![22, 43121, 1], true), (vec![33, 1], false)] {
+            let request = axum::http::Request::builder().method("POST").uri("/v1/agent/caller")
+                .header("authorization", "Bearer own").header("content-type", "application/json")
+                .body(axum::body::Body::from(serde_json::json!({ "ancestors": ancestors }).to_string())).unwrap();
+            let response = router(app.clone()).oneshot(request).await.unwrap();
+            assert_eq!(response.status(), 200);
+            let body = axum::body::to_bytes(response.into_body(), 64).await.unwrap();
+            assert_eq!(serde_json::from_slice::<bool>(&body).unwrap(), known);
+        }
     }
 
     /// The tower answers the radio contract as the demo's computer does (the phone runs the same script against
