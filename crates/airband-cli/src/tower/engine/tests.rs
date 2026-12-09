@@ -751,3 +751,85 @@ async fn named_parent_and_worker_exchange_peer_messages_only_with_each_other() {
     assert_ne!(sent.state, TaskState::Rejected, "{sent:?}");
     until(|| home_ways.0.lock().unwrap().iter().find(|(id, _)| id == "boss-id").cloned()).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fresh_and_kept_sessions_keep_their_approved_role_without_a_live_lead() {
+    for mode in ["fresh", "keep"] {
+        let (app, _ways) = tower(&format!("owned-{mode}"), serde_json::json!({}));
+        let path = "agents/worker.md";
+        let charter = "You check the inbox.";
+        let body = file("worker", mode, "reports_to = \"lead\"\n", charter);
+        write(&app, path, &body).await;
+        answer_card(&app, permit::ALLOW, Some(true));
+        let listed = until_state(&app, "worker", AgentState::Here).await;
+        let s = &listed.triggers[0].schedule;
+        // Both a fresh launch and the first kept launch receive an id before their first words.
+        let id = held::new_id();
+        let (first, _) = ownership::prepare(&app, s, &id).await.unwrap().unwrap();
+        assert_eq!(first.trim(), charter);
+        assert_eq!(app.read().defined_as.get(&id).map(String::as_str), Some("worker"));
+        assert_eq!(app.read().reporting[&id].lead, "lead");
+        // An edit on the card cannot grant this session its proposed owner's role or its new prompt.
+        write(&app, path, &file("pretender", mode, "", "Pending prompt")).await;
+        let pending = state_of(&app, "worker").await;
+        assert_eq!(pending.reports_to.as_deref(), Some("lead"));
+        assert_eq!(ownership::prepare(&app, s, &id).await.unwrap().unwrap().0.trim(), charter);
+        write(&app, path, &file("worker", mode, "reports_to = \"lead\"\npaused = true\n", charter)).await;
+        answer_card(&app, permit::ALLOW, Some(true));
+        until_state(&app, "worker", AgentState::Paused).await;
+        assert_eq!(app.read().reporting[&id].lead, "lead");
+        assert!(ownership::prepare(&app, s, &id).await.is_err(), "an old trigger cannot dispatch to a paused worker");
+        let restored = app.db(|store| {
+            let mut inner = Inner::default();
+            ownership::restore(store, &mut inner).unwrap();
+            (inner.reporting, inner.defined_as)
+        }).await;
+        assert_eq!(restored.0[&id].lead, "lead");
+        assert_eq!(restored.1[&id], "worker");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn older_bound_sessions_and_runs_of_approved_triggers_recover_the_worker_role() {
+    let (app, _ways) = tower("owned-before", serde_json::json!({}));
+    write(&app, "agents/worker.md", &file("worker", "keep", "reports_to = \"lead\"\n", "Check the inbox.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    let approved = until_state(&app, "worker", AgentState::Here).await;
+    let schedule = approved.triggers[0].schedule.clone();
+    agents::bind(&app, "worker", "old-kept").await;
+    let recovered = app.db(move |store| {
+        let first = schedule.allowed_at.unwrap() - 10;
+        store.conn().execute("insert into allowed(path,digest,at,by,refused) values ('agents/worker.md','older',?1,'here',0)", [first]).unwrap();
+        for (id, trigger, at, doc) in [
+            ("r0", schedule.id.as_str(), first, r#"{"agent":"before-charter-edit"}"#),
+            ("r1", schedule.id.as_str(), schedule.allowed_at.unwrap(), r#"{"agent":"old-fresh"}"#),
+            ("r2", "another-trigger", schedule.allowed_at.unwrap(), r#"{"agent":"unrelated"}"#),
+            ("r3", schedule.id.as_str(), 0, r#"{"agent":"before-approval"}"#),
+            ("r4", schedule.id.as_str(), schedule.allowed_at.unwrap(), "unreadable"),
+        ] {
+            store.conn().execute("insert into runs(id,schedule,at,doc) values(?1,?2,?3,?4)", rusqlite::params![id,trigger,at,doc]).unwrap();
+        }
+        let mut inner = Inner::default();
+        ownership::restore(store, &mut inner).unwrap();
+        inner.reporting
+    }).await;
+    assert_eq!(recovered.len(), 3);
+    assert_eq!(recovered["before-charter-edit"].lead, "lead");
+    assert_eq!(recovered["old-fresh"].lead, "lead");
+    assert_eq!(recovered["old-kept"].lead, "lead");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_definition_does_not_take_a_workers_live_session() {
+    let (app, _ways) = tower("owned-conflict", serde_json::json!({}));
+    let existing = agent(&app, "w1");
+    write(&app, "agents/worker.md", &file("worker", &existing, "reports_to = \"lead\"\n", "You research.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "worker", AgentState::Here).await;
+    write(&app, "agents/other.md", &file("other", &existing, "", "Another definition.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    let other = until_state(&app, "other", AgentState::Broken).await;
+    assert!(other.why.unwrap().contains("belongs to another"));
+    assert_eq!(app.read().defined_as["w1"], "worker");
+    assert_eq!(app.read().reporting["w1"].lead, "lead");
+}

@@ -236,6 +236,7 @@ impl Store {
              create table if not exists bus (n integer primary key autoincrement, id text not null unique, topic text not null, text text not null, src text not null, at integer not null);
              create table if not exists allowed (path text not null, digest text not null, at integer not null, by text not null, refused integer not null default 0, primary key (path, digest));
              create table if not exists synced (station text primary key, events_taken integer not null default 0, docs_taken integer not null default 0, events_told integer not null default 0, docs_told integer not null default 0);
+             create table if not exists engine_sessions (agent text primary key, path text not null, name text not null, lead text);
              create table if not exists bound (name text primary key, agent text not null);
              create table if not exists agent_purposes (digest text primary key, sentence text not null);
              create table if not exists allowed_body (path text primary key, digest text not null, body text not null);",

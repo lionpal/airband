@@ -271,6 +271,7 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
     let (seq, rev) = store.last_counts()?;
     let mut inner = Inner::default();
     (inner.sessions, inner.teams, inner.here, inner.held, inner.menus, inner.tools, inner.placed, inner.log, inner.archived, inner.hidden, inner.given, inner.team_choices, inner.elsewhere) = (saved.sessions, saved.teams, config::station(&cfg), saved.held, saved.menus, saved.tools, saved.placed, entries, saved.archived, saved.hidden, saved.given, saved.team_choices, saved.elsewhere);
+    engine::ownership::restore(&store, &mut inner)?;
     inner.numbers_from_before();
     inner.counted_before(seq, rev);
     inner.log_id = store.log_id()?;

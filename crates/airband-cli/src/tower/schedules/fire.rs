@@ -145,14 +145,6 @@ fn not_copied(app: &App, name: &str, charter: Option<&str>) -> String {
     out
 }
 
-/// The agent's charter as its file in memory says it now, and its digest.
-async fn charter(app: &Arc<App>, s: &Schedule) -> Option<(String, String)> {
-    let path = s.agent_file.clone()?;
-    let doc = app.db(move |store| crate::tower::engine::memory::get(store, &path)).await?;
-    let (_, charter) = airband_core::engine::split_agent_file(&doc.body).ok()?;
-    Some((charter.to_string(), crate::tower::engine::memory::digest(charter)))
-}
-
 /// Run it: the gate, then the words to its agent, which is started new, or carried on first if its session has
 /// ended. The run is open from here until the turn it starts ends ([`turn_ended`]); one that cannot start fails.
 pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run, events: Vec<Event>, let_go: usize) {
@@ -188,13 +180,21 @@ pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run, events: Vec<
     let gated = (!printed.is_empty()).then(|| printed.join("\n\n"));
     // the charter goes to a session that has not had it, or not as it is now
     let new_session = s.fresh || s.agent.is_none();
-    let charter = charter(app, &s).await;
+    let agent = if new_session { held::new_id() } else { s.agent.clone().expect("existing session") };
+    let charter = match engine::ownership::prepare(app, &s, &agent).await {
+        Ok(charter) => charter,
+        Err(why) => {
+            let run = end(run, RunState::Failed, Some(why));
+            failed(app, &run).await;
+            return save_run(app, run).await;
+        }
+    };
     let tell = charter.as_ref().filter(|(_, digest)| new_session || app.schedules.with(|k| s.agent_file.as_ref().and_then(|f| k.told.get(f)) != Some(digest)));
     let mut words = words(&s, &run.id, tell.map(|(c, _)| c.as_str()), &events, let_go, gated.as_deref(), &app.engine.dir().to_string_lossy());
     if s.agent_file.is_some() {
         words.push_str(&not_copied(app, &s.callsign, charter.as_ref().map(|(c, _)| c.as_str())));
     }
-    let got = if new_session { start_fresh(app, &s, &mut run, &words).await } else { to_its_agent(app, &s, &mut run, &words).await };
+    let got = if new_session { start_fresh(app, &s, agent, &mut run, &words).await } else { to_its_agent(app, &s, &mut run, &words).await };
     if got.is_ok()
         && let (Some(file), Some((_, digest))) = (&s.agent_file, &charter)
     {
@@ -224,7 +224,7 @@ fn line(app: &App, s: &Schedule, team: Option<TeamId>, agent: Option<&str>, word
 }
 
 /// A new agent in its folder, by the launcher that holds agents of the tool of the agent that made it.
-async fn start_fresh(app: &Arc<App>, s: &Schedule, run: &mut Run, words: &str) -> Result<(), String> {
+async fn start_fresh(app: &Arc<App>, s: &Schedule, agent: String, run: &mut Run, words: &str) -> Result<(), String> {
     let launcher = match held::holder_for(&app.cfg(), &s.harness) {
         launch::Starts::This(l) => l,
         _ => return Err(format!("no launcher here holds a new {} agent", s.harness)),
@@ -238,7 +238,7 @@ async fn start_fresh(app: &Arc<App>, s: &Schedule, run: &mut Run, words: &str) -
         crate::tower::defaults::for_launcher(app, launcher.as_str(), &l, &s.settings.iter().map(|(k, v)| (k.clone(), Some(v.clone()))).collect())?
     };
     let new = held::New { deny: s.deny.clone(), ..new };
-    let agent = held::start(app, launcher.as_str(), &s.cwd, new, words, &line).await.map_err(|e| e.to_string())?;
+    let agent = held::start_as(app, agent, launcher.as_str(), &s.cwd, new, words, &line).await.map_err(|e| e.to_string())?;
     // called by its name in memory, as he named it, unless another agent of his has that name
     if s.agent_file.is_some() {
         let named = app.change().rename_agent(&agent, &s.callsign);

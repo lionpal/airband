@@ -1,0 +1,122 @@
+//! The approved definition each local session runs. A fresh session has a role too, even though the
+//! next run starts a different session. Stopping a schedule or losing its lead never lifts that role.
+use super::*;
+use airband_core::engine::AgentHead;
+use crate::tower::state::Reporting;
+use rusqlite::params;
+
+pub(super) fn lead(head: &AgentHead) -> Option<String> {
+    head.reports_to.as_deref().map(str::trim).filter(|lead| !lead.is_empty()).map(String::from)
+}
+
+fn apply(inner: &mut Inner, agent: String, name: String, lead: Option<String>) {
+    match lead {
+        Some(lead) => { inner.reporting.insert(agent.clone(), Reporting { worker: name.clone(), lead }); }
+        None => { inner.reporting.remove(&agent); }
+    }
+    inner.defined_as.insert(agent, name);
+}
+
+/// Save before the holder starts or a named session is sent a prompt. A failed write starts no work.
+pub(in crate::tower) async fn attach(app: &Arc<App>, agent: &str, path: &str, body: &str, head: &AgentHead, dispatching: bool) -> Result<(), String> {
+    let mut attached = app.engine.ownership.lock().await;
+    let version = (path.to_string(), memory::digest(body));
+    if attached.get(agent) == Some(&version) {
+        return Ok(());
+    }
+    let name = head.name.trim().to_string();
+    let lead = lead(head);
+    // Several independently approved root schedules may deliberately share one terminal. The
+    // scheduled turn picks its current definition; merely listing those roots must not rotate it.
+    if !dispatching && lead.is_none() {
+        let inner = app.read();
+        if inner.defined_as.get(agent).is_some_and(|current| current != &name)
+            && !inner.reporting.contains_key(agent)
+            && attached.get(agent).is_some_and(|(current, _)| current != path)
+        {
+            return Ok(());
+        }
+    }
+    let agent = agent.to_owned();
+    let row = (agent.clone(), name.clone(), lead.clone(), version.0.clone(), version.1.clone());
+    let written = app.db(move |store| store.conn().execute(
+        "insert into engine_sessions(agent,path,name,lead)
+         select ?1,?4,?2,?3 from allowed_body b join allowed a using(path,digest)
+         where b.path=?4 and b.digest=?5 and a.refused=0
+         on conflict(agent) do update set path=excluded.path,name=excluded.name,lead=excluded.lead
+         where engine_sessions.path=excluded.path or (engine_sessions.lead is null and excluded.lead is null)",
+        params![row.0,row.1,row.2,row.3,row.4])).await.map_err(|e| e.to_string())?;
+    if written != 1 {
+        return Err("This session belongs to another agent or its approved definition changed.".into());
+    }
+    attached.insert(agent.clone(), version);
+    let mut inner = app.change();
+    apply(&mut inner, agent, name, lead);
+    inner.tell();
+    Ok(())
+}
+
+/// The charter and the session’s role come from the same approved version, including while
+/// an edit waits for a decision. A schedule from a superseded approval cannot start a new turn.
+pub(in crate::tower) async fn prepare(app: &Arc<App>, s: &airband_core::schedule::Schedule, agent: &str) -> Result<Option<(String, String)>, String> {
+    let Some(path) = s.agent_file.clone() else { return Ok(None) };
+    let at = s.allowed_at;
+    let file = path.clone();
+    let body = app.db(move |store| store.conn().query_row(
+        "select b.body from allowed_body b join allowed a using(path,digest) where b.path=?1 and a.at=?2 and a.refused=0",
+        rusqlite::params![file, at], |r| r.get::<_, String>(0))).await.map_err(|_| "Its approved definition changed before the run.".to_string())?;
+    let (head, charter) = agents::read(&body)?;
+    if head.name.trim() != s.callsign || head.paused {
+        return Err("Its approved definition changed before the run.".into());
+    }
+    attach(app, agent, &path, &body, &head, true).await?;
+    let digest = memory::digest(&charter);
+    Ok(Some((charter, digest)))
+}
+
+/// Restore before the tower serves a single caller. Earlier towers saved a binding for named and
+/// kept sessions, and a run for fresh ones. Backfill only associations the approved file can identify.
+pub(in crate::tower) fn restore(store: &Store, inner: &mut Inner) -> Result<(), String> {
+    let mut db = store.conn();
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    restore_tx(&tx, inner).and_then(|()| tx.commit()).map_err(|e| e.to_string())
+}
+
+fn restore_tx(tx: &rusqlite::Transaction<'_>, inner: &mut Inner) -> rusqlite::Result<()> {
+    let backfilled: bool = tx.query_row("select exists(select 1 from state where key='engine_sessions_backfilled')", [], |r| r.get(0))?;
+    if !backfilled {
+        let mut query = tx.prepare("select b.path,b.body,a.at,(select min(v.at) from allowed v where v.path=b.path and v.refused=0)
+            from allowed_body b join allowed a using(path,digest) where a.refused=0 order by b.path")?;
+        let rows = query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)))?;
+        let mut definitions = Vec::new();
+        for row in rows {
+            let (path, body, at, first) = row?;
+            if let Ok((head, _)) = agents::read(&body) { definitions.push((path, head, at, first)); }
+        }
+        // An old session claimed by both a worker and a root remains under the worker's restriction.
+        definitions.sort_by_key(|(_, head, _, _)| lead(head).is_none());
+        for (path, head, at, first) in definitions {
+            let name = head.name.trim();
+            let lead = lead(&head);
+            let key = agents::bound_key(name, head.session.as_deref());
+            tx.execute("insert or ignore into engine_sessions(agent,path,name,lead) select agent,?4,?1,?2 from bound where name=?3", params![name, lead, key, path])?;
+            for (i, trigger) in agents::triggers_of(&head).iter().enumerate() {
+                // A retained trigger identifies its older runs across charter edits. Apply the
+                // current worker restriction; a newer root approval cannot release an older worker.
+                let since = if lead.is_some() { first } else { at };
+                let id = agents::trigger_id(&path, i, trigger);
+                tx.execute("insert or ignore into engine_sessions(agent,path,name,lead)
+                    select json_extract(doc,'$.agent'),?5,?1,?2 from runs where schedule=?3 and at>=?4
+                    and case when json_valid(doc) then json_type(doc,'$.agent') end='text'",
+                    params![name, lead, id, since, path])?;
+            }
+        }
+        tx.execute("insert into state(key,value) values ('engine_sessions_backfilled','true')", [])?;
+    }
+    let mut rows = tx.prepare("select agent,name,lead from engine_sessions")?;
+    for row in rows.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))? {
+        let (agent, name, lead) = row?;
+        apply(inner, agent, name, lead);
+    }
+    Ok(())
+}

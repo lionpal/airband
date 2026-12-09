@@ -14,6 +14,7 @@ use airband_core::engine::{AgentListed, EngineListed, Event, Found, Lease, Ran, 
 
 pub(super) mod agents;
 mod purpose;
+pub(super) mod ownership;
 pub(super) mod phone;
 pub(super) mod bus;
 pub(super) mod memory;
@@ -33,6 +34,8 @@ pub(super) struct Engine {
     kept: Mutex<Kept>,
     /// Two leads editing workers on this tower see each other's approved changes.
     worker_edits: tokio::sync::Mutex<()>,
+    /// Serialize saving a session’s approved role and publishing it to callers.
+    ownership: tokio::sync::Mutex<HashMap<String, (String, String)>>,
     /// The memory folder, worked out once: every part of the tower, on whatever thread, uses the same one.
     dir: std::sync::OnceLock<std::path::PathBuf>,
 }
@@ -120,6 +123,9 @@ pub(in crate::tower) async fn from_of(app: &Arc<App>, from: Option<&airband_core
         let inner = app.read();
         peers::sender(&inner, from).map(|(id, callsign, _)| (id, callsign)).ok_or("airband does not know this session as one of its agents")?
     };
+    if let Some(name) = app.read().defined_as.get(&id) {
+        return Ok(format!("{station}/{name}"));
+    }
     // the agent defined in memory that runs in this session now, by its file's name as it is now: a file renamed
     // since this session was first bound to it is known by its new name
     let listed: Vec<(String, Option<String>)> = app.engine.with(|k| k.listed.iter().map(|a| (a.name.clone(), a.agent.clone())).collect());
