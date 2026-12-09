@@ -370,7 +370,7 @@ impl Desk {
             videos: state.videos.clone(),
             files: state.files.clone(),
             working,
-            live: state.live.as_ref().map(|l| l.shown(&state, room.as_deref(), agent.as_deref())).unwrap_or_default(),
+            live: if state.live_open { state.live.shown(&state, room.as_deref(), agent.as_deref()) } else { Vec::new() },
             new_agent: NewAgentDefaults { computer: (state.computers.len() == 1).then(|| state.computers[0].id().to_string()), tool: (used.len() == 1).then(|| used[0].clone()) },
             tools: used,
             cannot_reach: cannot_reach(&state),

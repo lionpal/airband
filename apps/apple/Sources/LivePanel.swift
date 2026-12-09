@@ -1,5 +1,5 @@
 // What his agents say and do as it comes in, on a frosted panel slid up over everything from the line that says
-// who is at work. The core keeps its lines (`DeskView.live`, the last 100) only while it is open; this draws them.
+// who is at work. The core keeps its lines (`DeskView.live`, the last 100) as updates arrive.
 import SwiftUI
 
 struct LivePanel: View {
