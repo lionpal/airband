@@ -152,6 +152,10 @@ pub struct Offer {
     /// One of the few shown before the rest where he chooses. The others sit behind "More services".
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub preferred: bool,
+    /// What does its job until he chooses, on a computer where it can (its `login` is there): one offer for
+    /// a job at most.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub usual: bool,
     /// It runs on his own computer: nothing leaves it, and it costs him nothing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub local: bool,

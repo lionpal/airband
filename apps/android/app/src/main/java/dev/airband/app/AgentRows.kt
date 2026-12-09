@@ -63,8 +63,6 @@ import uniffi.airband_radio.TaskStatus
 
 /// The width each small mark on an agent's row takes: the same for all, so the rows line up.
 private val Slot = 20.dp
-/// The coding tools `ToolMark` has a picture for; any other is drawn as a terminal.
-private val marked = setOf("claude-code", "codex", "opencode", "antigravity-cli")
 
 /// The line its row shows while a take-over he asked for is under way, or why it failed (TakeOver.swift).
 val DeskMember.takingOverLine: String?
@@ -85,7 +83,7 @@ fun DeskMember.marksWidth() = (if (station == null) 24.dp else 46.dp) + (if (tas
 fun AgentMarks(view: DeskView, agent: DeskMember) {
     Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(Slot), contentAlignment = Alignment.Center) {
-            if (agent.harness in marked) ToolMark(agent.harness, 13, Palette.quiet)
+            if (agent.harness in toolMarks) ToolMark(agent.harness, 13, Palette.quiet)
             else Icon(Icons.Outlined.Terminal, agent.toolName, tint = Palette.quiet, modifier = Modifier.size(14.dp))
         }
         agent.station?.let { s -> view.stations.firstOrNull { it.id == s } }?.let { c ->

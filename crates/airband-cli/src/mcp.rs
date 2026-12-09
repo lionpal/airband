@@ -195,7 +195,7 @@ const ENGINE_GUIDE: &str = r#"airband's engine keeps memory and runs agents for 
 +++
 name = "research lead"
 folder = "shops"         # a team or folder; leave it out for the memory folder
-harness = "claude-code"  # its coding tool, any airband runs (codex, gemini, ...); settings are that tool's own
+harness = "<tool>"       # its coding tool, any airband runs, by its id (claude-code, codex, ...); settings are that tool's own
 home = "<computer>"       # leave it out for this computer; also = ["<computer>"] takes it over while home is away
 session = "keep"         # keep a session of its own, fresh for a new one each run, or an agent's name to run in it
 reports_to = "shops lead" # optional: another agent in memory, which gets what this one would tell the user

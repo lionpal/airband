@@ -179,10 +179,10 @@ pub(crate) struct StoredKey {
     pub(crate) secret: Secret,
 }
 
-/// What reads until he chooses, on every kind of computer: Claude Haiku through Claude Code on this computer,
-/// with his own Claude login. Used only when it is here ([`crate::programs::reader_here`]).
+/// What reads until he chooses, on every kind of computer: the summary offer the catalogue marks `usual`. Used
+/// only when it is here ([`crate::programs::reader_here`]); none when no row is marked.
 pub(crate) fn usual_reader() -> Summarizer {
-    Use::of("claude", "haiku")
+    airband_core::providers::in_order(airband_core::providers::Job::Summary).into_iter().find(|(_, o)| o.usual).map(|(p, o)| Use::of(&p.id, &o.id)).unwrap_or_default()
 }
 
 /// Where he has said what reads, as these settings have it.
