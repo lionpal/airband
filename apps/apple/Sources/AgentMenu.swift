@@ -25,7 +25,7 @@ struct AgentMenuButton<Look: View>: View {
     var body: some View {
         Menu {
             if case .stop? = menu.items.first {
-                Button { model.desk.askStop(agent: menu.agent) } label: { Label("Stop\u{2026}", systemImage: "stop.fill") }
+                Button { model.stopAgent(menu.agent) } label: { Label("Stop", systemImage: "stop.fill") }
             }
             if menu.history {
                 Button { history = true } label: { Label("Rewind conversation…", systemImage: "arrow.uturn.backward") }

@@ -61,12 +61,9 @@ extension RadioModel {
     }
 
     /// Stop what an agent is doing, now. What he said to it meanwhile it then reads together.
-    func askStop(_ agent: DeskMember) { desk.askStop(agent: agent.id) }
-    /// He said yes to stopping the agent he was asked about (`view.stopping`).
-    func confirmStop() {
-        tell("It did not stop.") { try self.desk.confirmStop() }
+    func stopAgent(_ id: String) {
+        tell("It did not stop.") { try self.desk.stopAgent(agent: id) }
     }
-    func cancelStop() { desk.cancelStop() }
     /// Open or close the list of his agents.
     func showAgents(_ open: Bool) { desk.showAgents(open: open) }
 

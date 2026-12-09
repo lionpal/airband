@@ -166,7 +166,6 @@ struct FeedView: View {
         // the menus' New Agent and Settings, while this window is in front (Mac/MacApp.swift)
         .focusedSceneValue(\.feedActions, FeedActions(newAgent: { model.askNewAgent(in: model.room) }, settings: { showSetup = true }))
         #endif
-        .stopAlert()
         .task { await ticker.run { model.view.working } }
         // he has the speaker on, however he turned it on: the hint for it goes, and is due again only once he
         // has gone a long while without it

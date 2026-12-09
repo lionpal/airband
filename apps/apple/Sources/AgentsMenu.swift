@@ -221,7 +221,7 @@ struct AgentsMenu: View {
                                 Button { taking = agent } label: { Label("Take over from the terminal", systemImage: "arrow.down.to.line") }
                             }
                             if agent.canStop {
-                                Button { model.askStop(agent) } label: { Label("Stop what it is doing", systemImage: "stop.fill") }
+                                Button { model.stopAgent(agent.id) } label: { Label("Stop", systemImage: "stop.fill") }
                             }
                             if agent.givesBack {
                                 Button { model.giveBack(agent) { givenBack = $0 } } label: { Label("Give back to the terminal", systemImage: "arrow.up.to.line") }
