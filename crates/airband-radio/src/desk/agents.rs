@@ -48,8 +48,8 @@ impl Desk {
         let (radio, team, name) = self.shared.state.lock().unwrap().room(&room).ok_or_else(|| RadioError::gone("team"))?;
         // sent as what it is; the words are only what the chat shows for it
         let shown = match &tool {
-            Some(tool) => format!("New {} agent in {name}", tool.name),
-            None => format!("New agent in {name}"),
+            Some(tool) => format!("New {} chat in {name}", tool.name),
+            None => format!("New chat in {name}"),
         };
         let launch = airband_core::radio::Launch { team: airband_core::ids::TeamId::new(team), tool: tool.map(|t| t.id), model: None, effort: None, task: String::new(), settings: Default::default() };
         radio.queue_as(Outgoing::of(shown).with_act(Some(&Act::Launch(launch))), Carry::Nothing);
