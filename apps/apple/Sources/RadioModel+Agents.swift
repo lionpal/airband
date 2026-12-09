@@ -421,7 +421,10 @@ extension RadioModel {
         #endif
         guard paired, accountReads[station] == nil, switching?.station != station else { return }
         accountReadProblems[station] = nil
-        func fetchAccounts(namesOnly: Bool) {
+        // A full read may return local names while the tower finishes gathering usage.
+        // Read its cache afterwards without starting another provider check.
+        let cacheDelays = [2, 5, 10, 15]
+        func fetchAccounts(namesOnly: Bool, cacheAttempt: Int = 0) {
             let read = UUID()
             accountReads[station] = read
             // A computer on an old tower, or a lost connection, may answer after the
@@ -429,7 +432,7 @@ extension RadioModel {
             let deadline = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(namesOnly ? 12 : 15))
                 guard !Task.isCancelled, let self, self.accountReads[station] == read else { return }
-                self.accountReadProblems[station] = namesOnly
+                self.accountReadProblems[station] = namesOnly && cacheAttempt == 0
                     ? "The computer didn’t answer. Check its connection and try again."
                     : "Usage didn’t arrive. You can refresh to try again."
                 self.accountReads[station] = nil
@@ -439,12 +442,22 @@ extension RadioModel {
             }) { got, wrong in
                 deadline.cancel()
                 guard self.accountReads[station] == read else { return }
-                if let got, !namesOnly, got.checkedAt == 0, got.accounts.isEmpty, let problem = got.note {
-                    // The tower could not finish checking. Keep the local names already on screen.
-                    self.accountReadProblems[station] = problem
-                } else if let got {
-                    self.storeAccounts(got)
-                    if namesOnly && (got.checkedAt == 0 || fresh) {
+                if let got {
+                    let waitingForUsage = (!namesOnly || cacheAttempt > 0) && got.checkedAt == 0
+                    if !waitingForUsage || !got.accounts.isEmpty {
+                        self.storeAccounts(got)
+                    }
+                    if waitingForUsage {
+                        if cacheAttempt < cacheDelays.count {
+                            Task { @MainActor [weak self] in
+                                try? await Task.sleep(for: .seconds(cacheDelays[cacheAttempt]))
+                                guard self?.accountReads[station] == read else { return }
+                                fetchAccounts(namesOnly: true, cacheAttempt: cacheAttempt + 1)
+                            }
+                            return
+                        }
+                        self.accountReadProblems[station] = got.note ?? "Usage didn’t arrive. You can refresh to try again."
+                    } else if namesOnly && cacheAttempt == 0 && (got.checkedAt == 0 || fresh) {
                         fetchAccounts(namesOnly: false)
                         return
                     }

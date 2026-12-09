@@ -27,9 +27,12 @@ final class AccountsConnectionUITests: DemoTestCase {
                         return
                     }
                     status = "200 OK"
-                    let stamp = isList ? 0 : 12345
+                    // On the second usage request the tower returns names while the check finishes.
+                    // Only a later names-only request sees the cached allowance.
+                    let stamp = isList && usage >= 2 ? 12345 : 0
+                    let limits = stamp > 0 ? #","limits":[{"name":"week","used":0.42}]"# : ""
                     body = """
-                    {"schema":"airband.radio/9","checked_at":\(stamp),"accounts":[{"id":"a","label":"local@example.com","harness":"codex","live":true}]}
+                    {"schema":"airband.radio/9","checked_at":\(stamp),"accounts":[{"id":"a","label":"local@example.com","harness":"codex","live":true\(limits)}]}
                     """
                 }
                 let response = "HTTP/1.1 \(status)\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
@@ -58,7 +61,7 @@ final class AccountsConnectionUITests: DemoTestCase {
         XCTAssertTrue(retry.waitForExistence(timeout: 10))
         XCTAssertTrue(account.exists)
         queue.sync {
-            XCTAssertEqual(names, 3)
+            XCTAssertEqual(names, 4)
             XCTAssertEqual(usage, 2)
         }
     }
