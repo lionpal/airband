@@ -96,7 +96,9 @@ extension RadioModel {
     nonisolated func note(text: String, level: NoteLevel) {
         // he may not be looking at the screen: what went wrong, or wants him, is heard as well as shown
         if level == .error || level == .warning { voice.uhOh() }
-        DispatchQueue.main.async { self.notice = Notice(text: text, level: level) }
+        // the core says only that the microphone did not start: which step failed, and on what route, is the app's
+        let why = voice.whyNotStarted().map { " (\($0))" } ?? ""
+        DispatchQueue.main.async { self.notice = Notice(text: text + why, level: level) }
     }
     nonisolated func watching() -> Bool {
         frontLock.lock()

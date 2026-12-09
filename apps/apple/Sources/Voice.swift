@@ -233,6 +233,7 @@ final class Voice: NSObject, @unchecked Sendable {
             try session.setActive(true)
         } catch {
             NSLog("airband: audio session \(mode): \(error.localizedDescription)")
+            if case .listening = mode { failed("the audio could not be set to record (\((error as NSError).code)), \(route)") }
             return false
         }
         if !car, keepAlive?.isPlaying == false { keepAlive?.play() }
@@ -475,6 +476,33 @@ final class Voice: NSObject, @unchecked Sendable {
     private var coreHas: Int?
     private let recLock = NSCondition()
     private static let micRate: Double = 16000
+    /// Why the microphone last failed to start, and when: said after the core's "could not start", so he can
+    /// tell which step failed without a cable to the phone's logs. Under recLock.
+    private var lastFailure: (why: String, at: Date)?
+
+    private func failed(_ why: String) {
+        NSLog("airband: the microphone did not start: \(why)")
+        recLock.lock(); lastFailure = (why, Date()); recLock.unlock()
+    }
+
+    /// Why the microphone failed to start in the last ten seconds, once.
+    func whyNotStarted() -> String? {
+        recLock.lock()
+        defer { self.lastFailure = nil; recLock.unlock() }
+        guard let lastFailure, Date().timeIntervalSince(lastFailure.at) < 10 else { return nil }
+        return lastFailure.why
+    }
+
+    /// The audio route, in short: what is heard from, and what could be.
+    private var route: String {
+        #if os(macOS)
+        return "the Mac's input"
+        #else
+        let r = session.currentRoute
+        let names = { (ports: [AVAudioSessionPortDescription]) in ports.map(\.portType.rawValue).joined(separator: "+") }
+        return "in \(names(r.inputs).isEmpty ? "none" : names(r.inputs)), out \(names(r.outputs).isEmpty ? "none" : names(r.outputs)), offered \(names(session.availableInputs ?? []))"
+        #endif
+    }
 
     /// The microphone is being captured, read under its lock.
     private var isRecording: Bool {
@@ -581,7 +609,10 @@ final class Voice: NSObject, @unchecked Sendable {
         recLock.unlock()
         guard set(.listening(handsFree: handsFree, pressed: his)) else { return false }
         #if os(iOS)
-        if car && !routeReady({ !session.currentRoute.inputs.isEmpty }) { return false }
+        if car && !routeReady({ !session.currentRoute.inputs.isEmpty }) {
+            failed("the car gave no input, \(route)")
+            return false
+        }
         #endif
         #if os(macOS)
         // a Mac has no audio session to say which microphone: pressed in front of him, its own, as the phone's in
@@ -606,7 +637,8 @@ final class Voice: NSObject, @unchecked Sendable {
         }
         guard routeReady({ Self.hasHardware(input.inputFormat(forBus: 0)) && Self.hasHardware(input.outputFormat(forBus: 0)) }),
               let to = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Voice.micRate, channels: 1, interleaved: true) else {
-            NSLog("airband: no microphone input")
+            let format = input.inputFormat(forBus: 0)
+            failed("no input came, \(Int(format.sampleRate)) Hz \(format.channelCount) ch, \(route)")
             return false
         }
         recLock.lock(); recording = true; recLock.unlock()
@@ -671,7 +703,8 @@ final class Voice: NSObject, @unchecked Sendable {
                 if !heard { throw CaptureError.noInput }
             }
         } catch {
-            NSLog("airband: microphone did not start\(processed ? " with voice processing" : ""): \(error.localizedDescription)")
+            let what = (error as? CaptureError) == .noInput ? "the car sent no sound in 1.5 s" : "the audio engine refused (\((error as NSError).code))"
+            failed("\(what), \(route)")
             if installed { input.removeTap(onBus: 0) }
             recEngine.stop()
             try? input.setVoiceProcessingEnabled(false)
