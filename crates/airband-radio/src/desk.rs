@@ -458,8 +458,9 @@ pub(crate) struct State {
     /// What his computers last said of the settings a new agent can be started with, and the question put
     /// before a default lets new agents do everything ([`new_agents`]).
     new_agents: new_agents::Held,
-    /// The live panel's lines, while it is open ([`Desk::show_live`]). Nothing while it is shut.
-    live: Option<live::Live>,
+    /// The latest activity received during this desk session.
+    live: live::Live,
+    live_open: bool,
     /// Every computer's messages merged, as [`State::merged`] last made them: kept until something they are
     /// made from changes ([`State::changed`]).
     merged: std::cell::OnceCell<Arc<Vec<ChatMessage>>>,

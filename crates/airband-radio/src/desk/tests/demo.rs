@@ -243,7 +243,7 @@ fn what_answers_him_is_handed_to_be_read_aloud_until_it_is_heard() {
 }
 
 #[test]
-fn what_an_agent_says_while_the_live_panel_is_open_comes_into_it_as_it_arrives() {
+fn a_demo_chat_reply_stays_in_chat_while_the_live_panel_is_open() {
     let dir = temp("live");
     let desk = opened(&dir);
     in_demo(&desk);
@@ -251,10 +251,10 @@ fn what_an_agent_says_while_the_live_panel_is_open_comes_into_it_as_it_arrives()
     let before = desk.view().live;
     // what the agents said, and the step the one at work is on
     assert!(before.iter().any(|i| i.kind == LiveKind::Doing && i.agent == "demo-site-2"), "{before:?}");
+    let existing = desk.view().feed.iter().filter(|m| !m.his && m.agent.as_deref() == Some("demo-shop-1")).count();
     assert_eq!(desk.send("How is it going?".into(), None, None, Some("demo-shop-1".into())), None);
-    let v = until(&desk, "the answer in the live panel", |v| v.live.len() > before.len() && v.live.last().is_some_and(|i| i.agent == "demo-shop-1" && i.kind == LiveKind::Said));
-    // what was there stays, in its order, and his own line is not in it
-    assert_eq!(v.live[..before.len()], before[..]);
+    let v = until(&desk, "the answer in chat", |v| v.feed.iter().filter(|m| !m.his && m.agent.as_deref() == Some("demo-shop-1")).count() > existing);
+    assert!(v.live.iter().all(|i| matches!(i.kind, LiveKind::Doing | LiveKind::Note)));
     desk.show_live(false);
     assert!(desk.view().live.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
