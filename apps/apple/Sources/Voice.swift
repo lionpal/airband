@@ -461,7 +461,18 @@ final class Voice: NSObject, @unchecked Sendable {
 
     // MARK: the microphone, as plain audio
 
-    private let recEngine = AVAudioEngine()
+    /// On the audio queue. Made again for each capture in the car (`freshEngine`).
+    private var recEngine = AVAudioEngine()
+
+    /// A new engine for the microphone. An engine keeps the input it first saw: in the car the route moves from
+    /// playback to the car's microphone with each press, and an engine made before that hears nothing from it.
+    /// On the audio queue, with nothing captured.
+    private func freshEngine() {
+        NotificationCenter.default.removeObserver(self, name: .AVAudioEngineConfigurationChange, object: recEngine)
+        recEngine.stop()
+        recEngine = AVAudioEngine()
+        NotificationCenter.default.addObserver(self, selector: #selector(reconfigured(_:)), name: .AVAudioEngineConfigurationChange, object: recEngine)
+    }
     /// The microphone is being captured.
     private var recording = false
     /// He opened it himself, and the core has not come for the audio yet.
@@ -613,6 +624,7 @@ final class Voice: NSObject, @unchecked Sendable {
             failed("the car gave no input, \(route)")
             return false
         }
+        if car { freshEngine() }
         #endif
         #if os(macOS)
         // a Mac has no audio session to say which microphone: pressed in front of him, its own, as the phone's in
@@ -693,9 +705,10 @@ final class Voice: NSObject, @unchecked Sendable {
             installed = true
             try recEngine.start()
             if car {
-                // Some head units start the engine before supplying any input. Report the
+                // Some head units start the engine before supplying any input, and a wireless one can take
+                // a couple of seconds to. Nothing is lost meanwhile: the tap keeps all of it. Report the
                 // capture as open only after converted samples are available for the core.
-                let until = Date().addingTimeInterval(1.5)
+                let until = Date().addingTimeInterval(3)
                 recLock.lock()
                 while captured.isEmpty && recLock.wait(until: until) {}
                 let heard = !captured.isEmpty
@@ -703,7 +716,7 @@ final class Voice: NSObject, @unchecked Sendable {
                 if !heard { throw CaptureError.noInput }
             }
         } catch {
-            let what = (error as? CaptureError) == .noInput ? "the car sent no sound in 1.5 s" : "the audio engine refused (\((error as NSError).code))"
+            let what = (error as? CaptureError) == .noInput ? "the car sent no sound in 3 s" : "the audio engine refused (\((error as NSError).code))"
             failed("\(what), \(route)")
             if installed { input.removeTap(onBus: 0) }
             recEngine.stop()
