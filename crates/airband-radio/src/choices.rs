@@ -1102,6 +1102,9 @@ mod backup_tests {
         // with a backup it opens (here, with no computer paired, a tap is told to pair one)
         desk.choose_backup(ChoiceJob::Ears, Some(service.id.clone())).unwrap();
         assert!(desk.view().mic_opens);
+        // and he is told it is his backup that listens, not that listening is getting ready
+        let shown = desk.view().mic_readying.expect("still getting ready");
+        assert!(shown.line.starts_with("Using backup listener") && shown.talking.starts_with("Using backup listener"), "{shown:?}");
         // ready: it opens, backup or not
         desk.choose_backup(ChoiceJob::Ears, None).unwrap();
         desk.shared.chooser.rest(ChoiceJob::Ears);

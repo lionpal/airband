@@ -88,6 +88,15 @@ impl Readying {
         };
         Readying { step, done, step_ends, line, talking }
     }
+
+    /// His backup hears him while the listening model he chose gets ready: the line says that it is what
+    /// listens now, with how far the model has got, and what he says shows up as he says it.
+    pub(crate) fn with_backup(mut self) -> Readying {
+        let percent = (self.done * 100.0).floor() as u32;
+        self.line = format!("Using backup listener \u{b7} {percent}%");
+        self.talking = "Using backup listener while listening gets ready.".into();
+        self
+    }
 }
 
 /// What the ring and its lines show at this step for the listening model this build starts with, whatever this

@@ -227,7 +227,8 @@ impl Desk {
     fn view_now(&self) -> DeskView {
         // before the state is held: the choices ask the host for its keys
         let settings = self.settings_shown();
-        let mic_readying = self.shared.chooser.mic_readying();
+        let backup = self.shared.senses.ears.has_backup();
+        let mic_readying = self.shared.chooser.mic_readying().map(|r| if backup { r.with_backup() } else { r });
         let mic_opens = !self.shared.mic_waits();
         let mut state = self.shared.state.lock().unwrap();
         let (room, agent) = (state.focus.room.clone(), state.focus.agent.clone());
