@@ -65,16 +65,19 @@ object Onboarded {
     fun set(c: Context) = prefs(c).edit().putBoolean("onboarded", true).apply()
 }
 
-/// A coding tool's mark, drawn in ink: the same pictures the iPhone has.
+/// The coding tools this app has a picture for, by the id of their row in the catalogue: the same pictures the
+/// iPhone has. The one place a tool is named in the app; a tool without one is drawn as a terminal, or not at all.
+val toolMarks = mapOf(
+    "claude-code" to R.drawable.harness_claude_code,
+    "codex" to R.drawable.harness_codex,
+    "opencode" to R.drawable.harness_opencode,
+    "antigravity-cli" to R.drawable.harness_antigravity_cli,
+)
+
+/// A coding tool's mark, drawn in ink; nothing for a tool [toolMarks] has no picture for.
 @Composable
 fun ToolMark(id: String, size: Int, tint: Color = Palette.ink) {
-    val res = when (id) {
-        "claude-code" -> R.drawable.harness_claude_code
-        "codex" -> R.drawable.harness_codex
-        "opencode" -> R.drawable.harness_opencode
-        "antigravity-cli" -> R.drawable.harness_antigravity_cli
-        else -> null
-    }
+    val res = toolMarks[id]
     if (res != null) Icon(painterResource(res), null, tint = tint, modifier = Modifier.size(size.dp))
 }
 

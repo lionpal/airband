@@ -10,7 +10,7 @@
 //!   everything of that tool's: a `mod.rs` that says what it can do (its [`Harness`]), its account code, its tests and their
 //!   fixtures; two lines in `tools/mod.rs` register it (its `mod`, and its entry in
 //!   `HARNESSES`). Nothing outside the tool's
-//!   folder and its row names it. A tool says only what it has: one that reports through hooks says which
+//!   folder and its row names it (a test, `named_only_in_their_folders`, reads the shared code for its id). A tool says only what it has: one that reports through hooks says which
 //!   (`hooks.rs` puts them in its file and reads the parts every such tool shares), one that is a server to
 //!   watch says how (`watch`), and either says how his words get into a session of its own (`reach`, or
 //!   `socket` for a session that takes them on a socket of its own), which of its sessions are open now and
@@ -348,6 +348,10 @@ pub(crate) struct Acp {
     /// over and what it said: that record, for one of its sessions. A turn of such a tool is over when its
     /// record says so.
     pub(crate) record: Option<AcpRecordOf>,
+    /// For a tool whose forms (`elicitation/create`) put each field's question somewhere of its own rather than
+    /// where the protocol has it: that question, read from one field's schema. The protocol's own reading
+    /// (`acp.rs`) is used when it gives nothing, and for any other tool.
+    pub(crate) form_question: Option<fn(&Value) -> Option<String>>,
 }
 
 /// How a request for leave of an agent held through the Agent Client Protocol is put to him.
@@ -376,6 +380,11 @@ pub(crate) trait AcpRecord: Send {
 /// read by.
 pub(crate) fn acp_record(harness_name: &str, session: &str) -> Option<Box<dyn AcpRecord>> {
     harness(harness_name)?.acp?.record.map(|record| record(session))
+}
+
+/// How a held agent's tool asks the question of one field of a form, when it has a way of its own.
+pub(crate) fn acp_form_question(harness_name: &str) -> Option<fn(&Value) -> Option<String>> {
+    harness(harness_name)?.acp?.form_question
 }
 
 /// A request for leave of a held agent, as its tool reads it.
@@ -1023,5 +1032,73 @@ mod rows {
                 assert!(row.with.contains_key(*name), "the row of {} says nothing for {name}", row.id);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod named_only_in_their_folders {
+    use std::path::{Path, PathBuf};
+
+    /// Every Rust file under `dir`, but a tool's own folder and test files.
+    fn shared(dir: &Path, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
+            if path.is_dir() {
+                if !(path.ends_with("adapters/tools") || name == "tests") {
+                    shared(&path, found);
+                }
+            } else if name.ends_with(".rs") && !name.starts_with("tests") && !["golden.rs", "move_fixture.rs"].contains(&name.as_str()) {
+                found.push(path);
+            }
+        }
+    }
+
+    /// The lines of a file that are its program: no comments, and none of its test modules.
+    fn code(text: &str) -> Vec<(usize, &str)> {
+        let lines: Vec<&str> = text.lines().collect();
+        let mut kept = Vec::new();
+        let mut at = 0;
+        while at < lines.len() {
+            let line = lines[at].trim();
+            if line == "#[cfg(test)]" {
+                // a test module to the end of its file (they are last), or the one item under it
+                if lines.get(at + 1).is_some_and(|next| next.trim_start().starts_with("mod ") && next.trim_end().ends_with('{')) {
+                    break;
+                }
+                at += 2;
+                continue;
+            }
+            if !line.starts_with("//") {
+                kept.push((at + 1, lines[at]));
+            }
+            at += 1;
+        }
+        kept
+    }
+
+    /// "Nothing outside the tool's folder and its row names it" (this module's own words): no program line of the
+    /// shared code (the tower, the phone core, the wire types, files and processes) has a coding tool's id as a
+    /// word of its own. A tool's ways go in its folder, as one of its [`super::Harness`] abilities, or in its row.
+    #[test]
+    fn no_coding_tool_is_named_outside_its_own_folder_and_row() {
+        let ids: Vec<String> = airband_core::catalog::built().tools.iter().map(|t| t.id.clone()).collect();
+        let words: Vec<String> = ids.iter().flat_map(|id| [format!("\"{id}\""), format!("\"{}\"", id.replace('-', "_"))]).collect();
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut files = Vec::new();
+        for krate in ["airband-cli", "airband-core", "airband-radio", "airband-io", "airband-relay"] {
+            shared(&crates.join(krate).join("src"), &mut files);
+        }
+        let mut named = Vec::new();
+        for file in &files {
+            let text = std::fs::read_to_string(file).unwrap();
+            for (n, line) in code(&text) {
+                if let Some(word) = words.iter().find(|w| line.contains(w.as_str())) {
+                    named.push(format!("{}:{n} names {word}", file.strip_prefix(crates).unwrap_or(file).display()));
+                }
+            }
+        }
+        assert!(!files.is_empty());
+        assert!(named.is_empty(), "a coding tool named in shared code:\n{}", named.join("\n"));
     }
 }

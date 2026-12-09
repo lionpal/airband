@@ -28,17 +28,28 @@ export function marksKey(a: DeskMember): string {
     a.tasks.length.toString(), takingOverLine(a) ?? ''].join('|');
 }
 
+/** A coding tool's picture, by the id of its row in the catalogue (the same pictures the iPhone has); null for a
+ *  tool this app has none for. The one place a tool is named in the app. */
+export function toolMark(id: string): Resource | null {
+  switch (id) {
+    case 'claude-code':
+      return $r('app.media.harness_claude_code');
+    case 'codex':
+      return $r('app.media.harness_codex');
+    case 'opencode':
+      return $r('app.media.harness_opencode');
+    case 'antigravity-cli':
+      return $r('app.media.harness_antigravity_cli');
+    default:
+      return null;
+  }
+}
+
 /** A coding tool's mark, by its id, in one colour; a terminal for a tool the app has no mark for. */
 @Builder
 export function ToolLogo(id: string, side: number, colour: string) {
-  if (id == 'claude-code') {
-    Glyph($r('app.media.harness_claude_code'), side, colour)
-  } else if (id == 'codex') {
-    Glyph($r('app.media.harness_codex'), side, colour)
-  } else if (id == 'opencode') {
-    Glyph($r('app.media.harness_opencode'), side, colour)
-  } else if (id == 'antigravity-cli') {
-    Glyph($r('app.media.harness_antigravity_cli'), side, colour)
+  if (toolMark(id) !== null) {
+    Glyph(toolMark(id)!, side, colour)
   } else {
     Glyph($r('app.media.ic_terminal'), side - 1, colour)
   }

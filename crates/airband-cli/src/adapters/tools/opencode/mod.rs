@@ -463,7 +463,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     watch: Some(watch),
     sessions: Some(&crate::adapters::Sessions { open, worked }),
     reach: Some(&crate::adapters::Reach { deliver, put_away: Some(put_away) }),
-    acp: Some(&crate::adapters::Acp { leave: None, record: Some(|session| Box::new(record::Record::of(session))) }),
+    acp: Some(&crate::adapters::Acp { leave: None, record: Some(|session| Box::new(record::Record::of(session))), form_question: None }),
     ran: Some(ran),
     commands: Some(commands::commands),
     mcp: Some(commands::mcp_folder),

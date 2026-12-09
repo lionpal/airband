@@ -444,7 +444,7 @@ fn demo_agents() -> DefinedAgents {
         computer: Some("demo mini".into()),
         agent: None,
         card: None,
-        harness: Some("claude-code".into()),
+        harness: airband_core::catalog::built().tools.first().map(|t| t.id.clone()),
         model: None,
         computers: vec!["demo mini".into()],
         avatar: None,

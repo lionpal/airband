@@ -749,8 +749,9 @@ fn offered(schema: &Value) -> Option<Vec<(String, String)>> {
 
 /// The fields of a form the agent asks him to fill, in its order: each property of its flat schema, asked by its
 /// description or title (the form's own message, when it has one field). Nothing for a form this client does not
-/// fill: another mode than `form`, or a field of a kind the protocol does not have.
-fn form_fields(params: &Value) -> Option<Vec<Field>> {
+/// fill: another mode than `form`, or a field of a kind the protocol does not have. `own_question` is the tool's own way
+/// of asking a field's question, when it has one ([`adapters::acp_form_question`]).
+fn form_fields(params: &Value, own_question: Option<fn(&Value) -> Option<String>>) -> Option<Vec<Field>> {
     if params["mode"] != "form" {
         return None;
     }
@@ -762,16 +763,10 @@ fn form_fields(params: &Value) -> Option<Vec<Field>> {
         .iter()
         .map(|(key, schema)| {
             let own = [&schema["description"], &schema["title"]].into_iter().filter_map(Value::as_str).map(str::trim).find(|t| !t.is_empty());
-            // codex-acp puts the question in the title, a short heading in the description,
-            // and turn timing in the form message, even for a single question.
-            let prompt = if schema["_meta"]["codex"].is_object() {
-                schema["title"].as_str().map(str::trim).filter(|t| !t.is_empty()).or(own)
-            } else if one {
-                message.or(own)
-            } else {
-                own.or(message)
+            let text = match own_question.and_then(|q| q(schema)) {
+                Some(asked) => asked,
+                None => (if one { message.or(own) } else { own.or(message) }).unwrap_or(key).to_string(),
             };
-            let text = prompt.unwrap_or(key).to_string();
             let takes = match schema["type"].as_str()? {
                 "string" => offered(schema).map_or(Takes::Words, Takes::One),
                 "array" => Takes::Several(offered(&schema["items"])?),
@@ -844,7 +839,7 @@ fn form_content(fields: &[Field], answers: &[adapters::Answered]) -> Option<serd
 fn ask_form(held: &Held, params: Value, request: Value, me: Agent) {
     let to_program = held.to_program.clone();
     std::thread::spawn(move || {
-        let answer = match form_fields(&params) {
+        let answer = match form_fields(&params, adapters::acp_form_question(&me.harness)) {
             None => json!({ "jsonrpc": "2.0", "id": request, "error": { "code": -32602, "message": "only forms of the protocol's own kinds are filled by this client" } }),
             Some(fields) => {
                 let questions: Vec<airband_core::agent::Asked> = fields.iter().map(|f| f.asked.clone()).collect();
@@ -886,7 +881,7 @@ mod tests {
 
     #[test]
     fn a_form_is_a_question_for_each_field_with_the_answers_it_offers() {
-        let fields = form_fields(&form()).unwrap();
+        let fields = form_fields(&form(), None).unwrap();
         let asked: Vec<(&str, &str, Vec<&str>)> = fields.iter().map(|f| (f.key.as_str(), f.asked.text.as_str(), f.asked.choices.iter().map(String::as_str).collect())).collect();
         assert_eq!(asked, [
             ("db", "Which database?", vec!["Postgres", "SQLite"]),
@@ -911,7 +906,7 @@ mod tests {
             "tags": { "type": "array", "title": "Which tags?", "items": { "type": "string", "enum": ["a", "b"] } },
             "db": { "type": "string", "title": "Which database?", "enum": ["pg", "sqlite"] }
         } } });
-        let fields = form_fields(&form).unwrap();
+        let fields = form_fields(&form, None).unwrap();
         assert_eq!(fields.iter().map(|f| f.asked.multiple).collect::<Vec<_>>(), [true, true, false]);
         let picked = |p: &[&str]| adapters::Answered::Picked(p.iter().map(|s| s.to_string()).collect());
         let content = form_content(&fields, &[picked(&["Redis", "S3"]), picked(&["a", "b"]), "pg".into()]).unwrap();
@@ -933,7 +928,7 @@ mod tests {
             "size": { "type": "string", "title": "Which size?", "oneOf": [{ "const": "Small", "title": "Small" }, { "const": "Large", "title": "Large" }] },
             "size_note": { "type": "string", "title": "Additional answer or note" }
         }, "required": ["color", "size"] } });
-        let fields = form_fields(&form).unwrap();
+        let fields = form_fields(&form, None).unwrap();
         let asked: Vec<&str> = fields.iter().map(|f| f.asked.text.as_str()).collect();
         assert_eq!(asked, ["Which color?", "Which size?"]);
         // a choice goes as itself; his own words go into that choice's note
@@ -942,34 +937,34 @@ mod tests {
         // the same in a form that needs none of its fields (codex-acp's questions it keeps working through)
         let mut loose = form.clone();
         loose["requestedSchema"].as_object_mut().unwrap().remove("required");
-        assert_eq!(form_fields(&loose).unwrap().len(), 2);
+        assert_eq!(form_fields(&loose, None).unwrap().len(), 2);
         // a field for words the form needs is a question of its own
         let mut needs_note = form.clone();
         needs_note["requestedSchema"]["required"] = json!(["color", "color_note", "size"]);
-        assert_eq!(form_fields(&needs_note).unwrap().len(), 3);
+        assert_eq!(form_fields(&needs_note, None).unwrap().len(), 3);
     }
 
     #[test]
-    fn codex_forms_show_the_question_rather_than_turn_timing_or_the_short_heading() {
-        let field = json!({ "type": "string", "title": "Should the release wait for CarPlay?",
-            "description": "Release", "_meta": { "codex": { "isOther": false, "isSecret": false } } });
+    fn a_tools_own_way_of_asking_shows_its_question_rather_than_turn_timing_or_a_short_heading() {
+        let in_title: fn(&Value) -> Option<String> = |schema| schema["title"].as_str().map(str::to_string);
+        let field = json!({ "type": "string", "title": "Should the release wait for CarPlay?", "description": "Release" });
         let mut form = json!({ "mode": "form",
-            "message": "Codex keeps working while you answer. An answer sent after it finishes is not delivered.",
+            "message": "It keeps working while you answer. An answer sent after it finishes is not delivered.",
             "requestedSchema": { "type": "object", "properties": { "release": field } } });
-        assert_eq!(form_fields(&form).unwrap()[0].asked.text, "Should the release wait for CarPlay?");
-        form["message"] = json!("Codex needs your input to continue.");
+        assert_eq!(form_fields(&form, Some(in_title)).unwrap()[0].asked.text, "Should the release wait for CarPlay?");
+        form["message"] = json!("It needs your input to continue.");
         form["requestedSchema"]["required"] = json!(["release"]);
-        assert_eq!(form_fields(&form).unwrap()[0].asked.text, "Should the release wait for CarPlay?");
+        assert_eq!(form_fields(&form, Some(in_title)).unwrap()[0].asked.text, "Should the release wait for CarPlay?");
     }
 
     #[test]
     fn a_form_of_one_field_is_asked_in_its_own_message_and_one_it_does_not_fill_is_refused() {
         let one = json!({ "mode": "form", "message": "Which database?", "requestedSchema": { "type": "object", "properties": { "db": { "type": "string", "title": "Database", "enum": ["Postgres", "SQLite"] } } } });
-        let fields = form_fields(&one).unwrap();
+        let fields = form_fields(&one, None).unwrap();
         assert_eq!((fields[0].asked.text.as_str(), fields[0].asked.choices.len()), ("Which database?", 2));
         // a link to open is not a form it fills, nor a field of a kind the protocol does not have
-        assert!(form_fields(&json!({ "mode": "url", "message": "Sign in", "url": "https://example.com" })).is_none());
-        assert!(form_fields(&json!({ "mode": "form", "message": "x", "requestedSchema": { "type": "object", "properties": { "f": { "type": "object" } } } })).is_none());
+        assert!(form_fields(&json!({ "mode": "url", "message": "Sign in", "url": "https://example.com" }), None).is_none());
+        assert!(form_fields(&json!({ "mode": "form", "message": "x", "requestedSchema": { "type": "object", "properties": { "f": { "type": "object" } } } }), None).is_none());
     }
 
     /// The content blocks of an `agent_message_chunk`, in the protocol's own shapes: words are words, and a

@@ -367,7 +367,7 @@ static HOOKS: &[(HookEvent, On)] = &[
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: Some("{}"), permission: None }),
     sessions: Some(&crate::adapters::Sessions { open: |_| open().map(crate::adapters::Listing::whole), worked }),
-    acp: Some(&crate::adapters::Acp { leave: Some(acp_leave), record: None }),
+    acp: Some(&crate::adapters::Acp { leave: Some(acp_leave), record: None, form_question: None }),
     glance: Some(glance),
     ran: Some(ran),
     commands: Some(commands::commands),

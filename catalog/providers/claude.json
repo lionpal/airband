@@ -26,6 +26,7 @@
       "label": "Anthropic Claude Haiku 5.5",
       "about": "Uses your Claude Code login",
       "preferred": true,
+      "usual": true,
       "login": "claude-code"
     }
   ]
