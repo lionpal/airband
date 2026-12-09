@@ -253,17 +253,10 @@ import AppKit
     }
 
     #if os(iOS)
-    /// The app was put away. Reading messages aloud goes on only where that is wanted with the screen off:
-    /// through headphones or a car. From the phone's own speaker it stops.
+    /// The app was put away. A call goes on, as a phone call does, wherever its sound goes: from the phone's own
+    /// speaker too, with the screen off or another app in front. It ends when he ends it.
     private func wentAway() {
         Preparing.whileAway()
-        // where the sound goes now is the system's to say; whether that is hands free, and whether the call goes on, the core's
-        // An idle CarPlay scene releases its audio session so the car can play music.
-        let handsFree = voice.inCar || handsFreeRoute(outputs: AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType.soundOutput))
-        if desk.putAway(handsFree: handsFree) {
-            voice.goOffDuty()
-            refresh()
-        }
     }
     #endif
 
