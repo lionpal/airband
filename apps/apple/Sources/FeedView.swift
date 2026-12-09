@@ -30,7 +30,7 @@ struct FeedView: View {
     @State var menuPlace = MenuPlace()
     /// How far his finger has pulled this team's or agent's chat to the right, on his way back to everyone's.
     @State var backDrag: CGFloat = 0
-    /// His finger is on the swipe from the left edge, or on the drawer's swipe closed: false again however the
+    /// His finger is on the swipe back, or on the drawer's swipe closed: false again however the
     /// swipe ends. iOS cancels a swipe without ending it (the chat starts scrolling under the finger as it moves
     /// up or down, the app goes to the background, a sheet comes up), and a cancelled swipe is never told
     /// `onEnded`: the chat was left pulled part way, with everyone's showing dimmed beside it. Each settles as it
@@ -446,18 +446,20 @@ struct FeedView: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            // the one swipe from the left edge: back, wherever there is a back arrow to go back with; on the view
-            // of everyone, where there is none, it pulls the list of agents open under his finger (`drawer`)
+            // Going back can follow a scroll and still settle when iOS cancels it.
             .simultaneousGesture(DragGesture(minimumDistance: 20, coordinateSpace: .global).updating($edgeSwiping) { g, on, _ in
-                if g.startLocation.x < Drawer.edge && (g.translation.width > abs(g.translation.height) || backDrag > 0 || drawerDrag > 0) { on = true }
+                if g.startLocation.x < Drawer.edge && (g.translation.width > abs(g.translation.height) || backDrag > 0) { on = true }
             }.onChanged { g in
-                guard g.startLocation.x < Drawer.edge, g.translation.width > abs(g.translation.height) || backDrag > 0 || drawerDrag > 0 else { return }
-                if team == nil { drawerDrag = max(0, g.translation.width) } else { backDrag = max(0, g.translation.width) }
+                guard g.startLocation.x < Drawer.edge, g.translation.width > abs(g.translation.height) || backDrag > 0 else { return }
+                backDrag = max(0, g.translation.width)
             }.onEnded { g in
                 settleEdgeSwipe(flung: g.predictedEndTranslation.width - g.translation.width)
-            })
-            // let go, or cancelled by iOS (which never calls `onEnded`): settled from how far it was pulled
+            }, isEnabled: team != nil)
             .onChange(of: edgeSwiping) { _, on in if !on { settleEdgeSwipe(flung: 0) } }
+            #if os(iOS)
+            .gesture(DrawerOpeningSwipe(enabled: !wide && team == nil && !model.view.agentsOpen,
+                changed: { drawerDrag = $0 }, ended: { settleEdgeSwipe(flung: $0) }))
+            #endif
             // opened from a notification: once the chat has it, that message is brought into view
             .onChange(of: model.view.opening) { _, opening in
                 guard let opening, opening.state == .here else { return }
@@ -533,6 +535,62 @@ enum Drawer {
     static func settlesOpen(moved: CGFloat, flung: CGFloat) -> Bool { moved > widest * far || flung > fling }
 }
 
+#if os(iOS)
+/// A rightward pan beginning on the edge owns its touch through release. The chat's
+/// speaker, message and context-menu gestures all wait for that pan to fail.
+private struct DrawerOpeningSwipe: UIGestureRecognizerRepresentable {
+    let enabled: Bool
+    let changed: (CGFloat) -> Void
+    let ended: (CGFloat) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        pan.isEnabled = enabled
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ pan: UIPanGestureRecognizer, context: Context) {
+        if pan.isEnabled != enabled { pan.isEnabled = enabled }
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        let window = pan.view?.window
+        switch pan.state {
+        case .began, .changed:
+            changed(max(0, pan.translation(in: window).x))
+        case .ended:
+            changed(max(0, pan.translation(in: window).x))
+            // Project the release speed a quarter second ahead for a short flick.
+            ended(pan.velocity(in: window).x * 0.25)
+        case .cancelled:
+            ended(0)
+        default: break
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            touch.location(in: touch.window).x < Drawer.edge
+        }
+
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
+            let velocity = pan.velocity(in: pan.view?.window)
+            return velocity.x > abs(velocity.y)
+        }
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            guard let view = recognizer.view else { return false }
+            return other.view?.isDescendant(of: view) == true
+        }
+    }
+}
+#endif
+
 extension FeedView {
     /// The list of agents, over the chat, from the left, as far open as it is.
     var drawer: some View {
@@ -561,6 +619,8 @@ extension FeedView {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            // The drawer follows the opening finger. Its rows and backdrop take the next touch.
+            .allowsHitTesting(open)
         }
         .animation(.snappy(duration: 0.25), value: model.view.agentsOpen)
         // let go, or cancelled by iOS (which never calls `onEnded`), or the drawer gone from under his finger

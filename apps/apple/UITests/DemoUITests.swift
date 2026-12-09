@@ -1178,6 +1178,80 @@ final class EdgeSwipeUITests: DemoTestCase {
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: window.frame.width * across, dy: window.frame.height * down)), withVelocity: .slow, thenHoldForDuration: hold)
     }
 
+    func testOpeningDrawerOverAnAgentRequiresASeparateTapToSelectIt() throws {
+        launch()
+        let window = app.windows.firstMatch
+        let origin = window.coordinate(withNormalizedOffset: .zero)
+        let drawer = app.buttons["open-agents-page"]
+        let agents = app.buttons.matching(NSPredicate(format: "label MATCHES %@", "demo (shop|site) [0-9],.*"))
+        // Measure the real list rows before closing it so the swipe ends on a selectable agent.
+        app.buttons["Agents"].tap()
+        XCTAssertTrue(drawer.waitForExistence(timeout: 10))
+        let rows = agents.allElementsBoundByIndex.filter(\.isHittable).map { ($0.label, $0.frame) }
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap()
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5))
+
+        // Start on a speaker button at the edge of a message, in reach of one of those rows.
+        let speakers = app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "Show only this agent."))
+        let edgeX: CGFloat = 25
+        let speaker = try XCTUnwrap(speakers.allElementsBoundByIndex.first {
+            $0.isHittable && $0.frame.minX <= edgeX && $0.frame.maxX >= edgeX
+        }, "a visible message has a tappable speaker at the left edge")
+        let y = speaker.frame.midY
+        let (name, frame) = try XCTUnwrap(rows.min { abs($0.1.midY - y) < abs($1.1.midY - y) })
+        let endX = frame.minX + frame.width * 0.8
+        XCTAssertGreaterThan(endX - edgeX, abs(frame.midY - y))
+        origin.withOffset(CGVector(dx: edgeX, dy: y)).press(forDuration: 0.05,
+            thenDragTo: origin.withOffset(CGVector(dx: endX, dy: frame.midY)), withVelocity: .slow,
+            thenHoldForDuration: 0.4)
+
+        XCTAssertTrue(drawer.waitForExistence(timeout: 5))
+        XCTAssertTrue(steady(1) { drawer.exists && !self.edgeBack.exists })
+        let row = app.buttons[name]
+        XCTAssertTrue(row.isHittable)
+        row.tap()
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(edgeBack.waitForExistence(timeout: 5))
+    }
+
+    func testDraggingAcrossMessageTextDoesNotSelectAReplyTarget() throws {
+        launch()
+        let report = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "The signup page loads")).firstMatch
+        XCTAssertTrue(report.waitForExistence(timeout: 20))
+        let window = app.windows.firstMatch
+        let origin = window.coordinate(withNormalizedOffset: .zero)
+        let y = report.frame.midY
+        XCTAssertTrue(report.isHittable)
+        XCTAssertGreaterThan(y, window.frame.height * 0.2, "the drag must start in the chat below the header")
+        for x: CGFloat in [25, 190] {
+            XCTAssertTrue(report.frame.contains(CGPoint(x: x, y: y)), "both ends of the drag must be over the report")
+        }
+        origin.withOffset(CGVector(dx: 25, dy: y)).press(forDuration: 0.05,
+            thenDragTo: origin.withOffset(CGVector(dx: 190, dy: y)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        let drawer = app.buttons["open-agents-page"]
+        XCTAssertTrue(drawer.waitForExistence(timeout: 5))
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap()
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5))
+        app.buttons["Type"].tap()
+        let recipient = app.descendants(matching: .any)["send-to"]
+        XCTAssertFalse(recipient.exists && recipient.label.contains("tap to deselect"))
+    }
+
+    func testVerticalDragFromLeftEdgeScrollsEveryone() {
+        launch(["-airband.devLongChat", "YES"])
+        let report = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "The signup page loads")).firstMatch
+        XCTAssertTrue(report.waitForExistence(timeout: 15))
+        let latest = app.buttons["Go to the latest message"]
+        if latest.isHittable { latest.tap() }
+        XCTAssertTrue(until(5) { report.isHittable })
+        let y = report.frame.midY
+        let window = app.windows.firstMatch
+        let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.35)).withOffset(CGVector(dx: 17, dy: 0))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 4, dy: window.frame.height * 0.35)))
+        XCTAssertTrue(until(5) { !report.exists || report.frame.midY > y + 40 }, "the conversation must scroll under the finger")
+        XCTAssertFalse(app.buttons["open-agents-page"].exists)
+    }
+
     private func openAgentAndType() {
         launch(["-airband.devLook", "demo-shop-1"])
         XCTAssert(edgeBack.waitForExistence(timeout: 20), "the agent's chat did not open")
