@@ -27,8 +27,7 @@ const FILES_WITHIN: Duration = Duration::from_secs(120);
 /// Which agent is asking, as this command can tell: the id its holder gave it, the id its delivery command runs
 /// with, and the processes it runs under.
 pub(crate) fn sender() -> local::Sender {
-    let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
-    local::Sender { held: var(crate::vars::HELD_ID), agent: var(crate::vars::AGENT_ID), ancestors: crate::platform::ancestors() }
+    local::Sender { held: crate::adapters::env(crate::vars::HELD_ID), agent: crate::adapters::env(crate::vars::AGENT_ID), ancestors: crate::platform::ancestors() }
 }
 
 /// Whether a command issued by a coding session must carry its agent identity.
