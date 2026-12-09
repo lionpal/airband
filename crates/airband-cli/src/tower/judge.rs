@@ -317,9 +317,9 @@ const BETWEEN_AGENTS: &str = "The message below is not to the user: one coding a
 fn asked_block(asked: &str, answers: bool) -> String {
     let asked = airband_core::prose::tail(asked, ASKED_READ);
     if answers {
-        format!("The user just said this to the agent, and the message below is its reply:\n<asked>\n{asked}\n</asked>\nIf it answers that, \"say\" leads with the answer. If not, \"say\" is the message's own news, as for any message, and says nothing of the question. \"kind\" is never \"fyi\": the user is waiting for it.\n\n")
+        format!("The user just said this to the agent, and the message below is its reply:\n<asked>\n{asked}\n</asked>\nIf it answers that, \"say\" leads with the answer. If not, \"say\" gives the message's own news as if nothing had been asked, and never mentions the question. \"kind\" is never \"fyi\": the user is waiting for it.\n\n")
     } else {
-        format!("The last thing the user told this agent:\n<asked>\n{asked}\n</asked>\nIf the message below says that is done, or cannot be done, it is at least a \"report\".\n\n")
+        format!("The last thing the user told this agent:\n<asked>\n{asked}\n</asked>\nIf the message below says that is done, or cannot be done, it is at least a \"report\" and \"say\" says so. Otherwise \"say\" never mentions it.\n\n")
     }
 }
 
@@ -565,6 +565,8 @@ mod tests {
         let (before, after) = (reading(&cfg, &asked), reading(&cfg, &reply));
         assert!(after.contains("<asked>\nare you still working?\n</asked>") && after.contains("is its reply"));
         assert!(!before.contains("is its reply"));
+        // a message that does not answer him, or does not do what he asked, says nothing of it
+        assert!(after.contains("never mentions the question") && before.contains("never mentions it"));
         // one sentence more, and no other call: the time a summary takes is not changed by it
         assert!(after.len() < before.len() + 200, "{} then {} characters", before.len(), after.len());
         let fyi = r#"{"say":"Still on the importer.","kind":"fyi","options":[],"recommended":null,"read":null,"background":true,"answer_in":"here","as_written":false}"#;
