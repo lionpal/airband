@@ -79,6 +79,11 @@ pub(super) async fn agent_answer_files(State(app): State<Arc<App>>, Sent(ask): S
     Ok(Json(super::super::peers::files::answer_files(&app, ask).await))
 }
 
+/// The same sender resolution as peer delivery, without performing a send or reading any peer cards.
+pub(super) async fn agent_caller(State(app): State<Arc<App>>, Sent(caller): Sent<agent::at::Caller>) -> Answer<agent::at::Caller> {
+    Ok(Json(super::super::peers::sender(&app.read(), &caller).is_some()))
+}
+
 /// This computer and his other computers, and their agents.
 pub(super) async fn agent_peers(State(app): State<Arc<App>>) -> Answer<agent::at::Peers> {
     Ok(Json(super::super::peers::list(&app, None).await))

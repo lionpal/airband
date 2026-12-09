@@ -24,6 +24,23 @@ fn names(inner: &Inner) -> Vec<String> {
 }
 
 #[test]
+fn disconnecting_a_tool_removes_only_its_external_sessions() {
+    let mut inner = Inner::default();
+    for (id, harness, held) in [("external", "agy", false), ("managed", "agy", true), ("selected", "codex", false)] {
+        let mut a = agent(id, "/work", None);
+        a.harness = harness.into();
+        a.deliver = held.then_some(Deliver::Held);
+        joins(&mut inner, &a);
+        inner.session(id).unwrap().listed = true;
+    }
+    inner.uses_tools(vec!["codex".into()]);
+    assert!(!inner.follows_tool("agy"));
+    assert!(inner.find("external").is_none());
+    assert!(inner.find("managed").is_some());
+    assert!(inner.find("selected").is_some());
+}
+
+#[test]
 fn archiving_a_hidden_agent_keeps_one_archived_entry_even_after_it_ends() {
     for still_running in [true, false] {
         let mut inner = Inner::default();
@@ -269,7 +286,7 @@ fn asks_leave(inner: &mut Inner, agent_id: &str, permit: &str, what: &str) -> St
     let request = permit::Request::waiting(what);
     let line = request.line().unwrap();
     inner.record(Entry { short: Some(line.clone()), options: vec![permit::ALLOW.into(), permit::DENY.into()], permit: Some(permit.into()), leave: Some(request), ..Entry::said(id.clone(), &s, Some(Kind::NeedsYou), line) });
-    inner.permits.insert(permit.into(), Permit { agent_id: agent_id.into(), entry: id.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: false, multiple: false, until: None, asker: None });
+    inner.permits.insert(permit.into(), Permit { agent_id: agent_id.into(), entry: id.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: None, multiple: false, until: None, asker: None });
     id
 }
 fn card(inner: &Inner, id: &str) -> airband_core::radio::Message {

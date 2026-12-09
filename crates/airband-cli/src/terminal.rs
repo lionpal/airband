@@ -286,9 +286,6 @@ enum Sent {
 
 /// `airband send "@shop2 leave them"`: say something from the terminal.
 pub(crate) fn send(cfg: &Config, args: &[String]) -> Result<(), String> {
-    if crate::adapters::held() || crate::adapters::env(crate::vars::AGENT_ID).is_some() || crate::adapters::env(crate::vars::INTERNAL).is_some() {
-        return Err("This form of airband send speaks as the user. From an agent, use send_to_agent or airband send '<computer>/<agent>' '<message>' so the tower can identify the sender.".into());
-    }
     // his words, and after a lone `--` words of his that start with dashes
     let read = crate::words("send", args, &["--link"], &["--keep-trying", "--json"])?;
     let words: Vec<&str> = read.rest.iter().chain(&read.after).map(String::as_str).collect();
@@ -298,6 +295,9 @@ pub(crate) fn send(cfg: &Config, args: &[String]) -> Result<(), String> {
     let json = read.is_on("json");
     if json && !read.is_on("keep-trying") {
         return Err("--json says what came of it as the phone keeps it: with --keep-trying".into());
+    }
+    if crate::teammates::command_sender(cfg)?.is_some() {
+        return Err("This form of airband send speaks as the user. From an agent, use send_to_agent or airband send '<computer>/<agent>' '<message>' so the tower can identify the sender.".into());
     }
     let said = |came: Sent| {
         if json {

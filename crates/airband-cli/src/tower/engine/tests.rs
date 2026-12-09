@@ -102,9 +102,12 @@ async fn an_agent_in_memory_runs_only_once_he_allows_it_and_its_run_ends_with_th
     assert!(done.text.contains("Both drafted.") && done.from.ends_with("/inbox"), "{done:?}");
 
     // the charter is told once to a session that keeps it, and again when it changes
-    let Ran::Started { .. } = run_now(&app, RunNow { name: "inbox".into(), prompt: Some("Again.".into()), from: None }).await else { panic!("not run") };
+    let other = agent(&app, "requester");
+    let sender = airband_core::peer::local::Sender { agent: Some("requester".into()), ..Default::default() };
+    let Ran::Started { .. } = run_now(&app, RunNow { name: "inbox".into(), prompt: Some("Again.".into()), from: Some(sender) }).await else { panic!("not run") };
     let second = until(|| ways.0.lock().unwrap().get(1).cloned()).await;
     assert!(!second.1.contains("Your charter"), "{}", second.1);
+    assert!(second.1.contains(&format!("/{other} asks you:\nAgain.")), "{}", second.1);
 }
 
 /// What a future says now, from a test's own thread.
@@ -179,12 +182,12 @@ async fn an_event_wakes_the_agents_waiting_on_its_topic_but_never_the_one_that_p
     answer_card(&app, permit::ALLOW, Some(true));
     until_state(&app, "outreach", AgentState::Here).await;
     let station = config::station(&app.cfg());
-    bus::publish(&app, "shop.mine", "from itself", format!("{station}/outreach")).await.unwrap();
-    bus::publish(&app, "other.thing", "not its topic", station.clone()).await.unwrap();
+    bus::publish(&app, "shop.mine", "from itself", format!("{station}/outreach"), Some(airband_core::peer::Family { name: Some("outreach".into()), ..Default::default() })).await.unwrap();
+    bus::publish(&app, "other.thing", "not its topic", station.clone(), None).await.unwrap();
     schedules::tick(&app).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(ways.0.lock().unwrap().is_empty(), "neither its own event nor another topic wakes it");
-    bus::publish(&app, "shop.new-list", "120 new stores in lists/today.csv", format!("{station}/research")).await.unwrap();
+    bus::publish(&app, "shop.new-list", "120 new stores in lists/today.csv", format!("{station}/research"), Some(Default::default())).await.unwrap();
     schedules::tick(&app).await;
     let words = until(|| ways.0.lock().unwrap().first().cloned()).await;
     assert!(words.1.contains("Events since your last run:\n- shop.new-list from") && words.1.contains("120 new stores"), "{}", words.1);
@@ -193,8 +196,55 @@ async fn an_event_wakes_the_agents_waiting_on_its_topic_but_never_the_one_that_p
     assert!(matches!(bad, Published::Refused { .. }));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn wildcard_subscriptions_respect_worker_relationships_across_computers() {
+    use airband_core::peer::local::Sender;
+    let (home, ways) = linked("event-family-home", "event-home", "event-away", "a");
+    let (away, away_ways) = linked("event-family-away", "event-away", "event-home", "b");
+    peers::outbound::in_process::link("event-home", &home);
+    peers::outbound::in_process::link("event-away", &away);
+    for (tower, name, id, parent) in [
+        (&home, "lead", "lead-id", None), (&home, "outsider", "outsider-id", None),
+        (&home, "sibling", "sibling-id", Some("lead")), (&away, "worker", "worker-id", Some("lead"))
+    ] {
+        agent(tower, id);
+        let mut settings = parent.map(|p| format!("reports_to = \"{p}\"\n")).unwrap_or_default();
+        settings.push_str("[[when]]\non = \"*\"\n");
+        write(tower, &format!("agents/{name}.md"), &file(name, id, &settings, name)).await;
+        answer_card(tower, permit::ALLOW, Some(true));
+        until_state(tower, name, AgentState::Here).await;
+    }
+    // An unrelated session using the lead's callsign still has no named relationship.
+    agent(&home, "display-only");
+    home.change().rename_agent("display-only", "lead").unwrap();
+    for (tower, from, topic, text) in [
+        (&home, Some("display-only"), "sample.new", "display-only event"), (&home, Some("lead-id"), "sample.new", "lead event"),
+        (&away, Some("worker-id"), "sample.new", "worker event"), (&away, Some("worker-id"), "reports.lead", "worker report"),
+        (&away, None, "sample.user", "script event"),
+    ] {
+        let sender = from.map(|id| Sender { agent: Some(id.into()), ..Default::default() });
+        let (display, family) = bus::publisher(tower, sender.as_ref()).unwrap();
+        bus::publish(tower, topic, text, display, family).await.unwrap();
+    }
+    // A legacy tower's bare display string cannot establish parentage.
+    bus::publish(&away, "sample.new", "legacy event", "event-away/lead".into(), None).await.unwrap();
+    sync::share(&away).await;
+    schedules::tick(&home).await;
+    schedules::tick(&away).await;
+    for (calls, id, yes, no) in [
+        (&ways, "lead-id", vec!["worker event", "worker report", "display-only event", "script event"], vec!["lead event", "legacy event"]),
+        (&ways, "outsider-id", vec!["lead event", "display-only event", "script event"], vec!["worker event", "worker report", "legacy event"]),
+        (&ways, "sibling-id", vec!["lead event", "script event"], vec!["worker event", "worker report", "display-only event", "legacy event"]),
+        (&away_ways, "worker-id", vec!["lead event", "script event"], vec!["worker event", "worker report", "display-only event", "legacy event"]),
+    ] {
+        let words = until(|| calls.0.lock().unwrap().iter().find(|(agent, _)| agent == id).map(|(_, text)| text.clone())).await;
+        for phrase in yes { assert!(words.contains(phrase), "{id} missed {phrase}: {words}"); }
+        for phrase in no { assert!(!words.contains(phrase), "{id} received {phrase}: {words}"); }
+    }
+}
+
 async fn http_publish(app: &Arc<App>, topic: &str) -> Published {
-    match bus::publish(app, topic, "", "x".into()).await {
+    match bus::publish(app, topic, "", "x".into(), None).await {
         Ok(event) => Published::Done { event },
         Err(why) => Published::Refused { why },
     }
@@ -233,7 +283,7 @@ async fn memory_events_and_his_allow_reach_his_other_computer_and_the_agent_runs
     assert_eq!(state_of(&mini, "lead").await.state, AgentState::Asking);
     answer_card(&mini, permit::ALLOW, Some(true));
     until_state(&mini, "lead", AgentState::Here).await;
-    bus::publish(&mini, "shop.new-list", "on the mini", "mini-en".into()).await.unwrap();
+    bus::publish(&mini, "shop.new-list", "on the mini", "mini-en".into(), None).await.unwrap();
     sync::share(&mini).await;
     tick(&mac).await;
     let mac_sees = state_of(&mac, "lead").await;
@@ -286,6 +336,22 @@ async fn what_an_agent_that_reports_to_another_would_tell_him_goes_to_that_one_a
     assert_eq!(state_of(&app, "worker").await.reports_to.as_deref(), Some("lead"));
     until(|| app.read().reporting.get("w1").map(|r| r.lead.clone())).await;
     assert!(app.read().roster_entries(&Default::default()).iter().any(|r| r.id.as_str() == "w1" && r.reports_to.as_deref() == Some("lead")), "his radio is told who it reports to");
+
+    let outsider = agent(&app, "unrelated");
+    let ask_from = |id: &str, name: &str| RunNow {
+        name: name.into(), prompt: Some("test request".into()),
+        from: Some(airband_core::peer::local::Sender { agent: Some(id.into()), ..Default::default() }),
+    };
+    assert!(matches!(run_now(&app, ask_from("unrelated", "worker")).await, Ran::Refused { .. }));
+    assert!(matches!(run_now(&app, ask_from("missing", "worker")).await, Ran::Refused { .. }));
+    {
+        let inner = app.read();
+        assert!(inner.may_message("l1", "w1") && inner.may_message("w1", "l1"));
+        assert!(!inner.may_message("w1", "unrelated") && !inner.may_message("unrelated", "w1"));
+        assert!(!inner.may_message_definition("w1", Some(&outsider), None));
+        assert!(!inner.may_message_definition("unrelated", Some("fresh worker"), Some("lead")));
+        assert!(inner.may_message_definition("l1", Some("fresh worker"), Some("lead")));
+    }
 
     let said = |id: &str, kind: Kind, words: &str| {
         let mut inner = app.change();
@@ -351,6 +417,28 @@ async fn what_an_agent_ends_a_run_with_is_its_record_and_reaches_him_only_when_i
     assert!(unheard("r2"));
 }
 
+/// A lead whose file was renamed after its session was bound to it (the Mac mini's watchdog, once "storewatchdog
+/// lead") is known by its new name: its workers report to that name, and set_worker from its session is taken as
+/// that lead's, not refused as from an agent no longer defined.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lead_whose_file_was_renamed_still_manages_its_workers_under_its_new_name() {
+    use airband_core::engine::{SetWorker, WorkerSet};
+    let (app, _ways) = tower("engine-renamed", serde_json::json!({}));
+    let lead = agent(&app, "l9");
+    let from = || Some(airband_core::peer::local::Sender { agent: Some("l9".into()), ..Default::default() });
+    write(&app, "agents/lead.md", &file("storewatchdog lead", &lead, "manages = true\n", "You run the shop's team.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "storewatchdog lead", AgentState::Here).await;
+    // renamed in its file, the same session: allowed again, and bound under the new name too
+    write(&app, "agents/lead.md", &file("watchdog", &lead, "manages = true\n", "You run the shop's team.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "watchdog", AgentState::Here).await;
+    let worker = Some("+++\nname = \"research\"\nsession = \"fresh\"\nreports_to = \"watchdog\"\n[[when]]\nevery = 60\n+++\nYou research.\n".to_string());
+    let set = workers::set(&app, SetWorker { name: "research".into(), file: worker, from: from() }).await;
+    assert_eq!(set, WorkerSet::Done { path: "agents/research.md".into() }, "taken as the lead's under its new name");
+    assert!(app.read().log.iter().any(|e| e.full.contains("watchdog made research")), "his chat names it as it is now");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lead_that_manages_others_makes_and_retires_its_own_workers_and_nothing_else_without_his_card() {
     use airband_core::engine::{SetWorker, WorkerSet};
@@ -383,6 +471,8 @@ async fn a_lead_that_manages_others_makes_and_retires_its_own_workers_and_nothin
     // not a worker of its own, not from anyone else
     let refused = |s: WorkerSet| matches!(s, WorkerSet::Refused { .. });
     assert!(refused(workers::set(&app, SetWorker { name: "inbox".into(), file: worker(""), from: from() }).await), "a worker says whom it reports to");
+    let adopted = worker("reports_to = \"lead\"\n").map(|file| file.replace("\"fresh\"", &format!("\"{lead}\"")));
+    assert!(refused(workers::set(&app, SetWorker { name: "inbox".into(), file: adopted, from: from() }).await), "a lead cannot assign another existing session to its worker");
     assert!(refused(workers::set(&app, SetWorker { name: "lead".into(), file: worker("reports_to = \"lead\"\n"), from: from() }).await));
     assert!(refused(workers::set(&app, SetWorker { name: "inbox".into(), file: worker("reports_to = \"lead\"\n"), from: None }).await), "his command line is not the lead");
 
@@ -696,4 +786,165 @@ async fn memory_is_backed_up_to_git_as_one_repo_and_never_with_a_secret() {
     assert!(backup::push(&app, &elsewhere, &url).await.unwrap().new);
     assert_eq!(git(&["rev-list", "--count", "main"], &remote).trim(), "2");
     assert_eq!(git(&["show", "main:lead/brief.md"], &remote), "Merchants answer within two weeks.\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn named_parent_and_worker_exchange_peer_messages_only_with_each_other() {
+    use airband_core::peer::{Address, a2a::TaskState, local::{Send, Sender}};
+    use crate::tower::state::Reporting;
+
+    let (home, home_ways) = linked("family-home", "family-home", "family-away", "a");
+    let (away, away_ways) = linked("family-away", "family-away", "family-home", "b");
+    peers::outbound::in_process::link("family-home", &home);
+    peers::outbound::in_process::link("family-away", &away);
+    agent(&home, "boss-id");
+    let outsider = agent(&home, "other");
+    agent(&away, "worker-id");
+    let local_outsider = agent(&away, "unrelated");
+    for (tower, id, name) in [(&home, "boss-id", "manager"), (&away, "worker-id", "assistant")] {
+        let mut inner = tower.change();
+        inner.engine_names.insert(name.into(), id.into());
+        inner.defined_as.insert(id.into(), name.into());
+    }
+    away.change().reporting.insert("worker-id".into(), Reporting { worker: "assistant".into(), lead: "manager".into() });
+    for (tower, name, station, parent) in [(&home, "assistant", "family-away", Some("manager")), (&away, "manager", "family-home", None)] {
+        let entry = serde_json::from_value(serde_json::json!({
+            "name": name, "path": format!("agents/{name}.md"), "holder": station,
+            "reports_to": parent, "computers": [station], "state": "elsewhere"
+        })).unwrap();
+        tower.engine.with(|k| k.listed.push(entry));
+    }
+    let ask = |from: &str, computer: &str, to: &str, text: &str| Send {
+        from: Sender { agent: Some(from.into()), ..Default::default() }, to: Address { computer: computer.into(), agent: to.into() }, text: text.into(),
+        start: false, thread: None, files: vec![], secret: false, reason: None,
+    };
+    let rejected = peers::send(&home, ask("other", "family-away", "assistant", "outside")).await;
+    assert_eq!(rejected.state, TaskState::Rejected);
+    let rejected = peers::send(&away, ask("worker-id", "family-home", &outsider, "outside")).await;
+    assert_eq!(rejected.state, TaskState::Rejected);
+    for (from, to) in [("unrelated", "assistant"), ("worker-id", local_outsider.as_str())] {
+        let rejected = peers::send(&away, ask(from, "family-away", to, "outside")).await;
+        assert_eq!(rejected.state, TaskState::Rejected);
+    }
+    let file = Send { files: vec!["secret.txt".into()], secret: true, reason: Some("look at this".into()), ..ask("other", "family-away", "assistant", "outside") };
+    let rejected = peers::send(&home, file).await;
+    assert!(matches!(rejected.note.refused, Some(airband_core::peer::Refused::NoSuchAgent { .. })));
+    assert!(home.read().log.iter().all(|e| e.secret_send.is_none()));
+    // A caller's label and a claimed parent name do not bind it to the parent's session.
+    let claimed = airband_core::peer::Teammate {
+        family: Some(airband_core::peer::Family { name: Some("manager".into()), ..Default::default() }),
+        to_id: Some("worker-id".into()), computer: "family-home".into(), agent: "other".into(),
+        callsign: "manager".into(), hop: 1, to: Some("assistant".into()), start: false,
+    };
+    use airband_core::peer::{self, a2a};
+    use airband_core::radio::wire::Method;
+    let message = a2a::Message { message_id: config::random_hex(12), context_id: None, task_id: None, role: a2a::Role::User, parts: vec![a2a::Part::text("outside")], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() }.with(peer::TEAMMATE, &claimed);
+    let request = a2a::Request::new("check", a2a::Call::SendMessage(Box::new(a2a::SendMessageRequest { message, metadata: None })));
+    let (_, body) = peers::outbound::call(&home, &home.cfg().peers[0], Method::Post, "/v1/peer/a2a", serde_json::to_value(request).unwrap()).await.unwrap();
+    let a2a::SendMessageResponse::Task(task) = serde_json::from_value::<a2a::Response>(body).unwrap().read().unwrap() else { panic!("expected a task") };
+    assert_eq!(task.status.state, TaskState::Rejected);
+    assert!(home.read().log.iter().chain(away.read().log.iter()).all(|e| e.full != "outside"));
+    assert!(home_ways.0.lock().unwrap().is_empty() && away_ways.0.lock().unwrap().is_empty());
+
+    let sent = peers::send(&home, ask("boss-id", "family-away", "assistant", "work")).await;
+    assert_ne!(sent.state, TaskState::Rejected, "{sent:?}");
+    until(|| away_ways.0.lock().unwrap().iter().find(|(id, _)| id == "worker-id").cloned()).await;
+    let sent = peers::send(&away, ask("worker-id", "family-home", "manager", "update")).await;
+    assert_ne!(sent.state, TaskState::Rejected, "{sent:?}");
+    until(|| home_ways.0.lock().unwrap().iter().find(|(id, _)| id == "boss-id").cloned()).await;
+    // The request was accepted while this agent reported to manager. Changing its
+    // lead during the turn does not grant the old parent the reply or another delivery.
+    away.change().reporting.get_mut("worker-id").unwrap().lead = "different".into();
+    peers::turn_ended(&away, "worker-id", peers::TurnEnd::Said("private answer".into()));
+    assert!(home.read().log.iter().chain(away.read().log.iter()).all(|e| e.full != "private answer"));
+    // Conversely, an answer sent by a still-authorized responder can arrive after
+    // the requester here has become someone else's worker.
+    peers::turn_ended(&home, "boss-id", peers::TurnEnd::Said("late answer".into()));
+    let view = peers::view(&away, &sent.id, 10).await.unwrap();
+    assert_eq!(view.state, TaskState::Rejected);
+    assert!(view.reply.is_none());
+    assert!(away.read().log.iter().all(|e| e.full != "late answer"));
+    assert!(away_ways.0.lock().unwrap().iter().all(|(_, text)| !text.contains("late answer")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fresh_and_kept_sessions_keep_their_approved_role_without_a_live_lead() {
+    for mode in ["fresh", "keep"] {
+        let (app, _ways) = tower(&format!("owned-{mode}"), serde_json::json!({}));
+        let path = "agents/worker.md";
+        let charter = "You check the inbox.";
+        let body = file("worker", mode, "reports_to = \"lead\"\n", charter);
+        write(&app, path, &body).await;
+        answer_card(&app, permit::ALLOW, Some(true));
+        let listed = until_state(&app, "worker", AgentState::Here).await;
+        let s = &listed.triggers[0].schedule;
+        // Both a fresh launch and the first kept launch receive an id before their first words.
+        let id = held::new_id();
+        let (first, _) = ownership::prepare(&app, s, &id).await.unwrap().unwrap();
+        assert_eq!(first.trim(), charter);
+        assert_eq!(app.read().defined_as.get(&id).map(String::as_str), Some("worker"));
+        assert_eq!(app.read().reporting[&id].lead, "lead");
+        // An edit on the card cannot grant this session its proposed owner's role or its new prompt.
+        write(&app, path, &file("pretender", mode, "", "Pending prompt")).await;
+        let pending = state_of(&app, "worker").await;
+        assert_eq!(pending.reports_to.as_deref(), Some("lead"));
+        assert_eq!(ownership::prepare(&app, s, &id).await.unwrap().unwrap().0.trim(), charter);
+        write(&app, path, &file("worker", mode, "reports_to = \"lead\"\npaused = true\n", charter)).await;
+        answer_card(&app, permit::ALLOW, Some(true));
+        until_state(&app, "worker", AgentState::Paused).await;
+        assert_eq!(app.read().reporting[&id].lead, "lead");
+        assert!(ownership::prepare(&app, s, &id).await.is_err(), "an old trigger cannot dispatch to a paused worker");
+        let restored = app.db(|store| {
+            let mut inner = Inner::default();
+            ownership::restore(store, &mut inner).unwrap();
+            (inner.reporting, inner.defined_as)
+        }).await;
+        assert_eq!(restored.0[&id].lead, "lead");
+        assert_eq!(restored.1[&id], "worker");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn older_bound_sessions_and_runs_of_approved_triggers_recover_the_worker_role() {
+    let (app, _ways) = tower("owned-before", serde_json::json!({}));
+    write(&app, "agents/worker.md", &file("worker", "keep", "reports_to = \"lead\"\n", "Check the inbox.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    let approved = until_state(&app, "worker", AgentState::Here).await;
+    let schedule = approved.triggers[0].schedule.clone();
+    agents::bind(&app, "worker", "old-kept").await;
+    let recovered = app.db(move |store| {
+        let first = schedule.allowed_at.unwrap() - 10;
+        store.conn().execute("insert into allowed(path,digest,at,by,refused) values ('agents/worker.md','older',?1,'here',0)", [first]).unwrap();
+        for (id, trigger, at, doc) in [
+            ("r0", schedule.id.as_str(), first, r#"{"agent":"before-charter-edit"}"#),
+            ("r1", schedule.id.as_str(), schedule.allowed_at.unwrap(), r#"{"agent":"old-fresh"}"#),
+            ("r2", "another-trigger", schedule.allowed_at.unwrap(), r#"{"agent":"unrelated"}"#),
+            ("r3", schedule.id.as_str(), 0, r#"{"agent":"before-approval"}"#),
+            ("r4", schedule.id.as_str(), schedule.allowed_at.unwrap(), "unreadable"),
+        ] {
+            store.conn().execute("insert into runs(id,schedule,at,doc) values(?1,?2,?3,?4)", rusqlite::params![id,trigger,at,doc]).unwrap();
+        }
+        let mut inner = Inner::default();
+        ownership::restore(store, &mut inner).unwrap();
+        inner.reporting
+    }).await;
+    assert_eq!(recovered.len(), 3);
+    assert_eq!(recovered["before-charter-edit"].lead, "lead");
+    assert_eq!(recovered["old-fresh"].lead, "lead");
+    assert_eq!(recovered["old-kept"].lead, "lead");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_definition_does_not_take_a_workers_live_session() {
+    let (app, _ways) = tower("owned-conflict", serde_json::json!({}));
+    let existing = agent(&app, "w1");
+    write(&app, "agents/worker.md", &file("worker", &existing, "reports_to = \"lead\"\n", "You research.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "worker", AgentState::Here).await;
+    write(&app, "agents/other.md", &file("other", &existing, "", "Another definition.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    let other = until_state(&app, "other", AgentState::Broken).await;
+    assert!(other.why.unwrap().contains("belongs to another"));
+    assert_eq!(app.read().defined_as["w1"], "worker");
+    assert_eq!(app.read().reporting["w1"].lead, "lead");
 }

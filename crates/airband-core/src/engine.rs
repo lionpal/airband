@@ -58,6 +58,9 @@ pub struct Event {
     pub text: String,
     /// Who published it: `<computer>/<agent>`, or `<computer>` for the tower itself.
     pub from: String,
+    /// The publishing session’s relationship, established on its tower. Old agent events carry only a display name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<crate::peer::Family>,
     /// When, in seconds since 1970.
     pub at: u64,
 }
@@ -196,6 +199,9 @@ pub struct Sync {
     pub upto: Since,
     #[serde(default)]
     pub events: Vec<Numbered<Event>>,
+    /// Agent events go in a separate list so towers without subscription checks cannot turn them into prompts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agent_events: Vec<Numbered<Event>>,
     #[serde(default)]
     pub docs: Vec<Numbered<Doc>>,
     #[serde(default)]
@@ -730,7 +736,7 @@ mod tests {
 
     #[test]
     fn a_sync_keeps_its_shape() {
-        let sync = Sync { from: "mini".into(), since: Since { events: 3, docs: 4 }, events: vec![Numbered { n: 5, item: Event { id: "e".into(), topic: "run.done".into(), text: "ok".into(), from: "mini".into(), at: 9 } }], ..Sync::default() };
+        let sync = Sync { from: "mini".into(), since: Since { events: 3, docs: 4 }, events: vec![Numbered { n: 5, item: Event { id: "e".into(), topic: "run.done".into(), text: "ok".into(), from: "mini".into(), author: None, at: 9 } }], ..Sync::default() };
         let text = serde_json::to_string(&sync).unwrap();
         assert!(text.contains(r#"{"n":5,"id":"e""#), "{text}");
         assert_eq!(serde_json::from_str::<Sync>(&text).unwrap(), sync);

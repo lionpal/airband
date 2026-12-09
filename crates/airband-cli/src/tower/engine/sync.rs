@@ -60,14 +60,23 @@ pub(in crate::tower) fn keep_allowed(store: &Store, a: &Allowed, refused: bool) 
 fn outgoing(store: &Store, me: &str, to: &str, p: Places) -> Sync {
     let (events, events_upto, more_events) = bus::since(store, p.told.events, to, BATCH);
     let (docs, docs_upto, more_docs) = memory::since(store, p.told.docs, to, BATCH);
-    Sync { from: me.to_string(), since: p.taken, upto: Since { events: events_upto, docs: docs_upto }, events, docs, allowed: allowed_all(store), leases: Vec::new(), more: more_events || more_docs, off: false }
+    let (events, agent_events) = events.into_iter()
+        .filter(|e| !e.item.from.contains('/') || bus::station_of(&e.item.from) == me)
+        .partition(|e| !e.item.from.contains('/') && e.item.author.is_none());
+    Sync { from: me.to_string(), since: p.taken, upto: Since { events: events_upto, docs: docs_upto }, events, agent_events, docs, allowed: allowed_all(store), leases: Vec::new(), more: more_events || more_docs, off: false }
 }
 
 /// Take what another computer sent: what is new of it kept, and where to ask from next. What arrived, to hand on.
-fn incoming(store: &Store, dir: &Path, sync: &Sync, mut p: Places) -> (Places, Vec<airband_core::engine::Event>, bool) {
+fn incoming(store: &Store, dir: &Path, sync: &Sync, peer_station: &str, mut p: Places) -> (Places, Vec<airband_core::engine::Event>, bool) {
     let mut events = Vec::new();
-    for e in &sync.events {
-        if bus::insert(store, &e.item) {
+    // Legacy events carry display names only. Keep them for history. A verified agent event can wake
+    // a subscription only when received from the pair for its originating station.
+    let legacy = sync.events.iter().filter(|e| e.item.author.is_none());
+    let scoped = sync.agent_events.iter().filter(|e| e.item.from.split_once('/').is_some_and(|(station, _)| station == peer_station));
+    let mut batch: Vec<_> = legacy.chain(scoped).collect();
+    batch.sort_by_key(|e| e.n);
+    for e in batch {
+        if airband_core::engine::topic_reads(&e.item.topic) && bus::insert(store, &e.item) {
             events.push(e.item.clone());
         }
     }
@@ -84,6 +93,20 @@ fn incoming(store: &Store, dir: &Path, sync: &Sync, mut p: Places) -> (Places, V
     (p, events, changed)
 }
 
+/// A worker and its first report can arrive in the same sync. Install approved roles and triggers first.
+async fn dispatch(app: &Arc<App>, events: &[airband_core::engine::Event], changed: bool) {
+    if events.is_empty() {
+        if changed { agents::changed(app); }
+        return;
+    }
+    let new_holder = events.iter().any(|e| e.author.as_ref().and_then(|a| a.name.as_deref())
+        .is_some_and(|name| !app.engine.held_elsewhere(name, bus::station_of(&e.from), None)));
+    if changed || new_holder {
+        agents::settle(app).await;
+    }
+    arrived(app, events);
+}
+
 /// The answer to a sync call another computer made, or nothing when the call is not one.
 pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) -> Option<Value> {
     if (call.method, call.path.as_str()) != (<peer_at::Sync as Endpoint>::METHOD, <peer_at::Sync as Endpoint>::PATH) {
@@ -94,21 +117,19 @@ pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) ->
         log(format!("engine: a sync from {} did not read", peers::tag(pair)));
         return Some(serde_json::to_value(Sync { from: me, ..Sync::default() }).unwrap_or_default());
     };
+    let peer_station = app.cfg().peers.iter().find(|p| p.pair() == pair).map(|p| p.name.clone())?;
     let from = theirs.from.clone();
-    heard(app, &from, &theirs.leases);
+    if from == peer_station { heard(app, &from, &theirs.leases); }
     let (dir, me2, theirs2) = (app.engine.dir(), me.clone(), theirs);
     let (mine, events, changed) = app
         .db(move |store| {
             let p = places(store, &theirs2.from);
-            let (p, events, changed) = incoming(store, &dir, &theirs2, p);
+            let (p, events, changed) = incoming(store, &dir, &theirs2, &peer_station, p);
             set_places(store, &theirs2.from, p);
             (outgoing(store, &me2, &theirs2.from, p), events, changed)
         })
         .await;
-    arrived(app, &events);
-    if changed {
-        agents::changed(app);
-    }
+    dispatch(app, &events, changed).await;
     let mut mine = mine;
     mine.leases = agents::leases_held(app);
     Some(serde_json::to_value(mine).unwrap_or_default())
@@ -142,22 +163,19 @@ pub(in crate::tower) async fn share(app: &Arc<App>) {
             if theirs.off || theirs.from.is_empty() {
                 break;
             }
-            heard(app, &theirs.from, &theirs.leases);
+            if theirs.from == peer.name { heard(app, &theirs.from, &theirs.leases); }
             let dir = app.engine.dir();
             let name = peer.name.clone();
             let got_more = theirs.more;
             let (events, changed) = app
                 .db(move |store| {
                     let p = places(store, &name);
-                    let (p, events, changed) = incoming(store, &dir, &theirs, p);
+                    let (p, events, changed) = incoming(store, &dir, &theirs, &name, p);
                     set_places(store, &name, p);
                     (events, changed)
                 })
                 .await;
-            arrived(app, &events);
-            if changed {
-                agents::changed(app);
-            }
+            dispatch(app, &events, changed).await;
             if !sent_more && !got_more {
                 break;
             }
@@ -202,5 +220,37 @@ pub(in crate::tower) async fn share_loop(app: Arc<App>) {
     loop {
         share(&app).await;
         tokio::time::sleep(EVERY).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use airband_core::{engine::Event, peer::Family};
+
+    #[tokio::test]
+    async fn old_peers_see_system_events_and_only_the_originating_pair_can_supply_an_agent_event() {
+        let origin = crate::tower::http::tests::app_with("event-origin", serde_json::json!({}));
+        let other = crate::tower::http::tests::app_with("event-destination", serde_json::json!({}));
+        let batch = origin.db(|s| {
+            for (id, from, author) in [("1", "station", None), ("2", "station/worker", Some(Family {
+                name: Some("worker".into()), parent: Some("lead".into()), worker: true
+            })), ("3", "station", None)] {
+                assert!(bus::insert(s, &Event { id: id.into(), topic: "test.event".into(), text: id.into(), from: from.into(), author, at: 1 }));
+            }
+            outgoing(s, "station", "other", Places::default())
+        }).await;
+        let wire = serde_json::to_value(&batch).unwrap();
+        assert_eq!(wire["events"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap()).collect::<Vec<_>>(), ["1", "3"]);
+        assert_eq!(wire["agent_events"][0]["id"], "2");
+        other.db(move |s| {
+            let events = |from, sync: &Sync| incoming(s, &std::env::temp_dir(), sync, from, Places::default()).1;
+            let unconfirmed = events("another-station", &batch);
+            assert_eq!(unconfirmed.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["1", "3"]);
+            let direct = events("station", &batch);
+            assert_eq!(direct.len(), 1);
+            assert_eq!(direct[0].author, batch.agent_events[0].item.author);
+            assert!(events("station", &batch).is_empty());
+        }).await;
     }
 }

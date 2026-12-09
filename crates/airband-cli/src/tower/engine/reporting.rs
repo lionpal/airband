@@ -103,7 +103,7 @@ pub(in crate::tower) fn divert(app: &Arc<App>, inner: &mut Inner, id: &str) -> b
         text.push_str(&format!("\nIt sent these files with it (send them on with send_to_user when the user needs them): {}", files.join(", ")));
     }
     log(format!("line {id} of {} goes to {} ({topic}), not to him", reporting.worker, reporting.lead));
-    bus::tower_says(app, &topic, text, Some(&reporting.worker));
+    bus::tower_says(app, &topic, text, Some((&reporting.worker, reporting.family())));
     true
 }
 

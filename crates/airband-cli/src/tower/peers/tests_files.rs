@@ -310,7 +310,7 @@ async fn no_more_and_no_larger_than_one_message_carries() {
     assert_eq!(names.len(), 8);
     assert_eq!((names[0].as_str(), names[1].as_str()), ("one.txt", "one-2.txt"), "each kept under a name of its own");
     // a computer that names a file larger than one carries is refused there, before anything is fetched
-    let from = Teammate { computer: t2.mac_name.clone(), agent: "a1".into(), callsign: t2.a1(), hop: 1, to: Some(t2.b1.clone()), start: false };
+    let from = Teammate { family: None, to_id: None, computer: t2.mac_name.clone(), agent: "a1".into(), callsign: t2.a1(), hop: 1, to: Some(t2.b1.clone()), start: false };
     let file = airband_core::peer::files::PeerFile { id: "abcdef012345".into(), name: "huge.bin".into(), bytes: airband_core::radio::rules::ATTACHMENT_MOST + 1, sha256: "00".into(), kind: FileKind::File, secret: false, approval: None };
     let message = a2a::Message { message_id: config::random_hex(8), context_id: Some("th".into()), task_id: None, role: a2a::Role::User, parts: vec![a2a::Part::text("big")], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() }
         .with(peer::TEAMMATE, &from)

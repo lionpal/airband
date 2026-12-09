@@ -79,12 +79,12 @@ impl Inner {
     }
     /// Has a team on this computer this name, other than the team `except` (by id) and those of the project
     /// `key`, which are the same team?
-    fn taken_here_by(&self, name: &str, except: Option<&TeamId>, key: Option<&TeamKey>) -> bool {
+    pub(super) fn taken_here_by(&self, name: &str, except: Option<&TeamId>, key: Option<&TeamKey>) -> bool {
         self.teams.iter().any(|(id, t)| t.name == name && Some(id) != except && (key.is_none() || t.key.as_ref() != key))
     }
     /// Has a team on another of his computers this name, other than one of the project `key`? A name is taken
     /// unless every team there that has it is said to be of that project.
-    fn taken_there(&self, name: &str, key: Option<&TeamKey>) -> bool {
+    pub(super) fn taken_there(&self, name: &str, key: Option<&TeamKey>) -> bool {
         if !self.elsewhere.callsigns.iter().any(|c| c.project == name) {
             return false;
         }
@@ -124,6 +124,8 @@ impl Inner {
         }
         let key = self.disk.project_key(folder);
         if let Some(id) = key.as_ref().and_then(|k| self.team_keyed(k)) {
+            let real = self.disk.real(folder);
+            self.teams.get_mut(&id)?.folder.get_or_insert(real);
             return Some(id);
         }
         let real_id = TeamId::new(self.disk.real(folder));
@@ -438,7 +440,15 @@ impl Inner {
     /// The place of one of his teams, by its id, when it has a folder that is there.
     pub(super) fn team_place(&self, id: &TeamId) -> Option<Place> {
         let team = self.teams.get(id)?;
-        team.live_folder(&self.missing).map(|folder| Place { name: team.name.to_string(), folder })
+        let folder = team.live_folder(&self.missing).or_else(|| {
+            // A team learned from another computer may only have a project key, even
+            // though one of its members is already working in a local checkout.
+            let key = team.key.as_ref()?;
+            self.sessions.iter().filter(|s| s.team == *id).filter_map(|s| s.agent.cwd.as_deref()).find_map(|cwd| {
+                (self.disk.exists(cwd) && self.disk.project_key(cwd).as_ref() == Some(key)).then(|| self.disk.real(cwd))
+            })
+        })?;
+        Some(Place { name: team.name.to_string(), folder })
     }
     /// The folders his coding tools have had sessions in, newest first, with his teams: one that has a team
     /// is called by it, and a team no tool has a record of comes last.
@@ -519,6 +529,22 @@ mod tests {
         assert_eq!(one.teams.len(), 2);
         let _ = airband_io::files::remove_folder(&laptop);
         let _ = airband_io::files::remove_folder(&mini);
+    }
+
+    #[test]
+    fn a_shared_project_with_a_local_agent_has_a_place_to_launch() {
+        let home = scratch("keyed-launch");
+        let folder = clone_at(&home.join("shop"), "https://example.org/company/shop");
+        let mut inner = Inner::default();
+        let key = inner.disk.project_key(&folder).unwrap();
+        let id = inner.team_for_key(&key).unwrap();
+        assert!(inner.team_place(&id).is_none());
+        inner.check_in(&agent("local", &folder)).unwrap();
+        assert_eq!(inner.find("local").unwrap().team, id);
+        assert!(inner.team_place(&id).is_some());
+        inner.teams.get_mut(&id).unwrap().folder = None;
+        assert_eq!(inner.team_place(&id).unwrap().folder, inner.disk.real(&folder));
+        let _ = airband_io::files::remove_folder(&home);
     }
 
     /// Teams kept before keys still open, and a start keys them: a folder's by its folder, one with none by its

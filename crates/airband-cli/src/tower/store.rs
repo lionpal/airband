@@ -27,6 +27,16 @@
 use super::*;
 use rusqlite::{Connection, OptionalExtension, params};
 
+/// Read the phone's existing selection for an install without opening or migrating a running tower's store.
+pub(crate) fn installed_tools(path: &std::path::Path) -> Result<Vec<String>, String> {
+    if !path.try_exists().map_err(|e| e.to_string())? {
+        return Ok(Vec::new());
+    }
+    let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| e.to_string())?;
+    let value = db.query_row("select value from state where key = 'tools'", [], |r| r.get::<_, String>(0)).optional().map_err(|e| e.to_string())?;
+    value.map(|s| serde_json::from_str(&s)).transpose().map(Option::unwrap_or_default).map_err(|e| e.to_string())
+}
+
 pub(crate) struct Store {
     db: Mutex<Connection>,
     /// Beside the database: what could not be written to it, kept until it can be ([`Store::unwritten`]).
@@ -190,6 +200,19 @@ fn message_values(e: &Entry) -> [(&'static str, rusqlite::types::Value); 30] {
     ]
 }
 
+/// Offline and older towers: check only the local session PIDs for a terminal command. Open the
+/// database read-only so checking a caller cannot create a database, migrate it or change any state.
+pub(crate) fn saved_caller(path: &std::path::Path, ancestors: &[u32]) -> Result<bool, String> {
+    if !path.try_exists().map_err(|e| e.to_string())? {
+        return Ok(false);
+    }
+    let db = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| e.to_string())?;
+    let ancestors = serde_json::to_string(ancestors).expect("process ids serialize");
+    db.query_row("select exists(select 1 from state, json_each(state.value) as session
+        where state.key='sessions' and json_extract(session.value,'$.agent.pid') in (select value from json_each(?1)))",
+        [ancestors], |r| r.get(0)).map_err(|e| format!("Could not identify this command from the saved sessions: {e}"))
+}
+
 impl Store {
     /// The database file, and the log and index the database keeps beside it (`-wal`, `-shm`), readable by him
     /// alone. Each that is not there yet is made so when it is; the database makes them on its first write.
@@ -236,6 +259,7 @@ impl Store {
              create table if not exists bus (n integer primary key autoincrement, id text not null unique, topic text not null, text text not null, src text not null, at integer not null);
              create table if not exists allowed (path text not null, digest text not null, at integer not null, by text not null, refused integer not null default 0, primary key (path, digest));
              create table if not exists synced (station text primary key, events_taken integer not null default 0, docs_taken integer not null default 0, events_told integer not null default 0, docs_told integer not null default 0);
+             create table if not exists engine_sessions (agent text primary key, path text not null, name text not null, lead text);
              create table if not exists bound (name text primary key, agent text not null);
              create table if not exists agent_purposes (digest text primary key, sentence text not null);
              create table if not exists allowed_body (path text primary key, digest text not null, body text not null);",
@@ -244,7 +268,7 @@ impl Store {
         .map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
         // a file an older build made has the columns added since
         // (an added column keeps the version: an older build reads past it)
-        for (table, column, decl) in [("receipts", "intended", "text"), ("deliveries", "agent", "text"), ("receipts", "trail", "text"), ("memory", "binary", "integer default 0")] {
+        for (table, column, decl) in [("receipts", "intended", "text"), ("deliveries", "agent", "text"), ("receipts", "trail", "text"), ("memory", "binary", "integer default 0"), ("bus", "author", "text")] {
             Store::add_column(&db, table, column, decl).map_err(|e| format!("cannot prepare {}: {e}", path.display()))?;
         }
         // every column of `messages` that can be added later, from the one list the table is made, written and read
@@ -759,6 +783,20 @@ pub(super) use airband_core::encode::word;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_offline_caller_check_uses_the_saved_session_pid_without_creating_any_state() {
+        let file = std::env::temp_dir().join(format!("airband-caller-{}", crate::config::random_hex(10)));
+        assert!(!super::saved_caller(&file, &[10, 20]).unwrap());
+        assert!(!file.exists());
+        let db = rusqlite::Connection::open(&file).unwrap();
+        db.execute_batch("create table state(key text primary key, value text not null)").unwrap();
+        db.execute("insert into state values('sessions', ?1)", [r#"[{"agent":{"id":"worker","pid":20}},{"agent":{"id":"other"}}]"#]).unwrap();
+        assert!(super::saved_caller(&file, &[30, 20]).unwrap());
+        assert!(!super::saved_caller(&file, &[40, 1]).unwrap());
+        drop(db);
+        std::fs::remove_file(file).unwrap();
+    }
 
     #[test]
     #[cfg(unix)]

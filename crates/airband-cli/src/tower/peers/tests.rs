@@ -36,7 +36,7 @@ fn send(to: &str, hop: u8, words: &str, thread: &str) -> Call {
 
 /// The same, or a request to start a new agent there (`start_agent`).
 fn send_as(to: &str, hop: u8, words: &str, thread: &str, start: bool) -> Call {
-    let from = Teammate { computer: "windows".into(), agent: "w1".into(), callsign: "airband one".into(), hop, to: Some(to.into()), start };
+    let from = Teammate { family: None, to_id: None, computer: "windows".into(), agent: "w1".into(), callsign: "airband one".into(), hop, to: Some(to.into()), start };
     let message = a2a::Message { message_id: config::random_hex(8), context_id: Some(thread.into()), task_id: None, role: a2a::Role::User, parts: vec![a2a::Part::text(words)], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() }.with(peer::TEAMMATE, &from);
     let request = a2a::Request::new("r1", a2a::Call::SendMessage(Box::new(a2a::SendMessageRequest { message, metadata: None })));
     call(Method::Post, "/v1/peer/a2a", serde_json::to_value(request).unwrap())
@@ -76,7 +76,7 @@ async fn a_peer_never_settles_a_card_even_naming_it() {
     agent(&app, "a1", "/w/shop");
     // a card open on his phone, as a tool's request puts it there
     let permit = "p1".to_string();
-    app.change().permits.insert(permit.clone(), Permit { agent_id: "a1".into(), entry: "c1".into(), decided: None, asked: Instant::now(), polled: Instant::now(), question: false, multiple: false, until: None, asker: None });
+    app.change().permits.insert(permit.clone(), Permit { agent_id: "a1".into(), entry: "c1".into(), decided: None, asked: Instant::now(), polled: Instant::now(), question: None, multiple: false, until: None, asker: None });
     // what a radio would send to answer it, sent by a peer
     let body = serde_json::json!({ "text": "allow", "re": permit });
     for (_, method, path) in radio_at::ALL {
@@ -172,7 +172,7 @@ async fn turned_off_what_waits_is_let_go_and_the_agent_that_asked_is_told() {
     // a message from the other computer at work here, and one an agent here waits on an answer to
     let t = sent_task(&app, send("shop", 1, WORDS, "th")).await;
     until(|| !crate::lock::held(&ways.0).is_empty()).await;
-    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), to_id: None, thread: "th2".into(), asker: "a1".into(), line: None, state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 }));
+    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), to_id: None, thread: "th2".into(), asker: "a1".into(), line: None, state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, reply_from: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 }));
     app.settings.change(|cfg| cfg.peers_on = false).unwrap();
     turned_off(&app);
     assert_eq!(app.peers.look(|st| st.inbound[&t.id].state), TaskState::Canceled);
@@ -401,7 +401,7 @@ async fn his_phone_reads_a_conversation_whole_who_asked_whom_in_order_with_each_
         let mut inner = app.change();
         line_with(&mut inner, "m-out", None, "Did the build pass?", peer_line("th1", Some("a1"), false, here_end("mac", "shop", Some("a1")), there_end("windows", "airband", None)), None, Vec::new());
     }
-    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), to_id: None, thread: "th1".into(), asker: "a1".into(), line: Some("m-out".into()), state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 }));
+    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), to_id: None, thread: "th1".into(), asker: "a1".into(), line: Some("m-out".into()), state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, reply_from: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 }));
     // and a conversation of its own, which is not in it
     sent_task(&app, send("shop", 1, "elsewhere", "th2")).await;
 
@@ -663,7 +663,7 @@ async fn an_agent_airband_launched_is_on_the_list_another_computer_sees() {
 #[tokio::test]
 async fn a_task_that_could_not_be_delivered_answers_why() {
     let (app, _) = tower("failed-why");
-    let from = airband_core::peer::Teammate { computer: "mac".into(), agent: "a1".into(), callsign: "shop one".into(), hop: 1, to: None, start: false };
+    let from = airband_core::peer::Teammate { family: None, to_id: None, computer: "mac".into(), agent: "a1".into(), callsign: "shop one".into(), hop: 1, to: None, start: false };
     app.peers.with(|st| {
         st.inbound.insert("t1".into(), Inbound { pair: pair(), thread: "th".into(), from, words: "hi".into(), message: "m1".into(), agent: None, state: TaskState::Submitted, note: Note::default(), reply: None, receipt: None, permit: None, answer_files: Vec::new(), rev: 0 });
     });
@@ -672,4 +672,15 @@ async fn a_task_that_could_not_be_delivered_answers_why() {
     assert_eq!(t.status.state, TaskState::Failed);
     let words = t.status.message.expect("an answer that says why").words();
     assert_eq!(words, "Not delivered: the files it carried did not come (it answered 413).");
+}
+
+
+#[tokio::test]
+async fn a_late_legacy_callback_cannot_reach_a_requester_that_became_a_worker() {
+    let (app, _) = tower("peer-late-answer");
+    agent(&app, "asker", "/w/shop");
+    let reply = a2a::Message { message_id: "answer".into(), context_id: None, task_id: Some("task".into()), role: a2a::Role::Agent, parts: vec![a2a::Part::text("finished")], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() };
+    assert!(outbound::may_receive_reply(&app, &pair(), "asker", None, &reply).await);
+    app.change().reporting.insert("asker".into(), crate::tower::state::Reporting { worker: "child".into(), lead: "lead".into() });
+    assert!(!outbound::may_receive_reply(&app, &pair(), "asker", None, &reply).await);
 }

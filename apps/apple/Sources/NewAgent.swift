@@ -36,7 +36,7 @@ struct NewAgentSheet: View {
     @State private var starting = false
     /// Started: the team it was started in, by room id, and every agent there was before, by id. The card
     /// stays, starting, until the new one shows up, and then opens its chat.
-    @State private var waiting: (room: String, before: Set<String>)?
+    @State private var waiting: (room: String, computer: String, before: Set<String>)?
     @State private var wrong: String?
 
     /// Where the agent is to work.
@@ -61,7 +61,10 @@ struct NewAgentSheet: View {
     /// The computer the team is on: one of its agents' ([`DeskMember.station`]), or his only one.
     private var teamComputer: String? { team.flatMap { $0.members.lazy.compactMap(\.station).first } ?? (team != nil ? model.onlyComputer : nil) }
     /// The agent joins the team where it works: opened from a team, on its computer, with no other folder chosen.
-    private var inTeam: Bool { team != nil && place == nil && computer == teamComputer }
+    private var teamOnComputer: Bool {
+        team?.members.contains { ($0.station ?? model.onlyComputer) == computer } == true
+    }
+    private var inTeam: Bool { teamOnComputer && place == nil }
     /// What the computer will call a new team: the core names it by the computer's own rule.
     private var teamCalled: String { teamName(written: name) }
     private var ready: Bool {
@@ -191,9 +194,10 @@ struct NewAgentSheet: View {
             choices("Computer", model.view.stations.map { Choice(id: $0.id, name: $0.name, glyph: RadioModel.glyph($0.picture)) }, chosen: computer) { pick in
                 guard pick != computer else { return }
                 computer = pick
+                (recent, projects, projectsShown) = ([], "", "")
+                loadSettings()
                 (place, name) = (nil, "")
                 load()
-                if !helper { loadSettings() }
             }
         case .tool:
             choices("Coding agent", tools.map { Choice(id: $0.id, name: $0.name, asset: Marks.tool($0.id)) }, chosen: tool) { pick in
@@ -260,7 +264,7 @@ struct NewAgentSheet: View {
     private var folders: some View {
         Form {
             Section {
-                if let team, computer == teamComputer {
+                if let team, teamOnComputer {
                     folderRow(team.name, chosen: inTeam) { (place, name) = (nil, "") }
                 }
                 if !projects.isEmpty {
@@ -308,8 +312,8 @@ struct NewAgentSheet: View {
 
     /// From where he opened it: the team's computer, else his only one; the tool he used last.
     private func fill() {
-        computer = teamComputer ?? (helper ? model.view.mainComputer : nil) ?? model.onlyComputer ?? ""
-        tool = firstTool
+        if computer.isEmpty { computer = teamComputer ?? (helper ? model.view.mainComputer : nil) ?? model.onlyComputer ?? "" }
+        if tool.isEmpty { tool = firstTool }
         load()
         loadSettings()
     }
@@ -395,26 +399,27 @@ struct NewAgentSheet: View {
             return
         }
         let picked = tools.first { $0.id == tool }
+        let destination = computer
         let before = Set(model.view.rooms.flatMap(\.members).map(\.id))
         if inTeam, let room {
-            model.startAgent(in: room, tool: picked, settings: picks) { problem in
-                if let problem { (starting, wrong) = (false, problem) } else { wait(in: room, before) }
+            model.startAgent(in: room, on: destination, tool: picked, settings: picks) { problem in
+                if let problem { (starting, wrong) = (false, problem) } else { wait(in: room, on: destination, before) }
             }
             return
         }
         guard let place else { return }
-        model.newTeam(teamCalled, on: computer, folder: place.folder, make: place.make, tool: tool.orNone, settings: picks) { made, problem in
+        model.newTeam(teamCalled, on: destination, folder: place.folder, make: place.make, tool: tool.orNone, settings: picks) { made, problem in
             if let made {
                 model.openMade()
-                wait(in: made, before)
+                wait(in: made, on: destination, before)
             } else {
                 (starting, wrong) = (false, problem)
             }
         }
     }
 
-    private func wait(in room: String, _ before: Set<String>) {
-        waiting = (room, before)
+    private func wait(in room: String, on computer: String, _ before: Set<String>) {
+        waiting = (room, computer, before)
         arrived()
         // started, but not shown here in time (another computer slow to list it): the card closes rather than
         // spin; the agent is in the list when it comes
@@ -431,9 +436,9 @@ struct NewAgentSheet: View {
     /// a team it already had for that folder, by another id.
     private func arrived() {
         guard let waiting else { return }
-        let new = { (m: DeskMember) in !waiting.before.contains(m.id) }
+        let new = { (m: DeskMember) in !waiting.before.contains(m.id) && (m.station ?? model.onlyComputer) == waiting.computer }
         let inTeam = model.view.rooms.first(where: { $0.id == waiting.room })?.members.first(where: new)
-        let onComputer = computer.isEmpty ? nil : model.view.rooms.flatMap(\.members).first { new($0) && $0.station == computer }
+        let onComputer = model.view.rooms.flatMap(\.members).first(where: new)
         guard let agent = inTeam ?? onComputer else { return }
         self.waiting = nil
         model.look(agent: agent.id)

@@ -117,6 +117,7 @@ mod walk;
 pub(crate) use probe::{progress, triage, try_model};
 pub(crate) use reached::unanswered;
 pub(crate) use serve::run;
+pub(crate) use store::saved_caller;
 pub(crate) use status::{STATUS_PATH, Status};
 pub(crate) use relay_link::{RelaySaid, close_channel};
 use loops::*;
@@ -134,6 +135,7 @@ use sessions::*;
 use teams::*;
 use state::*;
 use store::*;
+pub(crate) use store::installed_tools;
 use say::{Say, Shut, Unteamed, Waiting};
 
 use crate::config::{self, Config, Summarizer};

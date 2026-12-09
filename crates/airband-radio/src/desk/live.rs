@@ -1,6 +1,4 @@
-//! What his agents have been saying and doing lately, as it comes in: the panel he slides up from the line that
-//! says who is at work. Kept only while that panel is open, and never more than the last [`LIVE_MOST`] lines of
-//! it: closing it lets all of it go.
+//! Recent working steps and quiet notes, including those received while the panel was closed.
 use super::*;
 use std::collections::VecDeque;
 
@@ -53,7 +51,7 @@ struct Line {
     at: u64,
 }
 
-/// The live panel's lines while it is open ([`Desk::show_live`]).
+/// The live panel's recent lines ([`Desk::show_live`]).
 #[derive(Debug, Default)]
 pub(crate) struct Live {
     /// The lines, oldest first, each with its number.
@@ -67,41 +65,22 @@ pub(crate) struct Live {
 }
 
 impl Live {
-    /// Opened now: the latest of what the agents said, then what each at work is doing.
-    pub(crate) fn opened(state: &State, now: u64) -> Live {
-        let mut live = Live::default();
-        let mut said: Vec<(Line, StationId, u64)> = Vec::new();
-        for c in &state.computers {
-            let id = c.id();
-            said.extend(c.messages.iter().filter_map(|m| line_of(state, m).map(|l| (l, id.clone(), m.seq))));
-        }
-        said.sort_by_key(|(l, _, _)| l.at);
-        let skip = said.len().saturating_sub(LIVE_MOST);
-        for (line, computer, seq) in said.into_iter().skip(skip) {
-            live.see(&computer, seq);
-            live.push(line);
-        }
-        // a computer with nothing to show yet still counts from where its chat is now
-        for c in &state.computers {
-            live.see(&c.id(), c.messages.iter().map(|m| m.seq).max().unwrap_or(0));
-        }
-        live.doings(state, now);
-        live
-    }
-
-    /// What came in since it last looked: each computer's new messages in its order, then each new step.
+    /// Keep quiet notes in arrival order across computers, then each agent's current step.
     pub(crate) fn take(&mut self, state: &State, now: u64) {
+        let mut notes = Vec::new();
         for c in &state.computers {
-            let id = c.id();
-            let from = self.read_to.get(&id).copied().unwrap_or(0);
-            let mut new: Vec<&ChatMessage> = c.messages.iter().filter(|m| m.seq > from).collect();
-            new.sort_by_key(|m| m.seq);
-            for m in new {
-                self.see(&id, m.seq);
-                if let Some(line) = line_of(state, m) {
-                    self.push(line);
+            let read = self.read_to.entry(c.id()).or_default();
+            let from = *read;
+            for m in c.messages.iter().filter(|m| m.seq > from) {
+                *read = (*read).max(m.seq);
+                if let Some(line) = quiet_note(state, m) {
+                    notes.push(line);
                 }
             }
+        }
+        notes.sort_by_key(|l| l.at);
+        for line in notes {
+            self.push(line);
         }
         self.doings(state, now);
     }
@@ -110,35 +89,32 @@ impl Live {
     /// The lines for where he is looking: every agent's on everyone's chat, a team's in its room, one agent's
     /// in its chat. A filter over at most [`LIVE_MOST`] kept lines, so changing where he looks costs nothing.
     pub(crate) fn shown(&self, state: &State, room: Option<&str>, agent: Option<&str>) -> Vec<LiveItem> {
+        let visible: HashSet<&str> = state.computers.iter().flat_map(|c| &c.agents).filter(|a| !a.archived && !a.hidden).map(|a| a.id.as_str()).collect();
         self.lines
             .iter()
-            .filter(|(_, l)| agent.is_none_or(|a| l.agent == a) && room.is_none_or(|r| l.room == r))
+            .filter(|(_, l)| visible.contains(l.agent.as_str()) && agent.is_none_or(|a| l.agent == a) && room.is_none_or(|r| l.room == r))
             .map(|(n, l)| LiveItem { id: n.to_string(), agent: l.agent.clone(), callsign: l.callsign.clone(), badge: l.badge.clone(), colour: state.colour(&l.room), kind: l.kind, text: l.text.clone(), at: l.at })
             .collect()
     }
 
     /// Each agent at work whose step has changed since it was last seen gives a line.
     fn doings(&mut self, state: &State, now: u64) {
+        let mut current = HashSet::new();
         for a in state.everyone().into_iter().filter(|a| !a.archived && !a.hidden && a.state == AgentState::Working) {
             let Some(doing) = a.doing.as_ref().filter(|d| !d.trim().is_empty()) else { continue };
+            current.insert(a.id.as_str());
+            if self.doing.get(&a.id) == Some(doing) {
+                continue;
+            }
+            self.doing.insert(a.id.clone(), doing.clone());
             self.push(Line { agent: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone(), room: a.room.clone(), kind: LiveKind::Doing, text: airband_core::prose::clip(doing, LINE_MOST), at: now });
         }
-    }
-
-    fn see(&mut self, computer: &StationId, seq: u64) {
-        let to = self.read_to.entry(computer.clone()).or_default();
-        *to = (*to).max(seq);
+        self.doing.retain(|id, _| current.contains(id.as_str()));
     }
 
     /// One more line at the end, and the oldest gone past [`LIVE_MOST`]. A step an agent is still on is one line
     /// however many times it is seen.
     fn push(&mut self, line: Line) {
-        if line.kind == LiveKind::Doing {
-            if self.doing.get(&line.agent) == Some(&line.text) {
-                return;
-            }
-            self.doing.insert(line.agent.clone(), line.text.clone());
-        }
         self.lines.push_back((self.next, line));
         self.next += 1;
         while self.lines.len() > LIVE_MOST {
@@ -153,8 +129,8 @@ impl Live {
 }
 
 /// A message as a line in the panel: only what an agent said, and never one he put away.
-fn line_of(state: &State, m: &ChatMessage) -> Option<Line> {
-    if m.his {
+fn quiet_note(state: &State, m: &ChatMessage) -> Option<Line> {
+    if !m.fyi || m.his || m.needs_you || m.peer.is_some() {
         return None;
     }
     let id = m.agent.as_ref()?;
@@ -162,16 +138,9 @@ fn line_of(state: &State, m: &ChatMessage) -> Option<Line> {
     if agent.is_some_and(|a| a.archived || a.hidden) {
         return None;
     }
-    let kind = if m.needs_you {
-        LiveKind::NeedsYou
-    } else if m.fyi {
-        LiveKind::Note
-    } else {
-        LiveKind::Said
-    };
     // by what it is called now, when it is still there
     let (callsign, badge) = agent.map_or_else(|| (m.from.clone(), m.badge.clone()), |a| (a.callsign.clone(), a.badge.clone()));
-    Some(Line { agent: id.clone(), callsign, badge, room: m.room.clone(), kind, text: airband_core::prose::clip(&airband_core::prose::plain(&m.text), LINE_MOST), at: m.at })
+    Some(Line { agent: id.clone(), callsign, badge, room: m.room.clone(), kind: LiveKind::Note, text: airband_core::prose::clip(&airband_core::prose::plain(&m.text), LINE_MOST), at: m.at })
 }
 
 /// Milliseconds since 1970, now.
@@ -181,26 +150,26 @@ pub(crate) fn now_ms() -> u64 {
 
 #[uniffi::export]
 impl Desk {
-    /// Open or close the live panel: what the agents say and do as it comes in ([`DeskView::live`]). Kept only
-    /// while it is open; closing it lets all of it go.
+    /// Show or hide the recent steps collected by the desk.
     pub fn show_live(&self, open: bool) {
         {
             let mut state = self.shared.state.lock().unwrap();
-            if open == state.live.is_some() {
+            if state.live_open == open {
                 return;
             }
-            state.live = open.then(|| Live::opened(&state, now_ms()));
+            state.live_open = open;
+            if open {
+                state.live_take();
+            }
         }
         self.shared.host.changed();
     }
 }
 
 impl State {
-    /// What came in is added to the live panel, while it is open.
     pub(crate) fn live_take(&mut self) {
-        if let Some(mut live) = self.live.take() {
-            live.take(self, now_ms());
-            self.live = Some(live);
-        }
+        let mut live = std::mem::take(&mut self.live);
+        live.take(self, now_ms());
+        self.live = live;
     }
 }

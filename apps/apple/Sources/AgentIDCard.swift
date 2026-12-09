@@ -16,6 +16,8 @@ struct AgentIDCard: View {
     var size: Size = .whole
     var horizontalInset: CGFloat = 12
     var sessionWorkers: Int = 0
+    /// What it is doing right now, as the agents list says it in green: only while it works, never its last event.
+    var doing: String? = nil
     /// The picture is bigger, and taps to change it: the top of its own page.
     var picking: (() -> Void)? = nil
 
@@ -43,7 +45,11 @@ struct AgentIDCard: View {
                 Text(purpose).font(.subheadline).foregroundStyle(Palette.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let activity = card.workingOn ?? card.lately {
+            // what it is doing now is green, as in the agents list; otherwise what it did lately, quietly
+            if let now = doing, !now.isEmpty {
+                Text(now).font(.footnote).foregroundStyle(Palette.signal.opacity(0.9))
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let activity = card.lately ?? card.workingOn {
                 Text(activity).font(.footnote).foregroundStyle(Palette.soft)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -123,7 +129,8 @@ struct AgentIDCard: View {
 extension AgentIDCard {
     /// A listed agent's card, with its state from the chat.
     init(member: DeskMember, colour: UInt8?, size: Size = .whole) {
-        self.init(card: member.agentCard, colour: colour, state: Self.state(member.state), size: size, sessionWorkers: Int(member.subagents))
+        self.init(card: member.agentCard, colour: colour, state: Self.state(member.state), size: size, sessionWorkers: Int(member.subagents),
+                  doing: member.state == .working ? member.takingOverLine ?? member.doing : nil)
     }
 
     /// An agent's state, as the card says it.

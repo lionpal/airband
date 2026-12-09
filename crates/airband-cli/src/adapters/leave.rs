@@ -86,7 +86,7 @@ pub(crate) fn ask(agent: Agent, tool: &str, what: String, input: &Value, rest: R
         _ => whole,
     };
     // none of these tools says how long it waits on a request: it waits as long as he takes
-    Some(PermissionAsk { schema: airband_core::schema::Schema::newest(), agent, what, detail, question, until: None, settled_in: None, call })
+    Some(PermissionAsk { question_behavior: None, schema: airband_core::schema::Schema::newest(), agent, what, detail, question, until: None, settled_in: None, call })
 }
 
 /// The questions an agent asks him in one prompt, as one: a single one as it is, with the answers it offered;

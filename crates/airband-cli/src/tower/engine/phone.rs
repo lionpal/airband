@@ -119,7 +119,7 @@ pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engin
     } else {
         "New agent"
     });
-    match crate::tower::launch::launch_showing(app, &place, &idea, None, shown).await {
+    match crate::tower::launch::launch_showing(app, &place, &idea, None, crate::tower::launch::LaunchSource::User, shown).await {
         Ok(reply) | Err(reply) => reply,
     }
 }

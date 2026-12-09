@@ -241,3 +241,21 @@ fn starting_airband_uses_the_reviewed_settings_and_names_the_new_chat() {
     assert_eq!(desk.start_named_agent_chat(None, "tool".into(), HashMap::from([("mode".into(), "ask".into())])).unwrap().as_deref(), Some("builder"));
     desk.stop();
 }
+
+#[test]
+fn starting_in_a_shared_room_uses_the_selected_computers_local_team_id() {
+    let desk = desk_of(two());
+    let (room, selected, local_team) = {
+        let mut state = desk.shared.state.lock().unwrap();
+        let room = state.computers[0].agents[0].room.clone();
+        let selected = &mut state.computers[1];
+        selected.agents[0].room = room.clone();
+        (room, selected.id().to_string(), selected.agents[0].team.clone())
+    };
+    desk.new_agent_set_on(room.clone(), Some(selected), None, HashMap::new()).unwrap();
+    assert!(desk.new_agent_set_on(room, Some("missing".into()), None, HashMap::new()).is_err());
+    let state = desk.shared.state.lock().unwrap();
+    assert!(state.computers[0].radio.unsent().is_empty());
+    let sent = state.computers[1].radio.unsent();
+    assert!(matches!(sent[0].act.as_ref(), Some(Act::Launch(l)) if l.team.as_str() == local_team));
+}

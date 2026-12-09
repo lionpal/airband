@@ -158,7 +158,7 @@ private struct ComputerAccountsSections: View {
         if let note = computer.note {
             Section { Text(note).foregroundStyle(.secondary) }
         }
-        if !computer.tools.isEmpty || model.accountReads[computer.station] == nil {
+        if !computer.tools.isEmpty || model.accounts.contains(where: { $0.station == computer.station }) {
             AddAccount()
                 // a switch moves every session on the computer at once: asked first, and warned when the account
                 // has nothing left in one of its windows

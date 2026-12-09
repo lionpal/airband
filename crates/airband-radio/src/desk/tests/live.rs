@@ -1,4 +1,4 @@
-//! The live panel: the last lines of what the agents said and did, kept only while it is open.
+//! The live panel: the last lines of what the agents said and did, including steps received while closed.
 use super::*;
 use super::super::live::{LIVE_MOST, Live};
 
@@ -7,13 +7,14 @@ fn one(messages: Vec<ChatMessage>) -> State {
 }
 
 fn said(n: u64) -> ChatMessage {
-    msg(&format!("m{n}"), n, "shop two", "shop", false)
+    ChatMessage { fyi: true, ..msg(&format!("m{n}"), n, "shop two", "shop", false) }
 }
 
 #[test]
 fn the_panel_keeps_only_the_latest_lines() {
     let mut state = one((1..=250).map(said).collect());
-    let mut live = Live::opened(&state, 0);
+    let mut live = Live::default();
+    live.take(&state, 0);
     let texts = |live: &Live, state: &State| live.shown(state, None, None).into_iter().map(|i| i.text).collect::<Vec<_>>();
     assert_eq!(live.len(), LIVE_MOST);
     assert_eq!(texts(&live, &state).first().map(String::as_str), Some("m151"), "the oldest went first");
@@ -34,7 +35,8 @@ fn the_panel_keeps_only_the_latest_lines() {
 fn a_step_an_agent_is_still_on_is_one_line() {
     let mut state = one(Vec::new());
     state.computers[0].agents[0].doing = Some("running the tests".into());
-    let mut live = Live::opened(&state, 0);
+    let mut live = Live::default();
+    live.take(&state, 0);
     live.take(&state, 1);
     live.take(&state, 2);
     assert_eq!(live.len(), 1, "the same step seen again is not a new line");
@@ -60,39 +62,44 @@ fn lines_come_in_the_order_they_arrived_with_only_what_agents_said() {
     let mut note = msg("f1", 5, "ff one", "ff", false);
     note.fyi = true;
     state.computers[1].messages.push(note);
-    let mut live = Live::opened(&state, 10);
+    let mut live = Live::default();
+    live.take(&state, 10);
     // both computers' lines, by when each was said; his own are not there
     let shown: Vec<(String, LiveKind)> = live.shown(&state, None, None).into_iter().map(|i| (i.text, i.kind)).collect();
-    assert_eq!(shown, vec![("q1".into(), LiveKind::NeedsYou), ("d1".into(), LiveKind::Said), ("q2".into(), LiveKind::NeedsYou), ("f1".into(), LiveKind::Note)]);
+    assert_eq!(shown, vec![("f1".into(), LiveKind::Note)]);
     // a step, then a message: each after what was there
     state.computers[1].agents[0].doing = Some("reading the logs".into());
     live.take(&state, 11);
     state.computers[0].messages.push(msg("d2", 6, "shop two", "shop", false));
     live.take(&state, 12);
     let texts: Vec<String> = live.shown(&state, None, None).into_iter().map(|i| i.text).collect();
-    assert_eq!(&texts[4..], ["reading the logs", "d2"]);
+    assert_eq!(texts, ["f1", "reading the logs"]);
     let ids: HashSet<String> = live.shown(&state, None, None).into_iter().map(|i| i.id).collect();
-    assert_eq!(ids.len(), 6, "each line has an id of its own");
+    assert_eq!(ids.len(), 2, "each line has an id of its own");
     // in one agent's chat, only that agent's lines
     let one: Vec<String> = live.shown(&state, None, Some("shop two")).into_iter().map(|i| i.text).collect();
-    assert_eq!(one, ["q1", "d2"]);
+    assert!(one.is_empty());
 }
 
 #[test]
-fn the_panel_is_kept_only_while_it_is_open() {
-    let mut state = two();
-    state.computers[0].agents[0].doing = Some("packing".into());
-    let desk = desk_of(state);
-    // shut: nothing is kept, and what comes in is not kept either
-    desk.shared.state.lock().unwrap().live_take();
-    assert!(desk.shared.state.lock().unwrap().live.is_none());
+fn the_panel_keeps_steps_received_before_opening_and_between_visits() {
+    let desk = desk_of(two());
+    let step = |words: &str| {
+        let mut state = desk.shared.state.lock().unwrap();
+        state.computers[0].agents[0].doing = Some(words.into());
+        state.live_take();
+    };
+    step("packing");
+    step("checking");
     assert!(desk.view().live.is_empty());
     desk.show_live(true);
-    let open = desk.view().live;
-    assert_eq!(open.len(), 4, "what they said, then the step one is on");
-    assert_eq!(open.last().map(|i| (i.kind, i.text.as_str())), Some((LiveKind::Doing, "packing")));
-    // closing it lets all of it go
+    let first = desk.view().live;
+    assert_eq!(first.iter().map(|i| i.text.as_str()).collect::<Vec<_>>(), ["packing", "checking"]);
     desk.show_live(false);
-    assert!(desk.shared.state.lock().unwrap().live.is_none());
-    assert!(desk.view().live.is_empty());
+    step("finished checking");
+    desk.show_live(true);
+    let next = desk.view().live;
+    assert_eq!(next[..2], first);
+    assert_eq!(next.len(), 3);
+    assert_eq!(next[2].text, "finished checking");
 }

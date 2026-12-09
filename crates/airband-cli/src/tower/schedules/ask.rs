@@ -35,7 +35,7 @@ pub(in crate::tower) async fn ask(app: &Arc<App>, ask: Ask) -> Question {
         if let Some(d) = &q.detail {
             text.push_str(&format!("\n\n{d}"));
         }
-        crate::tower::engine::bus::tower_says(app, &airband_core::engine::needs_topic(&r.lead), format!("{} asks the user: {text}", r.worker), Some(&r.worker));
+        crate::tower::engine::bus::tower_says(app, &airband_core::engine::needs_topic(&r.lead), format!("{} asks the user: {text}", r.worker), Some((&r.worker, r.family())));
         log(format!("question from {}: to {}, which it reports to", short_id(&agent), r.lead));
         q.why = Some(format!("{} reports to {}, so your question went to it instead of the user: it answers you itself, or puts it to the user and tells you what they said", r.worker, r.lead));
         return q;
@@ -58,7 +58,7 @@ pub(in crate::tower) async fn ask(app: &Arc<App>, ask: Ask) -> Question {
         let short = airband_core::prose::clip(&q.question, SHOWN);
         let more = full.chars().count() > short.chars().count();
         inner.record(Entry { id: entry.clone(), from: callsign.clone(), team: Some(team), kind: Some(Kind::NeedsYou), short: Some(short), more, options: q.options.clone(), permit: Some(permit_id.clone()), aloud: Aloud::Waiting, full, ..Entry::default() });
-        inner.permits.insert(permit_id.clone(), Permit { agent_id: String::new(), entry: entry.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: true, multiple: false, until: Some(now + u64::from(hours) * 3600), asker: Some(callsign) });
+        inner.permits.insert(permit_id.clone(), Permit { agent_id: String::new(), entry: entry.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: Some(airband_core::agent::QuestionBehavior::Blocking), multiple: false, until: Some(now + u64::from(hours) * 3600), asker: Some(callsign) });
         push::consider(app, &mut inner, &entry);
         inner.tell();
     }

@@ -25,7 +25,7 @@ mod starting;
 use carry::*;
 use starting::*;
 pub(super) use carry::{being_taken_over, can_take_over, carried_as, carried_on, carry_on, carry_on_moved, holder_for, kept_for_take_over, take_over};
-pub(super) use starting::{New, ask_menu, start};
+pub(super) use starting::{New, ask_menu, start, start_as};
 pub(super) use keyboard::{after_keyboard, kept_at_keyboard};
 pub(super) use back::{Report, end_copies, give_back, gives_back, pass_on, say_back, sorted};
 pub(super) use crate::hold::NotStarted;
@@ -221,7 +221,7 @@ pub(in crate::tower) fn stops(inner: &Inner, s: &Session, holding: &Holding) -> 
 
 /// Stop what a held agent is doing, now. What he said to it meanwhile is then read together as its next turn.
 pub(super) async fn stop(app: &Arc<App>, id: &str) -> Result<(), String> {
-    let (session, kept) = {
+    let (session, kept, questions) = {
         let inner = app.read();
         let s = inner.find(id).cloned().ok_or_else(|| Say::NotRunning.said())?;
         if s.agent.deliver == Some(Deliver::Held) && inner.kept_held(id).is_none() {
@@ -229,13 +229,21 @@ pub(super) async fn stop(app: &Arc<App>, id: &str) -> Result<(), String> {
         }
         stops(&inner, &s, &Holding::of(&app.cfg())).map_err(|why| why.said().to_string())?;
         let kept = inner.kept_held(id).ok_or_else(|| Say::NoLongerHeld.said())?;
-        (s, kept)
+        // A question accepted by an older adapter may still await an answer after this turn is interrupted.
+        // Snapshot only the requests that already existed before sending Stop.
+        let questions = inner.permits.iter().filter(|(_, p)| p.agent_id == id && p.question.is_some() && p.decided.is_none()).map(|(key, _)| key.clone()).collect::<Vec<_>>();
+        (s, kept, questions)
     };
     tell_holder(&kept, crate::hold::Tell::Stop).await.map_err(|_| "Its process has gone.".to_string())?;
     log(format!("stopped {}", short_id(&session.agent.id)));
     // a harness may or may not report a stopped turn as finished: either way it is waiting from now
     {
         let mut inner = app.change();
+        for key in questions {
+            if let Some(request) = inner.permits.get_mut(&key) {
+                request.question = Some(airband_core::agent::QuestionBehavior::Nonblocking);
+            }
+        }
         if let Some(s) = inner.session(id) {
             s.waiting = true;
             s.doing = None;

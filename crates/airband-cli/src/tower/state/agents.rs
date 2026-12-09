@@ -8,6 +8,28 @@ pub(in crate::tower) const ACTIVE_FOR_MS: u64 = 15 * 60 * 1000;
 const RADIO_KEPT_FOR: Duration = Duration::from_secs(86_400);
 
 impl Inner {
+    /// Ownership comes from the approved definition bound to the session. Callsigns
+    /// can be renamed or shared by several sessions and do not establish parentage.
+    pub(in crate::tower) fn named_parent(&self, id: &str) -> Option<&str> {
+        self.reporting.get(id).map(|owner| owner.lead.as_str())
+    }
+
+    pub(in crate::tower) fn is_worker(&self, id: &str) -> bool {
+        self.named_parent(id).is_some()
+    }
+
+    pub(in crate::tower) fn may_message(&self, from: &str, to: &str) -> bool {
+        self.may_message_definition(from, self.defined_as.get(to).map(String::as_str), self.named_parent(to))
+    }
+
+    /// A receiver asked to start may have a definition but no session id yet.
+    pub(in crate::tower) fn may_message_definition(&self, from: &str, to_name: Option<&str>, to_parent: Option<&str>) -> bool {
+        let from_parent = self.named_parent(from);
+        (from_parent.is_none() && to_parent.is_none())
+            || from_parent.is_some_and(|parent| Some(parent) == to_name)
+            || to_parent.is_some_and(|parent| self.defined_as.get(from).is_some_and(|name| name == parent))
+    }
+
     pub(in crate::tower) fn session(&mut self, id: &str) -> Option<&mut Session> {
         self.sessions.iter_mut().find(|s| s.agent.id == id)
     }
@@ -186,9 +208,9 @@ impl Inner {
         };
         self.sessions.iter().map(|s| (s, self.state_of(s, &open))).map(|(s, state)| RosterEntry { reach: reach(s), id: s.agent.id.as_str().into(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), waiting: s.waiting, state, subagents: self.subagents_at(s, state, now_ms()), doing: s.doing.clone().filter(|_| state == AgentState::Working), held: s.agent.deliver == Some(Deliver::Held), terminal: matches!(s.agent.deliver, Some(Deliver::Keys { .. } | Deliver::Socket { .. })), ends: match &s.agent.deliver { Some(Deliver::Held) => true, Some(Deliver::Harness { name, .. }) => crate::adapters::puts_away(name), _ => false }, model: s.model.clone(), effort: s.effort.clone(), commands: s.tool_commands_rev.now(), tasks: s.tasks.clone(), stops: Some(crate::tower::held::stops(self, s, holding).is_ok()), taking_over: self.taking_over.get(&s.agent.id).cloned(), gives_back: Some(crate::tower::held::gives_back(self, holding, s)), settings: s.settings_rev.now(), archived: s.archived, hidden: self.is_hidden(Some(&s.agent.id)), renames: Some(true), takes_over: Some(s.agent.deliver.is_some() && crate::tower::held::can_take_over(self, s, &holding.carried)), team_key: self.key_of(&s.team).cloned(), folder_key: s.agent.cwd.as_deref().and_then(|c| self.disk.project_key(c)), team_colour: self.colour_of(&s.team), active_at: Some(s.active_at.max(s.helper_at) / 60_000 * 60_000).filter(|at| *at > 0), numbered_at: s.callsign.numbered().then_some(s.numbered_at).flatten(), reports_to: self.reporting.get(s.agent.id.as_str()).map(|r| r.lead.clone()), defined_as: self.defined_as.get(s.agent.id.as_str()).cloned() })
             // and the ones he put away that have ended since: listed for him to find, and nothing more
-            .chain(self.archived.iter().filter(|a| self.find(&a.id).is_none()).map(|a| RosterEntry { reach: Reach::NoWayIn { take_over: false }, id: a.id.as_str().into(), callsign: a.callsign.clone(), team: a.team.clone(), harness: a.harness.clone(), waiting: false, state: AgentState::Idle, subagents: 0, doing: None, held: false, terminal: false, ends: false, model: a.model.clone(), effort: None, commands: 0, tasks: Vec::new(), stops: Some(false), taking_over: None, gives_back: Some(false), settings: 0, archived: true, hidden: false, renames: Some(false), takes_over: None, team_key: self.key_of(&a.team).cloned(), folder_key: None, team_colour: self.colour_of(&a.team), active_at: None, numbered_at: None, reports_to: None, defined_as: None }))
+            .chain(self.archived.iter().filter(|a| self.find(&a.id).is_none()).map(|a| RosterEntry { reach: Reach::NoWayIn { take_over: false }, id: a.id.as_str().into(), callsign: a.callsign.clone(), team: a.team.clone(), harness: a.harness.clone(), waiting: false, state: AgentState::Idle, subagents: 0, doing: None, held: false, terminal: false, ends: false, model: a.model.clone(), effort: None, commands: 0, tasks: Vec::new(), stops: Some(false), taking_over: None, gives_back: Some(false), settings: 0, archived: true, hidden: false, renames: Some(false), takes_over: None, team_key: self.key_of(&a.team).cloned(), folder_key: None, team_colour: self.colour_of(&a.team), active_at: None, numbered_at: None, reports_to: self.named_parent(&a.id).map(str::to_owned), defined_as: self.defined_as.get(&a.id).cloned() }))
             // and the ones he hid that have ended since: listed so he can follow them again
-            .chain(self.hidden.iter().filter(|a| self.find(&a.id).is_none() && !self.is_archived(Some(&a.id))).map(|a| RosterEntry { reach: Reach::NoWayIn { take_over: false }, id: a.id.as_str().into(), callsign: a.callsign.clone(), team: a.team.clone(), harness: a.harness.clone(), waiting: false, state: AgentState::Idle, subagents: 0, doing: None, held: false, terminal: false, ends: false, model: a.model.clone(), effort: None, commands: 0, tasks: Vec::new(), stops: Some(false), taking_over: None, gives_back: Some(false), settings: 0, archived: false, hidden: true, renames: Some(false), takes_over: None, team_key: self.key_of(&a.team).cloned(), folder_key: None, team_colour: self.colour_of(&a.team), active_at: None, numbered_at: None, reports_to: None, defined_as: None }))
+            .chain(self.hidden.iter().filter(|a| self.find(&a.id).is_none() && !self.is_archived(Some(&a.id))).map(|a| RosterEntry { reach: Reach::NoWayIn { take_over: false }, id: a.id.as_str().into(), callsign: a.callsign.clone(), team: a.team.clone(), harness: a.harness.clone(), waiting: false, state: AgentState::Idle, subagents: 0, doing: None, held: false, terminal: false, ends: false, model: a.model.clone(), effort: None, commands: 0, tasks: Vec::new(), stops: Some(false), taking_over: None, gives_back: Some(false), settings: 0, archived: false, hidden: true, renames: Some(false), takes_over: None, team_key: self.key_of(&a.team).cloned(), folder_key: None, team_colour: self.colour_of(&a.team), active_at: None, numbered_at: None, reports_to: self.named_parent(&a.id).map(str::to_owned), defined_as: self.defined_as.get(&a.id).cloned() }))
             .collect()
     }
     /// Put an agent away (`archived`), or bring it back. One that is on the radio is marked; it is also kept

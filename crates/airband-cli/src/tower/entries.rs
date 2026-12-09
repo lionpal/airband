@@ -234,6 +234,20 @@ impl Inner {
     pub(super) fn uses_tools(&mut self, tools: Vec<String>) {
         if self.tools != tools {
             self.tools = tools;
+            self.remove_unselected_sessions();
+        }
+    }
+
+    /// Before a phone has chosen its coding tools, keep the previous discovery behavior.
+    pub(super) fn follows_tool(&self, name: &str) -> bool {
+        self.tools.is_empty() || self.tools.iter().any(|tool| tool == name)
+    }
+
+    /// Drop automatic roster entries for disconnected tools without touching their processes or history.
+    pub(super) fn remove_unselected_sessions(&mut self) {
+        let ids: Vec<_> = self.sessions.iter().filter(|s| (s.listed || s.hooked) && s.agent.deliver != Some(Deliver::Held) && !self.follows_tool(&s.agent.harness)).map(|s| s.agent.id.clone()).collect();
+        for id in ids {
+            self.remove(&id);
         }
     }
 
@@ -500,14 +514,13 @@ impl Inner {
             }
         }
         let now = now_ms();
-        // a request for permission is open for as long as the harness is waiting on it, whatever its age
-        let permits: HashSet<&str> = self.permits.values().filter(|p| p.decided.is_none()).map(|p| p.entry.as_str()).collect();
+        // Explicit requests can coexist, including a background question alongside a blocking approval.
+        let permits: HashSet<String> = self.permits.values().filter(|p| p.decided.is_none() && (p.asker.is_some() || self.find(&p.agent_id).is_some())).map(|p| p.entry.clone()).collect();
         latest
             .into_iter()
-            .filter(|(agent, (id, at, past))| self.find(agent).is_some() && (permits.contains(id) || (*past < SPOKEN_PAST && now.saturating_sub(*at) < TOO_OLD_MS)))
+            .filter(|(agent, (_, at, past))| self.find(agent).is_some() && *past < SPOKEN_PAST && now.saturating_sub(*at) <= TOO_OLD_MS)
             .map(|(_, (id, _, _))| id.to_string())
-            // a request to start an agent for another computer's has no agent yet: open while it waits on him
-            .chain(self.permits.values().filter(|p| p.decided.is_none() && p.asker.is_some()).map(|p| p.entry.clone()))
+            .chain(permits)
             .collect()
     }
     /// The last thing he said to an agent: a message addressed to it by its id. The task an agent the tower

@@ -245,7 +245,7 @@ async fn new_agent(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
                 if let Err(why) = app.settings.change(|cfg| cfg.launcher = Some(chosen.clone())) {
                     log(format!("his usual launcher could not be kept: {why}"));
                 }
-                return Some(match launch::launch_by(app, &place, &idea, Some(&chosen)).await {
+                return Some(match launch::launch_by(app, &place, &idea, Some(&chosen), launch::LaunchSource::User).await {
                     Ok(reply) => {
                         app.change().call(radio).resolve_unstarted(&question);
                         reply

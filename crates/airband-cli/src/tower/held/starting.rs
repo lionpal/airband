@@ -181,13 +181,18 @@ pub(super) async fn revive(app: &Arc<App>, kept: &Kept) -> Result<(), String> {
 /// `line` is the chat line the task is written as, so the agent taking it in marks that line seen.
 /// Why it did not start is [`NotStarted`]: what he is told, and what only the log is.
 pub(in crate::tower) async fn start(app: &Arc<App>, launcher: &str, cwd: &str, new: New, task: &str, line: &str) -> Result<String, NotStarted> {
+    start_as(app, new_id(), launcher, cwd, new, task, line).await
+}
+
+/// A session whose identity was assigned before its process can contact the tower.
+pub(in crate::tower) async fn start_as(app: &Arc<App>, id: String, launcher: &str, cwd: &str, new: New, task: &str, line: &str) -> Result<String, NotStarted> {
     let New { model, effort, mode, set, deny } = new;
     let harness = app.cfg().launchers.get(launcher).map(|l| l.harness.clone()).ok_or_else(|| format!("no launcher called {launcher} is configured"))?;
     // nothing is started that no team could hold: it would run with nobody able to speak to it
     if !a_team_can_hold(&app.read(), cwd) {
         return Err(NotStarted::Told("That folder has no name a team could have.".into()));
     }
-    let mut kept = Kept { id: new_id(), cwd: cwd.to_string(), launcher: launcher.to_string(), model, effort, session: None, mode, back: None, deny };
+    let mut kept = Kept { id, cwd: cwd.to_string(), launcher: launcher.to_string(), model, effort, session: None, mode, back: None, deny };
     let started = spawn(app, &kept, true).await?;
     kept.session = started.session;
     // the rest of what it starts with, set through its holder before it is given anything to do; one its tool

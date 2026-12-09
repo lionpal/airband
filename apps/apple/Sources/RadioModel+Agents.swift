@@ -61,12 +61,9 @@ extension RadioModel {
     }
 
     /// Stop what an agent is doing, now. What he said to it meanwhile it then reads together.
-    func askStop(_ agent: DeskMember) { desk.askStop(agent: agent.id) }
-    /// He said yes to stopping the agent he was asked about (`view.stopping`).
-    func confirmStop() {
-        tell("It did not stop.") { try self.desk.confirmStop() }
+    func stopAgent(_ id: String) {
+        tell("It did not stop.") { try self.desk.stopAgent(agent: id) }
     }
-    func cancelStop() { desk.cancelStop() }
     /// Open or close the list of his agents.
     func showAgents(_ open: Bool) { desk.showAgents(open: open) }
 
@@ -138,9 +135,9 @@ extension RadioModel {
     /// with what is wrong, or nothing once it was sent.
     /// `settings` is what he chose on the card, by setting id, in place of his defaults (a choice's id, or empty
     /// to pass nothing); a setting left out has his default.
-    func startAgent(in room: String, tool: CodingTool?, settings: [String: String] = [:], done: @escaping (String?) -> Void) {
+    func startAgent(in room: String, on computer: String, tool: CodingTool?, settings: [String: String] = [:], done: @escaping (String?) -> Void) {
         let tool = tool ?? onlyTool
-        ask("The agent did not start.", { try self.desk.newAgentSet(room: room, tool: tool, settings: settings) }) { _, wrong in done(wrong) }
+        ask("The agent did not start.", { try self.desk.newAgentSetOn(room: room, computer: computer, tool: tool, settings: settings) }) { _, wrong in done(wrong) }
     }
 
     /// The coding tools he uses, as the catalogue describes them, the one he uses most first.
@@ -433,20 +430,44 @@ extension RadioModel {
         if Dev.number("devAccounts") > 0 { return }
         #endif
         guard paired, accountReads[station] == nil, switching?.station != station else { return }
-        let read = UUID()
-        accountReads[station] = read
         accountReadProblems[station] = nil
-        func fetchAccounts(namesOnly: Bool) {
+        // A full read may return local names while the tower finishes gathering usage.
+        // Read its cache afterwards without starting another provider check.
+        let cacheDelays = [2, 5, 10, 15]
+        func fetchAccounts(namesOnly: Bool, cacheAttempt: Int = 0) {
+            let read = UUID()
+            accountReads[station] = read
+            // A computer on an old tower, or a lost connection, may answer after the
+            // screen has given up. Only this phase of this request may change the list.
+            let deadline = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(namesOnly ? 12 : 15))
+                guard !Task.isCancelled, let self, self.accountReads[station] == read else { return }
+                self.accountReadProblems[station] = namesOnly && cacheAttempt == 0
+                    ? "The computer didn’t answer. Check its connection and try again."
+                    : "Usage didn’t arrive. You can refresh to try again."
+                self.accountReads[station] = nil
+            }
             ask("This computer’s accounts could not be read.", {
-                try self.desk.computerAccounts(station: station, namesOnly: namesOnly, fresh: fresh)
+                try self.desk.computerAccounts(station: station, namesOnly: namesOnly, fresh: fresh && !namesOnly)
             }) { got, wrong in
+                deadline.cancel()
                 guard self.accountReads[station] == read else { return }
-                if let got, !namesOnly, got.checkedAt == 0, got.accounts.isEmpty, let problem = got.note {
-                    // The tower could not finish checking. Keep the local names already on screen.
-                    self.accountReadProblems[station] = problem
-                } else if let got {
-                    self.storeAccounts(got)
-                    if namesOnly && got.checkedAt == 0 {
+                if let got {
+                    let waitingForUsage = (!namesOnly || cacheAttempt > 0) && got.checkedAt == 0
+                    if !waitingForUsage || !got.accounts.isEmpty {
+                        self.storeAccounts(got)
+                    }
+                    if waitingForUsage {
+                        if cacheAttempt < cacheDelays.count {
+                            Task { @MainActor [weak self] in
+                                try? await Task.sleep(for: .seconds(cacheDelays[cacheAttempt]))
+                                guard self?.accountReads[station] == read else { return }
+                                fetchAccounts(namesOnly: true, cacheAttempt: cacheAttempt + 1)
+                            }
+                            return
+                        }
+                        self.accountReadProblems[station] = got.note ?? "Usage didn’t arrive. You can refresh to try again."
+                    } else if namesOnly && cacheAttempt == 0 && (got.checkedAt == 0 || fresh) {
                         fetchAccounts(namesOnly: false)
                         return
                     }
@@ -456,7 +477,7 @@ extension RadioModel {
                 self.accountReads[station] = nil
             }
         }
-        fetchAccounts(namesOnly: !fresh)
+        fetchAccounts(namesOnly: true)
     }
 
     /// Move one computer's sessions to another of its accounts. Everything about how is the tower's business.

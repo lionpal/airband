@@ -225,18 +225,24 @@ const STAMP_WRAPS: u64 = 100_000;
 /// Start a new agent in `place`. `Ok` once it has started, with what to tell him; `Err` with why nothing started.
 #[expect(clippy::result_large_err, reason = "either way it is the answer he is given, made once and handed on whole")]
 pub(super) async fn launch(app: &Arc<App>, place: &Place, idea: &Idea) -> Result<Reply, Reply> {
-    launch_by(app, place, idea, None).await
+    launch_by(app, place, idea, None, LaunchSource::User).await
 }
 
-/// The same, by the launcher he chose when asked which.
+/// A peer task has its own attributed conversation line.
+pub(super) enum LaunchSource {
+    User,
+    Peer,
+}
+
+/// Start with the selected launcher and record who requested the task.
 #[expect(clippy::result_large_err, reason = "either way it is the answer he is given, made once and handed on whole")]
-pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Option<&LauncherId>) -> Result<Reply, Reply> {
-    launch_showing(app, place, idea, by, &idea.task).await
+pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Option<&LauncherId>, source: LaunchSource) -> Result<Reply, Reply> {
+    launch_showing(app, place, idea, by, source, &idea.task).await
 }
 
 /// A creation chat receives instructions too. Only the user's brief belongs in their feed.
 #[expect(clippy::result_large_err, reason = "either way it is the answer he is given, made once and handed on whole")]
-pub(super) async fn launch_showing(app: &Arc<App>, place: &Place, idea: &Idea, by: Option<&LauncherId>, shown: &str) -> Result<Reply, Reply> {
+pub(super) async fn launch_showing(app: &Arc<App>, place: &Place, idea: &Idea, by: Option<&LauncherId>, source: LaunchSource, shown: &str) -> Result<Reply, Reply> {
     let task = idea.task.as_str();
     let say = |s: String| reply(s, false);
     let (project, cwd) = (place.name.as_str(), place.folder.clone());
@@ -297,6 +303,12 @@ pub(super) async fn launch_showing(app: &Arc<App>, place: &Place, idea: &Idea, b
         (None, Some(e)) => format!(" at {e} effort"),
         (None, None) => String::new(),
     };
+    let started = |agent: Option<String>, line| {
+        if matches!(source, LaunchSource::User) {
+            record_user_task(app, place, shown, agent.clone(), line);
+        }
+        launching(format!("Launching in {project}{with}."), agent)
+    };
     // the chat line the task is written as, named before the agent is told it, so its taking it in marks that line
     let line = config::random_hex(8);
     if launcher.held.is_some() {
@@ -309,7 +321,7 @@ pub(super) async fn launch_showing(app: &Arc<App>, place: &Place, idea: &Idea, b
             Ok(id) => {
                 // the task is his words: the log has its length only
                 log(format!("started {} by {named}{with}, held by the tower, with a task of {} characters", short_id(&id), task.chars().count()));
-                Ok(launching(launched(app, place, &with, shown, Some(id.clone()), line), Some(id)))
+                Ok(started(Some(id), line))
             }
             Err(why) => {
                 log(format!("a launch by {named} did not start: {why}"));
@@ -334,7 +346,7 @@ pub(super) async fn launch_showing(app: &Arc<App>, place: &Place, idea: &Idea, b
         Ok(out) if out.status.success() => {
             log(format!("launched by {named}{with}, with a task of {} characters", task.chars().count()));
             // handed off to a program of its own: nothing says which agent it becomes when it reports in
-            Ok(launching(launched(app, place, &with, shown, None, line), None))
+            Ok(started(None, line))
         }
         Ok(out) => {
             // what it wrote can hold its command line, and so his task: neither the log nor he is given it
@@ -381,17 +393,16 @@ pub(super) fn launch_label(project: &str) -> String {
 }
 
 /// A new agent was started with a task: the task is written into the chat as his words to it, under the team
-/// of the folder it was started in (made now, when the folder had none), and he is told it is on its way.
+/// of the folder it was started in (made now, when the folder had none).
 /// `agent` is the new agent's id, when the tower runs it and so knows it: the task is then its first
 /// instruction.
-fn launched(app: &App, place: &Place, with: &str, task: &str, agent: Option<String>, line: String) -> String {
+fn record_user_task(app: &App, place: &Place, task: &str, agent: Option<String>, line: String) {
     let mut inner = app.change();
     let project = &place.name;
     match inner.folder_team(&place.folder) {
         Some(team) => inner.record(Entry { id: line, from: HIM.into(), his: true, team: Some(team), to: vec![launch_label(project)], to_agents: agent.into_iter().collect(), short: Some(task.into()), full: task.into(), ..Entry::default() }),
         None => log("the task for a new agent is not written in the chat: its folder has no name to give a team"),
     }
-    format!("Launching in {project}{with}.")
 }
 
 /// What he is told of a held agent that did not start. airband's own refusal (a setting the agent does not have,
@@ -533,7 +544,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("airband-launched-{}", config::random_hex(4))).join("shop");
         std::fs::create_dir_all(&folder).unwrap();
         let folder = folder.display().to_string();
-        launched(&app, &Place { name: "shop".into(), folder: folder.clone() }, "", "fix the cart", None, "t1".into());
+        record_user_task(&app, &Place { name: "shop".into(), folder: folder.clone() }, "fix the cart", None, "t1".into());
         let inner = app.read();
         let line = inner.log.last().unwrap();
         // under the id the agent was told it with, so its taking it in marks this line
@@ -587,6 +598,11 @@ mod tests {
         launch(&ok, &place, &idea).await.expect("started, with the task as he said it");
         let lines = crate::tower::logged::take();
         assert!(!lines.is_empty() && lines.iter().all(|l| !l.contains("secret plan")), "{lines:?}");
+        let mine = LauncherId::new("mine");
+        let peer_task = Idea { task: "from an agent in {session}".into(), ..Idea::default() };
+        launch_by(&ok, &place, &peer_task, Some(&mine), LaunchSource::Peer).await.expect("started for the peer with its task");
+        assert!(ok.read().log.iter().any(|line| line.his && line.full == idea.task));
+        assert!(!ok.read().log.iter().any(|line| line.full == peer_task.task), "peer launch wrote a second copy in the user's voice");
         // a launcher that fails, writing his task among its errors
         let failing = with_launchers("launch-log-failed", "mine", serde_json::json!({
             "mine": { "harness": "his-own-tool", "argv": ["sh", "-c", "echo \"$1\" >&2; exit 3", "sh", "{task}"] },

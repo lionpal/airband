@@ -169,7 +169,7 @@ fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &R
             }
             round.thread = state.thread.as_ref().map(|t| t.id.clone()).filter(|id| feed.messages.iter().any(|m| m.peer.as_ref().is_some_and(|p| p.thread == *id)));
             state.name_everyone();
-            // what came in, for the live panel while it is open
+            // what came in, for the activity history
             state.live_take();
             round.colours = colour_teams(&mut state, station);
             round.read = read_agents(&mut state);

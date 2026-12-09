@@ -27,8 +27,25 @@ const FILES_WITHIN: Duration = Duration::from_secs(120);
 /// Which agent is asking, as this command can tell: the id its holder gave it, the id its delivery command runs
 /// with, and the processes it runs under.
 pub(crate) fn sender() -> local::Sender {
-    let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
-    local::Sender { held: var(crate::vars::HELD_ID), agent: var(crate::vars::AGENT_ID), ancestors: crate::platform::ancestors() }
+    local::Sender { held: crate::adapters::env(crate::vars::HELD_ID), agent: crate::adapters::env(crate::vars::AGENT_ID), ancestors: crate::platform::ancestors() }
+}
+
+/// Whether a command issued by a coding session must carry its agent identity.
+pub(crate) fn command_sender(cfg: &Config) -> Result<Option<local::Sender>, String> {
+    let caller = sender();
+    if crate::adapters::held() || caller.agent.is_some() || crate::adapters::env(crate::vars::INTERNAL).is_some() {
+        return Ok(Some(caller));
+    }
+    let checked = tower(cfg, Duration::from_secs(2)).call::<at::Caller>(None, &Default::default(), Some(&caller));
+    let agent = match checked {
+        // A human can send to a pairing link or queue a message while the local tower is stopped.
+        // Older towers also keep session PIDs, though they don't answer the caller endpoint.
+        Err(airband_io::http::Error::NotThere | airband_io::http::Error::TimedOut) | Ok(Said::Trouble(404 | 405)) => {
+            crate::tower::saved_caller(&crate::config::dir().join("airband.db"), &caller.ancestors)?
+        }
+        other => read(other)?,
+    };
+    Ok(agent.then_some(caller))
 }
 
 /// Whether `airband send`'s words are a message for another computer's agent rather than his own words from

@@ -142,6 +142,11 @@ pub(super) enum Unrecorded {
 /// it, so an event this build cannot read is still on record for one that can; then it is read and taken. An
 /// event its tool's own hook reported says this session's hooks report.
 pub(super) async fn record(app: &Arc<App>, raw: Value) -> Result<(), Unrecorded> {
+    if raw.get("via").and_then(Value::as_str) == Some("hook")
+        && raw.pointer("/agent/harness").and_then(Value::as_str).is_some_and(|h| !app.read().follows_tool(h))
+    {
+        return Ok(());
+    }
     let written = {
         let raw = raw.clone();
         app.db(move |store| store.event(&raw)).await
@@ -170,6 +175,9 @@ pub(super) async fn record(app: &Arc<App>, raw: Value) -> Result<(), Unrecorded>
 /// not acted on when it cannot be.
 pub(super) fn record_and_take(app: &Arc<App>, ev: AgentEvent) -> Result<(), crate::adapters::Untaken> {
     use crate::adapters::Untaken;
+    if ev.agent.deliver != Some(Deliver::Held) && !app.read().follows_tool(&ev.agent.harness) {
+        return Ok(());
+    }
     app.store.event(&serde_json::to_value(&ev).unwrap_or_default()).map_err(|_| Untaken::NotNow)?;
     take(app, ev).map_err(|why| Untaken::Refused(why.to_string()))
 }
@@ -338,7 +346,7 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
         // request at a time (a newer one takes the place of the one before), so the one waiting is the one its
         // tool means. A question of the agent's is one too: Claude Code puts it in the same prompt, and says it
         // "needs your permission" for it as for any other.
-        Event::Notice { leave: true, .. } if inner.permits.values().any(|p| p.agent_id == id && p.decided.is_none()) => {
+        Event::Notice { leave: true, .. } if inner.permits.values().any(|p| p.agent_id == id && p.question != Some(airband_core::agent::QuestionBehavior::Nonblocking) && p.decided.is_none()) => {
             log(format!("{logged}: its tool asks at the keyboard for what is on his phone already; not told again"));
         }
         // when its own request comes after it, the card takes this line's place (`permit::put`)

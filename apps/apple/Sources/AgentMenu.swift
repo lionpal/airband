@@ -24,13 +24,15 @@ struct AgentMenuButton<Look: View>: View {
 
     var body: some View {
         Menu {
+            if case .stop? = menu.items.first {
+                Button { model.stopAgent(menu.agent) } label: { Label("Stop", systemImage: "stop.fill") }
+            }
             if menu.history {
                 Button { history = true } label: { Label("Rewind conversation…", systemImage: "arrow.uturn.backward") }
             }
             ForEach(Array(menu.items.enumerated()), id: \.offset) { _, item in
                 switch item {
-                case .stop:
-                    Button { model.desk.askStop(agent: menu.agent) } label: { Label("Stop\u{2026}", systemImage: "stop.fill") }
+                case .stop: EmptyView()
                 case .createAgent:
                     Button { model.createAgent(from: menu.agent) } label: { Label("Create agent", systemImage: "wand.and.stars") }
                 case .setting(let setting):

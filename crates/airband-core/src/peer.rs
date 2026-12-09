@@ -159,6 +159,12 @@ pub struct Teammate {
     pub agent: String,
     pub callsign: String,
     pub hop: u8,
+    /// The session's identity, supplied by its tower from its own records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<Family>,
+    /// The session the sender checked, when addressing a known agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_id: Option<String>,
     /// The agent asked for, as the asking agent named it (`<computer>/<agent>`'s second part).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
@@ -302,6 +308,18 @@ pub struct Cards {
     pub direct: Vec<String>,
 }
 
+/// The named agent a session runs and the lead it reports to. A harness child
+/// with a parent on the same computer is a worker even without a named lead.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Family {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub worker: bool,
+}
+
 /// What a card says of an agent beyond A2A's fields: on its capabilities, under [`TEAMMATE`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Card {
@@ -309,6 +327,8 @@ pub struct Card {
     pub callsign: String,
     pub team: String,
     pub working: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<Family>,
 }
 
 impl Card {
@@ -564,7 +584,7 @@ mod tests {
 
     #[test]
     fn a_request_to_start_an_agent_rides_with_the_teammate_and_an_ordinary_message_says_nothing_of_it() {
-        let plain = Teammate { computer: "mac".into(), agent: "a1".into(), callsign: "airband one".into(), hop: 1, to: Some("airband".into()), start: false };
+        let plain = Teammate { family: None, to_id: None, computer: "mac".into(), agent: "a1".into(), callsign: "airband one".into(), hop: 1, to: Some("airband".into()), start: false };
         assert!(serde_json::to_value(&plain).unwrap().get("start").is_none(), "what an older tower reads, as before");
         let start = Teammate { start: true, ..plain };
         assert_eq!(serde_json::from_value::<Teammate>(serde_json::to_value(&start).unwrap()).unwrap(), start);
@@ -582,7 +602,7 @@ mod tests {
 
     #[test]
     fn a_card_says_who_the_agent_is_and_is_read_back() {
-        let c = Card { agent: "a1".into(), callsign: "airband 2".into(), team: "airband".into(), working: true };
+        let c = Card { family: None, agent: "a1".into(), callsign: "airband 2".into(), team: "airband".into(), working: true };
         let card = c.a2a("0123");
         assert_eq!(card.supported_interfaces[0].protocol_binding, BINDING);
         assert_eq!(card.supported_interfaces[0].url, "tower://0123");

@@ -7,7 +7,7 @@ async fn a_phone_that_can_be_woken_is_someone_to_ask_with_no_radio_there() {
     let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() };
     let channel = push::channel_of(&phone).unwrap();
     let app = super::super::http::tests::app_with("permit-wake", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 30 }));
-    let ask = || PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `ls`".into(), detail: String::new(), question: None, until: None, settled_in: None, call: None };
+    let ask = || PermissionAsk { question_behavior: None, schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `ls`".into(), detail: String::new(), question: None, until: None, settled_in: None, call: None };
     super::super::logged::take();
     assert_eq!(super::ask(&app, ask()).state, agent::Leave::Nobody, "nobody there and nothing to wake");
     // and the log says so, by the agent and why: the keyboard asks, and it is never silent
@@ -55,7 +55,7 @@ async fn his_answer_to_a_request_is_his_line_under_the_id_his_radio_sent_it_with
     let channel = push::channel_of(&phone).unwrap();
     let app = super::super::http::tests::app_with("permit-line-id", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 30 }));
     push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
-    let ask = || PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `ls`".into(), detail: String::new(), question: None, until: None, settled_in: None, call: None };
+    let ask = || PermissionAsk { question_behavior: None, schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `ls`".into(), detail: String::new(), question: None, until: None, settled_in: None, call: None };
     let card_of = |id: &str| app.read().log.iter().find(|e| e.permit.as_deref() == Some(id)).map(|e| e.id.clone()).unwrap();
     let his = || app.read().log.iter().filter(|e| e.his).map(|e| (e.id.clone(), e.full.clone())).collect::<Vec<_>>();
     let card = card_of(&super::ask(&app, ask()).id);
@@ -86,7 +86,7 @@ async fn a_request_waits_no_longer_than_its_tool_gives_it() {
     let app = super::super::http::tests::app_with("permit-until", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 30 }));
     push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
     let now = airband_core::clock::now_secs();
-    let ask = |until: Option<u64>| PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `make release`".into(), detail: String::new(), question: None, until, settled_in: None, call: None };
+    let ask = |until: Option<u64>| PermissionAsk { question_behavior: None, schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `make release`".into(), detail: String::new(), question: None, until, settled_in: None, call: None };
     assert_eq!(super::ask(&app, ask(None)).wait_seconds, 30, "a tool that gives no time: his setting");
     let asked = super::ask(&app, ask(Some(now + 10)));
     assert!((9..=10).contains(&asked.wait_seconds), "{}", asked.wait_seconds);
@@ -120,7 +120,7 @@ async fn a_request_its_tool_refused_itself_is_over_as_that() {
     let channel = push::channel_of(&phone).unwrap();
     let app = super::super::http::tests::app_with("permit-stopped", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 180 }));
     push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
-    let asked = super::ask(&app, PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `rm -rf build`".into(), detail: String::new(), question: None, until: None, settled_in: None, call: None });
+    let asked = super::ask(&app, PermissionAsk { question_behavior: None, schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `rm -rf build`".into(), detail: String::new(), question: None, until: None, settled_in: None, call: None });
     let card = app.read().log.iter().find(|e| e.permit.as_deref() == Some(asked.id.as_str())).map(|e| e.id.clone()).unwrap();
     super::super::logged::take();
     super::withdraw(&app, &asked.id, airband_core::agent::LeaveWithdrawn::RefusedByTool);
@@ -150,7 +150,7 @@ async fn a_request_settled_at_its_tool_is_seen_there_whatever_became_of_the_hook
     let asking = |record: &std::path::Path| {
         let agent = airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "claude-code") };
         let settled_in = Some(airband_core::agent::CallRecord { record: record.display().to_string(), tool: "Bash".into(), input: input.clone() });
-        super::ask(&app, PermissionAsk { schema: airband_core::schema::Schema::newest(), agent, what: "run `rm -rf build`".into(), detail: String::new(), question: None, until: None, settled_in, call: None })
+        super::ask(&app, PermissionAsk { question_behavior: None, schema: airband_core::schema::Schema::newest(), agent, what: "run `rm -rf build`".into(), detail: String::new(), question: None, until: None, settled_in, call: None })
     };
     let line_of = |id: &str| app.read().log.iter().find(|e| e.permit.as_deref() == Some(id)).map(|e| e.id.clone()).unwrap();
     let short = |line: &str| app.read().log.iter().find(|e| e.id == line).and_then(|e| e.short.clone()).unwrap_or_default();
@@ -193,7 +193,7 @@ async fn a_request_whose_tool_could_no_longer_be_heard_says_so() {
     let channel = push::channel_of(&phone).unwrap();
     let app = super::super::http::tests::app_with("permit-lost", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 180 }));
     push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
-    let asked = super::ask(&app, PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `make`".into(), detail: String::new(), question: None, until: None, settled_in: None, call: None });
+    let asked = super::ask(&app, PermissionAsk { question_behavior: None, schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `make`".into(), detail: String::new(), question: None, until: None, settled_in: None, call: None });
     let card = app.read().log.iter().find(|e| e.permit.as_deref() == Some(asked.id.as_str())).map(|e| e.id.clone()).unwrap();
     super::super::logged::take();
     super::withdraw(&app, &asked.id, airband_core::agent::LeaveWithdrawn::ToolLost);
@@ -215,7 +215,7 @@ async fn a_nudge_and_its_request_make_one_card_in_whichever_order_they_come() {
     let app = super::super::http::tests::app_with("permit-nudge", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 30 }));
     push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
     let agent = airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") };
-    let ask = |question: Option<airband_core::agent::Asked>| PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: agent.clone(), what: "run `ls`".into(), detail: String::new(), question, until: None, settled_in: None, call: None };
+    let ask = |question: Option<airband_core::agent::Asked>| PermissionAsk { question_behavior: None, schema: airband_core::schema::Schema::newest(), agent: agent.clone(), what: "run `ls`".into(), detail: String::new(), question, until: None, settled_in: None, call: None };
     let nudge = || -> airband_core::agent::AgentEvent {
         serde_json::from_value(serde_json::json!({ "schema": agent::SCHEMA, "agent": agent, "event": { "type": "notice", "text": "Claude needs your permission", "leave": true } })).unwrap()
     };
@@ -255,7 +255,7 @@ async fn several_answers_he_picks_go_back_to_the_harness_as_a_list() {
     let app = super::super::http::tests::app_with("permit-several", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 30 }));
     push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
     let question = airband_core::agent::Asked { text: "Which extras?".into(), choices: vec!["Redis".into(), "Kafka".into(), "S3".into()], multiple: true };
-    let ask = |q: airband_core::agent::Asked| PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "ask you something".into(), detail: String::new(), question: Some(q), until: None, settled_in: None, call: None };
+    let ask = |q: airband_core::agent::Asked| PermissionAsk { question_behavior: None, schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "ask you something".into(), detail: String::new(), question: Some(q), until: None, settled_in: None, call: None };
     let card_of = |id: &str| app.read().log.iter().find(|e| e.permit.as_deref() == Some(id)).map(|e| e.id.clone()).unwrap();
     let message_of = |card: &str| {
         let inner = app.read();
@@ -310,7 +310,7 @@ async fn the_pictures_an_agent_sent_go_with_the_question_it_asks() {
         sending.files.push(file.clone());
     }
     let question = airband_core::agent::Asked { text: "Which picture?".into(), choices: vec!["One".into(), "Two".into()], multiple: false };
-    let asked = super::ask(&app, PermissionAsk { schema: airband_core::schema::Schema::newest(), agent, what: "ask you something".into(), detail: String::new(), question: Some(question), until: None, settled_in: None, call: None });
+    let asked = super::ask(&app, PermissionAsk { question_behavior: None, schema: airband_core::schema::Schema::newest(), agent, what: "ask you something".into(), detail: String::new(), question: Some(question), until: None, settled_in: None, call: None });
     let inner = app.read();
     let card = inner.log.iter().find(|e| e.permit.as_deref() == Some(asked.id.as_str())).unwrap();
     assert_eq!(card.pictures.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["s1", "p1", "p2"]);
@@ -329,7 +329,7 @@ async fn an_allow_says_where_it_was_given_and_a_late_one_allows_nothing() {
     let channel = push::channel_of(&phone).unwrap();
     let app = super::super::http::tests::app_with("permit-late", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "clients": { "phone": { "kind": "mac" } }, "permission_wait": 30 }));
     push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
-    let ask = || PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "claude-code") }, what: "run `make`".into(), detail: String::new(), question: None, until: None, settled_in: None, call: None };
+    let ask = || PermissionAsk { question_behavior: None, schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "claude-code") }, what: "run `make`".into(), detail: String::new(), question: None, until: None, settled_in: None, call: None };
     let card_of = |id: &str| app.read().log.iter().find(|e| e.permit.as_deref() == Some(id)).map(|e| e.id.clone()).unwrap();
     let message_of = |card: &str| {
         let inner = app.read();
@@ -373,7 +373,7 @@ async fn a_request_nobody_waits_on_is_closed_within_a_second() {
     let channel = push::channel_of(&phone).unwrap();
     let app = super::super::http::tests::app_with("permit-sweep", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 30 }));
     push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
-    let asked = super::ask(&app, PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `make`".into(), detail: String::new(), question: None, until: None, settled_in: None, call: None });
+    let asked = super::ask(&app, PermissionAsk { question_behavior: None, schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `make`".into(), detail: String::new(), question: None, until: None, settled_in: None, call: None });
     let card = app.read().log.iter().find(|e| e.permit.as_deref() == Some(asked.id.as_str())).map(|e| e.id.clone()).unwrap();
     // still waited on: nothing changes, and the state is not even taken to change
     let rev = app.read().rev();
@@ -406,7 +406,7 @@ async fn a_choice_its_hook_stopped_waiting_on_keeps_the_agent_at_the_keyboard_an
     super::super::intake::take(&app, event("e1", serde_json::json!({ "type": "working" }))).unwrap();
     // the first of its two questions, as the hook puts each on its own
     let first = airband_core::agent::Asked { text: "1 of 2: Which search data?".into(), choices: vec!["Search data".into(), "Size plan".into()], multiple: false };
-    let asked = super::ask(&app, PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: agent.clone(), what: "ask you something".into(), detail: String::new(), question: Some(first), until: None, settled_in: None, call: None });
+    let asked = super::ask(&app, PermissionAsk { question_behavior: None, schema: airband_core::schema::Schema::newest(), agent: agent.clone(), what: "ask you something".into(), detail: String::new(), question: Some(first), until: None, settled_in: None, call: None });
     assert_eq!(asked.state, agent::Leave::Pending);
     let state = || {
         let inner = app.read();
@@ -474,7 +474,7 @@ async fn a_request_to_call_a_tool_reaches_the_radio_as_the_call_itself_and_never
     push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
     let input = serde_json::json!({ "to": "charles's Mac mini/airband three", "text": "Hi \u{2014} can you run the UI tests?" });
     let call = crate::adapters::leave::call("mcp__airband__send_to_agent", &input, "__");
-    let ask = PermissionAsk { schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: call.asks(), detail: call.detail(), question: None, until: None, settled_in: None, call: Some(call.clone()) };
+    let ask = PermissionAsk { question_behavior: None, schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: call.asks(), detail: call.detail(), question: None, until: None, settled_in: None, call: Some(call.clone()) };
     let asked = super::ask(&app, ask);
     assert_eq!(asked.state, agent::Leave::Pending);
     let line = || {
@@ -491,4 +491,64 @@ async fn a_request_to_call_a_tool_reaches_the_radio_as_the_call_itself_and_never
     for said in [waiting.text, over.text, over.ended.unwrap().asked] {
         assert!(!said.contains('{') && !said.contains("mcp__"), "{said}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_async_question_can_expire_while_a_later_held_turn_is_working() {
+    let app = super::super::http::tests::app_with("async-question", serde_json::json!({ "permission_wait": 30 }));
+    app.change().call("phone").presence.says(airband_core::radio::Presence { on_call: false, showing_chat: true });
+    let agent = agent::Agent { deliver: Some(agent::Deliver::Held), cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a", "test") };
+    let ask = |behavior| serde_json::from_value::<PermissionAsk>(serde_json::json!({
+        "schema": airband_core::schema::Schema::<agent::Protocol>::newest(), "agent": agent, "what": "choose",
+        "question": { "text": "Which one?", "choices": ["One", "Two"] }, "question_behavior": behavior,
+    })).unwrap();
+    let first = super::ask(&app, ask(Some(QuestionBehavior::Nonblocking)));
+    let second = super::ask(&app, ask(Some(QuestionBehavior::Nonblocking)));
+    assert!(!app.read().find("a").unwrap().waiting);
+    {
+        let mut inner = app.change();
+        inner.session("a").unwrap().turn = Some("later-turn".into());
+        assert!(inner.open_ids().contains(&inner.permits[&first.id].entry));
+        assert!(inner.open_ids().contains(&inner.permits[&second.id].entry));
+    }
+    let first_entry = app.read().permits[&first.id].entry.clone();
+    super::withdraw(&app, &first.id, agent::LeaveWithdrawn::Unanswered);
+    let inner = app.read();
+    let session = inner.find("a").unwrap();
+    assert!(!inner.permits.contains_key(&first.id) && inner.permits.contains_key(&second.id));
+    assert!(!inner.open_ids().contains(&first_entry));
+    assert!(!session.waiting && session.at_keyboard.is_none());
+    assert_eq!(inner.state_of(session, &inner.open_ids()), airband_core::radio::AgentState::Working);
+    assert!(!inner.log.iter().any(|e| e.kind == Some(Kind::Stalled)));
+    drop(inner);
+    // The async question can also close while a separate blocking question is pending.
+    let blocking = super::ask(&app, ask(None));
+    super::withdraw(&app, &second.id, agent::LeaveWithdrawn::Unanswered);
+    let inner = app.read();
+    assert!(inner.permits.contains_key(&blocking.id) && inner.find("a").unwrap().waiting);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn questions_asked_while_it_works_each_wake_the_phone_and_stay_open_together() {
+    let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() };
+    let channel = push::channel_of(&phone).unwrap();
+    let app = super::super::http::tests::app_with("permit-independent", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 30 }));
+    push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
+    let agent = airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") };
+    crate::tower::intake::take(&app, airband_core::agent::AgentEvent::new(agent.clone(), airband_core::agent::Event::Checkin)).unwrap();
+    let ask = |words: &str| super::ask(&app, PermissionAsk {
+        question_behavior: Some(QuestionBehavior::Nonblocking), schema: airband_core::schema::Schema::newest(), agent: agent.clone(), what: words.into(), detail: String::new(),
+        question: Some(airband_core::agent::Asked {text:words.into(),choices:vec!["Yes".into(),"Later".into()],multiple:false}),
+        until: None, settled_in: None, call: None,
+    });
+    let first = ask("Publish?");
+    let second = ask("Run the demo?");
+    assert_eq!(first.state, agent::Leave::Pending);
+    assert_eq!(second.state, agent::Leave::Pending);
+    let entry = |id: &str| app.read().permits[id].entry.clone();
+    let (one, two) = (entry(&first.id), entry(&second.id));
+    assert!(app.read().open_ids().is_superset(&[one.clone(),two.clone()].into_iter().collect()));
+    assert!(app.read().pushed.contains(&one) && app.read().pushed.contains(&two));
+    app.change().close_permit(&second.id, super::Ended::AtKeyboard);
+    assert!(app.read().open_ids().contains(&one));
 }

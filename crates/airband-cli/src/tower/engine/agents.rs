@@ -11,7 +11,6 @@ use super::*;
 use std::path::{Path, PathBuf};
 use airband_core::engine::{AGENTS_FOLDER, AVATAR, AgentHead, AgentListed, AgentState, Allowed, Lease, NeverListed, Trigger, split_agent_file, topic_reads};
 use airband_core::schedule::{Gate, Schedule, ScheduleState, When};
-use crate::tower::state::Reporting;
 use rusqlite::params;
 
 /// How long a lease lasts unrenewed, and how long a computer not heard from still counts as there.
@@ -91,7 +90,7 @@ fn folder_of(app: &App, folder: Option<&str>) -> Result<String, String> {
 }
 
 /// A trigger's id: its file, its place there and what it is, so a changed trigger starts afresh.
-fn trigger_id(path: &str, i: usize, t: &Trigger) -> String {
+pub(super) fn trigger_id(path: &str, i: usize, t: &Trigger) -> String {
     memory::digest(&format!("{path}#{i}#{}", serde_json::to_string(t).unwrap_or_default()))[..16].to_string()
 }
 
@@ -148,7 +147,9 @@ fn read_all(store: &Store) -> Read {
 /// The version of an agent's file allowed last, kept here: what runs while a change to it waits on his Allow.
 async fn keep_allowed_body(app: &Arc<App>, path: &str, digest: &str, body: &str) {
     let (path, digest, body) = (path.to_string(), digest.to_string(), body.to_string());
-    app.db(move |store| drop(store.conn().execute("insert or replace into allowed_body (path, digest, body) values (?1, ?2, ?3)", params![path, digest, body]))).await;
+    app.db(move |store| drop(store.conn().execute(
+        "insert or replace into allowed_body(path,digest,body) select path,digest,body from memory where path=?1 and digest=?2 and body=?3 and gone=0",
+        params![path, digest, body]))).await;
 }
 
 /// The agent on the radio an agent defined in memory runs in, from now on.
@@ -231,6 +232,14 @@ fn holds(app: &App, name: &str, list: &[String], me: &str, now: u64, running: bo
     })
 }
 
+fn computers(head: &AgentHead, author: &str) -> Vec<String> {
+    let mut list = vec![head.home.clone().filter(|h| !h.trim().is_empty()).unwrap_or_else(|| author.to_string())];
+    for also in &head.also {
+        if !list.contains(also) { list.push(also.clone()); }
+    }
+    list
+}
+
 /// Read every agent in memory, and set what runs here.
 pub(in crate::tower) async fn settle(app: &Arc<App>) {
     let cfg = app.cfg();
@@ -265,17 +274,7 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
         entry.asks = head.asks.clone();
         let can_deny = can_deny(&cfg, &head);
         entry.never = head.never.iter().map(|n| NeverListed { says: n.says().to_string(), kept: can_deny && !n.deny().is_empty() }).collect();
-        if !names.insert(entry.name.clone()) {
-            entry.why = Some("another agent's file has this name".into());
-            listed.push(entry);
-            continue;
-        }
-        let mut list = vec![head.home.clone().filter(|h| !h.trim().is_empty()).unwrap_or_else(|| doc.by.clone())];
-        for also in &head.also {
-            if !list.contains(also) {
-                list.push(also.clone());
-            }
-        }
+        let list = computers(&head, &doc.by);
         entry.computers = list.clone();
         let key = (doc.path.clone(), digest.clone());
         let (doc, head, allowed_at) = match seen.allowed.get(&key).copied() {
@@ -316,6 +315,17 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
             }
         };
         let doc = &doc;
+        // A proposed edit is displayed on the card; only the approved file identifies the session.
+        entry.name = head.name.trim().to_string();
+        entry.reports_to = ownership::lead(&head);
+        entry.manages = head.manages;
+        let list = computers(&head, &doc.by);
+        entry.computers = list.clone();
+        if !names.insert(entry.name.clone()) {
+            entry.why = Some("another agent's file has this name".into());
+            listed.push(entry);
+            continue;
+        }
         if head.paused {
             entry.state = AgentState::Paused;
             listed.push(entry);
@@ -332,6 +342,13 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
         match triggers(app, doc, &head, &seen.bound, allowed_at) {
             Ok((triggers, agent)) => {
                 // the session it runs in is kept, so it is carried on once it has ended
+                if let Some(id) = &agent
+                    && let Err(why) = ownership::attach(app, id, &doc.path, &doc.body, &head, false).await
+                {
+                    entry.why = Some(why);
+                    listed.push(entry);
+                    continue;
+                }
                 let key = bound_key(&entry.name, head.session.as_deref());
                 if let Some(a) = agent.as_deref().filter(|a| seen.bound.get(&key).map(String::as_str) != Some(*a)) {
                     bind(app, &key, a).await;
@@ -345,31 +362,8 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
         }
         listed.push(entry);
     }
-    // the agents here that report to another agent in memory: what each would tell him goes to that one
-    let reporting: HashMap<String, Reporting> = listed
-        .iter()
-        .filter(|a| a.state == AgentState::Here)
-        .filter_map(|a| {
-            let lead = a.reports_to.clone().filter(|l| *l != a.name && names.contains(l))?;
-            Some((a.agent.clone()?, Reporting { worker: a.name.clone(), lead }))
-        })
-        .collect();
     let engine_names: HashMap<String, String> = listed.iter().filter(|a| a.state == AgentState::Here).filter_map(|a| Some((a.name.to_lowercase(), a.agent.clone()?))).collect();
-    let defined_as: HashMap<String, String> = listed.iter().filter(|a| a.state == AgentState::Here).filter_map(|a| Some((a.agent.clone()?, a.name.clone()))).collect();
-    {
-        let mut inner = app.change();
-        if inner.reporting != reporting {
-            inner.reporting = reporting;
-        }
-        if inner.engine_names != engine_names {
-            inner.engine_names = engine_names;
-        }
-        // the roster says which session runs which agent
-        if inner.defined_as != defined_as {
-            inner.defined_as = defined_as;
-            inner.tell();
-        }
-    }
+    app.change().engine_names = engine_names;
     app.engine.with(|k| {
         // a lease of an agent no longer held here (removed, refused, paused, broken) is given up
         for (name, lease) in k.mine.iter_mut() {
@@ -386,7 +380,15 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
 /// What an agent is told when one that reports to it had something for him.
 const NEEDS_PROMPT: &str = "An agent that reports to you had something for the user, which came to you instead (below, with who said it). Decide: deal with it yourself (answer that agent with send_to_agent), put it to the user if only they can decide or must know now (ask_user, or a short message), or keep it for your next update. Don't pass on what the user doesn't need.";
 
-/// An agent's triggers as this computer runs them, and the agent on the radio they go to, if it has one yet.
+/// Each explicit trigger followed by the engine’s three implicit triggers. Their positions are part of their saved ids.
+pub(super) fn triggers_of(head: &AgentHead) -> Vec<Trigger> {
+    let name = head.name.trim();
+    let asked = Trigger { on: Some(airband_core::engine::ASKED.into()), ..Trigger::default() };
+    let needs = Trigger { on: Some(airband_core::engine::needs_topic(name)), prompt: Some(NEEDS_PROMPT.into()), ..Trigger::default() };
+    let reports = Trigger { on: Some(airband_core::engine::reports_topic(name)), ..Trigger::default() };
+    head.when.iter().cloned().chain([asked, needs, reports]).collect()
+}
+
 fn triggers(app: &App, doc: &airband_core::engine::Doc, head: &AgentHead, bound: &HashMap<String, String>, allowed_at: u64) -> Result<(Vec<Schedule>, Option<String>), String> {
     let cwd = folder_of(app, head.folder.as_deref())?;
     let name = head.name.trim().to_string();
@@ -403,14 +405,8 @@ fn triggers(app: &App, doc: &airband_core::engine::Doc, head: &AgentHead, bound:
         }
     };
     let harness = head.harness.clone().filter(|h| !h.trim().is_empty()).unwrap_or_else(|| USUAL_HARNESS.to_string());
-    // besides its own triggers, each runs when asked to (`run_agent`), when an agent that reports to it has
-    // something for him, and takes the other reports of those with whatever runs it next
-    let asked = Trigger { on: Some(airband_core::engine::ASKED.into()), ..Trigger::default() };
-    let needs = Trigger { on: Some(airband_core::engine::needs_topic(&name)), prompt: Some(NEEDS_PROMPT.into()), ..Trigger::default() };
-    let reports = Trigger { on: Some(airband_core::engine::reports_topic(&name)), ..Trigger::default() };
     let mut out = Vec::new();
-    for (i, t) in head.when.iter().chain([&asked, &needs, &reports]).enumerate() {
-        // the implicit topics are taken as they are, whatever a topic an agent may publish is allowed to be
+    for (i, t) in triggers_of(head).iter().enumerate() {
         let when = match t.on.as_deref() {
             Some(topic) if i >= head.when.len() => When::On { topic: topic.to_string() },
             _ => when_of(t)?,
@@ -498,7 +494,7 @@ fn ask(app: &Arc<App>, doc: &airband_core::engine::Doc, head: &AgentHead, list: 
         let mut inner = app.change();
         let short = request.line().map(|l| airband_core::prose::clip(&l, SHOWN));
         inner.record(Entry { id: entry.clone(), from: name.to_string(), kind: Some(Kind::NeedsYou), short, more: true, options: vec![permit::ALLOW.into(), permit::DENY.into()], permit: Some(permit_id.clone()), leave: Some(request), aloud: Aloud::Waiting, full, ..Entry::default() });
-        inner.permits.insert(permit_id.clone(), Permit { agent_id: String::new(), entry: entry.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: false, multiple: false, until: Some(now + CARD_SECS), asker: Some(name.to_string()) });
+        inner.permits.insert(permit_id.clone(), Permit { agent_id: String::new(), entry: entry.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: None, multiple: false, until: Some(now + CARD_SECS), asker: Some(name.to_string()) });
         push::consider(app, &mut inner, &entry);
         inner.tell();
     }

@@ -11,7 +11,8 @@ pub(crate) fn run(cfg: Config) -> Result<(), String> {
     };
     // the tower runs from one sign-in to the next: a tool he installs meanwhile is found on the PATH the system has
     // when it is started, never only on the one the tower was started with
-    #[cfg(windows)]
+    // Isolated test towers use the stand-ins on the PATH their suite provided.
+    #[cfg(all(windows, not(feature = "stand-ins")))]
     airband_io::child::fresh_path();
     // what a tower stopped outright left vouching for a pipe of its own, which it could not take away
     #[cfg(windows)]
@@ -271,9 +272,11 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
     let (seq, rev) = store.last_counts()?;
     let mut inner = Inner::default();
     (inner.sessions, inner.teams, inner.here, inner.held, inner.menus, inner.tools, inner.placed, inner.log, inner.archived, inner.hidden, inner.given, inner.team_choices, inner.elsewhere) = (saved.sessions, saved.teams, config::station(&cfg), saved.held, saved.menus, saved.tools, saved.placed, entries, saved.archived, saved.hidden, saved.given, saved.team_choices, saved.elsewhere);
+    engine::ownership::restore(&store, &mut inner)?;
     inner.numbers_from_before();
     inner.counted_before(seq, rev);
     inner.log_id = store.log_id()?;
+    inner.remove_unselected_sessions();
     inner.teams_at_start(&cfg.projects);
     inner.links = links::Book::settled(saved.links);
     let looked = Looked::now(&inner);
@@ -307,6 +310,7 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
 /// open now is found by one look for all of them.
 fn watch_tools(app: &Arc<App>) {
     let (watched, runtime) = (app.clone(), tokio::runtime::Handle::current());
+    let following = watched.clone();
     let app = watched.clone();
     let tower = move || {
         let (taking, runtime, holding, having) = (app.clone(), runtime.clone(), app.clone(), app.clone());
@@ -328,13 +332,14 @@ fn watch_tools(app: &Arc<App>) {
     };
     crate::adapters::watch_all(&tower);
     let open_sessions = tower();
-    watched.tasks.once("open sessions", move || crate::adapters::find_all(open_sessions));
+    watched.tasks.once("open sessions", move || crate::adapters::find_all(open_sessions, |name| following.read().follows_tool(name)));
 }
 
 /// A session its tool lists as open: checked in as any agent is, and marked as listed (and, when it is new to the
 /// tower and doing nothing, as waiting for him rather than working).
 fn found(app: &Arc<App>, agent: Agent, idle: bool) -> bool {
     let id = agent.id.clone();
+    if !app.read().follows_tool(&agent.harness) { return false; }
     let new = app.read().find(&id).is_none();
     let event = AgentEvent::new(agent, Event::Checkin);
     if intake::record_and_take(app, event).is_err() {
@@ -356,7 +361,7 @@ fn found(app: &Arc<App>, agent: Agent, idle: bool) -> bool {
 /// of them by name.
 fn read_worked_folders(app: &App) {
     // their records are read, and each folder made real, with nothing held
-    let worked = crate::adapters::worked_all();
+    let worked = crate::adapters::worked_all(|name| app.read().follows_tool(name));
     let disk = app.read().disk.clone();
     worked.iter().for_each(|(folder, ..)| drop(disk.real(folder)));
     *crate::lock::held(&app.worked) = worked;

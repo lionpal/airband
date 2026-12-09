@@ -80,7 +80,7 @@ pub(crate) fn run(args: &[String]) -> Result<Answer, String> {
             return Err("say what it wants to do: permission \"run the production migration\"".into());
         }
         let until = within.map(|s| airband_core::clock::now_secs() + s);
-        let ask = airband_core::agent::PermissionAsk { schema: airband_core::schema::Schema::newest(), agent, what, detail: String::new(), question: None, until, settled_in: None, call: None };
+        let ask = airband_core::agent::PermissionAsk { question_behavior: None, schema: airband_core::schema::Schema::newest(), agent, what, detail: String::new(), question: None, until, settled_in: None, call: None };
         return Ok(match super::ask_him(&ask) {
             Some((true, _)) => Answer::Allowed,
             Some((false, reason)) => Answer::Refused(reason),

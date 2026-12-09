@@ -14,6 +14,7 @@ use airband_core::engine::{AgentListed, EngineListed, Event, Found, Lease, Ran, 
 
 pub(super) mod agents;
 mod purpose;
+pub(super) mod ownership;
 pub(super) mod phone;
 pub(super) mod bus;
 pub(super) mod memory;
@@ -31,6 +32,10 @@ const RECALL_MOST: u32 = 12;
 #[derive(Default)]
 pub(super) struct Engine {
     kept: Mutex<Kept>,
+    /// Two leads editing workers on this tower see each other's approved changes.
+    worker_edits: tokio::sync::Mutex<()>,
+    /// Serialize saving a session’s approved role and publishing it to callers.
+    ownership: tokio::sync::Mutex<HashMap<String, (String, String)>>,
     /// The memory folder, worked out once: every part of the tower, on whatever thread, uses the same one.
     dir: std::sync::OnceLock<std::path::PathBuf>,
 }
@@ -60,6 +65,12 @@ pub(super) struct Kept {
 }
 
 impl Engine {
+    /// A named session here may exchange messages with its family on another
+    /// computer only while our own engine places that agent on that computer.
+    pub(in crate::tower) fn held_elsewhere(&self, name: &str, station: &str, parent: Option<&str>) -> bool {
+        self.with(|k| k.listed.iter().any(|a| a.name == name && a.state == airband_core::engine::AgentState::Elsewhere && a.holder.as_deref() == Some(station) && a.computers.iter().any(|s| s == station) && parent.is_none_or(|p| a.reports_to.as_deref() == Some(p))))
+    }
+
     /// The memory folder on this computer.
     pub(super) fn dir(&self) -> std::path::PathBuf {
         self.dir.get_or_init(memory::dir).clone()
@@ -103,22 +114,6 @@ pub(in crate::tower) fn arrived(app: &Arc<App>, events: &[Event]) {
     schedules::events_arrived(app, events);
 }
 
-/// Who an agent here is, as an event says: `<computer>/<its name>`, by the name of the agent in memory it is
-/// the session of, if it is one.
-pub(in crate::tower) async fn from_of(app: &Arc<App>, from: Option<&airband_core::peer::local::Sender>) -> Result<String, String> {
-    let station = config::station(&app.cfg());
-    let Some(from) = from else { return Ok(station) };
-    let (id, callsign) = {
-        let inner = app.read();
-        peers::sender(&inner, from).map(|(id, callsign, _)| (id, callsign)).ok_or("airband does not know this session as one of its agents")?
-    };
-    let id2 = id.clone();
-    let named: Option<String> = app.db(move |store| store.conn().query_row("select name from bound where agent = ?1", rusqlite::params![id2], |r| r.get(0)).ok()).await;
-    // kept under its name, and the session its file names after " @ " (`agents::bound_key`)
-    let named = named.map(|n| n.split(" @ ").next().unwrap_or(&n).to_string());
-    Ok(format!("{station}/{}", named.unwrap_or(callsign)))
-}
-
 /// Everything: the agents with their triggers and runs, and the newest events.
 pub(in crate::tower) async fn list(app: &Arc<App>) -> EngineListed {
     tick(app).await;
@@ -147,7 +142,7 @@ pub(in crate::tower) async fn run_now(app: &Arc<App>, ask: RunNow) -> Ran {
         };
         return Ran::Refused { why };
     }
-    match schedules::run_agent(app, &agent.path, ask.prompt.unwrap_or_default()).await {
+    match schedules::run_agent(app, &agent.path, ask.prompt.unwrap_or_default(), ask.from.as_ref()).await {
         Ok(run) => Ran::Started { run },
         Err(why) => Ran::Refused { why },
     }

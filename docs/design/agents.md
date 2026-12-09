@@ -115,7 +115,7 @@ for up to 30 minutes. One whose session ended is carried on, held, with its whol
 An event is a topic and words. The tower publishes `run.done` (with what the agent said), `run.failed` (with
 why) and `agent.allowed`. Agents publish with `publish_event`, and scripts with `airband engine event <topic>
 <words>`. Every computer with the engine on gets every event and keeps it three days, so one that was away
-catches up. An event never wakes the agent that caused it. Events that arrive while an agent's run is open wait
+catches up. A worker exchanges agent-authored events with its direct lead and its own workers. Reports and requests for help go to its lead. These checks also apply to wildcard subscriptions. Paired towers that understand these checks exchange agent-authored events directly. A tower from before the checks can still exchange script and system events. An event never wakes the agent that caused it. Events that arrive while an agent's run is open wait
 for the next run, which gets them all.
 
 ## 4. Memory, on every computer
@@ -215,6 +215,10 @@ Agents reach each other by the names in their files: `send_to_agent` to `watchdo
 `watchdog` runs in on that computer, whatever the session is called, before any callsign or team of that name.
 So a worker reaches its lead, and the lead its workers, by the names the user gave them, even after a lead is
 renamed and starts a new session. On another computer, name the computer too (`mini/watchdog`).
+
+For agent-to-agent messages, a worker can talk to its direct parent and to its own direct workers.
+Naming a session, using its callsign or addressing a team does not grant access to a worker. The same
+rule applies to a prompt sent with `run_agent`. Workers of the same parent go through that parent.
 
 Fixed, whatever a charter says:
 - only the user's Allow on a card lets a version of an agent's file run, and a changed file waits for it again:

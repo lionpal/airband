@@ -229,16 +229,23 @@ impl Desk {
     /// stop. One that stopped working meanwhile is left as it is. What he said to it meanwhile it then reads
     /// together. Blocks: call it off the main thread.
     pub fn confirm_stop(&self) -> Result<(), RadioError> {
-        let (agent, radio) = {
-            let mut state = self.shared.state.lock().unwrap();
-            let Some(agent) = state.stopping.take() else { return Ok(()) };
-            let can = state.everyone().into_iter().any(|a| a.id == agent && a.stops == Some(true));
-            (agent.clone(), state.radio_with_agent(&agent).filter(|_| can))
-        };
+        let agent = self.shared.state.lock().unwrap().stopping.take();
         self.shared.host.changed();
+        match agent {
+            Some(agent) => self.stop_agent(agent),
+            None => Ok(()),
+        }
+    }
+    /// Interrupt the selected agent's turn immediately. Blocks off the UI thread.
+    pub fn stop_agent(&self, agent: String) -> Result<(), RadioError> {
+        let radio = {
+            let state = self.shared.state.lock().unwrap();
+            let can = state.everyone().into_iter().any(|a| a.id == agent && a.stops == Some(true));
+            state.radio_with_agent(&agent).filter(|_| can)
+        };
         match radio {
             Some(radio) => radio.stop_agent(agent),
-            // it finished, or left, before he said yes: nothing to stop
+            // it finished, or left, before the request: nothing to stop
             None => Ok(()),
         }
     }

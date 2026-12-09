@@ -41,7 +41,7 @@ pub(super) fn start_for(app: &Arc<App>, task: &str, wanted: Start, from: &Teamma
                         t.note.waiting = None;
                     }
                 });
-                let how = hand(&app, Pending { agent, words: framed, line, turn, task: Some(task.clone()) }).await;
+                let how = hand(&app, Pending { agent, words: framed, line, turn, task: Some(task.clone()), reply_from: None }).await;
                 handed(&app, &task, how);
             }
             // started by a launcher that hands it off, with the message as its task: which agent it becomes is
@@ -63,7 +63,7 @@ async fn start(app: &Arc<App>, place: &Place, framed: &str) -> Result<Option<Str
         let new = crate::tower::defaults::for_launcher(app, &named, &launcher, &Default::default()).map_err(|why| log(format!("a start request's defaults could not be used: {why}")))?;
         return held::start(app, &named, &place.folder, new, "", &line).await.map(Some).map_err(|why| log(format!("a start request's agent did not start: {why}")));
     }
-    launch(app, place, &Idea { task: framed.to_string(), ..idea }).await.map(|_| None).map_err(|_| log("a start request's launcher did not start one"))
+    launch_by(app, place, &Idea { task: framed.to_string(), ..idea }, Some(&LauncherId::new(&named)), LaunchSource::Peer).await.map(|_| None).map_err(|_| log("a start request's launcher did not start one"))
 }
 
 fn finish(app: &App, task: &str, state: TaskState, refused: Option<Refused>) {

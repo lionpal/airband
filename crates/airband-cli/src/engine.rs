@@ -22,7 +22,7 @@ pub(crate) fn list(cfg: &Config) -> Result<EngineListed, String> {
 
 /// `by_agent`: asked by an agent; else his own command line.
 pub(crate) fn run(cfg: &Config, name: &str, prompt: Option<String>, by_agent: bool) -> Result<Ran, String> {
-    let ask = RunNow { name: name.to_string(), prompt, from: by_agent.then(sender) };
+    let ask = RunNow { name: name.to_string(), prompt, from: if by_agent { Some(sender()) } else { crate::teammates::command_sender(cfg)? } };
     read(tower(cfg).call::<at::RunAgent>(None, &Default::default(), Some(&ask)))
 }
 
@@ -37,7 +37,7 @@ pub(crate) fn finish(cfg: &Config, name: &str, why: &str) -> Result<airband_core
 }
 
 pub(crate) fn publish(cfg: &Config, topic: &str, text: &str, by_agent: bool) -> Result<Published, String> {
-    let ask = Publish { topic: topic.to_string(), text: text.to_string(), from: by_agent.then(sender) };
+    let ask = Publish { topic: topic.to_string(), text: text.to_string(), from: if by_agent { Some(sender()) } else { crate::teammates::command_sender(cfg)? } };
     read(tower(cfg).call::<at::PublishEvent>(None, &Default::default(), Some(&ask)))
 }
 
