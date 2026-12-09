@@ -32,6 +32,7 @@
     { "app": "1.3 (165)", "where": "testflight", "radio": { "oldest": 8, "newest": 9 } },
     { "app": "1.3 (166)", "where": "testflight", "radio": { "oldest": 8, "newest": 9 } },
     { "app": "1.3 (167)", "where": "testflight", "radio": { "oldest": 8, "newest": 9 } },
-    { "app": "1.3 (168)", "where": "testflight", "radio": { "oldest": 8, "newest": 9 } }
+    { "app": "1.3 (168)", "where": "testflight", "radio": { "oldest": 8, "newest": 9 } },
+    { "app": "1.3 (169)", "where": "testflight", "radio": { "oldest": 8, "newest": 9 } }
   ]
 }
