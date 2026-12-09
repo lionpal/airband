@@ -2541,6 +2541,35 @@ fn worker_peer_messages_stay_in_the_participants_chats() {
     }
 }
 
+#[test]
+fn worker_lines_stay_out_of_shared_chats_and_their_swipe_preview_when_only_one_tower_reports() {
+    let peer = |id: &str, reader: &str| ChatMessage {
+        agent: None, fyi: true,
+        peer: Some(ChatPeer { thread: id.into(), agents: vec!["lead".into()], writer: Some("lead".into()) }),
+        reader: Some(ChatWho { agent: Some(reader.into()), ..Default::default() }),
+        ..msg(id, 1, "lead", "shop", false)
+    };
+    let messages = vec![peer("to worker", "research"), peer("to colleague", "colleague"), msg("worker output", 2, "research", "shop", false)];
+    for archived in [false, true] {
+        let mut tower = station("mini", 1, &[("lead", "shop"), ("research", "shop"), ("colleague", "shop")], messages.clone());
+        tower.agents[1].reports_to = Some("lead".into());
+        tower.agents[1].archived = archived;
+        let desk = desk_of(State { computers: vec![tower], ..State::default() });
+        let ids = |lines: &[ChatMessage]| lines.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+        let all = looked(&desk, None, None);
+        assert_eq!(ids(&all.feed), ["to colleague"]);
+        let room = looked(&desk, Some(all.rooms[0].id.clone()), None);
+        assert_eq!(ids(&room.feed), ids(&all.feed));
+        let lead = looked(&desk, None, Some("lead".into()));
+        assert!(ids(&lead.feed).contains(&"to worker".into()));
+        assert_eq!(ids(&lead.behind), ids(&all.feed));
+        let worker = looked(&desk, None, Some("research".into()));
+        assert!(ids(&worker.feed).contains(&"to worker".into()));
+        let other = looked(&desk, None, Some("colleague".into()));
+        assert!(!ids(&other.feed).contains(&"to worker".into()));
+    }
+}
+
 /// What he types as the answer to a line an agent on one computer wrote to an agent on another goes to its
 /// writer, on the computer that has it, by id: the other computer has no such agent to place it with.
 #[test]

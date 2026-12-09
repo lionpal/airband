@@ -245,47 +245,59 @@ impl Desk {
         // chat of everyone and its team's, as one put away is. Its own chat opens as any other's
         let (workers, agents): (Vec<&ChatAgent>, Vec<&ChatAgent>) = followed.into_iter().partition(|a| a.reports_to.is_some());
         let put_away: HashSet<&str> = archived.iter().chain(hidden.iter()).chain(workers.iter()).map(|a| a.id.as_str()).collect();
-        let unfollowed: HashSet<&str> = hidden.iter().map(|a| a.id.as_str()).collect();
         // his own messages belong to the room or agent they went to
-        let here = |m: &ChatMessage| {
-            let about = |id: &String| agent.as_ref().is_none_or(|a| id == a) && room.as_ref().is_none_or(|r| agents.iter().any(|x| x.id == *id && x.room == *r));
+        let here = |m: &ChatMessage, room: Option<&String>, agent: Option<&String>| {
+            let about = |id: &String| agent.is_none_or(|a| id == a) && room.is_none_or(|r| agents.iter().any(|x| x.id == *id && x.room == *r));
             // what one he put away said is in its own chat alone
-            let from_archived = m.agent.as_deref().is_some_and(|a| put_away.contains(a)) && agent.as_ref() != m.agent.as_ref();
+            let from_archived = m.agent.as_deref().is_some_and(|a| put_away.contains(a)) && agent != m.agent.as_ref();
             // in a room, his words said there too, by the room they were sent from: on their way they are for
             // nobody yet, until his computer works out who
-            if m.his { (room.is_none() && agent.is_none()) || m.to_agents.iter().any(about) || (agent.is_none() && room.as_ref().is_some_and(|r| m.room == *r)) } else {
+            if m.his { (room.is_none() && agent.is_none()) || m.to_agents.iter().any(about) || (agent.is_none() && room.is_some_and(|r| m.room == *r)) } else {
                 // an agent's chat has what it said, and what another agent of his said to it: both sides of a
                 // conversation between two of his agents show in each one's chat
                 let to_it = |a: &String| m.to_agents.contains(a);
-                !from_archived && (agent.as_ref().is_some_and(to_it) || room.as_ref().is_none_or(|r| m.room == *r)) && agent.as_ref().is_none_or(|a| m.agent.as_ref() == Some(a) || to_it(a))
+                !from_archived && (agent.is_some_and(to_it) || room.is_none_or(|r| m.room == *r)) && agent.is_none_or(|a| m.agent.as_ref() == Some(a) || to_it(a))
             }
         };
         // a question his answer to is on its way is answered: the card and his answer change together, once
         let answering = state.answering();
         // a message between agents on two computers: in the chat of each agent it is about, and their teams'
-        let worker_ids: HashSet<&str> = workers.iter().map(|w| w.id.as_str()).collect();
-        let shown = |m: &ChatMessage| match &m.peer {
-            Some(p) if agent.is_none() && p.agents.iter().any(|a| worker_ids.contains(a.as_str())) => false,
-            Some(p) => !p.agents.is_empty() && agent.as_ref().is_none_or(|a| p.agents.contains(a)) && room.as_ref().is_none_or(|r| m.room == *r || agents.iter().any(|x| x.room == *r && p.agents.contains(&x.id))),
-            None => !m.fyi && here(m),
+        let worker_ids: HashSet<&str> = workers.iter().chain(&archived).chain(&hidden)
+            .filter(|a| a.reports_to.is_some()).map(|a| a.id.as_str()).collect();
+        let shown = |m: &ChatMessage, room: Option<&String>, agent: Option<&String>| match &m.peer {
+            Some(p) => {
+                // A tower can supply only its half of the exchange. Either end can still identify a worker,
+                // even when the writer's own copy is already shown as its normal answer.
+                let reader = m.reader.as_ref().and_then(|r| r.agent.as_ref());
+                let participants = || p.agents.iter().chain(&m.writer.agent).chain(reader);
+                if p.agents.is_empty() {
+                    false // the author's own answer is already in its chat
+                } else if let Some(a) = agent {
+                    p.agents.contains(a) || reader == Some(a) || (p.writer.is_none() && m.writer.agent.as_ref() == Some(a))
+                } else {
+                    !participants().chain(&p.writer).any(|id| worker_ids.contains(id.as_str()))
+                        && room.is_none_or(|r| m.room == *r || agents.iter().any(|x| x.room == *r && participants().any(|a| a == &x.id)))
+                }
+            }
+            None => !m.fyi && here(m, room, agent),
         };
         // Walk back from the newest so old messages outside the screen's window are never cloned.
         let opened = |m: &ChatMessage| m.clone().opened(state.is_open(&m.id) && !answering.contains(&m.id));
-        let mut feed: Vec<_> = all.iter().rev().filter(|m| shown(m)).take(FEED_SHOWN).map(opened).collect();
+        let mut feed: Vec<_> = all.iter().rev().filter(|m| shown(m, room.as_ref(), agent.as_ref())).take(FEED_SHOWN).map(opened).collect();
         feed.reverse();
         // what the notifications brought while the app was away, in their words until the chat has it
-        feed.extend(brought(&state, &all).into_iter().filter(|m| here(m)));
+        feed.extend(brought(&state, &all).into_iter().filter(|m| here(m, room.as_ref(), agent.as_ref())));
         // the message he opened from its notification, in the notification's words until the chat has it
         feed.extend(state.opening.as_ref().and_then(|o| stand_in(&state, &all, o)));
         // what he sent that his computer's chat does not have yet, as it will show there, under its own id
-        feed.extend(on_its_way(&state, &agents).into_iter().filter(|m| here(m)));
+        feed.extend(on_its_way(&state, &agents).into_iter().filter(|m| here(m, room.as_ref(), agent.as_ref())));
         // the chat of every agent, the way back from one team or agent: its end, drawn behind as he swipes back
         let behind: Vec<ChatMessage> = if room.is_none() && agent.is_none() {
             Vec::new()
         } else {
             let pending = on_its_way(&state, &agents);
             let mut behind: Vec<_> = pending.into_iter().rev().chain(
-                all.iter().rev().filter(|m| !m.fyi && !m.agent.as_deref().is_some_and(|a| unfollowed.contains(a))).map(opened)
+                all.iter().rev().filter(|m| shown(m, None, None)).map(opened)
             ).take(BEHIND_SHOWN).collect();
             behind.reverse();
             behind
