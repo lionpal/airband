@@ -253,6 +253,20 @@ final class ChatUITests: DemoTestCase {
 /// The menu at the top of an agent's chat: Rename opens a box holding the name it has, and the name he types
 /// is what the chat calls it at once; Move to offers a new team.
 final class AgentMenuUITests: DemoTestCase {
+    func testStopInterruptsTheSelectedAgentOnTheFirstTap() {
+        launch(["-airband.devLook", "demo-site-2"])
+        let menu = app.buttons["agent menu"]
+        XCTAssert(menu.waitForExistence(timeout: 20))
+        menu.tap()
+        let stop = app.buttons["Stop"]
+        XCTAssert(stop.waitForExistence(timeout: 5))
+        stop.tap()
+
+        app.buttons["Agents"].tap()
+        let stopped = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label ENDSWITH %@", "demo site 2,", ", idle")).firstMatch
+        XCTAssert(stopped.waitForExistence(timeout: 10), "the selected agent should become idle after one tap")
+    }
+
     func testRenameFromTheAgentsMenu() {
         launch(["-airband.devLook", "demo-shop-1"])
         let menu = app.buttons["agent menu"]
