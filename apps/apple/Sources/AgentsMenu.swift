@@ -91,7 +91,7 @@ struct AgentsMenu: View {
             dismiss()
         } label: {
             AgentIDCard(card: w.agentCard, colour: colour, state: AgentIDCard.state(w.state), size: .helper)
-                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Palette.signal, lineWidth: 2).opacity(model.only == w.id ? 1 : 0))
+                .overlay(alignment: .trailing) { if model.only == w.id { Selected() } }
         }
         .buttonStyle(.plain)
         .padding(.leading, 22 + CGFloat(max(Int(w.depth), 1)) * 20).padding(.vertical, 3)
@@ -106,7 +106,7 @@ struct AgentsMenu: View {
             dismiss()
         } label: {
             AgentIDCard(member: agent, colour: colour)
-                .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(Palette.signal, lineWidth: 2).opacity(model.only == agent.id ? 1 : 0))
+                .overlay(alignment: .trailing) { if model.only == agent.id { Selected() } }
         }
         .buttonStyle(.plain)
         .overlay(alignment: .topTrailing) { PinToggle(agent: agent).padding(6) }
@@ -480,5 +480,12 @@ enum MenuRow: Hashable {
             for i in [at - step, at + step] where order.indices.contains(i) && present.contains(order[i]) { return order[i] }
         }
         return nil
+    }
+}
+
+/// The mark a chosen agent's card carries: the checkmark any chosen row in the list has, not a border.
+private struct Selected: View {
+    var body: some View {
+        Image(systemName: "checkmark").font(.system(size: 14, weight: .bold)).foregroundStyle(Palette.signal).padding(.trailing, 14)
     }
 }
