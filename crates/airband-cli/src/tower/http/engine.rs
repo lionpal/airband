@@ -5,11 +5,11 @@ use airband_core::engine::Published;
 
 /// An event published, from an agent or his command line.
 pub(super) async fn event_publish(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::PublishEvent>) -> Answer<agent::at::PublishEvent> {
-    let from = match super::super::engine::from_of(&app, ask.from.as_ref()).await {
+    let (from, author) = match super::super::engine::bus::publisher(&app, ask.from.as_ref()) {
         Ok(from) => from,
         Err(why) => return Ok(Json(Published::Refused { why })),
     };
-    Ok(Json(match super::super::engine::bus::publish(&app, &ask.topic, &ask.text, from).await {
+    Ok(Json(match super::super::engine::bus::publish(&app, &ask.topic, &ask.text, from, author).await {
         Ok(event) => Published::Done { event },
         Err(why) => Published::Refused { why },
     }))

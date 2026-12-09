@@ -35,7 +35,7 @@ pub(in crate::tower) async fn ask(app: &Arc<App>, ask: Ask) -> Question {
         if let Some(d) = &q.detail {
             text.push_str(&format!("\n\n{d}"));
         }
-        crate::tower::engine::bus::tower_says(app, &airband_core::engine::needs_topic(&r.lead), format!("{} asks the user: {text}", r.worker), Some(&r.worker));
+        crate::tower::engine::bus::tower_says(app, &airband_core::engine::needs_topic(&r.lead), format!("{} asks the user: {text}", r.worker), Some((&r.worker, r.family())));
         log(format!("question from {}: to {}, which it reports to", short_id(&agent), r.lead));
         q.why = Some(format!("{} reports to {}, so your question went to it instead of the user: it answers you itself, or puts it to the user and tells you what they said", r.worker, r.lead));
         return q;

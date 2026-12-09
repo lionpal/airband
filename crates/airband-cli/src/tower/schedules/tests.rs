@@ -71,7 +71,7 @@ fn an_event_trigger_runs_only_when_its_events_have_come_and_its_last_run_has_end
     k.schedules.insert("t".into(), s);
     assert_eq!(k.next_of("t", 50), None);
     k.next.clear();
-    k.pending.insert("t".into(), (vec![Event { id: "e".into(), topic: "shop.new".into(), text: String::new(), from: "mini".into(), at: 40 }], 0));
+    k.pending.insert("t".into(), (vec![Event { id: "e".into(), topic: "shop.new".into(), text: String::new(), from: "mini".into(), author: None, at: 40 }], 0));
     assert_eq!(k.next_of("t", 50), Some(50));
     k.next.clear();
     k.open.insert("r".into(), Run { id: "r".into(), schedule: "t".into(), at: 45, state: RunState::Running, ended: None, agent: None, said: None, why: None });

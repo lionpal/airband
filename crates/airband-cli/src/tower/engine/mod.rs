@@ -114,38 +114,6 @@ pub(in crate::tower) fn arrived(app: &Arc<App>, events: &[Event]) {
     schedules::events_arrived(app, events);
 }
 
-/// Who an agent here is, as an event says: `<computer>/<its name>`, by the name of the agent in memory it is
-/// the session of, if it is one.
-pub(in crate::tower) async fn from_of(app: &Arc<App>, from: Option<&airband_core::peer::local::Sender>) -> Result<String, String> {
-    let station = config::station(&app.cfg());
-    let Some(from) = from else { return Ok(station) };
-    let (id, callsign) = {
-        let inner = app.read();
-        peers::sender(&inner, from).map(|(id, callsign, _)| (id, callsign)).ok_or("airband does not know this session as one of its agents")?
-    };
-    if let Some(name) = app.read().defined_as.get(&id) {
-        return Ok(format!("{station}/{name}"));
-    }
-    // the agent defined in memory that runs in this session now, by its file's name as it is now: a file renamed
-    // since this session was first bound to it is known by its new name
-    let listed: Vec<(String, Option<String>)> = app.engine.with(|k| k.listed.iter().map(|a| (a.name.clone(), a.agent.clone())).collect());
-    if let Some((name, _)) = listed.iter().find(|(_, agent)| agent.as_deref() == Some(id.as_str())) {
-        return Ok(format!("{station}/{name}"));
-    }
-    // else as it was bound, under its name and the session its file names after " @ " (`agents::bound_key`): of
-    // the names it was ever bound under, one still listed
-    let id2 = id.clone();
-    let names: Vec<String> = app
-        .db(move |store| {
-            let db = store.conn();
-            db.prepare("select name from bound where agent = ?1").ok().map(|mut q| q.query_map(rusqlite::params![id2], |r| r.get::<_, String>(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()).unwrap_or_default()
-        })
-        .await;
-    let names: Vec<String> = names.iter().map(|n| n.split(" @ ").next().unwrap_or(n).to_string()).collect();
-    let named = names.iter().find(|n| listed.iter().any(|(name, _)| name == *n)).or(names.first()).cloned();
-    Ok(format!("{station}/{}", named.unwrap_or(callsign)))
-}
-
 /// Everything: the agents with their triggers and runs, and the newest events.
 pub(in crate::tower) async fn list(app: &Arc<App>) -> EngineListed {
     tick(app).await;
@@ -174,16 +142,7 @@ pub(in crate::tower) async fn run_now(app: &Arc<App>, ask: RunNow) -> Ran {
         };
         return Ran::Refused { why };
     }
-    if let Some(from) = &ask.from {
-        let inner = app.read();
-        let Some((id, _, _)) = peers::sender(&inner, from) else {
-            return Ran::Refused { why: "airband does not know this session as one of its agents".into() };
-        };
-        if !inner.may_message_definition(&id, Some(&agent.name), agent.reports_to.as_deref()) {
-            return Ran::Refused { why: "Only a worker and its direct parent can exchange requests.".into() };
-        }
-    }
-    match schedules::run_agent(app, &agent.path, ask.prompt.unwrap_or_default()).await {
+    match schedules::run_agent(app, &agent.path, ask.prompt.unwrap_or_default(), ask.from.as_ref()).await {
         Ok(run) => Ran::Started { run },
         Err(why) => Ran::Refused { why },
     }

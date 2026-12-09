@@ -249,3 +249,9 @@ pub(in crate::tower) struct Reporting {
     pub(in crate::tower) worker: String,
     pub(in crate::tower) lead: String,
 }
+
+impl Reporting {
+    pub(in crate::tower) fn family(&self) -> airband_core::peer::Family {
+        airband_core::peer::Family { name: Some(self.worker.clone()), parent: Some(self.lead.clone()), worker: true }
+    }
+}

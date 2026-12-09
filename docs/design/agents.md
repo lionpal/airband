@@ -97,7 +97,7 @@ for up to 30 minutes. One whose session ended is carried on, held, with its whol
 An event is a topic and words. The tower publishes `run.done` (with what the agent said), `run.failed` (with
 why) and `agent.allowed`. Agents publish with `publish_event`, and scripts with `airband engine event <topic>
 <words>`. Every computer with the engine on gets every event and keeps it three days, so one that was away
-catches up. An event never wakes the agent that caused it. Events that arrive while an agent's run is open wait
+catches up. A worker exchanges agent-authored events with its direct lead and its own workers. Reports and requests for help go to its lead. These checks also apply to wildcard subscriptions. Paired towers that understand these checks exchange agent-authored events directly. A tower from before the checks can still exchange script and system events. An event never wakes the agent that caused it. Events that arrive while an agent's run is open wait
 for the next run, which gets them all.
 
 ## 4. Memory, on every computer

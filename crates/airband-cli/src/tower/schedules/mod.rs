@@ -12,6 +12,7 @@
 //! and the computer.
 use super::*;
 use airband_core::engine::{ASKED, Event};
+use super::engine::bus;
 use airband_core::schedule::{Listed, Run, RunState, Schedule, ScheduleState, When};
 
 mod ask;
@@ -373,41 +374,41 @@ pub(super) fn running(app: &App, file: &str) -> bool {
 /// Events that arrived: each kept for the triggers here that wait on its topic, unless it is of the agent the
 /// trigger is for (its own runs, what it published).
 pub(super) fn events_arrived(app: &Arc<App>, events: &[Event]) {
-    app.schedules.with(|k| {
-        let waiting: Vec<(String, String, String)> = k
-            .schedules
-            .values()
-            .filter_map(|s| match &s.when {
-                When::On { topic } if topic != ASKED && s.state == ScheduleState::On => Some((s.id.clone(), topic.clone(), s.callsign.clone())),
-                _ => None,
-            })
-            .collect();
-        for e in events {
-            let by = e.from.split_once('/').map(|(_, name)| name);
-            for (id, topic, name) in &waiting {
-                if airband_core::engine::topic_matches(topic, &e.topic) && by != Some(name.as_str()) {
-                    let (list, let_go) = k.pending.entry(id.clone()).or_default();
-                    list.push(e.clone());
-                    if list.len() > EVENTS_WAITING {
-                        list.remove(0);
-                        *let_go += 1;
-                    }
-                    k.next.remove(id);
-                }
-            }
-        }
-    });
+    let waiting = app.schedules.with(|k| k.schedules.values().filter_map(|s| match &s.when {
+        When::On { topic } if topic != ASKED && s.state == ScheduleState::On => Some((s.clone(), topic.clone())),
+        _ => None,
+    }).collect::<Vec<_>>());
+    for (s, topic) in waiting {
+        let family = bus::schedule_family(app, &s);
+        let incoming: Vec<_> = events.iter().filter(|e| {
+            let addressed = e.author.is_some() && (e.topic.starts_with(airband_core::engine::REPORTS) || e.topic.starts_with(airband_core::engine::NEEDS));
+            (!addressed || topic == e.topic) && airband_core::engine::topic_matches(&topic, &e.topic) && bus::may_deliver(app, e, family.as_ref())
+        }).collect();
+        if incoming.is_empty() { continue; }
+        app.schedules.with(|k| {
+            let (list, let_go) = k.pending.entry(s.id.clone()).or_default();
+            list.extend(incoming.into_iter().cloned());
+            let excess = list.len().saturating_sub(EVENTS_WAITING);
+            list.drain(..excess);
+            *let_go += excess;
+            k.next.remove(&s.id);
+        });
+    }
 }
 
 /// Run an agent in memory held here now, as asked: its trigger for being asked, with these words.
-pub(super) async fn run_agent(app: &Arc<App>, file: &str, prompt: String) -> Result<Run, String> {
+pub(super) async fn run_agent(app: &Arc<App>, file: &str, prompt: String, sender: Option<&airband_core::peer::local::Sender>) -> Result<Run, String> {
     load(app).await;
     let s = app.schedules.with(|k| k.schedules.values().find(|s| s.agent_file.as_deref() == Some(file) && matches!(&s.when, When::On { topic } if topic == ASKED)).cloned());
     let s = s.ok_or("it has no trigger here to run")?;
+    let (from, author) = bus::publisher(app, sender)?;
+    let asked = Event { id: config::random_hex(12), topic: ASKED.into(), text: prompt, from, author, at: now_secs() };
+    if !bus::may_deliver(app, &asked, bus::schedule_family(app, &s).as_ref()) {
+        return Err("Only a worker and its direct parent can exchange requests.".into());
+    }
     if running(app, file) {
         return Err("its last run has not ended".into());
     }
-    let asked = Event { id: config::random_hex(12), topic: ASKED.into(), text: prompt, from: config::station(&app.cfg()), at: now_secs() };
     app.schedules.with(|k| k.pending.insert(s.id.clone(), (vec![asked], 0)));
     let now = now_secs();
     start_run(app, s, now, now).await.ok_or_else(|| "it could not be run".to_string())
@@ -455,13 +456,13 @@ fn ended_with(app: &Arc<App>, r: &Run, printed: Option<&str>) {
     if let Some(p) = printed.map(str::trim).filter(|p| !p.is_empty()) {
         text.push_str(&format!("\nIts check had printed this, which it has not been told yet (it goes with its next run, in a few minutes):\n{p}"));
     }
-    // a failed run of an agent that reports to another wakes that one, whatever its own triggers are
-    if r.state == RunState::Failed
-        && let Some(lead) = s.agent.as_deref().and_then(|a| app.read().reporting.get(a).map(|r| r.lead.clone()))
-    {
-        crate::tower::engine::bus::tower_says(app, &airband_core::engine::needs_topic(&lead), format!("A run failed. {text}"), Some(&s.callsign));
+    let family = r.agent.as_deref().map(|id| peers::family(&app.read(), id)).filter(|f| f.name.is_some() || f.worker).or_else(|| bus::schedule_family(app, &s));
+    let Some(family) = family else { return };
+    let name = family.name.clone().unwrap_or(s.callsign);
+    if r.state == RunState::Failed && let Some(lead) = &family.parent {
+        bus::tower_says(app, &airband_core::engine::needs_topic(lead), format!("A run failed. {text}"), Some((&name, family.clone())));
     }
-    crate::tower::engine::bus::tower_says(app, topic, text, Some(&s.callsign));
+    bus::tower_says(app, topic, text, Some((&name, family)));
 }
 
 /// A run failed: a line in his chat that notifies him, in the team of the agent it was for.

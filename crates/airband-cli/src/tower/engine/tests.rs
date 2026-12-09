@@ -101,9 +101,12 @@ async fn an_agent_in_memory_runs_only_once_he_allows_it_and_its_run_ends_with_th
     assert!(done.text.contains("Both drafted.") && done.from.ends_with("/inbox"), "{done:?}");
 
     // the charter is told once to a session that keeps it, and again when it changes
-    let Ran::Started { .. } = run_now(&app, RunNow { name: "inbox".into(), prompt: Some("Again.".into()), from: None }).await else { panic!("not run") };
+    let other = agent(&app, "requester");
+    let sender = airband_core::peer::local::Sender { agent: Some("requester".into()), ..Default::default() };
+    let Ran::Started { .. } = run_now(&app, RunNow { name: "inbox".into(), prompt: Some("Again.".into()), from: Some(sender) }).await else { panic!("not run") };
     let second = until(|| ways.0.lock().unwrap().get(1).cloned()).await;
     assert!(!second.1.contains("Your charter"), "{}", second.1);
+    assert!(second.1.contains(&format!("/{other} asks you:\nAgain.")), "{}", second.1);
 }
 
 /// What a future says now, from a test's own thread.
@@ -178,12 +181,12 @@ async fn an_event_wakes_the_agents_waiting_on_its_topic_but_never_the_one_that_p
     answer_card(&app, permit::ALLOW, Some(true));
     until_state(&app, "outreach", AgentState::Here).await;
     let station = config::station(&app.cfg());
-    bus::publish(&app, "shop.mine", "from itself", format!("{station}/outreach")).await.unwrap();
-    bus::publish(&app, "other.thing", "not its topic", station.clone()).await.unwrap();
+    bus::publish(&app, "shop.mine", "from itself", format!("{station}/outreach"), Some(airband_core::peer::Family { name: Some("outreach".into()), ..Default::default() })).await.unwrap();
+    bus::publish(&app, "other.thing", "not its topic", station.clone(), None).await.unwrap();
     schedules::tick(&app).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(ways.0.lock().unwrap().is_empty(), "neither its own event nor another topic wakes it");
-    bus::publish(&app, "shop.new-list", "120 new stores in lists/today.csv", format!("{station}/research")).await.unwrap();
+    bus::publish(&app, "shop.new-list", "120 new stores in lists/today.csv", format!("{station}/research"), Some(Default::default())).await.unwrap();
     schedules::tick(&app).await;
     let words = until(|| ways.0.lock().unwrap().first().cloned()).await;
     assert!(words.1.contains("Events since your last run:\n- shop.new-list from") && words.1.contains("120 new stores"), "{}", words.1);
@@ -192,8 +195,55 @@ async fn an_event_wakes_the_agents_waiting_on_its_topic_but_never_the_one_that_p
     assert!(matches!(bad, Published::Refused { .. }));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn wildcard_subscriptions_respect_worker_relationships_across_computers() {
+    use airband_core::peer::local::Sender;
+    let (home, ways) = linked("event-family-home", "event-home", "event-away", "a");
+    let (away, away_ways) = linked("event-family-away", "event-away", "event-home", "b");
+    peers::outbound::in_process::link("event-home", &home);
+    peers::outbound::in_process::link("event-away", &away);
+    for (tower, name, id, parent) in [
+        (&home, "lead", "lead-id", None), (&home, "outsider", "outsider-id", None),
+        (&home, "sibling", "sibling-id", Some("lead")), (&away, "worker", "worker-id", Some("lead"))
+    ] {
+        agent(tower, id);
+        let mut settings = parent.map(|p| format!("reports_to = \"{p}\"\n")).unwrap_or_default();
+        settings.push_str("[[when]]\non = \"*\"\n");
+        write(tower, &format!("agents/{name}.md"), &file(name, id, &settings, name)).await;
+        answer_card(tower, permit::ALLOW, Some(true));
+        until_state(tower, name, AgentState::Here).await;
+    }
+    // An unrelated session using the lead's callsign still has no named relationship.
+    agent(&home, "display-only");
+    home.change().rename_agent("display-only", "lead").unwrap();
+    for (tower, from, topic, text) in [
+        (&home, Some("display-only"), "sample.new", "display-only event"), (&home, Some("lead-id"), "sample.new", "lead event"),
+        (&away, Some("worker-id"), "sample.new", "worker event"), (&away, Some("worker-id"), "reports.lead", "worker report"),
+        (&away, None, "sample.user", "script event"),
+    ] {
+        let sender = from.map(|id| Sender { agent: Some(id.into()), ..Default::default() });
+        let (display, family) = bus::publisher(tower, sender.as_ref()).unwrap();
+        bus::publish(tower, topic, text, display, family).await.unwrap();
+    }
+    // A legacy tower's bare display string cannot establish parentage.
+    bus::publish(&away, "sample.new", "legacy event", "event-away/lead".into(), None).await.unwrap();
+    sync::share(&away).await;
+    schedules::tick(&home).await;
+    schedules::tick(&away).await;
+    for (calls, id, yes, no) in [
+        (&ways, "lead-id", vec!["worker event", "worker report", "display-only event", "script event"], vec!["lead event", "legacy event"]),
+        (&ways, "outsider-id", vec!["lead event", "display-only event", "script event"], vec!["worker event", "worker report", "legacy event"]),
+        (&ways, "sibling-id", vec!["lead event", "script event"], vec!["worker event", "worker report", "display-only event", "legacy event"]),
+        (&away_ways, "worker-id", vec!["lead event", "script event"], vec!["worker event", "worker report", "display-only event", "legacy event"]),
+    ] {
+        let words = until(|| calls.0.lock().unwrap().iter().find(|(agent, _)| agent == id).map(|(_, text)| text.clone())).await;
+        for phrase in yes { assert!(words.contains(phrase), "{id} missed {phrase}: {words}"); }
+        for phrase in no { assert!(!words.contains(phrase), "{id} received {phrase}: {words}"); }
+    }
+}
+
 async fn http_publish(app: &Arc<App>, topic: &str) -> Published {
-    match bus::publish(app, topic, "", "x".into()).await {
+    match bus::publish(app, topic, "", "x".into(), None).await {
         Ok(event) => Published::Done { event },
         Err(why) => Published::Refused { why },
     }
@@ -232,7 +282,7 @@ async fn memory_events_and_his_allow_reach_his_other_computer_and_the_agent_runs
     assert_eq!(state_of(&mini, "lead").await.state, AgentState::Asking);
     answer_card(&mini, permit::ALLOW, Some(true));
     until_state(&mini, "lead", AgentState::Here).await;
-    bus::publish(&mini, "shop.new-list", "on the mini", "mini-en".into()).await.unwrap();
+    bus::publish(&mini, "shop.new-list", "on the mini", "mini-en".into(), None).await.unwrap();
     sync::share(&mini).await;
     tick(&mac).await;
     let mac_sees = state_of(&mac, "lead").await;

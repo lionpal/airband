@@ -81,10 +81,14 @@ pub(super) fn words(s: &Schedule, run: &str, charter: Option<&str>, events: &[Ev
         out.push_str(&format!("\n\nYou are {name}. Your charter, from your file in airband's memory ({}):\n{charter}", s.agent_file.as_deref().unwrap_or_default()));
         out.push_str(&format!("\n\n{}", memory_told(name, memory)));
     }
-    let asked: Vec<&Event> = events.iter().filter(|e| e.topic == ASKED).collect();
-    for part in [Some(s.prompt.trim())].into_iter().flatten().chain(asked.iter().map(|e| e.text.trim())).filter(|p| !p.is_empty()) {
+    if !s.prompt.trim().is_empty() {
         out.push_str("\n\n");
-        out.push_str(part);
+        out.push_str(s.prompt.trim());
+    }
+    for e in events.iter().filter(|e| e.topic == ASKED && !e.text.trim().is_empty()) {
+        out.push_str("\n\n");
+        if e.author.is_some() { out.push_str(&format!("{} asks you:\n", e.from)); }
+        out.push_str(e.text.trim());
     }
     let events: Vec<&Event> = events.iter().filter(|e| e.topic != ASKED).collect();
     if !events.is_empty() {
@@ -147,7 +151,7 @@ fn not_copied(app: &App, name: &str, charter: Option<&str>) -> String {
 
 /// Run it: the gate, then the words to its agent, which is started new, or carried on first if its session has
 /// ended. The run is open from here until the turn it starts ends ([`turn_ended`]); one that cannot start fails.
-pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run, events: Vec<Event>, let_go: usize) {
+pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run, mut events: Vec<Event>, let_go: usize) {
     let end = |mut run: Run, state: RunState, why: Option<String>| {
         run.state = state;
         run.ended = Some(now_secs());
@@ -189,6 +193,12 @@ pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run, events: Vec<
             return save_run(app, run).await;
         }
     };
+    // The gate or a report riding along may have waited while its recipient changed.
+    let family = peers::family(&app.read(), &agent);
+    events.retain(|e| bus::may_deliver(app, e, Some(&family)));
+    if events.is_empty() && matches!(s.when, When::On { .. }) {
+        return save_run(app, end(run, RunState::Skipped, Some("The event no longer addresses this agent.".into()))).await;
+    }
     let tell = charter.as_ref().filter(|(_, digest)| new_session || app.schedules.with(|k| s.agent_file.as_ref().and_then(|f| k.told.get(f)) != Some(digest)));
     let mut words = words(&s, &run.id, tell.map(|(c, _)| c.as_str()), &events, let_go, gated.as_deref(), &app.engine.dir().to_string_lossy());
     if s.agent_file.is_some() {

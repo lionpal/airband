@@ -19,11 +19,10 @@ async fn set_or_why(app: &Arc<App>, ask: SetWorker) -> Result<String, String> {
     let _editing = app.engine.worker_edits.lock().await;
     tick(app).await;
     // which agent in memory asks: the one whose session this is
-    let lead = {
+    let (lead, family) = {
         let inner = app.read();
-        ask.from.as_ref().and_then(|from| peers::sender(&inner, from))
-            .and_then(|(id, _, _)| inner.defined_as.get(&id).cloned())
-            .ok_or("only an agent bound to an approved definition can manage its workers")?
+        let family = ask.from.as_ref().and_then(|from| peers::sender(&inner, from)).map(|(id, _, _)| peers::family(&inner, &id)).unwrap_or_default();
+        (family.name.clone().ok_or("only an agent bound to an approved definition can manage its workers")?, family)
     };
     let listed = app.engine.with(|k| k.listed.clone());
     if !listed.iter().any(|a| a.name == lead && a.state == airband_core::engine::AgentState::Here) {
@@ -87,7 +86,7 @@ async fn set_or_why(app: &Arc<App>, ask: SetWorker) -> Result<String, String> {
     let verb = if existing.is_some() { "changed" } else { "made" };
     let (summary, lines) = was.as_deref().map(|was| changed_lines(was, &body)).unwrap_or_default();
     said(app, &lead, format!("{lead} {verb} {name}, which reports to it{summary}. Its file is {path} in memory."), Some(lines).filter(|l| !l.is_empty()));
-    bus::tower_says(app, "agent.allowed", format!("{name}: {verb} by {lead}, which manages it"), None);
+    bus::tower_says(app, "agent.allowed", format!("{name}: {verb} by {lead}, which manages it"), Some((&lead, family)));
     tick(app).await;
     sync::share_later(app);
     Ok(path)
@@ -109,9 +108,11 @@ async fn finish_or_why(app: &Arc<App>, ask: airband_core::engine::Finish) -> Res
     }
     tick(app).await;
     let from = ask.from.as_ref().ok_or("only the agent itself, or its lead, ends it")?;
-    let session = {
+    let (session, callsign, family) = {
         let inner = app.read();
-        peers::sender(&inner, from).map(|(id, _, _)| id).ok_or("airband does not know this session as one of its agents")?
+        let (id, callsign, _) = peers::sender(&inner, from).ok_or("airband does not know this session as one of its agents")?;
+        let family = peers::family(&inner, &id);
+        (id, callsign, family)
     };
     let listed = app.engine.with(|k| k.listed.clone());
     let name = ask.name.trim();
@@ -135,7 +136,8 @@ async fn finish_or_why(app: &Arc<App>, ask: airband_core::engine::Finish) -> Res
         inner.tell();
     }
     log(format!("engine: {words}"));
-    bus::tower_says(app, "agent.finished", words, None);
+    let author = family.name.clone().unwrap_or(callsign);
+    bus::tower_says(app, "agent.finished", words, Some((&author, family)));
     tick(app).await;
     sync::share_later(app);
     Ok(kept)
