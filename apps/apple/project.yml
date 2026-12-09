@@ -117,6 +117,8 @@ targets:
         NSMicrophoneUsageDescription: airband listens when you press Talk, and for your reply after an agent speaks.
         NSLocalNetworkUsageDescription: airband reaches your computer directly when they are on the same network.
         NSCameraUsageDescription: airband uses the camera to scan the codes your computers and your other airband apps show, and to take a picture for one of your agents.
+        # without it, iOS leaves Save Image and Save Video out of the share sheet for a file an agent sent
+        NSPhotoLibraryAddUsageDescription: airband saves a picture or video an agent sent to your photos when you ask it to.
         # adding a device to his computers, or disconnecting one, asks for the phone's own unlock first (Sources/Joining.swift)
         NSFaceIDUsageDescription: airband checks it's you before it adds a device to your computers or disconnects one.
         CFBundleURLTypes:
