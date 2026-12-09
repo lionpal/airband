@@ -206,7 +206,7 @@ with Suite("peers-e2e") as s:
         s.check("beside his own server and settings", claude["numStartups"] == 3 and claude["mcpServers"]["his"]["command"] == "npx")
         init, listed = mcp_session(mac, "m1", [("tools/list", {})])
         names = [t["name"] for t in (listed or {}).get("tools", [])]
-        s.check("the server the settings name answers, with words that say when to use it", "start_agent" in names and "send_to_agent" in names and "other computer" in (init or {}).get("instructions", ""), (init, names))
+        s.check("the server the settings name answers, with the tools that reach other computers and no instructions", "start_agent" in names and "send_to_agent" in names and not (init or {}).get("instructions"), (init, names))
 
     with s.section("A peer's key opens nothing of a radio's"):
         toward_win = wire.Pairing.peer(SECRET, "b")

@@ -510,6 +510,9 @@ pub mod at {
         Send: Post "/v1/agent/send", Nothing, crate::peer::local::Send => crate::peer::local::TaskView;
         /// Is this local command running inside a session the tower knows, including by its process ancestry?
         Caller: Post "/v1/agent/caller", Nothing, crate::peer::local::Sender => bool;
+        /// Is this session one the tower runs itself, or one an agent defined in memory runs in? Only those are
+        /// given the engine's tools.
+        Managed: Post "/v1/agent/managed", Nothing, crate::peer::local::Sender => bool;
         /// The computers this one is linked to, and their agents, with this computer's own first.
         Peers: Get "/v1/agent/peers", Nothing, Nothing => crate::peer::local::Peers;
         /// The same, as the agent that asks sees them: this computer's agents but itself.

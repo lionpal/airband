@@ -619,6 +619,12 @@ fn home() -> PathBuf {
     crate::adapters::tool_home(NAME)
 }
 
+/// The question of one field of a form codex-acp asks: in its title. Its description is a short heading, and the
+/// form's message says how the turn goes on while he answers, even for a single question.
+fn form_question(schema: &serde_json::Value) -> Option<String> {
+    schema["title"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)
+}
+
 /// What Codex can do: report through hooks, give its agent words to read as a session starts (its SessionStart
 /// hook's `additionalContext`) and put its permission prompts to him, be watched through its own
 /// server, list its open threads and take his words into them.
@@ -632,6 +638,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     ran: Some(ran),
     access: Some(&access::ACCESS),
     commands: Some(commands::commands),
+    acp: Some(&crate::adapters::Acp { leave: None, record: None, form_question: Some(form_question) }),
     mcp: Some(|| Some(home()).filter(|h| h.is_dir())),
     advice: None,
     row: <Row as airband_core::catalog::Key>::NAMES,
@@ -646,6 +653,14 @@ fn hooks_file() -> Option<crate::adapters::hooks::File> {
 
 #[cfg(test)]
 mod tests {
+
+    /// codex-acp's forms ask each question in the field's title; its description is a short heading.
+    #[test]
+    fn its_forms_ask_in_the_title() {
+        let field = serde_json::json!({ "type": "string", "title": " Should the release wait for CarPlay? ", "description": "Release", "_meta": { "codex": { "isOther": false } } });
+        assert_eq!(form_question(&field).as_deref(), Some("Should the release wait for CarPlay?"));
+        assert_eq!(form_question(&serde_json::json!({ "type": "string", "description": "Release" })), None);
+    }
     use super::*;
 
     /// What a Codex session runs with is read from its record's newest turn, as Codex 0.171 writes it (each

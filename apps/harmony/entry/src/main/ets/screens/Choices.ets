@@ -8,6 +8,7 @@ import {
 import { Radio } from '../core/Radio';
 import { Palette, Inter, Words } from '../core/Theme';
 import { Glyph } from './Marks';
+import { toolMark } from './RowMarks';
 import { ContactRow } from './Contact';
 
 /** On the first run a choice is noted and fetched at the end; in Settings it is asked about, then made at once. */
@@ -43,14 +44,8 @@ export function asks(job: ChoiceJob, name: string, megabytes: number | null): st
 /** A coding tool's mark, drawn in ink. */
 @Builder
 export function ToolMark(id: string, side: number) {
-  if (id == 'claude-code') {
-    Glyph($r('app.media.harness_claude_code'), side, Palette.ink)
-  } else if (id == 'codex') {
-    Glyph($r('app.media.harness_codex'), side, Palette.ink)
-  } else if (id == 'opencode') {
-    Glyph($r('app.media.harness_opencode'), side, Palette.ink)
-  } else if (id == 'antigravity-cli') {
-    Glyph($r('app.media.harness_antigravity_cli'), side, Palette.ink)
+  if (toolMark(id) !== null) {
+    Glyph(toolMark(id)!, side, Palette.ink)
   }
 }
 

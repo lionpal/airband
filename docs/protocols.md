@@ -214,6 +214,7 @@ the sender's (see `airband.peer/1`).
 | `POST /v1/agent/answer-files` | `{ from, files: [path] }` → `{ said: "taken", files: [outcome] }`, `{ said: "no_task" }` or `{ said: "unknown_sender" }` | Files to go back with the answer the agent is writing to another agent's task (`attach_to_answer`): they go when its turn ends. Each outcome as for `/v1/agent/share`; a file from where his secrets live is `private` here, always (it goes only by `send` with a reason, below). |
 | `GET /v1/agent/peers` | → `{ off, computers: [{ name, here?, agents? }] }` | This computer first (`here: true`) and its agents, then each linked computer and its agents, as its cards say (`agents` is left out for one that did not answer). Off, this computer is not listed. |
 | `POST /v1/agent/caller` | `{ held?, agent?, ancestors? }` → boolean | Whether the local command runs inside an agent the tower knows. The terminal checks before speaking as the user. |
+| `POST /v1/agent/managed` | `{ held?, agent?, ancestors? }` → boolean | Whether the session is one the tower runs (`held`) or one an agent defined in memory runs in. `airband mcp` lists the engine's tools only then; a tower without this route (404) is taken as yes, as every session had them before. |
 | `POST /v1/agent/agents` | `{ held?, agent?, ancestors? }` (the agent asking) → `{ off, computers: [{ name, here?, agents? }] }` | The same, as the agent asking sees it: itself left out of this computer's agents. |
 | `GET /v1/agent/task/{id}?wait=<s>` | → `TaskView` | Held open up to `wait` seconds (25 at most) until the task changes. A task whose end was read here is not also delivered to the asking agent. |
 | `DELETE /v1/agent/task/{id}` | → `TaskView` | `CancelTask` on the other computer. |
@@ -921,7 +922,11 @@ The rules, all the receiving tower's:
   (`--put-there-by-airband`) as its hooks do; `airband uninstall` takes out exactly that entry. A server of that
   name without the mark is his and left alone. It is there whether or not messages between computers are on, so
   every agent can send him files (`send_to_user`); it lists the tools that reach other computers only while they
-  are on.
+  are on. It tells a session nothing as it starts (no MCP `instructions`): each tool says in a line what it is
+  for. A session he opened himself gets those tools unless he turned them off (`session_tools: false` in
+  `config.json`); the engine's tools are listed only for a session the tower runs or an agent defined in memory
+  runs in (`POST /v1/agent/managed`), and how agent files are written comes with the `engine` tool's answer
+  (`how`), read when it is used.
 - **No words in logs.** The tower's log has ids, sizes, hops, states and timings. The chat keeps each message as
   a quiet line ("<computer> · <callsign> → <computer> · <callsign>") under the A2A `messageId`, masked as every
   line is, carrying its conversation (`peer`); his phone opens the whole of it from there (`GET

@@ -24,8 +24,11 @@ const CARD_SECS: u64 = 3 * 24 * 3600;
 const RELEASED_TOLD_SECS: u64 = 600;
 /// How much of a file the card shows before "more".
 const SHOWN: usize = 200;
-/// The tool an agent's runs use when its file names none.
-pub(super) const USUAL_HARNESS: &str = "claude-code";
+/// The tool an agent's runs use when its file names none: the catalogue's first coding tool (its rows are
+/// numbered in the order to prefer them).
+pub(super) fn usual_harness() -> String {
+    airband_core::catalog::built().tools.first().map(|t| t.id.clone()).unwrap_or_default()
+}
 
 /// An agent's file read: its head and charter, or why it does not read.
 pub(in crate::tower) fn read(body: &str) -> Result<(AgentHead, String), String> {
@@ -404,7 +407,7 @@ fn triggers(app: &App, doc: &airband_core::engine::Doc, head: &AgentHead, bound:
             Some(found.or_else(|| bound.get(&bound_key(&name, Some(callsign))).cloned()).ok_or_else(|| format!("no agent called {callsign} is on the radio here"))?)
         }
     };
-    let harness = head.harness.clone().filter(|h| !h.trim().is_empty()).unwrap_or_else(|| USUAL_HARNESS.to_string());
+    let harness = head.harness.clone().filter(|h| !h.trim().is_empty()).unwrap_or_else(usual_harness);
     let mut out = Vec::new();
     for (i, t) in triggers_of(head).iter().enumerate() {
         let when = match t.on.as_deref() {
@@ -443,7 +446,7 @@ fn triggers(app: &App, doc: &airband_core::engine::Doc, head: &AgentHead, bound:
 /// Whether its coding tool, as this computer starts it, can be kept from tools (`Launcher::with_deny`): only then is
 /// a `never` that names tools kept by airband.
 fn can_deny(cfg: &config::Config, head: &AgentHead) -> bool {
-    match crate::tower::held::holder_for(cfg, head.harness.as_deref().unwrap_or(USUAL_HARNESS)) {
+    match crate::tower::held::holder_for(cfg, &head.harness.clone().unwrap_or_else(usual_harness)) {
         crate::tower::launch::Starts::This(l) => cfg.launchers.get(l.as_str()).is_some_and(|l| !l.with_deny.is_empty()),
         _ => false,
     }
@@ -484,7 +487,7 @@ fn ask(app: &Arc<App>, doc: &airband_core::engine::Doc, head: &AgentHead, list: 
         "Agent \"{name}\" ({} in memory)\nRuns on: {}\nWorks in: {folder}, with {}\nTriggers:\n{}\n{card}\nIts file, whole:\n{}",
         doc.path,
         list.join(", then "),
-        head.harness.as_deref().unwrap_or(USUAL_HARNESS),
+        head.harness.clone().unwrap_or_else(usual_harness),
         if triggers.is_empty() { "- none: it runs only when asked".to_string() } else { triggers.join("\n") },
         doc.body.trim()
     );
