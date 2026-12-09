@@ -428,7 +428,7 @@ pub(super) fn ask_him(app: &Arc<App>, a: Asking<'_>) -> (String, u64) {
         let request = permit::Request::waiting(&what);
         inner.record(Entry { id: entry.clone(), from: asker.clone(), team: Some(a.team), kind: Some(Kind::NeedsYou), short: request.line(), more: true, options: vec![permit::ALLOW.into(), permit::DENY.into()], permit: Some(permit_id.clone()), leave: Some(request), aloud: Aloud::Waiting, full: what, secret_send: Some(card), ..Entry::default() });
         // over when the approval is: the card says so itself, and nothing is sent after
-        inner.permits.insert(permit_id.clone(), Permit { agent_id: String::new(), entry: entry.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: false, multiple: false, until: Some(expires / 1000), asker: Some(asker) });
+        inner.permits.insert(permit_id.clone(), Permit { agent_id: String::new(), entry: entry.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: None, multiple: false, until: Some(expires / 1000), asker: Some(asker) });
         push::consider(app, &mut inner, &entry);
         inner.tell();
     }

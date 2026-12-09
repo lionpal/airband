@@ -346,7 +346,7 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
         // request at a time (a newer one takes the place of the one before), so the one waiting is the one its
         // tool means. A question of the agent's is one too: Claude Code puts it in the same prompt, and says it
         // "needs your permission" for it as for any other.
-        Event::Notice { leave: true, .. } if inner.permits.values().any(|p| p.agent_id == id && p.decided.is_none()) => {
+        Event::Notice { leave: true, .. } if inner.permits.values().any(|p| p.agent_id == id && p.question != Some(airband_core::agent::QuestionBehavior::Nonblocking) && p.decided.is_none()) => {
             log(format!("{logged}: its tool asks at the keyboard for what is on his phone already; not told again"));
         }
         // when its own request comes after it, the card takes this line's place (`permit::put`)

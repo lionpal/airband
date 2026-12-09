@@ -286,7 +286,7 @@ fn asks_leave(inner: &mut Inner, agent_id: &str, permit: &str, what: &str) -> St
     let request = permit::Request::waiting(what);
     let line = request.line().unwrap();
     inner.record(Entry { short: Some(line.clone()), options: vec![permit::ALLOW.into(), permit::DENY.into()], permit: Some(permit.into()), leave: Some(request), ..Entry::said(id.clone(), &s, Some(Kind::NeedsYou), line) });
-    inner.permits.insert(permit.into(), Permit { agent_id: agent_id.into(), entry: id.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: false, multiple: false, until: None, asker: None });
+    inner.permits.insert(permit.into(), Permit { agent_id: agent_id.into(), entry: id.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: None, multiple: false, until: None, asker: None });
     id
 }
 fn card(inner: &Inner, id: &str) -> airband_core::radio::Message {

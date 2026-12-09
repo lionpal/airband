@@ -494,7 +494,7 @@ fn ask(app: &Arc<App>, doc: &airband_core::engine::Doc, head: &AgentHead, list: 
         let mut inner = app.change();
         let short = request.line().map(|l| airband_core::prose::clip(&l, SHOWN));
         inner.record(Entry { id: entry.clone(), from: name.to_string(), kind: Some(Kind::NeedsYou), short, more: true, options: vec![permit::ALLOW.into(), permit::DENY.into()], permit: Some(permit_id.clone()), leave: Some(request), aloud: Aloud::Waiting, full, ..Entry::default() });
-        inner.permits.insert(permit_id.clone(), Permit { agent_id: String::new(), entry: entry.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: false, multiple: false, until: Some(now + CARD_SECS), asker: Some(name.to_string()) });
+        inner.permits.insert(permit_id.clone(), Permit { agent_id: String::new(), entry: entry.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: None, multiple: false, until: Some(now + CARD_SECS), asker: Some(name.to_string()) });
         push::consider(app, &mut inner, &entry);
         inner.tell();
     }

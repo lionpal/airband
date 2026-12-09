@@ -10,6 +10,7 @@
 //! tools' own records of the calls.
 use super::*;
 use airband_core::agent::{PermissionAsk, PermissionState};
+pub(super) use airband_core::agent::QuestionBehavior;
 
 mod answer;
 mod records;
@@ -29,7 +30,7 @@ pub(super) struct Permit {
     /// stopped asking has stopped waiting.
     pub(super) polled: Instant,
     /// It is a question of the agent's, not a request for leave: whatever he says is the answer.
-    pub(super) question: bool,
+    pub(super) question: Option<QuestionBehavior>,
     /// A question of the agent's that takes several of the answers its line offers: he may pick any of them.
     pub(super) multiple: bool,
     /// When the tool stops waiting on it, in seconds since 1970, if the tool said.
@@ -143,10 +144,14 @@ fn put(app: &Arc<App>, ask: &PermissionAsk, watch: Option<crate::adapters::Watch
         return Err(NotAsked::NoAgent);
     }
     let agent_id = ask.agent.id.clone();
+    let question = ask.question.as_ref().map(|_| ask.question_behavior.unwrap_or(QuestionBehavior::Blocking));
+    let nonblocking = question == Some(QuestionBehavior::Nonblocking);
     // what it sent him to look at goes with what it asks, as with anything it says: "which of these?"
     let (session, pictures, files) = {
         let Some(s) = inner.session(&agent_id) else { return Err(NotAsked::NoAgent) };
-        s.waiting = true;
+        if !nonblocking {
+            s.waiting = true;
+        }
         let seen = std::mem::take(&mut s.pictures);
         // and so does what it sent him by name, first
         let sent = crate::tower::sent::take_waiting(&mut inner, &agent_id);
@@ -154,20 +159,21 @@ fn put(app: &Arc<App>, ask: &PermissionAsk, watch: Option<crate::adapters::Watch
         let Some(s) = inner.session(&agent_id) else { return Err(NotAsked::NoAgent) };
         (s.clone(), pictures, sent.files)
     };
-    // one request at a time from each agent: an earlier one it has moved on from is withdrawn
-    let earlier: Vec<String> = inner.permits.iter().filter(|(_, p)| p.agent_id == agent_id && p.decided.is_none()).map(|(id, _)| id.clone()).collect();
-    for id in earlier {
-        inner.close_permit(&id, Ended::Replaced);
-    }
-    inner.no_longer_waiting(&agent_id);
-    // a choice of its tool's that went to the keyboard is over: this is the one it asks now
-    if let Some(s) = inner.session(&agent_id) {
-        s.at_keyboard = None;
+    if !nonblocking {
+        // A blocking request replaces the previous blocking request. Independent questions can still be answered.
+        let earlier: Vec<String> = inner.permits.iter().filter(|(_, p)| p.agent_id == agent_id && p.question != Some(QuestionBehavior::Nonblocking) && p.decided.is_none()).map(|(id, _)| id.clone()).collect();
+        for id in earlier {
+            inner.close_permit(&id, Ended::Replaced);
+        }
+        inner.no_longer_waiting(&agent_id);
+        if let Some(s) = inner.session(&agent_id) {
+            s.at_keyboard = None;
+        }
     }
     // The tool's nudge that it asks leave at its keyboard can come before its request does (they come by two
     // hooks, in no set order). When the agent's latest line is that nudge, the card takes its place: one line,
     // the request itself. A question of the agent's is asked in the same prompt and nudged for the same way.
-    let nudge = inner.log.iter().rev().find(|e| e.agent.as_deref() == Some(agent_id.as_str())).filter(|e| e.note == Some(airband_core::radio::Note::LeaveAtKeyboard)).map(|e| e.id.clone());
+    let nudge = inner.log.iter().rev().find(|e| e.agent.as_deref() == Some(agent_id.as_str())).filter(|e| !nonblocking && e.note == Some(airband_core::radio::Note::LeaveAtKeyboard)).map(|e| e.id.clone());
     if let Some(line) = &nudge {
         log(format!("{}: its request takes the place of its tool's nudge that it asks at the keyboard", short_id(&agent_id)));
         inner.log.retain(|e| &e.id != line);
@@ -204,7 +210,7 @@ fn put(app: &Arc<App>, ask: &PermissionAsk, watch: Option<crate::adapters::Watch
         log(format!("{}: {} with what it asks", short_id(&agent_id), if pictures.len() == 1 { "1 picture".to_string() } else { format!("{} pictures", pictures.len()) }));
     }
     inner.record(Entry { pictures, files, short: Some(line), more, options, permit: Some(id.clone()), leave: ask.question.is_none().then(|| Request { harness: ask.agent.harness.clone(), call: ask.call.clone().map(airband_core::tool_call::ToolCall::bounded), ..Request::waiting(what) }), aloud: Aloud::Waiting, ..Entry::said(entry_id.clone(), &session, Some(Kind::NeedsYou), detail) });
-    inner.permits.insert(id.clone(), Permit { agent_id, entry: entry_id.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: ask.question.is_some(), multiple, until: ask.until, asker: None });
+    inner.permits.insert(id.clone(), Permit { agent_id, entry: entry_id.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question, multiple, until: ask.until, asker: None });
     // he had the chat open a moment ago and may have put the phone down since: it is woken if so
     push::consider(app, &mut inner, &entry_id);
     inner.tell();
@@ -405,6 +411,15 @@ impl Inner {
                 }
             }
         }
+        // Its answer or expiry closes only the question card. The turn may still be working or have finished.
+        if question == Some(QuestionBehavior::Nonblocking) {
+            // Without a live permit, the feed also recognizes informal questions from their kind.
+            // Keep this question closed when that feed is read back after a restart.
+            if let Some(e) = self.log.iter_mut().find(|e| e.id == entry) {
+                e.held = Some(Held::Dismissed);
+            }
+            return;
+        }
         let at_keyboard = matches!(ended, permit::Ended::AtKeyboard);
         // one the tower runs has no keyboard anyone sees: what it asked is stuck there, and he is told so, once
         let held = self.find(&agent_id).is_some_and(|s| s.agent.deliver == Some(airband_core::agent::Deliver::Held) && !s.waiting);
@@ -421,7 +436,7 @@ impl Inner {
         // A request for leave says in its own line that it is asked at the keyboard now. A question of the
         // agent's has no words of airband's in its line: he is told in a line of its own, as when its tool asks
         // at the keyboard first, or its card would only lose its answers and leave him thinking it waits on him.
-        if at_keyboard && question {
+        if at_keyboard && question.is_some() {
             crate::tower::intake::enqueue(self, &agent_id, true, AT_KEYBOARD_NOW.into(), Some(Kind::NeedsYou), Vec::new(), Some(airband_core::radio::Note::AtKeyboard));
         }
     }

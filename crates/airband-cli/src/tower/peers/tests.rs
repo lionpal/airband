@@ -76,7 +76,7 @@ async fn a_peer_never_settles_a_card_even_naming_it() {
     agent(&app, "a1", "/w/shop");
     // a card open on his phone, as a tool's request puts it there
     let permit = "p1".to_string();
-    app.change().permits.insert(permit.clone(), Permit { agent_id: "a1".into(), entry: "c1".into(), decided: None, asked: Instant::now(), polled: Instant::now(), question: false, multiple: false, until: None, asker: None });
+    app.change().permits.insert(permit.clone(), Permit { agent_id: "a1".into(), entry: "c1".into(), decided: None, asked: Instant::now(), polled: Instant::now(), question: None, multiple: false, until: None, asker: None });
     // what a radio would send to answer it, sent by a peer
     let body = serde_json::json!({ "text": "allow", "re": permit });
     for (_, method, path) in radio_at::ALL {

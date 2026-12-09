@@ -248,6 +248,20 @@ with Suite("held") as s:
         s.check("what it had said before the tower started is not said again", not codex_said("SAID BEFORE THE TOWER STARTED"), feed()["messages"])
         Codex.turns["thread-open-before"] = {"id": "turn-1", "status": "inProgress", "items": [{"type": "userMessage", "id": "i1", "content": []}]}
         s.check("a Codex session with no hooks reporting is seen to be working, by Codex's own server", until(lambda: one("codex")["state"] == "working", 10), one("codex"))
+        # An async question arrives in the same turn, without setting waitingOnUserInput.
+        items = Codex.turns["thread-open-before"]["items"]
+        items.append({"type": "agentMessage", "id": "ask-1", "delivery": "async", "text": "Publish?", "questions": [{"title": "Publish?", "options": ["Publish", "Wait"]}]})
+        card = until(lambda: next((m for m in feed()["messages"] if m.get("open") and m["text"] == "Publish?"), None), 10)
+        s.must("an async Codex question appears while the agent keeps working", card and card["options"] == ["Publish", "Wait"])
+        say("Wait", re=card["id"])
+        queued = lambda: [json.loads(l) for l in open(queued_file)] if os.path.exists(queued_file) else []
+        def answered_async():
+            for args in queued():
+                if args and "<send_user_message_question_reply>" in args[-1]:
+                    payload = json.loads(args[-1].split("<send_user_message_question_reply>")[1].split("</")[0])
+                    return args[1:3] == ["--thread", "thread-open-before"] and payload[0]["answer"] == "Wait" and json.loads(payload[0]["questionItemId"]) == ["request_user_input_async", "ask-1", 0]
+            return False
+        s.must("the phone answer is queued on the asking thread with the original question id", until(answered_async, 10))
         Codex.turns["thread-open-before"] = {"id": "turn-1", "status": "completed", "items": [{"type": "agentMessage", "id": "i2", "text": "Looking."}, {"type": "commandExecution", "id": "i3", "command": "ls"}, {"type": "agentMessage", "id": "i4", "text": "TWO BOXES IN THE LOFT"}]}
         s.check("and what it says when its turn is over arrives: the last thing it wrote", until(lambda: codex_said("TWO BOXES IN THE LOFT"), 10) and one("codex")["state"] != "working", [m["text"] for m in feed()["messages"]])
         # the same turn told by its hook as well, as one whose hooks do report would: taken once
@@ -266,9 +280,8 @@ with Suite("held") as s:
             return len(last) == 2 and last[0] == {"type": "auth", "token": "claude-socket-token"} and last[1]["type"] == "user" and last[1]["message"]["role"] == "user" and last[1]["message"]["content"].rsplit("\n\n", 1)[-1] == "are you there"
         s.check("his words reach the Claude Code session through its own socket, with its token first, as they are",
                 effect("@barn1 are you there") == sent(claude_id) and until(through_socket), Claude.lines)
-        queued = lambda: [json.loads(l) for l in open(queued_file)] if os.path.exists(queued_file) else []
         s.check("and the Codex session through Codex's own queue, as one argument", effect("@loft1 what is in the loft") == sent(codex_id) and
-                until(lambda: queued() == [["queue", "--thread", "thread-open-before", "--resume", "--message", "what is in the loft"]]), queued())
+                until(lambda: queued()[-1:] == [["queue", "--thread", "thread-open-before", "--resume", "--message", "what is in the loft"]]), queued())
         claude_record(name="barn removals", nameSource="user")
         s.check("a name he gives a session afterwards is taken up", until(lambda: one("claude-code")["callsign"] == "barn removals", 10), one("claude-code"))
         recent = tower.http("GET", wire.path("Recent"), radio="held")[1]["folders"]

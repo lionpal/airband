@@ -22,6 +22,7 @@
 mod keys;
 pub(crate) use keys::Row;
 mod commands;
+mod async_questions;
 mod access;
 mod history;
 use crate::adapters::Still;
@@ -255,7 +256,7 @@ fn turn_event(turn: &Value) -> Option<Event> {
     Some(match turn["status"].as_str()? {
         "inProgress" => Event::Working,
         "completed" => {
-            let said = turn["items"].as_array().into_iter().flatten().rev().filter(|item| item["type"] == "agentMessage").find_map(|item| item["text"].as_str().map(str::trim).filter(|t| !t.is_empty()));
+            let said = turn["items"].as_array().into_iter().flatten().rev().filter(|item| item["type"] == "agentMessage" && !(item["delivery"] == "async" && item["questions"].as_array().is_some_and(|q| !q.is_empty()))).find_map(|item| item["text"].as_str().map(str::trim).filter(|t| !t.is_empty()));
             match said {
                 Some(text) => Event::Said { text: text.to_string(), kind: None, turn: Some(id.to_string()) },
                 None => Event::Stopped { why: None, ended: None, failure: None, resets: None },
@@ -316,6 +317,15 @@ fn questions_of(request: &Value) -> Vec<airband_core::agent::Asked> {
         .collect();
     // one that asks nothing he could answer leaves all of them at the keyboard
     if questions.len() == asked.len() { questions } else { Vec::new() }
+}
+
+/// The same server request represents blocking and asynchronous questions.
+fn question_request(agent: airband_core::agent::Agent, request: &Value, questions: &[airband_core::agent::Asked]) -> Option<airband_core::agent::PermissionAsk> {
+    use airband_core::agent::QuestionBehavior;
+    let params = &request["params"];
+    let mut ask = crate::adapters::leave::asking(agent, "request_user_input", params, questions, crate::adapters::leave::Rest::AtKeyboard)?;
+    ask.question_behavior = params["isBlocking"].as_bool().map(|blocks| if blocks { QuestionBehavior::Blocking } else { QuestionBehavior::Nonblocking });
+    Some(ask)
 }
 
 /// His answers as Codex's server takes them: by each question's id, a list of answers. One it offered is that
@@ -395,7 +405,7 @@ fn put_to_him((agent, wanted): (Agent, Waits), asking: std::sync::Arc<std::sync:
         key = request_key(&request, &thread);
         let questions = if request["method"] == USER_INPUT { questions_of(&request) } else { Vec::new() };
         let ask = match request["method"] == USER_INPUT {
-            true => crate::adapters::leave::asking(agent.clone(), "request_user_input", &request["params"], &questions, crate::adapters::leave::Rest::AtKeyboard),
+            true => question_request(agent.clone(), &request, &questions),
             false => leave_of(agent.clone(), &request),
         };
         let Some(ask) = ask else { return Some(crate::adapters::Answer::Unanswered) };
@@ -477,8 +487,9 @@ fn watch(tower: crate::adapters::Tower) {
     let mut heard: std::collections::HashMap<String, Option<(String, bool)>> = Default::default();
     let asking: std::sync::Arc<std::sync::Mutex<crate::adapters::Asking>> = Default::default();
     // the first look that reached the server: what it finds was said before the tower started
+    let mut questions = async_questions::Pending::default();
     crate::adapters::watching(|| control_socket().exists(), |first| {
-        let looked = Server::connect().and_then(|mut server| threads(&mut server).map(|threads| (server, threads)));
+        let looked = Server::with_experimental_api(true).and_then(|mut server| threads(&mut server).map(|threads| (server, threads)));
         *crate::lock::held(&LAST_LOOK) = looked.as_ref().map(|(_, threads)| threads.iter().filter_map(open_of).collect());
         let Some((mut server, threads)) = looked else { return false };
         // not the ones the tower runs itself: their driver reports for them
@@ -493,6 +504,7 @@ fn watch(tower: crate::adapters::Tower) {
         for agent in &here {
             let Some(page) = server.ask("thread/turns/list", serde_json::json!({ "threadId": agent.id, "limit": 1, "itemsView": "full" })) else { continue };
             let turn = &page["data"][0];
+            questions.observe(agent, turn);
             let now = turn["id"].as_str().zip(turn["status"].as_str()).map(|(id, status)| (id.to_string(), status != "inProgress"));
             let Some(was) = heard.get(&agent.id).cloned() else {
                 // A turn that was already over when the thread was first seen has been said, or was said
@@ -515,6 +527,7 @@ fn watch(tower: crate::adapters::Tower) {
                 heard.insert(agent.id.clone(), now);
             }
         }
+        questions.keep_sessions(&here);
         heard.retain(|id, _| here.iter().any(|a| a.id == *id));
         true
     })
@@ -804,6 +817,19 @@ mod tests {
             { "id": "db", "header": "Database", "question": "Which database?", "isOther": true, "isSecret": false, "options": [{ "label": "Postgres", "description": "Ã¢â‚¬Â¦" }, { "label": "SQLite", "description": "Ã¢â‚¬Â¦" }] },
             { "id": "when", "header": "Timing", "question": "Migrate now?", "isOther": true, "isSecret": false, "options": [{ "label": "Yes", "description": "" }, { "label": "Later", "description": "" }] }
         ] } })
+    }
+
+    #[test]
+    fn a_question_passes_on_whether_the_turn_stops_to_wait_for_it() {
+        use airband_core::agent::QuestionBehavior;
+        let mut request = user_input();
+        let questions = questions_of(&request);
+        let behavior = |r: &Value| question_request(crate::adapters::agent_with("a", "codex"), r, &questions).unwrap().question_behavior;
+        assert_eq!(behavior(&request), Some(QuestionBehavior::Blocking));
+        request["params"]["isBlocking"] = json!(false);
+        assert_eq!(behavior(&request), Some(QuestionBehavior::Nonblocking));
+        request["params"].as_object_mut().unwrap().remove("isBlocking");
+        assert_eq!(behavior(&request), None);
     }
 
     #[test]

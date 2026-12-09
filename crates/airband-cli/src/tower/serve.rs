@@ -11,7 +11,8 @@ pub(crate) fn run(cfg: Config) -> Result<(), String> {
     };
     // the tower runs from one sign-in to the next: a tool he installs meanwhile is found on the PATH the system has
     // when it is started, never only on the one the tower was started with
-    #[cfg(windows)]
+    // Isolated test towers use the stand-ins on the PATH their suite provided.
+    #[cfg(all(windows, not(feature = "stand-ins")))]
     airband_io::child::fresh_path();
     // what a tower stopped outright left vouching for a pipe of its own, which it could not take away
     #[cfg(windows)]

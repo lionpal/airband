@@ -133,6 +133,14 @@ impl std::fmt::Debug for Deliver {
     }
 }
 
+/// Whether the harness stops the turn while it waits for an answer to a question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuestionBehavior {
+    Blocking,
+    Nonblocking,
+}
+
 /// A harness asks, on its agent's behalf, whether the agent may do something it needs permission for. Posted to
 /// `/v1/agent/permission`; the answer is then fetched from `/v1/agent/permission/<id>`. The tower puts it to him
 /// as a question with Allow and Deny, and never decides it itself.
@@ -153,6 +161,9 @@ pub struct PermissionAsk {
     /// to allow or deny.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<Asked>,
+    /// Older adapters omit this and are treated as waiting for the answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question_behavior: Option<QuestionBehavior>,
     /// When the tool stops waiting and settles the request itself, in seconds since 1970, if the tool says.
     /// Nothing when it waits for as long as it takes. Past it, an answer from him would do nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
