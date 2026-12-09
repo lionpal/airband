@@ -94,6 +94,9 @@ sealed class AgentActions(Radio radio, Func<XamlRoot> root)
                 case DeskMenuItem.Stop:
                     menu.Items.Add(Item(W.Stop, "", () => { radio.Desk.AskStop(id); radio.Refresh(); }));
                     break;
+                case DeskMenuItem.CreateAgent:
+                    menu.Items.Add(Item(W.CreateAgent, "", () => radio.CreateAgentFrom(id)));
+                    break;
                 case DeskMenuItem.Setting s:
                     menu.Items.Add(Setting(id, s.SettingValue));
                     break;

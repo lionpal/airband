@@ -64,6 +64,11 @@ agent's file for the usual Allow card. The settings it ran with give the new age
 Agent Builder keeps nothing of its own: what it learns of a project goes into that agent's file and memory
 folder, so one builder can serve several projects. Agents are not offered in the user's other chats unprompted.
 
+Create agent in a chat's menu (under Stop, or first when there is nothing to stop) starts Agent Builder on that
+chat's computer with the latest part of that conversation. It suggests one to three agents only from what the
+chat shows the user repeating or asking for, and what their tools can reach; when nothing there repeats, it says
+so and asks. That menu no longer has Move to or Pin: the agents list does both.
+
 ### Kept on by the agent you are talking to
 
 Most ongoing work starts in a conversation: "check the checkout issue again tomorrow." The agent offers, in one

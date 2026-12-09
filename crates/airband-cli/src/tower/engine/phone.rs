@@ -102,18 +102,63 @@ pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engin
         }
         None => None,
     };
-    let task = match (changing, said) {
-        (Some(change), Some(said)) => format!("{BUILDER}{change}\nThe user said: {said}"),
-        (Some(change), None) => format!("{BUILDER}{change}"),
-        (None, Some(said)) => format!("{BUILDER}\nThe user said: {said}"),
-        (None, None) => format!("{BUILDER}\nThe user has not said anything yet: start by looking, then greet them with your proposals."),
+    let from = ask.from.as_deref().and_then(|id| conversation(app, id));
+    let task = match (changing, from, said) {
+        (Some(change), _, Some(said)) => format!("{BUILDER}{change}\nThe user said: {said}"),
+        (Some(change), _, None) => format!("{BUILDER}{change}"),
+        (None, Some((name, lines)), _) => format!("{BUILDER}{FROM_CHAT}\n\nThe conversation with {name}, its latest part:\n\n{lines}"),
+        (None, None, Some(said)) => format!("{BUILDER}\nThe user said: {said}"),
+        (None, None, None) => format!("{BUILDER}\nThe user has not said anything yet: start by looking, then greet them with your proposals."),
     };
     let place = crate::tower::teams::Place { name: AGENTS_TEAM.into(), folder: folder.to_string_lossy().into_owned() };
     let idea = crate::tower::launch::Idea { tool: ask.tool.clone(), settings: ask.settings.clone(), project: Some(place.clone()), task, ..Default::default() };
-    let shown = said.unwrap_or(if ask.change.is_some() { "Change an agent" } else { "New agent" });
+    let shown = said.unwrap_or(if ask.change.is_some() {
+        "Change an agent"
+    } else if ask.from.is_some() {
+        "Create an agent from this chat"
+    } else {
+        "New agent"
+    });
     match crate::tower::launch::launch_showing(app, &place, &idea, None, shown).await {
         Ok(reply) | Err(reply) => reply,
     }
+}
+
+/// What Agent Builder is told when he tapped Create agent in a chat's menu.
+const FROM_CHAT: &str = "\nThe user tapped Create agent in the menu of one of their chats; its latest part is below. Read it for \
+what they keep doing or asking for there: steps they repeat, checks they come back to, feedback they gave on how they want things done. \
+Suggest one to three agents that would take ongoing work off their hands, each in one plain line saying what it would do and when \
+(\"Each morning, check the checkout tests and tell you only if one fails\"), grounded in that conversation and in what their tools can \
+actually reach. Don't claim more than that: if the chat holds nothing that repeats or keeps going, say so in one line and ask what \
+they'd like to hand off. Don't continue the chat's own work, and don't repeat its contents back to them.";
+
+/// The most of a chat Agent Builder is given to read, in characters, newest kept; and of any one line of it.
+const CHAT_MOST: usize = 12_000;
+const LINE_MOST: usize = 3_000;
+
+/// The latest part of the chat with one agent here, its lines as said ("User: ..." and "<its name>: ..."), and its
+/// name: what Create agent in its menu gives Agent Builder. Nothing for an agent this computer has no lines of.
+fn conversation(app: &Arc<App>, id: &str) -> Option<(String, String)> {
+    let inner = app.read();
+    let name = inner.find(id).map(|s| s.callsign.text());
+    let mut lines: Vec<String> = Vec::new();
+    let mut size = 0;
+    for e in inner.log.iter().rev().filter(|e| e.agent.as_deref() == Some(id) || (e.his && e.to_agents.iter().any(|t| t == id))) {
+        let who = if e.his { "User" } else { e.from.as_str() };
+        // a long one (a pasted log, a whole diff) is cut, so the rest of the chat still fits
+        let line = format!("{who}: {}", e.full.trim().chars().take(LINE_MOST).collect::<String>());
+        size += line.len() + 2;
+        if size > CHAT_MOST && !lines.is_empty() {
+            break;
+        }
+        lines.push(line);
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    lines.reverse();
+    let name = name.or_else(|| inner.log.iter().rev().find(|e| e.agent.as_deref() == Some(id)).map(|e| e.from.clone())).unwrap_or_else(|| "the agent".into());
+    Some((name, lines.join("\n\n")))
 }
 
 /// The team the chats that make agents are in: the memory folder, by this name.

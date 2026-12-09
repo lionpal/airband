@@ -481,6 +481,10 @@ pub struct NewAgent {
     /// Change on an agent's card: the agent, by name, the chat is about changing instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change: Option<String>,
+    /// Create agent in a chat's menu: that agent, by its id on this computer, whose conversation Agent Builder
+    /// reads to suggest what an agent could keep doing for the user. A tower from before it starts it blank.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
     /// The coding tool the chat runs in, by its harness, when the user picked one other than their usual; nothing
     /// for their usual. A new session of that tool on that computer, like any other agent airband starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]

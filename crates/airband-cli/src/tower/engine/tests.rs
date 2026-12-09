@@ -583,6 +583,26 @@ async fn new_agent_on_the_tool_he_picked_starts_that_tool_and_opens_by_proposing
     assert!(matches!(reply.effect.as_deref(), Some(airband_core::radio::Effect::Launching(_))), "{}", reply.say);
 }
 
+/// Create agent from a chat's menu: Agent Builder is given that conversation, his words and the agent's, and told to
+/// suggest only what it shows; the feed keeps a short line, not the conversation.
+#[cfg(unix)]
+#[tokio::test]
+async fn create_agent_from_a_chat_gives_agent_builder_that_conversation() {
+    let (app, _) = tower("create-from-chat", serde_json::json!({
+        "launcher": "helper",
+        "launchers": { "helper": { "harness": "test", "argv": ["sh", "-c", "case \"$1\" in *'tapped Create agent'*'User: Check the release notes again'*': Done: two typos fixed'*) exit 0;; *) exit 1;; esac", "sh", "{task}"] } }
+    }));
+    {
+        let mut inner = app.change();
+        inner.record(Entry { id: "h1".into(), from: HIM.into(), his: true, to_agents: vec!["a1".into()], full: "Check the release notes again".into(), ..Entry::default() });
+        inner.record(Entry { id: "a1-1".into(), from: "writer".into(), agent: Some("a1".into()), full: "Done: two typos fixed".into(), ..Entry::default() });
+        inner.record(Entry { id: "o1".into(), from: "other".into(), agent: Some("a2".into()), full: "Not this chat".into(), ..Entry::default() });
+    }
+    let reply = phone::new_agent(&app, airband_core::engine::NewAgent { from: Some("a1".into()), ..Default::default() }).await;
+    assert!(matches!(reply.effect.as_deref(), Some(airband_core::radio::Effect::Launching(_))), "{}", reply.say);
+    assert!(app.read().log.iter().all(|line| !line.full.contains("tapped Create agent")));
+}
+
 /// His picture for an agent: a JPEG, kept in its folder in memory, listed by version, given back whole, and passed
 /// to another computer byte for byte with the rest of memory. Anything else is refused, and none takes it away.
 #[tokio::test(flavor = "multi_thread")]
