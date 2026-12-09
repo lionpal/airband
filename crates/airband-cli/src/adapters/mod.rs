@@ -79,6 +79,7 @@ pub(crate) struct Harness {
     /// What one of its sessions runs with (model, effort, permission mode), as its own typed records say: what a
     /// take-over carries it on with. Blocks: it may read the tool's files or ask its server.
     pub(crate) ran: Option<fn(&Agent) -> Ran>,
+    pub(crate) access: Option<&'static TerminalAccess>,
     /// Reading previous conversation points and resuming at one.
     pub(crate) history: Option<&'static History>,
     /// For a tool whose sessions can be moved to another of his computers (`airband move`): which files make
@@ -103,10 +104,22 @@ pub(crate) struct Harness {
     pub(crate) row: &'static [&'static str],
 }
 
+/// Permission controls for a thread opened outside the tower.
+pub(crate) struct TerminalAccess {
+    pub(crate) read: fn(&str) -> Option<airband_core::settings::Setting>,
+    pub(crate) set: fn(&str, &str) -> Result<(), String>,
+}
+
+pub(crate) fn terminal_access(agent: &Agent) -> Option<(&'static TerminalAccess, &str)> {
+    let Some(airband_core::agent::Deliver::Harness { name, session }) = &agent.deliver else { return None };
+    if name != &agent.harness || session != &agent.id { return None; }
+    Some((harness(name)?.access?, session))
+}
+
 impl Harness {
     /// A tool known by its id and nothing else: every ability is added to what this returns.
     pub(crate) const fn named(name: &'static str) -> Harness {
-        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, record: None, acp: None, ran: None, history: None, moves: None, commands: None, mcp: None, advice: None, row: &[] }
+        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, record: None, acp: None, ran: None, access: None, history: None, moves: None, commands: None, mcp: None, advice: None, row: &[] }
     }
 }
 
