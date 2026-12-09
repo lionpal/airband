@@ -9,12 +9,12 @@ final class NoAgentsUITests: DemoTestCase {
     func testNoAgentsLeadsToNewAgentAndKeepsTheMicrophone() {
         launch(["-airband.devEmptyDemo", "YES"])
         XCTAssert(newAgent.waitForExistence(timeout: 20), "no way to start an agent on a computer with none")
-        XCTAssert(app.staticTexts["Start an agent and talk to it hands-free."].exists, "the line over the button is missing")
+        XCTAssert(app.staticTexts["Start a chat and talk to it hands-free."].exists, "the line over the button is missing")
         // the microphone is there and can be tapped: what he says can start one too
         let mic = app.buttons["mic"]
         XCTAssert(mic.exists && mic.isEnabled, "the microphone is missing or turned off with no agents")
         newAgent.tap()
-        XCTAssert(app.navigationBars["New agent"].waitForExistence(timeout: 10), "the button did not open New agent")
+        XCTAssert(app.navigationBars["New chat"].waitForExistence(timeout: 10), "the button did not open New chat")
     }
 
     func testNoAgentsHintSaysWhatToSay() {

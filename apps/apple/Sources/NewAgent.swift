@@ -114,7 +114,7 @@ struct NewAgentSheet: View {
             }
             .formStyle(.grouped).scrollContentBackground(.hidden).background(Palette.ground.ignoresSafeArea())
             .safeAreaInset(edge: .bottom, spacing: 0) { startButton }
-            .navigationTitle("New agent").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(helper ? "New agent" : "New chat").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.foregroundStyle(Palette.soft) } }
             #if os(iOS)
             .toolbarBackground(Palette.ground, for: .navigationBar)

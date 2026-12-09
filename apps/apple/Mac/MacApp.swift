@@ -92,7 +92,7 @@ struct MacCommands: Commands {
                 .disabled(!model.paired)
         }
         CommandGroup(replacing: .newItem) {
-            Button("New Agent") { actions?.newAgent() }
+            Button("New Chat") { actions?.newAgent() }
                 .keyboardShortcut("n")
                 .disabled(actions == nil || !model.paired)
         }

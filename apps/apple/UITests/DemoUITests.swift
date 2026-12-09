@@ -308,7 +308,7 @@ final class AgentChipUITests: DemoTestCase {
         let back = app.buttons["All teams"]
         XCTAssert(back.waitForExistence(timeout: 5), "no way back to all the teams")
         XCTAssertEqual(menu.frame.midY, back.frame.midY, accuracy: 6, "the menu is not in the row of the team's agents: \(menu.frame) \(back.frame)")
-        let new = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New agent in'")).firstMatch
+        let new = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New chat in'")).firstMatch
         XCTAssert(new.exists, "the row has no new agent button")
         XCTAssertEqual(new.frame.midY, back.frame.midY, accuracy: 6, "the new agent button is not in the row")
         XCTAssertGreaterThan(new.frame.minX, menu.frame.maxX, "the new agent button is not at the row's end")
@@ -451,7 +451,7 @@ final class TeamMenuUITests: DemoTestCase {
         let rename = app.buttons["Rename team"]
         XCTAssert(rename.waitForExistence(timeout: 5), "the menu has no Rename team")
         XCTAssert(app.buttons["Color"].exists, "the menu has no Color")
-        XCTAssert(app.buttons["New agent"].exists, "the menu has no New agent")
+        XCTAssert(app.buttons["New chat"].exists, "the menu has no New chat")
         rename.tap()
         let alert = app.alerts["Rename team"]
         let field = alert.textFields.firstMatch
@@ -1078,7 +1078,7 @@ final class NewAgentDefaultsUITests: DemoTestCase {
 }
 
 final class NewAgentCardUITests: DemoTestCase {
-    private var card: XCUIElement { app.navigationBars["New agent"] }
+    private var card: XCUIElement { app.navigationBars["New chat"] }
     private var start: XCUIElement { app.buttons["new-agent-start"] }
     /// The agent whose chat was showing when the card opened, as its menu is labeled.
     private var shown = ""
@@ -1088,13 +1088,13 @@ final class NewAgentCardUITests: DemoTestCase {
     /// On the chat of one of the demo shop's agents: its team's + tapped. Answers with the team's name.
     @discardableResult private func openFromTeam() -> String {
         launch(["-airband.devLook", "demo-shop-1"])
-        let plus = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New agent in '")).firstMatch
+        let plus = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New chat in '")).firstMatch
         XCTAssert(plus.waitForExistence(timeout: 20), "the team has no + for a new agent")
-        let team = String(plus.label.dropFirst("New agent in ".count))
+        let team = String(plus.label.dropFirst("New chat in ".count))
         let menu = app.buttons["agent menu"]
         shown = menu.waitForExistence(timeout: 5) ? menu.label : ""
         plus.tap()
-        XCTAssert(card.waitForExistence(timeout: 10), "the + did not open the New agent card")
+        XCTAssert(card.waitForExistence(timeout: 10), "the + did not open the New chat card")
         return team
     }
 
@@ -1145,7 +1145,7 @@ final class NewAgentCardUITests: DemoTestCase {
 
     func testCancelStartsNothing() {
         openFromTeam()
-        app.navigationBars["New agent"].buttons["Cancel"].tap()
+        app.navigationBars["New chat"].buttons["Cancel"].tap()
         XCTAssert(until(5) { !self.card.exists }, "Cancel did not close the card")
         XCTAssert(steady(5) { !self.refused.exists }, "Cancel started an agent")
     }
