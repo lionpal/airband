@@ -84,6 +84,15 @@ pub(super) async fn agent_caller(State(app): State<Arc<App>>, Sent(caller): Sent
     Ok(Json(super::super::peers::sender(&app.read(), &caller).is_some()))
 }
 
+/// Whether the session asking is one the tower runs itself, or one an agent defined in memory runs in.
+pub(super) async fn agent_managed(State(app): State<Arc<App>>, Sent(caller): Sent<agent::at::Managed>) -> Answer<agent::at::Managed> {
+    let inner = app.read();
+    let managed = super::super::peers::sender(&inner, &caller).is_some_and(|(id, ..)| {
+        inner.defined_as.contains_key(id.as_str()) || inner.find(&id).is_some_and(|s| s.agent.deliver == Some(airband_core::agent::Deliver::Held))
+    });
+    Ok(Json(managed))
+}
+
 /// This computer and his other computers, and their agents.
 pub(super) async fn agent_peers(State(app): State<Arc<App>>) -> Answer<agent::at::Peers> {
     Ok(Json(super::super::peers::list(&app, None).await))

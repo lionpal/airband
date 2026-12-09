@@ -269,6 +269,7 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::RemoveClient, _, _>(r, client_remove);
     let r = serve::<agent::at::Send, _, _>(r, agent_send);
     let r = serve::<agent::at::Caller, _, _>(r, agent_caller);
+    let r = serve::<agent::at::Managed, _, _>(r, agent_managed);
     let r = serve::<agent::at::Peers, _, _>(r, agent_peers);
     let r = serve::<agent::at::Agents, _, _>(r, agent_agents);
     let r = serve::<agent::at::Move, _, _>(r, agent_move);

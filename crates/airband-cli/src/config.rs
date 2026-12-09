@@ -110,6 +110,11 @@ pub(crate) struct Config {
     /// `airband peers move on|off`, or his switch on the phone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) peers_move: bool,
+    /// Whether a coding session he opened himself is given airband's tools (sending him files, and reaching his
+    /// other agents while messages between computers are on): on unless he turns it off ([`SESSION_TOOLS`]).
+    /// Agents airband runs, and those an agent defined in memory runs in, always have them.
+    #[serde(default = "session_tools_default", skip_serializing_if = "is_session_tools_default")]
+    pub(crate) session_tools: bool,
     /// His defaults for new agents airband starts, the same on each of his computers (`airband_core::defaults`):
     /// chosen on his phone or a client, and passed between his computers, the newest of each winning. Never
     /// written to a tool's own settings: a new agent is started with them (`tower::defaults`).
@@ -610,4 +615,13 @@ mod tests {
         cfg.keep_key("other", "third".into());
         assert_eq!((cfg.key_of("maker").as_deref(), cfg.key_of("other").as_deref()), (Some("second"), Some("third")));
     }
+}
+
+/// Whether his own coding sessions get airband's tools when he has not said: the one place to change it.
+pub(crate) const SESSION_TOOLS: bool = true;
+fn session_tools_default() -> bool {
+    SESSION_TOOLS
+}
+fn is_session_tools_default(on: &bool) -> bool {
+    *on == SESSION_TOOLS
 }

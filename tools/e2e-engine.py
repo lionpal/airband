@@ -102,7 +102,7 @@ with Suite("engine") as s:
 
     with s.section("an agent written into memory runs only once the user allows it"):
         tools, _ = mcp(tower, "shopper")
-        s.check("the engine's tools are listed while it is on", {"engine", "run_agent", "publish_event", "recall", "ask_user", "get_answer"} <= set(tools), tools)
+        s.check("a session he opened himself is given sending him files and none of the engine's tools", "send_to_user" in tools and not {"engine", "set_worker", "ask_user"} & set(tools), tools)
         write(tower, "agents/inbox.md", f'+++\nname = "inbox"\nsession = "{callsign}"\nharness = "stand-in"\n[[when]]\nat = "{soon(25)}"\ngate = "echo 2 new; exit 0"\nprompt = "Draft replies."\n+++\nYou answer the shop\'s inbox.\n')
         s.must("it waits on the user", until(lambda: agent(tower, "inbox").get("state") == "asking"), engine(tower))
         c = until(lambda: card(tower, '"inbox"'))
@@ -116,6 +116,8 @@ with Suite("engine") as s:
         done = until(lambda: next((r for r in runs_of(tower, "inbox") if r["state"] == "done"), None))
         s.check("the run is done when its turn ends, with what the agent said", done and (done.get("said") or "").startswith("Done:"), runs_of(tower, "inbox"))
         s.check("and it is an event, run.done", until(lambda: any(e["topic"] == "run.done" and e["from"].endswith("/inbox") for e in engine(tower).get("events", []))))
+        tools, _ = mcp(tower, "shopper")
+        s.check("the session an agent defined in memory runs in is given the engine's tools", {"engine", "run_agent", "set_worker", "publish_event", "recall", "ask_user", "get_answer"} <= set(tools), tools)
 
     with s.section("a gate that finds nothing wakes nobody"):
         write(tower, "agents/quiet.md", f'+++\nname = "quiet"\nsession = "{callsign}"\n[[when]]\nat = "{soon(5)}"\ngate = "exit 1"\n+++\nNever told.\n')
