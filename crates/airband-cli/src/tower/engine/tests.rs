@@ -666,7 +666,7 @@ async fn new_agent_on_the_tool_he_picked_starts_that_tool_and_opens_by_proposing
         "launcher": "usual",
         "launchers": {
             "usual": { "harness": "usual-tool", "argv": ["false"] },
-            "chosen": { "harness": "chosen-tool", "argv": ["sh", "-c", "case \"$1\" in *'open by asking which project'*) exit 0;; *) exit 1;; esac", "sh", "{task}"] }
+            "chosen": { "harness": "chosen-tool", "argv": ["sh", "-c", "case \"$1\" in *'Not every agent is for a project'*) exit 0;; *) exit 1;; esac", "sh", "{task}"] }
         }
     }));
     let reply = phone::new_agent(&app, airband_core::engine::NewAgent { tool: Some("chosen-tool".into()), ..Default::default() }).await;
@@ -674,13 +674,13 @@ async fn new_agent_on_the_tool_he_picked_starts_that_tool_and_opens_by_proposing
 }
 
 /// New agent: Agent Builder is told the agents he already has, and that the folder it runs in is no project, so
-/// it asks which project first rather than taking one from the memory folder.
+/// it asks what the agent is for first, a project or not, rather than guessing from the memory folder.
 #[cfg(unix)]
 #[tokio::test]
-async fn new_agent_tells_agent_builder_his_agents_and_to_ask_which_project() {
+async fn new_agent_tells_agent_builder_his_agents_and_to_ask_what_it_is_for() {
     let (app, _) = tower("builder-knows", serde_json::json!({
         "launcher": "helper",
-        "launchers": { "helper": { "harness": "test", "argv": ["sh", "-c", "case \"$1\" in *'not a project of theirs'*'Their projects'*'- lead'*'open by asking which project'*) exit 0;; *) exit 1;; esac", "sh", "{task}"] } }
+        "launchers": { "helper": { "harness": "test", "argv": ["sh", "-c", "case \"$1\" in *'not a project of theirs'*'Their projects'*'- lead'*'Not every agent is for a project'*) exit 0;; *) exit 1;; esac", "sh", "{task}"] } }
     }));
     write(&app, "agents/lead.md", &file("lead", "keep", "", "You watch research.")).await;
     let reply = phone::new_agent(&app, airband_core::engine::NewAgent::default()).await;

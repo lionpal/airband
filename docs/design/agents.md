@@ -56,8 +56,11 @@ is just an agent whose charter says it oversees others. There can be several.
 New agent on the Agents page (Apple and Android) starts Agent Builder: a new session of the user's own coding
 tool, in the memory folder, told how to help them hand off one piece of ongoing work (`tower/engine/builder.md`).
 It is told their projects (the folders their tools worked in, newest first) and the agents they already
-have, and asks which project first, with those as choices, unless what they said or the chat names it: the
-memory folder it runs in is never taken for a project.
+have, and opens by asking what to take off their hands, with a few choices across their projects and the rest
+of what their tools reach (email, calendar, an account they run), unless what they said or the chat makes it
+clear. Not every agent is for a project: one works in a project's folder only when its job is in those files;
+any other works in its own memory folder. The memory folder Agent Builder runs in is never taken for what an
+agent is for.
 Under its Start button one line says what it is, "A new session of Claude Code on Mac mini · Opus · Bypass",
 since it is a new session of their tool with its permissions; Change there shows the computer, the tool and its
 settings to pick, and the default is their usual for each. The phone opens its chat when it starts. It looks

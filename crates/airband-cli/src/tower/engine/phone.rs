@@ -127,13 +127,14 @@ pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engin
 }
 
 /// What Agent Builder is told when he tapped New agent and said nothing yet.
-const OPENING: &str = "\nThe user has not said anything yet. Unless they have only one project, open by asking which project the \
-agent is for, with their projects above as the choices (ask_user, the most recent first, at most four, and a choice of their own \
-words), and nothing else in that message. Then look in that project and propose.";
+const OPENING: &str = "\nThe user has not said anything yet. Look briefly at what you can reach, then open by asking what they'd \
+like taken off their hands, as three or four choices of a few words each (ask_user, with a choice of their own words): ongoing work \
+in their projects where an agent would help, and things outside code that their tools can reach, such as their email, calendar or \
+an account they run. Not every agent is for a project. Nothing else in that message.";
 
 /// The user's projects (the folders their coding tools have worked in, newest first) and the agents they already
-/// have, for Agent Builder: it asks which project rather than guessing one, and gives work to an agent that does
-/// it already. The memory folder it runs in is not one of them.
+/// have, for Agent Builder: it asks what the agent is for rather than guessing from where it runs, and gives work
+/// to an agent that does it already. The memory folder it runs in is not one of them.
 fn what_they_have(app: &Arc<App>, memory: &std::path::Path) -> String {
     let worked = app.worked();
     let memory = memory.to_string_lossy();
@@ -146,10 +147,11 @@ fn what_they_have(app: &Arc<App>, memory: &std::path::Path) -> String {
         let under = a.reports_to.as_deref().map(|lead| format!(", works for {lead}")).unwrap_or_default();
         format!("- {}{under}: {}", a.name, a.purpose.as_deref().unwrap_or("no purpose written"))
     }).collect());
-    let projects = if projects.is_empty() { "- none found: ask which folder".to_string() } else { projects.join("\n") };
+    let projects = if projects.is_empty() { "- none found".to_string() } else { projects.join("\n") };
     let agents = if agents.is_empty() { "- none yet".to_string() } else { agents.join("\n") };
-    format!("\nThis folder is airband's memory, not a project of theirs: never take a project from what is in it.\n\
-Their projects, newest first:\n{projects}\n\
+    format!("\nThis folder is airband's memory, not a project of theirs: never take what an agent is for from what is in it.\n\
+Their projects, newest first (an agent works in one only when its job is in that folder's files; any other agent, for their \
+personal life or anything else, works in its own memory folder):\n{projects}\n\
 Agents they already have (don't make one that does the same work; offer to give it to that one instead):\n{agents}\n")
 }
 
