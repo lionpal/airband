@@ -13,6 +13,8 @@ struct NewAgentSheet: View {
     /// The team it was opened from, by its room id: the agent joins it where it works, unless he picks elsewhere.
     let room: String?
     var helper = false
+    /// Agent Builder's tool, computer and settings shown one by one, to change: closed until he taps Change.
+    @State private var customizing = false
     @State private var available: [CodingTool] = []
     @State private var settingsReady = false
     private var tools: [CodingTool] { helper ? available : model.usedTools }
@@ -72,8 +74,12 @@ struct NewAgentSheet: View {
         NavigationStack(path: $path) {
             Form {
                 if helper {
-                    Section { Text("Start a helper called Airband using your coding tool and its permissions on this computer. In chat, Airband will ask what you want your new agent to do.") }
+                    Section {
+                        Text("Agent Builder helps you hand off work that keeps going. Tell it what you'd like done; it suggests, checks it can work, and puts the new agent on a card for you to allow.")
+                            .listRowBackground(Palette.card)
+                    }
                 }
+                if !helper || customizing {
                 Section {
                     link(.computer, "Computer", value: model.view.stations.first { $0.id == computer }?.name, id: "new-agent-computer")
                     if !tools.isEmpty {
@@ -98,13 +104,14 @@ struct NewAgentSheet: View {
                         }
                     }
                 }
+                }
                 if let wrong {
                     Section { Text(wrong).foregroundStyle(.red).listRowBackground(Palette.card) }
                 }
             }
             .formStyle(.grouped).scrollContentBackground(.hidden).background(Palette.ground.ignoresSafeArea())
             .safeAreaInset(edge: .bottom, spacing: 0) { startButton }
-            .navigationTitle(helper ? "Start Airband" : "New agent").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("New agent").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.foregroundStyle(Palette.soft) } }
             #if os(iOS)
             .toolbarBackground(Palette.ground, for: .navigationBar)
@@ -143,13 +150,30 @@ struct NewAgentSheet: View {
         .accessibilityIdentifier(id).accessibilityValue(value ?? "")
     }
 
+    /// Where Agent Builder runs, in one line: "Claude Code on Mac mini · Opus · Bypass".
+    private var runsOn: String {
+        let place = [tools.first { $0.id == tool }?.name, model.view.stations.first { $0.id == computer }?.name].compactMap { $0 }
+        let head = place.count == 2 ? "\(place[0]) on \(place[1])" : place.joined()
+        let values = settings.compactMap { chosen(in: $0) }.filter { !$0.isEmpty }
+        return ([head] + values).filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
+    }
+
     private var startButton: some View {
-        Button(action: start) {
-            Text(starting ? "Starting\u{2026}" : (helper ? "Start Airband" : "Start")).font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(Palette.ground).frame(maxWidth: 520, minHeight: 56).frame(maxWidth: .infinity)
-                .background(Palette.ink.opacity(ready || starting ? 1 : 0.35), in: RoundedRectangle(cornerRadius: 18))
+        VStack(spacing: 8) {
+            Button(action: start) {
+                Text(starting ? "Starting\u{2026}" : (helper ? "Start Agent Builder" : "Start")).font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(Palette.ground).frame(maxWidth: 520, minHeight: 56).frame(maxWidth: .infinity)
+                    .background(Palette.ink.opacity(ready || starting ? 1 : 0.35), in: RoundedRectangle(cornerRadius: 18))
+            }
+            .buttonStyle(.plain).disabled(!ready).accessibilityIdentifier("new-agent-start")
+            // Agent Builder is a new session of his own coding tool: said under the button, and changed from there
+            if helper && !customizing && !runsOn.isEmpty {
+                HStack(spacing: 6) {
+                    Text("A new session of \(runsOn)").font(.footnote).foregroundStyle(Palette.soft).lineLimit(2)
+                    Button("Change") { customizing = true }.font(.footnote.weight(.medium)).accessibilityIdentifier("new-agent-change")
+                }
+            }
         }
-        .buttonStyle(.plain).disabled(!ready).accessibilityIdentifier("new-agent-start")
         .padding(.horizontal, 20).padding(.vertical, 12).frame(maxWidth: 560).frame(maxWidth: .infinity).background(Palette.ground)
     }
 
@@ -360,13 +384,13 @@ struct NewAgentSheet: View {
         if !tool.isEmpty { lastTool = tool }
         if helper {
             let (station, harness, settings) = (computer, tool, picks)
-            model.ask("Airband did not start.", { try self.model.desk.startNamedAgentChat(computer: station, tool: harness, settings: settings) }) { result, failed in
+            model.ask("Agent Builder did not start.", { try self.model.desk.startNamedAgentChat(computer: station, tool: harness, settings: settings) }) { result, failed in
                 if let failed { (starting, wrong) = (false, failed); return }
                 let chat = result ?? nil
                 dismiss()
                 model.showAgentsPage = false
                 model.look(agent: chat)
-                if chat == nil { model.notice = .warning("Open Airband’s first message to continue.") }
+                if chat == nil { model.notice = .warning("Open Agent Builder’s first message to continue.") }
             }
             return
         }

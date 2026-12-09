@@ -81,11 +81,6 @@ pub(super) async fn phone_agent_new(State(app): State<Arc<App>>, Sent(ask): Sent
     Ok(Json(super::super::engine::phone::new_agent(&app, ask).await))
 }
 
-/// Starts Airband using exactly the coding tool and overrides he chose on the setup screen.
-pub(super) async fn phone_start_helper(State(app): State<Arc<App>>, Sent(start): Sent<at::StartHelper>) -> Answer<at::StartHelper> {
-    Ok(Json(super::super::engine::phone::creation_chat(&app, Default::default(), Some(start)).await))
-}
-
 /// He paused an agent defined in memory, or let it run again.
 pub(super) async fn phone_agent_pause(State(app): State<Arc<App>>, Sent(ask): Sent<at::PauseAgent>) -> Answer<at::PauseAgent> {
     super::super::engine::phone::pause(&app, ask).await.map_err(no)?;

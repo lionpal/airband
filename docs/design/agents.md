@@ -51,19 +51,18 @@ hours..."): the agent the user is talking to drafts the file. Nothing in a new o
 user allows that version on a card on their phone, by its home computer. The card shows the whole file. A lead
 is just an agent whose charter says it oversees others. There can be several.
 
-### Creating a named agent
+### New agent: Agent Builder
 
-From a chat, the user can ask for a new named agent and refer to work in that conversation. The new
-agent gets its own session. Its charter carries the project and responsibility it needs. It reports
-to the user unless they ask for a worker. From the Agents page on Apple and Android, New named agent shows the
-computer, coding tool and its usual settings, including permissions. The user can change them before
-tapping Start Airband. Airband then opens a fresh chat and asks what the new agent should do. The user
-can speak or type. These settings apply to the helper. The resulting named agent has its own charter.
-
-The agent drafting the card looks for the tools that job needs. A server listed in a coding tool's
-settings is a candidate. A small read-only check in the intended environment establishes what it can
-reach. The agent asks about a target or permission when the answer would change the job. A clear
-brief goes straight to the usual Allow card.
+New agent on the Agents page (Apple and Android) starts Agent Builder: a new session of the user's own coding
+tool, in the memory folder, told how to help them hand off one piece of ongoing work (`tower/engine/builder.md`).
+Under its Start button one line says what it is, "A new session of Claude Code on Mac mini · Opus · Bypass",
+since it is a new session of their tool with its permissions; Change there shows the computer, the tool and its
+settings to pick, and the default is their usual for each. The phone opens its chat when it starts. It looks
+before asking, proposes two or three things from what their tools can reach, asks at most three questions,
+checks read-only that the job can work (a connector in a tool's settings is only a hint), and writes the
+agent's file for the usual Allow card. The settings it ran with give the new agent nothing: its card does.
+Agent Builder keeps nothing of its own: what it learns of a project goes into that agent's file and memory
+folder, so one builder can serve several projects. Agents are not offered in the user's other chats unprompted.
 
 ### Kept on by the agent you are talking to
 

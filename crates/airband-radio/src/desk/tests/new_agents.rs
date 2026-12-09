@@ -222,13 +222,13 @@ fn starting_airband_uses_the_reviewed_settings_and_names_the_new_chat() {
     let (computer, _) = tower("laptop");
     computer.makes::<at::RenameAgent>(|ask| {
         assert_eq!(ask.agent.as_str(), "builder");
-        assert_eq!(ask.to, "Airband");
+        assert_eq!(ask.to, "Agent Builder");
         Ok(airband_core::radio::AgentRenamed { callsign: airband_core::routing::Callsign::given("agents", &ask.to).unwrap() })
     });
     let updated = Arc::downgrade(&computer);
-    computer.makes::<at::StartHelper>(move |ask| {
+    computer.makes::<at::NewAgent>(move |ask| {
         updated.upgrade().unwrap().answers::<at::Feed>(&Feed { station: "laptop".into(), roster: vec![entry("builder", "agents")], seq: 2, ..Feed::default() });
-        assert_eq!(ask.tool, "tool");
+        assert_eq!(ask.tool.as_deref(), Some("tool"));
         assert_eq!(ask.settings["mode"].as_deref(), Some("ask"));
         Ok(Reply {
             effect: Some(Box::new(Effect::Launching(Launching { agent: Some("builder".into()), team: "agents".into(), model: None, effort: None, task: true }))),

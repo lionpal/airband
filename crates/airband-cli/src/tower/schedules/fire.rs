@@ -80,7 +80,6 @@ pub(super) fn words(s: &Schedule, run: &str, charter: Option<&str>, events: &[Ev
     if let Some(charter) = charter.map(str::trim).filter(|c| !c.is_empty()) {
         out.push_str(&format!("\n\nYou are {name}. Your charter, from your file in airband's memory ({}):\n{charter}", s.agent_file.as_deref().unwrap_or_default()));
         out.push_str(&format!("\n\n{}", memory_told(name, memory)));
-        out.push_str("\n\nCheck which tools this session can use for this charter. For a required connection, verify access with the smallest relevant read-only check. If access is missing, report what is blocked. Use only the authority in your charter.");
     }
     let asked: Vec<&Event> = events.iter().filter(|e| e.topic == ASKED).collect();
     for part in [Some(s.prompt.trim())].into_iter().flatten().chain(asked.iter().map(|e| e.text.trim())).filter(|p| !p.is_empty()) {

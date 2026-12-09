@@ -20,7 +20,7 @@ struct AgentsPage: View {
             List {
                 Section {
                     if page?.known == true && !model.view.demo {
-                        Button("New named agent") { creating = true }
+                        Button("New agent") { creating = true }
                     }
                     if let page, page.agents.contains(where: { $0.state == .running }) {
                         Button("Pause all") { all(paused: true) }.disabled(working)

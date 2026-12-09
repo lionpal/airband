@@ -481,13 +481,13 @@ pub struct NewAgent {
     /// Change on an agent's card: the agent, by name, the chat is about changing instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change: Option<String>,
-}
-
-/// The tool and overrides the user reviewed before starting the Airband helper.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StartHelper {
-    pub tool: String,
-    #[serde(default)]
+    /// The coding tool the chat runs in, by its harness, when the user picked one other than their usual; nothing
+    /// for their usual. A new session of that tool on that computer, like any other agent airband starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    /// The settings the user changed for it (model, effort, permissions), by id; nothing for their defaults. A
+    /// tower from before these two starts the chat on the user's usual tool and defaults.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub settings: std::collections::BTreeMap<String, Option<String>>,
 }
 

@@ -253,7 +253,7 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
                     close()
                     radio.showAgents(false)
                     radio.look(agent = chat)
-                    if (chat == null) radio.tell("Open Airband’s first message to continue.", NoteLevel.WARNING)
+                    if (chat == null) radio.tell("Open Agent Builder’s first message to continue.", NoteLevel.WARNING)
                 }
             }
             return
@@ -285,7 +285,7 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Palette.ink, modifier = Modifier.size(22.dp))
             }
             val title = when (step) {
-                null -> if (helper) "Start Airband" else "New agent"
+                null -> "New agent"
                 Step.Computer -> "Computer"
                 Step.Tool -> "Coding agent"
                 Step.Folder -> "Folder"
@@ -297,7 +297,7 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
         when (step) {
             null -> {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                    if (helper) Text("Start a helper called Airband using your coding tool and its permissions on this computer. In chat, Airband will ask what you want your new agent to do.", color = Palette.soft)
+                    if (helper) Text("Agent Builder helps you hand off work that keeps going: a new session of your coding tool, with its permissions, on the computer below. Tell it what you'd like done; it suggests, checks it can work, and puts the new agent on a card for you to allow.", color = Palette.soft)
                     FormGroup {
                         val computerName = view.stations.firstOrNull { it.id == computer }?.name
                         CardRow("Computer", computerName) { path.add(Step.Computer) }
@@ -333,7 +333,7 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
                         Modifier.widthIn(max = 520.dp).fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(18.dp))
                             .background(Palette.ink.copy(alpha = if (ready || starting) 1f else 0.35f)).clickable(enabled = ready, onClick = ::start),
                         contentAlignment = Alignment.Center,
-                    ) { Text(if (starting) "Starting…" else if (helper) "Start Airband" else "Start", color = Palette.ground, fontSize = 18.sp, fontWeight = FontWeight.SemiBold) }
+                    ) { Text(if (starting) "Starting…" else if (helper) "Start Agent Builder" else "Start", color = Palette.ground, fontSize = 18.sp, fontWeight = FontWeight.SemiBold) }
                 }
             }
             Step.Computer -> Choices(view.stations.map { Choice(it.id, it.name, picture = it.picture) }, computer) { pick ->

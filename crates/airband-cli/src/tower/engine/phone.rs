@@ -84,13 +84,10 @@ pub(in crate::tower) fn paused_as(body: &str, paused: bool) -> Result<String, St
 /// What the agent that helps the user hand off work is told first: airband's own, the same everywhere.
 const BUILDER: &str = include_str!("builder.md");
 
-/// He tapped New agent: a chat starts, by his usual coding tool and his defaults, in the memory folder, with an
-/// agent told how to help him hand off one piece of ongoing work, and what he said, if anything.
+/// He tapped New agent: a chat starts in the memory folder, a new session of his usual coding tool on his defaults
+/// (or the tool and settings he changed them to), with an agent told how to help him hand off one piece of
+/// ongoing work, and what he said, if anything. Nothing else of his coding tool is touched.
 pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engine::NewAgent) -> airband_core::radio::Reply {
-    creation_chat(app, ask, None).await
-}
-
-pub(in crate::tower) async fn creation_chat(app: &Arc<App>, ask: airband_core::engine::NewAgent, start: Option<airband_core::engine::StartHelper>) -> airband_core::radio::Reply {
     let folder = app.engine.dir();
     if let Err(e) = airband_io::files::make_folder(&folder) {
         return airband_core::radio::Reply { say: format!("The memory folder could not be made: {e}"), ..Default::default() };
@@ -109,12 +106,11 @@ pub(in crate::tower) async fn creation_chat(app: &Arc<App>, ask: airband_core::e
         (Some(change), Some(said)) => format!("{BUILDER}{change}\nThe user said: {said}"),
         (Some(change), None) => format!("{BUILDER}{change}"),
         (None, Some(said)) => format!("{BUILDER}\nThe user said: {said}"),
-        (None, None) => format!("{BUILDER}\nThe user has not said anything yet: introduce yourself as Airband, ask “What would you like your agent to do?” and wait for their brief."),
+        (None, None) => format!("{BUILDER}\nThe user has not said anything yet: start by looking, then greet them with your proposals."),
     };
     let place = crate::tower::teams::Place { name: AGENTS_TEAM.into(), folder: folder.to_string_lossy().into_owned() };
-    let (tool, settings) = start.map(|s| (Some(s.tool), s.settings)).unwrap_or_default();
-    let idea = crate::tower::launch::Idea { tool, settings, project: Some(place.clone()), task, ..Default::default() };
-    let shown = said.unwrap_or(if ask.change.is_some() { "Change named agent" } else { "New named agent" });
+    let idea = crate::tower::launch::Idea { tool: ask.tool.clone(), settings: ask.settings.clone(), project: Some(place.clone()), task, ..Default::default() };
+    let shown = said.unwrap_or(if ask.change.is_some() { "Change an agent" } else { "New agent" });
     match crate::tower::launch::launch_showing(app, &place, &idea, None, shown).await {
         Ok(reply) | Err(reply) => reply,
     }

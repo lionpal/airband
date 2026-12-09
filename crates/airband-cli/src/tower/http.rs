@@ -257,7 +257,6 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::Agents, _, _>(r, phone_agents);
     let r = serve::<at::AgentFile, _, _>(r, phone_agent_file);
     let r = serve::<at::PauseAgent, _, _>(r, phone_agent_pause);
-    let r = serve::<at::StartHelper, _, _>(r, phone_start_helper);
     let r = serve::<at::NewAgent, _, _>(r, phone_agent_new);
     let r = serve::<at::RunAgent, _, _>(r, phone_agent_run);
     let r = serve::<at::AgentAvatar, _, _>(r, phone_agent_avatar);

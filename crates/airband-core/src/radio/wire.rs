@@ -242,7 +242,6 @@ pub mod at {
         /// An agent defined in memory run now, as if a trigger had fired (Run now, on its card).
         RunAgent: Post "/v1/radio/agent/run", Nothing, crate::engine::RunNow => crate::engine::Ran;
         /// A chat with an agent that helps the user hand off one piece of ongoing work.
-        StartHelper: Post "/v1/radio/agent/helper", Nothing, crate::engine::StartHelper => crate::radio::Reply;
         NewAgent: Post "/v1/radio/agent/new", Nothing, crate::engine::NewAgent => crate::radio::Reply;
         /// Added within `airband.radio/9`: every client paired with this computer.
         Clients: Get "/v1/radio/clients", Nothing, Nothing => crate::join::Clients;

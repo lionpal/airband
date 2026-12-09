@@ -123,7 +123,7 @@ internal fun DefinedAgentsDialog(radio: Radio, close: () -> Unit) {
             } else {
                 val view = radio.view
                 if (page?.known == true && view != null && !view.demo) item {
-                    TextButton(onClick = { close(); radio.newAgentAsk = NewAgentAsk(null, helper = true) }) { Text("New named agent") }
+                    TextButton(onClick = { close(); radio.newAgentAsk = NewAgentAsk(null, helper = true) }) { Text("New agent") }
                 }
                 if (agents.isEmpty()) item { Text(if (page?.known == true) "No agents are defined in memory yet." else "Update airband on your computers to see your agents here.") }
                 val pauseAll = agents.any { it.state == DefinedState.RUNNING }
