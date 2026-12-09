@@ -150,7 +150,9 @@ Memory belongs to the agents defined in it, and there is no permission system. A
 `<name>/` (or the folder its charter names), rewriting rather than appending, and its charter can ask for compaction ("keep brief.md under 500
 words"). Every other agent, a worker included, reads memory but does not write it. A worker is an ordinary
 session that does what it is given, on whatever tool and model suits the work. It reports in its answer or with
-an event, and the agent that oversees it decides what is remembered.
+an event, and the agent that oversees it decides what is remembered. So a worker's runs tell it to read memory
+but not write it, and name its lead as the one that keeps what it learned; a lead's runs tell it to keep its memory
+easy to pick up: a short brief saying what matters now and where the rest is, and a file for each subject.
 
 ### Never a secret
 

@@ -72,14 +72,14 @@ pub(super) async fn gate(gate: &Gate, cwd: &str) -> Gated {
 const EVENTS_TOLD: usize = 30;
 const EVENT_TOLD: usize = 600;
 
-/// What the agent is told: what run this is; its charter, when given; what the trigger says; the events it
-/// waited on; and what its gate printed.
-pub(super) fn words(s: &Schedule, run: &str, charter: Option<&str>, events: &[Event], let_go: usize, gated: Option<&str>, memory: &str) -> String {
+/// What the agent is told: what run this is; its charter, when given, and how it keeps memory (a worker, by the
+/// lead it reports to, does not); what the trigger says; the events it waited on; and what its gate printed.
+pub(super) fn words(s: &Schedule, run: &str, charter: Option<&str>, lead: Option<&str>, events: &[Event], let_go: usize, gated: Option<&str>, memory: &str) -> String {
     let name = s.name.split(" · ").next().unwrap_or(&s.name);
     let mut out = format!("[airband: a run of {name}, {}; run {run}]", s.when.said());
     if let Some(charter) = charter.map(str::trim).filter(|c| !c.is_empty()) {
         out.push_str(&format!("\n\nYou are {name}. Your charter, from your file in airband's memory ({}):\n{charter}", s.agent_file.as_deref().unwrap_or_default()));
-        out.push_str(&format!("\n\n{}", memory_told(name, memory)));
+        out.push_str(&format!("\n\n{}", memory_told(name, memory, lead)));
     }
     if !s.prompt.trim().is_empty() {
         out.push_str("\n\n");
@@ -111,11 +111,21 @@ pub(super) fn words(s: &Schedule, run: &str, charter: Option<&str>, events: &[Ev
 /// What an agent defined in memory is told of its memory, with its charter: what it keeps is in airband's memory,
 /// which every computer that may run it has and any coding tool reads, never in its tool's own memory, which
 /// stays on one computer and one tool. Its session may end and another carry on from that folder.
-pub(super) fn memory_told(name: &str, memory: &str) -> String {
+pub(super) fn memory_told(name: &str, memory: &str, lead: Option<&str>) -> String {
+    if let Some(lead) = lead {
+        return format!(
+            "Your memory is airband's memory, the folder {memory}: read what you need there, but don't write it. You \
+             work for {lead}, so say what you did and learned in your answer (or with publish_event), and {lead} decides \
+             what is kept. Your coding tool's own memory stays on this computer and with this tool, so never keep \
+             anything only there."
+        );
+    }
     format!(
         "Your memory is airband's memory, the folder {memory}: keep everything you need to carry on there (your notes, \
          what you decided and why, what you promised, the lessons you learned), in the folder named for you ({name}/) \
-         unless your charter names another, and read it at the start of a run. airband copies it to every computer that \
+         unless your charter names another, and read it at the start of a run. Keep it easy to pick up: a short brief \
+         that says what matters now and where the rest is, and a file for each subject it points to, each rewritten \
+         to what still holds rather than added to at its end. airband copies it to every computer that \
          may run you, and any session that takes over from you reads it: your notes, and the scripts and lists your work \
          needs, up to 10 MB a folder. Never write a secret there (a key, token or password): a file holding one is not copied anywhere, so keep only where to find it (a keychain item, a vault entry, an environment variable's name). Your coding tool's own memory \
          stays on this computer and with this tool, so never keep anything only there."
@@ -200,9 +210,12 @@ pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run, mut events: 
         return save_run(app, end(run, RunState::Skipped, Some("The event no longer addresses this agent.".into()))).await;
     }
     let tell = charter.as_ref().filter(|(_, digest)| new_session || app.schedules.with(|k| s.agent_file.as_ref().and_then(|f| k.told.get(f)) != Some(digest)));
-    let mut words = words(&s, &run.id, tell.map(|(c, _)| c.as_str()), &events, let_go, gated.as_deref(), &app.engine.dir().to_string_lossy());
-    if s.agent_file.is_some() {
-        words.push_str(&not_copied(app, &s.callsign, charter.as_ref().map(|(c, _)| c.as_str())));
+    // a worker's memory is kept by the lead it reports to
+    let lead = app.read().reporting.get(&agent).map(|r| r.lead.clone());
+    let mut words = words(&s, &run.id, tell.map(|(c, _)| c.as_str()), lead.as_deref(), &events, let_go, gated.as_deref(), &app.engine.dir().to_string_lossy());
+    if s.agent_file.is_some() && lead.is_none() {
+        let charter = charter.as_ref().map(|(c, _)| c.as_str());
+        words.push_str(&not_copied(app, &s.callsign, charter));
     }
     let got = if new_session { start_fresh(app, &s, agent, &mut run, &words).await } else { to_its_agent(app, &s, &mut run, &words).await };
     if got.is_ok()
