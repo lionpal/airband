@@ -250,7 +250,7 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
         let mut inner = app.change();
         let (name, team) = match (&agent, &start) {
             (Some(a), _) => (here_name(&inner, a).unwrap_or_default(), inner.find(a).map(|s| s.team.clone())),
-            (None, Some((place, team))) => (format!("a new agent in {}", place.name), Some(team.clone())),
+            (None, Some((place, team))) => (format!("a new chat in {}", place.name), Some(team.clone())),
             (None, None) => (String::new(), None),
         };
         let reader = here_end(&station, &name, agent.as_deref());

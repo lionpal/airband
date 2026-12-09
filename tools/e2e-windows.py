@@ -145,7 +145,7 @@ with Suite("windows") as s:
         s.check("the session saying it holds his words is shown on his line", until(lambda: mine().get("held_there"), 10), mine())
 
     with s.section("An agent the tower runs"):
-        launched = tower.utter("New agent in shop", act={"kind": "launch", "team": project, "task": "say hello to the shop"})
+        launched = tower.utter("New chat in shop", act={"kind": "launch", "team": project, "task": "say hello to the shop"})
         s.check("it is started", ((launched or {}).get("effect") or {}).get("effect") == "launching", launched)
         me = s.must("held on a pipe of its own, and reports in", until(agent, 30), tower.roster())
         s.check("its task reaches it as his words", until(lambda: arrived() == ["say hello to the shop"]), arrived())

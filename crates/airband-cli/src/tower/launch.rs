@@ -316,7 +316,7 @@ pub(super) async fn launch_showing(app: &Arc<App>, place: &Place, idea: &Idea, b
         return match held::start(app, &named, &cwd, started_with, task, &line).await {
             Ok(id) if task.is_empty() => {
                 log(format!("started {} by {named}{with}, held by the tower, with nothing to do yet", short_id(&id)));
-                Ok(launching(format!("A new agent is ready in {project}{with}."), Some(id)))
+                Ok(launching(format!("A new chat is ready in {project}{with}."), Some(id)))
             }
             Ok(id) => {
                 // the task is his words: the log has its length only
@@ -389,7 +389,7 @@ pub(super) fn what_to_do(project: Option<&str>) -> String {
 
 /// Who his words are shown as going to when they start a new agent, before it has a name of its own.
 pub(super) fn launch_label(project: &str) -> String {
-    format!("a new agent in {project}")
+    format!("a new chat in {project}")
 }
 
 /// A new agent was started with a task: the task is written into the chat as his words to it, under the team

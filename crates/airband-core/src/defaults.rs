@@ -229,7 +229,7 @@ pub const UNSET: &str = "Tool\u{2019}s default";
 /// The question put the first time he makes the widest access a tool's default for new agents (`tool`: what the
 /// tool is called), and the button that says yes. Asked once: after his yes it is not asked again.
 pub fn confirm_widest_default(tool: &str) -> (String, &'static str) {
-    (format!("Start every new {tool} agent able to run everything without asking?"), "Allow everything")
+    (format!("Start every new {tool} chat able to run everything without asking?"), "Allow everything")
 }
 
 #[cfg(test)]
