@@ -122,7 +122,16 @@ pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engin
         "New agent"
     });
     match crate::tower::launch::launch_showing(app, &place, &idea, None, crate::tower::launch::LaunchSource::User, shown).await {
-        Ok(reply) | Err(reply) => reply,
+        Ok(reply) => {
+            // a chat that can become the agent it makes (see `agents::becomes`): one airband holds, by its id
+            if let Some(airband_core::radio::Effect::Launching(l)) = reply.effect.as_deref()
+                && let Some(id) = l.agent.clone()
+            {
+                app.db(move |store| drop(store.conn().execute("insert or ignore into builders (agent) values (?1)", [id]))).await;
+            }
+            reply
+        }
+        Err(reply) => reply,
     }
 }
 

@@ -117,3 +117,41 @@ pub(in crate::tower) async fn apply(app: &Arc<App>, ask: ContinueFrom) -> Result
     app.kick.notify_one();
     Ok(Continued { agent: id.into() })
 }
+
+/// Carry a held agent's whole conversation on in a new session that works in `cwd`, for any tool: the
+/// conversation the tower recorded is given to the new session with its first message. It joins the team that
+/// works in `cwd`, and the old chat is archived. Refused, and nothing changed, while it is in the middle of a turn.
+/// The new session's id.
+pub(in crate::tower) async fn relocate(app: &Arc<App>, id: &str, cwd: &str) -> Result<String, String> {
+    let lock = app.reviving.one_at_a_time(id);
+    let _one = lock.lock().await;
+    let (original, mut kept, _) = source(app, id)?;
+    let recorded = recorded::Recorded::read(&app.read(), id).whole();
+    let new = new_id();
+    (kept.id, kept.cwd, kept.session) = (new.clone(), cwd.to_string(), None);
+    let started = spawn(app, &kept, true).await.map_err(|e| e.to_string())?;
+    kept.session = started.session.or(kept.session);
+    let agent = Agent { id: new.clone(), harness: original.harness, cwd: Some(cwd.to_string()), name: None, title: None, pid: None, deliver: Some(Deliver::Held), meta: Default::default() };
+    let registered = {
+        let mut inner = app.change();
+        learn(app, &mut inner, &kept.launcher, started.offers);
+        inner.held.push(kept);
+        let registered = inner.check_in(&agent).is_some();
+        if let Some(s) = inner.session(&new) {
+            s.waiting = true;
+            s.recorded = Some(recorded);
+        }
+        inner.tell();
+        registered
+    };
+    if !registered {
+        end(app, &new).await;
+        return Err("The new conversation could not join its team.".into());
+    }
+    if let Err(why) = archive(app, id, true).await {
+        end_agent(app, &new).await?;
+        return Err(why);
+    }
+    app.kick.notify_one();
+    Ok(new)
+}

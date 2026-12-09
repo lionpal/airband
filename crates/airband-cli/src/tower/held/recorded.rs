@@ -72,6 +72,12 @@ impl Recorded {
         ConversationHistory { revision, points }
     }
 
+    /// All of it, given to the next session with its first message.
+    pub(super) fn whole(mut self) -> Self {
+        self.pending = true;
+        self
+    }
+
     pub(super) fn through(mut self, revision: &str, point: &str) -> Result<Self, String> {
         let picker = self.picker();
         if revision != picker.revision || !picker.points.iter().any(|p| p.id == point) {

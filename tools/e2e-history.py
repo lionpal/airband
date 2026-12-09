@@ -107,3 +107,28 @@ with Suite("history") as suite:
     portable.utter("continue the portable test", to=[child])
     received = until(lambda: capture.read_text() if capture.exists() and "continue the portable test" in capture.read_text() else None)
     suite.check("the custom harness receives only the selected history with the next prompt", received and "earlier portable reply" in received and "later portable reply" not in received, received)
+
+    # Agent Builder becomes the agent it made: allowed, an agent that works in a project carries the whole
+    # conversation on in a session there, under its own name, and the builder's chat is archived.
+    status, built = call("POST", "NewAgent", {})
+    builder = ((built or {}).get("effect") or {}).get("agent")
+    suite.must("New agent opens an Agent Builder chat airband holds", status == 200 and builder, built)
+    portable_ids.add(builder)
+    # started with a task, a session is on the radio once its tool reports in
+    memory = pathlib.Path(portable.home, ".airband", "memory")
+    result = portable.run("report", "--id", builder, "--harness", custom["harness"], "--cwd", str(memory), "said", "the inbox agent is ready to allow")
+    suite.must("the builder says the agent is ready", result.returncode == 0, result.stderr)
+    suite.must("the builder's chat is there", until(lambda: next((a for a in portable.roster() if a["id"] == builder), None)), portable.roster())
+    agent_file = pathlib.Path(portable.home, ".airband", "memory", "agents", "inbox.md")
+    agent_file.parent.mkdir(parents=True, exist_ok=True)
+    agent_file.write_text(f'+++\nname = "inbox"\nsession = "{builder}"\nfolder = "{project}"\n+++\n## Purpose\nAnswer the inbox.\n')
+    card = until(lambda: next((m for m in reversed(portable.messages()) if m.get("options") and '"inbox"' in json.dumps(m)), None))
+    suite.must("its file waits on the user's Allow", card, portable.messages()[-3:])
+    portable.utter("Allow", re=card["id"], act={"kind": "verdict", "allow": True})
+    moved = until(lambda: next((a for a in portable.roster() if a["id"] not in (builder, parent, child) and a.get("held") and "inbox" in json.dumps(a["callsign"])), None), 60)
+    suite.must("the chat carries on in the project's folder under the agent's name", moved, portable.roster())
+    portable_ids.add(moved["id"])
+    suite.check("and the builder's own chat is archived", until(lambda: next((a for a in portable.roster() if a["id"] == builder and a.get("archived")), None)), portable.roster())
+    portable.utter("first job for the inbox", to=[moved["id"]])
+    received = until(lambda: capture.read_text() if "first job for the inbox" in capture.read_text() else None)
+    suite.check("the agent is given the whole builder conversation with its first message", received and "the inbox agent is ready to allow" in received, received)

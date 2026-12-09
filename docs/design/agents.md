@@ -67,6 +67,11 @@ settings to pick, and the default is their usual for each. The phone opens its c
 before asking, proposes two or three things from what their tools can reach, asks at most three questions,
 checks read-only that the job can work (a connector in a tool's settings is only a hint), and writes the
 agent's file for the usual Allow card. The settings it ran with give the new agent nothing: its card does.
+Agent Builder becomes the agent it makes. It writes the file with its own chat as the session; once the user
+allows it, the chat takes the agent's name and the agent runs there, with the whole conversation that made it.
+An agent whose work is in a project's folder carries the conversation on in a new session there (the tower's
+record of it, given with the first message, so any coding tool can), which joins that folder's team, and the
+builder's chat is archived. One agent per chat: for a team it becomes the lead, which makes its workers.
 Agent Builder keeps nothing of its own: what it learns of a project goes into that agent's file and memory
 folder, so one builder can serve several projects. Agents are not offered in the user's other chats unprompted.
 

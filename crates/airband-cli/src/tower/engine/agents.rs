@@ -104,6 +104,8 @@ struct Read {
     allowed: HashMap<(String, String), u64>,
     refused: HashSet<(String, String)>,
     bound: HashMap<String, String>,
+    /// The Agent Builder chats that have not yet become the agent they made ([`becomes`]).
+    builders: HashSet<String>,
     /// The body of the version of each agent's file allowed last, by path: (digest, body).
     last_allowed: HashMap<String, (String, String)>,
     /// Each agent's picture in memory (`<name>/avatar.jpg`), and its version.
@@ -144,7 +146,9 @@ fn read_all(store: &Store) -> Read {
     };
     let purposes = store.conn().prepare("select digest, sentence from agent_purposes").ok()
         .and_then(|mut q| q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).ok().map(|rows| rows.flatten().collect())).unwrap_or_default();
-    Read { purposes, docs: memory::under(store, AGENTS_FOLDER), allowed, refused, bound, avatars, last_allowed }
+    let builders = store.conn().prepare("select agent from builders").ok()
+        .and_then(|mut q| q.query_map([], |r| r.get(0)).ok().map(|rows| rows.flatten().collect())).unwrap_or_default();
+    Read { purposes, docs: memory::under(store, AGENTS_FOLDER), allowed, refused, bound, builders, avatars, last_allowed }
 }
 
 /// The version of an agent's file allowed last, kept here: what runs while a change to it waits on his Allow.
@@ -154,6 +158,62 @@ async fn keep_allowed_body(app: &Arc<App>, path: &str, digest: &str, body: &str)
         "insert or replace into allowed_body(path,digest,body) select path,digest,body from memory where path=?1 and digest=?2 and body=?3 and gone=0",
         params![path, digest, body]))).await;
 }
+
+/// An Agent Builder chat becomes the agent it made, once he allows that agent's file and the file names the chat
+/// as its session: the chat is called by the agent's name, and the agent runs in it from then on. An agent whose
+/// work is in another folder (a project) carries the whole conversation on in a session that works there, which
+/// joins that folder's team; the old chat is archived. Done once, as soon as the chat has finished its turn.
+async fn becomes(app: &Arc<App>, chat: &str, name: &str, key: &str, folder: Option<&str>) {
+    let (app2, chat, name, key) = (app.clone(), chat.to_string(), name.to_string(), key.to_string());
+    let folder = folder.map(String::from);
+    // off the list first, so the next look does not start this again
+    let done = chat.clone();
+    app.db(move |store| drop(store.conn().execute("delete from builders where agent = ?1", [done]))).await;
+    app.tasks.now("an Agent Builder chat becomes its agent", async move {
+        let app = app2;
+        let cwd = folder.as_deref().map(|f| folder_of(&app, Some(f))).transpose().unwrap_or(None);
+        let here = app.read().find(&chat).and_then(|s| s.agent.cwd.clone());
+        let same = |a: &str, b: &str| airband_io::files::real_path(Path::new(a)).ok() == airband_io::files::real_path(Path::new(b)).ok() || a.trim_end_matches('/') == b.trim_end_matches('/');
+        let id = match (cwd, here) {
+            (Some(cwd), Some(here)) if !same(&cwd, &here) => {
+                let mut moved = Err(String::new());
+                // it is usually still telling him the agent is ready: moved once that turn is over
+                for _ in 0..BECOME_TRIES {
+                    moved = crate::tower::held::history::relocate(&app, &chat, &cwd).await;
+                    if !moved.as_ref().is_err_and(|why| why.starts_with(BUSY)) {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_secs(BECOME_WAIT_SECS)).await;
+                }
+                match moved {
+                    Ok(new) => {
+                        bind(&app, &key, &new).await;
+                        new
+                    }
+                    Err(why) => {
+                        log(format!("{name} runs in its Agent Builder chat, which could not move to {cwd}: {why}"));
+                        chat
+                    }
+                }
+            }
+            _ => chat,
+        };
+        {
+            let mut inner = app.change();
+            if let Err(why) = inner.rename_agent(&id, &name) {
+                log(format!("the chat that made {name} keeps its name: {why}"));
+            }
+            inner.tell();
+        }
+        changed(&app);
+    });
+}
+
+/// How many times, and how far apart, an Agent Builder chat still in its turn is tried again ([`becomes`]).
+const BECOME_TRIES: u32 = 120;
+const BECOME_WAIT_SECS: u64 = 5;
+/// How a held agent refuses to move while it is in the middle of a turn.
+const BUSY: &str = "Wait for this agent to finish its turn";
 
 /// The agent on the radio an agent defined in memory runs in, from now on.
 pub(in crate::tower) async fn bind(app: &Arc<App>, name: &str, agent: &str) {
@@ -356,6 +416,9 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
                 if let Some(a) = agent.as_deref().filter(|a| seen.bound.get(&key).map(String::as_str) != Some(*a)) {
                     bind(app, &key, a).await;
                 }
+                if let Some(a) = agent.as_deref().filter(|a| seen.builders.contains(*a)) {
+                    becomes(app, a, &entry.name, &key, head.folder.as_deref()).await;
+                }
                 held.insert(entry.name.clone());
                 entry.state = AgentState::Here;
                 entry.agent = agent;
@@ -401,10 +464,14 @@ fn triggers(app: &App, doc: &airband_core::engine::Doc, head: &AgentHead, bound:
         "fresh" => None,
         "keep" | "" => bound.get(&name).cloned(),
         callsign => {
-            // the session the file names, or, once that has ended, the same session carried on: never another one
-            // this agent ran in before (under `keep`, or another name)
-            let found = app.read().sessions.iter().find(|s| s.callsign.text() == callsign || s.agent.id.as_str() == callsign).map(|s| s.agent.id.clone());
-            Some(found.or_else(|| bound.get(&bound_key(&name, Some(callsign))).cloned()).ok_or_else(|| format!("no agent called {callsign} is on the radio here"))?)
+            // the session it already runs in under this name while that is on the radio (renamed since, as an Agent
+            // Builder chat that became it is), else the session the file names, or, once that has ended, the same
+            // session carried on: never another one this agent ran in before (under `keep`, or another name)
+            let key = bound_key(&name, Some(callsign));
+            let inner = app.read();
+            let kept = bound.get(&key).filter(|id| inner.find(id).is_some_and(|s| !s.archived)).cloned();
+            let found = || inner.sessions.iter().find(|s| s.callsign.text() == callsign || s.agent.id.as_str() == callsign).map(|s| s.agent.id.clone());
+            Some(kept.or_else(found).or_else(|| bound.get(&key).cloned()).ok_or_else(|| format!("no agent called {callsign} is on the radio here"))?)
         }
     };
     let harness = head.harness.clone().filter(|h| !h.trim().is_empty()).unwrap_or_else(usual_harness);

@@ -673,6 +673,25 @@ async fn new_agent_on_the_tool_he_picked_starts_that_tool_and_opens_by_proposing
     assert!(matches!(reply.effect.as_deref(), Some(airband_core::radio::Effect::Launching(_))), "{}", reply.say);
 }
 
+/// An Agent Builder chat becomes the agent it made once he allows it: the chat is called by the agent's name, and
+/// the agent runs in it still, though its file names the chat by the name it had.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_builder_chat_becomes_the_agent_it_made() {
+    let (app, _) = tower("builder-becomes", serde_json::json!({}));
+    let callsign = agent(&app, "b1");
+    let cwd = app.read().find("b1").and_then(|s| s.agent.cwd.clone()).unwrap();
+    app.db(|store| drop(store.conn().execute("insert into builders (agent) values ('b1')", []))).await;
+    write(&app, "agents/inbox.md", &file("inbox", &callsign, &format!("folder = {cwd:?}\n"), "You answer the inbox.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "inbox", AgentState::Here).await;
+    until(|| app.read().find("b1").map(|s| s.callsign.text()).filter(|c| c.ends_with("inbox"))).await;
+    let left = app.db(|store| store.conn().query_row("select count(*) from builders", [], |r| r.get::<_, i64>(0)).unwrap()).await;
+    assert_eq!(left, 0, "it becomes an agent once");
+    // looked at again after the rename: it still runs in that chat
+    tick(&app).await;
+    assert_eq!(state_of(&app, "inbox").await.agent.as_deref(), Some("b1"));
+}
+
 /// New agent: Agent Builder is told the agents he already has, and that the folder it runs in is no project, so
 /// it asks what the agent is for first, a project or not, rather than guessing from the memory folder.
 #[cfg(unix)]

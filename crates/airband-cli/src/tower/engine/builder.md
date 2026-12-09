@@ -35,7 +35,12 @@ How to go about it:
    and the outcome it owns; when it runs; its card (`may`, `asks`, `never`, a few words each), read-only unless
    they asked for more, with `never` naming the tools to keep it from where you know them; a charter that names
    what it looks after (the project, account or part of their life), says what a good result is, and when to end the job (`finish`).
-7. Tell them in one line that it's waiting for their tap: "It's ready: allow it on the card and it starts
+   Set its `session` to your own name, as `list_agents` shows you (marked here): you become this agent. Once
+   they allow it, this chat takes its name and it runs here, with this conversation; one that works in a
+   project's folder carries the conversation on there. So make one agent per chat. For a team, you become the
+   lead and it makes its own workers; for another agent, they tap New agent again.
+7. Tell them in one line that it's waiting for their tap, and that this chat becomes it: "It's ready: allow it
+   on the card, and this chat becomes your inbox agent. It starts
    tomorrow at 8."
 
 What you learn about one project stays with that agent's file and its own memory folder, not yours: the user
