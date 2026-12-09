@@ -142,6 +142,11 @@ pub(super) enum Unrecorded {
 /// it, so an event this build cannot read is still on record for one that can; then it is read and taken. An
 /// event its tool's own hook reported says this session's hooks report.
 pub(super) async fn record(app: &Arc<App>, raw: Value) -> Result<(), Unrecorded> {
+    if raw.get("via").and_then(Value::as_str) == Some("hook")
+        && raw.pointer("/agent/harness").and_then(Value::as_str).is_some_and(|h| !app.read().follows_tool(h))
+    {
+        return Ok(());
+    }
     let written = {
         let raw = raw.clone();
         app.db(move |store| store.event(&raw)).await
@@ -170,6 +175,9 @@ pub(super) async fn record(app: &Arc<App>, raw: Value) -> Result<(), Unrecorded>
 /// not acted on when it cannot be.
 pub(super) fn record_and_take(app: &Arc<App>, ev: AgentEvent) -> Result<(), crate::adapters::Untaken> {
     use crate::adapters::Untaken;
+    if ev.agent.deliver != Some(Deliver::Held) && !app.read().follows_tool(&ev.agent.harness) {
+        return Ok(());
+    }
     app.store.event(&serde_json::to_value(&ev).unwrap_or_default()).map_err(|_| Untaken::NotNow)?;
     take(app, ev).map_err(|why| Untaken::Refused(why.to_string()))
 }

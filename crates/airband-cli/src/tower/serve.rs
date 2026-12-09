@@ -275,6 +275,7 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
     inner.numbers_from_before();
     inner.counted_before(seq, rev);
     inner.log_id = store.log_id()?;
+    inner.remove_unselected_sessions();
     inner.teams_at_start(&cfg.projects);
     inner.links = links::Book::settled(saved.links);
     let looked = Looked::now(&inner);
@@ -308,6 +309,7 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
 /// open now is found by one look for all of them.
 fn watch_tools(app: &Arc<App>) {
     let (watched, runtime) = (app.clone(), tokio::runtime::Handle::current());
+    let following = watched.clone();
     let app = watched.clone();
     let tower = move || {
         let (taking, runtime, holding, having) = (app.clone(), runtime.clone(), app.clone(), app.clone());
@@ -329,13 +331,14 @@ fn watch_tools(app: &Arc<App>) {
     };
     crate::adapters::watch_all(&tower);
     let open_sessions = tower();
-    watched.tasks.once("open sessions", move || crate::adapters::find_all(open_sessions));
+    watched.tasks.once("open sessions", move || crate::adapters::find_all(open_sessions, |name| following.read().follows_tool(name)));
 }
 
 /// A session its tool lists as open: checked in as any agent is, and marked as listed (and, when it is new to the
 /// tower and doing nothing, as waiting for him rather than working).
 fn found(app: &Arc<App>, agent: Agent, idle: bool) -> bool {
     let id = agent.id.clone();
+    if !app.read().follows_tool(&agent.harness) { return false; }
     let new = app.read().find(&id).is_none();
     let event = AgentEvent::new(agent, Event::Checkin);
     if intake::record_and_take(app, event).is_err() {
@@ -357,7 +360,7 @@ fn found(app: &Arc<App>, agent: Agent, idle: bool) -> bool {
 /// of them by name.
 fn read_worked_folders(app: &App) {
     // their records are read, and each folder made real, with nothing held
-    let worked = crate::adapters::worked_all();
+    let worked = crate::adapters::worked_all(|name| app.read().follows_tool(name));
     let disk = app.read().disk.clone();
     worked.iter().for_each(|(folder, ..)| drop(disk.real(folder)));
     *crate::lock::held(&app.worked) = worked;

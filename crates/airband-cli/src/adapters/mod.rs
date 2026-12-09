@@ -523,9 +523,9 @@ pub(crate) fn installed(name: &str, hooked: &Hooked, file: &hooks::File, changed
 
 /// `airband install`: set up every harness that can be. One line to say for each, then what each still needs
 /// him to set or change (`Harness::advice`), hooks or not.
-pub(crate) fn install(exe: &std::path::Path) -> Result<Vec<String>, String> {
+pub(crate) fn install(exe: &std::path::Path, tools: &[String]) -> Result<Vec<String>, String> {
     let mut said = Vec::new();
-    for (name, hooked, file) in HARNESSES.iter().filter_map(|h| h.hooks.and_then(|hooked| Some((h.name, hooked, (hooked.file)()?)))) {
+    for (name, hooked, file) in HARNESSES.iter().filter(|h| tools.is_empty() || tools.iter().any(|t| t == h.name)).filter_map(|h| h.hooks.and_then(|hooked| Some((h.name, hooked, (hooked.file)()?)))) {
         said.push(installed(name, hooked, &file, file.install(exe)?));
     }
     said.extend(HARNESSES.iter().filter_map(|h| h.advice.and_then(|advice| advice())));
@@ -588,13 +588,13 @@ pub(crate) fn watch_all(tower: impl Fn() -> Tower) {
 /// session its tool lists that the tower does not have is put on the radio, and one the tool listed before
 /// and lists no longer is signed off. One way for every tool; a tool that cannot say what is open is left
 /// to its own reports. Blocks: run it on a thread of its own.
-pub(crate) fn find_all(tower: Tower) {
+pub(crate) fn find_all(tower: Tower, follows: impl Fn(&str) -> bool) {
     /// How often every tool is asked what is open.
     const FIND_ALL_EVERY: Duration = Duration::from_secs(3);
     // what was last handed to the tower of each session, so that only news is handed over
     let mut told: std::collections::HashMap<String, Value> = Default::default();
     loop {
-        for h in HARNESSES.iter().copied() {
+        for h in HARNESSES.iter().copied().filter(|h| follows(h.name)) {
             if let Some(sessions) = h.sessions {
                 look(h.name, (sessions.open)(&(tower.listed)(h.name)), &tower, &mut told);
             }
@@ -632,9 +632,9 @@ fn look(name: &str, listing: Option<Listing>, tower: &Tower, told: &mut std::col
 
 /// Every folder a coding tool here has had a session in, with the tools that did and when the last one
 /// was, newest first. Folders that are gone are left out. Reads each tool's records: not for a hot path.
-pub(crate) fn worked_all() -> Vec<(String, Vec<String>, u64)> {
+pub(crate) fn worked_all(follows: impl Fn(&str) -> bool) -> Vec<(String, Vec<String>, u64)> {
     let mut all: Vec<(String, Vec<String>, u64)> = Vec::new();
-    for h in HARNESSES.iter().filter(|h| h.sessions.is_some()) {
+    for h in HARNESSES.iter().filter(|h| h.sessions.is_some() && follows(h.name)) {
         for w in h.sessions.map(|s| (s.worked)()).unwrap_or_default() {
             match all.iter_mut().find(|(folder, _, _)| *folder == w.folder) {
                 Some((_, tools, at)) => {

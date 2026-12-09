@@ -27,6 +27,16 @@
 use super::*;
 use rusqlite::{Connection, OptionalExtension, params};
 
+/// Read the phone's existing selection for an install without opening or migrating a running tower's store.
+pub(crate) fn installed_tools(path: &std::path::Path) -> Result<Vec<String>, String> {
+    if !path.try_exists().map_err(|e| e.to_string())? {
+        return Ok(Vec::new());
+    }
+    let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| e.to_string())?;
+    let value = db.query_row("select value from state where key = 'tools'", [], |r| r.get::<_, String>(0)).optional().map_err(|e| e.to_string())?;
+    value.map(|s| serde_json::from_str(&s)).transpose().map(Option::unwrap_or_default).map_err(|e| e.to_string())
+}
+
 pub(crate) struct Store {
     db: Mutex<Connection>,
     /// Beside the database: what could not be written to it, kept until it can be ([`Store::unwritten`]).

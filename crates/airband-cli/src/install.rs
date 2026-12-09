@@ -185,7 +185,8 @@ pub(crate) fn install(at_login: Option<bool>) -> Result<(), String> {
         }
     };
     // each harness that needs something set up on this machine to report to the tower gets it
-    for line in crate::adapters::install(&exe)? {
+    let tools = crate::tower::installed_tools(&config::dir().join("airband.db"))?;
+    for line in crate::adapters::install(&exe, &tools)? {
         println!("{line}");
     }
     // airband's MCP server in each tool's own settings, so its agents can send him files (and, while messages
