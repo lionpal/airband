@@ -318,6 +318,15 @@ fn questions_of(request: &Value) -> Vec<airband_core::agent::Asked> {
     if questions.len() == asked.len() { questions } else { Vec::new() }
 }
 
+/// The same server request represents blocking and asynchronous questions.
+fn question_request(agent: airband_core::agent::Agent, request: &Value, questions: &[airband_core::agent::Asked]) -> Option<airband_core::agent::PermissionAsk> {
+    use airband_core::agent::QuestionBehavior;
+    let params = &request["params"];
+    let mut ask = crate::adapters::leave::asking(agent, "request_user_input", params, questions, crate::adapters::leave::Rest::AtKeyboard)?;
+    ask.question_behavior = params["isBlocking"].as_bool().map(|blocks| if blocks { QuestionBehavior::Blocking } else { QuestionBehavior::Nonblocking });
+    Some(ask)
+}
+
 /// His answers as Codex's server takes them: by each question's id, a list of answers. One it offered is that
 /// label; his own words go as Codex's own screen gives them, a note after the label (here with no label).
 fn answers_reply(request: &Value, answers: &[crate::adapters::Answered]) -> Value {
@@ -395,7 +404,7 @@ fn put_to_him((agent, wanted): (Agent, Waits), asking: std::sync::Arc<std::sync:
         key = request_key(&request, &thread);
         let questions = if request["method"] == USER_INPUT { questions_of(&request) } else { Vec::new() };
         let ask = match request["method"] == USER_INPUT {
-            true => crate::adapters::leave::asking(agent.clone(), "request_user_input", &request["params"], &questions, crate::adapters::leave::Rest::AtKeyboard),
+            true => question_request(agent.clone(), &request, &questions),
             false => leave_of(agent.clone(), &request),
         };
         let Some(ask) = ask else { return Some(crate::adapters::Answer::Unanswered) };
@@ -804,6 +813,19 @@ mod tests {
             { "id": "db", "header": "Database", "question": "Which database?", "isOther": true, "isSecret": false, "options": [{ "label": "Postgres", "description": "Ã¢â‚¬Â¦" }, { "label": "SQLite", "description": "Ã¢â‚¬Â¦" }] },
             { "id": "when", "header": "Timing", "question": "Migrate now?", "isOther": true, "isSecret": false, "options": [{ "label": "Yes", "description": "" }, { "label": "Later", "description": "" }] }
         ] } })
+    }
+
+    #[test]
+    fn a_question_passes_on_whether_the_turn_stops_to_wait_for_it() {
+        use airband_core::agent::QuestionBehavior;
+        let mut request = user_input();
+        let questions = questions_of(&request);
+        let behavior = |r: &Value| question_request(crate::adapters::agent_with("a", "codex"), r, &questions).unwrap().question_behavior;
+        assert_eq!(behavior(&request), Some(QuestionBehavior::Blocking));
+        request["params"]["isBlocking"] = json!(false);
+        assert_eq!(behavior(&request), Some(QuestionBehavior::Nonblocking));
+        request["params"].as_object_mut().unwrap().remove("isBlocking");
+        assert_eq!(behavior(&request), None);
     }
 
     #[test]
