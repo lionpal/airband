@@ -161,7 +161,7 @@ fun AgentMenu(radio: Radio, view: DeskView, menu: DeskAgentMenu, chip: @Composab
             if (menu.history) MenuItem("Rewind conversation", null) { close(); history = true }
             menu.items.forEach { item ->
                 when (item) {
-                    is DeskMenuItem.Stop -> MenuItem(words.stop, Icons.Filled.Stop) { close(); desk.askStop(menu.agent); radio.refresh() }
+                    is DeskMenuItem.Stop -> MenuItem("Stop", Icons.Filled.Stop) { close(); radio.call("It did not stop.") { desk.stopAgent(menu.agent) } }
                     is DeskMenuItem.CreateAgent -> MenuItem(words.createAgent, Icons.Outlined.AutoAwesome) {
                         close()
                         radio.fetch({ desk.createAgentFrom(menu.agent) }) { chat, problem ->

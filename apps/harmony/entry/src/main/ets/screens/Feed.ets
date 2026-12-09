@@ -1,7 +1,7 @@
 // The main screen (FeedView.swift): the header, the teams, the chat and the bar, one under another. The chat runs on
 // under the buttons: they sit over it, and it fades towards the bottom edge.
 import {
-  AgentState, ChatMessage, DeskOutgoing, DeskPin, DeskPoking_Done, DeskPoking_Sending, DeskRoom, DeskTake,
+  takingOverLine, AgentState, ChatMessage, DeskOutgoing, DeskPin, DeskPoking_Done, DeskPoking_Sending, DeskRoom, DeskTake,
   DeskUnreachable_AllAway, DeskUnreachable_SomeAway, DeskMember, DeskView, NoteLevel, OpeningState_Here,
   OpeningState_Gone
 } from '../core/airband_radio';
@@ -515,6 +515,28 @@ struct Below {
   private scrolling: boolean = false;
 
   @Computed
+  get selectedMember(): DeskMember | null {
+    const id = this.view?.focus.agent;
+    return id ? this.radio?.member(id)?.agent ?? null : null;
+  }
+
+  @Builder
+  agentCard(member: DeskMember) {
+    Column({ space: 4 }) {
+      Text(member.agentCard.name).fontFamily(Inter.semibold).fontColor(Palette.ink)
+      Text(member.agentCard.line).fontColor(Palette.soft)
+      if (member.agentCard.purpose) {
+        Text(member.agentCard.purpose).fontColor(Palette.ink)
+      }
+      if (member.state === AgentState.Working && (takingOverLine(member.takingOver) ?? member.doing)) {
+        Text(takingOverLine(member.takingOver) ?? member.doing ?? '').fontColor(Palette.signal)
+      } else if (member.agentCard.lately ?? member.agentCard.workingOn) {
+        Text(member.agentCard.lately ?? member.agentCard.workingOn ?? '').fontColor(Palette.soft)
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(12).backgroundColor(Palette.card).borderRadius(16)
+  }
+
+  @Computed
   get feedRows(): Array<Row_> {
     return this.view === null ? [] : rows(this.view);
   }
@@ -562,7 +584,7 @@ struct Below {
       this.atEnd = at < 0;
       setTimeout(() => {
         if (at >= 0) {
-          this.scroller.scrollToIndex(at, false, ScrollAlign.START);
+          this.scroller.scrollToIndex(at + (this.selectedMember ? 1 : 0), false, ScrollAlign.START);
         } else {
           this.scroller.scrollEdge(Edge.Bottom);
         }
@@ -590,7 +612,7 @@ struct Below {
       if (at >= 0) {
         this.atEnd = false;
         setTimeout(() => {
-          this.scroller.scrollToIndex(at, true, ScrollAlign.CENTER);
+          this.scroller.scrollToIndex(at + (this.selectedMember ? 1 : 0), true, ScrollAlign.CENTER);
         }, 0);
       }
     }
@@ -649,7 +671,7 @@ struct Below {
   goTo(id: string): void {
     const at = this.view!.feed.findIndex((m) => m.id == id);
     if (at >= 0) {
-      this.scroller.scrollToIndex(at, true, ScrollAlign.CENTER);
+      this.scroller.scrollToIndex(at + (this.selectedMember ? 1 : 0), true, ScrollAlign.CENTER);
     }
   }
 
@@ -666,6 +688,9 @@ struct Below {
       }
       if (this.view!.feed.length == 0 && this.view!.sending.length == 0 && this.view!.takes.length == 0) {
         Column() {
+          if (this.selectedMember !== null) {
+            this.agentCard(this.selectedMember)
+          }
           Empty({ radio: this.radio, view: this.view })
         }
         .layoutWeight(1)
@@ -677,7 +702,10 @@ struct Below {
         }
       } else {
         Stack({ alignContent: Alignment.Bottom }) {
-          List({ space: 14, scroller: this.scroller, initialIndex: this.feedRows.length - 1 }) {
+          List({ space: 14, scroller: this.scroller, initialIndex: this.feedRows.length - 1 + (this.selectedMember ? 1 : 0) }) {
+            if (this.selectedMember !== null) {
+              ListItem() { this.agentCard(this.selectedMember) }
+            }
             ForEach(this.feedRows, (r: Row_) => {
               ListItem() {
                 if (r.m !== null) {
@@ -710,8 +738,8 @@ struct Below {
           .contentEndOffset(this.barHeight + 10)
           .scrollBar(BarState.Off)
           .onScrollIndex((start: number, end: number) => {
-            this.top = start;
-            this.bottom = end;
+            this.top = Math.max(0, start - (this.selectedMember ? 1 : 0));
+            this.bottom = end - (this.selectedMember ? 1 : 0);
           })
           .onScrollStart(() => {
             this.scrolling = true;

@@ -405,8 +405,8 @@ private fun Bar(radio: Radio, view: DeskView) {
         if (menu != null && menu.agent == view.focus.agent && uniffi.airband_radio.DeskMenuItem.Stop in menu.items) {
             val state = radio.member(menu.agent)?.first?.state ?: view.workers.firstOrNull { it.id == menu.agent }?.state
             if (state == AgentState.STALLED) {
-                androidx.compose.material3.TextButton(onClick = { radio.desk.askStop(menu.agent); radio.refresh() }) {
-                    Text("Stop stalled turn", color = Palette.ink, fontWeight = FontWeight.SemiBold)
+                androidx.compose.material3.TextButton(onClick = { radio.call("It did not stop.") { radio.desk.stopAgent(menu.agent) } }) {
+                    Text("Stop", color = Palette.ink, fontWeight = FontWeight.SemiBold)
                 }
             }
         }

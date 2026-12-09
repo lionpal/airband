@@ -105,7 +105,7 @@ fun BadgePile(agents: List<DeskWorker>, most: Int = 5, step: Dp = 16.dp, size: D
     val corner = RoundedCornerShape(size * 7f / 22f)
     Row(horizontalArrangement = Arrangement.spacedBy(-(size - step))) {
         agents.take(most).forEach { a ->
-            Box(Modifier.border(2.dp, ground, corner)) { Badge(a.badge, a.colour, size, a.id) }
+            Box(Modifier.background(ground, corner).border(2.dp, ground, corner)) { Badge(a.badge, a.colour, size, a.id) }
         }
         if (agents.size > most) {
             Box(Modifier.defaultMinSize(size, size).background(Palette.raised, corner).border(2.dp, ground, corner).padding(horizontal = size / 4.4f), contentAlignment = Alignment.Center) {

@@ -15,19 +15,46 @@ export class AccountsState {
   /** What went wrong with the last switch. */
   @Trace problem: string | null = null;
 
+  private switched: Set<string> = new Set<string>();
+
   /** Read every computer's accounts. `fresh` asks each computer to check the allowances again now. */
   load(radio: Radio, fresh: boolean): void {
     const v = radio.view;
-    if (v === null || !v.paired || this.loading) {
+    if (v === null || !v.paired || this.loading || this.switching !== null) {
       return;
     }
-    this.loading = true;
-    radio.desk.accountsAsync(fresh).then((got: Array<StationAccounts>) => {
-      this.accounts = got;
-      this.loading = false;
-    }).catch(() => {
+    this.switched.clear();
+    this.accounts = v.stations.map(c => this.accounts.find(a => a.station === c.id) ??
+      new StationAccounts(c.id, c.name, [], null, 0));
+    this.loading = this.accounts.length > 0;
+    Promise.all(this.accounts.map(s => this.read(radio, s.station, fresh, true, 0))).finally(() => {
       this.loading = false;
     });
+  }
+
+  private async read(radio: Radio, station: string, fresh: boolean, namesOnly: boolean, attempt: number): Promise<void> {
+    try {
+      const got = await radio.desk.computerAccountsAsync(station, namesOnly, fresh && !namesOnly);
+      if (this.switched.has(station) || !radio.view?.stations.some(c => c.id === station)) return;
+      if (got.checkedAt === 0 && attempt === 4 && got.note === null) {
+        got.note = 'Usage did not arrive. You can refresh to try again.';
+      }
+      this.accounts = this.accounts.map(old => old.station !== station ? old :
+        got.checkedAt === 0 && got.accounts.length === 0 ?
+          new StationAccounts(old.station, old.name, old.accounts, got.note, old.checkedAt) : got);
+      if (namesOnly && attempt === 0 && (fresh || got.checkedAt === 0)) {
+        await this.read(radio, station, fresh, false, 0);
+      } else if (got.checkedAt === 0 && attempt < 4) {
+        const delays = [2000, 5000, 10000, 15000];
+        await new Promise<void>(resolve => { setTimeout(resolve, delays[attempt]); });
+        await this.read(radio, station, fresh, true, attempt + 1);
+      }
+    } catch (e) {
+      if (this.switched.has(station)) return;
+      const message = e instanceof RadioException ? errorWords((e as RadioException).error) : 'Could not read accounts.';
+      this.accounts = this.accounts.map(old => old.station === station ?
+        new StationAccounts(old.station, old.name, old.accounts, message, old.checkedAt) : old);
+    }
   }
 
   /** Move one computer's sessions to another of its accounts. */
@@ -35,6 +62,7 @@ export class AccountsState {
     if (this.switching !== null || a.live) {
       return;
     }
+    this.switched.add(station);
     this.switching = station + '/' + a.id;
     this.problem = null;
     radio.desk.useAccountAsync(station, a.harness, a.id).then((now: StationAccounts) => {

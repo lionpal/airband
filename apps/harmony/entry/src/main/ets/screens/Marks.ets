@@ -139,6 +139,7 @@ export struct BadgePile {
         Stack() {
           AgentBadge({ text: a.badge, colour: a.colour, side: this.side })
         }
+        .backgroundColor(this.ground)
         .border({ width: 2, color: this.ground, radius: this.side * 7 / 22 + 2 })
       }, (a: DeskWorker) => a.id)
       if (this.agents.length > this.most) {

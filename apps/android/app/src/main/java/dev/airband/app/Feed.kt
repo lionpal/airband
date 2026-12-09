@@ -147,7 +147,11 @@ private fun Chat(radio: Radio, view: DeskView, place: FeedPlace, bar: Dp, chosen
             contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 6.dp, bottom = bar + 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (member != null) item(key = "agent-card") { AgentCard(radio, member.first.agentCard, member.second.colour) }
+            if (member != null) item(key = "agent-card") {
+                val agent = member.first
+                val doing = if (agent.state == uniffi.airband_radio.AgentState.WORKING) agent.takingOverLine ?: agent.doing else null
+                AgentCard(radio, agent.agentCard, member.second.colour, doing = doing)
+            }
             items(view.feed, key = { it.id }) { m ->
                 // the message he opened from its notification
                 val marked = opening?.message == m.id && opening.state is OpeningState.Here
