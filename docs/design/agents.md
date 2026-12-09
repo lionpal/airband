@@ -55,12 +55,23 @@ is just an agent whose charter says it oversees others. There can be several.
 
 New agent on the Agents page (Apple and Android) starts Agent Builder: a new session of the user's own coding
 tool, in the memory folder, told how to help them hand off one piece of ongoing work (`tower/engine/builder.md`).
+It is told their projects (the folders their tools worked in, newest first) and the agents they already
+have, and opens by asking what to take off their hands, with a few choices across their projects and the rest
+of what their tools reach (email, calendar, an account they run), unless what they said or the chat makes it
+clear. Not every agent is for a project: one works in a project's folder only when its job is in those files;
+any other works in its own memory folder. The memory folder Agent Builder runs in is never taken for what an
+agent is for.
 Under its Start button one line says what it is, "A new session of Claude Code on Mac mini · Opus · Bypass",
 since it is a new session of their tool with its permissions; Change there shows the computer, the tool and its
 settings to pick, and the default is their usual for each. The phone opens its chat when it starts. It looks
 before asking, proposes two or three things from what their tools can reach, asks at most three questions,
 checks read-only that the job can work (a connector in a tool's settings is only a hint), and writes the
 agent's file for the usual Allow card. The settings it ran with give the new agent nothing: its card does.
+Agent Builder becomes the agent it makes. It writes the file with its own chat as the session; once the user
+allows it, the chat takes the agent's name and the agent runs there, with the whole conversation that made it.
+An agent whose work is in a project's folder carries the conversation on in a new session there (the tower's
+record of it, given with the first message, so any coding tool can), which joins that folder's team, and the
+builder's chat is archived. One agent per chat: for a team it becomes the lead, which makes its workers.
 Agent Builder keeps nothing of its own: what it learns of a project goes into that agent's file and memory
 folder, so one builder can serve several projects. Agents are not offered in the user's other chats unprompted.
 
@@ -139,7 +150,9 @@ Memory belongs to the agents defined in it, and there is no permission system. A
 `<name>/` (or the folder its charter names), rewriting rather than appending, and its charter can ask for compaction ("keep brief.md under 500
 words"). Every other agent, a worker included, reads memory but does not write it. A worker is an ordinary
 session that does what it is given, on whatever tool and model suits the work. It reports in its answer or with
-an event, and the agent that oversees it decides what is remembered.
+an event, and the agent that oversees it decides what is remembered. So a worker's runs tell it to read memory
+but not write it, and name its lead as the one that keeps what it learned; a lead's runs tell it to keep its memory
+easy to pick up: a short brief saying what matters now and where the rest is, and a file for each subject.
 
 ### Never a secret
 

@@ -4,12 +4,18 @@ use super::*;
 use airband_core::engine::{ASKED, Event};
 use airband_core::schedule::Gate;
 
-/// How long a run waits for its agent to be between turns before it fails.
+/// How long a run waits for its agent to be between turns before it is skipped (seconds in tests).
+#[cfg(not(test))]
 pub(super) const BUSY_WAIT: Duration = Duration::from_secs(30 * 60);
+#[cfg(test)]
+pub(super) const BUSY_WAIT: Duration = Duration::from_secs(2);
 /// How soon a trigger runs again when what its gate printed could not reach its agent.
 pub(super) const RETRY: Duration = Duration::from_secs(2 * 60);
 /// How often it looks meanwhile.
+#[cfg(not(test))]
 const BUSY_LOOK: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const BUSY_LOOK: Duration = Duration::from_millis(50);
 /// How much of what a gate printed goes to the agent.
 const GATE_SAID: usize = 6000;
 /// How much of what a failed gate wrote is kept as the reason.
@@ -72,14 +78,14 @@ pub(super) async fn gate(gate: &Gate, cwd: &str) -> Gated {
 const EVENTS_TOLD: usize = 30;
 const EVENT_TOLD: usize = 600;
 
-/// What the agent is told: what run this is; its charter, when given; what the trigger says; the events it
-/// waited on; and what its gate printed.
-pub(super) fn words(s: &Schedule, run: &str, charter: Option<&str>, events: &[Event], let_go: usize, gated: Option<&str>, memory: &str) -> String {
+/// What the agent is told: what run this is; its charter, when given, and how it keeps memory (a worker, by the
+/// lead it reports to, does not: `lead`, with the memory folder); what the trigger says; the events it waited on; and what its gate printed.
+pub(super) fn words(s: &Schedule, run: &str, charter: Option<&str>, events: &[Event], let_go: usize, gated: Option<&str>, (memory, lead): (&str, Option<&str>)) -> String {
     let name = s.name.split(" · ").next().unwrap_or(&s.name);
     let mut out = format!("[airband: a run of {name}, {}; run {run}]", s.when.said());
     if let Some(charter) = charter.map(str::trim).filter(|c| !c.is_empty()) {
         out.push_str(&format!("\n\nYou are {name}. Your charter, from your file in airband's memory ({}):\n{charter}", s.agent_file.as_deref().unwrap_or_default()));
-        out.push_str(&format!("\n\n{}", memory_told(name, memory)));
+        out.push_str(&format!("\n\n{}", memory_told(name, memory, lead)));
     }
     if !s.prompt.trim().is_empty() {
         out.push_str("\n\n");
@@ -111,11 +117,21 @@ pub(super) fn words(s: &Schedule, run: &str, charter: Option<&str>, events: &[Ev
 /// What an agent defined in memory is told of its memory, with its charter: what it keeps is in airband's memory,
 /// which every computer that may run it has and any coding tool reads, never in its tool's own memory, which
 /// stays on one computer and one tool. Its session may end and another carry on from that folder.
-pub(super) fn memory_told(name: &str, memory: &str) -> String {
+pub(super) fn memory_told(name: &str, memory: &str, lead: Option<&str>) -> String {
+    if let Some(lead) = lead {
+        return format!(
+            "Your memory is airband's memory, the folder {memory}: read what you need there, but don't write it. You \
+             work for {lead}, so say what you did and learned in your answer (or with publish_event), and {lead} decides \
+             what is kept. Your coding tool's own memory stays on this computer and with this tool, so never keep \
+             anything only there."
+        );
+    }
     format!(
         "Your memory is airband's memory, the folder {memory}: keep everything you need to carry on there (your notes, \
          what you decided and why, what you promised, the lessons you learned), in the folder named for you ({name}/) \
-         unless your charter names another, and read it at the start of a run. airband copies it to every computer that \
+         unless your charter names another, and read it at the start of a run. Keep it easy to pick up: a short brief \
+         that says what matters now and where the rest is, and a file for each subject it points to, each rewritten \
+         to what still holds rather than added to at its end. airband copies it to every computer that \
          may run you, and any session that takes over from you reads it: your notes, and the scripts and lists your work \
          needs, up to 10 MB a folder. Never write a secret there (a key, token or password): a file holding one is not copied anywhere, so keep only where to find it (a keychain item, a vault entry, an environment variable's name). Your coding tool's own memory \
          stays on this computer and with this tool, so never keep anything only there."
@@ -158,6 +174,22 @@ pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run, mut events: 
         run.why = why;
         run
     };
+    // an agent busy with other work is waited for before its gate looks, so what the gate prints is what holds
+    // when the agent reads it; one still busy after that misses this run, which is not a failure: the events it
+    // waited on go with the next
+    if let Some(agent) = s.agent.as_deref().filter(|_| !s.fresh)
+        && let Err(why) = free(app, agent).await
+    {
+        if !events.is_empty() {
+            app.schedules.with(|k| {
+                let (list, gone) = k.pending.entry(s.id.clone()).or_default();
+                list.splice(0..0, events.drain(..));
+                *gone += let_go;
+            });
+        }
+        log(format!("trigger {}: skipped ({why})", short_id(&s.id)));
+        return save_run(app, end(run, RunState::Skipped, Some(why))).await;
+    }
     // what its gate printed for earlier runs that could not reach its agent
     let carried = app.schedules.with(|k| k.carried.remove(&s.id)).unwrap_or_default();
     let keep = |printed: Vec<String>| app.schedules.with(|k| k.carried.insert(s.id.clone(), printed));
@@ -200,9 +232,12 @@ pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run, mut events: 
         return save_run(app, end(run, RunState::Skipped, Some("The event no longer addresses this agent.".into()))).await;
     }
     let tell = charter.as_ref().filter(|(_, digest)| new_session || app.schedules.with(|k| s.agent_file.as_ref().and_then(|f| k.told.get(f)) != Some(digest)));
-    let mut words = words(&s, &run.id, tell.map(|(c, _)| c.as_str()), &events, let_go, gated.as_deref(), &app.engine.dir().to_string_lossy());
-    if s.agent_file.is_some() {
-        words.push_str(&not_copied(app, &s.callsign, charter.as_ref().map(|(c, _)| c.as_str())));
+    // a worker's memory is kept by the lead it reports to
+    let lead = app.read().reporting.get(&agent).map(|r| r.lead.clone());
+    let mut words = words(&s, &run.id, tell.map(|(c, _)| c.as_str()), &events, let_go, gated.as_deref(), (&app.engine.dir().to_string_lossy(), lead.as_deref()));
+    if s.agent_file.is_some() && lead.is_none() {
+        let charter = charter.as_ref().map(|(c, _)| c.as_str());
+        words.push_str(&not_copied(app, &s.callsign, charter));
     }
     let got = if new_session { start_fresh(app, &s, agent, &mut run, &words).await } else { to_its_agent(app, &s, &mut run, &words).await };
     if got.is_ok()
@@ -269,6 +304,19 @@ async fn start_fresh(app: &Arc<App>, s: &Schedule, agent: String, run: &mut Run,
     run.agent = Some(agent);
     run.state = RunState::Running;
     save_run(app, run.clone()).await;
+    Ok(())
+}
+
+/// Wait for an agent here that is working to be between turns, as long as a run waits on a busy agent. Ready at
+/// once for one that is not here (its session ended, and is carried on when the run reaches it).
+async fn free(app: &App, agent: &str) -> Result<(), String> {
+    let until = Instant::now() + BUSY_WAIT;
+    while app.read().find(agent).is_some_and(|a| !a.waiting) {
+        if Instant::now() >= until {
+            return Err(format!("its agent was busy for {} minutes", BUSY_WAIT.as_secs() / 60));
+        }
+        tokio::time::sleep(BUSY_LOOK).await;
+    }
     Ok(())
 }
 

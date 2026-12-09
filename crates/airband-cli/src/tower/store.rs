@@ -262,6 +262,7 @@ impl Store {
              create table if not exists engine_sessions (agent text primary key, path text not null, name text not null, lead text);
              create table if not exists engine_done (step text primary key);
              create table if not exists bound (name text primary key, agent text not null);
+             create table if not exists builders (agent text primary key);
              create table if not exists agent_purposes (digest text primary key, sentence text not null);
              create table if not exists allowed_body (path text primary key, digest text not null, body text not null);",
             messages = *CREATE_MESSAGES

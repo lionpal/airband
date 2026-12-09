@@ -59,8 +59,9 @@ async fn state_of(app: &Arc<App>, name: &str) -> AgentListed {
 
 async fn until_state(app: &Arc<App>, name: &str, state: AgentState) -> AgentListed {
     for _ in 0..300 {
-        let a = state_of(app, name).await;
-        if a.state == state {
+        // a file just written or renamed may not be listed under its name yet
+        let a = list(app).await.agents.into_iter().find(|a| a.name == name);
+        if let Some(a) = a.filter(|a| a.state == state) {
             return a;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -172,6 +173,43 @@ async fn a_gate_that_finds_nothing_wakes_nobody_and_one_that_fails_tells_him() {
     .await;
     assert_eq!(quiet.state, RunState::Quiet);
     assert_eq!(ways.0.lock().unwrap().len(), 1, "only the one with work was woken");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_whose_agent_stays_busy_is_skipped_before_its_gate_looks_and_fails_nothing() {
+    let (app, ways) = tower("engine-busy", serde_json::json!({}));
+    let callsign = agent(&app, "a9");
+    let looked = std::env::temp_dir().join(format!("airband-gate-looked-{}", config::random_hex(4)));
+    let soon = jiff::Timestamp::now().checked_sub(jiff::SignedDuration::from_secs(5)).unwrap().to_string();
+    let gate = if cfg!(windows) { format!("echo x> {}& exit 0", looked.display()) } else { format!("touch {}; exit 0", looked.display()) };
+    write(&app, "agents/due.md", &file("due", &callsign, &format!("[[when]]\nat = \"{soon}\"\ngate = '{gate}'\n"), "D")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "due", AgentState::Here).await;
+    app.change().session("a9").unwrap().waiting = false;
+    schedules::tick(&app).await;
+    let run = until(|| {
+        let l = futures_now(list(&app));
+        l.agents.into_iter().find(|a| a.name == "due").and_then(|a| a.triggers.into_iter().find_map(|t| t.runs.first().cloned())).filter(|r| !matches!(r.state, RunState::Waiting | RunState::Running))
+    })
+    .await;
+    assert_eq!(run.state, RunState::Skipped, "{run:?}");
+    assert!(run.why.as_deref().unwrap_or_default().contains("busy"), "{run:?}");
+    assert!(!looked.exists(), "its gate did not look while its agent was busy");
+    assert!(ways.0.lock().unwrap().is_empty());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!futures_now(app.db(|s| bus::newest(s, 20))).iter().any(|e| e.topic == airband_core::engine::RUN_FAILED), "a busy agent is not a failure");
+    assert!(!app.read().log.iter().any(|e| e.full.contains("failed")), "nor a line telling him one");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_workers_failed_run_reaches_its_lead_once_as_what_it_needs() {
+    let (app, _) = tower("engine-failed-once", serde_json::json!({}));
+    let station = config::station(&app.cfg());
+    let worker = airband_core::peer::Family { name: Some("removals".into()), parent: Some("watchdog".into()), worker: true };
+    let failed = |topic: &str| Event { id: "e".into(), topic: topic.into(), text: "removals failed".into(), from: format!("{station}/removals"), author: Some(worker.clone()), at: 0 };
+    let lead = airband_core::peer::Family { name: Some("watchdog".into()), ..Default::default() };
+    assert!(bus::may_deliver(&app, &failed(&airband_core::engine::needs_topic("watchdog")), Some(&lead)), "as what it needs");
+    assert!(!bus::may_deliver(&app, &failed(airband_core::engine::RUN_FAILED), Some(&lead)), "not again as run.failed");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -372,8 +410,13 @@ async fn what_an_agent_that_reports_to_another_would_tell_him_goes_to_that_one_a
     // something only he could act on runs the lead at once, with the report that waited
     said("n1", Kind::NeedsYou, "A merchant asks for a call tomorrow. May I offer 10am?");
     until(|| events("needs.lead").first().cloned()).await;
-    schedules::tick(&app).await;
-    let words = until(|| ways.0.lock().unwrap().iter().find(|(to, _)| to == "l1").cloned()).await.1;
+    // the event is handed to the lead's trigger apart from its publishing, so the trigger is looked at until it runs
+    let words = until(|| {
+        futures_now(schedules::tick(&app));
+        ways.0.lock().unwrap().iter().find(|(to, _)| to == "l1").cloned()
+    })
+    .await
+    .1;
     assert!(words.contains("worker: A merchant asks for a call tomorrow") && words.contains("worker: Three new stores on the list."), "{words}");
     assert!(!words.contains("Looking at the inbox"), "{words}");
 
@@ -666,10 +709,43 @@ async fn new_agent_on_the_tool_he_picked_starts_that_tool_and_opens_by_proposing
         "launcher": "usual",
         "launchers": {
             "usual": { "harness": "usual-tool", "argv": ["false"] },
-            "chosen": { "harness": "chosen-tool", "argv": ["sh", "-c", "case \"$1\" in *'start by looking, then greet them with your proposals'*) exit 0;; *) exit 1;; esac", "sh", "{task}"] }
+            "chosen": { "harness": "chosen-tool", "argv": ["sh", "-c", "case \"$1\" in *'Not every agent is for a project'*) exit 0;; *) exit 1;; esac", "sh", "{task}"] }
         }
     }));
     let reply = phone::new_agent(&app, airband_core::engine::NewAgent { tool: Some("chosen-tool".into()), ..Default::default() }).await;
+    assert!(matches!(reply.effect.as_deref(), Some(airband_core::radio::Effect::Launching(_))), "{}", reply.say);
+}
+
+/// An Agent Builder chat becomes the agent it made once he allows it: the chat is called by the agent's name, and
+/// the agent runs in it still, though its file names the chat by the name it had.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_builder_chat_becomes_the_agent_it_made() {
+    let (app, _) = tower("builder-becomes", serde_json::json!({}));
+    let callsign = agent(&app, "b1");
+    let cwd = app.read().find("b1").and_then(|s| s.agent.cwd.clone()).unwrap();
+    app.db(|store| drop(store.conn().execute("insert into builders (agent) values ('b1')", []))).await;
+    write(&app, "agents/inbox.md", &file("inbox", &callsign, &format!("folder = {cwd:?}\n"), "You answer the inbox.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "inbox", AgentState::Here).await;
+    until(|| app.read().find("b1").map(|s| s.callsign.text()).filter(|c| c.ends_with("inbox"))).await;
+    let left = app.db(|store| store.conn().query_row("select count(*) from builders", [], |r| r.get::<_, i64>(0)).unwrap()).await;
+    assert_eq!(left, 0, "it becomes an agent once");
+    // looked at again after the rename: it still runs in that chat
+    tick(&app).await;
+    assert_eq!(state_of(&app, "inbox").await.agent.as_deref(), Some("b1"));
+}
+
+/// New agent: Agent Builder is told the agents he already has, and that the folder it runs in is no project, so
+/// it asks what the agent is for first, a project or not, rather than guessing from the memory folder.
+#[cfg(unix)]
+#[tokio::test]
+async fn new_agent_tells_agent_builder_his_agents_and_to_ask_what_it_is_for() {
+    let (app, _) = tower("builder-knows", serde_json::json!({
+        "launcher": "helper",
+        "launchers": { "helper": { "harness": "test", "argv": ["sh", "-c", "case \"$1\" in *'not a project of theirs'*'Their projects'*'- lead'*'Not every agent is for a project'*) exit 0;; *) exit 1;; esac", "sh", "{task}"] } }
+    }));
+    write(&app, "agents/lead.md", &file("lead", "keep", "", "You watch research.")).await;
+    let reply = phone::new_agent(&app, airband_core::engine::NewAgent::default()).await;
     assert!(matches!(reply.effect.as_deref(), Some(airband_core::radio::Effect::Launching(_))), "{}", reply.say);
 }
 

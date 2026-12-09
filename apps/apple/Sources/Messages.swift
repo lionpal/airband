@@ -69,9 +69,9 @@ struct Report: View {
     /// the button beside it opens all of it as it was laid out.
     private var unshortened: Bool { m.marks.contains(.unjudged) && (m.long || m.text.count > Self.unshortenedLong) }
     private static let unshortenedLong = 280
-    /// Cut to its first lines: a line the core says runs long (`long`), whose text is its whole, and one no
-    /// model could shorten.
-    private var cut: Bool { (unshortened || m.long) && !whole }
+    /// Cut to its first five lines: only what no model shortened (a request for leave, or a line the summary
+    /// could not judge). A summary is shown whole; the button beside it opens what the agent wrote instead.
+    private var cut: Bool { (unshortened || (m.long && (m.permission || m.marks.contains(.unjudged)))) && !whole }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -90,7 +90,7 @@ struct Report: View {
                         CallCard(m: m, call: call)
                     } else {
                         Prose(text: whole ? model.whole(m) : m.text, plain: !whole).rewritten(whole ? "" : m.text)
-                            .lineLimit(cut ? (m.permission ? 3 : 5) : nil)
+                            .lineLimit(cut ? 5 : nil)
                     }
                 }
                 .buttonStyle(.plain)

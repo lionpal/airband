@@ -103,12 +103,14 @@ pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engin
         None => None,
     };
     let from = ask.from.as_deref().and_then(|id| conversation(app, id));
+    tick(app).await;
+    let known = what_they_have(app, &folder);
     let task = match (changing, from, said) {
         (Some(change), _, Some(said)) => format!("{BUILDER}{change}\nThe user said: {said}"),
         (Some(change), _, None) => format!("{BUILDER}{change}"),
-        (None, Some((name, lines)), _) => format!("{BUILDER}{FROM_CHAT}\n\nThe conversation with {name}, its latest part:\n\n{lines}"),
-        (None, None, Some(said)) => format!("{BUILDER}\nThe user said: {said}"),
-        (None, None, None) => format!("{BUILDER}\nThe user has not said anything yet: start by looking, then greet them with your proposals."),
+        (None, Some((name, project, lines)), _) => format!("{BUILDER}{known}{FROM_CHAT}\n\nThe project: {project}.\n\nThe conversation with {name}, its latest part:\n\n{lines}"),
+        (None, None, Some(said)) => format!("{BUILDER}{known}\nThe user said: {said}"),
+        (None, None, None) => format!("{BUILDER}{known}{OPENING}"),
     };
     let place = crate::tower::teams::Place { name: AGENTS_TEAM.into(), folder: folder.to_string_lossy().into_owned() };
     let idea = crate::tower::launch::Idea { tool: ask.tool.clone(), settings: ask.settings.clone(), project: Some(place.clone()), task, ..Default::default() };
@@ -120,9 +122,50 @@ pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engin
         "New agent"
     });
     match crate::tower::launch::launch_showing(app, &place, &idea, None, crate::tower::launch::LaunchSource::User, shown).await {
-        Ok(reply) | Err(reply) => reply,
+        Ok(reply) => {
+            // a chat that can become the agent it makes (see `agents::becomes`): one airband holds, by its id
+            if let Some(airband_core::radio::Effect::Launching(l)) = reply.effect.as_deref()
+                && let Some(id) = l.agent.clone()
+            {
+                app.db(move |store| drop(store.conn().execute("insert or ignore into builders (agent) values (?1)", [id]))).await;
+            }
+            reply
+        }
+        Err(reply) => reply,
     }
 }
+
+/// What Agent Builder is told when he tapped New agent and said nothing yet.
+const OPENING: &str = "\nThe user has not said anything yet. Look briefly at what you can reach, then open by asking what they'd \
+like taken off their hands, as three or four choices of a few words each (ask_user, with a choice of their own words): ongoing work \
+in their projects where an agent would help, and things outside code that their tools can reach, such as their email, calendar or \
+an account they run. Not every agent is for a project. Nothing else in that message.";
+
+/// The user's projects (the folders their coding tools have worked in, newest first) and the agents they already
+/// have, for Agent Builder: it asks what the agent is for rather than guessing from where it runs, and gives work
+/// to an agent that does it already. The memory folder it runs in is not one of them.
+fn what_they_have(app: &Arc<App>, memory: &std::path::Path) -> String {
+    let worked = app.worked();
+    let memory = memory.to_string_lossy();
+    let projects: Vec<String> = app.read().recent(&worked).into_iter()
+        .filter(|f| !f.folder.starts_with(memory.as_ref()) && f.name != AGENTS_TEAM)
+        .take(PROJECTS_SHOWN)
+        .map(|f| format!("- {} ({})", f.name, f.shown))
+        .collect();
+    let agents: Vec<String> = app.engine.with(|k| k.listed.iter().map(|a| {
+        let under = a.reports_to.as_deref().map(|lead| format!(", works for {lead}")).unwrap_or_default();
+        format!("- {}{under}: {}", a.name, a.purpose.as_deref().unwrap_or("no purpose written"))
+    }).collect());
+    let projects = if projects.is_empty() { "- none found".to_string() } else { projects.join("\n") };
+    let agents = if agents.is_empty() { "- none yet".to_string() } else { agents.join("\n") };
+    format!("\nThis folder is airband's memory, not a project of theirs: never take what an agent is for from what is in it.\n\
+Their projects, newest first (an agent works in one only when its job is in that folder's files; any other agent, for their \
+personal life or anything else, works in its own memory folder):\n{projects}\n\
+Agents they already have (don't make one that does the same work; offer to give it to that one instead):\n{agents}\n")
+}
+
+/// How many of his projects Agent Builder is told of.
+const PROJECTS_SHOWN: usize = 8;
 
 /// What Agent Builder is told when he tapped Create agent in a chat's menu.
 const FROM_CHAT: &str = "\nThe user tapped Create agent in the menu of one of their chats; its latest part is below. Read it for \
@@ -136,11 +179,13 @@ they'd like to hand off. Don't continue the chat's own work, and don't repeat it
 const CHAT_MOST: usize = 12_000;
 const LINE_MOST: usize = 3_000;
 
-/// The latest part of the chat with one agent here, its lines as said ("User: ..." and "<its name>: ..."), and its
-/// name: what Create agent in its menu gives Agent Builder. Nothing for an agent this computer has no lines of.
-fn conversation(app: &Arc<App>, id: &str) -> Option<(String, String)> {
+/// The latest part of the chat with one agent here, its lines as said ("User: ..." and "<its name>: ..."), its
+/// name, and the folder it works in: what Create agent in its menu gives Agent Builder. Nothing for an agent this computer has no lines of.
+fn conversation(app: &Arc<App>, id: &str) -> Option<(String, String, String)> {
     let inner = app.read();
     let name = inner.find(id).map(|s| s.callsign.text());
+    // the chat's own folder is the project: what its agent works in
+    let project = inner.find(id).and_then(|s| s.agent.cwd.clone()).map(|cwd| inner.disk.shown(std::path::Path::new(&cwd))).unwrap_or_else(|| "the one that conversation is about".into());
     let mut lines: Vec<String> = Vec::new();
     let mut size = 0;
     for e in inner.log.iter().rev().filter(|e| e.agent.as_deref() == Some(id) || (e.his && e.to_agents.iter().any(|t| t == id))) {
@@ -158,7 +203,7 @@ fn conversation(app: &Arc<App>, id: &str) -> Option<(String, String)> {
     }
     lines.reverse();
     let name = name.or_else(|| inner.log.iter().rev().find(|e| e.agent.as_deref() == Some(id)).map(|e| e.from.clone())).unwrap_or_else(|| "the agent".into());
-    Some((name, lines.join("\n\n")))
+    Some((name, project, lines.join("\n\n")))
 }
 
 /// The team the chats that make agents are in: the memory folder, by this name.

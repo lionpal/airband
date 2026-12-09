@@ -92,6 +92,10 @@ pub(in crate::tower) fn may_deliver(app: &App, e: &Event, to: Option<&Family>) -
             return false;
         }
     }
+    // a worker's failed run reaches its lead once, as what it needs (`schedules::ended_with`), not again as run.failed
+    if e.topic == airband_core::engine::RUN_FAILED && author.worker && author.parent.is_some() && author.parent == to.name {
+        return false;
+    }
     if station != config::station(&app.cfg()) {
         return peers::remote_allowed(app, to, station, Some(author));
     }

@@ -275,7 +275,9 @@ mod tests {
         let port = held.local_addr().unwrap().port();
         assert!(!port_free(port));
         drop(held);
-        assert!(port_free(port));
+        // once let go, a port can be taken for a moment by another test's connection (a port the system hands
+        // out, as this one was) or by a program another test starts just then, so it is free soon, not at once
+        assert!((0..50).any(|_| port_free(port) || { std::thread::sleep(std::time::Duration::from_millis(20)); false }));
     }
 
     #[test]
