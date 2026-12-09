@@ -94,7 +94,7 @@ def made(a, env, work, responses, log, done):
                 continue
             if spent(log) >= a.budget_usd:
                 sys.exit(f"stopped: {a.condition} has spent ${spent(log):.2f} of its ${a.budget_usd:.2f}")
-            ask = json.dumps({"message": c["message"], "asked": c.get("asked"), "peer": c.get("peer", False)})
+            ask = json.dumps({"message": c["message"], "asked": c.get("asked"), "answers": c.get("answers", False), "peer": c.get("peer", False)})
             r = subprocess.run([a.airband, "triage", "--json"], input=ask, capture_output=True, text=True, encoding="utf-8", env=env, cwd=work, timeout=300)
             row = {"case_id": c["id"], "trial": trial, "condition": a.condition, "model": SUMMARY_MODEL, "build": a.airband}
             try:

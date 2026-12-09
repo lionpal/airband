@@ -491,17 +491,27 @@ impl Words {
     fn push(&mut self, text: &str) {
         self.now.push_str(text);
     }
-    /// It takes a step: what it wrote so far was on the way.
-    fn step(&mut self) {
-        if !self.now.trim().is_empty() {
-            self.before = std::mem::take(&mut self.now);
+    /// It takes a step: what it wrote so far was on the way, a note of what it is doing, given back.
+    fn step(&mut self) -> Option<String> {
+        if self.now.trim().is_empty() {
+            return None;
         }
+        self.before = std::mem::take(&mut self.now);
+        Some(self.before.trim().to_string())
     }
     /// What the turn said, taken: what it wrote after its last step, or before it when nothing came after.
     fn take(&mut self) -> String {
         let (now, before) = (std::mem::take(&mut self.now), std::mem::take(&mut self.before));
         if now.trim().is_empty() { before } else { now }
     }
+}
+
+/// Whether a step's title says what the agent is doing in words he could follow: not empty, not a command line
+/// as its shell runs it (a program's path, or the line quoted whole), and not its tool's own reviewer of its
+/// commands at work (Codex's "Guardian Review").
+fn shows_what_it_does(title: &str) -> bool {
+    let lower = title.to_lowercase();
+    !title.is_empty() && !title.starts_with(['"', '\'']) && !lower.contains(".exe") && !lower.contains("guardian")
 }
 
 /// A turn ended before the agent said it was done: its words so far, or a stop.
@@ -525,10 +535,14 @@ fn on_update(update: &Value, said: &mut Words, me: &Agent) {
             Err(_) => {}
         },
         // what it is doing right now, in the agent's own few words for the step
+        // What it is doing right now. A note it wrote on the way says so in its own words (Codex writes one every few
+        // steps and puts no words of its own on a command), and goes before the step's title; a title that is only
+        // a command line or its tool's own reviewer at work says nothing he could follow, and is left out.
         Some("tool_call") => {
-            said.step();
-            if let Some(title) = update["title"].as_str().filter(|t| !t.trim().is_empty()) {
-                post(me, Event::Activity { text: airband_core::prose::clip(title, crate::tower::DOING_LONGEST) });
+            let note = said.step();
+            let title = update["title"].as_str().map(str::trim).filter(|t| shows_what_it_does(t)).map(String::from);
+            if let Some(doing) = note.map(|n| n.split_whitespace().collect::<Vec<_>>().join(" ")).or(title) {
+                post(me, Event::Activity { text: airband_core::prose::clip(&doing, crate::tower::DOING_LONGEST) });
             }
         }
         // what the session takes as a command, in the tool's own words: it lists them as the session opens and
@@ -1029,6 +1043,20 @@ mod tests {
         // and a turn that only took steps said nothing
         on_update(&step, &mut said, &me);
         assert_eq!(said.take(), "");
+    }
+
+    /// What Codex was doing showed as `"C:\windows\System32\WindowsPowerShell\v1.0\powershell.exe" -Command
+    /// "Get-…` and "Guardian Review", 2807 times on the PC in a day, and never as the notes it wrote.
+    #[test]
+    fn a_step_shows_as_words_he_could_follow_or_not_at_all() {
+        assert!(shows_what_it_does("Read src/main.rs") && shows_what_it_does("Run the tests"));
+        for title in ["", r#""C:\windows\System32\WindowsPowerShell\v1.0\powershell.exe" -Command "Get-Content x""#, "Guardian Review", "'bash' -lc 'ls'", "git.exe status"] {
+            assert!(!shows_what_it_does(title), "{title}");
+        }
+        let mut said = Words::default();
+        said.push("I found the cause.\n\n Fixing the parser now. ");
+        assert_eq!(said.step().as_deref(), Some("I found the cause.\n\n Fixing the parser now."));
+        assert_eq!(said.step(), None, "nothing new written: no note");
     }
 
     #[test]

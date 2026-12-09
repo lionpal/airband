@@ -200,6 +200,15 @@ fn as_on_unix(v: &mut Value) {
                 let command = format!("\"{program}\" {}", args.join(" "));
                 o.remove("args");
                 o.insert("command".into(), command.into());
+            } else if o.get("type").and_then(Value::as_str) == Some("command")
+                && let Some(Value::String(line)) = o.get("command")
+                && let Some((program, rest)) = line.split_once(' ')
+                && !program.starts_with('"')
+                && rest.ends_with(super::hooks::OURS)
+            {
+                // and a hook line of ours names its program unquoted there (`hooks::program`)
+                let command = format!("\"{program}\" {rest}");
+                o.insert("command".into(), command.into());
             }
             o.values_mut().for_each(as_on_unix);
         }

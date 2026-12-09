@@ -112,6 +112,38 @@ pub(crate) enum Shell {
     Direct,
 }
 
+/// The program in a hook's command line, as every shell its tool may run it in takes it. In double quotes on a Mac
+/// and on Linux. On Windows a tool runs the line in cmd, Git Bash or PowerShell, whichever its session has (Codex
+/// in a PowerShell terminal uses PowerShell), and PowerShell takes a quoted program as a string with stray words
+/// after it, so every hook failed there before airband was started. All three take a path of letters, digits and
+/// `/ : . _ -` as it is, so a path is written that way, with forward slashes; one with a space or another mark is
+/// written by its short (8.3) name when it has one, and in double quotes, as before, when it has none.
+fn program(exe: &Path, short: impl Fn(&Path) -> Option<std::path::PathBuf>) -> String {
+    if !cfg!(windows) {
+        return format!("\"{}\"", exe.display());
+    }
+    let plain = |p: &Path| {
+        let line = p.display().to_string().replace('\\', "/");
+        line.chars().all(|c| c.is_ascii_alphanumeric() || "/:._-~".contains(c)).then_some(line)
+    };
+    plain(exe).or_else(|| short(exe).as_deref().and_then(plain)).unwrap_or_else(|| format!("\"{}\"", exe.display()))
+}
+
+/// A path's short (8.3) name on Windows, when its volume keeps them.
+#[cfg(windows)]
+fn short_path(path: &Path) -> Option<std::path::PathBuf> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut out = vec![0u16; 1024];
+    // SAFETY: both buffers are ours and alive for the call, the first ends in a nul, and the second's length is given
+    let n = unsafe { windows_sys::Win32::Storage::FileSystem::GetShortPathNameW(wide.as_ptr(), out.as_mut_ptr(), out.len() as u32) } as usize;
+    (n > 0 && n < out.len()).then(|| std::ffi::OsString::from_wide(&out[..n]).into())
+}
+#[cfg(not(windows))]
+fn short_path(_: &Path) -> Option<std::path::PathBuf> {
+    None
+}
+
 /// A tool's hooks file, and what of ours goes in it.
 pub(crate) struct File {
     /// The adapter's name: the hook is `airband hook <name>`.
@@ -140,7 +172,7 @@ impl File {
     /// The command a hook of ours runs: this program, as `hook <name>`, with the mark that says airband put it
     /// there. The mark is what knows it again, wherever the program is installed and whatever it is called.
     fn command(&self, exe: &Path) -> String {
-        format!("\"{}\" {}", exe.display(), self.args().join(" "))
+        format!("{} {}", program(exe, short_path), self.args().join(" "))
     }
     fn args(&self) -> [&'static str; 3] {
         ["hook", self.name, OURS]
@@ -331,6 +363,26 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Codex in a PowerShell terminal ran `"C:\\…\\airband.exe" hook codex …` in PowerShell, which reads it as a string
+    /// followed by stray words: every one of its hooks failed.
+    #[test]
+    fn a_hook_line_on_windows_names_its_program_so_cmd_powershell_and_git_bash_all_run_it() {
+        let none = |_: &Path| None;
+        if cfg!(windows) {
+            assert_eq!(program(Path::new(r"C:\Users\jo\.airband\bin\airband.exe"), none), "C:/Users/jo/.airband/bin/airband.exe");
+            let spaced = Path::new(r"C:\Users\Jo O'Neil\.airband\bin\airband.exe");
+            assert_eq!(program(spaced, |_: &Path| Some(r"C:\Users\JOONEI~1\.airband\bin\airband.exe".into())), "C:/Users/JOONEI~1/.airband/bin/airband.exe");
+            assert_eq!(program(spaced, none), r#""C:\Users\Jo O'Neil\.airband\bin\airband.exe""#, "no short name: quoted, as before");
+        } else {
+            assert_eq!(program(Path::new("/opt/homebrew/bin/airband"), none), r#""/opt/homebrew/bin/airband""#);
+        }
+        // and a line written either way is known again as ours
+        let f = file(Path::new("/nowhere"));
+        for line in ["C:/Users/jo/.airband/bin/airband.exe hook some-tool --put-there-by-airband", r#""C:\Users\jo\airband.exe" hook some-tool --put-there-by-airband"#] {
+            assert!(f.is_ours(&json!({ "command": line })), "{line}");
+        }
+    }
+
     #[test]
     fn a_hook_started_with_no_shell_names_the_program_alone_and_its_arguments_apart_and_is_known_again_as_ours() {
         let f = File { shell: Shell::Direct, ..file(Path::new("/nowhere")) };
@@ -390,7 +442,7 @@ mod tests {
         assert!(f.install(exe).unwrap());
         assert!(!f.install(exe).unwrap());
         let now: Value = serde_json::from_str(&std::fs::read_to_string(&f.path).unwrap()).unwrap();
-        assert_eq!(now["airband"]["Stop"][0]["command"], "\"/x/airband\" hook some-tool --put-there-by-airband");
+        assert_eq!(now["airband"]["Stop"][0]["command"], format!("{} hook some-tool --put-there-by-airband", program(exe, |_: &Path| None)));
         assert_eq!((now["airband"]["Stop"][0]["timeout"].as_u64(), now["airband"]["PostToolUse"][0]["matcher"].as_str()), (Some(5), Some("Read")));
         assert!(now["lint"].is_object());
         f.uninstall().unwrap();

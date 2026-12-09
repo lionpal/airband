@@ -317,7 +317,7 @@ const BETWEEN_AGENTS: &str = "The message below is not to the user: one coding a
 fn asked_block(asked: &str, answers: bool) -> String {
     let asked = airband_core::prose::tail(asked, ASKED_READ);
     if answers {
-        format!("The user just said this to the agent, and the message below is its reply:\n<asked>\n{asked}\n</asked>\nSo \"say\" gives the user the agent's answer to that, and \"kind\" is never \"fyi\": the user is waiting for it.\n\n")
+        format!("The user just said this to the agent, and the message below is its reply:\n<asked>\n{asked}\n</asked>\nIf it answers that, \"say\" leads with the answer. If not, \"say\" is the message's own news, as for any message, and says nothing of the question. \"kind\" is never \"fyi\": the user is waiting for it.\n\n")
     } else {
         format!("The last thing the user told this agent:\n<asked>\n{asked}\n</asked>\nIf the message below says that is done, or cannot be done, it is at least a \"report\".\n\n")
     }
