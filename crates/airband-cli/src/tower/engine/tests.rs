@@ -59,8 +59,9 @@ async fn state_of(app: &Arc<App>, name: &str) -> AgentListed {
 
 async fn until_state(app: &Arc<App>, name: &str, state: AgentState) -> AgentListed {
     for _ in 0..300 {
-        let a = state_of(app, name).await;
-        if a.state == state {
+        // a file just written or renamed may not be listed under its name yet
+        let a = list(app).await.agents.into_iter().find(|a| a.name == name);
+        if let Some(a) = a.filter(|a| a.state == state) {
             return a;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
