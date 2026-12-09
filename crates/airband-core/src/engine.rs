@@ -19,6 +19,10 @@ pub const NEEDS: &str = "needs.";
 /// themselves, and go with the lead's next run, whatever runs it.
 pub const REPORTS: &str = "reports.";
 
+/// The topic of a run that failed, which the tower publishes with why. A worker's goes to its lead as what it
+/// needs (`needs.<lead>`) and does not reach that lead again under this topic.
+pub const RUN_FAILED: &str = "run.failed";
+
 /// What `lead` is told on, by the two kinds above: its name as one word of a topic.
 pub fn needs_topic(lead: &str) -> String {
     format!("{NEEDS}{}", topic_word(lead))

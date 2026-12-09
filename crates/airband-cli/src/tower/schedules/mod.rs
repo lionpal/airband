@@ -449,7 +449,7 @@ fn ended_with(app: &Arc<App>, r: &Run, printed: Option<&str>) {
     let Some(s) = app.schedules.with(|k| k.schedules.get(&r.schedule).cloned()) else { return };
     let (topic, text) = match r.state {
         RunState::Done => ("run.done", r.said.clone().unwrap_or_default()),
-        RunState::Failed => ("run.failed", r.why.clone().unwrap_or_default()),
+        RunState::Failed => (airband_core::engine::RUN_FAILED, r.why.clone().unwrap_or_default()),
         _ => return,
     };
     let mut text = format!("{} ({}): {text}", s.callsign, s.when.said());

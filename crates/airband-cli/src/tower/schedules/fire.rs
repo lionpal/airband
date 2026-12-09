@@ -4,12 +4,18 @@ use super::*;
 use airband_core::engine::{ASKED, Event};
 use airband_core::schedule::Gate;
 
-/// How long a run waits for its agent to be between turns before it fails.
+/// How long a run waits for its agent to be between turns before it is skipped (seconds in tests).
+#[cfg(not(test))]
 pub(super) const BUSY_WAIT: Duration = Duration::from_secs(30 * 60);
+#[cfg(test)]
+pub(super) const BUSY_WAIT: Duration = Duration::from_secs(2);
 /// How soon a trigger runs again when what its gate printed could not reach its agent.
 pub(super) const RETRY: Duration = Duration::from_secs(2 * 60);
 /// How often it looks meanwhile.
+#[cfg(not(test))]
 const BUSY_LOOK: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const BUSY_LOOK: Duration = Duration::from_millis(50);
 /// How much of what a gate printed goes to the agent.
 const GATE_SAID: usize = 6000;
 /// How much of what a failed gate wrote is kept as the reason.
@@ -168,6 +174,22 @@ pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run, mut events: 
         run.why = why;
         run
     };
+    // an agent busy with other work is waited for before its gate looks, so what the gate prints is what holds
+    // when the agent reads it; one still busy after that misses this run, which is not a failure: the events it
+    // waited on go with the next
+    if let Some(agent) = s.agent.as_deref().filter(|_| !s.fresh)
+        && let Err(why) = free(app, agent).await
+    {
+        if !events.is_empty() {
+            app.schedules.with(|k| {
+                let (list, gone) = k.pending.entry(s.id.clone()).or_default();
+                list.splice(0..0, events.drain(..));
+                *gone += let_go;
+            });
+        }
+        log(format!("trigger {}: skipped ({why})", short_id(&s.id)));
+        return save_run(app, end(run, RunState::Skipped, Some(why))).await;
+    }
     // what its gate printed for earlier runs that could not reach its agent
     let carried = app.schedules.with(|k| k.carried.remove(&s.id)).unwrap_or_default();
     let keep = |printed: Vec<String>| app.schedules.with(|k| k.carried.insert(s.id.clone(), printed));
@@ -282,6 +304,19 @@ async fn start_fresh(app: &Arc<App>, s: &Schedule, agent: String, run: &mut Run,
     run.agent = Some(agent);
     run.state = RunState::Running;
     save_run(app, run.clone()).await;
+    Ok(())
+}
+
+/// Wait for an agent here that is working to be between turns, as long as a run waits on a busy agent. Ready at
+/// once for one that is not here (its session ended, and is carried on when the run reaches it).
+async fn free(app: &App, agent: &str) -> Result<(), String> {
+    let until = Instant::now() + BUSY_WAIT;
+    while app.read().find(agent).is_some_and(|a| !a.waiting) {
+        if Instant::now() >= until {
+            return Err(format!("its agent was busy for {} minutes", BUSY_WAIT.as_secs() / 60));
+        }
+        tokio::time::sleep(BUSY_LOOK).await;
+    }
     Ok(())
 }
 

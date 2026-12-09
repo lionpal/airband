@@ -175,6 +175,43 @@ async fn a_gate_that_finds_nothing_wakes_nobody_and_one_that_fails_tells_him() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_run_whose_agent_stays_busy_is_skipped_before_its_gate_looks_and_fails_nothing() {
+    let (app, ways) = tower("engine-busy", serde_json::json!({}));
+    let callsign = agent(&app, "a9");
+    let looked = std::env::temp_dir().join(format!("airband-gate-looked-{}", config::random_hex(4)));
+    let soon = jiff::Timestamp::now().checked_sub(jiff::SignedDuration::from_secs(5)).unwrap().to_string();
+    let gate = if cfg!(windows) { format!("echo x> {}& exit 0", looked.display()) } else { format!("touch {}; exit 0", looked.display()) };
+    write(&app, "agents/due.md", &file("due", &callsign, &format!("[[when]]\nat = \"{soon}\"\ngate = '{gate}'\n"), "D")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "due", AgentState::Here).await;
+    app.change().session("a9").unwrap().waiting = false;
+    schedules::tick(&app).await;
+    let run = until(|| {
+        let l = futures_now(list(&app));
+        l.agents.into_iter().find(|a| a.name == "due").and_then(|a| a.triggers.into_iter().find_map(|t| t.runs.first().cloned())).filter(|r| !matches!(r.state, RunState::Waiting | RunState::Running))
+    })
+    .await;
+    assert_eq!(run.state, RunState::Skipped, "{run:?}");
+    assert!(run.why.as_deref().unwrap_or_default().contains("busy"), "{run:?}");
+    assert!(!looked.exists(), "its gate did not look while its agent was busy");
+    assert!(ways.0.lock().unwrap().is_empty());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!futures_now(app.db(|s| bus::newest(s, 20))).iter().any(|e| e.topic == airband_core::engine::RUN_FAILED), "a busy agent is not a failure");
+    assert!(!app.read().log.iter().any(|e| e.full.contains("failed")), "nor a line telling him one");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_workers_failed_run_reaches_its_lead_once_as_what_it_needs() {
+    let (app, _) = tower("engine-failed-once", serde_json::json!({}));
+    let station = config::station(&app.cfg());
+    let worker = airband_core::peer::Family { name: Some("removals".into()), parent: Some("watchdog".into()), worker: true };
+    let failed = |topic: &str| Event { id: "e".into(), topic: topic.into(), text: "removals failed".into(), from: format!("{station}/removals"), author: Some(worker.clone()), at: 0 };
+    let lead = airband_core::peer::Family { name: Some("watchdog".into()), ..Default::default() };
+    assert!(bus::may_deliver(&app, &failed(&airband_core::engine::needs_topic("watchdog")), Some(&lead)), "as what it needs");
+    assert!(!bus::may_deliver(&app, &failed(airband_core::engine::RUN_FAILED), Some(&lead)), "not again as run.failed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_event_wakes_the_agents_waiting_on_its_topic_but_never_the_one_that_published_it() {
     let (app, ways) = tower("engine-events", serde_json::json!({}));
     let callsign = agent(&app, "a3");
@@ -372,8 +409,13 @@ async fn what_an_agent_that_reports_to_another_would_tell_him_goes_to_that_one_a
     // something only he could act on runs the lead at once, with the report that waited
     said("n1", Kind::NeedsYou, "A merchant asks for a call tomorrow. May I offer 10am?");
     until(|| events("needs.lead").first().cloned()).await;
-    schedules::tick(&app).await;
-    let words = until(|| ways.0.lock().unwrap().iter().find(|(to, _)| to == "l1").cloned()).await.1;
+    // the event is handed to the lead's trigger apart from its publishing, so the trigger is looked at until it runs
+    let words = until(|| {
+        futures_now(schedules::tick(&app));
+        ways.0.lock().unwrap().iter().find(|(to, _)| to == "l1").cloned()
+    })
+    .await
+    .1;
     assert!(words.contains("worker: A merchant asks for a call tomorrow") && words.contains("worker: Three new stores on the list."), "{words}");
     assert!(!words.contains("Looking at the inbox"), "{words}");
 
