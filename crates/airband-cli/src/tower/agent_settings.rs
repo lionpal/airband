@@ -152,7 +152,15 @@ pub(super) async fn of(app: &Arc<App>, agent: &str) -> Result<AgentSettings, Str
         use airband_core::settings::Role;
         vec![(Role::Model, is(ran.model).or(of.model.clone())), (Role::Effort, is(ran.effort).or(of.effort.clone())), (Role::Access, is(ran.mode))]
     };
-    Ok(AgentSettings { history: of.held, agent: agent.into(), settings: shown(&of, &rows, held.as_deref(), &watched) })
+    let mut settings = shown(&of, &rows, held.as_deref(), &watched);
+    if let Some((access, session)) = crate::adapters::terminal_access(&of.watched) {
+        let session = session.to_owned();
+        if let Some(native) = tokio::task::spawn_blocking(move || (access.read)(&session)).await.unwrap_or_default()
+            && let Some(setting) = settings.iter_mut().find(|s| s.role == native.role) {
+            *setting = native;
+        }
+    }
+    Ok(AgentSettings { history: of.held, agent: agent.into(), settings })
 }
 
 /// Whether he may make this change, by the same rules the phone keeps: a setting it has, a value it lists, a
@@ -191,6 +199,21 @@ pub(super) async fn set(app: &Arc<App>, ask: SetSetting) -> Result<AgentSettings
     let rows = declared(&of.harness, of.launcher.as_ref());
     let setting = checked(&now, &rows, &ask)?;
     let row = rows.iter().find(|r| r.id == setting.id).ok_or_else(|| Refused::BadAsk(format!("it has no setting {}", ask.setting)))?;
+    if !of.held {
+        let (access, session) = crate::adapters::terminal_access(&of.watched).filter(|_| row.role == airband_core::settings::Role::Access)
+            .ok_or_else(|| Refused::Told("Its tool cannot change that while it runs.".into()))?;
+        let session = session.to_owned();
+        let value = ask.value.clone();
+        tokio::task::spawn_blocking(move || (access.set)(&session, &value)).await.map_err(|_| Refused::Told("Could not reach its process.".into()))?.map_err(Refused::Told)?;
+        let updated = of_after(app, &agent).await?;
+        if !updated.settings.iter().any(|s| s.id == ask.setting && s.changes == Changes::Live && s.now.as_ref() == Some(&ask.value)) {
+            return Err(Refused::Told("The tool did not confirm the new permissions.".into()));
+        }
+        let mut inner = app.change();
+        if let Some(s) = inner.session(&agent) { s.settings_rev.next(); }
+        inner.tell();
+        return Ok(updated);
+    }
     let key = holder_key(row, of.launcher.as_ref()).to_string();
     let was = setting.now.clone().unwrap_or_else(|| "?".into());
     match edges::holder::set(&agent, &key, &ask.value).await {

@@ -22,6 +22,7 @@
 mod keys;
 pub(crate) use keys::Row;
 mod commands;
+mod access;
 mod history;
 use crate::adapters::Still;
 use crate::adapters::env;
@@ -616,6 +617,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     reach: Some(&crate::adapters::Reach { deliver, put_away: None }),
     glance: Some(glance),
     ran: Some(ran),
+    access: Some(&access::ACCESS),
     commands: Some(commands::commands),
     mcp: Some(|| Some(home()).filter(|h| h.is_dir())),
     advice: None,
@@ -799,7 +801,7 @@ mod tests {
     /// app-server-protocol/src/protocol/v2/item.rs).
     fn user_input() -> Value {
         json!({ "jsonrpc": "2.0", "id": 7, "method": "item/tool/requestUserInput", "params": { "threadId": "01a1", "turnId": "t1", "itemId": "call_9", "isBlocking": true, "questions": [
-            { "id": "db", "header": "Database", "question": "Which database?", "isOther": true, "isSecret": false, "options": [{ "label": "Postgres", "description": "…" }, { "label": "SQLite", "description": "…" }] },
+            { "id": "db", "header": "Database", "question": "Which database?", "isOther": true, "isSecret": false, "options": [{ "label": "Postgres", "description": "Ã¢â‚¬Â¦" }, { "label": "SQLite", "description": "Ã¢â‚¬Â¦" }] },
             { "id": "when", "header": "Timing", "question": "Migrate now?", "isOther": true, "isSecret": false, "options": [{ "label": "Yes", "description": "" }, { "label": "Later", "description": "" }] }
         ] } })
     }
