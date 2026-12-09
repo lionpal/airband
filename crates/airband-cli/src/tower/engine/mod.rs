@@ -160,6 +160,15 @@ pub(in crate::tower) async fn run_now(app: &Arc<App>, ask: RunNow) -> Ran {
         };
         return Ran::Refused { why };
     }
+    if let Some(from) = &ask.from {
+        let inner = app.read();
+        let Some((id, _, _)) = peers::sender(&inner, from) else {
+            return Ran::Refused { why: "airband does not know this session as one of its agents".into() };
+        };
+        if !inner.may_message_definition(&id, Some(&agent.name), agent.reports_to.as_deref()) {
+            return Ran::Refused { why: "Only a worker and its direct parent can exchange requests.".into() };
+        }
+    }
     match schedules::run_agent(app, &agent.path, ask.prompt.unwrap_or_default()).await {
         Ok(run) => Ran::Started { run },
         Err(why) => Ran::Refused { why },

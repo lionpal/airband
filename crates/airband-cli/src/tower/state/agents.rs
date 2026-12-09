@@ -8,6 +8,28 @@ pub(in crate::tower) const ACTIVE_FOR_MS: u64 = 15 * 60 * 1000;
 const RADIO_KEPT_FOR: Duration = Duration::from_secs(86_400);
 
 impl Inner {
+    /// Ownership comes from the approved definition bound to the session. Callsigns
+    /// can be renamed or shared by several sessions and do not establish parentage.
+    pub(in crate::tower) fn named_parent(&self, id: &str) -> Option<&str> {
+        self.reporting.get(id).map(|owner| owner.lead.as_str())
+    }
+
+    pub(in crate::tower) fn is_worker(&self, id: &str) -> bool {
+        self.named_parent(id).is_some()
+    }
+
+    pub(in crate::tower) fn may_message(&self, from: &str, to: &str) -> bool {
+        self.may_message_definition(from, self.defined_as.get(to).map(String::as_str), self.named_parent(to))
+    }
+
+    /// A receiver asked to start may have a definition but no session id yet.
+    pub(in crate::tower) fn may_message_definition(&self, from: &str, to_name: Option<&str>, to_parent: Option<&str>) -> bool {
+        let from_parent = self.named_parent(from);
+        (from_parent.is_none() && to_parent.is_none())
+            || from_parent.is_some_and(|parent| Some(parent) == to_name)
+            || to_parent.is_some_and(|parent| self.defined_as.get(from).is_some_and(|name| name == parent))
+    }
+
     pub(in crate::tower) fn session(&mut self, id: &str) -> Option<&mut Session> {
         self.sessions.iter_mut().find(|s| s.agent.id == id)
     }

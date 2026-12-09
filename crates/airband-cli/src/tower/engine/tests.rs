@@ -286,6 +286,22 @@ async fn what_an_agent_that_reports_to_another_would_tell_him_goes_to_that_one_a
     until(|| app.read().reporting.get("w1").map(|r| r.lead.clone())).await;
     assert!(app.read().roster_entries(&Default::default()).iter().any(|r| r.id.as_str() == "w1" && r.reports_to.as_deref() == Some("lead")), "his radio is told who it reports to");
 
+    let outsider = agent(&app, "unrelated");
+    let ask_from = |id: &str, name: &str| RunNow {
+        name: name.into(), prompt: Some("test request".into()),
+        from: Some(airband_core::peer::local::Sender { agent: Some(id.into()), ..Default::default() }),
+    };
+    assert!(matches!(run_now(&app, ask_from("unrelated", "worker")).await, Ran::Refused { .. }));
+    assert!(matches!(run_now(&app, ask_from("missing", "worker")).await, Ran::Refused { .. }));
+    {
+        let inner = app.read();
+        assert!(inner.may_message("l1", "w1") && inner.may_message("w1", "l1"));
+        assert!(!inner.may_message("w1", "unrelated") && !inner.may_message("unrelated", "w1"));
+        assert!(!inner.may_message_definition("w1", Some(&outsider), None));
+        assert!(!inner.may_message_definition("unrelated", Some("fresh worker"), Some("lead")));
+        assert!(inner.may_message_definition("l1", Some("fresh worker"), Some("lead")));
+    }
+
     let said = |id: &str, kind: Kind, words: &str| {
         let mut inner = app.change();
         inner.record(Entry { id: id.into(), from: worker.clone(), agent: Some("w1".into()), kind: Some(kind), short: Some(words.into()), full: words.into(), aloud: Aloud::Waiting, ..Entry::default() });
