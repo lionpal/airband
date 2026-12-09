@@ -750,6 +750,19 @@ async fn named_parent_and_worker_exchange_peer_messages_only_with_each_other() {
     let sent = peers::send(&away, ask("worker-id", "family-home", "manager", "update")).await;
     assert_ne!(sent.state, TaskState::Rejected, "{sent:?}");
     until(|| home_ways.0.lock().unwrap().iter().find(|(id, _)| id == "boss-id").cloned()).await;
+    // The request was accepted while this agent reported to manager. Changing its
+    // lead during the turn does not grant the old parent the reply or another delivery.
+    away.change().reporting.get_mut("worker-id").unwrap().lead = "different".into();
+    peers::turn_ended(&away, "worker-id", peers::TurnEnd::Said("private answer".into()));
+    assert!(home.read().log.iter().chain(away.read().log.iter()).all(|e| e.full != "private answer"));
+    // Conversely, an answer sent by a still-authorized responder can arrive after
+    // the requester here has become someone else's worker.
+    peers::turn_ended(&home, "boss-id", peers::TurnEnd::Said("late answer".into()));
+    let view = peers::view(&away, &sent.id, 10).await.unwrap();
+    assert_eq!(view.state, TaskState::Rejected);
+    assert!(view.reply.is_none());
+    assert!(away.read().log.iter().all(|e| e.full != "late answer"));
+    assert!(away_ways.0.lock().unwrap().iter().all(|(_, text)| !text.contains("late answer")));
 }
 
 #[tokio::test(flavor = "multi_thread")]

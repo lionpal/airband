@@ -172,7 +172,7 @@ async fn turned_off_what_waits_is_let_go_and_the_agent_that_asked_is_told() {
     // a message from the other computer at work here, and one an agent here waits on an answer to
     let t = sent_task(&app, send("shop", 1, WORDS, "th")).await;
     until(|| !crate::lock::held(&ways.0).is_empty()).await;
-    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), to_id: None, thread: "th2".into(), asker: "a1".into(), line: None, state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 }));
+    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), to_id: None, thread: "th2".into(), asker: "a1".into(), line: None, state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, reply_from: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 }));
     app.settings.change(|cfg| cfg.peers_on = false).unwrap();
     turned_off(&app);
     assert_eq!(app.peers.look(|st| st.inbound[&t.id].state), TaskState::Canceled);
@@ -401,7 +401,7 @@ async fn his_phone_reads_a_conversation_whole_who_asked_whom_in_order_with_each_
         let mut inner = app.change();
         line_with(&mut inner, "m-out", None, "Did the build pass?", peer_line("th1", Some("a1"), false, here_end("mac", "shop", Some("a1")), there_end("windows", "airband", None)), None, Vec::new());
     }
-    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), to_id: None, thread: "th1".into(), asker: "a1".into(), line: Some("m-out".into()), state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 }));
+    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), to_id: None, thread: "th1".into(), asker: "a1".into(), line: Some("m-out".into()), state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, reply_from: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 }));
     // and a conversation of its own, which is not in it
     sent_task(&app, send("shop", 1, "elsewhere", "th2")).await;
 
@@ -672,4 +672,15 @@ async fn a_task_that_could_not_be_delivered_answers_why() {
     assert_eq!(t.status.state, TaskState::Failed);
     let words = t.status.message.expect("an answer that says why").words();
     assert_eq!(words, "Not delivered: the files it carried did not come (it answered 413).");
+}
+
+
+#[tokio::test]
+async fn a_late_legacy_callback_cannot_reach_a_requester_that_became_a_worker() {
+    let (app, _) = tower("peer-late-answer");
+    agent(&app, "asker", "/w/shop");
+    let reply = a2a::Message { message_id: "answer".into(), context_id: None, task_id: Some("task".into()), role: a2a::Role::Agent, parts: vec![a2a::Part::text("finished")], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() };
+    assert!(outbound::may_receive_reply(&app, &pair(), "asker", None, &reply).await);
+    app.change().reporting.insert("asker".into(), crate::tower::state::Reporting { worker: "child".into(), lead: "lead".into() });
+    assert!(!outbound::may_receive_reply(&app, &pair(), "asker", None, &reply).await);
 }

@@ -41,7 +41,7 @@ pub(super) fn start_for(app: &Arc<App>, task: &str, wanted: Start, from: &Teamma
                         t.note.waiting = None;
                     }
                 });
-                let how = hand(&app, Pending { agent, words: framed, line, turn, task: Some(task.clone()) }).await;
+                let how = hand(&app, Pending { agent, words: framed, line, turn, task: Some(task.clone()), reply_from: None }).await;
                 handed(&app, &task, how);
             }
             // started by a launcher that hands it off, with the message as its task: which agent it becomes is

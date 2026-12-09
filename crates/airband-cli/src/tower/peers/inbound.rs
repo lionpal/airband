@@ -66,8 +66,11 @@ pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) ->
     };
     let id = request.id.clone();
     let answered = match request.call {
-        a2a::Call::SendMessage(sent) => sent_message(app, pair, sent.message).await.map(|t| Response::ok(id.clone(), &a2a::SendMessageResponse::Task(t))),
-        a2a::Call::GetTask(get) => task(app, pair, &get.id).map(|t| Response::ok(id.clone(), &t)),
+        a2a::Call::SendMessage(sent) => {
+            let sent = sent_message(app, pair, sent.message).await;
+            checked_result(app, pair, sent).await.map(|t| Response::ok(id.clone(), &a2a::SendMessageResponse::Task(t)))
+        }
+        a2a::Call::GetTask(get) => checked_result(app, pair, task(app, pair, &get.id)).await.map(|t| Response::ok(id.clone(), &t)),
         a2a::Call::CancelTask(c) => canceled(app, pair, &c.id).map(|t| Response::ok(id.clone(), &t)),
         a2a::Call::SubscribeToTask(s) => subscribed(app, pair, &s.id).await.map(|t| Response::ok(id.clone(), &a2a::StreamResponse::Task(t))),
     };
@@ -267,7 +270,7 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
             app.tasks.now("a message from another computer", async move {
                 // the files it carried are here, each checked, before its words go: the agent is told where
                 let Some(framed) = with_files(&app2, &pair2, &id2, &attached, framed).await else { return };
-                let how = hand(&app2, Pending { agent, words: framed, line: message.message_id.clone(), turn: Turn::of(&from, &thread), task: Some(id2.clone()) }).await;
+                let how = hand(&app2, Pending { agent, words: framed, line: message.message_id.clone(), turn: Turn::of(&from, &thread), task: Some(id2.clone()), reply_from: None }).await;
                 handed(&app2, &id2, how);
             });
         }
@@ -305,6 +308,33 @@ fn task(app: &App, pair: &str, id: &str) -> Result<a2a::Task, RpcError> {
     app.peers.look(|st| st.inbound.get(id).filter(|t| t.pair == pair).map(|t| task_of(id, &t.thread, t.state, t.reply.clone(), &t.note))).ok_or_else(|| RpcError::new(ErrorCode::TaskNotFound, "no such task"))
 }
 
+/// A subscription or retry can return a completed turn long after the original
+/// request. Check the current sessions before releasing the answer or its files.
+async fn checked_result(app: &App, pair: &str, result: Result<a2a::Task, RpcError>) -> Result<a2a::Task, RpcError> {
+    let snapshot = result?;
+    let id = &snapshot.id;
+    if snapshot.status.message.is_none() { return Ok(snapshot); }
+    let parties = app.peers.look(|st| st.inbound.get(id).and_then(|t| Some((t.agent.clone()?, t.from.clone()))));
+    let permitted = if let Some((agent, from)) = parties {
+        if pair == outbound::HERE {
+            app.read().may_message(&from.agent, &agent)
+        } else {
+            let local = family(&app.read(), &agent);
+            if from.family.is_none() {
+                !local.worker
+            } else if let Some(p) = app.cfg().peers.iter().find(|p| p.pair() == pair) {
+                let cards = outbound::cards_of(app, p).await.ok_or_else(|| RpcError::new(ErrorCode::Internal, "the sender's tower could not be checked"))?;
+                cards.iter().find(|c| c.agent == from.agent).is_some_and(|c| c.family.is_some() && remote_allowed(app, &local, &p.name, c.family.as_ref()))
+            } else {
+                false
+            }
+        }
+    } else { false };
+    if permitted { return Ok(snapshot); }
+    let note = Note { refused: Some(Refused::NoSuchAgent { names: Vec::new() }), ..snapshot.said_by::<Note>(peer::TEAMMATE).unwrap_or_default() };
+    Ok(task_of(id, snapshot.context_id.as_deref().unwrap_or_default(), TaskState::Rejected, None, &note))
+}
+
 #[cfg(test)]
 pub(super) fn task_for_test(app: &App, pair: &str, id: &str) -> a2a::Task {
     task(app, pair, id).unwrap()
@@ -339,7 +369,7 @@ async fn subscribed(app: &App, pair: &str, id: &str) -> Result<a2a::Task, RpcErr
     let rev = |app: &App| app.peers.look(|st| st.inbound.get(id).filter(|t| t.pair == pair).map(|t| (t.rev, t.state.ended())));
     let Some((was, ended)) = rev(app) else { return Err(RpcError::new(ErrorCode::TaskNotFound, "no such task")) };
     if ended {
-        return task(app, pair, id);
+        return checked_result(app, pair, task(app, pair, id)).await;
     }
     let rev = |app: &App| rev(app).map(|(r, _)| r);
     let until = tokio::time::Instant::now() + airband_core::HOLD;
@@ -362,5 +392,5 @@ async fn subscribed(app: &App, pair: &str, id: &str) -> Result<a2a::Task, RpcErr
             break;
         }
     }
-    task(app, pair, id)
+    checked_result(app, pair, task(app, pair, id)).await
 }

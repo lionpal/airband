@@ -71,6 +71,7 @@ pub(super) struct Outbound {
     reply: Option<String>,
     /// The reply line's id, the same as on the other computer.
     reply_line: Option<String>,
+    reply_from: Option<Teammate>,
     /// Its end was read by the agent that asked (`airband task`): it is not also delivered to it.
     told: bool,
     /// How many requests are held open on it now: one waiting when it ends is told it there.
@@ -93,6 +94,8 @@ pub(super) struct Pending {
     turn: Turn,
     /// The inbound task it is for; nothing for a reply going back to the agent that asked.
     task: Option<String>,
+    /// For a reply waiting to be delivered, the original peer and its responding session.
+    reply_from: Option<(String, Teammate)>,
 }
 
 /// The turn a delivery starts: what an agent sends in it is one hop further, in the same thread.
@@ -424,12 +427,28 @@ pub(super) enum TurnEnd {
 /// turn is no longer a peer's; and what waited for the turn to end goes to it.
 pub(super) fn turn_ended(app: &Arc<App>, agent: &str, end: TurnEnd) {
     settle_receipts(app);
-    let station = config::station(&app.cfg());
+    let cfg = app.cfg();
+    let station = config::station(&cfg);
+    let current = app.peers.look(|st| st.inbound.iter().filter(|(_, t)| t.agent.as_deref() == Some(agent) && t.state == TaskState::Working).max_by_key(|(_, t)| t.rev).map(|(id, t)| (id.clone(), t.pair.clone(), t.from.clone())));
+    let local = family(&app.read(), agent);
+    let permitted = current.as_ref().is_some_and(|(_, pair, from)| {
+        if pair == outbound::HERE {
+            return app.read().may_message(&from.agent, agent);
+        }
+        cfg.peers.iter().find(|p| p.pair() == *pair).is_some_and(|p| remote_allowed(app, &local, &p.name, from.family.as_ref()))
+    });
+    let name = here_name(&app.read(), agent).unwrap_or_default();
     let answered = app.peers.with(|st| {
         st.turns.remove(agent);
         let rev = st.next_rev();
-        let (id, t) = st.inbound.iter_mut().filter(|(_, t)| t.agent.as_deref() == Some(agent) && t.state == TaskState::Working).max_by_key(|(_, t)| t.rev)?;
+        let (id, _, _) = current.as_ref()?;
+        let t = st.inbound.get_mut(id).filter(|t| t.state == TaskState::Working)?;
         t.rev = rev;
+        if !permitted {
+            t.state = TaskState::Rejected;
+            t.note.refused = Some(Refused::NoSuchAgent { names: Vec::new() });
+            return Some((id.clone(), t.state, None, t.from.clone(), t.thread.clone(), std::mem::take(&mut t.answer_files)));
+        }
         let (state, words) = match &end {
             TurnEnd::Said(text) => (TaskState::Completed, Some(text.clone())),
             TurnEnd::Stopped { failed: true } => (TaskState::Failed, None),
@@ -440,13 +459,17 @@ pub(super) fn turn_ended(app: &Arc<App>, agent: &str, end: TurnEnd) {
         let files = std::mem::take(&mut t.answer_files);
         let words = words.or_else(|| (!files.is_empty() && state == TaskState::Completed).then(String::new));
         t.reply = words.map(|w| {
-            let reply = a2a::Message { message_id: airband_core::encode::uuid_v4(), context_id: Some(t.thread.clone()), task_id: Some(id.clone()), role: a2a::Role::Agent, parts: vec![a2a::Part::text(w)], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() };
+            let source = Teammate { computer: station.clone(), agent: agent.into(), callsign: name.clone(), hop: t.from.hop, to: Some(t.from.callsign.clone()), start: false, to_id: Some(t.from.agent.clone()), family: Some(local.clone()) };
+            let reply = a2a::Message { message_id: airband_core::encode::uuid_v4(), context_id: Some(t.thread.clone()), task_id: Some(id.clone()), role: a2a::Role::Agent, parts: vec![a2a::Part::text(w)], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() }.with(peer::TEAMMATE, &source);
             if files.is_empty() { reply } else { reply.with(airband_core::peer::files::FILES, &airband_core::peer::files::Attached { files: files.clone() }) }
         });
         Some((id.clone(), state, t.reply.clone(), t.from.clone(), t.thread.clone(), files))
     });
     if let Some((id, state, reply, from, thread, files)) = answered {
         log(format!("{}: task {} {state:?}{}{}", short_id(agent), short_id(&id), reply.as_ref().map(|r| format!(", answered in {} characters", r.words().chars().count())).unwrap_or_default(), files::count(&files)));
+        if !permitted {
+            files::take_back(app, &files);
+        }
         if let Some(reply) = reply {
             let mut inner = app.change();
             let (name, team) = (here_name(&inner, agent).unwrap_or_default(), inner.find(agent).map(|s| s.team.clone()));
@@ -464,9 +487,25 @@ pub(super) fn turn_ended(app: &Arc<App>, agent: &str, end: TurnEnd) {
                 let sender = app.peers.look(|st| st.inbound.get(id).map(|t| (t.pair.clone(), t.from.clone())));
                 let Some((pair, from)) = sender else { return };
                 if !inbound::allowed(&app, &pair, &from, Some(&p.agent)).await {
-                    handed(&app, id, Handed::Failed("the agent no longer accepts messages from this sender".into()));
+                    app.peers.with(|st| {
+                        let rev = st.next_rev();
+                        if let Some(t) = st.inbound.get_mut(id) {
+                            t.state = TaskState::Rejected;
+                            t.note.refused = Some(Refused::NoSuchAgent { names: Vec::new() });
+                            t.note.waiting = None;
+                            t.words.clear();
+                            t.rev = rev;
+                        }
+                    });
                     return;
                 }
+            }
+            if task.is_none() {
+                let permitted = match &p.reply_from {
+                    Some((pair, from)) => inbound::allowed(&app, pair, from, Some(&p.agent)).await,
+                    None => !app.read().is_worker(&p.agent),
+                };
+                if !permitted { return; }
             }
             let how = hand(&app, p).await;
             if let Some(task) = task {

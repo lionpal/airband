@@ -422,7 +422,7 @@ pub(in crate::tower) async fn send(app: &Arc<App>, mut ask: Send) -> TaskView {
 fn refuse(app: &App, refused: Refused, to: &Address, toward: Option<&Toward>, hop: u8, thread: &str, asker: &str) -> TaskView {
     let id = airband_core::encode::uuid_v4();
     log(format!("a message for another agent was not sent ({}, hop {hop})", ended_why(TaskState::Rejected, Some(&refused))));
-    let t = Outbound { pair: toward.map(Toward::pair).unwrap_or_default(), to: to.clone(), to_id: None, thread: thread.into(), asker: asker.into(), line: None, state: TaskState::Rejected, note: Note { refused: Some(refused), hop, ..Note::default() }, reply: None, reply_line: None, told: true, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 };
+    let t = Outbound { pair: toward.map(Toward::pair).unwrap_or_default(), to: to.clone(), to_id: None, thread: thread.into(), asker: asker.into(), line: None, state: TaskState::Rejected, note: Note { refused: Some(refused), hop, ..Note::default() }, reply: None, reply_line: None, reply_from: None, told: true, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 };
     let view = view_of(&id, &t);
     app.peers.with(|st| st.outbound.insert(id, t));
     view
@@ -494,7 +494,7 @@ async fn go(app: &Arc<App>, g: Going, offered: Vec<airband_core::peer::files::Pe
         line_with(&mut app.change(), &message_id, Some(team.clone()), text, line, transfer, pictures);
     }
     log(format!("{}: agent {} sent task {} ({} characters, hop {hop}{}): {:?}", tag(&toward.pair()), short_id(asker), short_id(&task.id), text.chars().count(), files::count(&offered), task.status.state));
-    let t = Outbound { pair: toward.pair(), to: to.clone(), to_id: to_id.clone(), thread: thread.clone(), asker: asker.clone(), line: Some(message_id.clone()), state: task.status.state, note, reply: None, reply_line: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 };
+    let t = Outbound { pair: toward.pair(), to: to.clone(), to_id: to_id.clone(), thread: thread.clone(), asker: asker.clone(), line: Some(message_id.clone()), state: task.status.state, note, reply: None, reply_line: None, reply_from: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 };
     let view = view_of(&task.id, &t);
     let ended = t.state.ended();
     app.peers.with(|st| st.outbound.insert(task.id.clone(), t));
@@ -515,7 +515,7 @@ fn hold(app: &Arc<App>, g: Going, offered: Vec<airband_core::peer::files::PeerFi
     let (writer, reader) = g.ends();
     let party = |e: &PeerEnd| airband_core::radio::PeerParty { computer: e.computer.clone(), agent: e.agent.clone() };
     let destination = airband_core::peer::files::Destination { pair: g.toward.pair(), to: g.to.clone() };
-    let t = Outbound { pair: g.toward.pair(), to: g.to.clone(), to_id: g.to_id.clone(), thread: g.thread.clone(), asker: g.asker.clone(), line: None, state: TaskState::Submitted, note: Note { hop: g.hop, waiting: Some(Waiting::Approval), ..Note::default() }, reply: None, reply_line: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 };
+    let t = Outbound { pair: g.toward.pair(), to: g.to.clone(), to_id: g.to_id.clone(), thread: g.thread.clone(), asker: g.asker.clone(), line: None, state: TaskState::Submitted, note: Note { hop: g.hop, waiting: Some(Waiting::Approval), ..Note::default() }, reply: None, reply_line: None, reply_from: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 };
     let view = view_of(&id, &t);
     app.peers.with(|st| st.outbound.insert(id.clone(), t));
     let fingerprint = airband_core::peer::files::fingerprint(offered.iter().map(|f| f.sha256.as_str()));
@@ -703,6 +703,21 @@ async fn follow(app: &Arc<App>, id: &str) {
         match followed {
             Ok(a2a::StreamResponse::Task(task)) => {
                 pause = FIRST_PAUSE;
+                if let Some(reply) = &task.status.message {
+                    let recipient = app.peers.look(|st| st.outbound.get(id).map(|t| (t.asker.clone(), t.to_id.clone())));
+                    let Some((asker, expected)) = recipient else { return };
+                    if !may_receive_reply(app, &pair, &asker, expected.as_deref(), reply).await {
+                        app.peers.with(|st| {
+                            let rev = st.next_rev();
+                            if let Some(t) = st.outbound.get_mut(id) {
+                                t.state = TaskState::Rejected;
+                                t.note.refused = Some(Refused::NoSuchAgent { names: Vec::new() });
+                                t.rev = rev;
+                            }
+                        });
+                        return;
+                    }
+                }
                 // the files its answer names are fetched before the agent that asked can read that it ended
                 let came = files::answer_came(app, id, &pair, &task).await;
                 app.peers.with(|st| {
@@ -726,6 +741,13 @@ async fn follow(app: &Arc<App>, id: &str) {
     }
 }
 
+/// An older responder supplied no session identity. Only ordinary sessions can
+/// receive such replies. New replies identify both endpoints of the original task.
+pub(super) async fn may_receive_reply(app: &App, pair: &str, asker: &str, expected: Option<&str>, reply: &a2a::Message) -> bool {
+    let Some(from) = reply.said_by::<Teammate>(peer::TEAMMATE) else { return !app.read().is_worker(asker) };
+    from.to_id.as_deref() == Some(asker) && expected.is_none_or(|e| e == from.agent) && inbound::allowed(app, pair, &from, Some(asker)).await
+}
+
 /// The task as the other computer now has it. Whether it has ended.
 fn taken(app: &App, id: &str, task: a2a::Task) -> bool {
     app.peers.with(|st| {
@@ -738,6 +760,7 @@ fn taken(app: &App, id: &str, task: a2a::Task) -> bool {
         t.state = task.status.state;
         t.note = note;
         if let Some(reply) = &task.status.message {
+            t.reply_from = reply.said_by::<Teammate>(peer::TEAMMATE);
             t.reply = Some(reply.words());
             t.reply_line = Some(reply.message_id.clone());
         }
@@ -760,7 +783,7 @@ pub(super) async fn finish(app: &Arc<App>, id: &str) {
         let transfer = files::transfer(&writer, &reader, &came, true);
         line_with(&mut inner, reply_line, team, reply, peer_line(&turn.thread, Some(&asker), false, writer, reader), transfer, Vec::new());
     }
-    if told {
+    if told || (t_state == TaskState::Rejected && matches!(refused, Some(Refused::NoSuchAgent { .. }))) {
         return;
     }
     let head = airband_core::template::filled(deliver::REPLY_FROM_TEAMMATE, &[("callsign", &to.agent), ("computer", &to.computer), ("task", id)]);
@@ -772,7 +795,8 @@ pub(super) async fn finish(app: &Arc<App>, id: &str) {
         (None, state) => format!("{head}\n\nIt did not get to it ({}).", ended_why(state, refused.as_ref())),
     };
     let line = reply_line.unwrap_or_else(|| format!("peer-{id}"));
-    if let Handed::Has | Handed::Saying(_) | Handed::Queued = hand(app, Pending { agent: asker, words, line, turn, task: None }).await {
+    let reply_from = app.peers.look(|st| st.outbound.get(id).and_then(|t| t.reply_from.clone()).map(|from| (pair, from)));
+    if let Handed::Has | Handed::Saying(_) | Handed::Queued = hand(app, Pending { agent: asker, words, line, turn, task: None, reply_from }).await {
         app.peers.with(|st| {
             if let Some(t) = st.outbound.get_mut(id) {
                 t.back = true;
