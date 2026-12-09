@@ -235,6 +235,27 @@ fn peer_line(thread: &str, agent: Option<&str>, own_answer: bool, writer: PeerEn
     PeerLine { thread: thread.into(), agent: agent.map(Into::into), own_answer, wrote: false, writer: Some(writer), reader: Some(reader) }
 }
 
+pub(in crate::tower) fn family(inner: &Inner, agent: &str) -> peer::Family {
+    peer::Family {
+        name: inner.defined_as.get(agent).cloned(),
+        parent: inner.named_parent(agent).map(String::from),
+        worker: inner.is_worker(agent),
+    }
+}
+
+/// A harness parent lives on the same computer. Named agents can run on different
+/// ones: both the named relationship and the station holding the other agent matter.
+pub(in crate::tower) fn remote_allowed(app: &App, local: &peer::Family, station: &str, other: Option<&peer::Family>) -> bool {
+    if !local.worker && !other.is_some_and(|f| f.worker) {
+        return true;
+    }
+    let Some(other) = other else { return false };
+    let Some(name) = &other.name else { return false };
+    let is_parent = local.parent.as_ref() == Some(name);
+    let is_child = local.name.as_ref().is_some_and(|me| other.parent.as_ref() == Some(me));
+    (is_parent || is_child) && app.engine.held_elsewhere(name, station, if is_parent { None } else { local.name.as_deref() })
+}
+
 /// An agent here, as one end of a line: this computer, what the agent is called, and its id once there is one.
 fn here_end(station: &str, name: &str, agent: Option<&str>) -> PeerEnd {
     PeerEnd { computer: station.into(), agent: name.into(), id: agent.map(Into::into), here: true, ..PeerEnd::default() }
@@ -439,6 +460,14 @@ pub(super) fn turn_ended(app: &Arc<App>, agent: &str, end: TurnEnd) {
         let app = app.clone();
         app.clone().tasks.now("a message from another computer that waited for a turn to end", async move {
             let task = p.task.clone();
+            if let Some(id) = &task {
+                let sender = app.peers.look(|st| st.inbound.get(id).map(|t| (t.pair.clone(), t.from.clone())));
+                let Some((pair, from)) = sender else { return };
+                if !inbound::allowed(&app, &pair, &from, Some(&p.agent)).await {
+                    handed(&app, id, Handed::Failed("the agent no longer accepts messages from this sender".into()));
+                    return;
+                }
+            }
             let how = hand(&app, p).await;
             if let Some(task) = task {
                 handed(&app, &task, how);

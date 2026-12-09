@@ -685,3 +685,69 @@ async fn memory_is_backed_up_to_git_as_one_repo_and_never_with_a_secret() {
     assert_eq!(git(&["rev-list", "--count", "main"], &remote).trim(), "2");
     assert_eq!(git(&["show", "main:lead/brief.md"], &remote), "Merchants answer within two weeks.\n");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn named_parent_and_worker_exchange_peer_messages_only_with_each_other() {
+    use airband_core::peer::{Address, a2a::TaskState, local::{Send, Sender}};
+    use crate::tower::state::Reporting;
+
+    let (home, home_ways) = linked("family-home", "family-home", "family-away", "a");
+    let (away, away_ways) = linked("family-away", "family-away", "family-home", "b");
+    peers::outbound::in_process::link("family-home", &home);
+    peers::outbound::in_process::link("family-away", &away);
+    agent(&home, "boss-id");
+    let outsider = agent(&home, "other");
+    agent(&away, "worker-id");
+    let local_outsider = agent(&away, "unrelated");
+    for (tower, id, name) in [(&home, "boss-id", "manager"), (&away, "worker-id", "assistant")] {
+        let mut inner = tower.change();
+        inner.engine_names.insert(name.into(), id.into());
+        inner.defined_as.insert(id.into(), name.into());
+    }
+    away.change().reporting.insert("worker-id".into(), Reporting { worker: "assistant".into(), lead: "manager".into() });
+    for (tower, name, station, parent) in [(&home, "assistant", "family-away", Some("manager")), (&away, "manager", "family-home", None)] {
+        let entry = serde_json::from_value(serde_json::json!({
+            "name": name, "path": format!("agents/{name}.md"), "holder": station,
+            "reports_to": parent, "computers": [station], "state": "elsewhere"
+        })).unwrap();
+        tower.engine.with(|k| k.listed.push(entry));
+    }
+    let ask = |from: &str, computer: &str, to: &str, text: &str| Send {
+        from: Sender { agent: Some(from.into()), ..Default::default() }, to: Address { computer: computer.into(), agent: to.into() }, text: text.into(),
+        start: false, thread: None, files: vec![], secret: false, reason: None,
+    };
+    let rejected = peers::send(&home, ask("other", "family-away", "assistant", "outside")).await;
+    assert_eq!(rejected.state, TaskState::Rejected);
+    let rejected = peers::send(&away, ask("worker-id", "family-home", &outsider, "outside")).await;
+    assert_eq!(rejected.state, TaskState::Rejected);
+    for (from, to) in [("unrelated", "assistant"), ("worker-id", local_outsider.as_str())] {
+        let rejected = peers::send(&away, ask(from, "family-away", to, "outside")).await;
+        assert_eq!(rejected.state, TaskState::Rejected);
+    }
+    let file = Send { files: vec!["secret.txt".into()], secret: true, reason: Some("look at this".into()), ..ask("other", "family-away", "assistant", "outside") };
+    let rejected = peers::send(&home, file).await;
+    assert!(matches!(rejected.note.refused, Some(airband_core::peer::Refused::NoSuchAgent { .. })));
+    assert!(home.read().log.iter().all(|e| e.secret_send.is_none()));
+    // A caller's label and a claimed parent name do not bind it to the parent's session.
+    let claimed = airband_core::peer::Teammate {
+        family: Some(airband_core::peer::Family { name: Some("manager".into()), ..Default::default() }),
+        to_id: Some("worker-id".into()), computer: "family-home".into(), agent: "other".into(),
+        callsign: "manager".into(), hop: 1, to: Some("assistant".into()), start: false,
+    };
+    use airband_core::peer::{self, a2a};
+    use airband_core::radio::wire::Method;
+    let message = a2a::Message { message_id: config::random_hex(12), context_id: None, task_id: None, role: a2a::Role::User, parts: vec![a2a::Part::text("outside")], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() }.with(peer::TEAMMATE, &claimed);
+    let request = a2a::Request::new("check", a2a::Call::SendMessage(Box::new(a2a::SendMessageRequest { message, metadata: None })));
+    let (_, body) = peers::outbound::call(&home, &home.cfg().peers[0], Method::Post, "/v1/peer/a2a", serde_json::to_value(request).unwrap()).await.unwrap();
+    let a2a::SendMessageResponse::Task(task) = serde_json::from_value::<a2a::Response>(body).unwrap().read().unwrap() else { panic!("expected a task") };
+    assert_eq!(task.status.state, TaskState::Rejected);
+    assert!(home.read().log.iter().chain(away.read().log.iter()).all(|e| e.full != "outside"));
+    assert!(home_ways.0.lock().unwrap().is_empty() && away_ways.0.lock().unwrap().is_empty());
+
+    let sent = peers::send(&home, ask("boss-id", "family-away", "assistant", "work")).await;
+    assert_ne!(sent.state, TaskState::Rejected, "{sent:?}");
+    until(|| away_ways.0.lock().unwrap().iter().find(|(id, _)| id == "worker-id").cloned()).await;
+    let sent = peers::send(&away, ask("worker-id", "family-home", "manager", "update")).await;
+    assert_ne!(sent.state, TaskState::Rejected, "{sent:?}");
+    until(|| home_ways.0.lock().unwrap().iter().find(|(id, _)| id == "boss-id").cloned()).await;
+}

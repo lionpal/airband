@@ -353,13 +353,34 @@ pub(in crate::tower) async fn send(app: &Arc<App>, mut ask: Send) -> TaskView {
         return refused(Refused::Empty, &ask.to, None);
     }
     let station = config::station(&cfg);
-    let (toward, to_id) = match where_to(app, &cfg, &station, &asker_id, &ask).await {
+    let (toward, mut to_id) = match where_to(app, &cfg, &station, &asker_id, &ask).await {
         Ok((toward, to, to_id)) => {
             ask.to = to;
             (toward, to_id)
         }
         Err((no, here)) => return refused(no, &ask.to, here.then_some(&Toward::Here)),
     };
+    let origin = family(&app.read(), &asker_id);
+    // Validate before offering files or opening an approval card. Anywhere lookup already
+    // checked the cards. A named computer ordinarily resolves the address itself.
+    if let Toward::Peer(peer) = &toward && !ask.start && to_id.is_none() && (origin.worker || !ask.files.is_empty()) {
+        let Some(cards) = cards_of(app, peer).await else {
+            return refused(Refused::Unreachable, &ask.to, Some(&toward));
+        };
+        let (found, _) = called(&cards, &ask.to.agent.to_lowercase());
+        if let [(id, _)] = found.as_slice() {
+            let allowed = cards.iter().find(|c| c.agent == *id).is_some_and(|c| remote_allowed(app, &origin, &peer.name, c.family.as_ref()));
+            if !allowed {
+                return refused(Refused::NoSuchAgent { names: Vec::new() }, &ask.to, Some(&toward));
+            }
+            to_id = Some(id.clone());
+        } else if !found.is_empty() {
+            return refused(Refused::Several { names: found.into_iter().map(|(_, name)| name).collect() }, &ask.to, Some(&toward));
+        }
+    }
+    if origin.worker && (ask.start || to_id.is_none()) {
+        return refused(Refused::NoSuchAgent { names: Vec::new() }, &ask.to, Some(&toward));
+    }
     if !peer::hop_allowed(hop) {
         return refused(Refused::HopLimit { hop }, &ask.to, Some(&toward));
     }
@@ -437,24 +458,18 @@ async fn go(app: &Arc<App>, g: Going, offered: Vec<airband_core::peer::files::Pe
         files::take_back(app, &offered);
         refuse(app, refused, to, Some(toward), *hop, thread, asker)
     };
-    let teammate = Teammate { computer: station.clone(), agent: asker.clone(), callsign: callsign.clone(), hop: *hop, to: Some(to.agent.clone()), start: *start };
+    let identity = family(&app.read(), asker);
+    // A held transfer can outlive a change to the sender's parent. A worker's
+    // destination must still be a pinned, supported session when the message goes.
+    if identity.worker && (*start || to_id.is_none()) {
+        return refused(Refused::NoSuchAgent { names: Vec::new() });
+    }
+    let teammate = Teammate { family: Some(identity), to_id: to_id.clone(), computer: station.clone(), agent: asker.clone(), callsign: callsign.clone(), hop: *hop, to: Some(to.agent.clone()), start: *start };
     let mut message = a2a::Message { message_id: airband_core::encode::uuid_v4(), context_id: Some(thread.clone()), task_id: None, role: a2a::Role::User, parts: vec![a2a::Part::text(text.clone())], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() }.with(peer::TEAMMATE, &teammate);
     if !offered.is_empty() {
         message = message.with(airband_core::peer::files::FILES, &airband_core::peer::files::Attached { files: offered.clone() });
     }
     let message_id = message.message_id.clone();
-    let (writer, reader) = g.ends();
-    let transfer = files::transfer(&writer, &reader, &offered, false);
-    let pictures = files::pictures(app, &offered).await;
-    let write_line = |app: &App| {
-        let mut inner = app.change();
-        line_with(&mut inner, &message_id, Some(team.clone()), text, PeerLine { wrote: true, ..peer_line(thread, Some(asker), false, writer.clone(), reader.clone()) }, transfer.clone(), pictures.clone());
-    };
-    // to an agent here, the line in his chat is the asking agent's, written before the other has it: one line,
-    // under one id, that says which agent here wrote it
-    if matches!(toward, Toward::Here) {
-        write_line(app);
-    }
     let sent = rpc::<a2a::SendMessageResponse>(app, toward, a2a::Call::SendMessage(Box::new(a2a::SendMessageRequest { message, metadata: None }))).await;
     let task = match sent {
         Ok(a2a::SendMessageResponse::Task(task)) => task,
@@ -465,10 +480,19 @@ async fn go(app: &Arc<App>, g: Going, offered: Vec<airband_core::peer::files::Pe
             return refused(Refused::Unreachable);
         }
     };
-    write_line(app);
     let mut note = task.said_by::<Note>(peer::TEAMMATE).unwrap_or(Note { hop: *hop, ..Note::default() });
     // the names a refusal offers are named as list_agents names them, on the computer that has them
     note.refused = note.refused.map(|r| at_computer(r, &to.computer));
+    if task.status.state == TaskState::Rejected {
+        return refused(note.refused.unwrap_or(Refused::TurnedAway));
+    }
+    if !matches!(toward, Toward::Here) {
+        let (writer, reader) = g.ends();
+        let transfer = files::transfer(&writer, &reader, &offered, false);
+        let pictures = files::pictures(app, &offered).await;
+        let line = PeerLine { wrote: true, ..peer_line(thread, Some(asker), false, writer, reader) };
+        line_with(&mut app.change(), &message_id, Some(team.clone()), text, line, transfer, pictures);
+    }
     log(format!("{}: agent {} sent task {} ({} characters, hop {hop}{}): {:?}", tag(&toward.pair()), short_id(asker), short_id(&task.id), text.chars().count(), files::count(&offered), task.status.state));
     let t = Outbound { pair: toward.pair(), to: to.clone(), to_id: to_id.clone(), thread: thread.clone(), asker: asker.clone(), line: Some(message_id.clone()), state: task.status.state, note, reply: None, reply_line: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 };
     let view = view_of(&task.id, &t);
@@ -600,7 +624,9 @@ async fn where_to(app: &Arc<App>, cfg: &config::Config, station: &str, asker: &s
                 everyone.extend(others.into_iter().map(|a| address(station, a).to_string()));
             }
             for p in peers {
-                let Some(cards) = cards_of(app, p).await else { continue };
+                let Some(mut cards) = cards_of(app, p).await else { continue };
+                let origin = family(&app.read(), asker);
+                cards.retain(|c| remote_allowed(app, &origin, &p.name, c.family.as_ref()));
                 let (there, all) = called(&cards, &agent);
                 found.extend(there.into_iter().map(|(id, a)| (Toward::Peer(p.clone()), address(&p.name, a), Some(id))));
                 everyone.extend(all.into_iter().map(|a| address(&p.name, a).to_string()));
@@ -617,7 +643,7 @@ async fn where_to(app: &Arc<App>, cfg: &config::Config, station: &str, asker: &s
 /// The agents here that `named` (lowercase) finds, but the one asking: the agent defined in memory of that name,
 /// else by callsign: those it names, or else those of the team it names (by their callsigns or the team's name). And every agent here but the one asking.
 fn here_called(inner: &Inner, named: &str, asker: &str) -> (Vec<(String, String)>, Vec<String>) {
-    let others: Vec<&Session> = inner.sessions.iter().filter(|s| s.agent.id != asker).collect();
+    let others: Vec<&Session> = inner.sessions.iter().filter(|s| s.agent.id != asker && inner.may_message(asker, &s.agent.id)).collect();
     let all = others.iter().map(|s| s.callsign.text()).collect();
     let found = |s: &&Session| (s.agent.id.clone(), s.callsign.text());
     // an agent defined in memory, by its name there: the session it runs in, whatever that is called
@@ -637,6 +663,10 @@ fn here_called(inner: &Inner, named: &str, asker: &str) -> (Vec<(String, String)
 fn called(cards: &[peer::Card], named: &str) -> (Vec<(String, String)>, Vec<String>) {
     let all = cards.iter().map(|c| c.callsign.clone()).collect();
     let found = |c: &peer::Card| (c.agent.clone(), c.callsign.clone());
+    let by_definition: Vec<_> = cards.iter().filter(|c| c.family.as_ref().and_then(|f| f.name.as_deref()).is_some_and(|n| n.eq_ignore_ascii_case(named))).map(found).collect();
+    if !by_definition.is_empty() {
+        return (by_definition, all);
+    }
     let by_name: Vec<(String, String)> = cards.iter().filter(|c| c.callsign.to_lowercase() == named).map(found).collect();
     if !by_name.is_empty() {
         return (by_name, all);
@@ -645,7 +675,7 @@ fn called(cards: &[peer::Card], named: &str) -> (Vec<(String, String)>, Vec<Stri
 }
 
 /// Another computer's agents, as its cards say, or nothing when it does not answer.
-async fn cards_of(app: &App, p: &config::Peer) -> Option<Vec<peer::Card>> {
+pub(super) async fn cards_of(app: &App, p: &config::Peer) -> Option<Vec<peer::Card>> {
     match call(app, p, <peer::at::Cards as Endpoint>::METHOD, <peer::at::Cards as Endpoint>::PATH, Value::Null).await {
         Ok((200, body)) => serde_json::from_value::<peer::Cards>(body).ok().map(|c| {
             learned(app, &p.pair(), c.direct.clone());
@@ -821,11 +851,12 @@ pub(in crate::tower) async fn list(app: &App, asking: Option<&Sender>) -> PeersL
     if cfg.peers_on {
         let inner = app.read();
         let asker = asking.and_then(|s| sender(&inner, s)).map(|(id, _, _)| id);
-        let agents = inner.sessions.iter().filter(|s| asker.as_deref() != Some(s.agent.id.as_str())).map(|s| peer::Card { agent: s.agent.id.clone(), callsign: s.callsign.text(), team: inner.team_name(&s.team).unwrap_or_default().to_string(), working: !s.waiting }).collect();
+        let agents = inner.sessions.iter().filter(|s| asker.as_deref() != Some(s.agent.id.as_str()) && asker.as_deref().is_none_or(|a| inner.may_message(a, &s.agent.id))).map(|s| peer::Card { family: Some(family(&inner, &s.agent.id)), agent: s.agent.id.clone(), callsign: s.callsign.text(), team: inner.team_name(&s.team).unwrap_or_default().to_string(), working: !s.waiting }).collect();
         computers.push(Computer { name: config::station(&cfg), here: true, agents: Some(agents) });
     }
+    let origin = asking.and_then(|s| sender(&app.read(), s)).map(|(id, _, _)| family(&app.read(), &id));
     for p in &cfg.peers {
-        let agents = if cfg.peers_on { cards_of(app, p).await } else { None };
+        let agents = if cfg.peers_on { cards_of(app, p).await.map(|cards| cards.into_iter().filter(|c| origin.as_ref().is_none_or(|local| remote_allowed(app, local, &p.name, c.family.as_ref()))).collect()) } else { None };
         computers.push(Computer { name: p.name.clone(), here: false, agents });
     }
     PeersList { off: !cfg.peers_on, computers }

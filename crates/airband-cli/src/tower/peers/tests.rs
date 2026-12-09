@@ -36,7 +36,7 @@ fn send(to: &str, hop: u8, words: &str, thread: &str) -> Call {
 
 /// The same, or a request to start a new agent there (`start_agent`).
 fn send_as(to: &str, hop: u8, words: &str, thread: &str, start: bool) -> Call {
-    let from = Teammate { computer: "windows".into(), agent: "w1".into(), callsign: "airband one".into(), hop, to: Some(to.into()), start };
+    let from = Teammate { family: None, to_id: None, computer: "windows".into(), agent: "w1".into(), callsign: "airband one".into(), hop, to: Some(to.into()), start };
     let message = a2a::Message { message_id: config::random_hex(8), context_id: Some(thread.into()), task_id: None, role: a2a::Role::User, parts: vec![a2a::Part::text(words)], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() }.with(peer::TEAMMATE, &from);
     let request = a2a::Request::new("r1", a2a::Call::SendMessage(Box::new(a2a::SendMessageRequest { message, metadata: None })));
     call(Method::Post, "/v1/peer/a2a", serde_json::to_value(request).unwrap())
@@ -663,7 +663,7 @@ async fn an_agent_airband_launched_is_on_the_list_another_computer_sees() {
 #[tokio::test]
 async fn a_task_that_could_not_be_delivered_answers_why() {
     let (app, _) = tower("failed-why");
-    let from = airband_core::peer::Teammate { computer: "mac".into(), agent: "a1".into(), callsign: "shop one".into(), hop: 1, to: None, start: false };
+    let from = airband_core::peer::Teammate { family: None, to_id: None, computer: "mac".into(), agent: "a1".into(), callsign: "shop one".into(), hop: 1, to: None, start: false };
     app.peers.with(|st| {
         st.inbound.insert("t1".into(), Inbound { pair: pair(), thread: "th".into(), from, words: "hi".into(), message: "m1".into(), agent: None, state: TaskState::Submitted, note: Note::default(), reply: None, receipt: None, permit: None, answer_files: Vec::new(), rev: 0 });
     });

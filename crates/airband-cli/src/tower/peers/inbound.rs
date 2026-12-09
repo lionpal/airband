@@ -79,7 +79,7 @@ pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) ->
 fn cards(app: &App) -> peer::Cards {
     let tower = app.store.tower_id(&crate::vault::machine_digest()).unwrap_or_default();
     let inner = app.read();
-    let agents = inner.sessions.iter().map(|s| peer::Card { agent: s.agent.id.clone(), callsign: s.callsign.text(), team: inner.team_name(&s.team).unwrap_or_default().to_string(), working: !s.waiting }.a2a(&tower)).collect();
+    let agents = inner.sessions.iter().map(|s| peer::Card { family: Some(family(&inner, &s.agent.id)), agent: s.agent.id.clone(), callsign: s.callsign.text(), team: inner.team_name(&s.team).unwrap_or_default().to_string(), working: !s.waiting }.a2a(&tower)).collect();
     let direct = crate::lock::held(&app.listening).iter().map(|a| config::direct_url(*a, app.cfg().port)).collect();
     peer::Cards { computer: config::station(&app.cfg()), agents, direct }
 }
@@ -151,6 +151,23 @@ pub(super) fn find_start(inner: &Inner, named: &str) -> Found {
     }
 }
 
+/// Check both sessions on this tower, or bind the remote sender to its card on
+/// the paired tower when a worker is involved. The sender's callsign is a label.
+pub(super) async fn allowed(app: &App, pair: &str, from: &Teammate, agent: Option<&str>) -> bool {
+    if pair == outbound::HERE {
+        let inner = app.read();
+        return inner.find(&from.agent).is_some() && agent.map_or_else(|| !inner.is_worker(&from.agent), |id| inner.may_message(&from.agent, id));
+    }
+    let local = agent.map(|id| family(&app.read(), id)).unwrap_or_default();
+    if !local.worker && !from.family.as_ref().is_some_and(|f| f.worker) {
+        return true;
+    }
+    let cfg = app.cfg();
+    let Some(peer) = cfg.peers.iter().find(|p| p.pair() == pair) else { return false };
+    let Some(cards) = outbound::cards_of(app, peer).await else { return false };
+    cards.iter().find(|c| c.agent == from.agent).is_some_and(|c| c.family == from.family && remote_allowed(app, &local, &peer.name, c.family.as_ref()))
+}
+
 /// `SendMessage`: answered at once with the task; it is delivered on a task of its own.
 async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Result<a2a::Task, RpcError> {
     let Some(from) = message.said_by::<Teammate>(peer::TEAMMATE) else {
@@ -159,19 +176,28 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
     let to = from.to.clone().unwrap_or_default();
     let thread = message.context_id.clone().unwrap_or_else(airband_core::encode::uuid_v4);
     // the same message sent again is the same task
-    if let Some(id) = app.peers.look(|st| st.inbound.iter().find(|(_, t)| t.pair == pair && t.message == message.message_id).map(|(id, _)| id.clone())) {
+    let existing = |st: &State| st.inbound.iter().find(|(_, t)| t.pair == pair && t.message == message.message_id).map(|(id, _)| id.clone());
+    if let Some(id) = app.peers.look(existing) {
         return task(app, pair, &id);
     }
     let id = airband_core::encode::uuid_v4();
     let words = message.words();
+    // Checking the other computer's card can overlap a retry of the same message.
+    let record = |agent: Option<String>, state: TaskState, note: Note, text: String| app.peers.with(|st| {
+        if let Some(previous) = existing(st) {
+            return Some(previous);
+        }
+        let rev = st.next_rev();
+        st.inbound.insert(id.clone(), Inbound { pair: pair.into(), thread: thread.clone(), from: from.clone(), words: text, message: message.message_id.clone(), agent, state, note, reply: None, receipt: None, permit: None, answer_files: Vec::new(), rev });
+        None
+    });
     let rejected = |refused: Refused| {
         log(format!("{}: a message from another computer was refused ({refused:?}, hop {})", tag(pair), from.hop));
         let note = Note { refused: Some(refused), hop: from.hop, ..Note::default() };
         let t = task_of(&id, &thread, TaskState::Rejected, None, &note);
-        app.peers.with(|st| {
-            let rev = st.next_rev();
-            st.inbound.insert(id.clone(), Inbound { pair: pair.into(), thread: thread.clone(), from: from.clone(), words: String::new(), message: message.message_id.clone(), agent: None, state: TaskState::Rejected, note, reply: None, receipt: None, permit: None, answer_files: Vec::new(), rev });
-        });
+        if let Some(previous) = record(None, TaskState::Rejected, note, String::new()) {
+            return task(app, pair, &previous);
+        }
         Ok(t)
     };
     if !peer::hop_allowed(from.hop) {
@@ -201,7 +227,22 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
         Found::Agent(agent) => (Some(agent), None),
         Found::Start(place, team) => (None, Some((place, team))),
     };
+    let denied = || Refused::NoSuchAgent { names: Vec::new() };
+    if from.to_id.as_ref().is_some_and(|id| agent.as_ref() != Some(id)) {
+        return rejected(denied());
+    }
+    if !allowed(app, pair, &from, agent.as_deref()).await {
+        return rejected(denied());
+    }
+    let callsign = agent.as_ref().and_then(|a| here_name(&app.read(), a));
+    let note = Note { hop: from.hop, agent: callsign, ..Note::default() };
+    let t = task_of(&id, &thread, TaskState::Submitted, None, &note);
+    if let Some(previous) = record(agent.clone(), TaskState::Submitted, note, words.clone()) {
+        return task(app, pair, &previous);
+    }
+    log(format!("{}: a message from another computer, task {} ({} characters, hop {}{})", tag(pair), short_id(&id), words.chars().count(), from.hop, files::count(&attached)));
     let station = config::station(&app.cfg());
+    let pictures = if pair == outbound::HERE { files::pictures(app, &attached).await } else { Vec::new() };
     {
         let mut inner = app.change();
         let (name, team) = match (&agent, &start) {
@@ -209,19 +250,16 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
             (None, Some((place, team))) => (format!("a new agent in {}", place.name), Some(team.clone())),
             (None, None) => (String::new(), None),
         };
-        let (writer, reader) = (there_end(&from.computer, &from.callsign, Some(&from.agent)), here_end(&station, &name, agent.as_deref()));
+        let reader = here_end(&station, &name, agent.as_deref());
+        let (writer, line_agent, team) = if pair == outbound::HERE {
+            (here_end(&station, &from.callsign, Some(&from.agent)), Some(from.agent.as_str()), inner.find(&from.agent).map(|s| s.team.clone()))
+        } else {
+            (there_end(&from.computer, &from.callsign, Some(&from.agent)), agent.as_deref(), team)
+        };
         let transfer = files::transfer(&writer, &reader, &attached, false);
-        line_with(&mut inner, &message.message_id, team, &words, peer_line(&thread, agent.as_deref(), false, writer, reader), transfer, Vec::new());
+        let line = PeerLine { wrote: pair == outbound::HERE, ..peer_line(&thread, line_agent, false, writer, reader) };
+        line_with(&mut inner, &message.message_id, team, &words, line, transfer, pictures);
     }
-    let callsign = agent.as_ref().and_then(|a| here_name(&app.read(), a));
-    // agents start agents, as any agent can start subagents of its own: a new one starts at once (`cards`)
-    let note = Note { hop: from.hop, agent: callsign, ..Note::default() };
-    log(format!("{}: a message from another computer, task {} ({} characters, hop {}{})", tag(pair), short_id(&id), words.chars().count(), from.hop, files::count(&attached)));
-    let t = task_of(&id, &thread, TaskState::Submitted, None, &note);
-    app.peers.with(|st| {
-        let rev = st.next_rev();
-        st.inbound.insert(id.clone(), Inbound { pair: pair.into(), thread: thread.clone(), from: from.clone(), words: words.clone(), message: message.message_id.clone(), agent: agent.clone(), state: TaskState::Submitted, note, reply: None, receipt: None, permit: None, answer_files: Vec::new(), rev });
-    });
     let framed = deliver::from_teammate(&from.callsign, &from.computer, &words);
     let (app2, id2, pair2) = (app.clone(), id.clone(), pair.to_string());
     match (agent, start) {

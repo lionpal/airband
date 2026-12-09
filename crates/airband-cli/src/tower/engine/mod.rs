@@ -62,6 +62,12 @@ pub(super) struct Kept {
 }
 
 impl Engine {
+    /// A named session here may exchange messages with its family on another
+    /// computer only while our own engine places that agent on that computer.
+    pub(in crate::tower) fn held_elsewhere(&self, name: &str, station: &str, parent: Option<&str>) -> bool {
+        self.with(|k| k.listed.iter().any(|a| a.name == name && a.state == airband_core::engine::AgentState::Elsewhere && a.holder.as_deref() == Some(station) && a.computers.iter().any(|s| s == station) && parent.is_none_or(|p| a.reports_to.as_deref() == Some(p))))
+    }
+
     /// The memory folder on this computer.
     pub(super) fn dir(&self) -> std::path::PathBuf {
         self.dir.get_or_init(memory::dir).clone()
