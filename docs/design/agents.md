@@ -198,6 +198,10 @@ Agents reach each other by the names in their files: `send_to_agent` to `watchdo
 So a worker reaches its lead, and the lead its workers, by the names the user gave them, even after a lead is
 renamed and starts a new session. On another computer, name the computer too (`mini/watchdog`).
 
+For agent-to-agent messages, a worker can talk to its direct parent and to its own direct workers.
+Naming a session, using its callsign or addressing a team does not grant access to a worker. The same
+rule applies to a prompt sent with `run_agent`. Workers of the same parent go through that parent.
+
 Fixed, whatever a charter says:
 - only the user's Allow on a card lets a version of an agent's file run, and a changed file waits for it again:
   meanwhile, and after a Deny, the version allowed last runs as it was, so a change waiting stops nothing;

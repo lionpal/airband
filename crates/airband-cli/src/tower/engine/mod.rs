@@ -31,6 +31,8 @@ const RECALL_MOST: u32 = 12;
 #[derive(Default)]
 pub(super) struct Engine {
     kept: Mutex<Kept>,
+    /// Two leads editing workers on this tower see each other's approved changes.
+    worker_edits: tokio::sync::Mutex<()>,
     /// The memory folder, worked out once: every part of the tower, on whatever thread, uses the same one.
     dir: std::sync::OnceLock<std::path::PathBuf>,
 }

@@ -286,7 +286,7 @@ enum Sent {
 
 /// `airband send "@shop2 leave them"`: say something from the terminal.
 pub(crate) fn send(cfg: &Config, args: &[String]) -> Result<(), String> {
-    if crate::adapters::held() || crate::adapters::env(crate::vars::AGENT_ID).is_some() || crate::adapters::env(crate::vars::INTERNAL).is_some() {
+    if crate::teammates::in_agent_session() {
         return Err("This form of airband send speaks as the user. From an agent, use send_to_agent or airband send '<computer>/<agent>' '<message>' so the tower can identify the sender.".into());
     }
     // his words, and after a lone `--` words of his that start with dashes

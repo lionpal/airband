@@ -31,6 +31,11 @@ pub(crate) fn sender() -> local::Sender {
     local::Sender { held: var(crate::vars::HELD_ID), agent: var(crate::vars::AGENT_ID), ancestors: crate::platform::ancestors() }
 }
 
+/// Whether a command issued by a coding session must carry its agent identity.
+pub(crate) fn in_agent_session() -> bool {
+    crate::adapters::held() || crate::adapters::env(crate::vars::AGENT_ID).is_some() || crate::adapters::env(crate::vars::INTERNAL).is_some()
+}
+
 /// Whether `airband send`'s words are a message for another computer's agent rather than his own words from
 /// this terminal: two words of which the first is `<computer>/<agent>`, or a task to wait on.
 pub(crate) fn is_for_another_computer(args: &[String]) -> bool {

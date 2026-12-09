@@ -16,13 +16,18 @@ pub(in crate::tower) async fn set(app: &Arc<App>, ask: SetWorker) -> WorkerSet {
 }
 
 async fn set_or_why(app: &Arc<App>, ask: SetWorker) -> Result<String, String> {
+    let _editing = app.engine.worker_edits.lock().await;
     tick(app).await;
     // which agent in memory asks: the one whose session this is
-    let from = from_of(app, ask.from.as_ref()).await?;
-    let lead = from.split_once('/').map(|(_, name)| name.to_string()).ok_or("only an agent defined in memory can manage others")?;
+    let lead = {
+        let inner = app.read();
+        ask.from.as_ref().and_then(|from| peers::sender(&inner, from))
+            .and_then(|(id, _, _)| inner.defined_as.get(&id).cloned())
+            .ok_or("only an agent bound to an approved definition can manage its workers")?
+    };
     let listed = app.engine.with(|k| k.listed.clone());
-    if !listed.iter().any(|a| a.name == lead) {
-        return Err(format!("{lead} is not an agent defined in memory"));
+    if !listed.iter().any(|a| a.name == lead && a.state == airband_core::engine::AgentState::Here) {
+        return Err(format!("{lead} is not an active agent defined on this computer"));
     }
     let name = ask.name.trim().to_string();
     if name.is_empty() || name == lead {
@@ -30,13 +35,24 @@ async fn set_or_why(app: &Arc<App>, ask: SetWorker) -> Result<String, String> {
     }
     // the file it changes is its worker's: where that one is, or a new one named for it
     let existing = listed.iter().find(|a| a.name == name);
-    if let Some(a) = existing
-        && a.reports_to.as_deref() != Some(lead.as_str())
-    {
-        return Err(format!("{name} does not report to {lead}; only the user changes it"));
-    }
     let path = existing.map_or_else(|| format!("{AGENTS_FOLDER}/{}.md", topic_word(&name)), |a| a.path.clone());
     let file = app.engine.dir().join(&path);
+    // Only the approved file can grant this lead control. A pending edit, or a different
+    // name that normalizes to the same filename, cannot transfer a worker.
+    let approved = if existing.is_some() || file.exists() {
+        let path = path.clone();
+        let body: Option<String> = app.db(move |store| store.conn().query_row(
+            "select body from allowed_body join allowed using (path, digest) where path = ?1 and refused = 0",
+            [path], |row| row.get(0),
+        ).ok()).await;
+        let old = body.as_deref().and_then(|body| agents::read(body).ok()).map(|(head, _)| head);
+        if !old.as_ref().is_some_and(|head| head.name.trim() == name && head.reports_to.as_deref().map(str::trim) == Some(lead.as_str())) {
+            return Err(format!("{name} has no approved definition reporting to {lead}; only the user can assign it"));
+        }
+        old
+    } else {
+        None
+    };
     let Some(body) = ask.file.filter(|b| !b.trim().is_empty()) else {
         // retired: its file goes, and with it its triggers
         if existing.is_none() {
@@ -53,6 +69,12 @@ async fn set_or_why(app: &Arc<App>, ask: SetWorker) -> Result<String, String> {
     }
     if head.reports_to.as_deref().map(str::trim) != Some(lead.as_str()) {
         return Err(format!("a worker {lead} manages says so in its file: reports_to = \"{lead}\""));
+    }
+    if let Some(session) = head.session.as_deref().map(str::trim)
+        && !matches!(session, "" | "keep" | "fresh")
+        && approved.as_ref().and_then(|old| old.session.as_deref()).map(str::trim) != Some(session)
+    {
+        return Err("only the user can assign an existing session to a worker; choose keep or fresh".into());
     }
     if let Some(dir) = file.parent() {
         airband_io::files::make_folder(dir).map_err(|e| e.to_string())?;

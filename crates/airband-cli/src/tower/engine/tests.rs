@@ -420,6 +420,8 @@ async fn a_lead_that_manages_others_makes_and_retires_its_own_workers_and_nothin
     // not a worker of its own, not from anyone else
     let refused = |s: WorkerSet| matches!(s, WorkerSet::Refused { .. });
     assert!(refused(workers::set(&app, SetWorker { name: "inbox".into(), file: worker(""), from: from() }).await), "a worker says whom it reports to");
+    let adopted = worker("reports_to = \"lead\"\n").map(|file| file.replace("\"fresh\"", &format!("\"{lead}\"")));
+    assert!(refused(workers::set(&app, SetWorker { name: "inbox".into(), file: adopted, from: from() }).await), "a lead cannot assign another existing session to its worker");
     assert!(refused(workers::set(&app, SetWorker { name: "lead".into(), file: worker("reports_to = \"lead\"\n"), from: from() }).await));
     assert!(refused(workers::set(&app, SetWorker { name: "inbox".into(), file: worker("reports_to = \"lead\"\n"), from: None }).await), "his command line is not the lead");
 
