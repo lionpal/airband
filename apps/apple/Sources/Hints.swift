@@ -14,8 +14,8 @@ enum Hints {
     /// From the speaker button, once, after his first message is answered, while he has not used it lately.
     static let speaker = "Hint: turn on the speaker and airband reads you what matters, hands-free"
     /// The empty chat of everyone, with a computer paired and no agents.
-    static let noAgents = "Start an agent and talk to it hands-free."
-    static let newAgent = "New agent"
+    static let noAgents = "Start a chat and talk to it hands-free."
+    static let newAgent = "New chat"
 
     // MARK: when each is shown
 

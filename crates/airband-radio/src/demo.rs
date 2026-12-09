@@ -338,7 +338,7 @@ impl DemoTower {
                 _ => self.words(chat, u, waiting),
             },
             Some(Act::Launch(l)) => match self.start(chat, &l.team, None) {
-                Ok(project) => told(&format!("A new agent is ready in {project}.")),
+                Ok(project) => told(&format!("A new chat is ready in {project}.")),
                 Err(_) => told(rules::GONE),
             },
             Some(Act::Control { .. }) => told(&self.script.cannot),
@@ -499,7 +499,7 @@ impl DemoTower {
         let named = airband_core::routing::TeamName::new(&ask.name).map(airband_core::routing::TeamName::into_string).map_err(Refusal::told)?;
         let team = self.script.agents.iter().chain(chat.started.iter()).find(|a| a.team.as_str() == ask.folder || a.project == named).map_or_else(|| TeamId::new(ask.folder.clone()), |a| a.team.clone());
         let project = self.start(&mut chat, &team, Some(&named))?;
-        Ok(airband_core::radio::ProjectMade { say: format!("A new agent is ready in {project}."), team: project, id: team, effect: None })
+        Ok(airband_core::radio::ProjectMade { say: format!("A new chat is ready in {project}."), team: project, id: team, effect: None })
     }
 
     /// His defaults for new agents, kept, and what its agents can be started with: one setting, for the card to

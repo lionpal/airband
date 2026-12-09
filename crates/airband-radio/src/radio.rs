@@ -616,7 +616,7 @@ impl Radio {
     /// Start a new agent in one of his teams, by the team's id, from a command line. Returns the tower's
     /// one-line answer.
     pub fn launch(&self, team: String, tool: Option<String>, model: Option<String>, effort: Option<String>, task: String) -> Result<String, RadioError> {
-        let shown = "New agent".to_string();
+        let shown = "New chat".to_string();
         Ok(self.session.say(&self.link, &shown, None, None, Some(Act::Launch(airband_core::radio::Launch { team: airband_core::ids::TeamId::new(team), tool, model, effort, task, settings: Default::default() })))?.said())
     }
 
