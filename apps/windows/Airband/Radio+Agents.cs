@@ -44,7 +44,7 @@ sealed partial class Radio
     /// Start an agent in a folder on a computer: in the team that works there, or a new one of this name. Its
     /// room on his screen, or what is wrong.
     public void NewTeam(string name, string computer, string folder, bool make, string? tool, Action<string?, string?> then) =>
-        Ask("The agent did not start.", () => Desk.NewTeam(computer, name, folder, make, string.IsNullOrEmpty(tool) ? null : tool), then);
+        Ask("The chat did not start.", () => Desk.NewTeam(computer, name, folder, make, string.IsNullOrEmpty(tool) ? null : tool), then);
 
     /// Draw a team in another of the team colours (its place in the list): kept by its computer with the team.
     public void RecolourTeam(string room, byte colour) => Tell("Its color did not change.", () => Desk.RecolourTeam(room, colour));

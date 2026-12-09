@@ -221,7 +221,7 @@ static class MessageCard
             if (m.Peer is { } peer) radio.OpenThread(peer.Thread);
             else radio.Pick(picked ? null : m.Id);
         };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(card, m.Peer != null ? Radio.Feed.SeeConversation : picked ? "Stop answering this one" : "Answer this agent: what you type next goes to it");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(card, m.Peer != null ? Radio.Feed.SeeConversation : picked ? "Stop answering this one" : "Answer this chat: what you type next goes to it");
         return card;
     }
 
