@@ -44,7 +44,7 @@ pub(in crate::tower) fn answer(app: &App, text: &str, said: &str, re: Option<&st
     let waiting = |p: &Permit| p.decided.is_none();
     let on_question = re.and_then(|r| inner.permits.iter().find(|(_, p)| p.entry == r && waiting(p)).map(|(id, _)| id.clone()));
     let id = on_question?;
-    let question = inner.permits[&id].question;
+    let question = inner.permits[&id].question.is_some();
     // to a question of the agent's, whatever he says is the answer
     let (allow, reason) = match verdict.filter(|_| !question) {
         Some(allow) => (allow, String::new()),
