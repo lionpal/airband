@@ -67,6 +67,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import uniffi.airband_radio.CodingTool
+import uniffi.airband_radio.NoteLevel
 import uniffi.airband_radio.ComputerPicture
 import uniffi.airband_radio.DeskConfirm
 import uniffi.airband_radio.DeskFolders
@@ -77,7 +79,7 @@ import uniffi.airband_radio.DeskSetting
 import uniffi.airband_radio.teamName
 
 /// The New agent card is open, from this team (a room id) or from none.
-data class NewAgentAsk(val room: String?)
+data class NewAgentAsk(val room: String?, val helper: Boolean = false)
 
 /// Where the agent is to work.
 data class Place(
@@ -113,7 +115,7 @@ internal fun <T> Radio.fetch(block: () -> T, done: (T?, String?) -> Unit) {
 }
 
 @Composable
-fun NewAgentCard(radio: Radio, room: String?) {
+fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
     val view = radio.view ?: return
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("airband", Context.MODE_PRIVATE) }
@@ -139,14 +141,16 @@ fun NewAgentCard(radio: Radio, room: String?) {
     var wrong by remember { mutableStateOf<String?>(null) }
     var filled by remember { mutableStateOf(false) }
 
-    val tools = view.tools
+    var available by remember { mutableStateOf<List<CodingTool>>(emptyList()) }
+    var settingsReady by remember { mutableStateOf(false) }
+    val tools = if (helper) available else view.tools
     val team: DeskRoom? = room?.let { id -> (view.listed + view.rooms).firstOrNull { it.id == id } }
     /// The computer the team is on: one of its agents', or his only one.
     val teamComputer: String? = team?.members?.firstNotNullOfOrNull { it.station } ?: if (team != null) view.newAgent.computer else null
     /// The agent joins the team where it works: opened from a team, on its computer, with no other folder chosen.
     val inTeam = team != null && place == null && computer == teamComputer
     val teamCalled = teamName(name)
-    val ready = !starting && computer.isNotEmpty() && (tools.isEmpty() || tool.isNotEmpty()) && (inTeam || (place != null && teamCalled.isNotEmpty()))
+    val ready = !starting && computer.isNotEmpty() && (tools.isEmpty() || tool.isNotEmpty()) && (if (helper) tool.isNotEmpty() && settingsReady else inTeam || (place != null && teamCalled.isNotEmpty()))
     val newInProjects = Place(projects, projectsShown, make = true)
     fun inProjects(p: Place) = p.make && projects.isNotEmpty() && p.folder == projects
     /// The tool he used last, when he still uses it; else the only one.
@@ -156,6 +160,7 @@ fun NewAgentCard(radio: Radio, room: String?) {
     }
 
     fun load() {
+        if (helper) return
         // with no computer picked there is nowhere to list folders from yet
         if (computer.isEmpty()) { recent = emptyList(); projects = ""; projectsShown = ""; loading = false; return }
         loading = true
@@ -174,19 +179,38 @@ fun NewAgentCard(radio: Radio, room: String?) {
     }
     /// The tool's settings on that computer, with his defaults: changing the computer or the tool asks again.
     fun loadSettings() {
+        settingsReady = false
+        settings = emptyList()
         picks.clear()
         if (computer.isEmpty() || tool.isEmpty()) { settings = emptyList(); return }
         val asked = computer to tool
-        radio.fetch({ radio.desk.agentDefaults(asked.first, asked.second) }) { found, _ ->
-            if (asked == computer to tool) settings = found ?: emptyList()
+        radio.fetch({ radio.desk.agentDefaults(asked.first, asked.second) }) { found, problem ->
+            if (asked == computer to tool) { settings = found.orEmpty(); settingsReady = problem == null; wrong = problem }
         }
     }
     /// From where he opened it: the team's computer, else his only one; the tool he used last.
     fun fill() {
-        computer = teamComputer ?: view.newAgent.computer ?: ""
+        computer = teamComputer ?: (if (helper) view.mainComputer else null) ?: view.newAgent.computer ?: ""
         tool = firstTool()
         load()
         loadSettings()
+    }
+    LaunchedEffect(helper, computer) {
+        if (helper && computer.isNotEmpty()) {
+            val asked = computer
+            available = emptyList()
+            tool = ""
+            settingsReady = false
+            radio.fetch({ radio.desk.computerTools(asked) }) { found, problem ->
+                if (asked == computer) {
+                    available = found.orEmpty()
+                    val last = prefs.getString("newAgent.tool", "")
+                    tool = available.firstOrNull { it.id == last }?.id ?: available.firstOrNull { it.id == view.newAgent.tool?.id }?.id ?: available.firstOrNull()?.id.orEmpty()
+                    wrong = problem ?: if (available.isEmpty()) "This computer has no coding agents available." else null
+                    loadSettings()
+                }
+            }
+        }
     }
     LaunchedEffect(Unit) { if (!filled) { filled = true; fill() } }
     // the computers and tools can become known after the card opens: filled then, as on opening
@@ -220,6 +244,20 @@ fun NewAgentCard(radio: Radio, room: String?) {
         val picked = tools.firstOrNull { it.id == tool } ?: view.newAgent.tool
         val before = view.rooms.flatMap { it.members }.map { it.id }.toSet()
         val chosen = picks.toMap()
+        if (helper) {
+            val on = computer
+            val harness = tool
+            radio.fetch({ radio.desk.startNamedAgentChat(on, harness, chosen) }) { chat, problem ->
+                if (problem != null) { starting = false; wrong = problem }
+                else {
+                    close()
+                    radio.showAgents(false)
+                    radio.look(agent = chat)
+                    if (chat == null) radio.tell("Open Agent Builder’s first message to continue.", NoteLevel.WARNING)
+                }
+            }
+            return
+        }
         if (inTeam && room != null) {
             radio.work({ radio.desk.newAgentSet(room, picked, chosen) }) { problem ->
                 if (problem != null) { starting = false; wrong = problem } else waiting = room to before
@@ -259,13 +297,14 @@ fun NewAgentCard(radio: Radio, room: String?) {
         when (step) {
             null -> {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                    if (helper) Text("Agent Builder helps you hand off work that keeps going: a new session of your coding tool, with its permissions, on the computer below. Tell it what you'd like done; it suggests, checks it can work, and puts the new agent on a card for you to allow.", color = Palette.soft)
                     FormGroup {
                         val computerName = view.stations.firstOrNull { it.id == computer }?.name
                         CardRow("Computer", computerName) { path.add(Step.Computer) }
                         if (tools.isNotEmpty()) { FormLine(); CardRow("Coding agent", tools.firstOrNull { it.id == tool }?.name) { path.add(Step.Tool) } }
                         FormLine()
                         val folderShown = place?.let { if (it.make) "New folder in ${it.shown}" else it.shown } ?: if (inTeam) team?.name else null
-                        CardRow("Folder", folderShown, loading = loading && place == null && !inTeam) { path.add(Step.Folder) }
+                        if (!helper) CardRow("Folder", folderShown, loading = loading && place == null && !inTeam) { path.add(Step.Folder) }
                         if (place?.team == false) {
                             FormLine()
                             Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -294,7 +333,7 @@ fun NewAgentCard(radio: Radio, room: String?) {
                         Modifier.widthIn(max = 520.dp).fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(18.dp))
                             .background(Palette.ink.copy(alpha = if (ready || starting) 1f else 0.35f)).clickable(enabled = ready, onClick = ::start),
                         contentAlignment = Alignment.Center,
-                    ) { Text(if (starting) "Starting…" else "Start", color = Palette.ground, fontSize = 18.sp, fontWeight = FontWeight.SemiBold) }
+                    ) { Text(if (starting) "Starting…" else if (helper) "Start Agent Builder" else "Start", color = Palette.ground, fontSize = 18.sp, fontWeight = FontWeight.SemiBold) }
                 }
             }
             Step.Computer -> Choices(view.stations.map { Choice(it.id, it.name, picture = it.picture) }, computer) { pick ->

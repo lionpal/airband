@@ -628,7 +628,7 @@ mod tests {
         let takes = crate::takes::Takes::default();
         let put = |id: &str| store.change(|s| s.outbox.push(Outgoing { stage: Stage::Taken, ..Outgoing::new(id.into(), format!("words of {id}"), None, None, None, Vec::new(), Vec::new()) }));
         let said = |say: &str, effect: Option<Effect>| Reply { say: say.into(), effect: effect.map(Box::new), ..Reply::default() };
-        let launching = Effect::Launching(Launching { team: "arcady".into(), model: None, effort: None, task: false });
+        let launching = Effect::Launching(Launching { agent: None, team: "arcady".into(), model: None, effort: None, task: false });
         for (id, reply, level) in [
             ("ready", said("A new agent is ready in arcady.", Some(launching)), NoteLevel::Done),
             ("not started", said("The folder is gone.", Some(Effect::NotLaunched { why: NotLaunched::FolderGone })), NoteLevel::Error),

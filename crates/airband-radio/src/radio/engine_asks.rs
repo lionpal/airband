@@ -7,6 +7,15 @@ impl Radio {
     pub(crate) fn engine_agents(&self) -> Result<airband_core::engine::EngineListed, RadioError> {
         Ok(self.link.call::<at::Agents>(None, &Nothing {}, &Nothing {})?)
     }
+    /// New agent: start Agent Builder's chat, on the tool and settings given (nothing for his usual), and say
+    /// which session it is when the computer says. Blocks.
+    pub(crate) fn new_agent_chat(&self, ask: airband_core::engine::NewAgent) -> Result<Option<String>, RadioError> {
+        let reply = self.link.call::<at::NewAgent>(None, &Nothing {}, &ask)?;
+        match reply.effect.as_deref() {
+            Some(airband_core::radio::Effect::Launching(start)) => Ok(start.agent.clone()),
+            _ => Err(RadioError::Told { reason: reply.say }),
+        }
+    }
     /// One agent's file, whole, and its notes. Blocks.
     pub(crate) fn engine_agent_file(&self, name: String) -> Result<airband_core::engine::AgentFile, RadioError> {
         Ok(self.link.call::<at::AgentFile>(None, &airband_core::engine::AgentFileQuery { name }, &Nothing {})?)

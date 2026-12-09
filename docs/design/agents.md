@@ -51,6 +51,24 @@ hours..."): the agent the user is talking to drafts the file. Nothing in a new o
 user allows that version on a card on their phone, by its home computer. The card shows the whole file. A lead
 is just an agent whose charter says it oversees others. There can be several.
 
+### New agent: Agent Builder
+
+New agent on the Agents page (Apple and Android) starts Agent Builder: a new session of the user's own coding
+tool, in the memory folder, told how to help them hand off one piece of ongoing work (`tower/engine/builder.md`).
+Under its Start button one line says what it is, "A new session of Claude Code on Mac mini · Opus · Bypass",
+since it is a new session of their tool with its permissions; Change there shows the computer, the tool and its
+settings to pick, and the default is their usual for each. The phone opens its chat when it starts. It looks
+before asking, proposes two or three things from what their tools can reach, asks at most three questions,
+checks read-only that the job can work (a connector in a tool's settings is only a hint), and writes the
+agent's file for the usual Allow card. The settings it ran with give the new agent nothing: its card does.
+Agent Builder keeps nothing of its own: what it learns of a project goes into that agent's file and memory
+folder, so one builder can serve several projects. Agents are not offered in the user's other chats unprompted.
+
+Create agent in a chat's menu (under Stop, or first when there is nothing to stop) starts Agent Builder on that
+chat's computer with the latest part of that conversation. It suggests one to three agents only from what the
+chat shows the user repeating or asking for, and what their tools can reach; when nothing there repeats, it says
+so and asks. That menu no longer has Move to or Pin: the agents list does both.
+
 ### Kept on by the agent you are talking to
 
 Most ongoing work starts in a conversation: "check the checkout issue again tomorrow." The agent offers, in one

@@ -31,6 +31,11 @@ impl DeskLock {
             Err(poisoned) => Err(PoisonError::new(Held::of(poisoned.into_inner()))),
         }
     }
+    /// Wait for a state change, returning the latest state even if the time runs out.
+    pub(crate) fn wait_for(&self, moved: &Condvar, most: std::time::Duration, waiting: impl FnMut(&mut State) -> bool) -> Held<'_> {
+        let (guard, _) = moved.wait_timeout_while(self.0.lock().unwrap(), most, waiting).unwrap_or_else(PoisonError::into_inner);
+        Held::of(guard)
+    }
     /// Let the state go and wait on `moved` until `waiting` is false, holding it again to look each time.
     pub(crate) fn wait_while<'a>(&self, moved: &Condvar, mut held: Held<'a>, waiting: impl FnMut(&mut State) -> bool) -> Held<'a> {
         let guard = held.0.take().expect("a held desk lock holds its guard until it is dropped");

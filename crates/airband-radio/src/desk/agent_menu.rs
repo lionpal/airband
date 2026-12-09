@@ -1,5 +1,5 @@
-//! The menu at the top of one agent's own chat, in place of its Stop button: Stop, each of its settings with
-//! what it is now (a submenu to pick another), Rename, Move to another team, Take over, Archive, Hide and End;
+//! The menu at the top of one agent's own chat, in place of its Stop button: Stop, Create agent, each of its
+//! settings with what it is now (a submenu to pick another), Rename, Take over or Give back, Archive, Hide and End;
 //! for one he put away, Unarchive; for one he hid, Show, Archive and End when available.
 //! What it holds, what can be picked and what asks him first is all decided here (by the core's rules,
 //! `airband_core::settings`); the host only draws [`DeskAgentMenu`]. A setting is changed at once
@@ -39,18 +39,22 @@ pub struct DeskAgentMenu {
 pub enum DeskMenuItem {
     /// Stop what it is doing, asked first ([`Desk::ask_stop`]).
     Stop,
+    /// Start Agent Builder from this chat: it reads the conversation and suggests agents that would keep doing
+    /// what the user does there ([`Desk::create_agent_from`]).
+    CreateAgent,
     Setting { setting: DeskSetting },
     /// Give it a name of its own ([`Desk::rename_agent`]), asked in a box holding the name it has.
     Rename,
     /// Put it in another team: the teams on its own computer ([`DeskMember::move_to`]), or a new one
-    /// ([`Desk::move_agent`]). Why it can go to none shown is [`DeskMember::cannot_move`].
+    /// ([`Desk::move_agent`]). Not in this menu any more (the agents list moves agents); kept for hosts that
+    /// still draw it.
     Move,
     /// Take it over from his terminal (asked first, as everywhere).
     TakeOver,
     /// Hand a session the tower runs back to a terminal of his own: its computer answers with the command to run.
     GiveBack,
-    /// Pin it to the top of the view of everyone ([`Desk::pin`]), or unpin it. Kept on the phone, so there
-    /// while its computer is away too.
+    /// Pin it to the top of the view of everyone ([`Desk::pin`]), or unpin it. Not in this menu any more (the
+    /// agents list pins); kept for hosts that still draw it.
     Pin,
     Unpin,
     /// Put it away: ended first when its computer runs it.
@@ -128,6 +132,10 @@ pub(super) fn menu(agent: &ChatAgent, can_stop: bool, settings: Option<&AgentSet
     if can_stop && online {
         items.push(DeskMenuItem::Stop);
     }
+    // under Stop, or first without it
+    if online {
+        items.push(DeskMenuItem::CreateAgent);
+    }
     for s in settings.map(|s| s.settings.as_slice()).unwrap_or_default() {
         let note = note(s.changes, online);
         let editable = note.is_none();
@@ -149,9 +157,6 @@ pub(super) fn menu(agent: &ChatAgent, can_stop: bool, settings: Option<&AgentSet
     }
     if agent.renames && online {
         items.push(DeskMenuItem::Rename);
-    }
-    if online {
-        items.push(DeskMenuItem::Move);
     }
     if agent.take_over && online {
         items.push(DeskMenuItem::TakeOver);
@@ -176,13 +181,7 @@ impl State {
         let computer = self.with_agent(id)?;
         let agent = computer.agents.iter().find(|a| a.id == *id)?;
         let can_stop = rooms.iter().flat_map(|r| r.members.iter()).any(|m| m.id == *id && m.can_stop);
-        let mut menu = menu(agent, can_stop, self.fetched.0.get(id).map(|(_, s)| s), computer.online);
-        if !menu.archived && !menu.hidden {
-            // just before Archive, Hide and End, which take it off his screen
-            let at = menu.items.iter().position(|i| matches!(i, DeskMenuItem::Archive | DeskMenuItem::Hide | DeskMenuItem::End)).unwrap_or(menu.items.len());
-            menu.items.insert(at, if self.pins.has(id) { DeskMenuItem::Unpin } else { DeskMenuItem::Pin });
-        }
-        Some(menu)
+        Some(menu(agent, can_stop, self.fetched.0.get(id).map(|(_, s)| s), computer.online))
     }
 }
 
@@ -297,28 +296,28 @@ mod tests {
     }
 
     #[test]
-    fn a_held_agents_menu_is_stop_its_settings_rename_move_archive_and_end_and_only_the_widest_asks_first() {
+    fn a_held_agents_menu_is_stop_create_agent_its_settings_rename_archive_and_end_and_only_the_widest_asks_first() {
         let m = menu(&agent(false), true, Some(&settings(Changes::Live)), true);
-        assert!(matches!(m.items.as_slice(), [DeskMenuItem::Stop, DeskMenuItem::Setting { .. }, DeskMenuItem::Setting { .. }, DeskMenuItem::Rename, DeskMenuItem::Move, DeskMenuItem::Archive, DeskMenuItem::Hide, DeskMenuItem::End]));
-        let DeskMenuItem::Setting { setting: model } = &m.items[1] else { unreachable!() };
+        assert!(matches!(m.items.as_slice(), [DeskMenuItem::Stop, DeskMenuItem::CreateAgent, DeskMenuItem::Setting { .. }, DeskMenuItem::Setting { .. }, DeskMenuItem::Rename, DeskMenuItem::Archive, DeskMenuItem::Hide, DeskMenuItem::End]));
+        let DeskMenuItem::Setting { setting: model } = &m.items[2] else { unreachable!() };
         assert_eq!((model.now.as_str(), model.editable, model.note.as_deref()), ("Big", true, None));
         assert_eq!(model.choices.iter().map(|c| c.chosen).collect::<Vec<_>>(), [true, false]);
-        let DeskMenuItem::Setting { setting: mode } = &m.items[2] else { unreachable!() };
+        let DeskMenuItem::Setting { setting: mode } = &m.items[3] else { unreachable!() };
         assert_eq!(mode.now, "Not known");
         let asks: Vec<_> = mode.choices.iter().map(|c| c.asks_first.clone()).collect();
         assert_eq!(asks, [None, Some(DeskConfirm { title: "Let shop one run everything without asking?".into(), yes: "Allow everything".into() })]);
         // one that cannot be stopped now has no Stop
         let idle = menu(&agent(false), false, None, true);
-        assert!(matches!(idle.items.as_slice(), [DeskMenuItem::Rename, DeskMenuItem::Move, DeskMenuItem::Archive, DeskMenuItem::Hide, DeskMenuItem::End]));
+        assert!(matches!(idle.items.as_slice(), [DeskMenuItem::CreateAgent, DeskMenuItem::Rename, DeskMenuItem::Archive, DeskMenuItem::Hide, DeskMenuItem::End]));
         // one whose computer is too old to rename it has no Rename
         let old = menu(&ChatAgent { renames: false, ..agent(false) }, false, None, true);
-        assert!(matches!(old.items.as_slice(), [DeskMenuItem::Move, DeskMenuItem::Archive, DeskMenuItem::Hide, DeskMenuItem::End]));
+        assert!(matches!(old.items.as_slice(), [DeskMenuItem::CreateAgent, DeskMenuItem::Archive, DeskMenuItem::Hide, DeskMenuItem::End]));
     }
 
     #[test]
     fn one_taken_over_from_a_terminal_can_be_given_back_from_its_menu() {
         let given = ChatAgent { gives_back: true, ..agent(false) };
-        assert!(matches!(menu(&given, false, None, true).items.as_slice(), [DeskMenuItem::Rename, DeskMenuItem::Move, DeskMenuItem::GiveBack, DeskMenuItem::Archive, DeskMenuItem::Hide, DeskMenuItem::End]));
+        assert!(matches!(menu(&given, false, None, true).items.as_slice(), [DeskMenuItem::CreateAgent, DeskMenuItem::Rename, DeskMenuItem::GiveBack, DeskMenuItem::Archive, DeskMenuItem::Hide, DeskMenuItem::End]));
         // not while its computer is offline
         assert!(!menu(&given, false, None, false).items.contains(&DeskMenuItem::GiveBack));
     }
@@ -327,8 +326,8 @@ mod tests {
     fn a_watched_agents_settings_are_shown_and_changed_by_taking_it_over() {
         let watched = ChatAgent { held: false, ends: false, take_over: true, ..agent(false) };
         let m = menu(&watched, false, Some(&settings(Changes::TakeOver)), true);
-        assert!(matches!(m.items.as_slice(), [DeskMenuItem::Setting { .. }, DeskMenuItem::Setting { .. }, DeskMenuItem::Rename, DeskMenuItem::Move, DeskMenuItem::TakeOver, DeskMenuItem::Archive, DeskMenuItem::Hide]));
-        let DeskMenuItem::Setting { setting } = &m.items[0] else { unreachable!() };
+        assert!(matches!(m.items.as_slice(), [DeskMenuItem::CreateAgent, DeskMenuItem::Setting { .. }, DeskMenuItem::Setting { .. }, DeskMenuItem::Rename, DeskMenuItem::TakeOver, DeskMenuItem::Archive, DeskMenuItem::Hide]));
+        let DeskMenuItem::Setting { setting } = &m.items[1] else { unreachable!() };
         assert_eq!((setting.editable, setting.note.as_deref()), (false, Some("Take over to change")));
     }
 

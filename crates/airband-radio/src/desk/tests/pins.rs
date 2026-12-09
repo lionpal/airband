@@ -96,16 +96,14 @@ fn a_pinned_agent_that_is_archived_or_gone_leaves_the_top_and_its_pin_goes_once_
 }
 
 #[test]
-fn an_agents_own_menu_pins_and_unpins_it_and_one_archived_has_neither() {
+fn an_agents_own_menu_has_no_pin_pinned_or_not_the_agents_list_pins() {
     let dir = temp_dir("pins-menu");
     let desk = pinning(&dir);
     let items = |desk: &Desk| looked(desk, None, Some("shop two".into())).agent_menu.unwrap().items;
-    assert!(items(&desk).contains(&DeskMenuItem::Pin) && !items(&desk).contains(&DeskMenuItem::Unpin));
-    // just before Archive
-    let menu = items(&desk);
-    assert_eq!(menu.iter().position(|i| *i == DeskMenuItem::Pin).map(|at| menu.get(at + 1)), Some(Some(&DeskMenuItem::Archive)));
+    let pins = |items: Vec<DeskMenuItem>| items.iter().any(|i| matches!(i, DeskMenuItem::Pin | DeskMenuItem::Unpin));
+    assert!(!pins(items(&desk)));
     desk.pin("shop two".into());
-    assert!(items(&desk).contains(&DeskMenuItem::Unpin) && !items(&desk).contains(&DeskMenuItem::Pin));
+    assert!(!pins(items(&desk)));
     desk.shared.state.lock().unwrap().computers[0].agents.iter_mut().find(|a| a.id == "shop two").unwrap().archived = true;
     assert_eq!(items(&desk), [DeskMenuItem::Unarchive]);
     let _ = std::fs::remove_dir_all(&dir);

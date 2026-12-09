@@ -237,6 +237,12 @@ pub(super) enum LaunchSource {
 /// Start with the selected launcher and record who requested the task.
 #[expect(clippy::result_large_err, reason = "either way it is the answer he is given, made once and handed on whole")]
 pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Option<&LauncherId>, source: LaunchSource) -> Result<Reply, Reply> {
+    launch_showing(app, place, idea, by, source, &idea.task).await
+}
+
+/// A creation chat receives instructions too. Only the user's brief belongs in their feed.
+#[expect(clippy::result_large_err, reason = "either way it is the answer he is given, made once and handed on whole")]
+pub(super) async fn launch_showing(app: &Arc<App>, place: &Place, idea: &Idea, by: Option<&LauncherId>, source: LaunchSource, shown: &str) -> Result<Reply, Reply> {
     let task = idea.task.as_str();
     let say = |s: String| reply(s, false);
     let (project, cwd) = (place.name.as_str(), place.folder.clone());
@@ -286,8 +292,8 @@ pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Op
     };
     // as its tool takes them
     let (model_id, effort_id) = (model.as_ref().map(|c| c.id.clone()), effort.as_ref().map(|c| c.id.clone()));
-    let launching = |said: String| Reply {
-        effect: Some(Box::new(Effect::Launching(Launching { team: project.to_string(), model: model_id.clone(), effort: effort_id.clone(), task: !task.is_empty() }))),
+    let launching = |said: String, agent: Option<String>| Reply {
+        effect: Some(Box::new(Effect::Launching(Launching { agent, team: project.to_string(), model: model_id.clone(), effort: effort_id.clone(), task: !task.is_empty() }))),
         ..say(said)
     };
     let (model, effort) = (model.map(|c| c.name), effort.map(|c| c.name));
@@ -297,11 +303,11 @@ pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Op
         (None, Some(e)) => format!(" at {e} effort"),
         (None, None) => String::new(),
     };
-    let started = |agent, line| {
+    let started = |agent: Option<String>, line| {
         if matches!(source, LaunchSource::User) {
-            record_user_task(app, place, task, agent, line);
+            record_user_task(app, place, shown, agent.clone(), line);
         }
-        launching(format!("Launching in {project}{with}."))
+        launching(format!("Launching in {project}{with}."), agent)
     };
     // the chat line the task is written as, named before the agent is told it, so its taking it in marks that line
     let line = config::random_hex(8);
@@ -310,7 +316,7 @@ pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Op
         return match held::start(app, &named, &cwd, started_with, task, &line).await {
             Ok(id) if task.is_empty() => {
                 log(format!("started {} by {named}{with}, held by the tower, with nothing to do yet", short_id(&id)));
-                Ok(launching(format!("A new agent is ready in {project}{with}.")))
+                Ok(launching(format!("A new agent is ready in {project}{with}."), Some(id)))
             }
             Ok(id) => {
                 // the task is his words: the log has its length only

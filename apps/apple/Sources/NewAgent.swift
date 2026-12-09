@@ -12,6 +12,12 @@ struct NewAgentSheet: View {
     @Environment(\.dismiss) private var dismiss
     /// The team it was opened from, by its room id: the agent joins it where it works, unless he picks elsewhere.
     let room: String?
+    var helper = false
+    /// Agent Builder's tool, computer and settings shown one by one, to change: closed until he taps Change.
+    @State private var customizing = false
+    @State private var available: [CodingTool] = []
+    @State private var settingsReady = false
+    private var tools: [CodingTool] { helper ? available : model.usedTools }
     @State private var path: [Step] = []
     @State private var computer = ""
     @State private var tool = ""
@@ -62,7 +68,7 @@ struct NewAgentSheet: View {
     /// What the computer will call a new team: the core names it by the computer's own rule.
     private var teamCalled: String { teamName(written: name) }
     private var ready: Bool {
-        !starting && !computer.isEmpty && (model.usedTools.isEmpty || !tool.isEmpty) && (inTeam || (place != nil && !teamCalled.isEmpty))
+        !starting && !computer.isEmpty && (tools.isEmpty || !tool.isEmpty) && (helper ? (!tool.isEmpty && settingsReady) : (inTeam || (place != nil && !teamCalled.isEmpty)))
     }
     private func inProjects(_ p: Place) -> Bool { p.make && !projects.isEmpty && p.folder == projects }
     private var newInProjects: Place { Place(folder: projects, shown: projectsShown, make: true) }
@@ -70,12 +76,19 @@ struct NewAgentSheet: View {
     var body: some View {
         NavigationStack(path: $path) {
             Form {
+                if helper {
+                    Section {
+                        Text("Agent Builder helps you hand off work that keeps going. Tell it what you'd like done; it suggests, checks it can work, and puts the new agent on a card for you to allow.")
+                            .listRowBackground(Palette.card)
+                    }
+                }
+                if !helper || customizing {
                 Section {
                     link(.computer, "Computer", value: model.view.stations.first { $0.id == computer }?.name, id: "new-agent-computer")
-                    if !model.usedTools.isEmpty {
-                        link(.tool, "Coding agent", value: model.usedTools.first { $0.id == tool }?.name, id: "new-agent-tool")
+                    if !tools.isEmpty {
+                        link(.tool, "Coding agent", value: tools.first { $0.id == tool }?.name, id: "new-agent-tool")
                     }
-                    link(.folder, "Folder", value: folderShown, id: "new-agent-folder", loading: loading && place == nil && !inTeam)
+                    if !helper { link(.folder, "Folder", value: folderShown, id: "new-agent-folder", loading: loading && place == nil && !inTeam) }
                     if let place, !place.team {
                         HStack {
                             Text("Team")
@@ -93,6 +106,7 @@ struct NewAgentSheet: View {
                             link(.setting(s.id), s.name, value: chosen(in: s), id: "new-agent-setting-\(s.id)")
                         }
                     }
+                }
                 }
                 if let wrong {
                     Section { Text(wrong).foregroundStyle(.red).listRowBackground(Palette.card) }
@@ -139,13 +153,30 @@ struct NewAgentSheet: View {
         .accessibilityIdentifier(id).accessibilityValue(value ?? "")
     }
 
+    /// Where Agent Builder runs, in one line: "Claude Code on Mac mini · Opus · Bypass".
+    private var runsOn: String {
+        let place = [tools.first { $0.id == tool }?.name, model.view.stations.first { $0.id == computer }?.name].compactMap { $0 }
+        let head = place.count == 2 ? "\(place[0]) on \(place[1])" : place.joined()
+        let values = settings.compactMap { chosen(in: $0) }.filter { !$0.isEmpty }
+        return ([head] + values).filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
+    }
+
     private var startButton: some View {
-        Button(action: start) {
-            Text(starting ? "Starting\u{2026}" : "Start").font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(Palette.ground).frame(maxWidth: 520, minHeight: 56).frame(maxWidth: .infinity)
-                .background(Palette.ink.opacity(ready || starting ? 1 : 0.35), in: RoundedRectangle(cornerRadius: 18))
+        VStack(spacing: 8) {
+            Button(action: start) {
+                Text(starting ? "Starting\u{2026}" : (helper ? "Start Agent Builder" : "Start")).font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(Palette.ground).frame(maxWidth: 520, minHeight: 56).frame(maxWidth: .infinity)
+                    .background(Palette.ink.opacity(ready || starting ? 1 : 0.35), in: RoundedRectangle(cornerRadius: 18))
+            }
+            .buttonStyle(.plain).disabled(!ready).accessibilityIdentifier("new-agent-start")
+            // Agent Builder is a new session of his own coding tool: said under the button, and changed from there
+            if helper && !customizing && !runsOn.isEmpty {
+                HStack(spacing: 6) {
+                    Text("A new session of \(runsOn)").font(.footnote).foregroundStyle(Palette.soft).lineLimit(2)
+                    Button("Change") { customizing = true }.font(.footnote.weight(.medium)).accessibilityIdentifier("new-agent-change")
+                }
+            }
         }
-        .buttonStyle(.plain).disabled(!ready).accessibilityIdentifier("new-agent-start")
         .padding(.horizontal, 20).padding(.vertical, 12).frame(maxWidth: 560).frame(maxWidth: .infinity).background(Palette.ground)
     }
 
@@ -169,7 +200,7 @@ struct NewAgentSheet: View {
                 load()
             }
         case .tool:
-            choices("Coding agent", model.usedTools.map { Choice(id: $0.id, name: $0.name, asset: Marks.tool($0.id)) }, chosen: tool) { pick in
+            choices("Coding agent", tools.map { Choice(id: $0.id, name: $0.name, asset: Marks.tool($0.id)) }, chosen: tool) { pick in
                 guard pick != tool else { return }
                 tool = pick
                 loadSettings()
@@ -275,19 +306,35 @@ struct NewAgentSheet: View {
 
     /// The tool he used last, when he still uses it; else the only one.
     private var firstTool: String {
-        if model.usedTools.contains(where: { $0.id == lastTool }) { return lastTool }
+        if tools.contains(where: { $0.id == lastTool }) { return lastTool }
         return model.onlyTool?.id ?? ""
     }
 
     /// From where he opened it: the team's computer, else his only one; the tool he used last.
     private func fill() {
-        if computer.isEmpty { computer = teamComputer ?? model.onlyComputer ?? "" }
+        if computer.isEmpty { computer = teamComputer ?? (helper ? model.view.mainComputer : nil) ?? model.onlyComputer ?? "" }
         if tool.isEmpty { tool = firstTool }
         load()
         loadSettings()
     }
 
     private func load() {
+        if helper {
+            available = []
+            tool = ""
+            settings = []
+            settingsReady = false
+            guard !computer.isEmpty else { return }
+            let asked = computer
+            model.ask("Could not load coding agents.", { try self.model.desk.computerTools(computer: asked) }) { found, failed in
+                guard computer == asked else { return }
+                available = found ?? []
+                wrong = failed ?? (available.isEmpty ? "This computer has no coding agents available." : nil)
+                tool = [lastTool, model.onlyTool?.id].compactMap { $0 }.first { id in available.contains { $0.id == id } } ?? available.first?.id ?? ""
+                loadSettings()
+            }
+            return
+        }
         // with no computer picked there is nowhere to list folders from yet
         guard !computer.isEmpty else { (recent, projects, projectsShown, loading) = ([], "", "", false); return }
         loading = true
@@ -322,12 +369,16 @@ struct NewAgentSheet: View {
 
     /// The tool's settings on that computer, with his defaults: changing the computer or the tool asks again.
     private func loadSettings() {
+        settingsReady = false
+        settings = []
         picks = [:]
         guard !computer.isEmpty, !tool.isEmpty else { settings = []; return }
         let asked = (computer, tool)
-        model.agentDefaults(on: computer, tool: tool) { found in
+        model.ask("Could not load these settings.", { try self.model.desk.agentDefaults(computer: asked.0, tool: asked.1) }) { found, failed in
             guard asked == (computer, tool) else { return }
-            settings = found
+            settings = found ?? []
+            settingsReady = failed == nil
+            wrong = failed
         }
     }
 
@@ -335,7 +386,19 @@ struct NewAgentSheet: View {
         guard ready else { return }
         (starting, wrong) = (true, nil)
         if !tool.isEmpty { lastTool = tool }
-        let picked = model.usedTools.first { $0.id == tool }
+        if helper {
+            let (station, harness, settings) = (computer, tool, picks)
+            model.ask("Agent Builder did not start.", { try self.model.desk.startNamedAgentChat(computer: station, tool: harness, settings: settings) }) { result, failed in
+                if let failed { (starting, wrong) = (false, failed); return }
+                let chat = result ?? nil
+                dismiss()
+                model.showAgentsPage = false
+                model.look(agent: chat)
+                if chat == nil { model.notice = .warning("Open Agent Builder’s first message to continue.") }
+            }
+            return
+        }
+        let picked = tools.first { $0.id == tool }
         let destination = computer
         let before = Set(model.view.rooms.flatMap(\.members).map(\.id))
         if inTeam, let room {

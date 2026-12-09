@@ -121,6 +121,10 @@ internal fun DefinedAgentsDialog(radio: Radio, close: () -> Unit) {
                 }
                 detail.agent?.let { id -> TextButton(onClick = { close(); radio.showAgents(false); radio.look(agent = id) }) { Text("Open chat") } }
             } else {
+                val view = radio.view
+                if (page?.known == true && view != null && !view.demo) item {
+                    TextButton(onClick = { close(); radio.newAgentAsk = NewAgentAsk(null, helper = true) }) { Text("New agent") }
+                }
                 if (agents.isEmpty()) item { Text(if (page?.known == true) "No agents are defined in memory yet." else "Update airband on your computers to see your agents here.") }
                 val pauseAll = agents.any { it.state == DefinedState.RUNNING }
                 val affected = agents.filter { it.state == if (pauseAll) DefinedState.RUNNING else DefinedState.PAUSED }

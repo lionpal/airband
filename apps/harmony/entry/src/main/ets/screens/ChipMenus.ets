@@ -6,7 +6,7 @@
 import {
   DeskAgentMenu, DeskAgentWords, DeskComputer, DeskMember, DeskMenuItem, DeskMenuItem_Archive, DeskMenuItem_End,
   DeskMenuItem_GiveBack, DeskMenuItem_Hide, DeskMenuItem_Move, DeskMenuItem_Pin, DeskMenuItem_Rename,
-  DeskMenuItem_Setting, DeskMenuItem_Show, DeskMenuItem_Stop, DeskMenuItem_TakeOver, DeskMenuItem_Unarchive,
+  DeskMenuItem_CreateAgent, DeskMenuItem_Setting, DeskMenuItem_Show, DeskMenuItem_Stop, DeskMenuItem_TakeOver, DeskMenuItem_Unarchive,
   DeskMenuItem_Unpin, DeskRoom, DeskSetting, DeskSettingChoice, DeskTeamColour, DeskTeamMenu, DeskTeamMenuItem,
   DeskTeamMenuItem_Colour, DeskTeamMenuItem_NewAgent, DeskTeamMenuItem_Rename, DeskTeamPick_New, DeskTeamPick_Room,
   DeskView, NoteLevel, agentWords, teamName
@@ -367,6 +367,15 @@ export struct AgentMenuButton {
                 // the core puts the question (`view.stopping`), which is asked over everything
                 this.radio!.desk.askStop(this.menu!.agent);
                 this.radio!.refresh();
+              })
+          } else if (item instanceof DeskMenuItem_CreateAgent) {
+            MenuItem({ startIcon: $r('app.media.ic_star_outline'), content: 'Create agent' })
+              .onClick(() => {
+                const radio = this.radio!;
+                radio.desk.createAgentFromAsync(this.menu!.agent).then((chat: string | null) => {
+                  radio.look(null, chat);
+                  if (chat === null) radio.tell('Open Agent Builder’s first message to continue.', NoteLevel.Warning);
+                }).catch((e: Error) => radio.call('Agent Builder did not start.', Promise.reject(e)));
               })
           } else if (item instanceof DeskMenuItem_Setting) {
             MenuItem({

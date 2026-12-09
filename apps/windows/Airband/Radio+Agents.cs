@@ -73,6 +73,13 @@ sealed partial class Radio
         else if (View?.Focus.Agent == id) Look(View.Focus.Room);
     });
 
+    /// Start Agent Builder from this agent's chat, and open it.
+    public void CreateAgentFrom(string agent) => Ask("Agent Builder did not start.", () => Desk.CreateAgentFrom(agent), (chat, wrong) =>
+    {
+        if (wrong != null) Problem?.Invoke(wrong);
+        else Look(agent: chat);
+    });
+
     public void GiveBack(string agent, Action<DeskGivenBack> then) => Ask("It was not given back.", () => Desk.GiveBack(agent), (given, wrong) =>
     {
         if (wrong != null) Problem?.Invoke(wrong);

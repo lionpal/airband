@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.HighlightOff
 import androidx.compose.material.icons.outlined.Palette as PaletteIcon
@@ -63,6 +64,7 @@ import uniffi.airband_radio.DeskTeamMenu
 import uniffi.airband_radio.DeskTeamMenuItem
 import uniffi.airband_radio.DeskTeamPick
 import uniffi.airband_radio.DeskView
+import uniffi.airband_radio.NoteLevel
 import uniffi.airband_radio.agentWords
 
 private val words = agentWords()
@@ -160,6 +162,16 @@ fun AgentMenu(radio: Radio, view: DeskView, menu: DeskAgentMenu, chip: @Composab
             menu.items.forEach { item ->
                 when (item) {
                     is DeskMenuItem.Stop -> MenuItem(words.stop, Icons.Filled.Stop) { close(); desk.askStop(menu.agent); radio.refresh() }
+                    is DeskMenuItem.CreateAgent -> MenuItem(words.createAgent, Icons.Outlined.AutoAwesome) {
+                        close()
+                        radio.fetch({ desk.createAgentFrom(menu.agent) }) { chat, problem ->
+                            if (problem != null) radio.tell(problem, NoteLevel.WARNING)
+                            else {
+                                radio.look(agent = chat)
+                                if (chat == null) radio.tell("Open Agent Builder’s first message to continue.", NoteLevel.WARNING)
+                            }
+                        }
+                    }
                     is DeskMenuItem.Setting -> {
                         val s = item.setting
                         MenuItem("${s.name} · ${s.now}", Icons.Outlined.Tune, opens = part == s.id) { part = if (part == s.id) null else s.id }

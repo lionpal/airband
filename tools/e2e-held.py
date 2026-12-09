@@ -223,8 +223,13 @@ with Suite("held") as s:
         return say(text, **more)[1].get("effect")
     def sent(*ids):
         return {"effect": "sent", "to": list(ids)}
-    def launching(team, task, **settings):
-        return {"effect": "launching", "team": team, "task": task, **settings}
+    class launching(dict):
+        """A launching effect, matched whatever new agent id it names (`agent`, added within the version)."""
+        def __init__(self, team, task, **settings):
+            super().__init__({"effect": "launching", "team": team, "task": task, **settings})
+        def __eq__(self, other):
+            return isinstance(other, dict) and {k: v for k, v in other.items() if k != "agent"} == dict(self)
+        __hash__ = None
     def call(path, body):
         return tower.http("POST", wire.path(path), body, radio="held")
     arrived = lambda: [g["heard"] for g in given(said_file)]

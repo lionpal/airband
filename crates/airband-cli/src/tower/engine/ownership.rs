@@ -83,7 +83,13 @@ pub(in crate::tower) fn restore(store: &Store, inner: &mut Inner) -> Result<(), 
 }
 
 fn restore_tx(tx: &rusqlite::Transaction<'_>, inner: &mut Inner) -> rusqlite::Result<()> {
-    let backfilled: bool = tx.query_row("select exists(select 1 from state where key='engine_sessions_backfilled')", [], |r| r.get(0))?;
+    // That the sessions from before were filled in once is the engine's own mark, not one of the kept tables in
+    // `state` (each of which is read whole, and set aside when it does not read): a tower that kept it there moves
+    // it over.
+    if tx.execute("delete from state where key='engine_sessions_backfilled'", [])? > 0 {
+        tx.execute("insert or ignore into engine_done(step) values ('sessions backfilled')", [])?;
+    }
+    let backfilled: bool = tx.query_row("select exists(select 1 from engine_done where step='sessions backfilled')", [], |r| r.get(0))?;
     if !backfilled {
         let mut query = tx.prepare("select b.path,b.body,a.at,(select min(v.at) from allowed v where v.path=b.path and v.refused=0)
             from allowed_body b join allowed a using(path,digest) where a.refused=0 order by b.path")?;
@@ -111,7 +117,7 @@ fn restore_tx(tx: &rusqlite::Transaction<'_>, inner: &mut Inner) -> rusqlite::Re
                     params![name, lead, id, since, path])?;
             }
         }
-        tx.execute("insert into state(key,value) values ('engine_sessions_backfilled','true')", [])?;
+        tx.execute("insert into engine_done(step) values ('sessions backfilled')", [])?;
     }
     let mut rows = tx.prepare("select agent,name,lead from engine_sessions")?;
     for row in rows.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))? {

@@ -7,6 +7,7 @@ struct AgentsPage: View {
     @EnvironmentObject var model: RadioModel
     @Environment(\.dismiss) private var dismiss
     @State private var page: DefinedAgents?
+    @State private var creating = false
     @State private var loading = false
     /// What went wrong pausing them all, or running them again, while it is shown.
     @State private var wrong: String?
@@ -18,6 +19,9 @@ struct AgentsPage: View {
         NavigationStack(path: $opened) {
             List {
                 Section {
+                    if page?.known == true && !model.view.demo {
+                        Button("New agent") { creating = true }
+                    }
                     if let page, page.agents.contains(where: { $0.state == .running }) {
                         Button("Pause all") { all(paused: true) }.disabled(working)
                     } else if let page, page.agents.contains(where: { $0.state == .paused }) {
@@ -84,6 +88,9 @@ struct AgentsPage: View {
                 }
             }
             .task { await load() }
+        }
+        .sheet(isPresented: $creating) {
+            NewAgentSheet(room: nil, helper: true).environmentObject(model).joinSheet()
         }
         .closesOnEscape { dismiss() }
         #if os(macOS)

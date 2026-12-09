@@ -92,6 +92,16 @@ extension RadioModel {
 
     /// End an agent its computer runs: it finishes and leaves the radio.
     /// Give an agent its computer runs back to a terminal of his: with what carries it on there, to copy.
+    /// Start Agent Builder from this agent's chat, and open it.
+    func createAgent(from agent: String) {
+        ask("Agent Builder did not start.", { try self.desk.createAgentFrom(agent: agent) }) { chat, wrong in
+            if let wrong { self.notice = .error(wrong); return }
+            let open = chat ?? nil
+            self.look(agent: open)
+            if open == nil { self.notice = .warning("Open Agent Builder’s first message to continue.") }
+        }
+    }
+
     func giveBack(_ agent: DeskMember, then: @escaping (DeskGivenBack) -> Void) {
         ask("It was not given back.", { try self.desk.giveBack(agent: agent.id) }) { given, wrong in
             if let wrong { self.notice = .error(wrong) } else if let given { then(given) }

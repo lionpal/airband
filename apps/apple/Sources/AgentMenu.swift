@@ -33,6 +33,8 @@ struct AgentMenuButton<Look: View>: View {
             ForEach(Array(menu.items.enumerated()), id: \.offset) { _, item in
                 switch item {
                 case .stop: EmptyView()
+                case .createAgent:
+                    Button { model.createAgent(from: menu.agent) } label: { Label("Create agent", systemImage: "wand.and.stars") }
                 case .setting(let setting):
                     Menu {
                         ForEach(setting.choices, id: \.id) { choice in

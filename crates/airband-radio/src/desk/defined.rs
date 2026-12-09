@@ -266,6 +266,29 @@ fn tree(mut all: Vec<DefinedAgent>) -> Vec<DefinedAgent> {
     out
 }
 
+/// What the chat that helps him set up an agent is called.
+const BUILDER: &str = "Agent Builder";
+
+impl Desk {
+    /// Ask a computer for Agent Builder, wait for its chat, and name it.
+    fn builder_chat(&self, radio: std::sync::Arc<crate::Radio>, station: StationId, ask: airband_core::engine::NewAgent) -> Result<Option<String>, RadioError> {
+        let Some(agent) = radio.new_agent_chat(ask)? else { return Ok(None) };
+        // A launch reply can beat the feed. Opening an absent session would clear the chat selection.
+        let roster = &self.shared.state;
+        let state = roster.wait_for(&self.shared.moved, std::time::Duration::from_secs(8), |s| {
+            s.computer(&station).is_some_and(|c| c.online && !c.agents.iter().any(|a| a.id == agent))
+        });
+        let Some(computer) = state.computer(&station).filter(|c| c.agents.iter().any(|a| a.id == agent)) else { return Ok(None) };
+        let name = (1..).map(|n| if n == 1 { BUILDER.into() } else { format!("{BUILDER} {n}") })
+            .find(|name| computer.agents.iter().all(|a| !a.callsign.eq_ignore_ascii_case(name))).unwrap();
+        drop(state);
+        if self.rename_agent(agent.clone(), name).is_err() {
+            self.shared.host.note(format!("{BUILDER} started. Its chat still has the name its coding tool gave it."), NoteLevel::Warning);
+        }
+        Ok(Some(agent))
+    }
+}
+
 #[uniffi::export]
 impl Desk {
     /// The agents defined in memory, from every computer he can reach, as one tree. Blocks: call it off the main
@@ -308,6 +331,25 @@ impl Desk {
         }
         self.shared.host.changed();
         DefinedAgents { on, known, agents }
+    }
+
+    /// New agent on his Agents page: a new session of the coding tool shown (his usual, unless he changed it, with
+    /// the settings he changed), called Agent Builder, that helps him set up an agent. Its session, to open, once
+    /// the computer has it on its roster; nothing from a computer that does not say which it is. Blocks.
+    pub fn start_named_agent_chat(&self, computer: Option<String>, tool: String, settings: HashMap<String, String>) -> Result<Option<String>, RadioError> {
+        let (radio, station) = self.station_of(computer.map(StationId::new).as_ref())?;
+        let settings = settings.into_iter().map(|(id, value)| (id, Some(value).filter(|v| !v.is_empty()))).collect();
+        let ask = airband_core::engine::NewAgent { tool: Some(tool).filter(|t| !t.is_empty()), settings, ..Default::default() };
+        self.builder_chat(radio, station, ask)
+    }
+
+    /// Start Agent Builder from one agent's chat, on that agent's computer, with that computer's usual coding tool:
+    /// it is given the conversation and suggests agents that would keep doing what the user does there. Its new
+    /// chat's id, as [`Desk::start_named_agent_chat`]. Blocks.
+    pub fn create_agent_from(&self, agent: String) -> Result<Option<String>, RadioError> {
+        let station = self.shared.state.lock().unwrap().computers.iter().find(|c| c.agents.iter().any(|a| a.id == agent)).map(|c| c.id());
+        let (radio, station) = self.station_of(Some(&station.ok_or_else(|| RadioError::gone("agent"))?))?;
+        self.builder_chat(radio, station, airband_core::engine::NewAgent { from: Some(agent), ..Default::default() })
     }
 
     /// One agent's file, whole, and its notes, from the first computer that has it. Blocks.

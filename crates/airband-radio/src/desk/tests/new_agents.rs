@@ -215,6 +215,34 @@ fn a_default_for_a_tool_only_one_computer_starts_shows_and_stays_set() {
 }
 
 #[test]
+fn starting_airband_uses_the_reviewed_settings_and_names_the_new_chat() {
+    use airband_core::radio::{Effect, Launching, Reply};
+
+    let dir = temp("creation-chat");
+    let (computer, _) = tower("laptop");
+    computer.makes::<at::RenameAgent>(|ask| {
+        assert_eq!(ask.agent.as_str(), "builder");
+        assert_eq!(ask.to, "Agent Builder");
+        Ok(airband_core::radio::AgentRenamed { callsign: airband_core::routing::Callsign::given("agents", &ask.to).unwrap() })
+    });
+    let updated = Arc::downgrade(&computer);
+    computer.makes::<at::NewAgent>(move |ask| {
+        updated.upgrade().unwrap().answers::<at::Feed>(&Feed { station: "laptop".into(), roster: vec![entry("builder", "agents")], seq: 2, ..Feed::default() });
+        assert_eq!(ask.tool.as_deref(), Some("tool"));
+        assert_eq!(ask.settings["mode"].as_deref(), Some("ask"));
+        Ok(Reply {
+            effect: Some(Box::new(Effect::Launching(Launching { agent: Some("builder".into()), team: "agents".into(), model: None, effort: None, task: true }))),
+            ..Reply::default()
+        })
+    });
+    let desk = desk_with(&dir, vec![(link(1), computer)]);
+    desk.set_links(vec![link(1)]);
+    page(&desk);
+    assert_eq!(desk.start_named_agent_chat(None, "tool".into(), HashMap::from([("mode".into(), "ask".into())])).unwrap().as_deref(), Some("builder"));
+    desk.stop();
+}
+
+#[test]
 fn starting_in_a_shared_room_uses_the_selected_computers_local_team_id() {
     let desk = desk_of(two());
     let (room, selected, local_team) = {

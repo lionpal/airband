@@ -90,6 +90,7 @@ async fn an_agent_in_memory_runs_only_once_he_allows_it_and_its_run_ends_with_th
     let Ran::Started { run } = run_now(&app, RunNow { name: "inbox".into(), prompt: Some("Two replies came in.".into()), from: None }).await else { panic!("not run") };
     let words = until(|| ways.0.lock().unwrap().first().cloned()).await;
     assert_eq!(words.0, "a1");
+    assert!(!words.1.contains("read-only check"), "a run is not told to look over its tools each time");
     assert!(words.1.starts_with("[airband: a run of inbox, when asked;"), "{}", words.1);
     assert!(words.1.contains("Your charter, from your file in airband's memory (agents/inbox.md):\nYou answer the inbox.") && words.1.contains("Two replies came in."), "{}", words.1);
     assert!(words.1.contains("Your memory is airband's memory") && words.1.contains("(inbox/)") && words.1.contains("never keep anything only there"), "it is told where it keeps what it needs: {}", words.1);
@@ -634,11 +635,62 @@ async fn an_agent_whose_job_is_done_ends_itself_and_its_file_is_set_aside() {
 #[tokio::test(flavor = "multi_thread")]
 async fn new_agent_starts_a_chat_that_helps_him_hand_off_work_or_says_why_not() {
     let (app, _) = tower("engine-new", serde_json::json!({}));
-    let reply = phone::new_agent(&app, airband_core::engine::NewAgent { said: Some("watch my PRs".into()), change: None }).await;
+    let reply = phone::new_agent(&app, airband_core::engine::NewAgent { said: Some("watch my PRs".into()), change: None, ..Default::default() }).await;
     assert!(reply.say.contains("not set up to start"), "{}", reply.say);
     // Change on a card that names an agent no longer there says so
-    let reply = phone::new_agent(&app, airband_core::engine::NewAgent { said: None, change: Some("gone".into()) }).await;
+    let reply = phone::new_agent(&app, airband_core::engine::NewAgent { said: None, change: Some("gone".into()), ..Default::default() }).await;
     assert!(reply.say.contains("no agent called gone"), "{}", reply.say);
+}
+
+/// The launcher gets the creation instructions. The user's feed keeps only their brief.
+#[cfg(unix)]
+#[tokio::test]
+async fn new_agent_starts_a_chat_with_the_brief_and_keeps_the_instructions_out_of_the_feed() {
+    let (app, _) = tower("creation-brief", serde_json::json!({
+        "launcher": "helper",
+        "launchers": { "helper": { "harness": "test", "argv": ["sh", "-c", "case \"$1\" in *'Propose'*'Watch checkout') exit 0;; *) exit 1;; esac", "sh", "{task}"] } }
+    }));
+    let reply = phone::new_agent(&app, airband_core::engine::NewAgent { said: Some("Watch checkout".into()), change: None, ..Default::default() }).await;
+    assert!(matches!(reply.effect.as_deref(), Some(airband_core::radio::Effect::Launching(_))), "{}", reply.say);
+    let inner = app.read();
+    assert!(inner.log.iter().any(|line| line.his && line.full == "Watch checkout"));
+    assert!(inner.log.iter().all(|line| !line.full.contains("Propose")));
+}
+
+/// New agent on the tool he changed it to, not his usual one: a new session of that tool, which opens by looking
+/// and proposing.
+#[cfg(unix)]
+#[tokio::test]
+async fn new_agent_on_the_tool_he_picked_starts_that_tool_and_opens_by_proposing() {
+    let (app, _) = tower("start-helper", serde_json::json!({
+        "launcher": "usual",
+        "launchers": {
+            "usual": { "harness": "usual-tool", "argv": ["false"] },
+            "chosen": { "harness": "chosen-tool", "argv": ["sh", "-c", "case \"$1\" in *'start by looking, then greet them with your proposals'*) exit 0;; *) exit 1;; esac", "sh", "{task}"] }
+        }
+    }));
+    let reply = phone::new_agent(&app, airband_core::engine::NewAgent { tool: Some("chosen-tool".into()), ..Default::default() }).await;
+    assert!(matches!(reply.effect.as_deref(), Some(airband_core::radio::Effect::Launching(_))), "{}", reply.say);
+}
+
+/// Create agent from a chat's menu: Agent Builder is given that conversation, his words and the agent's, and told to
+/// suggest only what it shows; the feed keeps a short line, not the conversation.
+#[cfg(unix)]
+#[tokio::test]
+async fn create_agent_from_a_chat_gives_agent_builder_that_conversation() {
+    let (app, _) = tower("create-from-chat", serde_json::json!({
+        "launcher": "helper",
+        "launchers": { "helper": { "harness": "test", "argv": ["sh", "-c", "case \"$1\" in *'tapped Create agent'*'User: Check the release notes again'*': Done: two typos fixed'*) exit 0;; *) exit 1;; esac", "sh", "{task}"] } }
+    }));
+    {
+        let mut inner = app.change();
+        inner.record(Entry { id: "h1".into(), from: HIM.into(), his: true, to_agents: vec!["a1".into()], full: "Check the release notes again".into(), ..Entry::default() });
+        inner.record(Entry { id: "a1-1".into(), from: "writer".into(), agent: Some("a1".into()), full: "Done: two typos fixed".into(), ..Entry::default() });
+        inner.record(Entry { id: "o1".into(), from: "other".into(), agent: Some("a2".into()), full: "Not this chat".into(), ..Entry::default() });
+    }
+    let reply = phone::new_agent(&app, airband_core::engine::NewAgent { from: Some("a1".into()), ..Default::default() }).await;
+    assert!(matches!(reply.effect.as_deref(), Some(airband_core::radio::Effect::Launching(_))), "{}", reply.say);
+    assert!(app.read().log.iter().all(|line| !line.full.contains("tapped Create agent")));
 }
 
 /// His picture for an agent: a JPEG, kept in its folder in memory, listed by version, given back whole, and passed
