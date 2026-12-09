@@ -116,8 +116,8 @@ async fn a_check_that_runs_out_of_time_is_stopped_with_what_it_started() {
 #[test]
 fn a_worker_is_told_its_lead_keeps_memory_and_a_lead_how_to_keep_its_own() {
     let s = Schedule { id: "t".into(), name: "inbox".into(), when: When::Every { minutes: 60 }, prompt: String::new(), prompt_file: None, gate: None, agent: None, callsign: "inbox".into(), harness: String::new(), cwd: String::new(), fresh: false, within_minutes: 60, state: ScheduleState::On, made_by: String::new(), asker: None, made_at: 0, allowed_at: Some(0), last_run: None, last_ended: None, agent_file: Some("agents/inbox.md".into()), settings: Default::default(), deny: Vec::new() };
-    let worker = fire::words(&s, "r", Some("You answer the inbox."), Some("lead"), &[], 0, None, "/m");
+    let worker = fire::words(&s, "r", Some("You answer the inbox."), &[], 0, None, ("/m", Some("lead")));
     assert!(worker.contains("don't write it") && worker.contains("lead decides what is kept") && !worker.contains("(inbox/)"), "{worker}");
-    let lead = fire::words(&s, "r", Some("You answer the inbox."), None, &[], 0, None, "/m");
+    let lead = fire::words(&s, "r", Some("You answer the inbox."), &[], 0, None, ("/m", None));
     assert!(lead.contains("(inbox/)") && lead.contains("a short brief"), "{lead}");
 }

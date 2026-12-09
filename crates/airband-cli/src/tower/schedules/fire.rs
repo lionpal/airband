@@ -73,8 +73,8 @@ const EVENTS_TOLD: usize = 30;
 const EVENT_TOLD: usize = 600;
 
 /// What the agent is told: what run this is; its charter, when given, and how it keeps memory (a worker, by the
-/// lead it reports to, does not); what the trigger says; the events it waited on; and what its gate printed.
-pub(super) fn words(s: &Schedule, run: &str, charter: Option<&str>, lead: Option<&str>, events: &[Event], let_go: usize, gated: Option<&str>, memory: &str) -> String {
+/// lead it reports to, does not: `lead`, with the memory folder); what the trigger says; the events it waited on; and what its gate printed.
+pub(super) fn words(s: &Schedule, run: &str, charter: Option<&str>, events: &[Event], let_go: usize, gated: Option<&str>, (memory, lead): (&str, Option<&str>)) -> String {
     let name = s.name.split(" · ").next().unwrap_or(&s.name);
     let mut out = format!("[airband: a run of {name}, {}; run {run}]", s.when.said());
     if let Some(charter) = charter.map(str::trim).filter(|c| !c.is_empty()) {
@@ -212,7 +212,7 @@ pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run, mut events: 
     let tell = charter.as_ref().filter(|(_, digest)| new_session || app.schedules.with(|k| s.agent_file.as_ref().and_then(|f| k.told.get(f)) != Some(digest)));
     // a worker's memory is kept by the lead it reports to
     let lead = app.read().reporting.get(&agent).map(|r| r.lead.clone());
-    let mut words = words(&s, &run.id, tell.map(|(c, _)| c.as_str()), lead.as_deref(), &events, let_go, gated.as_deref(), &app.engine.dir().to_string_lossy());
+    let mut words = words(&s, &run.id, tell.map(|(c, _)| c.as_str()), &events, let_go, gated.as_deref(), (&app.engine.dir().to_string_lossy(), lead.as_deref()));
     if s.agent_file.is_some() && lead.is_none() {
         let charter = charter.as_ref().map(|(c, _)| c.as_str());
         words.push_str(&not_copied(app, &s.callsign, charter));
