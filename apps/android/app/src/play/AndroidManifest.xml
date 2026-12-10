@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc" />
         <!-- Google's push: each one brings a sealed notification for the app to open (play/Push.kt) -->
         <service android:name=".Messaging" android:exported="false">
             <intent-filter>

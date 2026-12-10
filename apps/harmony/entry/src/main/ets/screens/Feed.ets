@@ -1,7 +1,7 @@
 // The main screen (FeedView.swift): the header, the teams, the chat and the bar, one under another. The chat runs on
 // under the buttons: they sit over it, and it fades towards the bottom edge.
 import {
-  takingOverLine, AgentState, ChatMessage, DeskOutgoing, DeskPin, DeskPoking_Done, DeskPoking_Sending, DeskRoom, DeskTake,
+  newAgentIn, takingOverLine, AgentState, ChatMessage, DeskOutgoing, DeskPin, DeskPoking_Done, DeskPoking_Sending, DeskRoom, DeskTake,
   DeskUnreachable_AllAway, DeskUnreachable_SomeAway, DeskMember, DeskView, NoteLevel, OpeningState_Here,
   OpeningState_Gone
 } from '../core/airband_radio';
@@ -286,7 +286,7 @@ struct Teams {
           RoundIcon($r('app.media.ic_add'), 40, 20, Palette.ink)
         }
         .margin({ right: 10 })
-        .accessibilityText(Words.feed.newAgent)
+        .accessibilityText(newAgentIn(this.team()!.name))
         .onClick(() => this.radio!.askNewAgent(this.team()!.id))
       }
     }

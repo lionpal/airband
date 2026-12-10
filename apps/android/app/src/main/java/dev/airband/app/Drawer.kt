@@ -148,7 +148,7 @@ fun AgentsPanel(radio: Radio, view: DeskView, openSettings: () -> Unit, pinned: 
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(Icons.Filled.Add, null, tint = Palette.soft, modifier = Modifier.size(18.dp))
-                    Text("New agent", color = Palette.soft, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    Text(Words.feed.newAgent, color = Palette.soft, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                 }
                 // the agents he put away, faded, at the very foot: closed until he opens it
                 PutAway("Archived", view.archived, archivedOpen, top = 14.dp, focus.agent, { archivedOpen = !archivedOpen }) { pick(null, it) }
@@ -215,7 +215,7 @@ private fun TeamRow(radio: Radio, view: DeskView, room: DeskRoom, on: Boolean, o
         // a new agent for this team: the New agent card, filled in as the team has it
         Box(Modifier.align(Alignment.CenterEnd).padding(end = 6.dp)) {
             Box(Modifier.clip(CircleShape).clickable { radio.askNewAgent(room.id) }) {
-                RoundIcon(Icons.Filled.Add, 34.dp, 17.dp, description = "New agent in ${room.name}")
+                RoundIcon(Icons.Filled.Add, 34.dp, 17.dp, description = uniffi.airband_radio.newAgentIn(room.name))
             }
         }
         DropdownMenu(menu, { menu = false }, containerColor = Palette.card) {

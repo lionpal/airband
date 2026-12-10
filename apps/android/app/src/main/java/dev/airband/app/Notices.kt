@@ -61,7 +61,7 @@ object Notices {
 
     /// An opened notification: the agent's name, the computer's, what it says, and a tap opens that agent. Newer
     /// words for one already shown go in its place quietly, and nowhere once he has put it away.
-    private fun show(context: Context, note: OpenedNotice): NoticeHow {
+    internal fun show(context: Context, note: OpenedNotice): NoticeHow {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (note.replacing && manager.activeNotifications.none { it.tag == note.tag }) return NoticeHow.NotReplaced(note.message)
         channels(context)
@@ -71,7 +71,13 @@ object Notices {
             .setContentTitle(note.title)
             .setSubText(note.subtitle.ifEmpty { null })
             .setContentText(note.body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(note.body))
+            .apply {
+                if (note.permission || note.whoFor != null || note.station.isEmpty() || note.agent.isEmpty() || note.message.isEmpty()) {
+                    setStyle(NotificationCompat.BigTextStyle().bigText(note.body))
+                } else {
+                    MessageAction.extend(context, this, note)
+                }
+            }
             .setGroup(note.thread)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(if (quiet) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)

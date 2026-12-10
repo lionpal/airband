@@ -139,7 +139,7 @@ fun NewAgentPlus(radio: Radio, room: DeskRoom) {
     Box(
         Modifier.size(34.dp).clip(CircleShape).background(Palette.field).clickable { radio.askNewAgent(room.id) },
         contentAlignment = Alignment.Center,
-    ) { Icon(Icons.Filled.Add, "New agent in ${room.name}", tint = Palette.ink, modifier = Modifier.size(18.dp)) }
+    ) { Icon(Icons.Filled.Add, uniffi.airband_radio.newAgentIn(room.name), tint = Palette.ink, modifier = Modifier.size(18.dp)) }
 }
 
 /// The agent he is looking at: its chip opens Stop, its settings, Rename, Move to, Take over, Pin, Archive, Hide and

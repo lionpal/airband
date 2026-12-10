@@ -478,6 +478,12 @@ extern "C" fn on_read_error(_s: *mut Stream, _u: *mut c_void, _e: i32) -> i32 {
     0
 }
 
+static MIC_START_FAILURE: Mutex<&str> = Mutex::new("");
+
+pub(crate) fn mic_start_failure() -> &'static str {
+    *MIC_START_FAILURE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 pub(crate) extern "C" fn desk_host_record_start(
     _h: u64,
     rate: u32,
@@ -498,6 +504,7 @@ pub(crate) extern "C" fn desk_host_record_start(
             OH_AudioStreamBuilder_SetCapturerCallback(b, callbacks, null_mut())
         })
     };
+    let allocated = made.is_some();
     let started = match made {
         Some(s) => {
             {
@@ -515,8 +522,9 @@ pub(crate) extern "C" fn desk_host_record_start(
         }
         None => false,
     };
+    *MIC_START_FAILURE.lock().unwrap_or_else(|e| e.into_inner()) = if started { "" } else if allocated { "Starting microphone capture" } else { "Opening microphone stream" };
     if !started {
-        log("the microphone could not be opened");
+        log(mic_start_failure());
     }
     unsafe { *out = started as i8 };
 }

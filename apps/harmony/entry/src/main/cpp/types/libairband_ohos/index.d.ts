@@ -22,3 +22,5 @@ export const stopPlaying: () => void;
 export const stopRecording: () => void;
 /** A line in the system's log. */
 export const log: (line: string) => void;
+
+export const micStartFailure: () => string;

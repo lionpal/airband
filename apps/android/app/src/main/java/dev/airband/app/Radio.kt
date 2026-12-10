@@ -58,7 +58,7 @@ class Radio private constructor(context: Context) : DeskHost {
     /// How many screens show the adding themselves (the scanner, Settings' code to show): none, and it is a page.
     var joinHeld by mutableStateOf(0)
 
-    @Volatile private var front = true
+    @Volatile private var front = false
 
     /// The lines he opened (true) or folded (false) himself, by id: his choice stands over how a line starts.
     val chosenWhole = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
@@ -174,10 +174,6 @@ class Radio private constructor(context: Context) : DeskHost {
         if (on) {
             refresh()
             background { desk.wake() }
-        } else {
-            // from the phone's own speaker the reading stops when he puts the phone away; through headphones or a
-            // car it goes on (the core decides, from where the sound goes)
-            if (desk.putAway(Audio.handsFree(AirbandApp.instance))) { sound.stopPlaying(); refresh() }
         }
     }
 
@@ -236,6 +232,10 @@ class Radio private constructor(context: Context) : DeskHost {
     fun poke() { desk.poke(view?.focus?.room); refresh() }
     /// Turn reading aloud on or off. Off: the core is told first, so it hands over no more sound, then what plays is cut.
     fun setCalling(on: Boolean) {
+        val app = AirbandApp.instance
+        val service = android.content.Intent(app, ListeningService::class.java)
+        if (on) app.startForegroundService(service)
+        else app.startService(service.setAction(ListeningService.STOP))
         desk.setCallMode(on)
         if (!on) sound.stopPlaying()
         refresh()
@@ -356,7 +356,10 @@ class Radio private constructor(context: Context) : DeskHost {
             if (status !is RadioStatus.Listening && status !is RadioStatus.Sending) hearing = ""
         }
     }
-    override fun note(text: String, level: NoteLevel) { main.post { tell(text, level) } }
+    override fun note(text: String, level: NoteLevel) {
+        val detail = sound.microphoneFailure.takeIf { text.startsWith("The microphone could not start") }
+        main.post { tell(if (detail == null) text else "$text $detail.", level) }
+    }
     override fun hearing(text: String) { main.post { hearing = text } }
     override fun words(text: String, starts: List<UInt>, atMs: List<UInt>) {
         if (text.isNotEmpty()) sound.clipBegins()

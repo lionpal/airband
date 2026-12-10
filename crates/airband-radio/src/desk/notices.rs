@@ -10,6 +10,28 @@ pub(crate) type Noticed = Option<HashMap<String, String>>;
 
 #[uniffi::export]
 impl Desk {
+    /// The user marked one notification read, without opening or changing the chat on screen.
+    pub fn read_notice(&self, station: String, message: String) {
+        let (radio, line, saved) = {
+            let mut state = self.shared.state.lock().unwrap();
+            let Some(computer) = state.owner(&message) else { return };
+            if computer.id().as_str() != station { return; }
+            let radio = computer.radio.clone();
+            let all = state.merged();
+            let Some(line) = all.iter().find(|m| m.id == message) else { return };
+            let saved = state.read.unread(line).then(|| {
+                state.read.marks.upto.insert(line.agent.clone().unwrap_or_default(), line.at);
+                state.read.keep()
+            });
+            (radio, line.clone(), saved)
+        };
+        radio.seen(std::slice::from_ref(&line));
+        if let Some(problem) = saved.and_then(|s| s.write(self.shared.chooser.kind())) {
+            self.shared.host.note(problem, NoteLevel::Error);
+        }
+        self.shared.host.changed();
+    }
+
     /// What a host that follows the chat itself is to show as notifications now: each agent's line that is news
     /// and new since it last asked, as the phone would open it from its push. One that is
     /// [`OpenedNotice::replacing`] is the same line in newer words: shown in place of the one under its tag, and not
