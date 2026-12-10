@@ -31,7 +31,7 @@ pub(in crate::tower) async fn backup_loop(app: Arc<App>) {
                     log(format!("memory backup: {why}"));
                     // said once, not every few minutes
                     if !failing {
-                        say(&app, format!("Memory could not be backed up to git: {why}"));
+                        say(&app, format!("Memory could not be backed up to git: {}", airband_core::prose::clip(&why.to_string(), 80)));
                     }
                     failing = true;
                 }

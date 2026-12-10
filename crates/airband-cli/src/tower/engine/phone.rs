@@ -9,7 +9,7 @@ const NOTES_MOST: usize = 200;
 
 pub(in crate::tower) async fn file(app: &Arc<App>, name: &str) -> Result<AgentFile, String> {
     tick(app).await;
-    let listed = app.engine.with(|k| k.listed.iter().find(|a| a.name == name.trim()).cloned()).ok_or_else(|| format!("no agent called {name} is defined in memory"))?;
+    let listed = app.engine.with(|k| k.listed.iter().find(|a| a.name == name.trim()).cloned()).ok_or_else(|| format!("There's no agent called {name}."))?;
     let dir = app.engine.dir();
     let file = airband_io::files::read_text(&dir.join(&listed.path)).map_err(|e| e.to_string())?.ok_or_else(|| format!("{} is not in memory on this computer", listed.path))?;
     let mut notes = Vec::new();
@@ -38,7 +38,7 @@ pub(in crate::tower) async fn file(app: &Arc<App>, name: &str) -> Result<AgentFi
 pub(in crate::tower) async fn pause(app: &Arc<App>, ask: PauseAgent) -> Result<(), String> {
     tick(app).await;
     let name = ask.name.trim();
-    let listed = app.engine.with(|k| k.listed.iter().find(|a| a.name == name).cloned()).ok_or_else(|| format!("no agent called {name} is defined in memory"))?;
+    let listed = app.engine.with(|k| k.listed.iter().find(|a| a.name == name).cloned()).ok_or_else(|| format!("There's no agent called {name}."))?;
     match listed.state {
         AgentState::Paused if ask.paused => return Ok(()),
         AgentState::Here | AgentState::Elsewhere if !ask.paused => return Ok(()),
@@ -50,7 +50,7 @@ pub(in crate::tower) async fn pause(app: &Arc<App>, ask: PauseAgent) -> Result<(
     let file = app.engine.dir().join(&listed.path);
     let body = airband_io::files::read_text(&file).map_err(|e| e.to_string())?.ok_or_else(|| format!("{} is not in memory on this computer", listed.path))?;
     let changed = paused_as(&body, ask.paused)?;
-    airband_io::files::write_atomic(&file, changed.as_bytes()).map_err(|e| format!("its file could not be written: {e}"))?;
+    airband_io::files::write_atomic(&file, changed.as_bytes()).map_err(|e| format!("Its file could not be saved: {}", airband_core::prose::clip(&e.to_string(), 80)))?;
     let allowed = Allowed { path: listed.path.clone(), digest: memory::digest(&changed), at: now_secs(), by: format!("{}, from the user's phone", config::station(&app.cfg())) };
     app.db(move |store| sync::keep_allowed(store, &allowed, false)).await;
     let words = if ask.paused { format!("Paused {name}: nothing of it runs until it is let run again.") } else { format!("{name} runs again.") };
@@ -68,7 +68,7 @@ pub(in crate::tower) async fn pause(app: &Arc<App>, ask: PauseAgent) -> Result<(
 /// An agent's file with `paused` set as asked in its head, and the rest exactly as written.
 pub(in crate::tower) fn paused_as(body: &str, paused: bool) -> Result<String, String> {
     let (head, charter) = airband_core::engine::split_agent_file(body)?;
-    let mut doc: toml_edit::DocumentMut = head.parse().map_err(|e| format!("its settings do not read: {e}"))?;
+    let mut doc: toml_edit::DocumentMut = head.parse().map_err(|e: toml_edit::TomlError| format!("Its settings could not be read: {}", airband_core::prose::clip(e.to_string().lines().next().unwrap_or_default(), 80)))?;
     if paused {
         doc["paused"] = toml_edit::value(true);
     } else {
@@ -90,7 +90,7 @@ const BUILDER: &str = include_str!("builder.md");
 pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engine::NewAgent) -> airband_core::radio::Reply {
     let folder = app.engine.dir();
     if let Err(e) = airband_io::files::make_folder(&folder) {
-        return airband_core::radio::Reply { say: format!("The memory folder could not be made: {e}"), ..Default::default() };
+        return airband_core::radio::Reply { say: format!("The memory folder could not be made: {}", airband_core::prose::clip(&e.to_string(), 80)), ..Default::default() };
     }
     let said = ask.said.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let changing = match ask.change.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -212,7 +212,7 @@ pub(in crate::tower) const AGENTS_TEAM: &str = "agents";
 /// An agent's picture, by its name, from memory here.
 pub(in crate::tower) async fn avatar(app: &Arc<App>, name: &str) -> Result<airband_core::engine::Avatar, String> {
     tick(app).await;
-    let listed = app.engine.with(|k| k.listed.iter().find(|a| a.name == name.trim()).cloned()).ok_or_else(|| format!("no agent called {name} is defined in memory"))?;
+    let listed = app.engine.with(|k| k.listed.iter().find(|a| a.name == name.trim()).cloned()).ok_or_else(|| format!("There's no agent called {name}."))?;
     listed.avatar.as_ref().ok_or_else(|| format!("{} has no picture", listed.name))?;
     let raw = airband_io::files::read_bytes(&app.engine.dir().join(&listed.name).join(airband_core::engine::AVATAR)).map_err(|e| e.to_string())?.ok_or_else(|| format!("{}'s picture is not on this computer yet", listed.name))?;
     let jpeg = airband_core::encode::base64(&raw);
@@ -224,25 +224,25 @@ pub(in crate::tower) async fn avatar(app: &Arc<App>, name: &str) -> Result<airba
 pub(in crate::tower) async fn set_avatar(app: &Arc<App>, ask: airband_core::engine::SetAvatar) -> Result<(), String> {
     use airband_core::engine::{AVATAR, AVATAR_LARGEST};
     tick(app).await;
-    let name = app.engine.with(|k| k.listed.iter().find(|a| a.name == ask.name.trim()).map(|a| a.name.clone())).ok_or_else(|| format!("no agent called {} is defined in memory", ask.name.trim()))?;
+    let name = app.engine.with(|k| k.listed.iter().find(|a| a.name == ask.name.trim()).map(|a| a.name.clone())).ok_or_else(|| format!("There's no agent called {}.", ask.name.trim()))?;
     let file = app.engine.dir().join(&name).join(AVATAR);
     match ask.jpeg.as_deref() {
         None => match airband_io::files::remove(&file) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("its picture could not be removed: {e}")),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("Its picture could not be removed: {}", airband_core::prose::clip(&e.to_string(), 80))),
             _ => {}
         },
         Some(b64) => {
-            let raw = airband_core::encode::unbase64(b64).ok_or("the picture did not come whole")?;
+            let raw = airband_core::encode::unbase64(b64).ok_or("The picture came damaged. Send it again.")?;
             if raw.len() > AVATAR_LARGEST {
-                return Err(format!("the picture is {} KB; one of at most {} KB is kept (256 by 256 is plenty)", raw.len() / 1024, AVATAR_LARGEST / 1024));
+                return Err(format!("That picture is {} KB. Send one under {} KB.", raw.len() / 1024, AVATAR_LARGEST / 1024));
             }
             if !raw.starts_with(&[0xFF, 0xD8, 0xFF]) && !raw.starts_with(b"\x89PNG\r\n\x1a\n") {
-                return Err("the picture must be a JPEG or PNG".into());
+                return Err("Send a JPEG or PNG picture.".into());
             }
             if let Some(dir) = file.parent() {
                 airband_io::files::make_folder(dir).map_err(|e| e.to_string())?;
             }
-            airband_io::files::write_atomic(&file, &raw).map_err(|e| format!("its picture could not be kept: {e}"))?;
+            airband_io::files::write_atomic(&file, &raw).map_err(|e| format!("Its picture could not be saved: {}", airband_core::prose::clip(&e.to_string(), 80)))?;
         }
     }
     tick(app).await;

@@ -271,6 +271,19 @@ impl From<&str> for NotStarted {
         NotStarted::Failed(why.to_string())
     }
 }
+impl NotStarted {
+    /// Why, in words for him, said after "could not start it: ". What the program or its holder said stays in
+    /// the log: it can be the tool's own words, and long.
+    pub(crate) fn said(&self) -> String {
+        match self {
+            NotStarted::NoSuch(no) => no.said(),
+            NotStarted::Told(why) => why.clone(),
+            NotStarted::Failed(_) => "airband's log here says why".into(),
+            NotStarted::OtherVersion(_) => "update airband on this computer".into(),
+        }
+    }
+}
+
 impl std::fmt::Display for NotStarted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

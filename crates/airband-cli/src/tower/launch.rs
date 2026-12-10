@@ -411,9 +411,9 @@ fn record_user_task(app: &App, place: &Place, task: &str, agent: Option<String>,
 fn not_started(project: &str, why: &held::NotStarted) -> String {
     match why {
         held::NotStarted::NoSuch(_) | held::NotStarted::Told(_) => format!("Could not launch in {project}: {why}"),
-        held::NotStarted::Failed(_) => format!("Could not launch in {project}: the agent did not start. This computer's airband log says why."),
-        held::NotStarted::OtherVersion(airband_core::schema::Older::Asker) => format!("Could not launch in {project}: airband here is older than what starts the agent. Update airband here."),
-        held::NotStarted::OtherVersion(airband_core::schema::Older::Answerer) => format!("Could not launch in {project}: what starts the agent is an older airband. Update airband here."),
+        held::NotStarted::Failed(_) => format!("Could not launch in {project}. airband's log here says why."),
+        held::NotStarted::OtherVersion(airband_core::schema::Older::Asker) => format!("Could not launch in {project}: update airband here."),
+        held::NotStarted::OtherVersion(airband_core::schema::Older::Answerer) => format!("Could not launch in {project}: its agent runs an older airband. Update airband here."),
     }
 }
 

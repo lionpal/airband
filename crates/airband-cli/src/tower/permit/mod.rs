@@ -326,11 +326,11 @@ impl Ended {
 
 /// What he is told when a question of the agent's moved from his phone to its keyboard: the words after the
 /// note's own ("Needs you at the keyboard: ").
-const AT_KEYBOARD_NOW: &str = "its question is open on the computer now, not on your phone. Your messages to it wait until it is answered there.";
+const AT_KEYBOARD_NOW: &str = "its question is open on the computer, not here. Your messages wait until you answer it there.";
 
 /// What he is told when an agent the tower runs is left on a request his phone no longer offers: it waits for an
 /// answer on this computer, on no screen anyone sees.
-const STUCK_HELD: &str = "Stuck: what it asked went unanswered here, and it is still waiting for that answer on the computer, where nothing shows it. Open its chat and tap Stop to interrupt this turn.";
+const STUCK_HELD: &str = "Stuck: waiting on a question no screen shows. Open its chat and tap Stop.";
 
 /// What the Allow and Deny buttons send: the two answers that need no reading.
 pub(super) use airband_core::radio::{ALLOW, DENY};

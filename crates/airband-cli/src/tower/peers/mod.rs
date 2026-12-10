@@ -326,7 +326,7 @@ async fn hand(app: &Arc<App>, p: Pending) -> Handed {
         Err(e) => {
             app.peers.with(|st| st.turns.remove(&p.agent));
             log(format!("agent {}: a message from another computer could not be delivered: {}", short_id(&p.agent), airband_core::prose::clip(&e, 120)));
-            Handed::Failed(format!("it could not be given to the agent: {}", airband_core::prose::clip(&e, 200)))
+            Handed::Failed(airband_core::prose::clip(&e, 80))
         }
     }
 }
@@ -359,7 +359,7 @@ fn handed(app: &App, task: &str, how: Handed) {
             Handed::Failed(why) => {
                 t.state = TaskState::Failed;
                 t.note.waiting = None;
-                let words = format!("Not delivered: {why}.");
+                let words = format!("Not delivered: {}.", why.trim_end_matches('.'));
                 t.reply = Some(a2a::Message { message_id: airband_core::encode::uuid_v4(), context_id: Some(t.thread.clone()), task_id: Some(task.to_string()), role: a2a::Role::Agent, parts: vec![a2a::Part::text(words)], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() });
             }
         }
