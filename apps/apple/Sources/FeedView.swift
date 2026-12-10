@@ -359,6 +359,8 @@ struct FeedView: View {
             if Dev.flag("devQuick") { showQuick = true }
             if (Dev.number("devAccounts") > 0) || Dev.text("devPage") != nil { showSetup = true }
             if Dev.flag("devAgents") { model.showAgents(true) }
+            // `-airband.devPickLine YES` picks the newest report a few seconds in, as a tap on it would
+            if Dev.flag("devPickLine") { DispatchQueue.main.asyncAfter(deadline: .now() + 6) { model.pick(model.view.feed.last { !$0.his && !($0.needsYou && $0.open) }?.id) } }
             // `-airband.devTeam YES` opens the first team's chat, as a tap on it would
             if Dev.flag("devTeam") { DispatchQueue.main.asyncAfter(deadline: .now() + 9) { if let first = model.view.rooms.first { model.look(room: first.id, agent: Dev.text("devTeam") == "agent" ? first.members.first?.id : nil) } } }
             // `-airband.devProse YES` opens a message with every kind of formatting in it
