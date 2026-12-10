@@ -154,10 +154,16 @@ fn the_tower_waits_while_an_agent_works_or_asks_or_he_is_on_a_call() {
     assert_eq!(busy(&agents(&[AgentState::Asking]), false, 0, 0), Some(Busy::Asking("shop0".into())));
     assert_eq!(busy(&[], true, 0, 0), Some(Busy::OnACall));
     assert_eq!(busy(&[], false, 1, 0), Some(Busy::Answering));
-    // a call holds it back for a day at most; an agent at work, for as long as it works
+    // a call holds it back for a day at most
     assert_eq!(busy(&[], true, 0, CALL_WAIT_MOST - 1), Some(Busy::OnACall));
     assert_eq!(busy(&[], true, 0, CALL_WAIT_MOST), None);
-    assert_eq!(busy(&agents(&[AgentState::Working]), true, 0, 10 * CALL_WAIT_MOST), Some(Busy::Working("shop0".into())));
+    // an agent waiting on his answer, for an hour; one at work, for four (an agent keeps running through the
+    // restart), so a computer whose agents never rest still takes a release
+    assert_eq!(busy(&agents(&[AgentState::Asking]), false, 0, ASKING_WAIT_MOST - 1), Some(Busy::Asking("shop0".into())));
+    assert_eq!(busy(&agents(&[AgentState::Asking]), false, 0, ASKING_WAIT_MOST), None);
+    assert_eq!(busy(&agents(&[AgentState::Asking, AgentState::Working]), false, 0, ASKING_WAIT_MOST), Some(Busy::Working("shop1".into())));
+    assert_eq!(busy(&agents(&[AgentState::Working]), false, 0, WORKING_WAIT_MOST - 1), Some(Busy::Working("shop0".into())));
+    assert_eq!(busy(&agents(&[AgentState::Working]), false, 0, WORKING_WAIT_MOST), None);
 }
 
 #[test]
