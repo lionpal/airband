@@ -1065,11 +1065,11 @@ final class NewAgentDefaultsUITests: DemoTestCase {
         launch()
         app.buttons["airband. Pairing."].tap()
         let row = app.buttons["settings-new-agents"]
-        XCTAssert(row.waitForExistence(timeout: 10), "Settings has no New agents row")
+        XCTAssert(row.waitForExistence(timeout: 10), "Settings has no New chats row")
         row.tap()
-        XCTAssert(app.navigationBars["New agents"].waitForExistence(timeout: 5), "New agents did not open")
+        XCTAssert(app.navigationBars["New chats"].waitForExistence(timeout: 5), "New chats did not open")
         let setting = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'default '")).firstMatch
-        XCTAssert(setting.waitForExistence(timeout: 15), "no tool's settings on New agents")
+        XCTAssert(setting.waitForExistence(timeout: 15), "no tool's settings on New chats")
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "new agents"
         shot.lifetime = .keepAlways

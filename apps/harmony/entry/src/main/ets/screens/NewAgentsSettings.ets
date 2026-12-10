@@ -10,7 +10,7 @@ import { Palette, Inter } from '../core/Theme';
 import { Glyph } from './Marks';
 
 /** The page's title, before the core has given its own. */
-export const NEW_AGENTS_TITLE: string = 'New agents';
+export const NEW_AGENTS_TITLE: string = 'New chats';
 
 @ComponentV2
 export struct NewAgentsSettings {

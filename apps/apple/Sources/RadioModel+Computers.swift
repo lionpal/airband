@@ -95,7 +95,7 @@ extension RadioModel {
     /// The mark for a computer, by its id.
     func icon(of computer: String) -> Glyph { Self.glyph(view.stations.first { $0.id == computer }?.picture ?? .plain) }
     /// What the default computer is for, in the words used wherever he chooses it.
-    nonisolated static let mainComputerNote = "New agents start here."
+    nonisolated static let mainComputerNote = "New chats start here."
     func setMainComputer(_ computer: String) {
         guard !computer.isEmpty else { return }
         desk.setMainComputer(computer: computer)

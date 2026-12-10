@@ -294,7 +294,7 @@ pub fn settings_words(kind: DeviceKind) -> SettingsWords {
         peers_move: "Computers can take sessions from each other".into(),
         computers: "Computers".into(),
         main_computer: "Default computer".into(),
-        main_computer_note: "New agents start here.".into(),
+        main_computer_note: "New chats start here.".into(),
         not_chosen: "Not chosen".into(),
         picture: "Picture".into(),
         forget: "Forget".into(),

@@ -200,7 +200,7 @@ private fun SettingsList(radio: Radio, open: (Page) -> Unit, scan: () -> Unit, c
             NavRow("Coding agents", view.tools.joinToString(", ") { it.name }) { open(Page.Tools) }
             // what a new agent airband starts is set to, for each coding tool, on all his computers
             Line()
-            NavRow("New agents") { open(Page.NewAgents) }
+            NavRow("New chats") { open(Page.NewAgents) }
             // the accounts those agents run under, on each computer
             if (view.paired && !view.demo) {
                 Line()
@@ -236,7 +236,7 @@ private fun SettingsList(radio: Radio, open: (Page) -> Unit, scan: () -> Unit, c
                 Text("Leave the demo", color = Red, fontSize = 17.sp, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { radio.leaveDemo(); close() }.padding(horizontal = 18.dp, vertical = 14.dp))
             }
         }
-        if (view.severalComputers) Footer("New agents start here.")
+        if (view.severalComputers) Footer("New chats start here.")
         // his airband apps (this one, his phones, the Mac and PC apps), and the ways to add another
         Heading(Words.join.devices)
         Group {
