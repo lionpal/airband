@@ -213,6 +213,24 @@ async fn a_workers_failed_run_reaches_its_lead_once_as_what_it_needs() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_run_whose_held_agent_lost_its_holder_carries_it_on_rather_than_failing_to_reach_it() {
+    let (app, _ways) = tower("engine-orphan", serde_json::json!({}));
+    let callsign = agent(&app, "o1");
+    write(&app, "agents/watch.md", &file("watch", &callsign, "", "You watch.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "watch", AgentState::Here).await;
+    // the tower ran it, and its process went (its tool stopped at a usage limit): still listed, held no more
+    app.change().session("o1").unwrap().agent.deliver = Some(Deliver::Held);
+    let Ran::Started { run } = run_now(&app, RunNow { name: "watch".into(), prompt: Some("Look.".into()), from: None }).await else { panic!("not run") };
+    let ended = until(|| app.schedules.with(|k| k.open.get(&run.id).is_none().then_some(())).and_then(|_| {
+        let l = futures_now(list(&app));
+        l.agents.into_iter().find(|a| a.name == "watch").and_then(|a| a.triggers.into_iter().find_map(|t| t.runs.into_iter().find(|r| r.id == run.id)))
+    })).await;
+    let why = ended.why.unwrap_or_default();
+    assert!(why.contains("has ended") && !why.contains("no longer running"), "it is carried on, not sent words nobody holds: {why}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_event_wakes_the_agents_waiting_on_its_topic_but_never_the_one_that_published_it() {
     let (app, ways) = tower("engine-events", serde_json::json!({}));
     let callsign = agent(&app, "a3");
