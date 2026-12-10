@@ -114,5 +114,5 @@ extension FeedView {
 
 extension RecordingGlow {
     /// The style the app shows.
-    static let chosen: Style = .both
+    static let chosen: Style = .bottom
 }
