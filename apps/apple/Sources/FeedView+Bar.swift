@@ -148,6 +148,8 @@ extension FeedView {
             }
         }
         .padding(.top, 6).padding(.bottom, 6)
+        // the microphone recording: the colours rise behind the buttons, from the foot of the screen
+        .background(alignment: .bottom) { if glow.showsWash { RecordingWash().ignoresSafeArea(edges: .bottom).allowsHitTesting(false).transition(.opacity) } }
         // scrolled back: a thin bar at the very bottom takes him to the latest again
         .overlay(alignment: .bottom) {
             if !atEnd, !typingOpen, !model.view.feed.isEmpty {
