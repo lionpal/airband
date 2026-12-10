@@ -93,6 +93,15 @@ fn saved_dir(tool: &str) -> PathBuf {
     crate::config::dir().join("logins").join(tool)
 }
 
+/// Which saved login airband last put in use, kept beside them: what says which is in use when the tool's own
+/// item cannot be read without his being asked.
+fn put_in_use_at(tool: &str) -> PathBuf {
+    saved_dir(tool).join("in-use")
+}
+fn put_in_use(tool: &str) -> Option<String> {
+    airband_io::files::read_text(&put_in_use_at(tool)).ok().flatten().map(|id| id.trim().to_string()).filter(|id| saved_ids(tool).contains(id))
+}
+
 /// What one place holds now: nothing when it holds nothing.
 fn read_place(tool: &str, place: &Kept, home: &std::path::Path) -> Result<Option<Vec<u8>>, String> {
     match place {
@@ -265,7 +274,8 @@ pub(crate) fn list(tool: &str, names_only: bool) -> (Vec<Account>, Option<String
         }
         read_place(tool, place, &home)
     }).collect::<Result<Vec<_>, _>>()).and_then(Result::ok);
-    let live = held.as_deref().and_then(|bytes| matching_saved(tool, &shape, bytes));
+    // where the tool's item could not be read without asking him, the one airband put in use last
+    let live = held.as_deref().and_then(|bytes| matching_saved(tool, &shape, bytes)).or_else(|| (!files_only && !saved.is_empty()).then(|| put_in_use(tool)).flatten());
     let accounts = saved
         .into_iter()
         .filter_map(|id| {
@@ -320,7 +330,9 @@ fn copied_switch(tool: &str, shape: &Shape, id: &str) -> Result<(), String> {
         }
         write_saved(tool, &back, &live, &a)?;
     }
-    write_all(tool, shape, &home, &chosen)
+    write_all(tool, shape, &home, &chosen)?;
+    airband_io::files::write_private(&put_in_use_at(tool), &id).ok();
+    Ok(())
 }
 
 /// A saved login by its id, its number in the list (from 1) or what it is shown as.
@@ -435,12 +447,30 @@ mod store {
         win::remove(target, account)
     }
 
+    /// What macOS says when the keychain would have to ask him first (errSecInteractionNotAllowed).
+    #[cfg(target_os = "macos")]
+    const WOULD_ASK: i32 = -25308;
+    /// The keychain is never let ask him anything for another tool's item: a question on the screen of a computer
+    /// nobody may be at holds everything up. Where it would ask, airband is refused instead, and says so.
+    #[cfg(target_os = "macos")]
+    fn quiet() -> Result<security_framework::os::macos::keychain::KeychainUserInteractionLock, String> {
+        security_framework::os::macos::keychain::SecKeychain::disable_user_interaction().map_err(|e| e.to_string())
+    }
+    #[cfg(target_os = "macos")]
+    fn refused(service: &str, doing: &str, e: &security_framework::base::Error) -> String {
+        if e.code() == WOULD_ASK {
+            format!("macOS would ask you before airband {doing} {service}, and airband never makes it ask, so nothing was changed")
+        } else {
+            format!("the keychain did not let airband {doing} {service}: {e}")
+        }
+    }
     #[cfg(target_os = "macos")]
     pub(super) fn read(service: &str, account: &str, _target: &str) -> Result<Option<Vec<u8>>, String> {
+        let _quiet = quiet()?;
         match security_framework::passwords::get_generic_password(service, account) {
             Ok(b) => Ok(Some(b)),
             Err(e) if e.code() == -25300 => Ok(None),
-            Err(e) => Err(format!("the keychain did not give {service}: {e}")),
+            Err(e) => Err(refused(service, "read", &e)),
         }
     }
     #[cfg(target_os = "macos")]
@@ -448,6 +478,7 @@ mod store {
         use security_framework::item::{ItemClass, ItemSearchOptions, SearchResult};
         let mut query = ItemSearchOptions::new();
         query.class(ItemClass::generic_password()).service(service).account(account).load_data(true).skip_authenticated_items(true);
+        let _quiet = quiet()?;
         match query.search() {
             Ok(items) => Ok(items.into_iter().find_map(|item| match item { SearchResult::Data(bytes) => Some(bytes), _ => None })),
             Err(e) if e.code() == -25300 => Ok(None),
@@ -456,12 +487,14 @@ mod store {
     }
     #[cfg(target_os = "macos")]
     pub(super) fn write(service: &str, account: &str, _target: &str, bytes: &[u8]) -> Result<(), String> {
-        security_framework::passwords::set_generic_password(service, account, bytes).map_err(|e| format!("the keychain did not take {service}: {e}"))
+        let _quiet = quiet()?;
+        security_framework::passwords::set_generic_password(service, account, bytes).map_err(|e| refused(service, "change", &e))
     }
     #[cfg(target_os = "macos")]
     pub(super) fn remove(service: &str, account: &str, _target: &str) -> Result<(), String> {
+        let _quiet = quiet()?;
         match security_framework::passwords::delete_generic_password(service, account) {
-            Err(e) if e.code() != -25300 => Err(format!("the keychain did not let go of {service}: {e}")),
+            Err(e) if e.code() != -25300 => Err(refused(service, "remove", &e)),
             _ => Ok(()),
         }
     }
