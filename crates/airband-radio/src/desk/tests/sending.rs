@@ -215,7 +215,7 @@ fn a_file_that_did_not_get_there_keeps_why() {
     }
     desk.stop();
     std::fs::remove_file(&file).ok();
-    assert_eq!(shown.and_then(|u| u.why).as_deref(), Some("It is more than your computer takes in one message."));
+    assert_eq!(shown.and_then(|u| u.why).as_deref(), Some("It is too big for your computer."));
 }
 
 // Something said aloud that the tower took and then refuses for good ends with the refusal at

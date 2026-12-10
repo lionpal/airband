@@ -67,10 +67,10 @@ impl std::fmt::Display for NotALink {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             NotALink::NotOne => "a pairing link starts with airband://pair?",
-            NotALink::NoWay => "that is not a whole pairing link: copy it again from your computer, or scan its code",
-            NotALink::NoName => "that pairing link does not say what its computer is called: pair again from your computer",
-            NotALink::Secret => "that pairing link is not whole: copy it again from your computer, or scan its code",
-            NotALink::Newer => "that pairing link is from a newer version of airband: update the app, then pair again",
+            NotALink::NoWay => "that pairing link is cut short: copy it again, or scan the code",
+            NotALink::NoName => "that pairing link has no computer name: pair again from your computer",
+            NotALink::Secret => "that pairing link is damaged: copy it again, or scan the code",
+            NotALink::Newer => "that pairing link is from a newer airband: update the app, then pair again",
         })
     }
 }

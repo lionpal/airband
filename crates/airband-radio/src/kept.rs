@@ -52,9 +52,9 @@ impl Damaged {
     pub(crate) fn told(&self, on: DeviceKind) -> String {
         let (what, this) = (&self.what, on.this());
         match self.came {
-            Came::SetAside => format!("{what} could not be read on {this}, so it starts again. The old copy is kept beside it."),
-            Came::LeftInPlace => format!("{what} could not be read on {this} and is left as it was. Nothing new is kept until it can be."),
-            Came::Newer => format!("{what} was kept by a newer Airband and is left as it was. Nothing new is kept until this app is updated."),
+            Came::SetAside => format!("{what} could not be read on {this}, so it starts fresh. The old copy is kept."),
+            Came::LeftInPlace => format!("{what} could not be read on {this}. Nothing new is kept until it can be."),
+            Came::Newer => format!("{what} was kept by a newer airband. Update this app to keep anything new."),
         }
     }
 }
@@ -247,7 +247,7 @@ impl Unkept {
         match self {
             Unkept::NoRoom => format!("{this} could not keep it: it is out of room."),
             Unkept::NotAllowed => format!("{this} could not keep it: the app may not write to its folder."),
-            Unkept::InTheWay => format!("{this} could not keep it: the copy already there could not be read, and is kept as it was."),
+            Unkept::InTheWay => format!("{this} could not keep it: the copy already there could not be read."),
             Unkept::Other => format!("{this} could not keep it."),
         }
     }
@@ -283,8 +283,8 @@ mod tests {
     #[test]
     fn on_a_mac_what_could_not_be_read_or_kept_is_said_as_this_mac() {
         let set_aside = damaged(&Loaded::SetAside { why: String::new() }, "This computer\u{2019}s chat").unwrap();
-        assert_eq!(set_aside.told(DeviceKind::Phone), "This computer\u{2019}s chat could not be read on this phone, so it starts again. The old copy is kept beside it.");
-        assert_eq!(set_aside.told(DeviceKind::Mac), "This computer\u{2019}s chat could not be read on this Mac, so it starts again. The old copy is kept beside it.");
+        assert_eq!(set_aside.told(DeviceKind::Phone), "This computer\u{2019}s chat could not be read on this phone, so it starts fresh. The old copy is kept.");
+        assert_eq!(set_aside.told(DeviceKind::Mac), "This computer\u{2019}s chat could not be read on this Mac, so it starts fresh. The old copy is kept.");
         assert_eq!(Unkept::NoRoom.said(DeviceKind::Phone), "This phone could not keep it: it is out of room.");
         assert_eq!(Unkept::NoRoom.said(DeviceKind::Mac), "This Mac could not keep it: it is out of room.");
     }
@@ -303,7 +303,7 @@ mod tests {
         let left = std::fs::read(&file).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(got, crate::AnswerSets::default());
-        assert!(told.is_some_and(|t| t.told(DeviceKind::Phone).contains("left as it was")), "he is not told");
+        assert!(told.is_some_and(|t| t.told(DeviceKind::Phone).contains("Nothing new is kept")), "he is not told");
         assert!(saved.is_err(), "it was saved over");
         assert_eq!(left, b"{ half written");
     }

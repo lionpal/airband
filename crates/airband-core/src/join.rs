@@ -146,7 +146,7 @@ impl std::fmt::Display for NotACode {
         f.write_str(match self {
             NotACode::NotOne => "that is not an airband code",
             NotACode::Broken => "that code is not whole: copy it again, or scan it",
-            NotACode::Newer => "that code is from a newer version of airband: update the app, then try again",
+            NotACode::Newer => "that code is from a newer airband: update the app, then try again",
             NotACode::Expired => "that code has run out: show a new one",
         })
     }

@@ -198,7 +198,7 @@ pub(super) enum Refused {
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Refused::Unplaced => f.write_str("airband cannot place an agent that has no name it can give a team and no folder with a name. Start it in a project\u{2019}s folder, or report it with --name."),
+            Refused::Unplaced => f.write_str("airband cannot tell which team this agent goes in. Start it in a project folder, or report it with --name."),
         }
     }
 }

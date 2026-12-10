@@ -678,15 +678,15 @@ impl TakeOverFailed {
             TakeOverFailed::NotRunning => "That agent is no longer running.".into(),
             TakeOverFailed::AlreadyHeld => "airband already runs this one.".into(),
             TakeOverFailed::NoLauncher { tool } => format!("No launcher here runs {tool} agents itself."),
-            TakeOverFailed::SeveralLaunchers { launchers } => format!("It could be carried on by {}, and none of them is the usual one, so it was left running in its terminal.", rules::either(launchers)),
+            TakeOverFailed::SeveralLaunchers { launchers } => format!("Several launchers could run it ({}). Choose your usual one first.", rules::either(launchers)),
             TakeOverFailed::NoFolder => "airband does not know which folder it is in.".into(),
-            TakeOverFailed::NoProcess => "airband cannot find it running on this computer. Close it in its terminal, then start it from here.".into(),
+            TakeOverFailed::NoProcess => "airband cannot find it running. Close it in its terminal, then start it from here.".into(),
             TakeOverFailed::Busy => "It is in the middle of something. Take it over when it has stopped.".into(),
-            TakeOverFailed::NoTeam => "It has no team airband can put it in, so it was left running in its terminal.".into(),
+            TakeOverFailed::NoTeam => "airband has no team to put it in, so it stays in its terminal.".into(),
             TakeOverFailed::NotInMode { why } => why.clone(),
-            TakeOverFailed::DidNotEnd => "Its terminal session did not end. Close it there, then try again.".into(),
-            TakeOverFailed::NotCarriedOn { why } => format!("Its terminal session ended, but airband could not carry it on: {why}"),
-            TakeOverFailed::Stopped => "It has no team airband can put it in, so it was stopped.".into(),
+            TakeOverFailed::DidNotEnd => "It did not end in its terminal. Close it there, then try again.".into(),
+            TakeOverFailed::NotCarriedOn { why } => format!("It ended in its terminal, but airband could not carry it on: {}", crate::prose::clip(why, 80)),
+            TakeOverFailed::Stopped => "airband has no team to put it in, so it was stopped.".into(),
         }
     }
 }

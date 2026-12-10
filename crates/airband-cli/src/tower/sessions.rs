@@ -565,8 +565,8 @@ mod tests {
         inner.check_in(&shop("b", Some("refunds"))).unwrap();
         inner.check_in(&shop("c", None)).unwrap();
         let was = inner.find("a").unwrap().callsign.clone();
-        assert_eq!(inner.rename_agent("a", "refunds"), Err("Another agent is already called shop refunds, here or on another of your computers.".to_string()));
-        assert_eq!(inner.rename_agent("a", "shop 2"), Err("Another agent is already called shop 2, here or on another of your computers.".to_string()));
+        assert_eq!(inner.rename_agent("a", "refunds"), Err("You already have an agent called shop refunds.".to_string()));
+        assert_eq!(inner.rename_agent("a", "shop 2"), Err("You already have an agent called shop 2.".to_string()));
         // a team he named himself keeps its name though another computer has a team of it
         let team = inner.team_at("/x/shop").unwrap();
         inner.rename_team(&team, "shop").unwrap();

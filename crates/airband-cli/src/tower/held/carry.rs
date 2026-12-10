@@ -122,10 +122,10 @@ impl NotCarried {
         };
         match self {
             NotCarried::NoLauncher(l) => format!("no launcher called {l} is configured"),
-            NotCarried::Unsaid(s) => format!("airband cannot tell which {} it runs with, so it was left running in its terminal.", name(s)),
-            NotCarried::Unlisted(s) => format!("airband cannot carry it on with the {} it runs with, so it was left running in its terminal.", name(s)),
-            NotCarried::NoWay(s) => format!("airband has no way to give it its {} if it carried it on, so it was left running in its terminal.", name(s)),
-            NotCarried::NotListed(s, v) => format!("airband cannot carry it on with the {} it runs with ({v}), so it was left running in its terminal.", name(s)),
+            NotCarried::Unsaid(s) => format!("airband cannot tell its {}, so it stays in its terminal.", name(s)),
+            NotCarried::Unlisted(s) => format!("airband cannot run it with its {}, so it stays in its terminal.", name(s)),
+            NotCarried::NoWay(s) => format!("airband has no way to give it its {}, so it stays in its terminal.", name(s)),
+            NotCarried::NotListed(s, v) => format!("airband cannot run it with its {} ({v}), so it stays in its terminal.", name(s)),
         }
     }
 }
@@ -333,7 +333,7 @@ pub(super) async fn carry_over(app: &Arc<App>, plan: &Plan, carrier: Arc<dyn Car
     // from its tool's own records, which may mean asking the tool: bounded, so a tool that never answers leaves
     // it in its terminal, said, and never a take-over under way for ever
     let (reader, agent) = (carrier.clone(), session.agent.clone());
-    let unread = || TakeOverFailed::NotInMode { why: "airband could not read what it runs with.".into() };
+    let unread = || TakeOverFailed::NotInMode { why: "airband could not read its settings, so it stays in its terminal.".into() };
     let ran = tokio::time::timeout(RAN_READ_WITHIN, tokio::task::spawn_blocking(move || reader.ran(&agent))).await.map_err(|_| unread())?.map_err(|_| unread())?;
     let carried = carried_as(&app.cfg().launchers, launcher, &ran).map_err(|why| TakeOverFailed::NotInMode { why: why.said() })?;
     // ending it signs it off: written down first is the team it goes back to, by whoever put it there
@@ -346,7 +346,10 @@ pub(super) async fn carry_over(app: &Arc<App>, plan: &Plan, carrier: Arc<dyn Car
     // kept with it, so it is carried on with the same each time, after a restart too
     let mut kept = Kept { id: id.to_string(), cwd: cwd.clone(), launcher: launcher.clone(), model: carried.model, effort: carried.effort, session: Some(id.to_string()), mode: carried.mode, back: None, deny: Vec::new() };
     // ending it signed it off; it reports in again from the new process, under the same id
-    let started = carrier.start(app, &kept).await.map_err(|e| TakeOverFailed::NotCarriedOn { why: e.to_string() })?;
+    let started = carrier.start(app, &kept).await.map_err(|e| {
+        log(format!("{} could not be carried on: {e}", short_id(id)));
+        TakeOverFailed::NotCarriedOn { why: e.said() }
+    })?;
     kept.session = started.session.or(kept.session);
     let taken = {
         let mut inner = app.change();
@@ -386,7 +389,10 @@ pub(in crate::tower) async fn carry_on_moved(app: &Arc<App>, mut kept: Kept, har
     if !a_team_can_hold(&app.read(), &kept.cwd) {
         return Err(Say::NoTeam(Unteamed::NotStarted).said());
     }
-    let started = spawn(app, &kept, false).await.map_err(|e| e.to_string())?;
+    let started = spawn(app, &kept, false).await.map_err(|e| {
+        log(format!("{} could not be carried on: {e}", short_id(&kept.id)));
+        e.said()
+    })?;
     kept.session = started.session.or(kept.session);
     let taken = {
         let mut inner = app.change();

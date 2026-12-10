@@ -37,7 +37,7 @@ pub(crate) const KEPT: &str = "Your recording is in the chat to try again.";
 
 /// Said after why he was not heard, when the listening service could not be reached or its line went: it is
 /// heard by that service once it can be ([`heard_when_back`]).
-pub(crate) const KEPT_UNTIL_BACK: &str = "Your recording is kept, and is heard as soon as the listening service can be reached.";
+pub(crate) const KEPT_UNTIL_BACK: &str = "Your recording is kept and heard once the service is back.";
 
 /// Whether what he said was not heard only because the listening service could not be reached, or its line
 /// went or was too slow: it is heard by the same service again once it can be reached. Anything else (it said

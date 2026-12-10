@@ -121,6 +121,9 @@ struct FeedView: View {
         .onChange(of: wide) { _, now in if now && model.view.agentsOpen { model.showAgents(false) } }
         .overlay { if !wide && model.paired { drawer } }
         .overlay { live }
+        // the microphone recording: light round the edge of the whole screen
+        .overlay { if glow.showsEdge { RecordingGlow(style: .edge) } }
+        .animation(.easeInOut(duration: 0.35), value: glow.on)
         .background(Palette.ground.ignoresSafeArea())
         .foregroundStyle(Palette.ink)
         #if os(macOS)

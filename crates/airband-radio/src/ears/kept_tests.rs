@@ -345,7 +345,7 @@ fn a_model_not_ready_yet_is_not_run_and_what_he_said_waits_with_why() {
     // (`Readying::talking`), and is not told again: nothing went wrong, and it is heard by itself once ready
     assert_eq!(kept(&ears, &dir, &take), (Some(Stage::Unheard { why: why.clone() }), Some(sound.len())));
     assert_eq!(*mic.told.lock().unwrap(), 0);
-    assert_eq!(why.told(), "Waiting for Tiny to get ready. Your words will show up then.");
+    assert_eq!(why.told(), "Your words show up once Tiny is ready.");
     // once it has been got ready, the take is heard again by it
     held.set_ready(true);
     ears.takes().again(&take, false);

@@ -109,7 +109,7 @@ pub(in crate::tower) async fn take(app: &Arc<App>, radio: String, came: Option<s
     if queued.is_err() {
         // nothing will answer it, so the same words sent again are answered then
         app.change().answering.done(id.as_str());
-        return Err(Refusal::NotNow { reason: "This computer could not take that just now. It is sent again in a moment.".into() });
+        return Err(Refusal::NotNow { reason: "This computer could not take that. It tries again in a moment.".into() });
     }
     Ok(Outcome::Taken)
 }

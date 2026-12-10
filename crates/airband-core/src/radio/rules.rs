@@ -18,7 +18,7 @@ pub fn sent_to<S: AsRef<str>>(sent: &[S], failed: &[S]) -> String {
 
 /// A name he typed for an agent is another agent's, here or on another of his computers (`POST agent/rename`).
 pub fn agent_name_taken(name: &str) -> String {
-    format!("Another agent is already called {name}, here or on another of your computers.")
+    format!("You already have an agent called {name}.")
 }
 
 /// He is asked who his words are for, among these, by what each is called.
@@ -99,7 +99,7 @@ impl CannotStop {
     /// Why, in words for him.
     pub fn said(self) -> &'static str {
         match self {
-            CannotStop::NotRunHere => "Only an agent airband runs can be stopped from here. Take it over first.",
+            CannotStop::NotRunHere => "Take it over to stop it from here.",
             CannotStop::NoWayToStop => "Its launcher has no way to stop it.",
             CannotStop::NotWorking => "It is not doing anything.",
         }
