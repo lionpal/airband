@@ -57,7 +57,7 @@ pub(in crate::tower) async fn ask(app: &Arc<App>, ask: Ask) -> Question {
         let mut inner = app.change();
         let short = airband_core::prose::clip(&q.question, SHOWN);
         let more = full.chars().count() > short.chars().count();
-        inner.record(Entry { id: entry.clone(), from: callsign.clone(), team: Some(team), kind: Some(Kind::NeedsYou), short: Some(short), more, options: q.options.clone(), permit: Some(permit_id.clone()), aloud: Aloud::Waiting, full, ..Entry::default() });
+        inner.record(Entry { id: entry.clone(), from: callsign.clone(), team: Some(team), agent: Some(agent.clone()), kind: Some(Kind::NeedsYou), short: Some(short), more, options: q.options.clone(), permit: Some(permit_id.clone()), aloud: Aloud::Waiting, full, ..Entry::default() });
         inner.permits.insert(permit_id.clone(), Permit { agent_id: String::new(), entry: entry.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: Some(airband_core::agent::QuestionBehavior::Blocking), multiple: false, until: Some(now + u64::from(hours) * 3600), asker: Some(callsign) });
         push::consider(app, &mut inner, &entry);
         inner.tell();

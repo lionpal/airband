@@ -516,12 +516,20 @@ impl Inner {
         let now = now_ms();
         // Explicit requests can coexist, including a background question alongside a blocking approval.
         let permits: HashSet<String> = self.permits.values().filter(|p| p.decided.is_none() && (p.asker.is_some() || self.find(&p.agent_id).is_some())).map(|p| p.entry.clone()).collect();
-        latest
+        // An agent with a question of its own open (one it asked with answers to tap) is waiting on that: what it
+        // says after, that it waits on him, is not asked again beside it.
+        let asking: HashSet<&str> = self.permits.values()
+            .filter(|p| p.decided.is_none() && p.question.is_some())
+            .filter_map(|p| if p.agent_id.is_empty() { self.log.iter().rev().find(|e| e.id == p.entry).and_then(|e| e.agent.as_deref()) } else { Some(p.agent_id.as_str()) })
+            .collect();
+        let mut open: HashSet<String> = latest
             .into_iter()
+            .filter(|(agent, (id, _, _))| !asking.contains(agent) || permits.contains(*id))
             .filter(|(agent, (_, at, past))| self.find(agent).is_some() && *past < SPOKEN_PAST && now.saturating_sub(*at) <= TOO_OLD_MS)
             .map(|(_, (id, _, _))| id.to_string())
-            .chain(permits)
-            .collect()
+            .collect();
+        open.extend(permits);
+        open
     }
     /// The last thing he said to an agent: a message addressed to it by its id. The task an agent the tower
     /// runs was started with is one (`launch::launched`).

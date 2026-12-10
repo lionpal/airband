@@ -95,6 +95,39 @@ async fn his_answer_to_a_question_goes_back_to_the_agent_that_asked_and_is_kept(
     assert_eq!((kept.state, kept.answer.as_deref()), (Asked::Answered, Some("Send")));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_it_asked_is_its_one_open_card_and_its_turn_saying_it_waits_is_not_a_second() {
+    let (app, _ways) = tower("sched-ask-one-card");
+    agent(&app, "a7");
+    let q = ask(&app, Ask { from: Sender { agent: Some("a7".into()), ..Sender::default() }, question: "Tick the captchas, then tell me.".into(), detail: None, options: vec!["All ticked".into(), "Failed again".into()], hours: None }).await;
+    assert_eq!(q.state, Asked::Waiting);
+    let card = app.read().log.iter().rev().find(|e| e.permit.is_some()).cloned().unwrap();
+    assert_eq!(card.agent.as_deref(), Some("a7"), "the card is the agent's own");
+    // its turn ends saying it waits on him
+    let turn = {
+        let mut inner = app.change();
+        let s = inner.find("a7").unwrap().clone();
+        let e = Entry::said(config::random_hex(8), &s, Some(Kind::NeedsYou), "Waiting on you: tick the captchas.".into());
+        let id = e.id.clone();
+        inner.record(e);
+        id
+    };
+    let open = app.read().open_ids();
+    assert!(open.contains(&card.id) && !open.contains(&turn), "{open:?}");
+    // once he has answered, what it says after needs him again as usual
+    answer_card(&app, "All ticked", None);
+    until(|| app.read().permits.values().all(|p| p.decided.is_some()).then_some(())).await;
+    let next = {
+        let mut inner = app.change();
+        let s = inner.find("a7").unwrap().clone();
+        let e = Entry::said(config::random_hex(8), &s, Some(Kind::NeedsYou), "Waiting on you: one form failed.".into());
+        let id = e.id.clone();
+        inner.record(e);
+        id
+    };
+    assert!(app.read().open_ids().contains(&next));
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_check_that_runs_out_of_time_is_stopped_with_what_it_started() {
