@@ -511,11 +511,13 @@ impl DemoTower {
         let folder = ask.team.filter(|t| self.script.agents.iter().chain(chat.started.iter()).any(|a| a.team == *t)).map(|t| FolderGuess { shown: format!("~/{t}"), path: t.into_string(), make: false, name: String::new() });
         let choice = |id: &str, name: &str| airband_core::settings::SettingChoice { id: id.into(), name: name.into(), widest: false };
         let model = DefaultRow { opens_with: None, id: "model".into(), role: airband_core::settings::Role::Model, name: "Model".into(), choices: vec![choice("quick", "Quick"), choice("careful", "Careful")] };
-        // the demo's own tool, and three real ones by their catalogue ids, so the new chat's list shows what a
-        // real computer's does: each tool's mark and maker, and the account it uses now
+        // the demo's own tool, and the catalogue's first three, so the new chat's list shows what a real
+        // computer's does: each tool's mark and maker, and the account it uses now
         let tool = |harness: &str, name: &str| ToolDefaults { harness: harness.into(), name: name.into(), settings: vec![model.clone()], found: true };
-        let tools = vec![tool("claude-code", "Claude Code"), tool("codex", "Codex"), tool("antigravity-cli", "Antigravity CLI"), tool(HARNESS, "Demo agent")];
-        DefaultsHere { defaults: chat.defaults.clone(), tools, folder, usual: Some("claude-code".into()) }
+        let mut tools: Vec<ToolDefaults> = catalogued().iter().map(|(id, name)| tool(id, name)).collect();
+        tools.push(tool(HARNESS, "Demo agent"));
+        let usual = tools.first().map(|t| t.harness.clone());
+        DefaultsHere { defaults: chat.defaults.clone(), tools, folder, usual }
     }
 
     /// What is asked is done by `f`, under the lock, and whoever waits looks again.
@@ -527,16 +529,25 @@ impl DemoTower {
 }
 
 /// Something this agent said.
-/// The demo computer's accounts: two of Claude Code's, the first in use, one of Codex's, and one of its pretend
-/// tool. Antigravity CLI has none.
+/// The catalogue's first three coding tools, by id and name: the demo computer has them beside its own.
+fn catalogued() -> Vec<(String, String)> {
+    airband_core::catalog::current().tools.iter().take(3).map(|t| (t.id.clone(), t.name.clone())).collect()
+}
+
+/// The demo computer's accounts: two of the first catalogued tool's, the first in use, one of the second's, and
+/// one of its own pretend tool. The third has none.
 fn demo_accounts() -> airband_core::radio::Accounts {
     let account = |id: &str, harness: &str, label: &str, live: bool| airband_core::radio::Account { id: id.into(), harness: harness.into(), label: label.into(), identity: Default::default(), live, limits: Vec::new(), problem: None };
-    let accounts = vec![
-        account("personal", "claude-code", "you@example.com", true),
-        account("work", "claude-code", "you@work.example", false),
-        account("codex", "codex", "you@example.com", true),
-        account("demo", HARNESS, "you@example.com", true),
-    ];
+    let tools = catalogued();
+    let mut accounts = Vec::new();
+    if let Some((first, _)) = tools.first() {
+        accounts.push(account("personal", first, "you@example.com", true));
+        accounts.push(account("work", first, "you@work.example", false));
+    }
+    if let Some((second, _)) = tools.get(1) {
+        accounts.push(account("second", second, "you@example.com", true));
+    }
+    accounts.push(account("demo", HARNESS, "you@example.com", true));
     airband_core::radio::Accounts { accounts, ..Default::default() }
 }
 
