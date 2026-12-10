@@ -133,7 +133,7 @@ pub(crate) fn booted_at() -> Option<u64> {
 }
 #[cfg(target_os = "linux")]
 pub(crate) fn booted_at() -> Option<u64> {
-    let stat = std::fs::read_to_string("/proc/stat").ok()?;
+    let stat = airband_io::files::read_text(std::path::Path::new("/proc/stat")).ok()??;
     stat.lines().find_map(|l| l.strip_prefix("btime ")).and_then(|t| t.trim().parse().ok())
 }
 #[cfg(windows)]
