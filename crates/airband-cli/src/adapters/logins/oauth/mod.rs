@@ -520,6 +520,16 @@ pub(crate) fn switch(tool: &str, o: Service, id: &str) -> Result<std::thread::Jo
     switch_in(&Here::this_computer(tool, o), id).map_err(|t| t.said())
 }
 
+/// The email of the account the tool is signed in to, when airband keeps no copy of it. From the tool's own
+/// account record and airband's list alone: its login is never read.
+pub(crate) fn unattached(tool: &str, o: Service) -> Option<String> {
+    let here = Here::this_computer(tool, o);
+    let record = live::oauth_account(&here, &here.account_file)?;
+    let email = here.field(&record, &here.o.account_email)?.to_string();
+    let saved = saved::index(&here).ok()?;
+    (!saved.contains(&email)).then_some(email)
+}
+
 /// `airband accounts save`: keep the login the tool is using now.
 pub(crate) fn save(tool: &str, o: Service) -> Result<String, String> {
     let here = Here::this_computer(tool, o);

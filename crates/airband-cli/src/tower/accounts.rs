@@ -67,6 +67,25 @@ where
     tokio::time::timeout_at(until, reading).await.ok()?.ok()
 }
 
+/// Before a new agent starts signed in as the account `id` (of `tool`, when he picked one): that account's tool
+/// switched to it when it is not the one in use. The tool it is of, or words for him.
+pub(super) async fn start_as(app: &Arc<App>, tool: Option<&str>, id: &str) -> Result<String, String> {
+    let listed = names(app).await;
+    let Some(account) = listed.accounts.into_iter().find(|a| a.id == id && tool.is_none_or(|t| a.harness == t)) else {
+        return Err("That account isn't on this computer any more.".into());
+    };
+    if !account.live {
+        switch(app, UseAccount { harness: account.harness.clone(), id: account.id }).await?;
+    }
+    Ok(account.harness)
+}
+
+/// The tools with an account, as last read. Never reads them: what is not kept is nothing.
+pub(super) fn tools_signed_in(app: &App) -> Vec<String> {
+    let Ok(kept) = app.accounts.0.try_lock() else { return Vec::new() };
+    kept.as_ref().map(|(_, a)| a.accounts.iter().map(|a| a.harness.clone()).collect()).unwrap_or_default()
+}
+
 /// Switch, then say how things stand now. An error is words for him.
 pub(super) async fn switch(app: &Arc<App>, to: UseAccount) -> Result<Accounts, String> {
     let mut kept = app.accounts.0.lock().await;
