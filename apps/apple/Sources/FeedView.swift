@@ -30,8 +30,14 @@ struct FeedView: View {
     @State var drawerDrag: CGFloat = 0
     /// Where the list of agents was scrolled to, for it to open there again: kept here, as the list goes each time it closes.
     @State var menuPlace = MenuPlace()
-    /// How far his finger has pulled this team's or agent's chat to the right, on his way back to everyone's.
-    @State var backDrag: CGFloat = 0
+    /// How far his finger has pulled this team's or agent's chat to the right, on his way back to everyone's. Held
+    /// in an object of its own and read only by the view that moves (`SwipeBackStage`): a step of the finger moves
+    /// the chat, and draws nothing else of the screen again.
+    @State var back = SwipeBack()
+    var backDrag: CGFloat {
+        get { back.drag }
+        nonmutating set { back.drag = newValue }
+    }
     /// His finger is on the swipe back, or on the drawer's swipe closed: false again however the
     /// swipe ends. iOS cancels a swipe without ending it (the chat starts scrolling under the finger as it moves
     /// up or down, the app goes to the background, a sheet comes up), and a cancelled swipe is never told
@@ -70,8 +76,6 @@ struct FeedView: View {
     /// The messages on screen now, by id: what is not among them is scrolled away. Watched by the bubble alone, so
     /// the chat is not drawn again each time a line scrolls in or out.
     @State private var onScreen = OnScreen()
-    /// How tall the buttons over the bottom of the chat are now.
-    @State private var barHeight: CGFloat = 0
     /// How tall the chat is between the teams and the bottom of what he can see (above the keyboard, when it is up).
     @State var chatRoom: CGFloat = 400
     @FocusState var typing: Bool
@@ -105,6 +109,9 @@ struct FeedView: View {
     #endif
 
     var body: some View {
+        #if DEBUG && os(iOS)
+        let _ = DevFrames.body("feedview")
+        #endif
         HStack(spacing: 0) {
             if wide {
                 AgentsMenu(place: menuPlace, openSetup: { showSetup = true }).environmentObject(model)
@@ -245,9 +252,11 @@ struct FeedView: View {
                 .background(GeometryReader { g in Color.clear.preference(key: ChatRoom.self, value: g.size.height) })
             } else {
                 // The chat runs on under the buttons: they sit over it, frosted, and it fades towards the bottom
-                // edge. The room they take is a margin at the chat's end, so its end always comes to rest above
-                // them however it was scrolled there.
-                swipeable.overlay(alignment: .bottom) {
+                // edge. They are its inset at the bottom, so its end always comes to rest above them however it
+                // was scrolled there, and as they grow or shrink (the + panel, a card, the tray) the chat's room
+                // changes with them in the same moment, and in the same animation: the chat glides, never pulled
+                // after them a frame late.
+                swipeable.safeAreaInset(edge: .bottom, spacing: 0) {
                     VStack(spacing: 0) {
                         // the chat he already has stays readable with the computer out of reach; this says why it is still
                         if model.connecting {
@@ -271,16 +280,10 @@ struct FeedView: View {
                         foot
                     }
                     .readable()
-                    .background(GeometryReader { g in Color.clear.preference(key: BarHeight.self, value: g.size.height) })
                     .background(alignment: .bottom) {
                         LinearGradient(stops: [.init(color: Palette.ground.opacity(0), location: 0), .init(color: Palette.ground.opacity(typingOpen || !model.tray.isEmpty ? 0.97 : 0.5), location: typingOpen || !model.tray.isEmpty ? 0.12 : 0.4), .init(color: Palette.ground.opacity(typingOpen || !model.tray.isEmpty ? 1 : 0.82), location: 1)], startPoint: .top, endPoint: .bottom)
                             .ignoresSafeArea(edges: .bottom).allowsHitTesting(false)
                     }
-                }
-                .onPreferenceChange(BarHeight.self) { h in
-                    // the chat's room under it grows and shrinks with it, so the chat glides rather than jumps
-                    // when the + panel or a card above the buttons opens or closes
-                    withAnimation(.snappy(duration: 0.25)) { barHeight = h }
                 }
                 .background(GeometryReader { g in Color.clear.preference(key: ChatRoom.self, value: g.size.height) })
             }
@@ -399,12 +402,10 @@ struct FeedView: View {
             ScrollView {
                 // At most FEED_SHOWN (80) messages: laid out whole, so every height is known and nothing is guessed
                 // and corrected on screen, which is what made the chat jump
-                FeedRows(ticker: ticker, openLive: { showLive(true) }).scrollTargetLayout().readable()
+                FeedRows(ticker: ticker, openLive: { showLive(true) }).equatable().scrollTargetLayout().readable()
             }
             // back in a chat he had scrolled back in: where he was, from the first frame
             .scrollPosition(id: Binding(get: { places[chosen] }, set: { id in if scrolling || !atEnd { places[chosen] = id } }), anchor: .top)
-            // the room the buttons take over the chat: its end comes to rest above them however it was scrolled
-            .safeAreaPadding(.bottom, barHeight)
             // it opens at the latest
             .defaultScrollAnchor(.bottom)
             // When the chat or the room for it changes size (a message comes in, the keyboard or text box opens):
@@ -432,6 +433,9 @@ struct FeedView: View {
                     if arriving { proxy.scrollTo("end", anchor: .bottom) } else { withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) } }
                 }
             }
+            #if DEBUG && os(iOS)
+            .onScrollGeometryChange(for: CGFloat.self) { g in g.contentSize.height - g.contentOffset.y } action: { _, y in DevFrames.end(y) }
+            #endif
             .onScrollPhaseChange { _, phase in
                 scrolling = phase != .idle
                 if phase == .idle {
@@ -470,13 +474,15 @@ struct FeedView: View {
                 guard let opening, opening.state == .here else { return }
                 withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(opening.message, anchor: .center) }
             }
-            // what he says himself takes him to the end, wherever he was
+            // what he says himself takes him to the end, wherever he was. At the end already, the chat keeps its end
+            // in view itself as the line comes in (`defaultScrollAnchor` for size changes): a scroll of its own as
+            // well pulled against that, and the chat bobbed up and down as the line landed
             .onChange(of: model.view.latest?.message) { _, now in
-                guard now != nil, model.view.latest?.sending == true else { return }
+                guard now != nil, model.view.latest?.sending == true, !endShown else { return }
                 withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo("end", anchor: .bottom) }
             }
             .onChange(of: model.view.takes.count) { was, now in
-                if now > was { withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo("end", anchor: .bottom) } }
+                if now > was, !endShown { withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo("end", anchor: .bottom) } }
             }
             .onChange(of: toEnd) { _, _ in withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo("end", anchor: .bottom) } }
             // the keyboard opening, or the box he types in growing a line: at the end, the end stays just above it.
@@ -492,14 +498,11 @@ struct FeedView: View {
                 }
             }
             #endif
-            .onChange(of: barHeight) { was, now in
-                if atEnd, now > was { proxy.scrollTo("end", anchor: .bottom) }
-            }
             #if DEBUG
             // development only: `-airband.devBehind 1` scrolls back a little, for a screenshot of the chat under the buttons
             .task {
                 guard Dev.flag("devBehind") else { return }
-                try? await Task.sleep(for: .seconds(4))
+                try? await Task.sleep(for: .seconds(max(4, Dev.number("devBehindAfter"))))
                 if let m = model.view.feed.dropLast(5).last { proxy.scrollTo(m.id, anchor: .center) }
             }
             #endif
@@ -683,30 +686,101 @@ extension FeedView {
     /// it is uncovered.
     var swipeable: some View {
         GeometryReader { g in
-            let shown = g.size.width > 0 ? min(1, backDrag / g.size.width) : 0
-            ZStack {
-                if backDrag > 0 {
-                    Behind(lines: model.view.behind)
-                        .offset(x: -g.size.width * 0.3 * (1 - shown))
-                        .overlay(Color.black.opacity(0.35 * (1 - shown)).allowsHitTesting(false))
-                        .allowsHitTesting(false)
-                }
-                feed
-                    .background {
-                        if backDrag > 0 { Palette.ground.shadow(color: .black.opacity(0.35), radius: 12, x: -4) }
-                    }
-                    .offset(x: backDrag)
-            }
+            SwipeBackStage(back: back, lines: team != nil ? model.view.behind : [], width: g.size.width) { feed }
             .onAppear { chatWidth = g.size.width }
             .onChange(of: g.size.width) { _, w in chatWidth = w }
+            #if DEBUG && os(iOS)
+            // development only: `-airband.devSendTray YES` (with `-airband.devTray YES`) sends a line with the photo
+            // in the tray, the keyboard down, and logs how smoothly it drew
+            .task(id: team?.id) {
+                guard team != nil, Dev.flag("devSendTray") else { return }
+                try? await Task.sleep(for: .seconds(8))
+                // as he sends from talking: no keyboard, the line put in the box as what he said would be
+                draft = "Just a test picture"
+                try? await Task.sleep(for: .seconds(2))
+                DevFrames.start()
+                let began = CACurrentMediaTime()
+                sendFromBox()
+                DevFrames.log.notice("sendFromBox took \(Int((CACurrentMediaTime() - began) * 1000)) ms")
+                // not on this task, which the chat changing under it may end
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { DevFrames.stop("send with a picture") }
+            }
+            // development only: `-airband.devSwipe YES` pulls the chat back across the screen as a finger does,
+            // once a second for three tries, then lets go, and logs how smoothly it drew (DevFrames)
+            .task(id: team?.id) {
+                guard team != nil, Dev.flag("devSwipe") else { return }
+                try? await Task.sleep(for: .seconds(8))
+                for _ in 0..<3 {
+                    DevFrames.start()
+                    for i in 1...45 {
+                        backDrag = g.size.width * 0.5 * CGFloat(i) / 45
+                        try? await Task.sleep(for: .milliseconds(16))
+                    }
+                    DevFrames.stop("swipe drag")
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { backDrag = 0 }
+                    try? await Task.sleep(for: .seconds(1))
+                }
+                DevFrames.start()
+                for i in 1...30 {
+                    backDrag = g.size.width * 0.7 * CGFloat(i) / 30
+                    try? await Task.sleep(for: .milliseconds(16))
+                }
+                settleEdgeSwipe(flung: 1000)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { DevFrames.stop("swipe drag and back to everyone") }
+            }
+            #endif
             #if DEBUG
             // development only: `-airband.devInterruptSwipe YES` opens Settings over the chat half a second into a
             // swipe back, which iOS answers by cancelling the swipe under his finger, for the UI test that it settles
-            .onChange(of: backDrag > 0) { _, pulling in
+            .onChange(of: back.pulling) { _, pulling in
                 guard pulling, Dev.flag("devInterruptSwipe") else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { if backDrag > 0 { showSetup = true } }
             }
             #endif
+        }
+    }
+}
+
+/// How far a team's or an agent's chat is pulled to the right, on his way back to everyone's. An object, so that
+/// only the views that read it are drawn again as his finger moves.
+@Observable final class SwipeBack {
+    var drag: CGFloat = 0 {
+        didSet { if (drag > 0) != pulling { pulling = drag > 0 } }
+    }
+    /// Pulled at all: changes only as a pull starts and ends.
+    private(set) var pulling = false
+}
+
+/// The chat as a swipe back pulls it: it follows his finger, and the end of everyone's chat shows behind it, a little
+/// to the left and dimmed, coming into place as it is uncovered. Only this reads how far it is pulled, so each step
+/// moves the two and draws neither again. Everyone's lines are laid out behind it the whole time it is a team's or
+/// an agent's chat, not when the pull starts, so the first step has nothing new to lay out.
+private struct SwipeBackStage<Chat: View>: View {
+    let back: SwipeBack
+    let lines: [ChatMessage]
+    let width: CGFloat
+    @ViewBuilder let chat: Chat
+
+    var body: some View {
+        let drag = back.drag
+        let shown = width > 0 ? min(1, drag / width) : 0
+        ZStack(alignment: .leading) {
+            if !lines.isEmpty {
+                Behind(lines: lines)
+                    .offset(x: -width * 0.3 * (1 - shown))
+                    .overlay(Color.black.opacity(0.35 * (1 - shown)))
+                    .opacity(drag > 0 ? 1 : 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            chat
+                .background(Palette.ground)
+                // a shadow down its left edge, over everyone's: a strip of gradient, not a blurred copy of the chat
+                .overlay(alignment: .leading) {
+                    LinearGradient(colors: [.black.opacity(0), .black.opacity(0.3)], startPoint: .trailing, endPoint: .leading)
+                        .frame(width: 14).offset(x: -14).opacity(drag > 0 ? 1 : 0).allowsHitTesting(false)
+                }
+                .offset(x: drag)
         }
     }
 }
@@ -793,15 +867,12 @@ struct ChatRoom: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
-/// How tall the buttons over the bottom of the chat are, told upward by the buttons themselves.
-struct BarHeight: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
-}
-
 /// Everything in the chat, top to bottom. A view of its own, with nothing of the box he types in: a letter typed
-/// there does not lay out the chat again.
-private struct FeedRows: View {
+/// there does not lay out the chat again. Equal while it has the same ticker (its closure always does the same),
+/// so the chat around it moving or being drawn again (a swipe back, the bar changing) does not go through every
+/// line; what the chat holds changing still does, through the model.
+private struct FeedRows: View, Equatable {
+    nonisolated static func == (a: FeedRows, b: FeedRows) -> Bool { a.ticker === b.ticker }
     @EnvironmentObject var model: RadioModel
     let ticker: Ticker
     /// A tap on the line of who is at work slides up the live panel.
@@ -821,6 +892,9 @@ private struct FeedRows: View {
     private static let together: UInt64 = 10 * 60 * 1000
 
     var body: some View {
+        #if DEBUG && os(iOS)
+        let _ = DevFrames.body("rows")
+        #endif
         let following = following
         VStack(alignment: .leading, spacing: 14) {
             // an agent's chat opens on its card: who it is, what it does, how it is doing

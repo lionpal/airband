@@ -74,6 +74,9 @@ struct Report: View {
     private var cut: Bool { (unshortened || (m.long && (m.permission || m.marks.contains(.unjudged)))) && !whole }
 
     var body: some View {
+        #if DEBUG && os(iOS)
+        let _ = DevFrames.body("report")
+        #endif
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 8) {
                 Speaker(m: m)
