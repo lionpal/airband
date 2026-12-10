@@ -718,7 +718,7 @@ export class Radio {
       this.refresh();
       done(null);
     }).catch((e: Error) => {
-      const wrong = e instanceof RadioException ? errorWords((e as RadioException).error) : 'It did not work.';
+      const wrong = e instanceof RadioException ? errorWords((e as RadioException).error) : 'That did not work. Try again.';
       this.refresh();
       done(wrong);
     });
