@@ -1,9 +1,10 @@
-// The New agent card (NewAgent.swift): which computer, which coding tool, the folder it works in, and its settings,
-// each a row that slides to its choices. Opened from a team, everything starts as that team has it; nothing starts
+// The New chat card (NewAgent.swift): which computer and which coding tool, each a card two to a row picked with
+// a tap (a tool's card says the account it uses there), then the folder it works in and its settings, each a row
+// that slides to its choices. Opened from a team, everything starts as that team has it; nothing starts
 // until he presses Start, and then the card waits for the agent and opens its chat. Shown in a sheet over the chat
 // (pages/Index.ets) while `Radio.newAgentAsk` is set.
 import {
-  CodingTool, DeskFolder, DeskFolders, DeskMember, DeskRecent, DeskRoom, DeskSetting, DeskSettingChoice, DeskView, RadioException,
+  CodingTool, DeskChatStart, DeskFolder, DeskFolders, DeskMember, DeskRecent, DeskRoom, DeskSetting, DeskSettingChoice, DeskView, RadioException,
   errorWords, teamName
 } from '../core/airband_radio';
 import { Radio } from '../core/Radio';
@@ -17,6 +18,8 @@ import { preferences } from '@kit.ArkData';
 const RECENT_SHOWN: number = 8;
 /** The coding tool he started his last new agent with, by id, kept on the phone. */
 const LAST_TOOL: string = 'newAgent.tool';
+/** The coding tool and account he started his last new chat with ([`DeskChatStart.id`]), kept on the phone. */
+const LAST_START: string = 'newChat.start';
 
 /** Where the agent is to work. */
 export class Place {
@@ -64,12 +67,107 @@ class Choice {
   id: string;
   name: string;
   mark: Mark;
+  /** The coding tool whose mark it carries, when it is not the choice's own id. */
+  tool: string;
+  /** A line under the name: the account a tool uses there; `dim` when it says there is none. */
+  detail: string;
+  dim: boolean;
+  /** Who makes the tool. */
+  maker: string;
 
-  constructor(id: string, name: string, mark: Mark) {
+  constructor(id: string, name: string, mark: Mark, tool: string = '', detail: string = '', dim: boolean = false,
+    maker: string = '') {
     this.id = id;
     this.name = name;
     this.mark = mark;
+    this.tool = tool.length > 0 ? tool : id;
+    this.detail = detail;
+    this.dim = dim;
+    this.maker = maker;
   }
+}
+
+/** A choice as a card, as on the iPhone (NewAgent.swift `PickTile`): its mark on top, then its words; ringed when chosen. */
+@ComponentV2
+struct PickTile {
+  @Param choice: Choice | null = null;
+  @Param chosen: boolean = false;
+  @Event tapped: () => void = () => {};
+
+  build() {
+    Column({ space: 3 }) {
+      if (this.choice!.mark == Mark.Computer) {
+        Glyph($r('app.media.ic_computer'), 24, Palette.ink)
+      } else if (this.choice!.mark == Mark.Tool) {
+        ToolMark(this.choice!.tool, 24)
+      }
+      Text(this.choice!.name).fontSize(16).fontFamily(Inter.semibold).fontColor(Palette.ink).maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis }).margin({ top: 4 })
+      if (this.choice!.detail.length > 0) {
+        Text(this.choice!.detail).fontSize(13).fontFamily(Inter.regular)
+          .fontColor(this.choice!.dim ? Palette.quiet : Palette.soft).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      if (this.choice!.maker.length > 0) {
+        Text(this.choice!.maker).fontSize(12).fontFamily(Inter.regular).fontColor(Palette.quiet).maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+    }
+    .alignItems(HorizontalAlign.Start)
+    .layoutWeight(1)
+    .constraintSize({ minHeight: 72 })
+    .padding(12)
+    .borderRadius(14)
+    .backgroundColor(Palette.card)
+    .border({ width: this.chosen ? 2 : 0, color: Palette.signal })
+    .accessibilityText(this.choice!.name)
+    .onClick(() => this.tapped())
+  }
+}
+
+/** Choices as cards two to a row: a tap picks one at once, with no page to go to. */
+@ComponentV2
+struct PickTiles {
+  @Param all: Array<Choice> = [];
+  @Param chosen: string = '';
+  @Event picked: (id: string) => void = () => {};
+
+  pairs(): Array<Array<Choice>> {
+    const out: Array<Array<Choice>> = [];
+    for (let i = 0; i < this.all.length; i += 2) {
+      out.push(this.all.slice(i, i + 2));
+    }
+    return out;
+  }
+
+  build() {
+    Column({ space: 10 }) {
+      ForEach(this.pairs(), (pair: Array<Choice>) => {
+        Row({ space: 10 }) {
+          ForEach(pair, (c: Choice) => {
+            PickTile({ choice: c, chosen: c.id == this.chosen, tapped: () => this.picked(c.id) })
+          }, (c: Choice) => c.id + c.name + c.detail + (c.id == this.chosen ? '*' : ''))
+          if (pair.length == 1) {
+            Blank().layoutWeight(1)
+          }
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Top)
+      }, (pair: Array<Choice>) => pair.map((c) => c.id + c.detail + (c.id == this.chosen ? '*' : '')).join('|'))
+    }
+    .width('100%')
+  }
+}
+
+/** What a part of the card picks, over its cards, with a spinner while they are being found. */
+@Builder
+function Heading(text: string, loading: boolean) {
+  Row({ space: 8 }) {
+    Text(text).fontSize(15).fontFamily(Inter.semibold).fontColor(Palette.quiet)
+    if (loading) {
+      LoadingProgress().width(16).height(16).color(Palette.quiet)
+    }
+  }
+  .padding({ left: 6 })
 }
 
 function wrongWords(e: Error, fallback: string): string {
@@ -336,6 +434,11 @@ export struct NewAgentCard {
   @Param ask: NewAgentAsk | null = null;
   @Local computer: string = '';
   @Local tool: string = '';
+  /** The coding tools a chat can start with on that computer, each with the account it uses there now, and the one
+   * picked. Empty from a computer too old to say: the tools he uses, as before. */
+  @Local starts: Array<DeskChatStart> = [];
+  @Local startPicked: string = '';
+  @Local startsLoading: boolean = false;
   @Local recent: Array<DeskRecent> = [];
   /** The folder new projects are made in on that computer, whole and as he reads it; empty from an older one. */
   @Local projects: string = '';
@@ -502,7 +605,59 @@ export struct NewAgentCard {
     this.loadSettings();
   }
 
+  /** The computer's coding tools and the account each uses there. The one he picked last is chosen, else the tool
+   * he used last, else the first with an account in use, else the first. */
+  loadStarts(): void {
+    this.starts = [];
+    this.startPicked = '';
+    if (this.computer.length == 0) {
+      this.startsLoading = false;
+      return;
+    }
+    this.startsLoading = true;
+    const asked = this.computer;
+    this.radio!.desk.chatStartsAsync(asked).then((found: Array<DeskChatStart>) => {
+      if (asked != this.computer) {
+        return;
+      }
+      this.startsLoading = false;
+      this.starts = found;
+      const last = this.prefs().getSync(LAST_START, '') as string;
+      const first = found.find((s) => s.id == last) ?? found.find((s) => this.tool.length > 0 && s.tool == this.tool) ??
+        found.find((s) => s.live) ?? (found.length > 0 ? found[0] : undefined);
+      if (first !== undefined) {
+        this.startPicked = first.id;
+        if (first.tool != this.tool) {
+          this.tool = first.tool;
+          this.loadSettings();
+        }
+      }
+    }).catch((): void => {
+      if (asked == this.computer) {
+        this.startsLoading = false;
+      }
+    });
+  }
+
+  startChoices(): Array<Choice> {
+    return this.starts.map((s) => new Choice(s.id, s.toolName, Mark.Tool, s.tool,
+      s.label.length > 0 ? s.label : 'No account in use', s.label.length == 0, s.maker));
+  }
+
+  pickStart(pick: string): void {
+    const s = this.starts.find((x) => x.id == pick);
+    if (s === undefined) {
+      return;
+    }
+    this.startPicked = pick;
+    if (s.tool != this.tool) {
+      this.tool = s.tool;
+      this.loadSettings();
+    }
+  }
+
   load(): void {
+    this.loadStarts();
     // with no computer picked there is nowhere to list folders from yet
     if (this.computer.length == 0) {
       this.recent = [];
@@ -583,8 +738,19 @@ export struct NewAgentCard {
     v.rooms.forEach((room) => room.members.forEach((m) => before.add(m.id)));
     const settings = new Map<string, string>(this.picks);
     const room = this.ask !== null ? this.ask.room : null;
+    // as the account the tool picked uses there, or the one he picked
+    const start = this.starts.find((s) => s.id == this.startPicked && s.tool == this.tool);
+    if (start !== undefined) {
+      const p = this.prefs();
+      p.putSync(LAST_START, start.id);
+      p.flush();
+    }
+    const account: string | null = start !== undefined ? start.account ?? null : null;
     if (this.inTeam() && room !== null) {
-      r.desk.newAgentSetAsync(room, picked, settings).then(() => {
+      const started: Promise<void> = start !== undefined ?
+        r.desk.newChatOnAsync(room, this.computer, start.tool, account, settings) :
+        r.desk.newAgentSetAsync(room, picked, settings);
+      started.then(() => {
         r.refresh();
         this.wait(room, before);
       }).catch((e: Error) => {
@@ -597,8 +763,8 @@ export struct NewAgentCard {
     if (place === null) {
       return;
     }
-    r.desk.newTeamSetAsync(this.computer, this.teamCalled(), place.folder, place.make,
-      this.tool.length > 0 ? this.tool : null, settings).then((made: string) => {
+    r.desk.newTeamAsAsync(this.computer, this.teamCalled(), place.folder, place.make,
+      this.tool.length > 0 ? this.tool : null, account, settings).then((made: string) => {
       // a team he has just made: the desk already shows it, empty, until its first agent comes
       r.pick(null);
       this.wait(made, before);
@@ -826,13 +992,26 @@ export struct NewAgentCard {
   card() {
     Scroll() {
       Column({ space: 20 }) {
-        Column() {
-          LinkRow({ title: 'Computer', value: this.computerShown(), tapped: () => this.go(StepKind.Computer) })
-          if (this.usedTools().length > 0) {
-            Rule()
-            LinkRow({ title: 'Coding agent', value: this.toolShown(), tapped: () => this.go(StepKind.Tool) })
+        // the computer and the coding tool are picked here, a tap each
+        Column({ space: 8 }) {
+          Heading('Computer', false)
+          PickTiles({ all: this.computerChoices(), chosen: this.computer, picked: (id: string) => this.pickComputer(id) })
+        }
+        .alignItems(HorizontalAlign.Start)
+        if (this.starts.length > 0 || this.startsLoading) {
+          Column({ space: 8 }) {
+            Heading('Coding agent', this.startsLoading)
+            PickTiles({ all: this.startChoices(), chosen: this.startPicked, picked: (id: string) => this.pickStart(id) })
           }
-          Rule()
+          .alignItems(HorizontalAlign.Start)
+        } else if (this.usedTools().length > 0) {
+          Column({ space: 8 }) {
+            Heading('Coding agent', false)
+            PickTiles({ all: this.toolChoices(), chosen: this.tool, picked: (id: string) => this.pickTool(id) })
+          }
+          .alignItems(HorizontalAlign.Start)
+        }
+        Column() {
           LinkRow({
             title: 'Folder', value: this.folderShown(), loading: this.loading && this.place === null && !this.inTeam(),
             tapped: () => this.go(StepKind.Folder)
