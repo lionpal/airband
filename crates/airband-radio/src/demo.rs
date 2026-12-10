@@ -511,7 +511,13 @@ impl DemoTower {
         let folder = ask.team.filter(|t| self.script.agents.iter().chain(chat.started.iter()).any(|a| a.team == *t)).map(|t| FolderGuess { shown: format!("~/{t}"), path: t.into_string(), make: false, name: String::new() });
         let choice = |id: &str, name: &str| airband_core::settings::SettingChoice { id: id.into(), name: name.into(), widest: false };
         let model = DefaultRow { opens_with: None, id: "model".into(), role: airband_core::settings::Role::Model, name: "Model".into(), choices: vec![choice("quick", "Quick"), choice("careful", "Careful")] };
-        DefaultsHere { defaults: chat.defaults.clone(), tools: vec![ToolDefaults { harness: HARNESS.into(), name: "Demo agent".into(), settings: vec![model], found: true }], folder, usual: Some(HARNESS.into()) }
+        // the demo's own tool, and the catalogue's first three, so the new chat's list shows what a real
+        // computer's does: each tool's mark and maker, and the account it uses now
+        let tool = |harness: &str, name: &str| ToolDefaults { harness: harness.into(), name: name.into(), settings: vec![model.clone()], found: true };
+        let mut tools: Vec<ToolDefaults> = catalogued().iter().map(|(id, name)| tool(id, name)).collect();
+        tools.push(tool(HARNESS, "Demo agent"));
+        let usual = tools.first().map(|t| t.harness.clone());
+        DefaultsHere { defaults: chat.defaults.clone(), tools, folder, usual }
     }
 
     /// What is asked is done by `f`, under the lock, and whoever waits looks again.
@@ -523,6 +529,28 @@ impl DemoTower {
 }
 
 /// Something this agent said.
+/// The catalogue's first three coding tools, by id and name: the demo computer has them beside its own.
+fn catalogued() -> Vec<(String, String)> {
+    airband_core::catalog::current().tools.iter().take(3).map(|t| (t.id.clone(), t.name.clone())).collect()
+}
+
+/// The demo computer's accounts: two of the first catalogued tool's, the first in use, one of the second's, and
+/// one of its own pretend tool. The third has none.
+fn demo_accounts() -> airband_core::radio::Accounts {
+    let account = |id: &str, harness: &str, label: &str, live: bool| airband_core::radio::Account { id: id.into(), harness: harness.into(), label: label.into(), identity: Default::default(), live, limits: Vec::new(), problem: None };
+    let tools = catalogued();
+    let mut accounts = Vec::new();
+    if let Some((first, _)) = tools.first() {
+        accounts.push(account("personal", first, "you@example.com", true));
+        accounts.push(account("work", first, "you@work.example", false));
+    }
+    if let Some((second, _)) = tools.get(1) {
+        accounts.push(account("second", second, "you@example.com", true));
+    }
+    accounts.push(account("demo", HARNESS, "you@example.com", true));
+    airband_core::radio::Accounts { accounts, ..Default::default() }
+}
+
 fn said(agent: &Agent, id: String, at: u64, text: String) -> Message {
     let callsign = agent.callsign();
     Message { from: callsign.shown(), badge: callsign.badge(), group: agent.project.clone(), team: Some(agent.team.clone()), kind: Some(Kind::Report), agent: Some(agent.id.to_string().into()), ..line(id, at, text) }
@@ -595,6 +623,8 @@ impl Transport for DemoTower {
             .or_else(|| on::<at::Commands>(&asked, |ask, _| Ok(airband_core::commands::Commands { items: self.script.commands.iter().filter(|c| c.agents.contains(&ask.agent)).map(|c| c.command.clone()).collect() })))
             .or_else(|| on::<at::Project>(&asked, |_, ask| self.new_in(&ask)))
             .or_else(|| on::<at::Defaults>(&asked, |_, ask| Ok(self.defaults(ask))))
+            // two pretend accounts for its pretend tool, one in use: what the New chat card picks from
+            .or_else(|| on::<at::Accounts>(&asked, |_, _| Ok(demo_accounts())))
             // its agents have no settings of their own tool's to change
             .or_else(|| on::<at::Settings>(&asked, |ask, _| Ok(airband_core::settings::AgentSettings { history: false, agent: ask.agent, settings: Vec::new() })))
             // everything else is something only a real computer does
