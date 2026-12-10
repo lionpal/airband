@@ -4,8 +4,9 @@ use super::*;
 pub(crate) fn run(cfg: Config) -> Result<(), String> {
     let cfg = match cfg.keyless.clone() {
         None => cfg,
-        // sealed with a key in his login keyring, which is locked until he logs in at the computer: waited for,
-        // rather than stopping and being started again until the system gives up on it
+        // sealed with a key in his login keyring, which is locked until he logs in at the computer, or with one
+        // systemd keeps, whose service may not be up yet: waited for, rather than stopping and being started
+        // again until the system gives up on it
         Some(why) if crate::vault::opens_later() => keys_awaited(&why)?,
         Some(why) => return Err(format!("airband's keys could not be read: {why}")),
     };
