@@ -398,7 +398,7 @@ export class Radio {
     setWatching(on);
     if (on) {
       this.refresh();
-      this.desk.wakeAsync().catch((e: Error) => log('wake: ' + e.message));
+      this.desk.wakeAsync().catch((e: Error): void => log('wake: ' + e.message));
     } else {
       // from the phone's own speaker the reading stops when he puts the phone away; through headphones it goes on
       // (the core decides, from where the sound goes)
@@ -625,7 +625,7 @@ export class Radio {
   }
 
   reconnect(): void {
-    this.desk.reconnectAsync().catch((e: Error) => log('reconnect: ' + e.message));
+    this.desk.reconnectAsync().catch((e: Error): void => log('reconnect: ' + e.message));
   }
 
   /** One of the core's calls that may wait on his computer: off ArkTS's thread, what went wrong told in its words. */
@@ -705,7 +705,7 @@ export class Radio {
     const player = this.clip;
     this.clip = null;
     if (player !== null) {
-      player.release().catch((e: Error) => log('sample: ' + e.message));
+      player.release().catch((e: Error): void => log('sample: ' + e.message));
     }
     if (this.clipFile !== null) {
       fileIo.closeSync(this.clipFile);
