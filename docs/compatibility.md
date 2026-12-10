@@ -125,7 +125,9 @@ app asks for that computer to be updated for that feature alone.
 5. **Waiting.** It is put in place only when no agent is working or waiting on his answer, no radio is on a
    call, and nothing he said is being worked out. Until then the log says what it waits for. A call holds it
    back for a day at most (a phone can stay on one for days, and it picks up again once the tower is back); an
-   agent at work, for as long as it works.
+   agent waiting on his answer, for an hour; an agent at work, for four hours. An agent keeps running while the
+   tower restarts (its holder is a process apart) and its question is still there after, so a computer whose
+   agents never rest still takes a release.
 6. **Putting it in place.** Each program in `~/.airband/bin` is copied to `<name>.previous`, and the new one is
    moved into its place (on Windows the running one is renamed aside first, and removed the next time the tower
    starts). The tower then exits with code 75, and what keeps it running starts it again from the same path:

@@ -328,6 +328,13 @@ pub fn open_pulled(key: &[u8; 32], document: &[u8], signature: &str) -> Result<V
 /// call picks up again once the tower is back, so past this it waits only for the agents.
 pub const CALL_WAIT_MOST: u64 = 24 * 60 * 60;
 
+/// How long a release ready to go in waits for an agent waiting on his answer, and for one at work. An agent keeps
+/// running while the tower restarts (its holder is a process apart) and its question is still there after, so the
+/// wait only keeps a turn's end from coming while the tower is down; a computer whose agents run around the clock
+/// would otherwise never take a release.
+pub const ASKING_WAIT_MOST: u64 = 60 * 60;
+pub const WORKING_WAIT_MOST: u64 = 4 * 60 * 60;
+
 /// What keeps a tower from restarting now: an agent working or waiting on his answer, or him on a call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Busy {
@@ -350,11 +357,15 @@ impl std::fmt::Display for Busy {
 
 /// The first thing that keeps the tower from restarting, if any: each agent by its name and state, whether a radio
 /// is on a call, how many things he said are being worked out, and how long the release has waited, in seconds (a
-/// call holds it back for [`CALL_WAIT_MOST`] at most).
+/// call holds it back for [`CALL_WAIT_MOST`] at most, an agent waiting on his answer for [`ASKING_WAIT_MOST`], and
+/// one at work for [`WORKING_WAIT_MOST`]).
 pub fn busy(agents: &[(String, crate::radio::AgentState)], on_call: bool, answering: usize, waited: u64) -> Option<Busy> {
     use crate::radio::AgentState;
-    if let Some((who, state)) = agents.iter().find(|(_, s)| matches!(s, AgentState::Working | AgentState::Asking)) {
-        return Some(if *state == AgentState::Working { Busy::Working(who.clone()) } else { Busy::Asking(who.clone()) });
+    if let Some((who, _)) = agents.iter().find(|(_, s)| *s == AgentState::Working).filter(|_| waited < WORKING_WAIT_MOST) {
+        return Some(Busy::Working(who.clone()));
+    }
+    if let Some((who, _)) = agents.iter().find(|(_, s)| *s == AgentState::Asking).filter(|_| waited < ASKING_WAIT_MOST) {
+        return Some(Busy::Asking(who.clone()));
     }
     if on_call && waited < CALL_WAIT_MOST {
         return Some(Busy::OnACall);
