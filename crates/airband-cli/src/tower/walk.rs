@@ -82,7 +82,11 @@ pub(super) async fn folders_under(app: &Arc<App>, under: String) -> Result<Folde
 /// He made a new team from a radio, or asked for another agent in one: a name, and the folder its agents work
 /// in. Its first agent is started with nothing to do yet when the tower runs agents itself: the team is then
 /// there to see. Which starts one, when that is not settled, is asked when he says what it should do.
-pub(super) async fn new_team(app: &Arc<App>, new: NewProject) -> Result<ProjectMade, String> {
+pub(super) async fn new_team(app: &Arc<App>, mut new: NewProject) -> Result<ProjectMade, String> {
+    // the account he picked: its tool switched to it first, and the agent is of that tool
+    if let Some(id) = new.account.clone() {
+        new.tool = Some(accounts::start_as(app, new.tool.as_deref(), &id).await?);
+    }
     // a tool he named that this computer cannot start is refused before anything is made
     let starts = launch::starter(app, &Idea { tool: new.tool.clone(), ..Idea::default() }, None);
     if new.tool.is_some() && matches!(starts, Err(launch::Unsettled::Say(..))) {
@@ -204,8 +208,23 @@ mod tests {
     #[tokio::test]
     async fn a_folder_that_could_not_be_made_is_said_without_the_systems_words() {
         let app = on_disk("walk-make", &["/work"]);
-        let new = NewProject { name: "shop".into(), folder: "/work".into(), make: true, tool: None, settings: Default::default() };
+        let new = NewProject { name: "shop".into(), folder: "/work".into(), make: true, tool: None, settings: Default::default(), account: None };
         assert_eq!(new_team(&app, new).await.unwrap_err(), "That folder could not be made.");
+    }
+
+    /// A new team's first agent asked for as an account this computer does not have: refused before its folder
+    /// is made.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_new_team_as_an_account_not_here_is_refused_and_nothing_is_made() {
+        let home = std::env::temp_dir().join(format!("airband-walk-account-{}", config::random_hex(4)));
+        airband_io::files::make_folder(&home).unwrap();
+        let home = airband_io::files::real_path(&home).unwrap();
+        config::tests_home::set(home.clone());
+        let app = super::super::http::tests::app("walk-account");
+        let projects = crate::projects::folder(&app.cfg());
+        let new = NewProject { name: "attic".into(), folder: projects.display().to_string(), make: true, tool: None, settings: Default::default(), account: Some("nobody@example.com".into()) };
+        assert_eq!(new_team(&app, new).await.unwrap_err(), "That account isn't on this computer any more.");
+        assert!(!home.join("airband").join("attic").exists());
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -217,7 +236,7 @@ mod tests {
         let app = super::super::http::tests::app("walk-projects");
         let projects = crate::projects::folder(&app.cfg());
         assert!(!projects.exists());
-        let new = NewProject { name: "attic".into(), folder: projects.display().to_string(), make: true, tool: None, settings: Default::default() };
+        let new = NewProject { name: "attic".into(), folder: projects.display().to_string(), make: true, tool: None, settings: Default::default(), account: None };
         let made = new_team(&app, new).await.expect("made");
         assert_eq!(made.team, "attic");
         assert!(home.join("airband").join("attic").is_dir());

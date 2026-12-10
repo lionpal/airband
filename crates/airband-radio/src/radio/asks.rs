@@ -122,7 +122,7 @@ impl Radio {
     /// Make a new team on this computer, or start another agent in one that is there. Blocks.
     /// Answers with the team's id on the computer.
     pub(crate) fn new_project(&self, name: String, folder: String, make: bool, tool: Option<String>) -> Result<String, RadioError> {
-        Ok(self.link.call::<at::Project>(None, &Nothing {}, &airband_core::radio::NewProject { name, folder, make, tool, settings: Default::default() })?.id.into_string())
+        Ok(self.link.call::<at::Project>(None, &Nothing {}, &airband_core::radio::NewProject { name, folder, make, tool, settings: Default::default(), account: None })?.id.into_string())
     }
 
     /// Take back something he said that is still waiting its turn. Blocks: call it off the main thread.
