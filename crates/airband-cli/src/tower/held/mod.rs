@@ -1052,7 +1052,10 @@ mod tests {
         drop(std::fs::remove_file(&at));
     }
 
-    #[tokio::test]
+    /// A held agent its tool signed off while its holder ran on (a new login) is held still, after a restart too;
+    /// one whose holder has gone is let go.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_held_agent_that_signs_off_while_its_holder_runs_on_is_held_still_and_one_whose_holder_went_is_let_go() {
         use std::io::{Read, Write};
         let held = serde_json::json!({ "by": "lines", "fresh": [], "resume": [], "line": "{text}" });
