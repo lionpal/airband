@@ -343,7 +343,7 @@ impl Desk {
             .collect();
         let asking = state.new_agents.question.clone().map(|p| DeskDefaultQuestion { harness: p.harness, setting: p.setting, value: p.value, question: DeskConfirm { title: p.title, yes: p.yes } });
         let note = tools.is_empty().then(|| NONE_YET.to_string());
-        DeskNewAgents { title: "New agents".into(), about: "What a new agent airband starts is set to, on all your computers. Agents you start yourself in a terminal are left as they are.".into(), tools, asking, note }
+        DeskNewAgents { title: "New chats".into(), about: "What a new chat airband starts is set to, on all your computers. Chats you start yourself in a terminal are left as they are.".into(), tools, asking, note }
     }
 
     /// Ask every computer of his reachable now what it holds and which tools it starts, then redraw. Blocks:

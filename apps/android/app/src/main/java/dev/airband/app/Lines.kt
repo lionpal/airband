@@ -297,7 +297,7 @@ fun ChooseMain(radio: Radio) {
         title = { Text("Default computer") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("New agents start here.", color = Palette.soft, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
+                Text("New chats start here.", color = Palette.soft, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
                 view.stations.forEach { c ->
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(Palette.raised)
