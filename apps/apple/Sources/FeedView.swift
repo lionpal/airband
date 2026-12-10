@@ -127,6 +127,14 @@ struct FeedView: View {
         // is closed, and does not come back over the chat when it is narrow again
         .onChange(of: wide) { _, now in if now && model.view.agentsOpen { model.showAgents(false) } }
         .overlay { if !wide && model.paired { drawer } }
+        // each named agent's picture, and which session each lead runs in, asked of his computers as soon as his
+        // agents are known and again as they change: here, on the screen always shown, and not only when the side
+        // menu is open, so the badges in the chat show their pictures from the start
+        .task(id: model.view.rooms.flatMap { $0.members.map(\.id) } + model.view.workers.map(\.lead)) {
+            guard let desk = model.desk, !model.view.demo, !model.view.rooms.isEmpty else { return }
+            _ = await Task.detached { desk.definedAgents() }.value
+            model.refresh()
+        }
         .overlay { live }
         // the microphone recording: light round the edge of the whole screen
         .overlay { if glow.showsEdge { RecordingGlow(style: .edge) } }
