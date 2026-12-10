@@ -360,8 +360,11 @@ fn the_demo_offers_its_accounts_and_its_terminal_chats_switch() {
     let desk = opened(&dir);
     let v = in_demo(&desk);
     let demo = v.stations[0].id.clone();
-    assert_eq!(desk.terminal_chats_come_back(demo.clone(), None).unwrap(), false);
+    assert!(!desk.terminal_chats_come_back(demo.clone(), None).unwrap());
     assert!(desk.terminal_chats_come_back(demo.clone(), Some(true)).unwrap());
     let starts = desk.chat_starts(Some(demo)).unwrap();
-    assert_eq!(starts.iter().filter_map(|s| s.account.as_deref()).collect::<Vec<_>>(), ["personal", "work"]);
+    // one row a tool, each as the account it uses now: the one not in use is not offered
+    let accounts: Vec<&str> = starts.iter().filter_map(|s| s.account.as_deref()).collect();
+    assert!(accounts.contains(&"personal") && !accounts.contains(&"work"), "{accounts:?}");
+    assert_eq!(starts.iter().map(|s| s.tool.as_str()).collect::<HashSet<_>>().len(), starts.len());
 }
