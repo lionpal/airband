@@ -341,7 +341,7 @@ private struct ResumeSwitch: View {
             Color.clear.frame(height: 0)
             if let on {
                 Toggle("Bring back terminal chats after a restart", isOn: Binding(get: { on }, set: { set($0) }))
-                    .font(.footnote).tint(Palette.signal)
+                    .font(.footnote).tint(Palette.signal).padding(.top, 10)
                     .accessibilityIdentifier("resume \(computer)")
             }
         }
