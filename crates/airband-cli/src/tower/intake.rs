@@ -38,6 +38,7 @@ pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), Refused> {
     };
     let id = ev.id.clone();
     let ev_agent = ev.agent.id.clone();
+    let signed_off = ev.event == Event::Signoff;
     if let Err(why) = on_event(app, ev) {
         // refused, so not taken: the same report sent again is tried again, not passed over as done
         crate::lock::held(&app.events_taken).forget(&id);
@@ -53,6 +54,11 @@ pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), Refused> {
             inner.log.iter().rev().find(|e| e.agent.as_deref() == Some(id.as_str())).filter(|e| app.readers.load(std::sync::atomic::Ordering::SeqCst) == 0 && e.short.is_none()).cloned().into_iter().collect()
         };
         judge_later(app, unread);
+    }
+    // a held agent that signed off is let go once its holder is seen gone, and kept while it still runs
+    if signed_off && app.read().kept_held(&ev_agent).is_some() {
+        let (app2, agent) = (app.clone(), ev_agent.clone());
+        app.tasks.now("a held agent signed off", async move { held::signed_off(&app2, &agent).await });
     }
     // a held agent he took back: its held copy is ended once it is between turns, and what waited for that copy
     // goes to his terminal once it can
@@ -227,7 +233,8 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
             log(format!("{} signed off", short_id(&s.agent.id)));
         }
         inner.remove(&id);
-        held::forget(&mut inner, &id);
+        // a held agent's record is kept until its holder is seen gone: its tool signs it off when it ends a
+        // session (on a new login, say) and goes on in the same holder, under the same id
         // what it was asking him is over on every radio at once
         inner.tell();
         return Ok(());

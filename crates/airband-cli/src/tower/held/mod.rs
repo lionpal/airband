@@ -316,10 +316,10 @@ impl Inner {
 }
 
 impl Inner {
-    /// Let go of what is kept of held agents that are no longer on the radio.
-    pub(super) fn drop_held_off_the_radio(&mut self) {
-        let on: HashSet<String> = self.sessions.iter().map(|s| s.agent.id.clone()).collect();
-        self.held.retain(|k| on.contains(&k.id));
+    /// The held agents kept that are no longer on the radio.
+    pub(super) fn held_off_the_radio(&self) -> Vec<String> {
+        let on: HashSet<&str> = self.sessions.iter().map(|s| s.agent.id.as_str()).collect();
+        self.held.iter().filter(|k| !on.contains(k.id.as_str())).map(|k| k.id.clone()).collect()
     }
 }
 
@@ -413,22 +413,33 @@ pub(super) fn hide(app: &Arc<App>, id: &str, hidden: bool) -> Result<(), String>
     Ok(())
 }
 
-/// An agent has signed off: if the tower held it, it holds it no more.
-pub(super) fn forget(inner: &mut Inner, id: &str) {
-    inner.held.retain(|k| k.id != id);
+/// How long a holder whose agent signed off is given to end, before whether it still runs is asked.
+const HOLDER_ENDS_WITHIN: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 5 });
+
+/// A held agent has signed off. Its tool does that when a session ends and the holder may carry on under the
+/// same id (a new login, a cleared chat): while its holder still answers, it is held still, and it is let go once
+/// its holder has gone.
+pub(in crate::tower) async fn signed_off(app: &Arc<App>, id: &str) {
+    tokio::time::sleep(HOLDER_ENDS_WITHIN).await;
+    let reviving = app.reviving.one_at_a_time(id);
+    let _one = reviving.lock().await;
+    if edges::holder::reconnected(id).await.is_ok() {
+        log(format!("{}: signed off, but its holder runs on, so it is held still", short_id(id)));
+        return;
+    }
+    app.change().held.retain(|k| k.id != id);
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
-    fn what_is_kept_of_a_held_agent_off_the_radio_is_let_go() {
+    fn the_held_agents_off_the_radio_are_the_ones_not_checked_in() {
         let mut inner = Inner::default();
         let kept = |id: &str| Kept { id: id.into(), cwd: "/w".into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None, deny: Vec::new() };
         inner.held = vec![kept("on"), kept("off")];
         let on = airband_core::agent::Agent { cwd: Some("/w/shop".into()), ..crate::adapters::agent_with("on", "test") };
         inner.check_in(&on).expect("taken in");
-        inner.drop_held_off_the_radio();
-        assert_eq!(inner.held.iter().map(|k| k.id.as_str()).collect::<Vec<_>>(), ["on"]);
+        assert_eq!(inner.held_off_the_radio(), ["off"]);
     }
     use super::*;
 
@@ -1038,6 +1049,50 @@ mod tests {
         let kept = app.read().kept_held(&running).expect("held again");
         assert_eq!((kept.launcher.as_str(), kept.cwd.as_str(), kept.session.as_deref()), ("l", "/work/shop", Some(running.as_str())));
         assert!(!take_back(&app, &gone).await && app.read().kept_held(&gone).is_none(), "nothing answers for it");
+        drop(std::fs::remove_file(&at));
+    }
+
+    #[tokio::test]
+    async fn a_held_agent_that_signs_off_while_its_holder_runs_on_is_held_still_and_one_whose_holder_went_is_let_go() {
+        use std::io::{Read, Write};
+        let held = serde_json::json!({ "by": "lines", "fresh": [], "resume": [], "line": "{text}" });
+        let app = crate::tower::http::tests::app_with("holder-signed-off", serde_json::json!({ "launchers": { "l": { "harness": "tool-one", "argv": ["true"], "held": held } } }));
+        let (running, gone) = (new_id(), new_id());
+        for id in [&running, &gone] {
+            let mut inner = app.change();
+            inner.check_in(&airband_core::agent::Agent { cwd: Some("/work/shop".into()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with(id, "tool-one") }).unwrap();
+            inner.held.push(Kept { id: id.to_string(), cwd: "/work/shop".into(), launcher: "l".into(), session: Some(id.to_string()), ..Kept::default() });
+        }
+        let at = socket(&running);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        drop(std::fs::remove_file(&at));
+        let listener = std::os::unix::net::UnixListener::bind(&at).unwrap();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut asked = [0u8; 4096];
+                drop(stream.read(&mut asked));
+                let ready = crate::hold::Line::written(crate::hold::State::Ready { session: None, offers: Default::default(), settings: Vec::new() });
+                drop(stream.write_all(format!("{ready}\n").as_bytes()));
+            }
+        });
+        let signoff = |id: &str| -> airband_core::agent::AgentEvent {
+            let agent = airband_core::agent::Agent { cwd: Some("/work/shop".into()), ..crate::adapters::agent_with(id, "tool-one") };
+            serde_json::from_value(serde_json::json!({ "schema": airband_core::agent::SCHEMA, "agent": agent, "event": { "type": "signoff" } })).unwrap()
+        };
+        // its tool signs it off when a session ends (a new login): it is off the radio, and what is kept of it stays
+        for id in [&running, &gone] {
+            crate::tower::intake::on_event(&app, signoff(id)).unwrap();
+            assert!(app.read().find(id).is_none() && app.read().kept_held(id).is_some(), "kept");
+        }
+        // a tower started meanwhile keeps the one whose holder runs on, and lets the other go
+        carry_on(&app).await;
+        assert!(app.read().kept_held(&running).is_some(), "its holder answers");
+        assert!(app.read().kept_held(&gone).is_none(), "nothing answers for it");
+        // and so does the look after a sign-off
+        app.change().held.push(Kept { id: gone.clone(), cwd: "/work/shop".into(), launcher: "l".into(), ..Kept::default() });
+        signed_off(&app, &running).await;
+        signed_off(&app, &gone).await;
+        assert!(app.read().kept_held(&running).is_some() && app.read().kept_held(&gone).is_none());
         drop(std::fs::remove_file(&at));
     }
 

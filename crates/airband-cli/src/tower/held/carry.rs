@@ -5,12 +5,15 @@ use airband_core::radio::{TakeOverFailed, TakingOver};
 /// The tower has started: carry on every agent it was holding, so each is there to be spoken to. One whose
 /// session cannot be carried on is let go.
 pub(in crate::tower) async fn carry_on(app: &Arc<App>) {
-    // only the ones still on the radio: one that signed off is finished, and nothing of it is kept
-    let kept: Vec<Kept> = {
-        let mut inner = app.change();
-        inner.drop_held_off_the_radio();
-        inner.held.clone()
-    };
+    // only the ones still on the radio, or whose holder still runs: one that signed off and whose holder has
+    // gone is finished, and nothing of it is kept
+    let off: Vec<String> = app.read().held_off_the_radio();
+    for id in off {
+        if edges::holder::reconnected(&id).await.is_err() {
+            app.change().held.retain(|k| k.id != id);
+        }
+    }
+    let kept: Vec<Kept> = app.read().held.clone();
     let disk = app.read().disk.clone();
     for k in to_carry_on(kept, &*disk) {
         // one at a time with a delivery that may be starting it too
