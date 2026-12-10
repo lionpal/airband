@@ -442,6 +442,8 @@ struct Unsent: View {
                 .padding(.horizontal, 14).padding(.vertical, 9)
                 .contentShape(Rectangle()).onTapGesture { whole.toggle() }
                 .background(Palette.ink.opacity(o.notDelivered == nil ? 0.45 : 0.3), in: RoundedRectangle(cornerRadius: 18))
+                // pressed and held, it can be copied, while it is still being tried as well as once it was not delivered
+                .contextMenu { Button { UIPasteboard.general.string = o.text } label: { Label("Copy", systemImage: "doc.on.doc") } }
             if let line = o.notDelivered {
                 Text(line).font(.system(size: 13)).foregroundStyle(Palette.ask).multilineTextAlignment(.trailing)
                 HStack(spacing: 18) {
