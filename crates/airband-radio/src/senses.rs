@@ -46,17 +46,17 @@ impl Cannot {
     /// In words for him.
     pub(crate) fn told(&self) -> String {
         match self {
-            Cannot::NothingChosen(Sense::Listening) => "Nothing is chosen to listen with on this device. Choose it in Settings, under Listening.".into(),
-            Cannot::NothingChosen(Sense::Voice) => "No voice is chosen on this device. Choose one in Settings, under Voice.".into(),
+            Cannot::NothingChosen(Sense::Listening) => "Choose how to listen in Settings, under Listening.".into(),
+            Cannot::NothingChosen(Sense::Voice) => "Choose a voice in Settings, under Voice.".into(),
             Cannot::UnknownService(Sense::Listening) => "This version of airband does not know that listening service.".into(),
             Cannot::UnknownService(Sense::Voice) => "This version of airband does not know that voice service.".into(),
             Cannot::BadSetting { why } => why.clone(),
-            Cannot::ModelNotRun(Sense::Listening) => "This version of airband cannot run the listening model you chose. Choose another in Settings, under Listening.".into(),
-            Cannot::ModelNotRun(Sense::Voice) => "This version of airband cannot run the voice you chose. Choose another in Settings, under Voice.".into(),
-            Cannot::ServiceNotUsed(Sense::Listening) => "This version of airband cannot listen with the service you chose. Choose another in Settings, under Listening.".into(),
-            Cannot::ServiceNotUsed(Sense::Voice) => "This version of airband cannot speak with the service you chose. Choose another in Settings, under Voice.".into(),
+            Cannot::ModelNotRun(Sense::Listening) => "This version of airband can\u{2019}t run that model. Choose another in Settings, under Listening.".into(),
+            Cannot::ModelNotRun(Sense::Voice) => "This version of airband can\u{2019}t run that voice. Choose another in Settings, under Voice.".into(),
+            Cannot::ServiceNotUsed(Sense::Listening) => "This version of airband can\u{2019}t listen with that service. Choose another in Settings, under Listening.".into(),
+            Cannot::ServiceNotUsed(Sense::Voice) => "This version of airband can\u{2019}t speak with that service. Choose another in Settings, under Voice.".into(),
             Cannot::NotDownloaded { model, on, .. } => format!("{model} is not on {} yet.", on.this()),
-            Cannot::NoVoiceNamed { model } => format!("{model} names no voice of its own to speak in. Choose one in Settings, under Voice."),
+            Cannot::NoVoiceNamed { model } => format!("{model} has no voice of its own. Choose one in Settings, under Voice."),
             Cannot::VoiceGone { model, voice } => format!("{model} no longer has the voice {voice}. Choose another in Settings, under Voice."),
             Cannot::NoKey { sense, key_name } => format!("Enter your {key_name} in Settings, under {}.", sense.section()),
         }

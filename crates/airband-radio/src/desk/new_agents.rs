@@ -192,7 +192,7 @@ pub fn new_agent_words() -> DeskNewAgentWords {
 }
 
 /// What the page says when no computer has said what its tools are.
-const NONE_YET: &str = "Your computers haven\u{2019}t said which tools they start yet. They will once they\u{2019}re reached.";
+const NONE_YET: &str = "Waiting for your computers to say which tools they start.";
 
 /// Whether this value of a tool's setting lets an agent do everything without asking: as a computer said, or as
 /// the tool's row built into this app says. Either is enough.
@@ -608,7 +608,7 @@ fn card(room: &str, team: &str, here: Vec<(StationId, DefaultsHere)>, name_of: i
         .map(|(s, h)| DeskCardComputer { id: s.to_string(), name: name_of(s), chosen: picked.is_some_and(|(p, _)| p == s), tools: tools_of(h, None) })
         .collect();
     let Some((station, h)) = picked else {
-        return DeskNewAgentCard { room: room.into(), team: team.into(), words, computers, computer: None, tools: Vec::new(), tool: None, folder: None, settings: Vec::new(), can_start: false, note: Some("None of your computers that start agents can be reached now.".into()) };
+        return DeskNewAgentCard { room: room.into(), team: team.into(), words, computers, computer: None, tools: Vec::new(), tool: None, folder: None, settings: Vec::new(), can_start: false, note: Some("Can\u{2019}t reach a computer that starts agents.".into()) };
     };
     let rows = tool_now.as_deref().and_then(|t| h.tools.iter().find(|x| x.harness == t));
     let settings = rows

@@ -124,8 +124,8 @@ impl AgentPick {
 /// What he is told in place of a list.
 const NO_AGENTS: &str = "No agents here yet.";
 const NONE_FROM_HERE: &str = "None of these agents can run any from here yet.";
-pub(super) const NOT_FROM_HERE: &str = "This agent was opened at the computer, so these run only there. Agents airband starts run them from here.";
-pub(super) const TAKE_OVER_FIRST: &str = "This agent was opened at the computer, so these run only there. Take it over to run them from here.";
+pub(super) const NOT_FROM_HERE: &str = "It was started at the computer, so these run only there.";
+pub(super) const TAKE_OVER_FIRST: &str = "It was started at the computer, so these run only there. Take it over to run them here.";
 const NONE_LISTED: &str = "Its tool has not listed any yet.";
 const NO_MATCH: &str = "Nothing by that name.";
 

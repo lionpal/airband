@@ -345,7 +345,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(left, newer);
         let told = host.0.lock().unwrap().clone();
-        assert!(told.iter().any(|t| t.contains("newer Airband")), "{told:?}");
+        assert!(told.iter().any(|t| t.contains("newer airband")), "{told:?}");
     }
 
     #[test]
