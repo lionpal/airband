@@ -40,7 +40,6 @@ struct DoingBubble: View {
     var right = false
     /// Where its tail is: up to the chip it comes out of, or off the side of the screen its chip has scrolled to.
     var tail: Edge = .top
-    @State private var caret = true
 
     var body: some View {
         // as wide as its words, up to most of a phone's width, whatever the width of the chip above it
@@ -61,8 +60,7 @@ struct DoingBubble: View {
     private var bubble: some View {
         HStack(spacing: 2) {
             Text(text).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.soft).lineLimit(1).truncationMode(.tail)
-            Rectangle().fill(Palette.signal).frame(width: 1.5, height: 12).opacity(caret ? 1 : 0)
-                .onAppear { withAnimation(.linear(duration: 0.01).delay(0.35).repeatForever(autoreverses: true)) { caret = false } }
+            LayerMotion.caret(colour: Palette.signal).frame(width: 1.5, height: 12)
         }
         .padding(.horizontal, 9).padding(.vertical, 5)
         .background(Color(red: 0.118, green: 0.129, blue: 0.133), in: RoundedRectangle(cornerRadius: 9))

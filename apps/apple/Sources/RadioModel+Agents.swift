@@ -48,12 +48,20 @@ extension RadioModel {
 
     /// Send what he typed: to the message he picked if he picked one, else to whoever the desk and the tower
     /// work out from his words and where he is looking.
-    /// Returns his words when nothing could take them yet, to put back where he typed them.
-    @discardableResult func send(_ text: String) -> String? {
+    /// The core works out who it is for and sends it off the main thread, in the order he sent: with files it can
+    /// take a moment, and the screen never waits for it. His words, when nothing could take them yet, are told to
+    /// `back` on the main thread, to put back where he typed them.
+    func send(_ text: String, back: @escaping @MainActor (String) -> Void = { _ in }) {
         // with nothing typed there is still something to send when files are attached: the core sends the files
         // alone, to the message he picked when he picked one
-        return desk.send(text: text, re: nil, room: room, agent: only)
+        let (desk, room, agent): (Desk, String?, String?) = (desk, room, only)
+        Self.sending.async {
+            guard let words = desk.send(text: text, re: nil, room: room, agent: agent) else { return }
+            DispatchQueue.main.async { back(words) }
+        }
     }
+    /// Where what he sends is handed to the core: one at a time, so two lines go in the order he sent them.
+    private static let sending = DispatchQueue(label: "airband.send", qos: .userInitiated)
 
     /// Try the computers again, now.
     func reconnect() {

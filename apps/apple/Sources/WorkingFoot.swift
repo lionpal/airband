@@ -46,30 +46,10 @@ struct WorkingFoot: View {
     }
 }
 
-/// Three dots that rise and fade in turn. Still, with Reduce Motion on.
+/// Three dots that rise and fade in turn, a layer the system animates (LayerMotion). Still, with Reduce Motion on.
 private struct Dots: View {
-    @Environment(\.accessibilityReduceMotion) private var still
-
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { time in
-            let t = time.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 4) {
-                ForEach(0..<3, id: \.self) { i in
-                    let phase = Self.phase(at: t, dot: i, still: still)
-                    Circle().fill(Palette.signal).frame(width: 5, height: 5)
-                        .opacity(0.35 + 0.65 * phase).offset(y: -2 * phase)
-                }
-            }
-        }
-        .frame(height: 10)
-    }
-
-    /// Where a dot is in its rise, 0 to 1: each a third of a beat after the one before.
-    private static func phase(at t: Double, dot: Int, still: Bool) -> Double {
-        if still { return 0.5 }
-        let beat: Double = 1.2
-        let angle: Double = t * 2 * Double.pi / beat - Double(dot) * 2 * Double.pi / 3
-        return (sin(angle) + 1) / 2
+        LayerMotion.dots(colour: Palette.signal).frame(width: 23, height: 10)
     }
 }
 
