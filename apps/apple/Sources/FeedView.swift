@@ -127,6 +127,14 @@ struct FeedView: View {
         // is closed, and does not come back over the chat when it is narrow again
         .onChange(of: wide) { _, now in if now && model.view.agentsOpen { model.showAgents(false) } }
         .overlay { if !wide && model.paired { drawer } }
+        // each named agent's picture, and which session each lead runs in, asked of his computers as soon as his
+        // agents are known and again as they change: here, on the screen always shown, and not only when the side
+        // menu is open, so the badges in the chat show their pictures from the start
+        .task(id: model.view.rooms.flatMap { $0.members.map(\.id) } + model.view.workers.map(\.lead)) {
+            guard let desk = model.desk, !model.view.demo, !model.view.rooms.isEmpty else { return }
+            _ = await Task.detached { desk.definedAgents() }.value
+            model.refresh()
+        }
         .overlay { live }
         // the microphone recording: light round the edge of the whole screen
         .overlay { if glow.showsEdge { RecordingGlow(style: .edge) } }
@@ -678,6 +686,8 @@ extension FeedView {
         var now = Transaction()
         now.disablesAnimations = true
         withTransaction(now) {
+            // the pull is over: what was kept back comes with everyone's chat, in the same frame
+            model.holdForPull(false)
             model.look()
             backDrag = 0
         }
@@ -691,6 +701,8 @@ extension FeedView {
             SwipeBackStage(back: back, lines: team != nil ? model.view.behind : [], width: g.size.width) { feed }
             .onAppear { chatWidth = g.size.width }
             .onChange(of: g.size.width) { _, w in chatWidth = w }
+            // what changes on his computers waits while he pulls, so nothing but the pull is drawn under his finger
+            .onChange(of: back.pulling) { _, on in model.holdForPull(on) }
             #if DEBUG && os(iOS)
             // development only: `-airband.devSendTray YES` (with `-airband.devTray YES`) sends a line with the photo
             // in the tray, the keyboard down, and logs how smoothly it drew
@@ -712,6 +724,12 @@ extension FeedView {
             .task(id: team?.id) {
                 guard team != nil, Dev.flag("devSwipe") else { return }
                 try? await Task.sleep(for: .seconds(8))
+                // `-airband.devSwipeBusy YES`: the model says it changed every 100 ms all along, as it does while
+                // agents are at work, so the swipe is measured with the chat being told to draw again under it
+                let busy = Dev.flag("devSwipeBusy") ? Task { @MainActor in
+                    while !Task.isCancelled { model.devChanged(); try? await Task.sleep(for: .milliseconds(100)) }
+                } : nil
+                defer { busy?.cancel() }
                 for _ in 0..<3 {
                     DevFrames.start()
                     for i in 1...45 {
