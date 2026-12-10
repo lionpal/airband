@@ -436,8 +436,11 @@ mod tests {
 
     #[test]
     fn a_place_where_nothing_listens_is_not_there_and_an_unreadable_answer_says_so() {
-        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-        assert!(matches!(Client::new(Duration::from_secs(5)).send(Ask::get(format!("http://{free}/"))), Err(Error::NotThere)));
+        // a port let go may be taken at once by another test's connection, so a few are tried
+        assert!((0..5).any(|_| {
+            let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+            matches!(Client::new(Duration::from_secs(5)).send(Ask::get(format!("http://{free}/"))), Err(Error::NotThere))
+        }));
         let (at, _served) = answering("HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\nnot j");
         let mut res = Client::new(Duration::from_secs(5)).send(Ask::get(at)).unwrap();
         assert!(matches!(res.body_mut().read_json::<serde_json::Value>(), Err(Error::Unreadable(_))));
