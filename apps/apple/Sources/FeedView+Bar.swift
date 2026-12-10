@@ -159,8 +159,10 @@ extension FeedView {
                         Text("latest").font(.system(size: 12, weight: .semibold))
                     }
                     .foregroundStyle(Palette.soft).padding(.horizontal, 14).frame(height: 24).frosted(Capsule(), strength: 0.8)
+                    // the words stay small; a tap anywhere around them, down to the foot of the screen, takes it
+                    .padding(.horizontal, 24).padding(.top, 10).padding(.bottom, 24).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).offset(y: 14).transition(.opacity).accessibilityLabel("Go to the latest message")
+                .buttonStyle(.plain).offset(y: 24).transition(.opacity).accessibilityLabel("Go to the latest message")
             }
         }
         .animation(.easeOut(duration: 0.15), value: atEnd)
