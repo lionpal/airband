@@ -265,7 +265,15 @@ async fn new_agent(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
     let Some(place) = app.read().team_place(&new.team) else {
         return Some(Reply { undelivered: Some(Box::new(Undelivered::TeamGone)), ..say(Say::TeamOrFolderGone.said()) });
     };
-    let idea = Idea { tool: new.tool.clone(), project: Some(place), model: new.model.clone().map(Pick::Id), effort: new.effort.clone().map(Pick::Id), task: format!("{}{files}", new.task), settings: new.settings.clone(), ..Idea::default() };
+    // the account he picked: its tool switched to it first, and the agent is of that tool
+    let tool = match &new.account {
+        Some(id) => match accounts::start_as(app, new.tool.as_deref(), id).await {
+            Ok(tool) => Some(tool),
+            Err(said) => return Some(say(said)),
+        },
+        None => new.tool.clone(),
+    };
+    let idea = Idea { tool, project: Some(place), model: new.model.clone().map(Pick::Id), effort: new.effort.clone().map(Pick::Id), task: format!("{}{files}", new.task), settings: new.settings.clone(), ..Idea::default() };
     Some(start(app, radio, text, idea, projects).await)
 }
 
