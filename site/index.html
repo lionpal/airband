@@ -167,6 +167,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 .r.speaking p b.said { opacity: 1; }
 .me { align-self: flex-end; max-width: 84%; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; padding-right: 2px; }
 .me small { font-size: 10.5px; font-weight: 600; color: var(--quiet); }
+.me small.read { color: var(--signal); font-weight: 500; animation: pop 0.3s ease-out; }
 .me small .bd { margin: 0 4px 0 3px; vertical-align: -3px; }
 .me p { margin: 0; background: var(--ink); color: var(--ground); border-radius: 17px 17px 5px 17px; padding: 8px 13px; font-size: 14px; line-height: 1.3; font-weight: 500; transform-origin: bottom right; animation: pop 0.32s cubic-bezier(0.2, 1.4, 0.4, 1); }
 @keyframes pop { from { transform: scale(0.5); opacity: 0; } to { transform: none; opacity: 1; } }
@@ -223,13 +224,12 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 .look::after { content: "✕"; position: absolute; top: 26px; right: 20px; width: 30px; height: 30px; border-radius: 50%; background: rgba(244, 244, 240, 0.16); color: var(--ink); font-size: 13px; display: flex; align-items: center; justify-content: center; }
 /* The + at the bottom left opens a small grid: attach a photo or a video, then the things he says all the time,
    with one of his own across the bottom. One more tap sends it. */
-.quick { position: absolute; left: 14px; right: 14px; bottom: 104px; padding: 8px; border-radius: 24px; background: #17191A; border: 1px solid #2A2C2D; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; opacity: 0; transform: translateY(14px) scale(0.92); transform-origin: 12% 100%; transition: opacity 0.18s, transform 0.24s cubic-bezier(0.2, 1.3, 0.4, 1); pointer-events: none; box-shadow: 0 18px 44px rgba(0, 0, 0, 0.7); }
+.quick { z-index: 4; position: absolute; left: 14px; right: 14px; bottom: 104px; padding: 8px; border-radius: 24px; background: #17191A; border: 1px solid #2A2C2D; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; opacity: 0; transform: translateY(14px) scale(0.92); transform-origin: 12% 100%; transition: opacity 0.18s, transform 0.24s cubic-bezier(0.2, 1.3, 0.4, 1); pointer-events: none; box-shadow: 0 18px 44px rgba(0, 0, 0, 0.7); }
 .quick.open { opacity: 1; transform: none; }
 .qm { min-height: 44px; border-radius: 15px; background: var(--raised); display: flex; align-items: center; justify-content: center; font-size: 13.5px; font-weight: 600; transition: background 0.14s, color 0.14s, transform 0.14s; }
 .qm.wide { grid-column: 1 / -1; }
-/* first in the grid, as in the app: attach a photo or a video */
-.qa { grid-column: 1 / -1; min-height: 46px; border-radius: 15px; background: var(--raised); border: 1px solid rgba(92, 204, 242, 0.5); display: flex; align-items: center; gap: 9px; padding: 0 14px; font-size: 13.5px; font-weight: 600; }
-.qa span { margin-left: auto; color: var(--quiet); font-size: 15px; }
+/* under the newest pictures, as in the app: a photo or video, and any file, side by side */
+.qa { min-height: 46px; border-radius: 15px; background: var(--raised); border: 1px solid rgba(92, 204, 242, 0.5); display: flex; align-items: center; gap: 9px; padding: 0 14px; font-size: 13.5px; font-weight: 600; }
 /* across the top, as in the app: his newest pictures in one row, a tap attaches one */
 .recent { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; height: 70px; border-radius: 13px; overflow: hidden; }
 .recent svg { display: block; width: 100%; height: 100%; }
@@ -474,7 +474,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   .cp { left: 3%; top: 36%; width: 94%; bottom: 4%; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cursor::after, .mic.live::before, .mic.live::after, .wash::before, .tap.go, .eq i, .dot, .term.hit, .me p { animation: none; }
+  .cursor::after, .mic.live::before, .mic.live::after, .wash::before, .me small.read, .tap.go, .eq i, .dot, .term.hit, .me p { animation: none; }
   .it, .quick, .look { transition: none; }
   .cpmic.live { animation: none; }
   .cl, .mem .mbar { transition: none; }
@@ -1069,10 +1069,12 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     el.classList.remove("picked");
     el.classList.add("answered");
     counts();
-    mine(shown, to);
+    const said = mine(shown, to);
     await wait(380);
     await fly(a, false, "#F4F4F0", true);
     a.el.classList.remove("hit"); void a.el.offsetWidth; a.el.classList.add("hit");
+    // as in the app: under his line, once the agent has taken it in
+    if (said) said.insertAdjacentHTML("beforeend", '<small class="read">✓ read</small>');
     a.el.classList.remove("waiting");
     const typed = line(a, "› ", "you cursor");
     for (let i = 1; i <= shown.length; i += 2) { typed.textContent = "› " + shown.slice(0, i); await wait(16); }
@@ -1120,11 +1122,12 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     await reply(a, which === "yolo" ? "Do whatever you think is best." : asks[a.id].options[which], a.short);
   }
   // he holds the button and talks; the words appear as he says them
-  async function listen(text) {
+  async function listen(text, to) {
     const heard = $("heard"), mic = $("mic");
     mic.classList.add("live");
     phone.classList.add("rec");
-    heard.innerHTML = '<small class="to">tap to send</small><q></q>';
+    // as in the app: who it goes to, over what he is saying
+    heard.innerHTML = '<small class="to">' + (to ? "to " + to + " · " : "") + "tap to send</small><q></q>";
     const q = heard.querySelector("q"), parts = text.split(" ");
     await wait(450);
     for (let i = 1; i <= parts.length; i++) { q.textContent = parts.slice(0, i).join(" "); await wait(150); }
@@ -1174,7 +1177,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     THUMB('<defs><linearGradient id="bench" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5B5146"/><stop offset="1" stop-color="#2E2924"/></linearGradient></defs><rect width="60" height="70" fill="url(#bench)"/><ellipse cx="30" cy="40" rx="20" ry="18" fill="#9A9A96"/><ellipse cx="30" cy="40" rx="13" ry="11.5" fill="#6E6E6A"/><ellipse cx="30" cy="40" rx="5" ry="4.5" fill="#2E2924"/><path d="M14 30 A20 18 0 0 1 40 23" fill="none" stroke="#C9C9C4" stroke-width="2" stroke-linecap="round"/>'),
     THUMB('<rect width="60" height="70" fill="#F4F1E8"/><path d="M8 14 H52 M8 22 H40" stroke="#2F5DA8" stroke-width="1.6" stroke-linecap="round"/><rect x="9" y="30" width="18" height="14" rx="2" fill="none" stroke="#2F5DA8" stroke-width="1.6"/><rect x="33" y="30" width="18" height="14" rx="2" fill="none" stroke="#2F5DA8" stroke-width="1.6"/><path d="M27 37 H33 M18 44 V54 H42 V44" fill="none" stroke="#2F5DA8" stroke-width="1.6" stroke-linecap="round"/>'),
   ];
-  grid.innerHTML = '<div class="recent">' + RECENT.join("") + "</div>" + '<div class="qa"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="8.5" cy="10" r="1.6"/><path d="M21 15.5l-4.6-4.6L7 19"/></svg>Photo or video<span>+</span></div>'
+  grid.innerHTML = '<div class="recent">' + RECENT.join("") + "</div>" + '<div class="qa"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="8.5" cy="10" r="1.6"/><path d="M21 15.5l-4.6-4.6L7 19"/></svg>Photos</div><div class="qa"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>File</div>'
     + QUICK.map(([label], i) => '<div class="qm' + (i > 5 ? " wide" : "") + '">' + label + "</div>").join("");
   // he taps the button, the grid opens, he taps one; it goes to the agent he last dealt with
   async function quick(a, which) {
@@ -1213,7 +1216,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     big.style.bottom = Math.max(0, phone.clientHeight - $("heard").offsetTop + 3) + "px";
     big.classList.add("open");
     await wait(1100);
-    await listen(text);
+    await listen(text, a.short);
     big.classList.remove("open");
     await wait(240);
     mine(text, a.short);
