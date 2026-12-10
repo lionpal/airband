@@ -209,16 +209,21 @@ final class Voice: NSObject, @unchecked Sendable {
                 return true
             case .idle where pausedOthers:
                 // His music was paused for him to talk: once the closing beep has sounded, the audio is let go
-                // with word to the music app, which plays again, and then taken back mixing, as idle is
-                pausedOthers = false
+                // with word to the music app, which plays again, and then taken back mixing, as idle is. Until the
+                // music app has been told, it is still paused: when something of ours is said first (what he sent
+                // being read back, the next message), or the audio could not be let go, the next idle tries again
                 audio.asyncAfter(deadline: .now() + 0.7) { [weak self] in
-                    guard let self, case .idle = self.now, !self.isRecording else { return }
-                    // nothing of ours may be playing as it is let go, the silent keep-alive included: with any
-                    // sound running iOS refuses to let it go, and the music app is never told to play again
+                    guard let self, self.pausedOthers, case .idle = self.now, !self.isRecording else { return }
+                    // nothing of ours may be playing as it is let go, the silent keep-alive and the voice's engine
+                    // included: with any sound running iOS refuses to let it go, and the music app is never told
+                    // to play again
                     self.keepAlive?.stop()
                     self.tone?.stop()
+                    if !self.playing { self.playEngine.stop() }
                     if (try? self.session.setActive(false, options: .notifyOthersOnDeactivation)) == nil {
                         NSLog("airband: the audio could not be let go for the music to play again")
+                    } else {
+                        self.pausedOthers = false
                     }
                     try? self.session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
                     try? self.session.setActive(true)
