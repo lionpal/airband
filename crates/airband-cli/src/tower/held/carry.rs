@@ -285,7 +285,8 @@ pub(super) struct Plan {
     session: Session,
     launcher: String,
     cwd: String,
-    pid: u32,
+    /// Its process, to be ended first. None when it has ended already (with the computer).
+    pid: Option<u32>,
 }
 
 /// Whether an agent can be taken over as things are now: everything that can be told at once, before anything is
@@ -320,7 +321,74 @@ pub(super) fn checked(inner: &Inner, cfg: &config::Config, id: &str) -> Result<P
     if !a_team_can_hold(inner, &cwd) {
         return Err(TakeOverFailed::NoTeam);
     }
-    Ok(Plan { session, launcher, cwd, pid })
+    Ok(Plan { session, launcher, cwd, pid: Some(pid) })
+}
+
+/// How long after the tower starts the agents the computer's restart ended are carried on: time for its network
+/// and his tools' sign-ins to be there, and for him to open one in a terminal again himself.
+const AFTER_RESTART: Duration = Duration::from_secs(if cfg!(test) { 0 } else if cfg!(feature = "stand-ins") { 1 } else { 30 });
+
+/// Carry on, held, the agents in his terminals that ended when the computer restarted ([`Inner::ended_by_restart`]):
+/// each with the same session, name and chat, idle until he speaks to it. One he started again himself meanwhile,
+/// or that cannot be carried on, is left as it is, and said in the log.
+pub(in crate::tower) async fn carry_on_ended_by_restart(app: &Arc<App>) {
+    carry_on_ended_by_restart_with(app, Arc::new(Here)).await;
+}
+
+/// [`carry_on_ended_by_restart`], with what it reads and starts on this computer coming from `carrier`.
+pub(super) async fn carry_on_ended_by_restart_with(app: &Arc<App>, carrier: Arc<dyn Carrier>) {
+    let ended = std::mem::take(&mut app.change().ended_by_restart);
+    if ended.is_empty() {
+        return;
+    }
+    tokio::time::sleep(AFTER_RESTART).await;
+    for session in ended {
+        let id = session.agent.id.clone();
+        // one at a time with a delivery or a sign-off that may be starting it too
+        let reviving = app.reviving.one_at_a_time(&id);
+        let _one = reviving.lock().await;
+        let plan = {
+            let inner = app.read();
+            if inner.find(&id).is_some() {
+                // he opened it again himself
+                continue;
+            }
+            resumable(&inner, &app.cfg(), session)
+        };
+        let plan = match plan {
+            Ok(plan) => plan,
+            Err(why) => {
+                log(format!("did not carry on {} after the computer restarted: {}", short_id(&id), why.said()));
+                continue;
+            }
+        };
+        log(format!("carrying on {}, which the computer's restart ended", short_id(&id)));
+        {
+            let mut inner = app.change();
+            inner.taking_over.insert(id.clone(), TakingOver::Taking);
+            inner.tell();
+        }
+        let done = carry_over(app, &plan, carrier.clone()).await;
+        said_how_it_ended(app, &id, &done);
+    }
+}
+
+/// Whether an agent the computer's restart ended can be carried on, held: a launcher here runs its tool, and a
+/// team can hold it in its folder. One whose folder has gone does not start, and is said in the log.
+fn resumable(inner: &Inner, cfg: &config::Config, session: Session) -> Result<Plan, TakeOverFailed> {
+    let launcher = match holder_for(cfg, &session.agent.harness) {
+        launch::Starts::This(launcher) => launcher.to_string(),
+        launch::Starts::Nobody => return Err(TakeOverFailed::NoLauncher { tool: session.agent.harness.clone() }),
+        launch::Starts::Which(several) => {
+            let named: Vec<String> = launch::sayable(cfg, &several).into_iter().map(|(_, n)| n).collect();
+            return Err(TakeOverFailed::SeveralLaunchers { launchers: named });
+        }
+    };
+    let cwd = session.agent.cwd.clone().ok_or(TakeOverFailed::NoFolder)?;
+    if !a_team_can_hold(inner, &cwd) {
+        return Err(TakeOverFailed::NoTeam);
+    }
+    Ok(Plan { session, launcher, cwd, pid: None })
 }
 
 /// End the process of an agent he started in a terminal of his own and carry the same session on in one the
@@ -335,12 +403,17 @@ pub(super) async fn carry_over(app: &Arc<App>, plan: &Plan, carrier: Arc<dyn Car
     let (reader, agent) = (carrier.clone(), session.agent.clone());
     let unread = || TakeOverFailed::NotInMode { why: "airband could not read its settings, so it stays in its terminal.".into() };
     let ran = tokio::time::timeout(RAN_READ_WITHIN, tokio::task::spawn_blocking(move || reader.ran(&agent))).await.map_err(|_| unread())?.map_err(|_| unread())?;
+    // one whose process has ended already (with the computer) is carried on with his defaults for what its
+    // records do not say: never left ended for want of them
+    let ran = if pid.is_none() { ran.unsaid_as_unset() } else { ran };
     let carried = carried_as(&app.cfg().launchers, launcher, &ran).map_err(|why| TakeOverFailed::NotInMode { why: why.said() })?;
     // ending it signs it off: written down first is the team it goes back to, by whoever put it there
     app.change().put(id, &session.team, session.moved.unwrap_or(Mover::Tower));
     // ask it to end, and wait for it to be gone: two processes must never run one session, so the one the
     // tower holds can only start once this one has ended
-    if edges::procs::end_and_wait_within(&*app.procs, *pid, TAKEN_OVER_ENDS_WITHIN).await.is_err() {
+    if let Some(pid) = pid
+        && edges::procs::end_and_wait_within(&*app.procs, *pid, TAKEN_OVER_ENDS_WITHIN).await.is_err()
+    {
         return Err(TakeOverFailed::DidNotEnd);
     }
     // kept with it, so it is carried on with the same each time, after a restart too

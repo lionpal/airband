@@ -121,6 +121,32 @@ pub(crate) fn schtasks() -> std::path::PathBuf {
     root.join("System32").join("schtasks.exe")
 }
 
+/// When this computer last started, in seconds since 1970 (UTC), as the system says. None when it cannot be
+/// asked.
+#[cfg(target_os = "macos")]
+pub(crate) fn booted_at() -> Option<u64> {
+    let mut at = libc::timeval { tv_sec: 0, tv_usec: 0 };
+    let mut size = std::mem::size_of::<libc::timeval>();
+    // SAFETY: the name is a nul-ended string, and `at` is this frame's own, of the size given
+    let asked = unsafe { libc::sysctlbyname(c"kern.boottime".as_ptr(), (&raw mut at).cast(), &raw mut size, std::ptr::null_mut(), 0) };
+    (asked == 0).then(|| u64::try_from(at.tv_sec).ok()).flatten()
+}
+#[cfg(target_os = "linux")]
+pub(crate) fn booted_at() -> Option<u64> {
+    let stat = std::fs::read_to_string("/proc/stat").ok()?;
+    stat.lines().find_map(|l| l.strip_prefix("btime ")).and_then(|t| t.trim().parse().ok())
+}
+#[cfg(windows)]
+pub(crate) fn booted_at() -> Option<u64> {
+    // SAFETY: asks the system how long it has been running, and changes nothing
+    let up = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() } / 1000;
+    airband_core::clock::now_secs().checked_sub(up)
+}
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+pub(crate) fn booted_at() -> Option<u64> {
+    None
+}
+
 /// How many seconds east of UTC this computer's clock is at moment `at` (seconds since 1970): for saying a moment
 /// in his time. Nought when it cannot be asked.
 #[cfg(unix)]

@@ -108,6 +108,10 @@ that the task registers for a Microsoft account, that no console window flashes,
 lets an unsigned airband.exe run, that a real Claude Code session's "held" notice arrives, that open Codex
 sessions are found, and that an account switch reaches a running Claude Code session.
 
+Agents in his terminals that a restart of the computer ended are carried on, held, with the same session and
+name once the tower starts after it (`tools/e2e-restart.py`, with the restart played by dating the tower's state
+back to before the boot; a restart of the tower alone carries nothing on). Not yet seen through a real restart.
+
 An agent's questions to him, by tool. Every one of the four lets its agent ask several multiple-choice questions
 at once. Each question is put to him on its own, with its answers as buttons, by the shared `adapters::ask_each`
 (`ask_each_while` where the tool's own screen can answer meanwhile), and his answers go back in the shape the
