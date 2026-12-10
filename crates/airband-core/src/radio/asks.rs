@@ -636,6 +636,21 @@ impl std::fmt::Debug for SummaryBrief {
     }
 }
 
+/// `POST resume`: whether the chats open in his terminals when this computer restarts come back after, run by
+/// airband (`airband resume`). `on` sets it; left out, nothing changes. Answered with [`ResumeHere`]. Added within
+/// `airband.radio/9`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResumeChats {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<bool>,
+}
+
+/// Whether this computer brings back the chats in his terminals after it restarts, as it now stands.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResumeHere {
+    pub on: bool,
+}
+
 /// `POST for-phone`: whether each new agent session on this computer is told, as it starts, that he reads it on
 /// his phone and how to write for that. Off until he turns it on; turned off, sessions started after that are
 /// told nothing.

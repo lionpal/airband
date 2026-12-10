@@ -253,6 +253,9 @@ pub mod at {
         /// computer's, the settings of each tool it starts, and where a new agent of a team would work
         /// ([`crate::defaults`]).
         Defaults: Post "/v1/radio/defaults", Nothing, crate::defaults::DefaultsAsk => crate::defaults::DefaultsHere;
+        /// Added within `airband.radio/9`: whether the chats in his terminals come back after this computer
+        /// restarts, set or only asked.
+        Resume: Post "/v1/radio/resume", Nothing, crate::radio::ResumeChats => crate::radio::ResumeHere;
     }
 }
 

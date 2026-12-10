@@ -245,6 +245,7 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::Push, _, _>(r, push_target);
     let r = serve::<at::Tools, _, _>(r, uses_tools);
     let r = serve::<at::Brief, _, _>(r, summary_brief);
+    let r = serve::<at::Resume, _, _>(r, resume_chats);
     let r = serve::<at::Defaults, _, _>(r, agent_defaults);
     let r = serve::<at::ForPhone, _, _>(r, for_phone);
     let r = serve::<at::ConversationHistory, _, _>(r, conversation_history);
@@ -472,6 +473,20 @@ pub(super) mod tests {
         assert_eq!(event.recv_timeout(within).expect("the event was taken once the database was free").0, StatusCode::OK);
         assert_eq!(said.recv_timeout(within).expect("what he said was taken once the database was free").0, StatusCode::OK);
         assert!(app.read().find("a").is_some());
+    }
+
+    #[tokio::test]
+    async fn a_radio_turns_bringing_back_terminal_chats_on_and_off_and_can_only_ask() {
+        let app = app("resume-radio");
+        let ask = |on: Option<bool>| {
+            let app = app.clone();
+            async move { resume_chats(State(app), Sent(airband_core::radio::ResumeChats { on })).await.map(|j| j.0.on).ok() }
+        };
+        assert_eq!(ask(None).await, Some(false), "off unless he turns it on");
+        assert_eq!(ask(Some(true)).await, Some(true));
+        assert!(app.cfg().resume_terminal_chats, "kept in this computer's settings");
+        assert_eq!(ask(None).await, Some(true), "asking changes nothing");
+        assert_eq!(ask(Some(false)).await, Some(false));
     }
 
     #[tokio::test]
