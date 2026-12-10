@@ -146,6 +146,25 @@ pub struct DeskCardTool {
     pub chosen: bool,
 }
 
+/// One way a new chat can be started on a computer: as one of its accounts, or with a tool it has no account
+/// for. The New chat card lists these in place of a list of tools: picking one picks the tool and the account.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskChatStart {
+    /// Tells it apart from the others on the same computer: what to keep as his last pick.
+    pub id: String,
+    /// The tool, by its id in the catalogue.
+    pub tool: String,
+    /// The tool's name.
+    pub tool_name: String,
+    /// The account, by its id in the computer's accounts list. Nothing: the tool as it is signed in, or a tool
+    /// with no account of its own.
+    pub account: Option<String>,
+    /// What the row says: the account's label (usually its email), or the tool's name when there is no account.
+    pub label: String,
+    /// It is the account that tool uses now on that computer.
+    pub live: bool,
+}
+
 /// Where a new agent works: a folder there, or with `make` a new one called `name` inside `path`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct DeskCardFolder {
@@ -483,6 +502,18 @@ impl Desk {
         Ok(here.tools.into_iter().map(|t| crate::services::CodingTool { first: first(&t.harness), id: t.harness, name: t.name }).collect())
     }
 
+    /// The ways a new chat can start on a computer: each of its accounts, grouped by tool in the catalogue's
+    /// order with the one in use first, then each tool it can start that has no account there. `computer` as for
+    /// [`Desk::agent_defaults`]. Blocks: call it off the main thread.
+    pub fn chat_starts(&self, computer: Option<String>) -> Result<Vec<DeskChatStart>, RadioError> {
+        let here = self.here_on(computer.clone(), None)?;
+        let (radio, _) = self.station_of(computer.map(StationId::new).as_ref())?;
+        // only the names: the card must not wait on each provider's allowances. A computer too old to list
+        // accounts still offers its tools
+        let accounts = radio.accounts(false, true).map(|a| a.accounts).unwrap_or_default();
+        Ok(chat_starts(&here.tools, &accounts))
+    }
+
     /// Where a new agent of a team would work on a computer: the team's folder there, or a new folder for it in
     /// the projects folder. `room` as [`DeskRoom::id`] gives it. Nothing when the computer can say neither.
     /// Blocks: call it off the main thread.
@@ -536,6 +567,79 @@ impl Desk {
         self.shared.host.changed();
         Ok(room)
     }
+}
+
+#[uniffi::export]
+impl Desk {
+    /// Start a new chat in a team, as [`Desk::new_agent_set_on`] does, as one of the computer's accounts: `account`
+    /// is its id from [`Desk::chat_starts`], and its computer switches that tool to it first when it is not the
+    /// one in use. Nothing starts it as whichever is in use. Blocks: call it off the main thread.
+    pub fn new_chat_on(&self, room: String, computer: Option<String>, tool: Option<String>, account: Option<String>, settings: HashMap<String, String>) -> Result<(), RadioError> {
+        let state = self.shared.state.lock().unwrap();
+        let destination = match computer {
+            Some(id) => {
+                let station = state.computer(&StationId::new(id)).ok_or_else(|| RadioError::gone("computer"))?;
+                station.agents.iter().find(|a| a.room == room).map(|a| (station.radio.clone(), a.team.clone(), a.group.clone()))
+            }
+            None => state.room(&room),
+        };
+        let (radio, team, name) = destination.ok_or_else(|| RadioError::gone("team"))?;
+        drop(state);
+        let tool = tool.filter(|t| !t.is_empty());
+        let tool_name = tool.as_deref().map(|id| airband_core::catalog::current().tools.iter().find(|t| t.id == id).map_or_else(|| id.to_string(), |t| t.name.clone()));
+        let shown = match tool_name {
+            Some(tool) => format!("New {tool} chat in {name}"),
+            None => format!("New chat in {name}"),
+        };
+        let launch = airband_core::radio::Launch { team: airband_core::ids::TeamId::new(team), tool, model: None, effort: None, task: String::new(), settings: picked(settings), account: account.filter(|a| !a.is_empty()) };
+        radio.queue_as(Outgoing::of(shown).with_act(Some(&Act::Launch(launch))), Carry::Nothing);
+        Ok(())
+    }
+
+    /// Make a new team, or start another chat in one, as [`Desk::new_team_set`] does, as one of the computer's
+    /// accounts (`account` as for [`Desk::new_chat_on`]). A new team's start does not carry an account, so a pick
+    /// that is not the one in use is made the one in use first, as the computer's Accounts page would.
+    /// Blocks: call it off the main thread.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_team_as(&self, computer: Option<String>, name: String, folder: String, make: bool, tool: Option<String>, account: Option<String>, settings: HashMap<String, String>) -> Result<String, RadioError> {
+        if let (Some(account), Some(harness)) = (account.filter(|a| !a.is_empty()), tool.clone().filter(|t| !t.is_empty())) {
+            let (radio, station) = self.station_of(computer.clone().map(StationId::new).as_ref())?;
+            let listed = radio.accounts(false, true)?.accounts;
+            let it = listed.iter().find(|a| a.id == account && a.harness == harness).ok_or_else(|| crate::choices::told(ACCOUNT_GONE))?;
+            if !it.live {
+                self.use_account(station.as_str().to_string(), harness, account)?;
+            }
+        }
+        self.new_team_set(computer, name, folder, make, tool, settings)
+    }
+}
+
+/// What the card says when the account picked is no longer on that computer.
+const ACCOUNT_GONE: &str = "That account isn\u{2019}t on this computer any more.";
+
+/// The ways a new chat can start, from what a computer said: its tools ([`ToolDefaults`]) and its accounts. Each
+/// account, grouped by tool in the catalogue's order, the one in use first; then each tool it can start with no
+/// account there. A computer from before tools said whether they can start ([`ToolDefaults::found`]) said it of
+/// none: then every tool it listed can.
+pub(crate) fn chat_starts(tools: &[ToolDefaults], accounts: &[airband_core::radio::Account]) -> Vec<DeskChatStart> {
+    let catalog = airband_core::catalog::current();
+    let name_of = |harness: &str| tools.iter().find(|t| t.harness == harness).map(|t| t.name.clone()).or_else(|| catalog.tools.iter().find(|t| t.id == harness).map(|t| t.name.clone())).unwrap_or_else(|| harness.to_string());
+    let order = |harness: &str| catalog.tools.iter().position(|t| t.id == harness).unwrap_or(usize::MAX);
+    let says_found = tools.iter().any(|t| t.found);
+    let mut harnesses: Vec<&str> = accounts.iter().map(|a| a.harness.as_str()).chain(tools.iter().filter(|t| t.found || !says_found).map(|t| t.harness.as_str())).collect();
+    harnesses.sort_by_key(|h| (order(h), h.to_string()));
+    harnesses.dedup();
+    let mut starts = Vec::new();
+    for harness in harnesses {
+        let mut mine: Vec<&airband_core::radio::Account> = accounts.iter().filter(|a| a.harness == harness).collect();
+        if mine.is_empty() {
+            starts.push(DeskChatStart { id: format!("tool:{harness}"), tool: harness.to_string(), tool_name: name_of(harness), account: None, label: name_of(harness), live: false });
+            continue;
+        }
+        mine.sort_by_key(|a| !a.live);
+        starts.extend(mine.into_iter().map(|a| DeskChatStart { id: format!("account:{harness}:{}", a.id), tool: harness.to_string(), tool_name: name_of(harness), account: Some(a.id.clone()), label: if a.label.is_empty() { name_of(harness) } else { a.label.clone() }, live: a.live }));
+    }
+    starts
 }
 
 /// What he chose on the card, as a computer takes it: an empty choice passes nothing.

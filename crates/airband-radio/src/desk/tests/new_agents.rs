@@ -260,3 +260,44 @@ fn starting_in_a_shared_room_uses_the_selected_computers_local_team_id() {
     let sent = state.computers[1].radio.unsent();
     assert!(matches!(sent[0].act.as_ref(), Some(Act::Launch(l)) if l.team.as_str() == local_team));
 }
+
+fn tool_here(harness: &str, found: bool) -> ToolDefaults {
+    ToolDefaults { harness: harness.into(), name: format!("{harness} name"), settings: Vec::new(), found }
+}
+fn account_of(harness: &str, id: &str, label: &str, live: bool) -> airband_core::radio::Account {
+    serde_json::from_value(serde_json::json!({ "id": id, "harness": harness, "label": label, "live": live })).unwrap()
+}
+
+/// The New chat card lists a computer's accounts, grouped by tool in the catalogue's order with the one in use
+/// first, then each tool it can start that has no account there. A tool it cannot start and has no account for
+/// is left out.
+#[test]
+fn a_new_chat_starts_as_one_of_the_computers_accounts_or_a_tool_with_none() {
+    let tools = [tool_here("codex", true), tool_here("claude-code", true), tool_here("opencode", true), tool_here("gemini", false)];
+    let accounts = [account_of("claude-code", "w", "work@example.com", false), account_of("claude-code", "h", "home@example.com", true), account_of("codex", "c", "c@example.com", true)];
+    let starts = super::super::new_agents::chat_starts(&tools, &accounts);
+    let shown: Vec<(&str, Option<&str>, &str, bool)> = starts.iter().map(|s| (s.tool.as_str(), s.account.as_deref(), s.label.as_str(), s.live)).collect();
+    let order = |h: &str| airband_core::catalog::current().tools.iter().position(|t| t.id == h).unwrap_or(usize::MAX);
+    let mut want = vec![
+        ("claude-code", Some("h"), "home@example.com", true),
+        ("claude-code", Some("w"), "work@example.com", false),
+        ("codex", Some("c"), "c@example.com", true),
+        ("opencode", None, "opencode name", false),
+    ];
+    want.sort_by_key(|w| order(w.0));
+    assert_eq!(shown, want);
+    assert!(starts.iter().all(|s| s.tool != "gemini"), "not found and no account: not offered");
+    // each tells itself apart, to be kept as his last pick
+    let ids: HashSet<&str> = starts.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids.len(), starts.len());
+}
+
+/// An account for a tool the computer did not say it can start is offered all the same: an account is enough.
+/// And a computer from before tools said whether they can start said it of none: every tool it listed is offered.
+#[test]
+fn an_account_is_enough_and_an_older_computer_offers_every_tool() {
+    let starts = super::super::new_agents::chat_starts(&[tool_here("codex", true)], &[account_of("gemini", "g", "g@example.com", true)]);
+    assert!(starts.iter().any(|s| s.tool == "gemini" && s.account.as_deref() == Some("g")));
+    let older = super::super::new_agents::chat_starts(&[tool_here("codex", false), tool_here("opencode", false)], &[]);
+    assert_eq!(older.iter().map(|s| s.tool.as_str()).collect::<HashSet<_>>(), HashSet::from(["codex", "opencode"]));
+}

@@ -523,6 +523,12 @@ impl DemoTower {
 }
 
 /// Something this agent said.
+/// The demo computer's accounts: two of its pretend tool, the first in use.
+fn demo_accounts() -> airband_core::radio::Accounts {
+    let account = |id: &str, label: &str, live: bool| airband_core::radio::Account { id: id.into(), harness: HARNESS.into(), label: label.into(), identity: Default::default(), live, limits: Vec::new(), problem: None };
+    airband_core::radio::Accounts { accounts: vec![account("personal", "you@example.com", true), account("work", "you@work.example", false)], ..Default::default() }
+}
+
 fn said(agent: &Agent, id: String, at: u64, text: String) -> Message {
     let callsign = agent.callsign();
     Message { from: callsign.shown(), badge: callsign.badge(), group: agent.project.clone(), team: Some(agent.team.clone()), kind: Some(Kind::Report), agent: Some(agent.id.to_string().into()), ..line(id, at, text) }
@@ -595,6 +601,8 @@ impl Transport for DemoTower {
             .or_else(|| on::<at::Commands>(&asked, |ask, _| Ok(airband_core::commands::Commands { items: self.script.commands.iter().filter(|c| c.agents.contains(&ask.agent)).map(|c| c.command.clone()).collect() })))
             .or_else(|| on::<at::Project>(&asked, |_, ask| self.new_in(&ask)))
             .or_else(|| on::<at::Defaults>(&asked, |_, ask| Ok(self.defaults(ask))))
+            // two pretend accounts for its pretend tool, one in use: what the New chat card picks from
+            .or_else(|| on::<at::Accounts>(&asked, |_, _| Ok(demo_accounts())))
             // its agents have no settings of their own tool's to change
             .or_else(|| on::<at::Settings>(&asked, |ask, _| Ok(airband_core::settings::AgentSettings { history: false, agent: ask.agent, settings: Vec::new() })))
             // everything else is something only a real computer does
