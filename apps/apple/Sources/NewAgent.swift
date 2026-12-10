@@ -1,14 +1,14 @@
 import SwiftUI
 
-/// The New chat card: which computer, which of its accounts (or a tool it has no account for), the folder it
-/// works in, and its settings, each a row that slides to its choices. Agent Builder's card picks a coding tool. Opened from a team, everything starts as that team has it; nothing starts until
+/// The New chat card: which computer, which of its coding tools (each as the account it uses there now), the
+/// folder it works in, and its settings, each a row that slides to its choices. Agent Builder's card picks a coding tool. Opened from a team, everything starts as that team has it; nothing starts until
 /// he presses Start.
 struct NewAgentSheet: View {
     /// How many recent folders are offered.
     private static let recentShown = 8
     /// The coding tool he started his last new agent with, by id.
     @AppStorage("airband.newAgent.tool") private var lastTool = ""
-    /// The account, or tool with none, he started his last new chat as ([`DeskChatStart.id`]).
+    /// The coding tool he started his last new chat with, as the card lists it ([`DeskChatStart.id`]).
     @AppStorage("airband.newChat.start") private var lastStart = ""
     @EnvironmentObject var model: RadioModel
     @Environment(\.dismiss) private var dismiss
@@ -23,7 +23,7 @@ struct NewAgentSheet: View {
     @State private var path: [Step] = []
     @State private var computer = ""
     @State private var tool = ""
-    /// The ways a chat can start on the computer picked, and the one picked, by id.
+    /// The coding tools a chat can start with on the computer picked, and the one picked, by id.
     @State private var starts: [DeskChatStart] = []
     @State private var startPicked = ""
     @State private var startsLoading = false
@@ -96,7 +96,17 @@ struct NewAgentSheet: View {
                     if helper {
                         if !tools.isEmpty { link(.tool, "Coding agent", value: tools.first { $0.id == tool }?.name, id: "new-agent-tool") }
                     } else {
-                        link(.account, "Account", value: picked.map(\.label), id: "new-agent-account", loading: startsLoading && picked == nil)
+                        NavigationLink(value: Step.account) {
+                            if let picked { ChatStartRow(start: picked, chosen: false) } else {
+                                HStack {
+                                    Text("Coding agent").foregroundStyle(Palette.ink)
+                                    Spacer(minLength: 12)
+                                    if startsLoading { ProgressView().controlSize(.small) } else { Text("Choose").foregroundStyle(Palette.quiet) }
+                                }
+                            }
+                        }
+                        .listRowBackground(Palette.card)
+                        .accessibilityIdentifier("new-agent-account").accessibilityValue(picked.map(Self.called) ?? "")
                     }
                     if !helper { link(.folder, "Folder", value: folderShown, id: "new-agent-folder", loading: loading && place == nil && !inTeam) }
                     if let place, !place.team {
@@ -271,41 +281,34 @@ struct NewAgentSheet: View {
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
     }
 
-    /// The computer's accounts, grouped by tool, and each tool it has no account for: a tap picks the tool and the
-    /// account the chat starts as.
+    /// A tool as the card says it: "Claude Code · you@example.com", or its name alone when it has no account in use.
+    static func called(_ s: DeskChatStart) -> String {
+        s.label.isEmpty ? s.toolName : "\(s.toolName) \u{00B7} \(s.label)"
+    }
+
+    /// The computer's coding tools, one row each: its mark, its name, who makes it and the account it uses there
+    /// now. A tap picks the tool, and the chat starts as that account.
     private var accounts: some View {
-        let byTool = Dictionary(grouping: starts, by: \.tool)
-        let order = starts.map(\.tool).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
-        return Form {
-            ForEach(order, id: \.self) { harness in
-                Section {
-                    ForEach(byTool[harness] ?? [], id: \.id) { s in
-                        Button {
-                            pickStart(s.id)
-                            path = []
-                        } label: {
-                            HStack(spacing: 12) {
-                                if UIImage(named: Marks.tool(s.tool)) != nil { Image(Marks.tool(s.tool)).resizable().scaledToFit().frame(width: 20, height: 20) }
-                                Text(s.label).foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.middle)
-                                if s.live { Text("In use").font(.footnote).foregroundStyle(Palette.quiet) }
-                                Spacer()
-                                if s.id == startPicked { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.signal) }
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain).listRowBackground(Palette.card)
-                        .accessibilityAddTraits(s.id == startPicked ? .isSelected : [])
+        Form {
+            Section {
+                ForEach(starts, id: \.id) { s in
+                    Button {
+                        pickStart(s.id)
+                        path = []
+                    } label: {
+                        ChatStartRow(start: s, chosen: s.id == startPicked).contentShape(Rectangle())
                     }
-                } header: {
-                    Text(byTool[harness]?.first?.toolName ?? harness)
+                    .buttonStyle(.plain).listRowBackground(Palette.card)
+                    .accessibilityIdentifier("new-agent-start-\(s.tool)")
+                    .accessibilityAddTraits(s.id == startPicked ? .isSelected : [])
                 }
             }
             if starts.isEmpty && !startsLoading {
-                Section { Text("This computer has no accounts or coding agents airband can start.").foregroundStyle(Palette.quiet).listRowBackground(Palette.card) }
+                Section { Text("This computer has no coding agents airband can start.").foregroundStyle(Palette.quiet).listRowBackground(Palette.card) }
             }
         }
         .formStyle(.grouped).scrollContentBackground(.hidden).background(Palette.ground.ignoresSafeArea())
-        .navigationTitle("Account").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Coding agent").navigationBarTitleDisplayMode(.inline)
     }
 
     /// Pick how the chat starts: its tool comes with it, and that tool's settings are asked for again.
@@ -318,8 +321,8 @@ struct NewAgentSheet: View {
         }
     }
 
-    /// The computer's accounts and tools, asked again whenever he picks another computer. The one picked first is
-    /// the one he started his last chat as, else one of the tool he used last that is in use, else the first in use.
+    /// The computer's coding tools, asked again whenever he picks another computer. The one picked first is the one
+    /// he started his last chat with, else the tool he used last, else the first with an account in use.
     private func loadStarts() {
         starts = []
         startPicked = ""
@@ -331,10 +334,10 @@ struct NewAgentSheet: View {
             startsLoading = false
             starts = found ?? []
             if let failed { wrong = failed }
-            let first = starts.first { $0.id == lastStart } ?? starts.first { $0.tool == lastTool && ($0.live || $0.account == nil) } ?? starts.first { $0.live } ?? starts.first
+            let first = starts.first { $0.id == lastStart } ?? starts.first { $0.tool == lastTool } ?? starts.first { $0.live } ?? starts.first
             if let first { pickStart(first.id) } else { tool = "" }
             #if DEBUG
-            // development only: `-airband.devNewAgent account` opens the list of accounts, for a screenshot
+            // development only: `-airband.devNewAgent account` opens the list of coding agents, for a screenshot
             if Dev.text("devNewAgent") == "account" { path = [.account] }
             #endif
         }
@@ -614,5 +617,34 @@ struct FolderWalk: View {
                 found.folders.forEach { named[$0.path] = $0.name }
             } else { wrong = problem }
         }
+    }
+}
+
+/// One coding tool a new chat can start with, as the card and its list show it: the tool's mark, its name and
+/// who makes it, and under them the account it uses on that computer now.
+struct ChatStartRow: View {
+    let start: DeskChatStart
+    /// Ticked: the one picked, in the list.
+    let chosen: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Group {
+                if UIImage(named: Marks.tool(start.tool)) != nil { Image(Marks.tool(start.tool)).resizable().scaledToFit() } else { Image(systemName: "terminal").resizable().scaledToFit().padding(2) }
+            }
+            .frame(width: 26, height: 26).foregroundStyle(Palette.ink)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(start.toolName).foregroundStyle(Palette.ink)
+                    if !start.maker.isEmpty { Text(start.maker).font(.footnote).foregroundStyle(Palette.quiet) }
+                }
+                .lineLimit(1)
+                Text(start.label.isEmpty ? "No account in use" : start.label).font(.subheadline).foregroundStyle(start.label.isEmpty ? Palette.quiet : Palette.soft)
+                    .lineLimit(1).truncationMode(.middle)
+            }
+            Spacer(minLength: 8)
+            if chosen { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.signal) }
+        }
+        .padding(.vertical, 2)
     }
 }

@@ -272,7 +272,7 @@ fn account_of(harness: &str, id: &str, label: &str, live: bool) -> airband_core:
 /// first, then each tool it can start that has no account there. A tool it cannot start and has no account for
 /// is left out.
 #[test]
-fn a_new_chat_starts_as_one_of_the_computers_accounts_or_a_tool_with_none() {
+fn a_new_chat_starts_with_each_tool_as_the_account_it_uses_now() {
     let tools = [tool_here("codex", true), tool_here("claude-code", true), tool_here("opencode", true), tool_here("gemini", false)];
     let accounts = [account_of("claude-code", "w", "work@example.com", false), account_of("claude-code", "h", "home@example.com", true), account_of("codex", "c", "c@example.com", true)];
     let starts = super::super::new_agents::chat_starts(&tools, &accounts);
@@ -280,13 +280,20 @@ fn a_new_chat_starts_as_one_of_the_computers_accounts_or_a_tool_with_none() {
     let order = |h: &str| airband_core::catalog::current().tools.iter().position(|t| t.id == h).unwrap_or(usize::MAX);
     let mut want = vec![
         ("claude-code", Some("h"), "home@example.com", true),
-        ("claude-code", Some("w"), "work@example.com", false),
         ("codex", Some("c"), "c@example.com", true),
-        ("opencode", None, "opencode name", false),
+        ("opencode", None, "", false),
     ];
     want.sort_by_key(|w| order(w.0));
     assert_eq!(shown, want);
     assert!(starts.iter().all(|s| s.tool != "gemini"), "not found and no account: not offered");
+    // one row a tool, named, the account not in use left out
+    assert!(starts.iter().all(|s| s.tool_name == format!("{} name", s.tool)));
+    let none_live = super::super::new_agents::chat_starts(&tools, &[account_of("codex", "c", "c@example.com", false)]);
+    assert!(none_live.iter().any(|s| s.tool == "codex" && s.account.is_none() && s.label.is_empty()));
+    // each says who makes its tool, as the catalogue does
+    let maker = |h: &str| airband_core::catalog::current().tools.iter().find(|t| t.id == h).map(|t| t.maker.clone()).unwrap_or_default();
+    assert!(starts.iter().all(|s| s.maker == maker(&s.tool)));
+    assert!(starts.iter().any(|s| s.tool == "claude-code" && !s.maker.is_empty()));
     // each tells itself apart, to be kept as his last pick
     let ids: HashSet<&str> = starts.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(ids.len(), starts.len());

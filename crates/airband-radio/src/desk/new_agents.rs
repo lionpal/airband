@@ -146,22 +146,26 @@ pub struct DeskCardTool {
     pub chosen: bool,
 }
 
-/// One way a new chat can be started on a computer: as one of its accounts, or with a tool it has no account
-/// for. The New chat card lists these in place of a list of tools: picking one picks the tool and the account.
+/// One tool a new chat can be started with on a computer, as the account it uses there now. The New chat card
+/// lists these in place of a list of tools, as "Claude Code · you@example.com": picking one picks the tool.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct DeskChatStart {
-    /// Tells it apart from the others on the same computer: what to keep as his last pick.
+    /// Tells it apart from the others on the same computer: what to keep as his last pick. It names the tool
+    /// only, so the pick holds when he signs the tool in as someone else.
     pub id: String,
     /// The tool, by its id in the catalogue.
     pub tool: String,
     /// The tool's name.
     pub tool_name: String,
-    /// The account, by its id in the computer's accounts list. Nothing: the tool as it is signed in, or a tool
-    /// with no account of its own.
+    /// Who makes the tool, as the catalogue says: "Anthropic", "OpenAI", "Google". Empty for a tool it does not
+    /// know.
+    pub maker: String,
+    /// The account the tool uses now on that computer, by its id in the computer's accounts list. Nothing: a
+    /// tool with no account listed, or none in use.
     pub account: Option<String>,
-    /// What the row says: the account's label (usually its email), or the tool's name when there is no account.
+    /// That account's label, usually its email. Empty when there is no account.
     pub label: String,
-    /// It is the account that tool uses now on that computer.
+    /// It has an account in use.
     pub live: bool,
 }
 
@@ -625,19 +629,23 @@ pub(crate) fn chat_starts(tools: &[ToolDefaults], accounts: &[airband_core::radi
     let catalog = airband_core::catalog::current();
     let name_of = |harness: &str| tools.iter().find(|t| t.harness == harness).map(|t| t.name.clone()).or_else(|| catalog.tools.iter().find(|t| t.id == harness).map(|t| t.name.clone())).unwrap_or_else(|| harness.to_string());
     let order = |harness: &str| catalog.tools.iter().position(|t| t.id == harness).unwrap_or(usize::MAX);
+    let maker_of = |harness: &str| catalog.tools.iter().find(|t| t.id == harness).map(|t| t.maker.clone()).unwrap_or_default();
     let says_found = tools.iter().any(|t| t.found);
     let mut harnesses: Vec<&str> = accounts.iter().map(|a| a.harness.as_str()).chain(tools.iter().filter(|t| t.found || !says_found).map(|t| t.harness.as_str())).collect();
     harnesses.sort_by_key(|h| (order(h), h.to_string()));
     harnesses.dedup();
     let mut starts = Vec::new();
     for harness in harnesses {
-        let mut mine: Vec<&airband_core::radio::Account> = accounts.iter().filter(|a| a.harness == harness).collect();
-        if mine.is_empty() {
-            starts.push(DeskChatStart { id: format!("tool:{harness}"), tool: harness.to_string(), tool_name: name_of(harness), account: None, label: name_of(harness), live: false });
-            continue;
-        }
-        mine.sort_by_key(|a| !a.live);
-        starts.extend(mine.into_iter().map(|a| DeskChatStart { id: format!("account:{harness}:{}", a.id), tool: harness.to_string(), tool_name: name_of(harness), account: Some(a.id.clone()), label: if a.label.is_empty() { name_of(harness) } else { a.label.clone() }, live: a.live }));
+        let live = accounts.iter().find(|a| a.harness == harness && a.live);
+        starts.push(DeskChatStart {
+            id: format!("tool:{harness}"),
+            tool: harness.to_string(),
+            tool_name: name_of(harness),
+            maker: maker_of(harness),
+            account: live.map(|a| a.id.clone()),
+            label: live.map(|a| a.label.clone()).unwrap_or_default(),
+            live: live.is_some(),
+        });
     }
     starts
 }
