@@ -9,6 +9,7 @@ package dev.airband.app
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -321,14 +322,25 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
             null -> {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                     if (helper) Text("Agent Builder helps you hand off work that keeps going: a new session of your coding tool, with its permissions, on the computer below. Tell it what you'd like done; it suggests, checks it can work, and puts the new agent on a card for you to allow.", color = Palette.soft)
-                    FormGroup {
-                        val computerName = view.stations.firstOrNull { it.id == computer }?.name
-                        CardRow("Computer", computerName) { path.add(Step.Computer) }
-                        if (!helper && starts.isNotEmpty()) { FormLine(); CardRow("Coding agent", starts.firstOrNull { it.id == startPicked }?.let(::called)) { path.add(Step.Tool) } }
-                        else if (tools.isNotEmpty()) { FormLine(); CardRow("Coding agent", tools.firstOrNull { it.id == tool }?.name) { path.add(Step.Tool) } }
-                        FormLine()
+                    // the computer and the coding tool are picked here, a tap each: cards two to a row, one chosen
+                    Heading("Computer")
+                    Tiles(view.stations.map { Choice(it.id, it.name, picture = it.picture) }, computer) { pick ->
+                        if (pick != computer) { computer = pick; place = null; name = ""; load(); loadSettings() }
+                    }
+                    if (!helper && starts.isNotEmpty()) {
+                        Heading("Coding agent")
+                        Tiles(starts.map { Choice(it.id, it.toolName, tool = it.tool, detail = it.label.ifEmpty { "No account in use" }, maker = it.maker.ifEmpty { null }, dimDetail = it.label.isEmpty()) }, startPicked) { pick ->
+                            val s = starts.first { it.id == pick }
+                            startPicked = pick
+                            if (s.tool != tool) { tool = s.tool; loadSettings() }
+                        }
+                    } else if (tools.isNotEmpty()) {
+                        Heading("Coding agent")
+                        Tiles(tools.map { Choice(it.id, it.name, tool = it.id) }, tool) { pick -> if (pick != tool) { tool = pick; loadSettings() } }
+                    }
+                    if (!helper) FormGroup {
                         val folderShown = place?.let { if (it.make) "New folder in ${it.shown}" else it.shown } ?: if (inTeam) team?.name else null
-                        if (!helper) CardRow("Folder", folderShown, loading = loading && place == null && !inTeam) { path.add(Step.Folder) }
+                        CardRow("Folder", folderShown, loading = loading && place == null && !inTeam) { path.add(Step.Folder) }
                         if (place?.team == false) {
                             FormLine()
                             Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -423,7 +435,7 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
 }
 
 /// One of a few things to pick, with its mark.
-private data class Choice(val id: String, val name: String, val picture: ComputerPicture? = null, val tool: String? = null, val detail: String? = null)
+private data class Choice(val id: String, val name: String, val picture: ComputerPicture? = null, val tool: String? = null, val detail: String? = null, val maker: String? = null, val dimDetail: Boolean = false)
 
 /// A coding tool as the card says it: "Claude Code · you@example.com", or its name alone with no account in use.
 private fun called(s: DeskChatStart): String = if (s.label.isEmpty()) s.toolName else "${s.toolName} \u00B7 ${s.label}"
@@ -469,6 +481,40 @@ private fun FolderRow(title: String, chosen: Boolean, tap: () -> Unit) {
         Icon(Icons.Outlined.Folder, null, tint = Palette.quiet, modifier = Modifier.size(20.dp))
         Text(title, color = Palette.ink, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.StartEllipsis, modifier = Modifier.weight(1f))
         if (chosen) Icon(Icons.Filled.Check, "Chosen", tint = Palette.signal, modifier = Modifier.size(18.dp))
+    }
+}
+
+/// What a part of the card picks, over its cards.
+@Composable
+private fun Heading(text: String) =
+    Text(text, color = Palette.quiet, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp, top = 22.dp, bottom = 8.dp))
+
+/// Choices as cards two to a row, the chosen one ringed: a tap picks it, with no page to go to.
+@Composable
+private fun Tiles(all: List<Choice>, chosen: String, pick: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        all.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                pair.forEach { c ->
+                    val on = c.id == chosen
+                    val shape = RoundedCornerShape(14.dp)
+                    Column(
+                        Modifier.weight(1f).heightIn(min = 72.dp).clip(shape).background(Palette.card)
+                            .then(if (on) Modifier.border(2.dp, Palette.signal, shape) else Modifier)
+                            .clickable { pick(c.id) }.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        c.picture?.let { PictureIcon(it, 24.dp, Palette.ink) }
+                        c.tool?.let { ToolMark(it, 24) }
+                        Spacer(Modifier.height(2.dp))
+                        Text(c.name, color = Palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        c.detail?.let { Text(it, color = if (c.dimDetail) Palette.quiet else Palette.soft, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        c.maker?.let { Text(it, color = Palette.quiet, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
     }
 }
 
