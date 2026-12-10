@@ -249,7 +249,9 @@ extension RadioModel {
         guard !tray.isEmpty || !sentFiles.isEmpty else { return }
         let sent = tray.filter { item in item.attachment.map { id in !view.uploads.contains { $0.id == id } } ?? false }
         if !sent.isEmpty {
-            tray.removeAll { item in sent.contains { $0.id == item.id } }
+            // in the same glide as his line coming into the chat (FeedRows), so the bar shrinking and the chat
+            // moving down with it are one movement
+            withAnimation(.snappy(duration: 0.3)) { tray.removeAll { item in sent.contains { $0.id == item.id } } }
             sentFiles.append(contentsOf: sent)
         }
         let done = sentFiles.filter { item in !view.held.contains(item.attachment ?? "") }

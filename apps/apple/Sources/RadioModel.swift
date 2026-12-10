@@ -437,9 +437,10 @@ import AppKit
             // between agents on the two, so both kinds of header show in a screenshot
             if Dev.flag("devPeerLine"), now.demo { Self.peered(&now) }
             // `-airband.devLongChat YES` puts a dozen older reports before the demo's lines, so its questions can
-            // be scrolled away (the bubble that says what waits on him)
+            // be scrolled away (the bubble that says what waits on him); `-airband.devLongCount 80` that many, as
+            // full as a chat gets, to see how smoothly it moves
             if Dev.flag("devLongChat"), now.demo, let first = now.feed.first(where: { !$0.his && !$0.needsYou }) {
-                let older = (1...12).map { i -> ChatMessage in
+                let older = (1...max(12, Dev.number("devLongCount"))).map { i -> ChatMessage in
                     var m = first
                     m.id = "dev-older-\(i)"
                     m.text = "An older report, number \(i), so the chat runs longer than the screen."
