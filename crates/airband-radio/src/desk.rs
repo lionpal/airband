@@ -451,8 +451,11 @@ pub(crate) struct State {
     /// the Agents page last found them ([`defined`]). What puts a worker under its lead in the agents list.
     leads: HashMap<String, String>,
     /// The pictures of the agents defined in memory, by name (lowercase): each one's version, as the Agents page
-    /// last found them.
+    /// last found them, or as fetched when a chat member said it is one of them ([`defined::avatars_due`]).
     avatars: HashMap<String, String>,
+    /// The names in memory (lowercase) the agents defined there have been asked about since this desk started,
+    /// with a picture or none, and whether that asking is under way: each is asked about once.
+    avatars_asked: (HashSet<String>, bool),
     /// The agents defined in memory, as the Agents page last found them: what their cards are made from.
     defined: Vec<defined::DefinedAgent>,
     /// What his computers last said of the settings a new agent can be started with, and the question put
