@@ -117,6 +117,51 @@ fn read_place(tool: &str, place: &Kept, home: &std::path::Path) -> Result<Option
     }
 }
 
+/// Whether a place holds something, without reading what: a file is there, or the credential store has the
+/// item. Never asks him anything.
+fn place_there(tool: &str, place: &Kept, home: &std::path::Path) -> bool {
+    match place {
+        Kept::File { file, under } => folder(tool, *under, home).join(file).is_file(),
+        Kept::Credential { service, account, windows_target } => store::there(service, account, windows_target.as_deref().unwrap_or(service)),
+    }
+}
+
+/// Wait for a tool he is signing in with to be signed in (`signed_in`), checked every second, then close it and
+/// put his terminal back as it was. It may also end by itself, as when he quits it.
+fn closed_once_signed_in(mut child: std::process::Child, signed_in: impl Fn() -> bool) -> Result<(), String> {
+    loop {
+        if child.try_wait().map_err(|e| e.to_string())?.is_some() {
+            return Ok(());
+        }
+        if signed_in() {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    // a moment for it to finish writing the rest of its login
+    std::thread::sleep(Duration::from_secs(1));
+    #[cfg(unix)]
+    {
+        // asked to end first, so it can put the terminal back itself
+        // SAFETY: a signal to the child this process started and has not yet waited for
+        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+        for _ in 0..30 {
+            if child.try_wait().ok().flatten().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    child.kill().ok();
+    child.wait().ok();
+    // out of a full-screen program's screen, the cursor shown, colours reset
+    print!("\x1b[?1049l\x1b[?25h\x1b[0m");
+    #[cfg(unix)]
+    airband_io::child::command("stty").arg("sane").stdin(std::process::Stdio::inherit()).status().ok();
+    println!();
+    Ok(())
+}
+
 /// Put what a place is to hold there: nothing takes what is there away.
 fn write_place(tool: &str, place: &Kept, home: &std::path::Path, bytes: Option<&[u8]>) -> Result<(), String> {
     match (place, bytes) {
@@ -323,6 +368,53 @@ pub(crate) fn list(tool: &str, names_only: bool) -> (Vec<Account>, Option<String
     (accounts, note)
 }
 
+/// A login a tool on this computer is signed in to that airband keeps no copy of, found for
+/// `airband accounts add`. Its label is his email: it has no Debug form.
+pub(crate) struct Unattached {
+    pub(crate) tool: String,
+    pub(crate) label: String,
+    /// What was read of it, kept so that attaching it reads nothing again. Nothing for a tool whose account
+    /// record names it without its login being read: its login is read once, when it is attached.
+    held: Option<Vec<Option<Vec<u8>>>>,
+}
+
+/// Every login the tools here are signed in to that airband keeps no copy of. Each tool's login is read once,
+/// here: run only by a command he runs at the computer, where macOS may ask him, never by the tower.
+pub(crate) fn unattached() -> Vec<Unattached> {
+    unattached_of(tools())
+}
+
+/// The same, of these tools.
+fn unattached_of(tools: Vec<String>) -> Vec<Unattached> {
+    tools
+        .into_iter()
+        .filter_map(|tool| {
+            let shape = shape(&tool)?;
+            if let Some(o) = shape.oauth {
+                return oauth::unattached(&tool, o).map(|label| Unattached { tool, label, held: None });
+            }
+            let held = read_all(&tool, &shape, &tool_home(&tool)).ok()?;
+            if held.iter().all(Option::is_none) || matching_saved(&tool, &shape, &held).is_some() {
+                return None;
+            }
+            let label = about(&tool, &shape, &held).label;
+            Some(Unattached { tool, label, held: Some(held) })
+        })
+        .collect()
+}
+
+/// Keep a login [`unattached`] found, from what was read of it then. It is the one in use.
+pub(crate) fn attach(found: Unattached) -> Result<String, String> {
+    let Unattached { tool, held, .. } = found;
+    let Some(held) = held else { return save(&tool) };
+    let shape = shape_of(&tool)?;
+    let a = about(&tool, &shape, &held);
+    let id = new_id();
+    write_saved(&tool, &id, &held, &a)?;
+    airband_io::files::write_private(&put_in_use_at(&tool), &id).ok();
+    Ok(a.label)
+}
+
 /// Keep the login in use now. Saved again over its own copy when it is one already.
 pub(crate) fn save(tool: &str) -> Result<String, String> {
     let shape = shape_of(tool)?;
@@ -409,14 +501,22 @@ pub(crate) fn add(tool: &str) -> Result<String, String> {
     // a tool whose folder can be moved signs in to an empty one, if every place it keeps its login is in that folder
     let in_own_folder = !home_env.is_empty() && shape.kept.iter().all(|p| matches!(p, Kept::File { under: Under::Home, .. }));
     let run = |envs: &[(&str, &std::path::Path)]| -> Result<(), String> {
-        println!("Sign in to the other account in {}. airband keeps the login when it is done{}.", called(tool).0, if shape.sign_in.is_empty() { "; quit it once you are signed in" } else { "" });
         let mut cmd = airband_io::child::command(&program);
         cmd.args(&shape.sign_in);
         for (k, v) in envs {
             cmd.env(k, v);
         }
+        if shape.sign_in.is_empty() {
+            // the tool itself, with no way to only sign in: closed as soon as its login is there, so no agent of it
+            // is left running
+            println!("Sign in to the other account in {}. airband keeps the login and closes it once you are signed in.", called(tool).0);
+            let home = envs.first().map_or_else(|| tool_home(tool), |(_, v)| v.to_path_buf());
+            let child = cmd.spawn().map_err(|e| format!("{program} could not be started: {e}"))?;
+            return closed_once_signed_in(child, || shape.kept.iter().all(|p| place_there(tool, p, &home)));
+        }
+        println!("Sign in to the other account in {}. airband keeps the login when it is done.", called(tool).0);
         let status = cmd.status().map_err(|e| format!("{program} could not be started: {e}"))?;
-        if status.success() || shape.sign_in.is_empty() { Ok(()) } else { Err(format!("{program} did not sign in ({status}).")) }
+        if status.success() { Ok(()) } else { Err(format!("{program} did not sign in ({status}).")) }
     };
     let (got, a) = if in_own_folder {
         let fresh = crate::config::dir().join("logins").join(".signing-in").join(new_id());
@@ -537,6 +637,26 @@ mod store {
             Err(e) if e.code() != -25300 => Err(refused(service, "remove", &e)),
             _ => Ok(()),
         }
+    }
+
+    /// Whether the keychain has the item, from its attributes alone, which macOS gives without asking; and it is
+    /// never let ask.
+    #[cfg(target_os = "macos")]
+    pub(super) fn there(service: &str, account: &str, _target: &str) -> bool {
+        use security_framework::item::{ItemClass, ItemSearchOptions};
+        let Ok(_quiet) = security_framework::os::macos::keychain::SecKeychain::disable_user_interaction() else { return false };
+        let mut query = ItemSearchOptions::new();
+        query.class(ItemClass::generic_password()).service(service).account(account).load_attributes(true);
+        query.search().is_ok_and(|items| !items.is_empty())
+    }
+    #[cfg(windows)]
+    pub(super) fn there(service: &str, account: &str, target: &str) -> bool {
+        let _ = service;
+        win::read(target, account).is_ok_and(|b| b.is_some())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    pub(super) fn there(_: &str, _: &str, _: &str) -> bool {
+        false
     }
 
     #[cfg(not(any(windows, target_os = "macos")))]

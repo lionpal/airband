@@ -160,6 +160,43 @@ fn chosen_tool(named: Option<&str>, to: &str) -> Result<String, String> {
     line.parse::<usize>().ok().and_then(|n| with.get(n.wrapping_sub(1)).cloned()).or_else(|| which_tool(Some(line)).ok()).ok_or_else(|| format!("{line} is not one of them: nothing was done."))
 }
 
+/// Before signing in to another account: his accounts in airband, then the logins his tools here are signed in
+/// to that airband keeps no copy of, to keep one of those instead. Reading those logins is the one time this
+/// reads another tool's keychain item, and only at a terminal, where he is there to answer macOS. The label of
+/// the one kept, or nothing to sign in to another.
+fn attach_found() -> Result<Option<String>, String> {
+    use std::io::{BufRead, IsTerminal, Write};
+    if !std::io::stdin().is_terminal() {
+        return Ok(None);
+    }
+    let mut found = super::logins::unattached();
+    if found.is_empty() {
+        return Ok(None);
+    }
+    let have = read_accounts(true);
+    if !have.accounts.is_empty() {
+        println!("In airband:");
+        for a in &have.accounts {
+            println!("     {} ({})", a.label, called(&a.harness).0);
+        }
+    }
+    println!("Signed in on this computer, not yet in airband:");
+    for (n, f) in found.iter().enumerate() {
+        println!("  {}. {} ({})", n + 1, f.label, called(&f.tool).0);
+    }
+    let other = found.len() + 1;
+    println!("  {other}. Sign in to another account");
+    print!("Number: ");
+    std::io::stdout().flush().ok();
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line).map_err(|e| e.to_string())?;
+    match line.trim().parse::<usize>() {
+        Ok(n) if (1..other).contains(&n) => super::logins::attach(found.swap_remove(n - 1)).map(Some),
+        Ok(n) if n == other => Ok(None),
+        _ => Err(format!("{} is not one of them: nothing was done.", line.trim())),
+    }
+}
+
 /// The tool an account named in a command is of: the one he named, else the one tool that has an account by that
 /// id, number or label.
 fn tool_with(named: Option<&str>, account: &str) -> Result<String, String> {
@@ -226,8 +263,13 @@ pub(crate) fn accounts_command(cfg: &config::Config, args: &[String]) -> Result<
             println!("Saved {}.", super::logins::save(&kept(&harness)?)?)
         }
         Some("add") => {
-            // `airband accounts add codex`, or asked which
-            let harness = chosen_tool(named.or(args.get(1).map(String::as_str)), "add an account to")?;
+            // `airband accounts add codex`, or asked which; asked first whether to keep a login already here
+            let tool = named.or(args.get(1).map(String::as_str));
+            if tool.is_none() && let Some(label) = attach_found()? {
+                println!("Saved {label}. Every account stays signed in; switch with: airband accounts use <account>");
+                return Ok(());
+            }
+            let harness = chosen_tool(tool, "add an account to")?;
             println!("Saved {}. Every account stays signed in; switch with: airband accounts use <account>", super::logins::add(&kept(&harness)?)?)
         }
         Some("forget") => {
