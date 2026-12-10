@@ -100,7 +100,7 @@ pub(super) async fn arrive(app: &Arc<App>, peer: &config::Peer, ask: &Move, o: &
             return Err(format!("Several launchers here could run it ({}). Choose your usual one, then ask again.", named.join(", ")));
         }
     };
-    let carried = held::carried_as(&cfg.launchers, &launcher, &ran_read(&o.ran)).map_err(|why| why.said().replace("left running in its terminal", &format!("left on {from}")))?;
+    let carried = held::carried_as(&cfg.launchers, &launcher, &ran_read(&o.ran)).map_err(|why| why.said().replace("stays in its terminal", &format!("stays on {from}")))?;
     // where it carries on: the folder he named, or the copy of its project here (cloned when it can be)
     let top = folder_for(app, o, ask.into.as_deref(), from).await?;
     // every file, each checked against what was offered
@@ -129,7 +129,7 @@ pub(super) async fn arrive(app: &Arc<App>, peer: &config::Peer, ask: &Move, o: &
     let placed = tokio::task::spawn_blocking(move || (moves.place)(&crate::adapters::Placing { session: &session, was: &was, cwd: &at, files: &session_files })).await;
     match placed {
         Ok(Ok(())) => {}
-        Ok(Err(why)) => return Err(format!("Its session couldn't be saved here: {why}.")),
+        Ok(Err(why)) => return Err(format!("Its session couldn't be saved here: {}.", airband_core::prose::clip(&why, 80))),
         Err(_) => return Err("Its session couldn't be saved here.".into()),
     }
     // all is in place here: only now does it end there
@@ -143,7 +143,7 @@ async fn start(app: &Arc<App>, peer: &config::Peer, o: &Offered, arrived: Arrive
     let from = peer.name.as_str();
     let cwd = arrived.kept.cwd.clone();
     if let Err(why) = held::carry_on_moved(app, arrived.kept, &o.harness).await {
-        return Err(format!("It ended on {from}, and airband couldn't start it here ({why}). Its session is saved here; carry it on with {} in {cwd}.", o.harness));
+        return Err(format!("It ended on {from}, but airband couldn't start it here ({}). Carry it on with {} in {cwd}.", why.trim_end_matches('.'), o.harness));
     }
     let callsign = {
         let mut inner = app.change();

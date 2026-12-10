@@ -293,7 +293,7 @@ fn an_agent_in_the_demo_is_renamed_from_its_menu_and_a_name_another_has_is_refus
     until(&desk, "the roster carries the name shown alone", |v| v.rooms.iter().flat_map(|r| r.members.iter()).any(|m| m.id == "demo-shop-1" && m.callsign == "invoices"));
     // the same name for another agent of its team is refused, saying why, and nothing changes
     let refused = desk.rename_agent("demo-shop-2".into(), "invoices".into());
-    assert_eq!(refused, Err(RadioError::Told { reason: "Another agent is already called demo shop invoices, here or on another of your computers.".into() }));
+    assert_eq!(refused, Err(RadioError::Told { reason: "You already have an agent called demo shop invoices.".into() }));
     assert_eq!(member("demo-shop-2").callsign, "demo shop 2");
     let _ = std::fs::remove_dir_all(dir);
 }

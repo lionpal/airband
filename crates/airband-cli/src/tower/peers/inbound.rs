@@ -296,7 +296,7 @@ async fn with_files(app: &Arc<App>, pair: &str, task: &str, attached: &[airband_
         Ok(kept) => Some(format!("{framed}{}", files::told(&kept, false))),
         Err(why) => {
             log(format!("{}: the files for task {} did not come: {}", tag(pair), short_id(task), airband_core::prose::clip(&why, 120)));
-            handed(app, task, Handed::Failed(format!("the files it carried did not come ({})", airband_core::prose::clip(&why, 200))));
+            handed(app, task, Handed::Failed(format!("its files did not come ({})", airband_core::prose::clip(&why, 80))));
             None
         }
     }

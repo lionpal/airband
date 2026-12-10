@@ -180,7 +180,7 @@ fn renaming_a_team_changes_only_what_it_is_called() {
     // a name another team has, or none, is refused in words
     joins(&mut inner, &agent("d", "/x/garden", None));
     let garden = inner.team_at("/x/garden").unwrap();
-    assert_eq!(inner.rename_team(&garden, "store front"), Err("There is already a team called store front, here or on another of your computers.".to_string()));
+    assert_eq!(inner.rename_team(&garden, "store front"), Err("You already have a team called store front.".to_string()));
     assert!(inner.rename_team(&garden, "!!").is_err());
     // a team is found by its id, and never by what it is called
     assert!(inner.rename_team(&TeamId::new("garden"), "x").is_err());

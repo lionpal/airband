@@ -5,7 +5,7 @@ use airband_core::radio::{Folder, Folders, NewProject, ProjectMade};
 use std::path::{Path, PathBuf};
 
 /// What he is told when the computer refuses airband a folder: the system said so, and its settings decide it.
-const FOLDER_REFUSED: &str = "This computer does not let airband open this folder. Its privacy settings decide which folders airband can open.";
+const FOLDER_REFUSED: &str = "This computer's privacy settings keep airband out of this folder.";
 /// What he is told when a folder does not open in time. Nothing says why, so he is told only that.
 const FOLDER_SLOW: &str = "This folder did not open within five seconds.";
 /// How long a folder is given to open: some computers ask him, at the computer, the first time a program opens

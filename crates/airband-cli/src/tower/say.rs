@@ -96,19 +96,19 @@ impl Say<'_> {
             Say::WhoForAll(count) => airband_core::radio::rules::who_for_all(count),
             Say::NothingToRepeat => "Nothing to repeat yet.".into(),
             Say::Unread(waiting) => match waiting {
-                Waiting::Project => "That could not be read just now, so the idea is still waiting. Say the project again.".into(),
-                Waiting::Launcher => "That could not be read just now, so the idea is still waiting. Say which again.".into(),
-                Waiting::Name => "That could not be read just now, so the idea is still waiting. Say the name again.".into(),
-                Waiting::FirstWords => "That could not be read just now, so what you said first is still waiting. Say who it is for again.".into(),
+                Waiting::Project => "That could not be read. Say the project again.".into(),
+                Waiting::Launcher => "That could not be read. Say which again.".into(),
+                Waiting::Name => "That could not be read. Say the name again.".into(),
+                Waiting::FirstWords => "That could not be read. Say who it is for again.".into(),
             },
-            Say::RecordsUnchecked => "This computer could not check its records just now. It is sent again in a moment.".into(),
-            Say::SettingsUnread(why) => format!("This computer's settings cannot be read right now: {why}"),
-            Say::TeamNameTaken(name) => format!("There is already a team called {name}, here or on another of your computers."),
+            Say::RecordsUnchecked => "This computer could not check that. It tries again in a moment.".into(),
+            Say::SettingsUnread(why) => format!("This computer's settings cannot be read: {}", airband_core::prose::clip(why, 80)),
+            Say::TeamNameTaken(name) => format!("You already have a team called {name}."),
             Say::AgentNameTaken(name) => airband_core::radio::rules::agent_name_taken(name),
             Say::TeamGone => "That team is not on this computer any more.".into(),
             Say::TeamOrFolderGone => "That team is not on this computer any more, or its folder is gone.".into(),
             Say::NoTeam(what) => match what {
-                Unteamed::NotStarted => "It has no team airband can put it in.".into(),
+                Unteamed::NotStarted => "airband has no team to put it in.".into(),
             },
             Say::FolderUnopened => "That folder cannot be opened from here.".into(),
             Say::PictureUnread => "airband could not read that picture.".into(),
@@ -165,13 +165,13 @@ impl Shut {
     pub(crate) fn said(self) -> &'static str {
         match self {
             Shut::NoRadioNamed => "the request did not say which phone or computer it is from",
-            Shut::ClientsSealedOnly => "devices are added and disconnected only from a device paired with this computer",
+            Shut::ClientsSealedOnly => "only a paired device can add or remove devices",
             Shut::NotAClient => "this computer is no longer paired with the device that asked",
             Shut::PeersOff => "linking your computers is turned off on this one",
-            Shut::NotForPeers => "another of your computers can only send messages to agents here, and move sessions when you let it",
+            Shut::NotForPeers => "your other computers can only message agents here and move sessions",
             Shut::NotKeptForPeers => "another computer's request is never kept for later",
             Shut::NotARadioRoute => "that is only for airband on this computer",
-            Shut::SealedOnlyHere => "on this network airband takes only a paired device's sealed requests",
+            Shut::SealedOnlyHere => "on this network only paired devices can reach airband",
         }
     }
 

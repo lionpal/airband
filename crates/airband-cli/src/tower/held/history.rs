@@ -3,11 +3,17 @@
 use super::*;
 use airband_core::history::{ContinueFrom, Continued, ConversationHistory, HistoryAction};
 
+/// What he is told of a new conversation that did not start; what its program said goes to the log.
+fn not_started(e: &NotStarted) -> String {
+    log(format!("a conversation from an earlier reply did not start: {e}"));
+    format!("The new conversation did not start: {}", e.said())
+}
+
 fn source(app: &App, id: &str) -> Result<(Agent, Kept, Option<&'static crate::adapters::History>), String> {
     let inner = app.read();
     let s = inner.find(id).ok_or("This agent is no longer here.")?;
     let history = if s.recorded.is_some() { None } else { crate::adapters::history(&s.agent.harness) };
-    let kept = inner.kept_held(id).ok_or("Take over this agent before continuing from an earlier reply.")?;
+    let kept = inner.kept_held(id).ok_or("Take this agent over first.")?;
     if !s.waiting
         || s.archived
         || !s.queue.is_empty()
@@ -17,7 +23,7 @@ fn source(app: &App, id: &str) -> Result<(Agent, Kept, Option<&'static crate::ad
             airband_core::radio::AgentState::Working | airband_core::radio::AgentState::Asking
         )
     {
-        return Err("Wait for this agent to finish its turn before choosing a reply.".into());
+        return Err("Wait for it to finish its turn.".into());
     }
     let mut agent = s.agent.clone();
     if let Some(native) = &kept.session {
@@ -75,7 +81,7 @@ pub(in crate::tower) async fn apply(app: &Arc<App>, ask: ContinueFrom) -> Result
             .await.map_err(|e| e.to_string())??);
         None
     };
-    let started = spawn(app, &kept, recorded.is_some()).await.map_err(|e| e.to_string())?;
+    let started = spawn(app, &kept, recorded.is_some()).await.map_err(|e| not_started(&e))?;
     kept.session = started.session.or(kept.session);
     let new = Agent {
         id: id.clone(),
@@ -129,7 +135,7 @@ pub(in crate::tower) async fn relocate(app: &Arc<App>, id: &str, cwd: &str) -> R
     let recorded = recorded::Recorded::read(&app.read(), id).whole();
     let new = new_id();
     (kept.id, kept.cwd, kept.session) = (new.clone(), cwd.to_string(), None);
-    let started = spawn(app, &kept, true).await.map_err(|e| e.to_string())?;
+    let started = spawn(app, &kept, true).await.map_err(|e| not_started(&e))?;
     kept.session = started.session.or(kept.session);
     let agent = Agent { id: new.clone(), harness: original.harness, cwd: Some(cwd.to_string()), name: None, title: None, pid: None, deliver: Some(Deliver::Held), meta: Default::default() };
     let registered = {

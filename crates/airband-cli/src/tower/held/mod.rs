@@ -686,10 +686,11 @@ mod tests {
         app.change().session("a").unwrap().active_at = airband_core::clock::now_ms();
         assert_eq!(take_over_by(&app, "a", stand_in()), Err(TakeOverFailed::Busy));
         assert_eq!(taking(&app), Some(TakingOver::Failed { why: TakeOverFailed::Busy }));
-        // between turns, and its holder does not start: it ended, and could not be carried on
+        // between turns, and its holder does not start: it ended, and could not be carried on. What the program
+        // said goes to the log, never to him
         app.change().session("a").unwrap().waiting = true;
         assert_eq!(take_over_by(&app, "a", Arc::new(StandIn { fails: Some("the program would not start".into()) })), Ok(()));
-        let failed = TakingOver::Failed { why: TakeOverFailed::NotCarriedOn { why: "the program would not start".into() } };
+        let failed = TakingOver::Failed { why: TakeOverFailed::NotCarriedOn { why: "airband's log here says why".into() } };
         assert!(until(|| taking(&app) == Some(failed.clone())).await, "{:?}", taking(&app));
         assert!(!held_now(&app));
     }

@@ -8,7 +8,7 @@ pub(super) async fn events(State(app): State<Arc<App>>, body: String) -> Answer<
     match intake::record(&app, raw).await {
         Ok(()) => done(),
         // its tool keeps it and sends it again
-        Err(intake::Unrecorded::NotWritten) => Err(No(Refusal::NotNow { reason: "This computer could not write that down just now. Send it again in a moment.".into() })),
+        Err(intake::Unrecorded::NotWritten) => Err(No(Refusal::NotNow { reason: "This computer could not save that. Send it again in a moment.".into() })),
         Err(intake::Unrecorded::OtherVersion(older)) => Err(No(Refusal::OtherVersion { speaks: agent::SCHEMA.into(), reads: Some(agent::SPEAKS.range()), older })),
         Err(intake::Unrecorded::NotAnEvent(why)) => Err(bad(format!("not an airband.agent/1 event: {why}"))),
         Err(intake::Unrecorded::Refused(why)) => Err(bad(why)),

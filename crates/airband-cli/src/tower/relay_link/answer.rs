@@ -233,7 +233,7 @@ impl Serve {
             Ok(body) => (status, body),
             Err(_) if bytes.is_empty() => (status, Value::Null),
             // its own fault, and asking again gets the same: not something to wait out
-            Err(e) => self.refused(call, via, Refusal::told(format!("airband made an answer that is not JSON ({e})."))),
+            Err(e) => self.refused(call, via, Refusal::told(format!("airband could not write its answer ({}).", airband_core::prose::clip(&e.to_string(), 80)))),
         }
     }
 }

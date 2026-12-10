@@ -484,10 +484,12 @@ pub(super) async fn failed_with(app: &Arc<App>, r: &Run, printed: Option<&str>) 
     };
     let why = r.why.clone().unwrap_or_else(|| "no reason was given".into());
     let said = format!("{name} failed: {why}");
+    // the line shows the start of why; the whole of it is there when he opens it
+    let short = format!("{name} failed: {}", airband_core::prose::clip(&why, 80));
     {
         let mut inner = app.change();
         let id = config::random_hex(8);
-        inner.record(Entry { id: id.clone(), from: name.split(" · ").next().unwrap_or(&name).to_string(), team, kind: Some(if reports { Kind::Fyi } else { Kind::Report }), short: Some(said.clone()), full: said, ..Entry::default() });
+        inner.record(Entry { id: id.clone(), from: name.split(" · ").next().unwrap_or(&name).to_string(), team, kind: Some(if reports { Kind::Fyi } else { Kind::Report }), more: short != said, short: Some(short), full: said, ..Entry::default() });
         if !reports {
             push::consider(app, &mut inner, &id);
         }
