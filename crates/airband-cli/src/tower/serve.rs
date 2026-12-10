@@ -304,7 +304,7 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
     inner.teams_at_start(&cfg.projects);
     inner.links = links::Book::settled(saved.links);
     if restarted {
-        inner.ended_by_the_restart();
+        inner.ended_by_the_restart(cfg.resume_terminal_chats);
     }
     let looked = Looked::now(&inner);
     inner.reap(&looked);

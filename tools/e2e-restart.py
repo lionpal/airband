@@ -45,7 +45,7 @@ with Suite("restart") as s:
     notes = os.path.join(got, "acp")
     tower = s.tower(station="restart", projects={"shop": project}, launcher="stand-acp", launchers={
         "stand-acp": {"harness": "stand-acp", "held": {"by": "acp", "program": [sys.executable, ACP, notes]}}})
-    tower.write_config(port=wire.free_port())
+    tower.write_config(port=wire.free_port(), resume_terminal_chats=True)
     db = os.path.join(tower.home, ".airband", "airband.db")
     s.on_end(lambda: [os.kill(int(p), signal.SIGTERM) for p in subprocess.run(["pgrep", "-f", notes], capture_output=True, text=True).stdout.split()])
 

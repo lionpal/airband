@@ -708,7 +708,11 @@ mod tests {
         // "a" was at work when the computer went down
         app.change().session("a").unwrap().waiting = false;
         let named = app.read().find("a").unwrap().callsign.clone();
-        app.change().ended_by_the_restart();
+        // with it off (as it is unless he turns it on), each is taken off the radio and nothing is kept to carry on
+        let off = terminal_agent("restart-off", Arc::new(edges::procs::FakeProcs::ending_after(Some(0))), None);
+        off.change().ended_by_the_restart(false);
+        assert!(off.read().find("a").is_none() && off.read().ended_by_restart.is_empty());
+        app.change().ended_by_the_restart(true);
         assert!(app.read().find("a").is_none() && app.read().find("away").is_none(), "off the radio as the tower starts");
         let kept: Vec<String> = app.read().ended_by_restart.iter().map(|s| s.agent.id.clone()).collect();
         assert_eq!(kept, ["a", "again"], "the one he put away is let go");
