@@ -5,7 +5,9 @@
 //!   airband://pair?secret=<64 hex>&at=http%3A%2F%2F192.168.1.20%3A7373   sealed the same way, with no relay: straight
 //!                                                                        to the tower at its own addresses (several,
 //!                                                                        with commas), on its network or a private one
-//!   airband://pair?url=http%3A%2F%2F127.0.0.1%3A7373&token=<token>       unsealed, to a tower on this same machine
+//!   airband://pair?url=http%3A%2F%2F127.0.0.1%3A7373&token=<token>       unsealed, to a tower on this same machine:
+//!                                                                        only a loopback address is read, so a
+//!                                                                        token is never sent across a network
 //!
 //! Every link ends `&name=<the computer's name>`: a phone calls the computer that from the moment it is paired.
 //! A computer whose system gives its model's identifier adds it (`&model=Mac16,10`): the phone shows the
@@ -30,6 +32,8 @@ pub enum Pairing {
     /// No relay: every request goes straight to the tower, sealed with the keys the secret gives. `at` is where
     /// the tower was when the link was made; it says where it is now each time it is asked.
     Near { at: Vec<String>, secret: String },
+    /// Unsealed, with the radio's token: only to a tower on this same machine, at a loopback address
+    /// ([`is_this_machine`]). The command line's own way to its tower.
     Direct { url: String, token: String },
 }
 
@@ -101,7 +105,7 @@ impl Pairing {
         let pairing = match (get("relay"), get("secret"), get("url"), get("token")) {
             (Some(relay), Some(secret), _, _) => Pairing::Relay { relay: tidy(relay), secret },
             (None, Some(secret), _, _) if at.is_some() => Pairing::Near { at: at.unwrap_or_default(), secret },
-            (_, _, Some(url), Some(token)) => Pairing::Direct { url: tidy(url), token },
+            (_, _, Some(url), Some(token)) if is_this_machine(&url) => Pairing::Direct { url: tidy(url), token },
             _ => return Err(NotALink::NoWay),
         };
         if let Pairing::Relay { secret, .. } | Pairing::Near { secret, .. } = &pairing
@@ -140,13 +144,44 @@ impl Pairing {
     }
 }
 
+/// Whether an address is plain HTTP to this same machine: a loopback IP address, written as one (a name such as
+/// `localhost` could be made to mean another machine). An unsealed link reaches nowhere else.
+pub fn is_this_machine(url: &str) -> bool {
+    let Some(rest) = url.trim().strip_prefix("http://") else { return false };
+    let host_port = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if host_port.contains('@') {
+        return false;
+    }
+    let host = match host_port.strip_prefix('[') {
+        Some(v6) => match v6.split_once(']') {
+            Some((ip, port)) if port.is_empty() || port.starts_with(':') => ip,
+            _ => return false,
+        },
+        None => host_port.rsplit_once(':').map_or(host_port, |(h, _)| h),
+    };
+    host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn an_unsealed_link_reaches_only_this_machine() {
+        for at in ["http://127.0.0.1:7373", "http://127.0.0.1", "http://127.5.0.1:80/", "http://[::1]:7373"] {
+            assert!(is_this_machine(at), "{at}");
+        }
+        for at in ["http://100.64.0.7:7373", "http://192.168.1.20:7373", "https://127.0.0.1:7373", "http://localhost:7373", "http://127.0.0.1.example.com:7373", "http://127.0.0.1@evil.example:7373", "http://[::1].example:7373", "http://0.0.0.0:7373", "127.0.0.1:7373"] {
+            assert!(!is_this_machine(at), "{at}");
+        }
+        // a link that would send its token to another machine is not read as a way to reach it
+        let off = Pairing::Direct { url: "http://192.168.1.20:7373".into(), token: "t0k-en".into() }.link("Studio Mac", "").unwrap();
+        assert_eq!(Pairing::parse(&off), Err(NotALink::NoWay));
+    }
+
+    #[test]
     fn round_trips() {
-        for p in [Pairing::Relay { relay: "https://relay.example".into(), secret: "ab".repeat(32) }, Pairing::Near { at: vec!["http://192.168.1.20:7373".into(), "http://100.64.0.7:7373".into()], secret: "cd".repeat(32) }, Pairing::Direct { url: "http://100.64.0.7:7373".into(), token: "t0k-en".into() }] {
+        for p in [Pairing::Relay { relay: "https://relay.example".into(), secret: "ab".repeat(32) }, Pairing::Near { at: vec!["http://192.168.1.20:7373".into(), "http://100.64.0.7:7373".into()], secret: "cd".repeat(32) }, Pairing::Direct { url: "http://127.0.0.1:7373".into(), token: "t0k-en".into() }] {
             let link = p.link("Studio Mac", "Mac16,9").unwrap();
             assert_eq!(Pairing::parse(&link).unwrap(), p);
             assert_eq!(Pairing::computer(&link).unwrap(), "Studio Mac");
@@ -158,7 +193,7 @@ mod tests {
             assert!(!plain.contains("model="));
             assert_eq!((Pairing::parse(&plain).unwrap(), Pairing::model(&plain)), (p.clone(), String::new()));
         }
-        assert_eq!(Pairing::parse("airband://pair?url=http%3A%2F%2Fx%3A1%2F&token=a&name=x").unwrap(), Pairing::Direct { url: "http://x:1".into(), token: "a".into() });
+        assert_eq!(Pairing::parse("airband://pair?url=http%3A%2F%2F127.0.0.1%3A1%2F&token=a&name=x").unwrap(), Pairing::Direct { url: "http://127.0.0.1:1".into(), token: "a".into() });
     }
     #[test]
     fn a_link_always_says_what_its_computer_is_called() {
@@ -168,7 +203,7 @@ mod tests {
         assert_eq!(Pairing::parse(&nameless), Err(NotALink::NoName));
         assert_eq!(Pairing::computer(&nameless), Err(NotALink::NoName));
         // where a link reaches its computer is not its name
-        let direct = "airband://pair?url=http%3A%2F%2Fstudio.local%3A7373&token=t";
+        let direct = "airband://pair?url=http%3A%2F%2F127.0.0.1%3A7373&token=t";
         assert_eq!(Pairing::computer(direct), Err(NotALink::NoName));
     }
     #[test]
@@ -196,7 +231,7 @@ mod tests {
             }
         }
         // a token is the tower's own, of any shape
-        assert!(Pairing::parse("airband://pair?url=http%3A%2F%2Fx%3A1&token=t&name=x").is_ok());
+        assert!(Pairing::parse("airband://pair?url=http%3A%2F%2F127.0.0.1%3A1&token=t&name=x").is_ok());
     }
 
     #[test]
