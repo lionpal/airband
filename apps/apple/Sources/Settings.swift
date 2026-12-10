@@ -74,6 +74,7 @@ struct SetupView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 PicturePicker(computer: c) { model.setPicture($0, of: c.id) }
                                     .accessibilityIdentifier("picture \(c.id)")
+                                ResumeSwitch(computer: c.id)
                                 // how the phone reaches it: directly, through the relay, or not at all
                                 if !model.view.demo, let link = model.view.links.first(where: { $0.computer == c.id }) {
                                     Text(link.line).font(.footnote).foregroundStyle(link.down ? Color.red : .secondary)
@@ -324,5 +325,34 @@ private struct PasteRow: View {
             #endif
         } label: { Label(label, systemImage: "doc.on.clipboard") }
         if let notice = model.notice { NoticeText(notice: notice, font: .body) }
+    }
+}
+
+/// One computer's "Bring back terminal chats after a restart", as the computer says it is now. Not shown for a
+/// computer too old to say.
+private struct ResumeSwitch: View {
+    @EnvironmentObject var model: RadioModel
+    let computer: String
+    @State private var on: Bool?
+
+    var body: some View {
+        Group {
+            if let on {
+                Toggle("Bring back terminal chats after a restart", isOn: Binding(get: { on }, set: { set($0) }))
+                    .font(.footnote).tint(Palette.signal)
+                    .accessibilityIdentifier("resume \(computer)")
+            }
+        }
+        .task(id: computer) {
+            model.ask("", { try self.model.desk.terminalChatsComeBack(station: computer, on: nil) }) { now, _ in on = now }
+        }
+    }
+
+    private func set(_ want: Bool) {
+        on = want
+        model.ask("It was not changed.", { try self.model.desk.terminalChatsComeBack(station: computer, on: want) }) { now, wrong in
+            on = now ?? !want
+            if let wrong { model.notice = .warning(wrong) }
+        }
     }
 }
