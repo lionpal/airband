@@ -57,7 +57,8 @@ struct AgentMarks: View {
 /// it was written to. Each agent is its badge, its name, and its computer's picture when he has several. A
 /// long name is cut short on its one line; the badges and pictures always show.
 struct LineHead: View {
-    @EnvironmentObject var model: RadioModel
+    /// Read, never watched: the line it heads draws again as its look changes (`RowLook`).
+    private var model: RadioModel { RadioModel.shared }
     let m: ChatMessage
     var size: CGFloat = 13
     var weight: Font.Weight = .semibold
@@ -89,7 +90,8 @@ struct LineHead: View {
     /// computer's picture. On a short line the team's name is cut first, then the agent's; the badge and the
     /// picture always show.
     struct Who: View {
-        @EnvironmentObject var model: RadioModel
+        /// Read, never watched: the line it heads draws again as its look changes (`RowLook`).
+        private var model: RadioModel { RadioModel.shared }
         let who: ChatWho
         let size: CGFloat
         let weight: Font.Weight

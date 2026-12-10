@@ -406,6 +406,10 @@ import AppKit
     private var pulled = false
     private var keptBack = false
     func holdForPull(_ on: Bool) {
+        #if DEBUG
+        // development only: `-airband.devNoHold YES` draws every change during a pull, to measure it without the hold
+        if Dev.flag("devNoHold") { return }
+        #endif
         pulled = on
         if !on, keptBack {
             keptBack = false
