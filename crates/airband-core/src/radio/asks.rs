@@ -201,6 +201,10 @@ pub struct NewProject {
     /// default. Added within `airband.radio/9`: an older tower leaves it out, and starts it with the tool's own.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub settings: std::collections::BTreeMap<String, Option<String>>,
+    /// The account its first agent starts signed in as, as `Launch::account` says. Added within
+    /// `airband.radio/9`: an older tower leaves it out and starts it as the one in use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 /// What `POST team/rename` answers: the name the team now has, as the tower writes it.

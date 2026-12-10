@@ -451,7 +451,7 @@ impl Desk {
             return Err(crate::choices::told("Say yes to letting it run everything without asking first."));
         }
         let picks = settings.into_iter().map(|p| (p.id, p.value)).collect();
-        let ask = airband_core::radio::NewProject { name: if folder.make { folder.name } else { name }, folder: folder.path, make: folder.make, tool: Some(tool), settings: picks };
+        let ask = airband_core::radio::NewProject { name: if folder.make { folder.name } else { name }, folder: folder.path, make: folder.make, tool: Some(tool), settings: picks, account: None };
         let made = room_id(&station, &radio.new_agent_in(&ask)?);
         {
             let mut state = self.shared.state.lock().unwrap();
@@ -524,7 +524,7 @@ impl Desk {
     /// of his defaults, as for [`Desk::new_agent_set`]. Blocks: call it off the main thread.
     pub fn new_team_set(&self, computer: Option<String>, name: String, folder: String, make: bool, tool: Option<String>, settings: HashMap<String, String>) -> Result<String, RadioError> {
         let (radio, station) = self.station_of(computer.map(StationId::new).as_ref())?;
-        let ask = airband_core::radio::NewProject { name, folder, make, tool: tool.filter(|t| !t.is_empty()), settings: picked(settings) };
+        let ask = airband_core::radio::NewProject { name, folder, make, tool: tool.filter(|t| !t.is_empty()), settings: picked(settings), account: None };
         let room = room_id(&station, &radio.new_agent_in(&ask)?);
         // a team it already had for that folder is listed by its project's room: that one, as the list has it
         let room = {
