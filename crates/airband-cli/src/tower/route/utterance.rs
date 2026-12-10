@@ -47,6 +47,9 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
     if let Some(reply) = leave(app, radio, text, said).await {
         return reply;
     }
+    if let Some(reply) = screen_menu(app, text, said).await {
+        return reply;
+    }
     // files that came with his words: where each is on this computer, for whoever the words go to, and the
     // pictures to show beside them in the chat
     let (files, shown_files) = match app.attachments.describe(&said.attachments).await {
@@ -134,6 +137,44 @@ fn button_words(act: Option<&Act>) -> Option<&'static str> {
 /// An answer to a request for permission goes back to the harness that asked, not to the agent as a message. The
 /// buttons say yes or no outright. Anything else he says to a request for leave is read by a model, and only a
 /// plain yes allows it; if his words do not settle it, nothing is decided. `None` when this was not about leave.
+/// His answer to a menu read off an agent's screen (`loops::not_taken_in`): his choice picked there. Words that
+/// are none of its choices go nowhere: what it shows takes nothing else.
+async fn screen_menu(app: &Arc<App>, text: &str, said: &airband_core::radio::Utterance) -> Option<Reply> {
+    let re = said.re.as_ref()?.as_str().to_string();
+    let (agent_id, at, options, agent) = {
+        let inner = app.read();
+        let (agent_id, at) = inner.screen_menus.get(&re)?.clone();
+        let options = inner.entry(&re).map(|e| e.options.clone()).unwrap_or_default();
+        let agent = inner.find(&agent_id).map(|s| s.agent.clone());
+        (agent_id, at, options, agent)
+    };
+    let Some(screen) = agent.as_ref().and_then(crate::screen::of) else {
+        app.change().screen_menus.remove(&re);
+        return Some(say(Say::NotRunning.said()));
+    };
+    let Some(to) = options.iter().position(|o| o.eq_ignore_ascii_case(text.trim())) else {
+        return Some(say(format!("Pick one of its choices: {}.", options.join(", "))));
+    };
+    let picked = tokio::task::spawn_blocking(move || crate::screen::pick(&screen, at, to)).await.map_err(|e| e.to_string()).and_then(|r| r);
+    match picked {
+        Ok(()) => {
+            let mut inner = app.change();
+            inner.screen_menus.remove(&re);
+            inner.dismiss(&re);
+            if let Some(s) = inner.session(&agent_id) {
+                s.waiting = false;
+            }
+            inner.tell();
+            log(format!("{}: his choice picked on its screen", short_id(&agent_id)));
+            Some(say(format!("Picked \"{}\" on its screen.", options[to])))
+        }
+        Err(why) => {
+            log(format!("{}: his choice could not be picked on its screen: {why}", short_id(&agent_id)));
+            Some(say("That choice couldn't be made on its screen. Check the computer it's on.".into()))
+        }
+    }
+}
+
 async fn leave(app: &Arc<App>, radio: &str, text: &str, said: &airband_core::radio::Utterance) -> Option<Reply> {
     let re = said.re.as_deref();
     let over = || Reply { came: airband_core::radio::Came::RequestOver, ..say(airband_core::radio::rules::REQUEST_OVER.into()) };
@@ -505,6 +546,79 @@ mod tests {
         assert_eq!(reply.effect.as_deref(), Some(&Effect::Sent { to: vec!["a".into()] }));
         let line = app.read().entry("u1").map(|e| e.line());
         assert_eq!(line.as_deref(), Some("Poked shop"), "his line is not the radio's");
+    }
+
+    /// His words reach an agent waiting between turns and nothing is heard from it: something on its screen
+    /// holds it, and he is told so once, in a line that waits on him. One heard from after is let be.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_agent_that_does_not_take_in_his_words_is_said_to_be_held_by_its_screen_once() {
+        let ways = Arc::new(crate::tower::edges::deliver::FakeWays::default());
+        let app = crate::tower::http::tests::app_on("not-taken-in", serde_json::json!({}), Arc::new(crate::tower::edges::procs::FakeProcs::ending_after(Some(0))), Some(ways.clone()));
+        for id in ["a", "b"] {
+            let mut inner = app.change();
+            let a = airband_core::agent::Agent { cwd: Some(format!("/x/{id}")), deliver: Some(airband_core::agent::Deliver::Command { argv: vec!["never-run".into()] }), ..crate::adapters::agent_with(id, "test") };
+            inner.check_in(&a).unwrap();
+            let s = inner.session(id).unwrap();
+            (s.waiting, s.hooked) = (true, true);
+        }
+        let said = airband_core::radio::Utterance { text: "go on".into(), id: "u1".into(), to: vec!["a".into(), "b".into()], ..Default::default() };
+        on_utterance(&app, "radio", "go on", &said).await;
+        let handed = app.read().find("a").unwrap().handed_at;
+        assert!(handed > 0, "handed to it while it waited");
+        // not long enough yet
+        crate::tower::loops::not_taken_in(&app).await;
+        assert!(!app.read().log.iter().any(|e| e.full == crate::tower::loops::NOT_TAKEN_IN));
+        // b was heard from; a was not, and the time is up
+        {
+            let mut inner = app.change();
+            for id in ["a", "b"] {
+                inner.session(id).unwrap().handed_at = handed - 60_000;
+            }
+            inner.session("b").unwrap().active_at = handed;
+        }
+        crate::tower::loops::not_taken_in(&app).await;
+        let told: Vec<(Option<String>, Option<Kind>)> = app.read().log.iter().filter(|e| e.full == crate::tower::loops::NOT_TAKEN_IN).map(|e| (e.agent.clone(), e.kind)).collect();
+        assert_eq!(told, [(Some("a".to_string()), Some(Kind::Stalled))]);
+        let state = { let inner = app.read(); let open = inner.open_ids(); inner.state_of(inner.find("a").unwrap(), &open) };
+        assert_eq!(state, AgentState::Stalled);
+        // said once
+        crate::tower::loops::not_taken_in(&app).await;
+        assert_eq!(app.read().log.iter().filter(|e| e.full == crate::tower::loops::NOT_TAKEN_IN).count(), 1);
+    }
+
+    /// A turn that fails leaves a menu on the agent's screen, here a tmux pane: he is put the menu with its
+    /// choices, and his tap picks his choice there. Left out where tmux is not installed.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_menu_left_on_its_screen_after_a_failed_turn_is_put_to_him_and_his_pick_made_there() {
+        let Some(pane) = crate::screen::tmux_menu::Pane::start("tower") else { return };
+        let app = crate::tower::http::tests::app("screen-menu");
+        {
+            let mut inner = app.change();
+            let a = airband_core::agent::Agent { cwd: Some("/x/shop".into()), deliver: Some(airband_core::agent::Deliver::Keys { terminal: "tmux".into(), pane: pane.name.clone() }), ..crate::adapters::agent_with("a", "test") };
+            inner.check_in(&a).unwrap();
+        }
+        let agent = app.read().find("a").unwrap().agent.clone();
+        crate::tower::intake::on_event(&app, airband_core::agent::AgentEvent::new(agent, airband_core::agent::Event::Stopped { why: Some("limit".into()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None, resets: None })).unwrap();
+        // looked at once its tool has had a moment to draw it
+        app.change().session("a").unwrap().look_at_screen = 1;
+        let mut line = None;
+        for _ in 0..50 {
+            crate::tower::loops::screens_looked_at(&app).await;
+            line = app.read().log.iter().find(|e| e.full.starts_with("Waiting on its screen")).map(|e| (e.id.clone(), e.full.clone(), e.options.clone()));
+            if line.is_some() {
+                break;
+            }
+            app.change().session("a").unwrap().look_at_screen = 1;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let (id, full, options) = line.expect("the menu put to him");
+        assert_eq!(full, "Waiting on its screen: You have hit your limit");
+        assert_eq!(options, ["Stop and wait", "Switch to extra usage", "Upgrade"]);
+        let said = airband_core::radio::Utterance { text: "Switch to extra usage".into(), id: "u1".into(), re: Some(airband_core::ids::MessageId::new(id)), ..Default::default() };
+        let reply = on_utterance(&app, "radio", "Switch to extra usage", &said).await;
+        assert_eq!(reply.say, "Picked \"Switch to extra usage\" on its screen.");
+        assert_eq!(pane.picked().as_deref(), Some("Switch to extra usage"));
     }
 
     #[tokio::test]

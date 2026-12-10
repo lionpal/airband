@@ -201,6 +201,10 @@ pub struct NewProject {
     /// default. Added within `airband.radio/9`: an older tower leaves it out, and starts it with the tool's own.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub settings: std::collections::BTreeMap<String, Option<String>>,
+    /// The account its first agent starts signed in as, as `Launch::account` says. Added within
+    /// `airband.radio/9`: an older tower leaves it out and starts it as the one in use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 /// What `POST team/rename` answers: the name the team now has, as the tower writes it.
@@ -634,6 +638,21 @@ impl std::fmt::Debug for SummaryBrief {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SummaryBrief").field("his", &self.text.is_some()).finish()
     }
+}
+
+/// `POST resume`: whether the chats open in his terminals when this computer restarts come back after, run by
+/// airband (`airband resume`). `on` sets it; left out, nothing changes. Answered with [`ResumeHere`]. Added within
+/// `airband.radio/9`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResumeChats {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<bool>,
+}
+
+/// Whether this computer brings back the chats in his terminals after it restarts, as it now stands.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResumeHere {
+    pub on: bool,
 }
 
 /// `POST for-phone`: whether each new agent session on this computer is told, as it starts, that he reads it on

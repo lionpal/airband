@@ -22,7 +22,7 @@ extension RadioModel {
     /// Start an agent in a folder on a computer: in the team that works there, or a new one of this name.
     /// Calls back with the team's room id ([`DeskRoom.id`]), or with what is wrong.
     func newTeam(_ name: String, on computer: String, folder: String, make: Bool, tool: String?, settings: [String: String] = [:], done: @escaping (String?, String?) -> Void) {
-        ask("The agent did not start.", { try self.desk.newTeamSet(computer: computer, name: name, folder: folder, make: make, tool: tool, settings: settings) }, then: done)
+        ask("The chat did not start.", { try self.desk.newTeamSet(computer: computer, name: name, folder: folder, make: make, tool: tool, settings: settings) }, then: done)
     }
 
     /// The ways a new chat can start on a computer: each of its accounts, grouped by tool, then each tool it has no
@@ -155,7 +155,7 @@ extension RadioModel {
     /// to pass nothing); a setting left out has his default.
     func startAgent(in room: String, on computer: String, tool: CodingTool?, settings: [String: String] = [:], done: @escaping (String?) -> Void) {
         let tool = tool ?? onlyTool
-        ask("The agent did not start.", { try self.desk.newAgentSetOn(room: room, computer: computer, tool: tool, settings: settings) }) { _, wrong in done(wrong) }
+        ask("The chat did not start.", { try self.desk.newAgentSetOn(room: room, computer: computer, tool: tool, settings: settings) }) { _, wrong in done(wrong) }
     }
 
     /// The coding tools he uses, as the catalogue describes them, the one he uses most first.

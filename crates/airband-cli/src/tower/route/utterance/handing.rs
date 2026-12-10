@@ -147,6 +147,13 @@ pub(super) fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_i
             continue;
         }
         if let Some(s) = inner.session(&id) {
+            // one waiting between turns starts one on his words at once, unless something on its screen holds it
+            // (`Inner::not_taking_in`); one the tower runs has no screen, and one his words wait for has them later
+            // one whose tool tells nothing, by hooks or a record, could never be heard from, and is not looked at
+            let heard = s.hooked || crate::adapters::has_record(&s.agent.harness);
+            if s.waiting && heard && s.agent.deliver != Some(Deliver::Held) && !queued.contains(&id) {
+                s.handed_at = now_ms();
+            }
             s.waiting = false;
         }
         inner.no_longer_waiting(&id);

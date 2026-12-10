@@ -147,15 +147,17 @@ async fn a_changed_file_runs_as_it_was_until_he_allows_it_and_one_that_does_not_
 #[tokio::test(flavor = "multi_thread")]
 async fn a_gate_that_finds_nothing_wakes_nobody_and_one_that_fails_tells_him() {
     let (app, ways) = tower("engine-gate", serde_json::json!({}));
-    let callsign = agent(&app, "a2");
+    // each on an agent of its own: one woken is busy, and a run of a busy agent is skipped before its gate looks,
+    // so on one agent which of them ran would hang on the order their gates ended in
+    let (quiet, wakes, broken) = (agent(&app, "a2"), agent(&app, "a3"), agent(&app, "a4"));
     let soon = jiff::Timestamp::now().checked_sub(jiff::SignedDuration::from_secs(5)).unwrap().to_string();
     let at = |gate: &str| format!("[[when]]\nat = \"{soon}\"\ngate = \"{gate}\"\n");
-    write(&app, "agents/quiet.md", &file("quiet", &callsign, &at("exit 1"), "Q")).await;
+    write(&app, "agents/quiet.md", &file("quiet", &quiet, &at("exit 1"), "Q")).await;
     answer_card(&app, permit::ALLOW, Some(true));
     // the gate runs in the system's shell: cmd on Windows, where `;` does not end a command and `&` does
-    write(&app, "agents/wakes.md", &file("wakes", &callsign, &at(if cfg!(windows) { "echo three new& exit 0" } else { "echo three new; exit 0" }), "W")).await;
+    write(&app, "agents/wakes.md", &file("wakes", &wakes, &at(if cfg!(windows) { "echo three new& exit 0" } else { "echo three new; exit 0" }), "W")).await;
     answer_card(&app, permit::ALLOW, Some(true));
-    write(&app, "agents/broken.md", &file("broken", &callsign, &at(if cfg!(windows) { "echo nope>&2& exit 3" } else { "echo nope >&2; exit 3" }), "B")).await;
+    write(&app, "agents/broken.md", &file("broken", &broken, &at(if cfg!(windows) { "echo nope>&2& exit 3" } else { "echo nope >&2; exit 3" }), "B")).await;
     answer_card(&app, permit::ALLOW, Some(true));
     for name in ["quiet", "wakes", "broken"] {
         until_state(&app, name, AgentState::Here).await;

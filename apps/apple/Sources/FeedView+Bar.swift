@@ -535,7 +535,7 @@ extension FeedView {
             }
             Spacer(minLength: 0)
             Button {
-                showQuick = false
+                withAnimation(.snappy(duration: 0.3)) { showQuick = false }
                 // what he typed waits in the box: what he said goes after it, and all of it is sent once his
                 // words are made out
                 if model.listening && !draft.isBlank { sendWhenInBox = true; model.recordToKeyboard() } else { Task { await model.talk() } }

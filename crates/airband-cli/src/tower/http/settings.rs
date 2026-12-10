@@ -43,6 +43,16 @@ pub(super) async fn summary_brief(State(app): State<Arc<App>>, Sent(said): Sent<
     done()
 }
 
+/// A radio says whether the chats in his terminals come back after this computer restarts, or only asks: kept in
+/// this computer's settings, as `airband resume` keeps it, and answered with how it stands.
+pub(super) async fn resume_chats(State(app): State<Arc<App>>, Sent(said): Sent<at::Resume>) -> Answer<at::Resume> {
+    if let Some(on) = said.on {
+        app.settings.change(|cfg| cfg.resume_terminal_chats = on).map_err(no)?;
+        log(format!("bringing back terminal chats after a restart: {}", if on { "on" } else { "off" }));
+    }
+    Ok(Json(airband_core::radio::ResumeHere { on: app.cfg().resume_terminal_chats }))
+}
+
 /// A radio says his defaults for new agents as it holds them: the newer of each is kept here, and this computer
 /// answers with what it holds, the settings of each tool it starts, and where a new agent of the team it names
 /// would work (`defaults`).

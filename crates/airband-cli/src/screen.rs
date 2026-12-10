@@ -1,0 +1,377 @@
+//! What an agent's terminal shows, for a menu its tool put up that no hook tells of (a choice after a usage
+//! limit, a question about the account it is signed in to): read off the screen, so he can be shown it and
+//! answer it on his phone, and answered there by moving to his choice and pressing Enter.
+//!
+//! A screen is reached two ways: a tmux pane the agent said it is in (`Deliver::Keys`), and on Windows the
+//! console of the agent's process, which a helper attaches to (`airband screen`): the tower never attaches to a
+//! console itself, as a process has at most one. A terminal app on a Mac is never read: that would make macOS
+//! ask him about it.
+use airband_core::agent::{Agent, Deliver};
+
+/// A menu on a screen: what it asks, its choices in order, and which of them is picked now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Menu {
+    pub(crate) question: String,
+    pub(crate) options: Vec<String>,
+    pub(crate) at: usize,
+}
+
+/// How many lines a menu's choices may be spread over (a choice can have a line under it saying more), and the
+/// most choices one has.
+const MENU_LINES: usize = 16;
+const MOST: usize = 9;
+
+/// A line as its words: without the box a tool draws around a dialog, and without spaces at either end.
+fn bare(line: &str) -> &str {
+    line.trim_matches(|c: char| c.is_whitespace() || "│┃║|╭╮╰╯─━".contains(c))
+}
+
+/// A choice in a menu: its number, its words, and whether it is the one picked now (marked by a pointer).
+fn choice(line: &str) -> Option<(usize, String, bool)> {
+    let line = bare(line);
+    let (picked, rest) = match line.strip_prefix(['❯', '>', '›', '▶', '→']) {
+        Some(rest) => (true, rest.trim_start()),
+        None => (false, line),
+    };
+    let digits = rest.find(|c: char| !c.is_ascii_digit()).filter(|&n| n > 0)?;
+    let n: usize = rest[..digits].parse().ok()?;
+    let words = rest[digits..].strip_prefix(['.', ')'])?.trim();
+    (!words.is_empty()).then(|| (n, words.to_string(), picked))
+}
+
+/// The last menu on these lines: choices numbered 1, 2, ... in order, two at least, with the line above the first
+/// as what it asks. None when there is none.
+pub(crate) fn menu_in(lines: &[String]) -> Option<Menu> {
+    let firsts: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| choice(l).is_some_and(|(n, _, _)| n == 1)).map(|(i, _)| i).collect();
+    for &first in firsts.iter().rev() {
+        let (mut options, mut at) = (Vec::new(), 0);
+        for line in lines.iter().skip(first).take(MENU_LINES) {
+            match choice(line) {
+                Some((n, words, picked)) if n == options.len() + 1 && options.len() < MOST => {
+                    if picked {
+                        at = options.len();
+                    }
+                    options.push(words);
+                }
+                // a line under a choice that says more of it, or space between them
+                Some(_) => break,
+                None => {}
+            }
+        }
+        if options.len() < 2 {
+            continue;
+        }
+        let question = lines[..first].iter().rev().map(|l| bare(l)).find(|l| !l.is_empty()).unwrap_or_default().to_string();
+        return Some(Menu { question, options, at });
+    }
+    None
+}
+
+/// Where an agent's screen can be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Screen {
+    Tmux(String),
+    /// The console of this process, on Windows.
+    Console(u32),
+}
+
+/// The screen of an agent that can be read: the tmux pane it said it is in, or on Windows its process's console.
+pub(crate) fn of(agent: &Agent) -> Option<Screen> {
+    match &agent.deliver {
+        Some(Deliver::Keys { terminal, pane }) if terminal == "tmux" => Some(Screen::Tmux(pane.clone())),
+        Some(Deliver::Held) => None,
+        _ if cfg!(windows) => agent.pid.map(Screen::Console),
+        _ => None,
+    }
+}
+
+/// The menu on an agent's screen: nothing when it has no screen that can be read or none is on it, and why
+/// when its screen could not be read.
+pub(crate) fn menu_of(agent: &Agent) -> Result<Option<Menu>, String> {
+    let Some(screen) = of(agent) else { return Ok(None) };
+    read(&screen).map(|lines| menu_in(&lines))
+}
+
+/// The lines a screen shows now.
+pub(crate) fn read(screen: &Screen) -> Result<Vec<String>, String> {
+    let out = match screen {
+        Screen::Tmux(pane) => airband_io::child::command("tmux").args(["capture-pane", "-p", "-t", pane]).output(),
+        Screen::Console(pid) => helper().args(["read", &pid.to_string()]).output(),
+    }
+    .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(format!("reading it stopped with an error ({})", out.status));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect())
+}
+
+/// Move from the choice picked now (`from`) to the one he chose (`to`), and press Enter.
+pub(crate) fn pick(screen: &Screen, from: usize, to: usize) -> Result<(), String> {
+    let (key, times) = if to >= from { ("Down", to - from) } else { ("Up", from - to) };
+    let status = match screen {
+        Screen::Tmux(pane) => {
+            let mut keys = vec!["send-keys".to_string(), "-t".into(), pane.clone()];
+            keys.extend(std::iter::repeat_n(key.to_string(), times));
+            keys.push("Enter".into());
+            airband_io::child::command("tmux").args(&keys).status()
+        }
+        Screen::Console(pid) => helper().args(["pick", &pid.to_string(), key, &times.to_string()]).status(),
+    }
+    .map_err(|e| e.to_string())?;
+    if status.success() { Ok(()) } else { Err(format!("pressing the keys stopped with an error ({status})")) }
+}
+
+/// This program, as the helper that reaches a console.
+fn helper() -> std::process::Command {
+    let mut cmd = airband_io::child::command(std::env::current_exe().unwrap_or_else(|_| "airband".into()));
+    cmd.arg("screen");
+    cmd
+}
+
+/// `airband screen read <pid>`: print what the console of that process shows. `airband screen pick <pid>
+/// <Up|Down> <times>`: press that arrow so many times there, then Enter. Run by the tower, on Windows.
+pub(crate) fn command(args: &[String]) -> Result<(), String> {
+    let pid = |s: Option<&String>| s.and_then(|p| p.parse::<u32>().ok()).ok_or("which process? airband screen read <pid>");
+    match args.first().map(String::as_str) {
+        Some("read") => console::read(pid(args.get(1))?).map(|lines| lines.iter().for_each(|l| println!("{l}"))),
+        Some("pick") => {
+            let down = match args.get(2).map(String::as_str) {
+                Some("Down") => true,
+                Some("Up") => false,
+                _ => return Err("Up or Down?".into()),
+            };
+            let times = args.get(3).and_then(|t| t.parse::<usize>().ok()).ok_or("how many times?")?;
+            console::pick(pid(args.get(1))?, down, times)
+        }
+        _ => Err("airband screen read <pid> | pick <pid> <Up|Down> <times>".into()),
+    }
+}
+
+#[cfg(not(windows))]
+mod console {
+    pub(super) fn read(_: u32) -> Result<Vec<String>, String> {
+        Err("a console is read only on Windows".into())
+    }
+    pub(super) fn pick(_: u32, _: bool, _: usize) -> Result<(), String> {
+        Err("a console is reached only on Windows".into())
+    }
+}
+
+/// The console a process is attached to, reached by attaching this one to it: its visible lines read, and keys
+/// put in its input as if typed.
+#[cfg(windows)]
+mod console {
+    use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
+    use windows_sys::Win32::System::Console::{AttachConsole, CONSOLE_SCREEN_BUFFER_INFO, COORD, ENHANCED_KEY, FreeConsole, GetConsoleScreenBufferInfo, INPUT_RECORD, INPUT_RECORD_0, KEY_EVENT, KEY_EVENT_RECORD, KEY_EVENT_RECORD_0, ReadConsoleOutputCharacterW, WriteConsoleInputW};
+
+    /// This process attached to the console of `pid`, and one of that console's buffers opened.
+    struct Opened(HANDLE);
+    impl Drop for Opened {
+        fn drop(&mut self) {
+            // SAFETY: a handle this opened and has not closed
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+    fn opened(pid: u32, buffer: &str) -> Result<Opened, String> {
+        // SAFETY: plain calls with no pointers; one console at a time, so this process's own is let go first
+        let attached = unsafe {
+            FreeConsole();
+            AttachConsole(pid)
+        };
+        if attached == 0 {
+            return Err(format!("could not reach the console of process {pid}: {}", std::io::Error::last_os_error()));
+        }
+        let name: Vec<u16> = buffer.encode_utf16().chain(Some(0)).collect();
+        // SAFETY: name is a NUL-ended wide string; the handle given is closed when dropped
+        let h = unsafe { CreateFileW(name.as_ptr(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, std::ptr::null(), OPEN_EXISTING, 0, std::ptr::null_mut()) };
+        if h == INVALID_HANDLE_VALUE {
+            return Err(format!("could not open its {buffer}: {}", std::io::Error::last_os_error()));
+        }
+        Ok(Opened(h))
+    }
+
+    pub(super) fn read(pid: u32) -> Result<Vec<String>, String> {
+        let out = opened(pid, "CONOUT$")?;
+        // SAFETY: an all-zero CONSOLE_SCREEN_BUFFER_INFO is a valid value for the call to fill
+        let mut info: CONSOLE_SCREEN_BUFFER_INFO = unsafe { std::mem::zeroed() };
+        // SAFETY: out is an open console buffer, info is this call's to fill
+        if unsafe { GetConsoleScreenBufferInfo(out.0, &mut info) } == 0 {
+            return Err(format!("could not read its console: {}", std::io::Error::last_os_error()));
+        }
+        let w = info.srWindow;
+        let width = (w.Right - w.Left + 1).max(0) as usize;
+        let mut lines = Vec::new();
+        for y in w.Top..=w.Bottom {
+            let mut row = vec![0u16; width];
+            let mut got = 0u32;
+            // SAFETY: row holds `width` characters, which is how many are asked for
+            if unsafe { ReadConsoleOutputCharacterW(out.0, row.as_mut_ptr(), width as u32, COORD { X: w.Left, Y: y }, &mut got) } == 0 {
+                return Err(format!("could not read its console: {}", std::io::Error::last_os_error()));
+            }
+            row.truncate(got as usize);
+            lines.push(String::from_utf16_lossy(&row).trim_end().to_string());
+        }
+        Ok(lines)
+    }
+
+    /// One key, down then up, as its virtual key, its scan code, the character it types, and whether it is one of
+    /// the keys apart from the typing ones (the arrows).
+    fn key(vk: u16, scan: u16, ch: u16, enhanced: bool) -> [INPUT_RECORD; 2] {
+        let one = |down: bool| INPUT_RECORD {
+            EventType: KEY_EVENT as u16,
+            Event: INPUT_RECORD_0 { KeyEvent: KEY_EVENT_RECORD { bKeyDown: i32::from(down), wRepeatCount: 1, wVirtualKeyCode: vk, wVirtualScanCode: scan, uChar: KEY_EVENT_RECORD_0 { UnicodeChar: ch }, dwControlKeyState: if enhanced { ENHANCED_KEY } else { 0 } } },
+        };
+        [one(true), one(false)]
+    }
+
+    pub(super) fn pick(pid: u32, down: bool, times: usize) -> Result<(), String> {
+        let input = opened(pid, "CONIN$")?;
+        let arrow = if down { key(0x28, 0x50, 0, true) } else { key(0x26, 0x48, 0, true) };
+        let mut keys: Vec<INPUT_RECORD> = std::iter::repeat_n(arrow, times).flatten().collect();
+        keys.extend(key(0x0D, 0x1C, u16::from(b'\r'), false));
+        let mut put = 0u32;
+        // SAFETY: keys holds keys.len() records, which is how many are written
+        if unsafe { WriteConsoleInputW(input.0, keys.as_ptr(), keys.len() as u32, &mut put) } == 0 {
+            return Err(format!("could not press keys in its console: {}", std::io::Error::last_os_error()));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lines(text: &str) -> Vec<String> {
+        text.lines().map(str::to_string).collect()
+    }
+
+    /// A menu as a coding tool draws one, in a box, with a pointer at the choice picked now and a line under one
+    /// that says more: what it asks, each choice by its words, and where the pointer is.
+    #[test]
+    fn a_menu_in_a_box_is_read_with_what_it_asks_and_where_the_pointer_is() {
+        let screen = lines(
+            "> earlier work\n\
+             ╭──────────────────────────────────────────╮\n\
+             │ You've hit your limit · resets 3pm       │\n\
+             │                                          │\n\
+             │   1. Stop and wait for limit to reset    │\n\
+             │ ❯ 2. Switch to extra usage               │\n\
+             │      Pay as you go for usage past it     │\n\
+             │   3. Upgrade your plan                   │\n\
+             ╰──────────────────────────────────────────╯\n",
+        );
+        let menu = menu_in(&screen).unwrap();
+        assert_eq!(menu.question, "You've hit your limit · resets 3pm");
+        assert_eq!(menu.options, ["Stop and wait for limit to reset", "Switch to extra usage", "Upgrade your plan"]);
+        assert_eq!(menu.at, 1);
+    }
+
+    /// Numbers in what an agent wrote are not a menu, and only the last menu on the screen is read.
+    #[test]
+    fn a_numbered_list_in_its_words_is_not_taken_for_the_menu_below_it() {
+        let screen = lines(
+            "Steps:\n\
+             1. one\n\
+             The account changed. Continue?\n\
+             ❯ 1. Yes\n\
+               2. No, exit\n",
+        );
+        let menu = menu_in(&screen).unwrap();
+        assert_eq!((menu.question.as_str(), menu.options.len(), menu.at), ("The account changed. Continue?", 2, 0));
+        assert!(menu_in(&lines("1. only one\nand words")).is_none(), "one choice is no menu");
+        assert!(menu_in(&lines("nothing here")).is_none());
+    }
+
+    /// A menu in a real tmux pane, of a server of the test's own: read off its screen, and his choice picked by
+    /// moving to it and pressing Enter. Left out where tmux is not installed.
+    #[cfg(unix)]
+    #[test]
+    fn a_menu_in_a_tmux_pane_is_read_and_answered() {
+        let Some(pane) = tmux_menu::Pane::start("read") else { return };
+        let screen = Screen::Tmux(pane.name.clone());
+        let mut menu = None;
+        for _ in 0..50 {
+            menu = read(&screen).ok().and_then(|l| menu_in(&l));
+            if menu.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let menu = menu.expect("the menu on its screen");
+        assert_eq!((menu.question.as_str(), menu.options.len(), menu.at), ("You have hit your limit", 3, 0));
+        pick(&screen, menu.at, 1).unwrap();
+        assert_eq!(pane.picked().as_deref(), Some("Switch to extra usage"));
+    }
+
+    /// An agent the tower runs has no screen; one in a tmux pane has that pane.
+    #[test]
+    fn the_screen_of_an_agent_is_its_tmux_pane_and_one_the_tower_runs_has_none() {
+        let tmux = Agent { deliver: Some(Deliver::Keys { terminal: "tmux".into(), pane: "%3".into() }), ..crate::adapters::agent_with("a", "test") };
+        assert_eq!(of(&tmux), Some(Screen::Tmux("%3".into())));
+        let held = Agent { deliver: Some(Deliver::Held), pid: Some(7), ..crate::adapters::agent_with("b", "test") };
+        assert_eq!(of(&held), None);
+    }
+}
+
+/// A tmux server of a test's own with one pane in it showing a menu that moves with the arrow keys and writes,
+/// on Enter, which choice it was on. One at a time: tmux is told where its server is through the environment.
+#[cfg(all(test, unix))]
+pub(crate) mod tmux_menu {
+    use std::path::PathBuf;
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    pub(crate) struct Pane {
+        pub(crate) name: String,
+        dir: PathBuf,
+        _one: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Pane {
+        /// Started, or nothing where tmux or python3 is not installed.
+        pub(crate) fn start(name: &str) -> Option<Pane> {
+            if airband_io::child::command("tmux").arg("-V").output().is_err() || airband_io::child::command("python3").arg("-V").output().is_err() {
+                return None;
+            }
+            let one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+            let dir = std::env::temp_dir().join(format!("airband-screen-{name}-{}", std::process::id()));
+            airband_io::files::remove_folder(&dir).ok();
+            airband_io::files::make_folder(&dir).unwrap();
+            // a server in a folder of the test's own, never his: run from inside his tmux, `TMUX` would name his
+            // SAFETY: only tmux reads them, and only these tests start tmux, one at a time
+            unsafe {
+                std::env::remove_var("TMUX");
+                std::env::set_var("TMUX_TMPDIR", &dir);
+            }
+            let script = format!(
+                "import sys,tty\nopts=['Stop and wait','Switch to extra usage','Upgrade']\nat=0\n\
+def draw():\n print('\\x1b[2J\\x1b[H', end='')\n print('You have hit your limit')\n for i,o in enumerate(opts): print(('> ' if i==at else '  ')+str(i+1)+'. '+o)\n sys.stdout.flush()\n\
+tty.setraw(0)\ndraw()\nwhile True:\n c=sys.stdin.read(1)\n if c=='\\x1b':\n  sys.stdin.read(1); d=sys.stdin.read(1)\n  at=min(at+1,2) if d=='B' else max(at-1,0)\n  draw()\n elif c in '\\r\\n':\n  open({:?},'w').write(opts[at]); break\n",
+                dir.join("picked").display().to_string()
+            );
+            airband_io::files::write_atomic(&dir.join("menu.py"), script.as_bytes()).unwrap();
+            let started = airband_io::child::command("tmux").args(["new-session", "-d", "-s", name, "-x", "80", "-y", "20", "python3", &dir.join("menu.py").display().to_string()]).status().unwrap();
+            assert!(started.success());
+            Some(Pane { name: name.to_string(), dir, _one: one })
+        }
+
+        /// The choice the menu was on when Enter was pressed, once it has written it.
+        pub(crate) fn picked(&self) -> Option<String> {
+            for _ in 0..50 {
+                if let Some(got) = airband_io::files::read_text(&self.dir.join("picked")).ok().flatten().filter(|t| !t.is_empty()) {
+                    return Some(got);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            None
+        }
+    }
+
+    impl Drop for Pane {
+        fn drop(&mut self) {
+            airband_io::child::command("tmux").arg("kill-server").status().ok();
+            airband_io::files::remove_folder(&self.dir).ok();
+        }
+    }
+}
