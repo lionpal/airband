@@ -404,7 +404,7 @@ struct FeedView: View {
             ScrollView {
                 // At most FEED_SHOWN (80) messages: laid out whole, so every height is known and nothing is guessed
                 // and corrected on screen, which is what made the chat jump
-                FeedRows(ticker: ticker, openLive: { showLive(true) }).equatable().scrollTargetLayout().readable()
+                FeedRows(ticker: ticker, wholeAtOnce: places[chosen] != nil, openLive: { showLive(true) }).equatable().scrollTargetLayout().readable()
             }
             // back in a chat he had scrolled back in: where he was, from the first frame
             .scrollPosition(id: Binding(get: { places[chosen] }, set: { id in if scrolling || !atEnd { places[chosen] = id } }), anchor: .top)
@@ -890,9 +890,17 @@ struct ChatRoom: PreferenceKey {
 /// so the chat around it moving or being drawn again (a swipe back, the bar changing) does not go through every
 /// line; what the chat holds changing still does, through the model.
 private struct FeedRows: View, Equatable {
-    nonisolated static func == (a: FeedRows, b: FeedRows) -> Bool { a.ticker === b.ticker }
+    nonisolated static func == (a: FeedRows, b: FeedRows) -> Bool { a.ticker === b.ticker && a.wholeAtOnce == b.wholeAtOnce }
     @EnvironmentObject var model: RadioModel
     let ticker: Ticker
+    /// The chat opens where he had scrolled back to, somewhere among its older lines: all of it is laid out at once.
+    let wholeAtOnce: Bool
+    /// A chat opening at its end lays out its newest lines first, the screenful he sees, and the rest above them
+    /// a moment later, where it is out of sight: laying out a whole chat in the frame it opens in (everyone's, as
+    /// a swipe back lands on it) held that frame up a fifth of a second. Each chat is a view of its own (`.id`),
+    /// so each opens this way.
+    @State private var whole = false
+    private static let first = 16
     /// A tap on the line of who is at work slides up the live panel.
     let openLive: () -> Void
     @Environment(\.accessibilityReduceMotion) private var still
@@ -916,10 +924,10 @@ private struct FeedRows: View, Equatable {
         let following = following
         VStack(alignment: .leading, spacing: 14) {
             // an agent's chat opens on its card: who it is, what it does, how it is doing
-            if let only = model.only, let shown = model.card(of: only), !shown.card.name.isEmpty {
+            if whole || wholeAtOnce, let only = model.only, let shown = model.card(of: only), !shown.card.name.isEmpty {
                 AgentIDCard(card: shown.card, colour: shown.colour, state: AgentIDCard.state(shown.state)).padding(.bottom, 4)
             }
-            ForEach(model.view.feed, id: \.id) { m in
+            ForEach(whole || wholeAtOnce ? model.view.feed : Array(model.view.feed.suffix(Self.first)), id: \.id) { m in
                 Group {
                     if m.his {
                         Mine(m: m, follows: following.contains(m.id)).padding(.top, following.contains(m.id) ? -9 : 0)
@@ -950,6 +958,14 @@ private struct FeedRows: View, Equatable {
             Color.clear.frame(height: 1).id("end")
         }
         .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 10)
+        // the older lines, once the newest are on screen: the chat holds its end where it is as they come in above
+        .task {
+            guard !whole, !wholeAtOnce else { return }
+            try? await Task.sleep(for: .milliseconds(60))
+            var now = Transaction()
+            now.disablesAnimations = true
+            withTransaction(now) { whole = true }
+        }
         // what comes and goes moves into place rather than popping
         // a line that arrives: quick, and easing out; none of it with Reduce Motion on
         .animation(still ? nil : .easeOut(duration: 0.18), value: model.view.feed.map(\.id))
