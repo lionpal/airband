@@ -909,7 +909,7 @@ mod tests {
         assert!(why.contains("weaker form") && why.contains("copy of airband's folder"), "{why}");
         #[cfg(target_os = "linux")]
         {
-            assert!(why.contains("Secret Service"), "{why}");
+            assert!(why.contains("login keyring") && why.contains("systemd"), "{why}");
             assert!(!held::bus_named(None, None));
             assert!(!held::bus_named(Some("".into()), Some(dir.clone().into_os_string())), "a runtime folder with no bus in it");
             assert!(held::bus_named(Some("unix:path=/run/user/1000/bus".into()), None));
