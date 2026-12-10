@@ -21,6 +21,8 @@ struct FeedView: View {
     /// was not always drawn (iOS kept showing what he sent, with the binding already empty: the button
     /// beside it said microphone).
     @State var boxMade = 0
+    /// He pressed send while talking, with words typed before: what he said is sent with them once it is made out.
+    @State var sendWhenInBox = false
     enum BoxSend: Equatable { case going, there, failed }
     /// The first run: shown once, until he has been through it.
     @State private var onboarding = !UserDefaults.standard.bool(forKey: "airband.onboarded")
