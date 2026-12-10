@@ -1,4 +1,5 @@
-// Start a new agent, as NewAgent.swift on the Mac: the computer, the coding tool, and the folder it works in. The
+// Start a new chat, as NewAgent.swift on the Mac: the computer, then its coding tools one row each with the account
+// each uses there now ("Claude Code · you@example.com"), the one he picked last chosen, and the folder it works in. The
 // folders his coding tools have lately had sessions in are offered first; any other folder on the computer is
 // reached by walking to it, in the same dialog. Under them, the tool's settings, from its catalog row as the core
 // gives them, with his defaults for new agents in place (Settings, "New agents"); what he changes here is for
@@ -30,6 +31,17 @@ sealed class NewAgentDialog
 
     string computer = "";
     string tool = "";
+    // the coding tools a chat can start with on that computer, each with its account in use, and the one picked
+    DeskChatStart[] starts = [];
+    string startPicked = "";
+    bool startsLoading;
+    /// The start he picked last, as the core names it ([`DeskChatStart.Id`]): kept beside the app's other data.
+    static string LastStartFile => Path.Combine(Radio.Folder, "new-chat-start.txt");
+    static string LastStart
+    {
+        get { try { return File.ReadAllText(LastStartFile).Trim(); } catch (Exception) { return ""; } }
+        set { try { File.WriteAllText(LastStartFile, value); } catch (Exception e) { Log.Line($"new chat: the pick was not kept: {e.GetType().Name}"); } }
+    }
     DeskRecent[] recent = [];
     string projects = "";
     string projectsShown = "";
@@ -87,7 +99,7 @@ sealed class NewAgentDialog
             {
                 if (card == null) { made.wrong = problem; made.Draw(); return; }
                 if (card.Computer is { } c && c != made.computer) { made.computer = c; made.Load(); }
-                if (card.Tool is { } t) made.tool = t;
+                if (card.Tool is { } t) { made.tool = t; made.PickTool(t); }
                 if (card.Folder is { } f) made.place = new Place(f.Path, f.Shown, Make: f.Make, Team: !f.Make, Name: f.Make ? f.Name : card.Team);
                 made.nameBox.Text = f2(card);
                 made.Settings();
@@ -176,8 +188,22 @@ sealed class NewAgentDialog
                 Draw();
             }));
         }
-        if (radio.OnlyTool == null)
+        if (starts.Length > 0 || startsLoading)
         {
+            // one row per coding tool there, with the account it uses now: the chat starts as that account
+            page.Children.Add(Label(W.CodingAgent));
+            var rows = new StackPanel { Spacing = 8 };
+            if (startsLoading && starts.Length == 0) rows.Children.Add(new ProgressRing { IsActive = true, Width = 24, Height = 24, Margin = new Thickness(0, 14, 0, 14) });
+            foreach (var s in starts)
+            {
+                var start = s;
+                rows.Children.Add(StartRow(start, start.Id == startPicked, () => { startPicked = start.Id; tool = start.Tool; Settings(); Draw(); }));
+            }
+            page.Children.Add(rows);
+        }
+        else if (radio.OnlyTool == null)
+        {
+            // a computer too old to say its tools and accounts: the tools he uses, as before
             page.Children.Add(Label(W.CodingAgent));
             page.Children.Add(Chips(radio.UsedTools.Select(t => (t.Id, t.Name, AgentMarks.Tool(t.Id, 18, Palette.Ink))), tool, id => { tool = id; Settings(); Draw(); }));
         }
@@ -344,6 +370,64 @@ sealed class NewAgentDialog
         return new ScrollViewer { Content = row, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollMode = ScrollMode.Auto, VerticalScrollMode = ScrollMode.Disabled };
     }
 
+    /// A coding tool as the card says it: "Claude Code · you@example.com", or its name alone with no account in use.
+    static string Called(DeskChatStart s) => s.Label.Length == 0 ? s.ToolName : $"{s.ToolName} \u00B7 {s.Label}";
+
+    /// One coding tool to start the chat with: its mark, its name and the account it uses there now, and who makes it.
+    static FrameworkElement StartRow(DeskChatStart s, bool chosen, Action tap)
+    {
+        var grid = new Grid { ColumnSpacing = 12 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var mark = AgentMarks.Tool(s.Tool, 20, Palette.Ink);
+        mark.VerticalAlignment = VerticalAlignment.Center;
+        grid.Children.Add(mark);
+        var words = new StackPanel { Spacing = 2 };
+        words.Children.Add(new TextBlock { Text = Called(s), FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+        if (s.Maker.Length > 0) words.Children.Add(new TextBlock { Text = s.Maker, FontSize = 12, Foreground = Palette.Brush(Palette.Quiet), TextTrimming = TextTrimming.CharacterEllipsis });
+        Grid.SetColumn(words, 1);
+        grid.Children.Add(words);
+        var button = new Button
+        {
+            Content = grid,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(14, 9, 14, 9),
+            MinHeight = 52,
+            BorderBrush = chosen ? Palette.Brush(Palette.Ink) : Palette.Clear,
+            BorderThickness = new Thickness(chosen ? 2 : 1),
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, s.Maker.Length > 0 ? $"{Called(s)}, {s.Maker}" : Called(s));
+        if (chosen) Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(button, "chosen");
+        button.Click += (_, _) => tap();
+        return button;
+    }
+
+    /// Pick the start of this tool, when the computer has one: a team's usual tool, as its card says.
+    void PickTool(string t)
+    {
+        if ((starts.FirstOrDefault(s => s.Tool == t && s.Live) ?? starts.FirstOrDefault(s => s.Tool == t)) is { } found) startPicked = found.Id;
+    }
+
+    /// Ask the computer for its coding tools and the account each uses now. The one he picked last is chosen, else
+    /// a tool already chosen, else the first with an account in use, else the first.
+    void LoadStarts()
+    {
+        if (computer.Length == 0) { (starts, startPicked, startsLoading) = ([], "", false); return; }
+        startsLoading = true;
+        var asked = computer;
+        radio.Ask("Couldn’t read its coding tools. Try again.", () => radio.Desk.ChatStarts(asked), (found, _) =>
+        {
+            if (asked != computer) return;
+            startsLoading = false;
+            starts = found ?? [];
+            var last = LastStart;
+            var first = starts.FirstOrDefault(s => s.Id == last) ?? (tool.Length > 0 ? starts.FirstOrDefault(s => s.Tool == tool) : null) ?? starts.FirstOrDefault(s => s.Live) ?? starts.FirstOrDefault();
+            if (first != null) { startPicked = first.Id; tool = first.Tool; Settings(); }
+            if (!walking) Draw();
+        });
+    }
+
     /// One folder to pick: its name, where it is, and which tools worked there and when.
     static FrameworkElement Row(string title, string path, string meta, bool chosen, Action tap)
     {
@@ -413,6 +497,7 @@ sealed class NewAgentDialog
 
     void Load()
     {
+        LoadStarts();
         // with no computer picked there is nowhere to list folders from yet
         if (computer.Length == 0) { (recent, projects, projectsShown, loading, wrong) = ([], "", "", false, null); return; }
         (loading, wrong) = (true, null);
@@ -468,11 +553,14 @@ sealed class NewAgentDialog
         // only what he changed for this agent: a setting left out is started with his default
         var chosen = new Dictionary<string, string>(picks);
         var before = (radio.View?.Rooms ?? []).SelectMany(r => r.Members).Select(m => m.Id).ToHashSet();
-        radio.Ask("The chat did not start.", () => radio.Desk.NewTeamSet(computer.Length == 0 ? null : computer, Team, p.Folder, p.Make, tool.Length == 0 ? null : tool, chosen), (string? made, string? problem) =>
+        // as the account the tool he picked uses there, or the one he picked
+        var start = starts.FirstOrDefault(s => s.Id == startPicked && s.Tool == tool);
+        radio.Ask("The chat did not start.", () => radio.Desk.NewTeamAs(computer.Length == 0 ? null : computer, Team, p.Folder, p.Make, tool.Length == 0 ? null : tool, start?.Account, chosen), (string? made, string? problem) =>
         {
             starting = false;
             if (made != null)
             {
+                if (start != null) LastStart = start.Id;
                 radio.OpenMade();
                 GridShown.On = false;
                 dialog.Hide();
