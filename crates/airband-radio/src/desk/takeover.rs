@@ -65,6 +65,11 @@ impl TakeOvers {
             Some(why) => DeskTakeOver::Failed { why: why.clone() },
         })
     }
+    /// One for this agent is under way and has not failed. Its terminal session has ended and the one carried on
+    /// here has not reported in yet, so for a moment the agent is on no roster.
+    pub(super) fn under_way(&self, agent: &str) -> bool {
+        self.by_agent.get(agent).is_some_and(|a| a.failed.is_none())
+    }
     /// A new one for this agent, in place of any before it.
     fn start(&mut self, agent: &str, then: Vec<Then>) -> u64 {
         self.asked += 1;
@@ -291,6 +296,24 @@ mod tests {
         assert_eq!(t.shown("a"), Some(DeskTakeOver::Taking));
         assert_eq!(t.roster(&[agent("a", true, None)]), vec![("a".to_string(), vec![Then::Answer { message: "q1".into(), tapped: Tapped::Allow }])]);
         assert_eq!(t.shown("a"), None, "cleared once it is held");
+    }
+
+    /// Under way until it is held or has failed: the screen stays on the agent meanwhile, though it is on no
+    /// roster for a moment.
+    #[test]
+    fn a_take_over_is_under_way_until_it_is_held_or_failed() {
+        let mut t = TakeOvers::default();
+        assert!(!t.under_way("a"));
+        let n = t.start("a", Vec::new());
+        assert!(t.under_way("a"), "from the tap");
+        t.answered("a", n, Ok(UNDER_WAY));
+        assert!(t.roster(&[]).is_empty());
+        assert!(t.under_way("a"), "still, while it is on no roster");
+        t.roster(&[agent("a", true, None)]);
+        assert!(!t.under_way("a"), "held: done");
+        let n = t.start("b", Vec::new());
+        t.timed_out("b", n);
+        assert!(!t.under_way("b"), "failed: over");
     }
 
     /// The answer reads both ways across versions: a radio from before reads "under way" as the `Done` it
