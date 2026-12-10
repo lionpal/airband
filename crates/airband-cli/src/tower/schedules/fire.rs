@@ -307,8 +307,8 @@ async fn start_fresh(app: &Arc<App>, s: &Schedule, agent: String, run: &mut Run,
     Ok(())
 }
 
-/// The agent as the tower has it, or none when it has ended: one the tower held whose holder it no longer keeps
-/// (its process went, as when its tool stopped at a usage limit) is ended too, though it is still listed, and is
+/// The agent as the tower has it, or none when it has ended: one the tower held whose holder it no longer keeps,
+/// and which was not taken back as running ([`held::take_back`]), is ended too, though it is still listed, and is
 /// carried on like one that signed off. Otherwise every run after would fail, and nothing would bring it back.
 fn gone_or(app: &App, agent: &str) -> Option<Session> {
     let inner = app.read();
@@ -317,7 +317,8 @@ fn gone_or(app: &App, agent: &str) -> Option<Session> {
 
 /// Wait for an agent here that is working to be between turns, as long as a run waits on a busy agent. Ready at
 /// once for one that is not here (its session ended, and is carried on when the run reaches it).
-async fn free(app: &App, agent: &str) -> Result<(), String> {
+async fn free(app: &Arc<App>, agent: &str) -> Result<(), String> {
+    held::take_back(app, agent).await;
     let until = Instant::now() + BUSY_WAIT;
     while gone_or(app, agent).is_some_and(|a| !a.waiting) {
         if Instant::now() >= until {
@@ -332,6 +333,7 @@ async fn free(app: &App, agent: &str) -> Result<(), String> {
 async fn to_its_agent(app: &Arc<App>, s: &Schedule, run: &mut Run, words: &str) -> Result<(), String> {
     let agent = s.agent.clone().ok_or("it names no agent")?;
     let until = Instant::now() + BUSY_WAIT;
+    held::take_back(app, &agent).await;
     let how = loop {
         let found = gone_or(app, &agent).map(|a| (a.waiting, a.agent.deliver.clone()));
         match found {

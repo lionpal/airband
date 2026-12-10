@@ -127,6 +127,7 @@ async fn told_under(app: &Arc<App>, id: &str, text: &str, receipt: &str) -> Resu
     // Replacing or reviving its holder and delivering a turn are one at a time.
     let reviving = app.reviving.one_at_a_time(id);
     let _one = reviving.lock().await;
+    take_back(app, id).await;
     let kept = app.read().kept_held(id).ok_or_else(|| Say::NoLongerHeld.said())?;
     let context = app.read().find(id).and_then(|s| s.recorded.as_ref()).and_then(|r| r.first_message(text));
     let words = || crate::hold::Tell::Say(context.as_deref().unwrap_or(text).to_owned(), receipt.to_owned());
@@ -138,6 +139,31 @@ async fn told_under(app: &Arc<App>, id: &str, text: &str, receipt: &str) -> Resu
         recorded.delivered();
     }
     Ok(())
+}
+
+/// A held agent the tower still lists but no longer keeps, taken back while its holder still answers: its record was
+/// let go though its program ran on (its tool said its session was over, as at a usage limit, and went on). Kept
+/// again under the launcher that holds its tool, carried on as its own session. True when the tower holds it now;
+/// one whose holder has gone is not taken back, and is carried on as any ended agent is.
+pub(in crate::tower) async fn take_back(app: &Arc<App>, id: &str) -> bool {
+    let listed = {
+        let inner = app.read();
+        if inner.kept_held(id).is_some() {
+            return true;
+        }
+        inner.find(id).filter(|s| s.agent.deliver == Some(Deliver::Held)).map(|s| (s.agent.cwd.clone().unwrap_or_default(), s.agent.harness.clone()))
+    };
+    let Some((cwd, harness)) = listed else { return false };
+    if edges::holder::reconnected(id).await.is_err() {
+        return false;
+    }
+    let launch::Starts::This(launcher) = holder_for(&app.cfg(), &harness) else { return false };
+    let mut inner = app.change();
+    if inner.kept_held(id).is_none() {
+        inner.held.push(Kept { id: id.to_string(), cwd, launcher: launcher.as_str().to_string(), session: Some(id.to_string()), ..Kept::default() });
+        log(format!("{}: its holder was still running, so it is held again", short_id(id)));
+    }
+    true
 }
 
 /// How many of what waits go to the agent as its next turn: a command alone, or the words before the next one.
@@ -979,6 +1005,40 @@ mod tests {
         let started = spawn_with(&app, &procs, &kept(&new_id(), "/work/shop"), true).await;
         assert_eq!(started.err(), Some(NotStarted::OtherVersion(airband_core::schema::Older::Asker)));
         assert!(began.elapsed() < Duration::from_secs(10), "told at once, not after {} seconds", STARTS_WITHIN.as_secs());
+    }
+
+    /// A held agent whose record the tower let go while its program ran on (watchdog, after a usage limit) is taken
+    /// back while its holder answers, so his words and its runs reach it again; one whose holder has gone is not.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_held_agent_let_go_while_its_holder_ran_on_is_taken_back_and_one_whose_holder_went_is_not() {
+        use std::io::{Read, Write};
+        let held = serde_json::json!({ "by": "lines", "fresh": [], "resume": [], "line": "{text}" });
+        let app = crate::tower::http::tests::app_with("holder-taken-back", serde_json::json!({ "launchers": { "l": { "harness": "tool-one", "argv": ["true"], "held": held } } }));
+        let listed = |id: &str| {
+            let mut inner = app.change();
+            inner.check_in(&airband_core::agent::Agent { cwd: Some("/work/shop".into()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with(id, "tool-one") }).unwrap();
+        };
+        let (running, gone) = (new_id(), new_id());
+        listed(&running);
+        listed(&gone);
+        let at = socket(&running);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        drop(std::fs::remove_file(&at));
+        let listener = std::os::unix::net::UnixListener::bind(&at).unwrap();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut asked = [0u8; 4096];
+                drop(stream.read(&mut asked));
+                let ready = crate::hold::Line::written(crate::hold::State::Ready { session: None, offers: Default::default(), settings: Vec::new() });
+                drop(stream.write_all(format!("{ready}\n").as_bytes()));
+            }
+        });
+        assert!(take_back(&app, &running).await, "its holder answers");
+        let kept = app.read().kept_held(&running).expect("held again");
+        assert_eq!((kept.launcher.as_str(), kept.cwd.as_str(), kept.session.as_deref()), ("l", "/work/shop", Some(running.as_str())));
+        assert!(!take_back(&app, &gone).await && app.read().kept_held(&gone).is_none(), "nothing answers for it");
+        drop(std::fs::remove_file(&at));
     }
 
     #[test]
