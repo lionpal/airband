@@ -468,7 +468,7 @@ sealed class NewAgentDialog
         // only what he changed for this agent: a setting left out is started with his default
         var chosen = new Dictionary<string, string>(picks);
         var before = (radio.View?.Rooms ?? []).SelectMany(r => r.Members).Select(m => m.Id).ToHashSet();
-        radio.Ask("The agent did not start.", () => radio.Desk.NewTeamSet(computer.Length == 0 ? null : computer, Team, p.Folder, p.Make, tool.Length == 0 ? null : tool, chosen), (string? made, string? problem) =>
+        radio.Ask("The chat did not start.", () => radio.Desk.NewTeamSet(computer.Length == 0 ? null : computer, Team, p.Folder, p.Make, tool.Length == 0 ? null : tool, chosen), (string? made, string? problem) =>
         {
             starting = false;
             if (made != null)

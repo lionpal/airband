@@ -285,7 +285,7 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Palette.ink, modifier = Modifier.size(22.dp))
             }
             val title = when (step) {
-                null -> "New agent"
+                null -> if (helper) "New agent" else "New chat"
                 Step.Computer -> "Computer"
                 Step.Tool -> "Coding agent"
                 Step.Folder -> "Folder"
@@ -523,7 +523,7 @@ fun ZeroAgents(radio: Radio) {
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(Icons.Filled.Add, null, tint = Palette.ground, modifier = Modifier.size(20.dp))
-            Text("New agent", color = Palette.ground, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text("New chat", color = Palette.ground, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
