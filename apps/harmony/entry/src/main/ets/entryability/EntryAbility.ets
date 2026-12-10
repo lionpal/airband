@@ -39,7 +39,7 @@ export default class EntryAbility extends UIAbility {
         statusBarContentColor: '#FFFFFF',
         navigationBarColor: Palette.ground,
         navigationBarContentColor: '#FFFFFF'
-      }).catch((e: Error) => log('system bars: ' + e.message));
+      }).catch((e: Error): void => log('system bars: ' + e.message));
     });
   }
 
