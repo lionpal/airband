@@ -558,8 +558,17 @@ impl Desk {
     /// Make a new team, or start another agent in one, as [`Desk::new_team`] does, with what he chose in place
     /// of his defaults, as for [`Desk::new_agent_set`]. Blocks: call it off the main thread.
     pub fn new_team_set(&self, computer: Option<String>, name: String, folder: String, make: bool, tool: Option<String>, settings: HashMap<String, String>) -> Result<String, RadioError> {
+        self.new_team_with(computer, name, folder, make, tool, None, settings)
+    }
+}
+
+impl Desk {
+    /// [`Desk::new_team_set`], its first agent started as `account` (as [`Desk::new_team_as`] says) or, with
+    /// nothing, as whichever account its tool uses.
+    #[allow(clippy::too_many_arguments)]
+    fn new_team_with(&self, computer: Option<String>, name: String, folder: String, make: bool, tool: Option<String>, account: Option<String>, settings: HashMap<String, String>) -> Result<String, RadioError> {
         let (radio, station) = self.station_of(computer.map(StationId::new).as_ref())?;
-        let ask = airband_core::radio::NewProject { name, folder, make, tool: tool.filter(|t| !t.is_empty()), settings: picked(settings), account: None };
+        let ask = airband_core::radio::NewProject { name, folder, make, tool: tool.filter(|t| !t.is_empty()), settings: picked(settings), account: account.filter(|a| !a.is_empty()) };
         let room = room_id(&station, &radio.new_agent_in(&ask)?);
         // a team it already had for that folder is listed by its project's room: that one, as the list has it
         let room = {
@@ -601,29 +610,18 @@ impl Desk {
     }
 
     /// Make a new team, or start another chat in one, as [`Desk::new_team_set`] does, as one of the computer's
-    /// accounts (`account` as for [`Desk::new_chat_on`]). A new team's start does not carry an account, so a pick
-    /// that is not the one in use is made the one in use first, as the computer's Accounts page would.
+    /// accounts (`account` as for [`Desk::new_chat_on`]). The computer starts its first agent as that account,
+    /// switching its tool to it first when it is not the one in use; an older one starts it as the one in use.
     /// Blocks: call it off the main thread.
     #[allow(clippy::too_many_arguments)]
     pub fn new_team_as(&self, computer: Option<String>, name: String, folder: String, make: bool, tool: Option<String>, account: Option<String>, settings: HashMap<String, String>) -> Result<String, RadioError> {
-        if let (Some(account), Some(harness)) = (account.filter(|a| !a.is_empty()), tool.clone().filter(|t| !t.is_empty())) {
-            let (radio, station) = self.station_of(computer.clone().map(StationId::new).as_ref())?;
-            let listed = radio.accounts(false, true)?.accounts;
-            let it = listed.iter().find(|a| a.id == account && a.harness == harness).ok_or_else(|| crate::choices::told(ACCOUNT_GONE))?;
-            if !it.live {
-                self.use_account(station.as_str().to_string(), harness, account)?;
-            }
-        }
-        self.new_team_set(computer, name, folder, make, tool, settings)
+        self.new_team_with(computer, name, folder, make, tool, account, settings)
     }
 }
 
-/// What the card says when the account picked is no longer on that computer.
-const ACCOUNT_GONE: &str = "That account isn\u{2019}t on this computer any more.";
-
-/// The ways a new chat can start, from what a computer said: its tools ([`ToolDefaults`]) and its accounts. Each
-/// account, grouped by tool in the catalogue's order, the one in use first; then each tool it can start with no
-/// account there. A computer from before tools said whether they can start ([`ToolDefaults::found`]) said it of
+/// The tools a new chat can start with, from what a computer said: its tools ([`ToolDefaults`]) and its accounts.
+/// One for each tool that has an account there or can start with none, in the catalogue's order, as the account
+/// it uses now. A computer from before tools said whether they can start ([`ToolDefaults::found`]) said it of
 /// none: then every tool it listed can.
 pub(crate) fn chat_starts(tools: &[ToolDefaults], accounts: &[airband_core::radio::Account]) -> Vec<DeskChatStart> {
     let catalog = airband_core::catalog::current();

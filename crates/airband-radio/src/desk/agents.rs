@@ -108,6 +108,12 @@ impl Desk {
         let computer = self.shared.state.lock().unwrap().named_radios().into_iter().map(|(c, _)| c).find(|c| c.id == station).ok_or_else(|| crate::choices::told(UNPAIRED))?;
         radio.use_account(&computer, harness, id)
     }
+    /// Whether the chats open in his terminals on a computer come back, run by airband, after it restarts: with
+    /// `on` it is set, with nothing only read. Answers how it is now. Err from a computer too old to say, whose
+    /// switch is then not shown. Blocks: call it off the main thread.
+    pub fn terminal_chats_come_back(&self, station: String, on: Option<bool>) -> Result<bool, RadioError> {
+        self.station_radio(Some(&StationId::new(station.as_str())))?.resume(on)
+    }
     /// Put an agent in another team: a room on screen with that agent's computer ([`DeskRoom::id`]), or a new
     /// team of the name he gave. `agent` is its id. The list shows it there at once. Blocks: call it off the
     /// main thread.
