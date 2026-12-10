@@ -351,6 +351,8 @@ struct FeedView: View {
             if Dev.flag("devQuick") { showQuick = true }
             if (Dev.number("devAccounts") > 0) || Dev.text("devPage") != nil { showSetup = true }
             if Dev.flag("devAgents") { model.showAgents(true) }
+            // `-airband.devTeam YES` opens the first team's chat, as a tap on it would
+            if Dev.flag("devTeam") { DispatchQueue.main.asyncAfter(deadline: .now() + 9) { if let first = model.view.rooms.first { model.look(room: first.id, agent: Dev.text("devTeam") == "agent" ? first.members.first?.id : nil) } } }
             // `-airband.devProse YES` opens a message with every kind of formatting in it
             if Dev.flag("devProse") { showProse = true }
             // `-airband.devNewAgent YES` opens the card that starts a new agent, for a screenshot
@@ -765,13 +767,19 @@ private struct SwipeBackStage<Chat: View>: View {
         let drag = back.drag
         let shown = width > 0 ? min(1, drag / width) : 0
         ZStack(alignment: .leading) {
+            // everyone's chat, laid over room of no size of its own: however many lines it has, it can never make the
+            // stage taller than the screen, which would run the chat on under the buttons with no way to scroll to
+            // its end
             if !lines.isEmpty {
-                Behind(lines: lines)
-                    .offset(x: -width * 0.3 * (1 - shown))
-                    .overlay(Color.black.opacity(0.35 * (1 - shown)))
-                    .opacity(drag > 0 ? 1 : 0)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                Color.clear.overlay(alignment: .bottom) {
+                    Behind(lines: lines)
+                        .offset(x: -width * 0.3 * (1 - shown))
+                        .overlay(Color.black.opacity(0.35 * (1 - shown)))
+                }
+                .clipped()
+                .opacity(drag > 0 ? 1 : 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
             chat
                 .background(Palette.ground)
