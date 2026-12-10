@@ -294,43 +294,7 @@ impl Desk {
     /// The agents defined in memory, from every computer he can reach, as one tree. Blocks: call it off the main
     /// thread. A computer that does not know them (older than 0.9.38) or cannot be reached adds nothing.
     pub fn defined_agents(&self) -> DefinedAgents {
-        if self.shared.state.lock().unwrap().demo.on() {
-            return demo_agents();
-        }
-        let radios: Vec<(String, Arc<Radio>)> = {
-            let state = self.shared.state.lock().unwrap();
-            state.computers.iter().filter(|c| c.online).map(|c| (state.computer_name(&c.id()), c.radio.clone())).collect()
-        };
-        let answers: Vec<(String, Result<airband_core::engine::EngineListed, RadioError>)> = std::thread::scope(|s| {
-            let asked: Vec<_> = radios.iter().map(|(name, radio)| (name.clone(), s.spawn(|| radio.engine_agents()))).collect();
-            asked.into_iter().map(|(name, h)| (name, h.join().unwrap_or_else(|_| Err(RadioError::gone("computer"))))).collect()
-        });
-        let mut on = false;
-        let mut known = false;
-        let mut said = Vec::new();
-        for (computer, got) in answers {
-            let Ok(listed) = got else { continue };
-            known = true;
-            on |= listed.on;
-            said.extend(listed.agents.into_iter().map(|a| (computer.clone(), a)));
-        }
-        let agents = joined(said);
-        {
-            // each lead's session, for the agents list: kept while a computer that holds it is out of reach
-            let mut state = self.shared.state.lock().unwrap();
-            state.defined = agents.clone();
-            for a in &agents {
-                if let Some(id) = &a.agent {
-                    state.leads.insert(a.name.to_lowercase(), id.clone());
-                }
-                match &a.avatar {
-                    Some(v) => state.avatars.insert(a.name.to_lowercase(), v.clone()),
-                    None => state.avatars.remove(&a.name.to_lowercase()),
-                };
-            }
-        }
-        self.shared.host.changed();
-        DefinedAgents { on, known, agents }
+        defined_from(&self.shared)
     }
 
     /// New agent on his Agents page: a new session of the coding tool shown (his usual, unless he changed it, with
@@ -427,6 +391,74 @@ impl Desk {
     fn online_radios(&self) -> Vec<Arc<Radio>> {
         self.shared.state.lock().unwrap().computers.iter().filter(|c| c.online).map(|c| c.radio.clone()).collect()
     }
+}
+
+/// The agents defined in memory, from every computer he can reach, as one tree ([`Desk::defined_agents`]). Each
+/// one's session and picture are kept for the chat, and its name as asked about. Blocks.
+pub(super) fn defined_from(shared: &Arc<Shared>) -> DefinedAgents {
+    if shared.state.lock().unwrap().demo.on() {
+        return demo_agents();
+    }
+    let radios: Vec<(String, Arc<Radio>)> = {
+        let state = shared.state.lock().unwrap();
+        state.computers.iter().filter(|c| c.online).map(|c| (state.computer_name(&c.id()), c.radio.clone())).collect()
+    };
+    let answers: Vec<(String, Result<airband_core::engine::EngineListed, RadioError>)> = std::thread::scope(|s| {
+        let asked: Vec<_> = radios.iter().map(|(name, radio)| (name.clone(), s.spawn(|| radio.engine_agents()))).collect();
+        asked.into_iter().map(|(name, h)| (name, h.join().unwrap_or_else(|_| Err(RadioError::gone("computer"))))).collect()
+    });
+    let mut on = false;
+    let mut known = false;
+    let mut said = Vec::new();
+    for (computer, got) in answers {
+        let Ok(listed) = got else { continue };
+        known = true;
+        on |= listed.on;
+        said.extend(listed.agents.into_iter().map(|a| (computer.clone(), a)));
+    }
+    let agents = joined(said);
+    {
+        // each lead's session, for the agents list: kept while a computer that holds it is out of reach
+        let mut state = shared.state.lock().unwrap();
+        state.defined = agents.clone();
+        for a in &agents {
+            state.avatars_asked.0.insert(a.name.to_lowercase());
+            if let Some(id) = &a.agent {
+                state.leads.insert(a.name.to_lowercase(), id.clone());
+            }
+            match &a.avatar {
+                Some(v) => state.avatars.insert(a.name.to_lowercase(), v.clone()),
+                None => state.avatars.remove(&a.name.to_lowercase()),
+            };
+        }
+    }
+    shared.host.changed();
+    DefinedAgents { on, known, agents }
+}
+
+/// Members of his chats that say they are agents defined in memory whose pictures have not been asked about:
+/// the agents defined in memory are fetched once, in the background, so their pictures show wherever they are,
+/// as the Agents page would have them. A name asked about is not asked about again, with a picture or none.
+pub(super) fn avatars_due(shared: &Arc<Shared>) {
+    let names: Vec<String> = {
+        let mut state = shared.state.lock().unwrap();
+        if state.avatars_asked.1 || state.demo.on() {
+            return;
+        }
+        let names: std::collections::BTreeSet<String> = state.computers.iter().filter(|c| c.online).flat_map(|c| c.agents.iter().filter_map(|a| a.defined_as.as_ref().map(|d| d.to_lowercase()))).filter(|d| !state.avatars_asked.0.contains(d)).collect();
+        if names.is_empty() {
+            return;
+        }
+        state.avatars_asked.1 = true;
+        names.into_iter().collect()
+    };
+    let shared = shared.clone();
+    std::thread::spawn(move || {
+        defined_from(&shared);
+        let mut state = shared.state.lock().unwrap();
+        state.avatars_asked.0.extend(names);
+        state.avatars_asked.1 = false;
+    });
 }
 
 /// The demo's agents defined in memory: a lead watching shops and two workers under it, one paused.

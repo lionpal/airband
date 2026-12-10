@@ -2860,3 +2860,30 @@ fn a_conversation_between_two_agents_shows_in_each_ones_chat() {
     desk.look(None, Some("other one".into()));
     assert!(ids(&desk.view()).is_empty(), "a third agent's chat shows their conversation");
 }
+
+/// A member of his chats that is an agent defined in memory shows its picture with no screen of the app asking:
+/// the agents defined in memory are fetched once, in the background, and not again on every feed after.
+#[test]
+fn a_member_defined_in_memory_has_its_picture_fetched_once_with_no_screen_asking() {
+    use airband_core::radio::{Feed, wire::{Done, at}};
+    let tower = Arc::new(fake::FakeTower::default());
+    let roster: Vec<airband_core::radio::RosterEntry> = serde_json::from_value(serde_json::json!([{ "id": "a1", "callsign": { "project": "store", "number": "watchdog", "named": true }, "team": "t1", "harness": "claude-code", "waiting": true, "state": "idle", "reach": { "kind": "reaches" }, "defined_as": "watchdog" }])).unwrap();
+    tower.answers::<at::Feed>(&Feed { station: "mini".into(), roster, ..Feed::default() });
+    tower.answers::<at::Seen>(&Done {}).answers::<at::Heard>(&Done {});
+    let listed: airband_core::engine::EngineListed = serde_json::from_value(serde_json::json!({ "on": true, "memory": "", "agents": [{ "name": "watchdog", "path": "agents/watchdog.md", "state": "here", "agent": "a1", "avatar": "v1" }] })).unwrap();
+    tower.answers::<at::Agents>(&listed);
+    let real = tower.clone();
+    let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), move |_| real.clone());
+    desk.set_links(vec!["airband://pair?url=http%3A%2F%2F127.0.0.1%3A9&token=t&name=mini".into()]);
+    let mut shown = None;
+    for _ in 0..300 {
+        shown = desk.shared.state.lock().unwrap().avatars.get("watchdog").cloned();
+        if shown.is_some() && tower.asked_on::<at::Feed>() > 5 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    desk.stop();
+    assert_eq!(shown.as_deref(), Some("v1"), "its picture, with no screen asking");
+    assert_eq!(tower.asked_on::<at::Agents>(), 1, "asked once, not on every feed");
+}
