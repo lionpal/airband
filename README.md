@@ -269,6 +269,7 @@ airband status                 # who is on, and what is waiting on you
 airband feed                   # the feed, in a terminal
 airband send "ship it"         # say something to your agents
 airband accounts               # your Claude accounts and how much of each is used
+airband accounts add           # keep a login you are signed in to here, or sign in to another
 airband quick add "Make no mistakes"   # add a one-tap message
 ```
 

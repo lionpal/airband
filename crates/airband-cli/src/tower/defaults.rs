@@ -65,6 +65,9 @@ pub(super) fn tools_here(app: &App) -> Vec<ToolDefaults> {
 /// The same, from these rows.
 fn tools_from(app: &App, tools: &[airband_core::catalog::Tool]) -> Vec<ToolDefaults> {
     let cfg = app.cfg();
+    let path = crate::programs::reader_path();
+    // the tools with an account signed in, as last read; never read here, so asking never waits on the keychain
+    let signed_in = accounts::tools_signed_in(app);
     let inner = app.read();
     let mut harnesses: Vec<&str> = cfg.launchers.values().map(|l| l.harness.as_str()).filter(|h| !h.is_empty()).collect();
     harnesses.sort_by_key(|h| (tools.iter().position(|t| t.id == *h).unwrap_or(usize::MAX), h.to_string()));
@@ -95,7 +98,8 @@ fn tools_from(app: &App, tools: &[airband_core::catalog::Tool]) -> Vec<ToolDefau
             rows.sort_by_key(|(r, _, _)| r.role);
             let settings = rows.into_iter().map(|(row, choices, opens_with)| DefaultRow { choices: choices.into_iter().map(|c| SettingChoice { widest: row.widest.contains(&c.id), id: c.id, name: c.name }).collect(), id: row.id, role: row.role, name: row.name, opens_with }).collect();
             let name = tools.iter().find(|t| t.id == harness).map_or_else(|| harness.to_string(), |t| t.name.clone());
-            ToolDefaults { harness: harness.to_string(), name, settings }
+            let found = crate::programs::tool_found(&cfg, harness, &path) || crate::adapters::any_saved_login(harness) || signed_in.iter().any(|h| h == harness);
+            ToolDefaults { harness: harness.to_string(), name, settings, found }
         })
         .collect()
 }
@@ -269,6 +273,25 @@ mod tests {
         let applied = for_new(&cfg, "some-tool", &BTreeMap::new()).applied(&[row("model", Role::Model), row("mode", Role::Access)], &l).unwrap();
         let mode = l.in_mode(applied.mode.as_deref().unwrap()).unwrap();
         assert_eq!(l.command_in(applied.model.as_deref(), None, mode, |a| a.clone()), ["tool", "--model", "big", "--all"]);
+    }
+
+    /// A tool airband knows how to start is offered as found only once what starts it is on this computer.
+    #[cfg(unix)]
+    #[test]
+    fn a_tool_is_found_once_its_program_is_here() {
+        let app = crate::tower::http::tests::app_with("defaults-found", serde_json::json!({ "launchers": { "l": { "harness": "codex", "argv": ["here-tool"] } } }));
+        let bin = std::env::temp_dir().join(format!("airband-defaults-found-{}-{}", std::process::id(), config::random_hex(4)));
+        airband_io::files::make_folder(&bin).unwrap();
+        crate::programs::tests_path::set(std::env::join_paths([&bin]).unwrap());
+        let tools = airband_core::catalog::built().tools.clone();
+        let found = || tools_from(&app, &tools).into_iter().find(|t| t.harness == "codex").unwrap().found;
+        assert!(!found(), "nothing that starts it is here");
+        let p = bin.join("here-tool");
+        airband_io::files::write_atomic(&p, "#!/bin/sh\n").unwrap();
+        airband_io::files::set_mode(&p, 0o755).unwrap();
+        assert!(found(), "its launcher's program is here");
+        crate::programs::tests_path::set(std::ffi::OsString::new());
+        let _ = airband_io::files::remove_folder(&bin);
     }
 
     #[test]

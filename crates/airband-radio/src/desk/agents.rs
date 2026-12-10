@@ -51,7 +51,7 @@ impl Desk {
             Some(tool) => format!("New {} chat in {name}", tool.name),
             None => format!("New chat in {name}"),
         };
-        let launch = airband_core::radio::Launch { team: airband_core::ids::TeamId::new(team), tool: tool.map(|t| t.id), model: None, effort: None, task: String::new(), settings: Default::default() };
+        let launch = airband_core::radio::Launch { team: airband_core::ids::TeamId::new(team), tool: tool.map(|t| t.id), model: None, effort: None, task: String::new(), settings: Default::default(), account: None };
         radio.queue_as(Outgoing::of(shown).with_act(Some(&Act::Launch(launch))), Carry::Nothing);
         Ok(())
     }
