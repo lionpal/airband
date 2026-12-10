@@ -68,6 +68,53 @@ pub(super) async fn taken_in_loop(app: Arc<App>) {
             }
         }
         not_taken_in(&app).await;
+        screens_looked_at(&app).await;
+    }
+}
+
+/// The agents whose screens are due a look after a turn that ended failed or unsaid (`Session::look_at_screen`):
+/// a menu on one is put to him with its choices. Nothing is said when there is none.
+pub(super) async fn screens_looked_at(app: &Arc<App>) {
+    let due: Vec<agent::Agent> = {
+        let mut inner = app.change();
+        let now = now_ms();
+        let mut due = Vec::new();
+        for s in inner.sessions.iter_mut().filter(|s| s.look_at_screen != 0 && s.look_at_screen <= now) {
+            s.look_at_screen = 0;
+            due.push(s.agent.clone());
+        }
+        due
+    };
+    if due.is_empty() {
+        return;
+    }
+    let read = tokio::task::spawn_blocking(move || due.into_iter().map(|a| (crate::screen::menu_of(&a), a.id)).collect::<Vec<_>>()).await.unwrap_or_default();
+    let mut inner = app.change();
+    let mut any = false;
+    for (menu, id) in read {
+        match menu {
+            Ok(Some(menu)) => {
+                log(format!("{}: a menu is on its screen after its turn ended", short_id(&id)));
+                put_menu(&mut inner, &id, &menu);
+                any = true;
+            }
+            Ok(None) => {}
+            Err(why) => log(format!("{}: its screen could not be read: {why}", short_id(&id))),
+        }
+    }
+    if any {
+        inner.tell();
+    }
+}
+
+/// A menu read off an agent's screen, put to him as a line of its with the menu's choices as answers.
+fn put_menu(inner: &mut Inner, id: &str, menu: &crate::screen::Menu) {
+    let words = format!("Waiting on its screen: {}", if menu.question.is_empty() { "a choice" } else { menu.question.as_str() });
+    if let Some(line) = intake::enqueue_with(inner, id, true, words, Some(Kind::NeedsYou), Vec::new(), Vec::new(), None) {
+        if let Some(e) = inner.log.iter_mut().find(|e| e.id == line) {
+            e.options = menu.options.clone();
+        }
+        inner.screen_menus.insert(line, (id.to_string(), menu.at));
     }
 }
 
@@ -95,13 +142,7 @@ pub(super) async fn not_taken_in(app: &Arc<App>) {
             intake::enqueue(&mut inner, &id, true, NOT_TAKEN_IN.into(), Some(Kind::Stalled), Vec::new(), None);
             continue;
         };
-        let words = format!("Waiting on its screen: {}", if menu.question.is_empty() { "a choice" } else { menu.question.as_str() });
-        if let Some(line) = intake::enqueue_with(&mut inner, &id, true, words, Some(Kind::NeedsYou), Vec::new(), Vec::new(), None) {
-            if let Some(e) = inner.log.iter_mut().find(|e| e.id == line) {
-                e.options = menu.options.clone();
-            }
-            inner.screen_menus.insert(line, (id.clone(), menu.at));
-        }
+        put_menu(&mut inner, &id, &menu);
     }
     inner.tell();
 }

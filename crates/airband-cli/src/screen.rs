@@ -289,29 +289,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_menu_in_a_tmux_pane_is_read_and_answered() {
-        if airband_io::child::command("tmux").arg("-V").output().is_err() {
-            return;
-        }
-        let dir = std::env::temp_dir().join(format!("airband-screen-{}", std::process::id()));
-        airband_io::files::make_folder(&dir).unwrap();
-        // a server in a folder of the test's own, never his: run from inside his tmux, `TMUX` would name his
-        // SAFETY: only tmux reads them, and only this test starts tmux
-        unsafe {
-            std::env::remove_var("TMUX");
-            std::env::set_var("TMUX_TMPDIR", &dir);
-        }
-        let picked = dir.join("picked");
-        // a menu that moves with the arrows and says on Enter which choice it was on
-        let script = format!(
-            "import sys,tty,termios\nopts=['Stop and wait','Switch to extra usage','Upgrade']\nat=0\n\
-def draw():\n print('\\x1b[2J\\x1b[H', end='')\n print('You have hit your limit')\n for i,o in enumerate(opts): print(('> ' if i==at else '  ')+str(i+1)+'. '+o)\n sys.stdout.flush()\n\
-tty.setraw(0)\ndraw()\nwhile True:\n c=sys.stdin.read(1)\n if c=='\\x1b':\n  sys.stdin.read(1); d=sys.stdin.read(1)\n  at=min(at+1,2) if d=='B' else max(at-1,0)\n  draw()\n elif c in '\\r\\n':\n  open({:?},'w').write(opts[at]); break\n",
-            picked.display().to_string()
-        );
-        airband_io::files::write_atomic(&dir.join("menu.py"), script.as_bytes()).unwrap();
-        let started = airband_io::child::command("tmux").args(["new-session", "-d", "-s", "menu", "-x", "80", "-y", "20", "python3", &dir.join("menu.py").display().to_string()]).status().unwrap();
-        assert!(started.success());
-        let screen = Screen::Tmux("menu".into());
+        let Some(pane) = tmux_menu::Pane::start("read") else { return };
+        let screen = Screen::Tmux(pane.name.clone());
         let mut menu = None;
         for _ in 0..50 {
             menu = read(&screen).ok().and_then(|l| menu_in(&l));
@@ -323,17 +302,7 @@ tty.setraw(0)\ndraw()\nwhile True:\n c=sys.stdin.read(1)\n if c=='\\x1b':\n  sys
         let menu = menu.expect("the menu on its screen");
         assert_eq!((menu.question.as_str(), menu.options.len(), menu.at), ("You have hit your limit", 3, 0));
         pick(&screen, menu.at, 1).unwrap();
-        let mut got = None;
-        for _ in 0..50 {
-            got = airband_io::files::read_text(&picked).ok().flatten().filter(|t| !t.is_empty());
-            if got.is_some() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        airband_io::child::command("tmux").args(["kill-server"]).status().ok();
-        airband_io::files::remove_folder(&dir).ok();
-        assert_eq!(got.as_deref(), Some("Switch to extra usage"));
+        assert_eq!(pane.picked().as_deref(), Some("Switch to extra usage"));
     }
 
     /// An agent the tower runs has no screen; one in a tmux pane has that pane.
@@ -343,5 +312,66 @@ tty.setraw(0)\ndraw()\nwhile True:\n c=sys.stdin.read(1)\n if c=='\\x1b':\n  sys
         assert_eq!(of(&tmux), Some(Screen::Tmux("%3".into())));
         let held = Agent { deliver: Some(Deliver::Held), pid: Some(7), ..crate::adapters::agent_with("b", "test") };
         assert_eq!(of(&held), None);
+    }
+}
+
+/// A tmux server of a test's own with one pane in it showing a menu that moves with the arrow keys and writes,
+/// on Enter, which choice it was on. One at a time: tmux is told where its server is through the environment.
+#[cfg(all(test, unix))]
+pub(crate) mod tmux_menu {
+    use std::path::PathBuf;
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    pub(crate) struct Pane {
+        pub(crate) name: String,
+        dir: PathBuf,
+        _one: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Pane {
+        /// Started, or nothing where tmux or python3 is not installed.
+        pub(crate) fn start(name: &str) -> Option<Pane> {
+            if airband_io::child::command("tmux").arg("-V").output().is_err() || airband_io::child::command("python3").arg("-V").output().is_err() {
+                return None;
+            }
+            let one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+            let dir = std::env::temp_dir().join(format!("airband-screen-{name}-{}", std::process::id()));
+            airband_io::files::remove_folder(&dir).ok();
+            airband_io::files::make_folder(&dir).unwrap();
+            // a server in a folder of the test's own, never his: run from inside his tmux, `TMUX` would name his
+            // SAFETY: only tmux reads them, and only these tests start tmux, one at a time
+            unsafe {
+                std::env::remove_var("TMUX");
+                std::env::set_var("TMUX_TMPDIR", &dir);
+            }
+            let script = format!(
+                "import sys,tty\nopts=['Stop and wait','Switch to extra usage','Upgrade']\nat=0\n\
+def draw():\n print('\\x1b[2J\\x1b[H', end='')\n print('You have hit your limit')\n for i,o in enumerate(opts): print(('> ' if i==at else '  ')+str(i+1)+'. '+o)\n sys.stdout.flush()\n\
+tty.setraw(0)\ndraw()\nwhile True:\n c=sys.stdin.read(1)\n if c=='\\x1b':\n  sys.stdin.read(1); d=sys.stdin.read(1)\n  at=min(at+1,2) if d=='B' else max(at-1,0)\n  draw()\n elif c in '\\r\\n':\n  open({:?},'w').write(opts[at]); break\n",
+                dir.join("picked").display().to_string()
+            );
+            airband_io::files::write_atomic(&dir.join("menu.py"), script.as_bytes()).unwrap();
+            let started = airband_io::child::command("tmux").args(["new-session", "-d", "-s", name, "-x", "80", "-y", "20", "python3", &dir.join("menu.py").display().to_string()]).status().unwrap();
+            assert!(started.success());
+            Some(Pane { name: name.to_string(), dir, _one: one })
+        }
+
+        /// The choice the menu was on when Enter was pressed, once it has written it.
+        pub(crate) fn picked(&self) -> Option<String> {
+            for _ in 0..50 {
+                if let Some(got) = airband_io::files::read_text(&self.dir.join("picked")).ok().flatten().filter(|t| !t.is_empty()) {
+                    return Some(got);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            None
+        }
+    }
+
+    impl Drop for Pane {
+        fn drop(&mut self) {
+            airband_io::child::command("tmux").arg("kill-server").status().ok();
+            airband_io::files::remove_folder(&self.dir).ok();
+        }
     }
 }

@@ -586,6 +586,41 @@ mod tests {
         assert_eq!(app.read().log.iter().filter(|e| e.full == crate::tower::loops::NOT_TAKEN_IN).count(), 1);
     }
 
+    /// A turn that fails leaves a menu on the agent's screen, here a tmux pane: he is put the menu with its
+    /// choices, and his tap picks his choice there. Left out where tmux is not installed.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_menu_left_on_its_screen_after_a_failed_turn_is_put_to_him_and_his_pick_made_there() {
+        let Some(pane) = crate::screen::tmux_menu::Pane::start("tower") else { return };
+        let app = crate::tower::http::tests::app("screen-menu");
+        {
+            let mut inner = app.change();
+            let a = airband_core::agent::Agent { cwd: Some("/x/shop".into()), deliver: Some(airband_core::agent::Deliver::Keys { terminal: "tmux".into(), pane: pane.name.clone() }), ..crate::adapters::agent_with("a", "test") };
+            inner.check_in(&a).unwrap();
+        }
+        let agent = app.read().find("a").unwrap().agent.clone();
+        crate::tower::intake::on_event(&app, airband_core::agent::AgentEvent::new(agent, airband_core::agent::Event::Stopped { why: Some("limit".into()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None, resets: None })).unwrap();
+        // looked at once its tool has had a moment to draw it
+        app.change().session("a").unwrap().look_at_screen = 1;
+        let mut line = None;
+        for _ in 0..50 {
+            crate::tower::loops::screens_looked_at(&app).await;
+            line = app.read().log.iter().find(|e| e.full.starts_with("Waiting on its screen")).map(|e| (e.id.clone(), e.full.clone(), e.options.clone()));
+            if line.is_some() {
+                break;
+            }
+            app.change().session("a").unwrap().look_at_screen = 1;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let (id, full, options) = line.expect("the menu put to him");
+        assert_eq!(full, "Waiting on its screen: You have hit your limit");
+        assert_eq!(options, ["Stop and wait", "Switch to extra usage", "Upgrade"]);
+        let said = airband_core::radio::Utterance { text: "Switch to extra usage".into(), id: "u1".into(), re: Some(airband_core::ids::MessageId::new(id)), ..Default::default() };
+        let reply = on_utterance(&app, "radio", "Switch to extra usage", &said).await;
+        assert_eq!(reply.say, "Picked \"Switch to extra usage\" on its screen.");
+        assert_eq!(pane.picked().as_deref(), Some("Switch to extra usage"));
+    }
+
     #[tokio::test]
     async fn an_agent_found_gone_while_he_speaks_is_let_go_for_good_and_the_radios_told() {
         let app = crate::tower::http::tests::app("reaped");
