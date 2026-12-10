@@ -185,8 +185,9 @@ struct NewAgentSheet: View {
         VStack(spacing: 8) {
             Button(action: start) {
                 Text(starting ? "Starting\u{2026}" : (helper ? "Start Agent Builder" : "Start")).font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(Palette.ground).frame(maxWidth: 520, minHeight: 56).frame(maxWidth: .infinity)
-                    .background(Palette.ink.opacity(ready || starting ? 1 : 0.35), in: RoundedRectangle(cornerRadius: 18))
+                    .foregroundStyle(Palette.goWords(ready || starting)).frame(maxWidth: 520, minHeight: 56).frame(maxWidth: .infinity)
+                    .background(Palette.goFill(ready || starting), in: RoundedRectangle(cornerRadius: 18))
+                    .animation(.easeOut(duration: 0.15), value: ready)
             }
             .buttonStyle(.plain).disabled(!ready).accessibilityIdentifier("new-agent-start")
             // Agent Builder is a new session of his own coding tool: said under the button, and changed from there
@@ -583,8 +584,8 @@ struct FolderWalk: View {
                 if let here { use(NewAgentSheet.Place(folder: here.path, shown: here.shown, called: named[here.path], make: makeNew, team: here.hasTeam && !makeNew, name: makeNew ? "" : here.team)) }
             } label: {
                 Text(makeNew ? "New folder in \(here?.shown ?? "")" : "Use \(here?.shown ?? "")").font(.system(size: 18, weight: .semibold)).lineLimit(1).truncationMode(.head)
-                    .foregroundStyle(Palette.ground).padding(.horizontal, 16).frame(maxWidth: 520, minHeight: 56).frame(maxWidth: .infinity)
-                    .background(Palette.ink.opacity(here == nil ? 0.35 : 1), in: RoundedRectangle(cornerRadius: 18))
+                    .foregroundStyle(Palette.goWords(here != nil)).padding(.horizontal, 16).frame(maxWidth: 520, minHeight: 56).frame(maxWidth: .infinity)
+                    .background(Palette.goFill(here != nil), in: RoundedRectangle(cornerRadius: 18))
             }
             .buttonStyle(.plain).disabled(here == nil).padding(.horizontal, 20).padding(.vertical, 12).frame(maxWidth: 560).frame(maxWidth: .infinity).background(Palette.ground)
         }
