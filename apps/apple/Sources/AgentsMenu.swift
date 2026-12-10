@@ -242,7 +242,7 @@ struct AgentsMenu: View {
                     Button { model.askNewAgent(in: model.room) } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "plus").font(.system(size: 15, weight: .semibold))
-                            Text("New agent").font(.system(size: 16, weight: .medium))
+                            Text("New chat").font(.system(size: 16, weight: .medium))
                             Spacer()
                         }
                         .foregroundStyle(Palette.soft).padding(.horizontal, 14).frame(minHeight: 44)

@@ -92,8 +92,8 @@ pub struct DeskAgentWords {
 #[uniffi::export]
 pub fn agent_words() -> DeskAgentWords {
     DeskAgentWords {
-        no_agents: "Start an agent and talk to it hands-free.".into(),
-        new_agent: "New agent".into(),
+        no_agents: "Start a chat and talk to it hands-free.".into(),
+        new_agent: "New chat".into(),
         computer: "Computer".into(),
         coding_agent: "Coding agent".into(),
         recent_folders: "Recent folders".into(),
@@ -203,7 +203,7 @@ pub fn folder_words(shown: String) -> DeskFolderWords {
 /// A team's own new-agent button, as a screen reader says it; and a team in the Move to menu of an agent's row.
 #[uniffi::export]
 pub fn new_agent_in(team: String) -> String {
-    format!("New agent in {team}")
+    format!("New chat in {team}")
 }
 #[uniffi::export]
 pub fn move_to_team(team: String) -> String {
