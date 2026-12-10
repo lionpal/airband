@@ -169,7 +169,7 @@ fn a_picture_that_did_not_get_there_shows_on_its_message_to_try_again() {
     desk.send("look at this".into(), None, None, None);
     assert!(until(|| !desk.view().sending.is_empty()), "the failed picture is not shown on its message");
     let held = desk.view().sending.remove(0);
-    assert_eq!(held.not_delivered.as_deref(), Some("Not delivered. The photo did not reach your computer. It is more than your computer takes in one message."));
+    assert_eq!(held.not_delivered.as_deref(), Some("Not delivered. The photo did not reach your computer. It is too big for your computer."));
     assert_eq!(held.pictures.len(), 1);
     assert!(desk.view().feed.iter().all(|m| m.id != held.id), "shown twice");
     assert!(tray(&desk).is_empty() && radio.unsent().is_empty());

@@ -468,7 +468,7 @@ pub(super) fn place(shared: &Arc<Shared>, from: &StationId, message: Outgoing, a
                 message.attachments.into_iter().for_each(|f| origin.arm(f));
                 shared.host.note(format!("The files you attached are on {origin_name}. They go with the next thing you send there."), NoteLevel::Info);
             }
-            None => shared.host.note("The files you attached were on a computer that is no longer paired. Your words went without them.".into(), NoteLevel::Warning),
+            None => shared.host.note("Your words went without the files: their computer is no longer paired.".into(), NoteLevel::Warning),
         }
     }
     radio.queue_as(Outgoing { label: message.label, to: vec![agent], answers: message.answers, attachments, sent_from, ..Outgoing::of(message.text) }, Carry::Nothing);

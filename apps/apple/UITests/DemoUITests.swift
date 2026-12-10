@@ -165,8 +165,8 @@ final class ChatUITests: DemoTestCase {
         app.descendants(matching: .any).matching(identifier: "message").allElementsBoundByIndex.map(\.frame.maxY).max() ?? 0
     }
 
-    /// Typed, then back to talking from beside the keyboard, then back to the box: what he typed is all still
-    /// there, never sent on its own and never lost.
+    /// Typed, then back to talking from beside the keyboard: send sends what he typed with what he said, and the
+    /// note opens the box again with what he typed all still there. It is never lost.
     func testBackToTalkingFromTheBoxKeepsWhatHeTyped() {
         openAgent()
         app.buttons["Type"].tap()
@@ -178,9 +178,15 @@ final class ChatUITests: DemoTestCase {
         XCTAssert(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard stayed up")
         let kept = app.descendants(matching: .any)["typed-kept"]
         XCTAssert(kept.waitForExistence(timeout: 5), "nothing says what he typed is kept")
-        // talking (where the simulator can listen) adds to it; otherwise the note opens the box again
+        // talking (where the simulator can listen), send sends it with what was said; otherwise the note opens
+        // the box again
         let mic = app.buttons["mic"]
-        if mic.label == "Add to what you typed" { mic.tap() } else { kept.tap() }
+        if mic.label == "Send it with what you typed" {
+            mic.tap()
+            XCTAssert(until(10) { self.app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Half a thought'")).count > 0 }, "what he typed was not sent with what he said")
+            return
+        }
+        kept.tap()
         XCTAssert(box.waitForExistence(timeout: 5), "the box did not open again")
         XCTAssert(until(5) { (self.box.value as? String ?? "").contains("Half a thought") }, "what he typed is gone: \(box.value ?? "")")
     }

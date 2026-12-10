@@ -8,7 +8,7 @@ use super::*;
 /// started). A PC has no such lock: they are read again as the app opens again.
 pub(super) fn links_unread(on: DeviceKind) -> String {
     match on {
-        DeviceKind::Pc => "Can\u{2019}t read your pairings right now. Open airband again to try once more.".into(),
+        DeviceKind::Pc => "Can\u{2019}t read your pairings. Open airband again.".into(),
         _ => format!("Can\u{2019}t read your pairings yet. Unlock {}.", on.your()),
     }
 }

@@ -15,7 +15,7 @@ use std::time::Instant;
 pub(crate) const TAKE_OVER_WITHIN: Duration = Duration::from_secs(240);
 
 /// Why a take-over failed when his computer said nothing of how it went in time.
-pub(crate) const NOT_HEARD: &str = "Its computer has not said whether it was taken over. Look at it there, then try again.";
+pub(crate) const NOT_HEARD: &str = "Its computer didn\u{2019}t say if it was taken over. Check there, then try again.";
 
 /// A take-over as the screens show it on the agent.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]

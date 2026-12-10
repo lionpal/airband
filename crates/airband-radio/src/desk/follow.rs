@@ -51,7 +51,7 @@ pub(super) fn follow(shared: Arc<Shared>, radio: Arc<Radio>, station: StationId,
         // with no sound: nothing is lost, each message comes as it was written
         if round.reads_trouble.is_some() {
             let name = shared.state.lock().unwrap().computer_name(&station);
-            shared.host.note(format!("Message summaries on {name} aren't working right now. Messages come as written."), NoteLevel::Info);
+            shared.host.note(format!("Summaries on {name} aren\u{2019}t working. Messages come as written."), NoteLevel::Info);
         }
         if !round.seen.is_empty() {
             radio.seen(&round.seen);
