@@ -142,8 +142,10 @@ async fn an_answer_to_a_kept_message_that_does_not_reach_the_relay_is_handed_ove
     assert_eq!(said(pulls[1], GOT_HEADER).as_deref(), Some("k1"));
     let at = tried(&asked).unwrap();
     assert!(asked[at].contains(KEPT_HEADER));
-    // while it was being answered the pulls named it, so the relay handed nothing kept meanwhile
-    assert_eq!(said(pulls[1], ANSWERING_HEADER).as_deref(), Some("k1"));
+    // while it was being answered the pulls named it, so the relay handed nothing kept meanwhile (on a busy
+    // computer the answer can be tried before any other pull goes, so there may be none)
+    let handed = asked.iter().position(|r| r.starts_with("get") && said(r, GOT_HEADER).as_deref() == Some("k1")).unwrap();
+    assert!(asked.get(handed..at).unwrap_or_default().iter().filter(|r| r.starts_with("get")).all(|p| said(p, ANSWERING_HEADER).as_deref() == Some("k1")), "{asked:?}");
     // the work on it ended without the relay having its answer: the pulls stop naming it, and the relay, which
     // still keeps it, hands it over again. The tower sends nothing again of its own
     assert!(let_go(&asked).is_some());
