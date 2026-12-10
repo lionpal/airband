@@ -29,6 +29,7 @@ fn tools() -> Vec<ToolDefaults> {
             DefaultRow { opens_with: None, id: "mode".into(), role: Role::Access, name: "Permissions".into(), choices: vec![choice("ask", false), choice("all", true)] },
             DefaultRow { opens_with: None, id: "voice".into(), role: Role::Speed, name: "Voice".into(), choices: vec![choice("loud", false), choice("quiet", false)] },
         ],
+        found: true,
     }]
 }
 /// A stand-in computer with one agent in the team `/w/shop`, that keeps his defaults as a tower does.

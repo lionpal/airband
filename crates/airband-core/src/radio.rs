@@ -294,12 +294,17 @@ pub struct Launch {
     /// within `airband.radio/9`: an older tower leaves it out.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub settings: std::collections::BTreeMap<String, Option<String>>,
+    /// The account it starts signed in as, by its id in `asks::Accounts` for its tool: that tool is switched to
+    /// it first when it is not the one in use. Nothing starts it as whichever is in use. Added within
+    /// `airband.radio/9`: an older tower leaves it out and starts it as the one in use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 /// The task is in his words: its debug form says how long it is, never what it says.
 impl std::fmt::Debug for Launch {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Launch").field("team", &self.team).field("tool", &self.tool).field("model", &self.model).field("effort", &self.effort).field("task", &crate::redact::Withheld(&self.task)).field("settings", &self.settings).finish()
+        f.debug_struct("Launch").field("team", &self.team).field("tool", &self.tool).field("model", &self.model).field("effort", &self.effort).field("task", &crate::redact::Withheld(&self.task)).field("settings", &self.settings).field("account", &self.account.as_ref().map(|_| "an account")).finish()
     }
 }
 

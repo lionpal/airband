@@ -65,6 +65,24 @@ fn logins_are_kept_switched_and_forgotten_as_the_row_says() {
     assert!(saved_dir("codex").starts_with(h.join(".airband")));
 }
 
+/// A login a tool is signed in to that airband has no copy of is found for `accounts add`, kept from what was
+/// read then, and is not found again once kept; one airband keeps already is never found.
+#[test]
+fn a_login_signed_in_here_that_is_not_kept_is_found_and_attached_once() {
+    let h = home("unattached");
+    let codex = || vec!["codex".to_string()];
+    assert!(unattached_of(codex()).is_empty(), "nothing signed in");
+    airband_io::files::make_folder(&h.join(".codex")).unwrap();
+    std::fs::write(h.join(".codex").join("auth.json"), codex_login("dee@example.com", "u-dee", 1)).unwrap();
+    let mut found = unattached_of(codex());
+    assert_eq!(found.iter().map(|f| (f.tool.as_str(), f.label.as_str())).collect::<Vec<_>>(), [("codex", "dee@example.com")]);
+    // what was read is what is kept, even when the file changes after
+    std::fs::write(h.join(".codex").join("auth.json"), codex_login("dee@example.com", "u-dee", 2)).unwrap();
+    assert_eq!(attach(found.remove(0)).unwrap(), "dee@example.com");
+    assert!(unattached_of(codex()).is_empty(), "kept now");
+    assert_eq!(list("codex", true).0.iter().map(|a| (a.label.as_str(), a.live)).collect::<Vec<_>>(), [("dee@example.com", true)]);
+}
+
 /// One not saved yet is said so; nothing signed in is said so too.
 #[test]
 fn a_login_in_use_that_is_not_saved_is_said() {
@@ -103,4 +121,17 @@ fn a_login_kept_in_the_credential_store_is_named_by_the_email_in_it() {
     assert_eq!(about("antigravity-cli", &shape, &[Some(item.into_bytes())]).label, "him@example.com");
     // one it cannot read is still named, by what it holds
     assert!(about("antigravity-cli", &shape, &[Some(b"go-keyring-base64:!!".to_vec())]).label.starts_with("login "));
+}
+
+/// A tool he signs in with that has no way to only sign in is closed once its login is there, not left running.
+#[cfg(unix)]
+#[test]
+fn a_tool_signed_in_with_is_closed_once_its_login_is_there() {
+    let child = airband_io::child::command("sleep").arg("60").spawn().unwrap();
+    let pid = child.id();
+    let started = std::time::Instant::now();
+    closed_once_signed_in(child, || true).unwrap();
+    assert!(started.elapsed() < Duration::from_secs(10), "closed, not waited out");
+    // SAFETY: signal 0 only asks whether the process is there
+    assert_ne!(unsafe { libc::kill(pid as libc::pid_t, 0) }, 0, "it is gone");
 }
