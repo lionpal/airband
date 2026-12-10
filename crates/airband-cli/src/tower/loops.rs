@@ -67,20 +67,43 @@ pub(super) async fn taken_in_loop(app: Arc<App>) {
                 }
             }
         }
-        not_taken_in(&app);
+        not_taken_in(&app).await;
     }
 }
 
-pub(super) fn not_taken_in(app: &App) {
+/// The agents that have not taken in his words ([`Inner::not_taking_in`]), each said to be held by its screen,
+/// once. Where the screen can be read and shows a menu, he is put the menu itself, with its choices as answers
+/// (`route::utterance::screen_menu` takes his pick there).
+pub(super) async fn not_taken_in(app: &Arc<App>) {
+    let held: Vec<agent::Agent> = {
+        let mut inner = app.change();
+        let ids = inner.not_taking_in(now_ms());
+        ids.iter().filter_map(|id| inner.find(id).map(|s| s.agent.clone())).collect()
+    };
+    if held.is_empty() {
+        return;
+    }
+    let read = tokio::task::spawn_blocking(move || held.into_iter().map(|a| (crate::screen::menu_of(&a), a.id)).collect::<Vec<_>>()).await.unwrap_or_default();
     let mut inner = app.change();
-    let held = inner.not_taking_in(now_ms());
-    for id in &held {
-        log(format!("{}: has not taken in his words; something on its screen holds it", short_id(id)));
-        intake::enqueue(&mut inner, id, true, NOT_TAKEN_IN.into(), Some(Kind::Stalled), Vec::new(), None);
+    for (menu, id) in read {
+        log(format!("{}: has not taken in his words; something on its screen holds it", short_id(&id)));
+        let menu = menu.unwrap_or_else(|why| {
+            log(format!("{}: its screen could not be read: {why}", short_id(&id)));
+            None
+        });
+        let Some(menu) = menu else {
+            intake::enqueue(&mut inner, &id, true, NOT_TAKEN_IN.into(), Some(Kind::Stalled), Vec::new(), None);
+            continue;
+        };
+        let words = format!("Waiting on its screen: {}", if menu.question.is_empty() { "a choice" } else { menu.question.as_str() });
+        if let Some(line) = intake::enqueue_with(&mut inner, &id, true, words, Some(Kind::NeedsYou), Vec::new(), Vec::new(), None) {
+            if let Some(e) = inner.log.iter_mut().find(|e| e.id == line) {
+                e.options = menu.options.clone();
+            }
+            inner.screen_menus.insert(line, (id.clone(), menu.at));
+        }
     }
-    if !held.is_empty() {
-        inner.tell();
-    }
+    inner.tell();
 }
 
 /// A turn can end with no word from its tool: Claude Code sends no `Stop` when the session is taken from under it

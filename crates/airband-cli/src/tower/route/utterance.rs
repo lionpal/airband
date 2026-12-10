@@ -47,6 +47,9 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
     if let Some(reply) = leave(app, radio, text, said).await {
         return reply;
     }
+    if let Some(reply) = screen_menu(app, text, said).await {
+        return reply;
+    }
     // files that came with his words: where each is on this computer, for whoever the words go to, and the
     // pictures to show beside them in the chat
     let (files, shown_files) = match app.attachments.describe(&said.attachments).await {
@@ -134,6 +137,44 @@ fn button_words(act: Option<&Act>) -> Option<&'static str> {
 /// An answer to a request for permission goes back to the harness that asked, not to the agent as a message. The
 /// buttons say yes or no outright. Anything else he says to a request for leave is read by a model, and only a
 /// plain yes allows it; if his words do not settle it, nothing is decided. `None` when this was not about leave.
+/// His answer to a menu read off an agent's screen (`loops::not_taken_in`): his choice picked there. Words that
+/// are none of its choices go nowhere: what it shows takes nothing else.
+async fn screen_menu(app: &Arc<App>, text: &str, said: &airband_core::radio::Utterance) -> Option<Reply> {
+    let re = said.re.as_ref()?.as_str().to_string();
+    let (agent_id, at, options, agent) = {
+        let inner = app.read();
+        let (agent_id, at) = inner.screen_menus.get(&re)?.clone();
+        let options = inner.entry(&re).map(|e| e.options.clone()).unwrap_or_default();
+        let agent = inner.find(&agent_id).map(|s| s.agent.clone());
+        (agent_id, at, options, agent)
+    };
+    let Some(screen) = agent.as_ref().and_then(crate::screen::of) else {
+        app.change().screen_menus.remove(&re);
+        return Some(say(Say::NotRunning.said()));
+    };
+    let Some(to) = options.iter().position(|o| o.eq_ignore_ascii_case(text.trim())) else {
+        return Some(say(format!("Pick one of its choices: {}.", options.join(", "))));
+    };
+    let picked = tokio::task::spawn_blocking(move || crate::screen::pick(&screen, at, to)).await.map_err(|e| e.to_string()).and_then(|r| r);
+    match picked {
+        Ok(()) => {
+            let mut inner = app.change();
+            inner.screen_menus.remove(&re);
+            inner.dismiss(&re);
+            if let Some(s) = inner.session(&agent_id) {
+                s.waiting = false;
+            }
+            inner.tell();
+            log(format!("{}: his choice picked on its screen", short_id(&agent_id)));
+            Some(say(format!("Picked \"{}\" on its screen.", options[to])))
+        }
+        Err(why) => {
+            log(format!("{}: his choice could not be picked on its screen: {why}", short_id(&agent_id)));
+            Some(say("That choice couldn't be made on its screen. Check the computer it's on.".into()))
+        }
+    }
+}
+
 async fn leave(app: &Arc<App>, radio: &str, text: &str, said: &airband_core::radio::Utterance) -> Option<Reply> {
     let re = said.re.as_deref();
     let over = || Reply { came: airband_core::radio::Came::RequestOver, ..say(airband_core::radio::rules::REQUEST_OVER.into()) };
@@ -517,7 +558,7 @@ mod tests {
         let handed = app.read().find("a").unwrap().handed_at;
         assert!(handed > 0, "handed to it while it waited");
         // not long enough yet
-        crate::tower::loops::not_taken_in(&app);
+        crate::tower::loops::not_taken_in(&app).await;
         assert!(!app.read().log.iter().any(|e| e.full == crate::tower::loops::NOT_TAKEN_IN));
         // b was heard from; a was not, and the time is up
         {
@@ -527,13 +568,13 @@ mod tests {
             }
             inner.session("b").unwrap().active_at = handed;
         }
-        crate::tower::loops::not_taken_in(&app);
+        crate::tower::loops::not_taken_in(&app).await;
         let told: Vec<(Option<String>, Option<Kind>)> = app.read().log.iter().filter(|e| e.full == crate::tower::loops::NOT_TAKEN_IN).map(|e| (e.agent.clone(), e.kind)).collect();
         assert_eq!(told, [(Some("a".to_string()), Some(Kind::Stalled))]);
         let state = { let inner = app.read(); let open = inner.open_ids(); inner.state_of(inner.find("a").unwrap(), &open) };
         assert_eq!(state, AgentState::Stalled);
         // said once
-        crate::tower::loops::not_taken_in(&app);
+        crate::tower::loops::not_taken_in(&app).await;
         assert_eq!(app.read().log.iter().filter(|e| e.full == crate::tower::loops::NOT_TAKEN_IN).count(), 1);
     }
 

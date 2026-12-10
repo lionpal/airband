@@ -19,6 +19,9 @@ pub(super) struct Inner {
     /// By the id each delivery of his words went out under, the chat lines it carried. The agent's own record
     /// names that id when it takes the words in: that, and nothing about the words, is how a line is marked read.
     pub(super) receipts: HashMap<String, Vec<String>>,
+    /// Menus read off agents' screens and put to him as lines with their choices ([`super::loops::not_taken_in`]),
+    /// by the line's id: whose screen, and which choice was picked there when it was read. Never kept.
+    pub(super) screen_menus: HashMap<String, (String, usize)>,
     /// By the id each went under, his messages handed to a tool that has yet to say whether it lets them in
     /// ([`handed`]).
     pub(super) handed: HashMap<String, super::handed::Handed>,
