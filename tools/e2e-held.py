@@ -306,7 +306,7 @@ with Suite("held") as s:
         call("End", {"agent": agent()["id"]}); until(lambda: agent() is None)
 
     with s.section("An agent the tower runs"):
-        s.must("it is started by the tower and reports in, marked as held", effect("New agent in shop", act={"kind": "launch", "team": os.path.realpath(project), "task": "say hello to the shop"}) == launching("shop", True) and until(agent), feed()["roster"])
+        s.must("it is started by the tower and reports in, marked as held", effect("New chat in shop", act={"kind": "launch", "team": os.path.realpath(project), "task": "say hello to the shop"}) == launching("shop", True) and until(agent), feed()["roster"])
         me = agent()
         s.check("its task reaches it as his words and nothing else", until(lambda: arrived() == ["say hello to the shop"]), arrived())
         until(lambda: agent()["state"] != "working")
@@ -354,7 +354,7 @@ with Suite("held") as s:
 
     with s.section("Started with nothing to do yet, as the + on a team does"):
         before = len(arrived())
-        s.must("it is there at once, having been told nothing", effect("New agent in shop", act={"kind": "launch", "team": os.path.realpath(project)}) == launching("shop", False) and until(agent) and len(arrived()) == before, (feed()["roster"], arrived()))
+        s.must("it is there at once, having been told nothing", effect("New chat in shop", act={"kind": "launch", "team": os.path.realpath(project)}) == launching("shop", False) and until(agent) and len(arrived()) == before, (feed()["roster"], arrived()))
         fresh = agent()
         s.check("and it is waiting, not working", fresh["state"] not in ("working", "asking"), fresh)
         s.check("his first word reaches it as his own", effect("@" + fresh["callsign"].replace(" ", "") + " start with the tests") == sent(fresh["id"]) and until(lambda: arrived()[-1:] == ["start with the tests"]), arrived())
@@ -465,7 +465,7 @@ with Suite("held") as s:
         one = lambda: next((a for a in feed()["roster"] if a.get("harness") == "stand-acp"), None)
         from_acp = lambda: [m for m in feed()["messages"] if one() and m.get("agent") == one()["id"]]
         # it is told ready when its session is open: by the time the answer comes, the agent has been asked for one
-        s.must("he is told it is ready only once it has opened its session", effect("New agent in shop", act={"kind": "launch", "team": os.path.realpath(project), "tool": "stand-acp"}) == launching("shop", False) and noted() == ["new"], noted())
+        s.must("he is told it is ready only once it has opened its session", effect("New chat in shop", act={"kind": "launch", "team": os.path.realpath(project), "tool": "stand-acp"}) == launching("shop", False) and noted() == ["new"], noted())
         acp = one()
         # its session shows in its tool's own server too, as a real one's does: the driver reports for it, and nothing else
         Fake.sessions = [{"id": "ses-stand-in", "time": {"created": int(time.time() * 1000), "updated": int(time.time() * 1000)}, "location": {"directory": project}}]
@@ -524,7 +524,7 @@ with Suite("held") as s:
         mark = len(noted())
         since = lambda: noted()[mark:]
         s.must("the phone names a model and an effort by the agent's own ids for them, and the agent is set to them before it is given its work",
-               effect("New agent in shop", act={"kind": "launch", "team": os.path.realpath(project), "tool": "stand-acp", "model": "stand-in-2", "effort": "mid", "task": "say on two"}) == launching("shop", True, model="stand-in-2", effort="mid")
+               effect("New chat in shop", act={"kind": "launch", "team": os.path.realpath(project), "tool": "stand-acp", "model": "stand-in-2", "effort": "mid", "task": "say on two"}) == launching("shop", True, model="stand-in-2", effort="mid")
                and until(lambda: since()[:4] == ["new", "set model stand-in-2", "set effort mid", "prompt say on two"]), since())
         s.check("it says what it now runs on, and how hard it thinks", until(lambda: one() and (one().get("model"), one().get("effort")) == ("stand-in-2", "mid")), one())
         second = one()
@@ -538,7 +538,7 @@ with Suite("held") as s:
         s.check("archived, it is ended and stays listed as archived", call("Archive", {"agent": second["id"], "archived": True})[1] == {} and until(lambda: not holder(second["id"]), 8) and until(lambda: (one() or {}).get("archived") and not one().get("held"), 8), one())
         s.check("brought back once it has ended, it leaves the list", call("Archive", {"agent": second["id"], "archived": False})[1] == {} and until(lambda: one() is None), feed()["roster"])
         mark = len(noted())
-        refused = effect("New agent in shop", act={"kind": "launch", "team": os.path.realpath(project), "tool": "stand-acp", "model": "stand-in-2", "effort": "max", "task": "say never"})
+        refused = effect("New chat in shop", act={"kind": "launch", "team": os.path.realpath(project), "tool": "stand-acp", "model": "stand-in-2", "effort": "max", "task": "say never"})
         s.check("an effort the model he named does not have starts nothing, and he is told what it can be",
                 refused == {"effect": "not_launched", "why": {"kind": "not_offered", "setting": "effort", "asked": "max", "can_be": ["low", "mid"]}} and one() is None and "prompt say never" not in since(), (refused, since()))
 
@@ -574,10 +574,10 @@ with Suite("held") as s:
         Fake.sessions = [x for x in Fake.sessions if x["id"] != "ses_watched"]
         s.check("one that is gone from the server leaves the radio, and one put away never joins it", until(lambda: watched() is None, 8), feed()["roster"])
         s.check("every call to the server carried its password", Fake.unauthorised == 0, Fake.unauthorised)
-        _, told = say("New agent in shop", act={"kind": "launch", "team": os.path.realpath(project), "tool": "broken"})
+        _, told = say("New chat in shop", act={"kind": "launch", "team": os.path.realpath(project), "tool": "broken"})
         # what the program said can be its own words, which are never read to him: he is told it did not start
         s.check("one that cannot start is not announced: he is told it did not start, never in the program's own words",
                 told.get("effect") == {"effect": "not_launched", "why": {"kind": "did_not_start"}} and "you are not signed in" not in told.get("say", "")
                 and not [a for a in feed()["roster"] if a.get("harness") == "broken"], told)
         s.check("a tool this computer cannot start is refused, and nothing is started",
-                effect("New agent in shop", act={"kind": "launch", "team": os.path.realpath(project), "tool": "nothing"}) == {"effect": "not_launched", "why": {"kind": "nothing_starts"}} and not [a for a in feed()["roster"] if a.get("harness") == "nothing"])
+                effect("New chat in shop", act={"kind": "launch", "team": os.path.realpath(project), "tool": "nothing"}) == {"effect": "not_launched", "why": {"kind": "nothing_starts"}} and not [a for a in feed()["roster"] if a.get("harness") == "nothing"])
