@@ -205,6 +205,11 @@ pub struct ToolDefaults {
     /// In the order of their roles.
     #[serde(default)]
     pub settings: Vec<DefaultRow>,
+    /// It can start a chat here: its program is found on this computer, or it has an account here (signed in or
+    /// saved). False for a tool airband knows how to start but that is not here. Added within `airband.radio/9`:
+    /// an older tower leaves it out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub found: bool,
 }
 
 /// One setting a new agent of a tool can be started with: the tool's row, with the values this computer knows
