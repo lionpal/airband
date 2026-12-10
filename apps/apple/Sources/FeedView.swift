@@ -922,6 +922,10 @@ private struct FeedRows: View, Equatable {
         let _ = DevFrames.body("rows")
         #endif
         let following = following
+        // what each line draws from besides its message, worked out once: a line is drawn again only when its
+        // own part of this changes, not for every change in the chat
+        let look = RowLook(model)
+        let latest = model.view.latest
         VStack(alignment: .leading, spacing: 14) {
             // an agent's chat opens on its card: who it is, what it does, how it is doing
             if whole || wholeAtOnce, let only = model.only, let shown = model.card(of: only), !shown.card.name.isEmpty {
@@ -930,12 +934,13 @@ private struct FeedRows: View, Equatable {
             ForEach(whole || wholeAtOnce ? model.view.feed : Array(model.view.feed.suffix(Self.first)), id: \.id) { m in
                 Group {
                     if m.his {
-                        Mine(m: m, follows: following.contains(m.id)).padding(.top, following.contains(m.id) ? -9 : 0)
+                        Mine(m: m, follows: following.contains(m.id), delivery: latest?.message == m.id ? latest : nil, fullText: model.view.whole[m.id], look: look)
+                            .equatable().padding(.top, following.contains(m.id) ? -9 : 0)
                     // a question once answered is a line like any other: no card, and a tap picks its agent
                     } else if m.needsYou && m.open {
                         Question(m: m)
                     } else {
-                        Report(m: m)
+                        Report(m: m, picked: model.picked == m.id, chosen: model.chosenWhole[m.id], showWhole: model.showWhole, full: model.view.whole[m.id], look: look).equatable()
                     }
                 }
                 .id(m.id)
