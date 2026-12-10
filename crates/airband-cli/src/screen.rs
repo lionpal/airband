@@ -325,7 +325,7 @@ tty.setraw(0)\ndraw()\nwhile True:\n c=sys.stdin.read(1)\n if c=='\\x1b':\n  sys
         pick(&screen, menu.at, 1).unwrap();
         let mut got = None;
         for _ in 0..50 {
-            got = airband_io::files::read_text(&picked).ok().flatten();
+            got = airband_io::files::read_text(&picked).ok().flatten().filter(|t| !t.is_empty());
             if got.is_some() {
                 break;
             }
