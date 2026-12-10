@@ -15,9 +15,10 @@
 //!   so a copy of the folder on another machine opens nothing. The id is no secret, though: any program here can
 //!   read it, and with it the folder opens. So inside that, where the system keeps a secret of his own
 //!   (`held.rs`), the keys are sealed again with it: on Windows under his sign-in (the Data Protection API), on
-//!   Linux with a key in his login keyring (the Secret Service), where the session's bus has one unlocked. Where
-//!   there is none (a Linux server with no desktop, an unsigned build on a Mac) the id's seal is all there is:
-//!   the weaker form, and [`weaker`] says so wherever the keys are listed.
+//!   Linux with a key in his login keyring (the Secret Service), where the session's bus has one unlocked, or
+//!   else with a key systemd seals for his user (`systemd-creds --user`, systemd 256 and later). Where there is
+//!   none (a Linux server with an older systemd, an unsigned build on a Mac) the id's seal is all there is: the
+//!   weaker form, and [`weaker`] says so wherever the keys are listed.
 //!
 //! Keys sealed by the id alone are sealed again under his own the first time the tower starts where it can
 //! (`strengthen`), and by any change of them made where it can: written beside the file, read back, and only
@@ -35,7 +36,8 @@
 //! What is kept, in either place, is one JSON object: each secret under its name, and `schema`
 //! (`airband.kept.keys/<n>`, [`KEYS`]) saying its version, readable once it is opened. One with no `schema` is
 //! from before versions, and has the shape of 1. Version 2 is the keys sealed under his own (`Held`): an
-//! airband that reads only up to 1 sees a newer version, and neither reads it nor writes over it. One a newer
+//! airband that reads only up to 1 sees a newer version, and neither reads it nor writes over it. Version 3 is
+//! the same, sealed by systemd, which an airband that reads up to 2 does not know. One a newer
 //! build kept is not read and never written over.
 use serde_json::{Map, Value};
 
@@ -43,12 +45,15 @@ mod held;
 pub(crate) use held::Holder;
 
 /// The versions of what is kept this build reads, and the newest it writes.
-const KEYS: airband_core::schema::Speaks = airband_core::schema::Speaks { name: "airband.kept.keys", oldest: 0, newest: 2 };
+const KEYS: airband_core::schema::Speaks = airband_core::schema::Speaks { name: "airband.kept.keys", oldest: 0, newest: 3 };
 /// The version of the keys themselves, as one object: in the keychain, in a file sealed by the machine's id
 /// alone, and inside a [`HELD`]. Still written where nothing of his own seals them, so an older airband reads it.
 const BARE: u32 = 1;
 /// The version of the keys sealed under a secret of his own (`file::Held`).
 const HELD: u32 = 2;
+/// The same, sealed by a holder an airband that reads up to [`HELD`] does not know (systemd's): it sees a newer
+/// version, and neither reads them nor writes over them.
+const HELD_NEWER: u32 = 3;
 
 /// The keys as they are kept: their version first, then each by its name.
 fn stamped(kept: &Map<String, Value>) -> Map<String, Value> {
@@ -331,7 +336,7 @@ mod file {
         }
         use airband_core::schema::Said;
         match raw.get("schema").and_then(Value::as_str).map(|said| KEYS.read(said)) {
-            Some(Said::Speaks(HELD)) => {}
+            Some(Said::Speaks(HELD | HELD_NEWER)) => {}
             // a newer airband's: said as one, by the same words as the keys themselves
             Some(Said::Newer(_)) => return unstamped(raw),
             _ => return Err("what is kept as airband's keys is not airband's keys".into()),
@@ -353,7 +358,8 @@ mod file {
     fn held_by(kept: &Map<String, Value>, by: Option<Holder>) -> Result<Map<String, Value>, String> {
         let Some(by) = by else { return Ok(stamped(kept)) };
         let sealed = super::held::hold(by, &serde_json::to_vec(&stamped(kept)).map_err(|e| e.to_string())?, HELD_AS)?;
-        let held = Held { schema: KEYS.at(HELD), held: by, keys: airband_core::encode::base64(&sealed) };
+        let version = if by == Holder::SystemdCreds { HELD_NEWER } else { HELD };
+        let held = Held { schema: KEYS.at(version), held: by, keys: airband_core::encode::base64(&sealed) };
         match serde_json::to_value(held) {
             Ok(Value::Object(doc)) => Ok(doc),
             _ => Err("the sealed keys could not be written".into()),
@@ -558,7 +564,7 @@ pub(crate) fn weaker() -> Option<String> {
         // Windows over SSH signed in with a key, which will not seal under his sign-in
         Some(by) => format!("The tower seals them {} the next time it starts.", by.under()),
         None if cfg!(target_os = "macos") => "This copy of airband is not signed, and the keychain would ask about it each time, where there may be nobody to answer. A build signed with a developer certificate keeps them in your login keychain:  scripts/sign-mac.sh".into(),
-        None if cfg!(target_os = "linux") => "No login keyring (the Secret Service) is unlocked on this session's bus, as on a server with no desktop. Where one is, airband seals them with a key in it by itself, the next time the tower starts there.".into(),
+        None if cfg!(target_os = "linux") => "No login keyring is unlocked here, and systemd does not seal keys for a user (that needs systemd 256 or later). Where either can, airband seals them with it by itself, the next time the tower starts.".into(),
         None => "This system keeps no secret of yours for airband to seal them with.".into(),
     };
     Some(format!("{what} {why}"))
@@ -747,7 +753,7 @@ mod tests {
         assert_eq!(opened["schema"], "airband.kept.keys/1");
         assert_eq!(file::get().unwrap(), kept);
         // a newer build's: not read, and not written over
-        sealed(json!({ "schema": "airband.kept.keys/3", "moved": { "key:eleven": "SECRET-ONE" } }));
+        sealed(json!({ "schema": "airband.kept.keys/4", "moved": { "key:eleven": "SECRET-ONE" } }));
         let newer = std::fs::read(dir.join("keys.sealed")).unwrap();
         assert!(file::get().is_err());
         assert!(file::put(&kept).is_err());
