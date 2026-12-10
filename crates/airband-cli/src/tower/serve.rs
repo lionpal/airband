@@ -2,6 +2,8 @@
 use super::*;
 
 pub(crate) fn run(cfg: Config) -> Result<(), String> {
+    // nobody may be at the computer: the keychain never asks him anything for the tower
+    crate::adapters::logins::QUIET.store(true, std::sync::atomic::Ordering::SeqCst);
     let cfg = match cfg.keyless.clone() {
         None => cfg,
         // sealed with a key in his login keyring, which is locked until he logs in at the computer, or with one

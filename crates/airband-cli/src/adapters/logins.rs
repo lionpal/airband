@@ -93,6 +93,9 @@ fn saved_dir(tool: &str) -> PathBuf {
     crate::config::dir().join("logins").join(tool)
 }
 
+/// Whether the keychain is kept from asking him anything (`store::quiet`): set by the tower as it starts.
+pub(crate) static QUIET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Which saved login airband last put in use, kept beside them: what says which is in use when the tool's own
 /// item cannot be read without his being asked.
 fn put_in_use_at(tool: &str) -> PathBuf {
@@ -450,11 +453,16 @@ mod store {
     /// What macOS says when the keychain would have to ask him first (errSecInteractionNotAllowed).
     #[cfg(target_os = "macos")]
     const WOULD_ASK: i32 = -25308;
-    /// The keychain is never let ask him anything for another tool's item: a question on the screen of a computer
-    /// nobody may be at holds everything up. Where it would ask, airband is refused instead, and says so.
+    /// In the tower, the keychain is never let ask him anything for another tool's item: a question on the screen
+    /// of a computer nobody may be at holds everything up, and what the tower does is in the background or asked
+    /// from his phone. Where it would ask, airband is refused instead, and says so. A command he runs at the
+    /// computer (`airband accounts add`) may be asked, as he is there to answer.
     #[cfg(target_os = "macos")]
-    fn quiet() -> Result<security_framework::os::macos::keychain::KeychainUserInteractionLock, String> {
-        security_framework::os::macos::keychain::SecKeychain::disable_user_interaction().map_err(|e| e.to_string())
+    fn quiet() -> Result<Option<security_framework::os::macos::keychain::KeychainUserInteractionLock>, String> {
+        if !super::QUIET.load(std::sync::atomic::Ordering::SeqCst) {
+            return Ok(None);
+        }
+        security_framework::os::macos::keychain::SecKeychain::disable_user_interaction().map(Some).map_err(|e| e.to_string())
     }
     #[cfg(target_os = "macos")]
     fn refused(service: &str, doing: &str, e: &security_framework::base::Error) -> String {
