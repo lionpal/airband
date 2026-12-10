@@ -280,7 +280,11 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
         // a control carries no words; what it shows in the chat is not for anyone to read
         let parsed = if control.is_some() { airband_core::routing::Parsed { to: Vec::new(), rest: String::new() } } else { parse_utterance(text, &inner.callsigns()) };
         // the agents he picked on his screen, by id; else the ones his tags name
-        let named: Vec<Session> = if said.to.is_empty() { parsed.to.iter().map(|&i| inner.sessions[i].clone()).collect() } else { said.to.iter().filter_map(|id| inner.find(id).cloned()).collect() };
+        // A tag of several (`@all`, a team) leaves out agents that work for another: only a tag of that one alone
+        // reaches it
+        let tagged: Vec<Session> = parsed.to.iter().map(|&i| inner.sessions[i].clone()).collect();
+        let tagged = if tagged.len() > 1 { tagged.into_iter().filter(|s| !inner.has_lead(s)).collect() } else { tagged };
+        let named: Vec<Session> = if said.to.is_empty() { tagged } else { said.to.iter().filter_map(|id| inner.find(id).cloned()).collect() };
         // the agents he picked are none of them here: his words are kept for him, as not delivered to them
         if !said.to.is_empty() && named.is_empty() {
             let missed = said.to.iter().map(|id| Missed { agent: id.clone(), why: NotReachable::Gone }).collect();
@@ -289,10 +293,11 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
         if let [one] = named.as_slice() {
             inner.call(radio).focus = Some(one.agent.id.clone());
         }
-        // everyone he could be asked among: in the room he said it in, only its agents
+        // everyone he could be asked among: in the room he said it in, only its agents, and none that works for another
         let room = said.scope.as_deref();
-        let names = inner.sessions.iter().filter(|s| s.in_room(room)).map(|s| inner.called(s).said).collect::<Vec<_>>();
-        let everyone = inner.sessions.iter().filter(|s| s.in_room(room)).map(|s| s.agent.id.clone()).collect::<Vec<_>>();
+        let asked = |s: &&Session| s.in_room(room) && !inner.has_lead(s);
+        let names = inner.sessions.iter().filter(asked).map(|s| inner.called(s).said).collect::<Vec<_>>();
+        let everyone = inner.sessions.iter().filter(asked).map(|s| s.agent.id.clone()).collect::<Vec<_>>();
         // only words that answer "Who is that for?" by its id read what it holds; it is let go once settled
         let held = inner.call(radio).asked_for(said.answers.as_ref().map(airband_core::ids::QuestionId::as_str));
         // a question it answers that holds nothing now, and why
@@ -685,6 +690,33 @@ mod tests {
         // a later report that cannot see its way in does not take it away
         inner.check_in(&airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a", "test") }).unwrap();
         assert_eq!(reach(&inner, &[])[0], ("a".into(), Reach::Reaches));
+    }
+
+    /// An agent that works for another (a worker in memory) is reached only by his pick of it: never by a guess,
+    /// a tag of its whole team, or "Who is that for?", which does not offer it.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_agent_that_works_for_another_is_reached_only_when_he_picks_it() {
+        // no model answers: he is asked among those it could be
+        let reader = serde_json::json!({ "summarizer": { "kind": "command", "offer": "own", "argv": ["airband-test-no-such-reader"] } });
+        let ways = Arc::new(crate::tower::edges::deliver::FakeWays::default());
+        let app = crate::tower::http::tests::app_on("route-worker", reader, Arc::new(crate::tower::edges::procs::SystemProcs), Some(ways.clone()));
+        {
+            let mut inner = app.change();
+            for id in ["a", "b", "c"] {
+                let a = airband_core::agent::Agent { cwd: Some("/x/shop".into()), deliver: Some(airband_core::agent::Deliver::Command { argv: vec!["never-run".into()] }), ..crate::adapters::agent_with(id, "test") };
+                inner.check_in(&a).unwrap();
+            }
+            inner.reporting.insert("c".into(), crate::tower::state::Reporting { worker: "checker".into(), lead: "shops lead".into() });
+        }
+        let reached = || ways.0.lock().unwrap().drain(..).map(|(a, _)| a).collect::<Vec<_>>();
+        let said = |text: &str, id: &str, to: &[&str]| airband_core::radio::Utterance { text: text.into(), id: id.into(), to: to.iter().map(|&a| a.into()).collect(), ..Default::default() };
+        let reply = on_utterance(&app, "radio", "keep going", &said("keep going", "u1", &[])).await;
+        assert_eq!(reply.ask, vec![airband_core::ids::AgentId::from("a"), "b".into()], "{}", reply.say);
+        assert!(reached().is_empty());
+        let reply = on_utterance(&app, "radio", "@shop keep going", &said("@shop keep going", "u2", &[])).await;
+        assert_eq!(reached(), ["a", "b"], "{}", reply.say);
+        let reply = on_utterance(&app, "radio", "check the prices", &said("check the prices", "u3", &["c"])).await;
+        assert_eq!(reached(), ["c"], "{}", reply.say);
     }
 
     /// Three agents with ways in, a, b and c in that order, and a routing model that answers `answer` (its typed
