@@ -95,7 +95,7 @@ struct NewAgentSheet: View {
                     tiles("Computer", id: "new-agent-computers") {
                         ForEach(model.view.stations, id: \.id) { s in
                             PickTile(chosen: s.id == computer, id: "new-agent-computer-\(s.id)", tap: { pickComputer(s.id) }) {
-                                RadioModel.glyph(s.picture).image.frame(width: 24, height: 24).foregroundStyle(Palette.ink)
+                                RadioModel.glyph(s.picture).image.frame(width: 20, height: 20).foregroundStyle(Palette.ink)
                             } words: {
                                 Text(s.name).foregroundStyle(Palette.ink).lineLimit(2)
                             }
@@ -104,13 +104,12 @@ struct NewAgentSheet: View {
                     tiles("Coding agent", id: "new-agent-accounts", loading: startsLoading && starts.isEmpty) {
                         ForEach(starts, id: \.id) { s in
                             PickTile(chosen: s.id == startPicked, id: "new-agent-start-\(s.tool)", tap: { pickStart(s.id) }) {
-                                ToolMark(tool: s.tool)
+                                ToolMark(tool: s.tool, size: 20)
                             } words: {
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(s.toolName).foregroundStyle(Palette.ink).lineLimit(1)
                                     Text(s.label.isEmpty ? "No account in use" : s.label).font(.footnote)
                                         .foregroundStyle(s.label.isEmpty ? Palette.quiet : Palette.soft).lineLimit(1).truncationMode(.middle)
-                                    if !s.maker.isEmpty { Text(s.maker).font(.caption2).foregroundStyle(Palette.quiet).lineLimit(1) }
                                 }
                             }
                         }
@@ -269,7 +268,8 @@ struct NewAgentSheet: View {
     private func tiles<Content: View>(_ title: String, id: String, loading: Bool = false, @ViewBuilder content: () -> Content) -> some View {
         Section {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) { content() }
-                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                // the list rounds each section's corners: kept clear of them, so a picked tile's edge is not cut
+                .padding(6).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                 .accessibilityElement(children: .contain).accessibilityIdentifier(id)
         } header: {
             HStack(spacing: 8) {
@@ -668,7 +668,7 @@ struct ToolMark: View {
     }
 }
 
-/// One thing to pick on the card, as a tile: its mark over its words, edged in the signal colour when picked.
+/// One thing to pick on the card, as a tile: its mark beside its words, edged in the signal colour when picked.
 struct PickTile<Mark: View, Words: View>: View {
     let chosen: Bool
     let id: String
@@ -678,12 +678,12 @@ struct PickTile<Mark: View, Words: View>: View {
 
     var body: some View {
         Button(action: tap) {
-            VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
                 mark()
                 words().font(.subheadline)
             }
-            .frame(maxWidth: .infinity, minHeight: 72, alignment: .topLeading)
-            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+            .padding(.horizontal, 12).padding(.vertical, 10)
             .background(Palette.card, in: RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(chosen ? Palette.signal : Color.clear, lineWidth: 2))
             .contentShape(RoundedRectangle(cornerRadius: 14))
