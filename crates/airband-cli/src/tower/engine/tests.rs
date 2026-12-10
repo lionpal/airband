@@ -222,7 +222,7 @@ async fn a_run_whose_held_agent_lost_its_holder_carries_it_on_rather_than_failin
     // the tower ran it, and its process went (its tool stopped at a usage limit): still listed, held no more
     app.change().session("o1").unwrap().agent.deliver = Some(Deliver::Held);
     let Ran::Started { run } = run_now(&app, RunNow { name: "watch".into(), prompt: Some("Look.".into()), from: None }).await else { panic!("not run") };
-    let ended = until(|| app.schedules.with(|k| k.open.get(&run.id).is_none().then_some(())).and_then(|_| {
+    let ended = until(|| app.schedules.with(|k| (!k.open.contains_key(&run.id)).then_some(())).and_then(|_| {
         let l = futures_now(list(&app));
         l.agents.into_iter().find(|a| a.name == "watch").and_then(|a| a.triggers.into_iter().find_map(|t| t.runs.into_iter().find(|r| r.id == run.id)))
     })).await;
