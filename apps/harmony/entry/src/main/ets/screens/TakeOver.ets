@@ -297,7 +297,7 @@ export struct CoreAsks {
     const radio = this.radio!;
     ActionSheet.show({
       title: 'Default computer',
-      message: 'New agents start here.',
+      message: 'New chats start here.',
       autoCancel: false,
       backgroundColor: Palette.card,
       sheets: v.stations.map((c: DeskComputer): SheetInfo => {

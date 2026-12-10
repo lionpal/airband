@@ -49,7 +49,7 @@ struct SetupView: View {
                         row("Coding agents", model.usedTools.map(\.name).joined(separator: ", "))
                     }
                     // what a new agent airband starts is set to, for each coding tool, on all his computers
-                    NavigationLink("New agents") { NewAgentsSettings().environmentObject(model) }
+                    NavigationLink("New chats") { NewAgentsSettings().environmentObject(model) }
                         .accessibilityIdentifier("settings-new-agents")
                     // the accounts those agents run under, on each computer
                     if model.paired && (!model.view.demo || Dev.number("devAccounts") > 0) {
