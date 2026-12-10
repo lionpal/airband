@@ -158,6 +158,17 @@ final class Voice: NSObject, @unchecked Sendable {
 
     /// What the audio session was last set for. On the audio queue only.
     private var now: Mode = .idle
+    /// Voice processing is on for the microphone. While it is, iOS turns everything else played down, our own
+    /// voice too, and keeps the microphone in use: so it is turned off whenever nothing is being captured. On the
+    /// audio queue only.
+    private var processing = false
+
+    /// Voice processing off, if it was on. On the audio queue.
+    private func endProcessing() {
+        guard processing else { return }
+        try? recEngine.inputNode.setVoiceProcessingEnabled(false)
+        processing = false
+    }
     /// Listening paused his music: it is told to play again once he is done. On the audio queue only.
     private var pausedOthers = false
 
@@ -165,6 +176,8 @@ final class Voice: NSObject, @unchecked Sendable {
     @discardableResult private func set(_ mode: Mode) -> Bool {
         dispatchPrecondition(condition: .onQueue(audio))
         now = mode
+        // nothing to capture: voice processing, which turns down what plays, is let go of
+        if case .listening = mode {} else if !isRecording { endProcessing() }
         #if os(iOS)
         do {
             switch mode {
@@ -470,6 +483,7 @@ final class Voice: NSObject, @unchecked Sendable {
     private func freshEngine() {
         NotificationCenter.default.removeObserver(self, name: .AVAudioEngineConfigurationChange, object: recEngine)
         recEngine.stop()
+        endProcessing()
         recEngine = AVAudioEngine()
         NotificationCenter.default.addObserver(self, selector: #selector(reconfigured(_:)), name: .AVAudioEngineConfigurationChange, object: recEngine)
     }
@@ -639,6 +653,12 @@ final class Voice: NSObject, @unchecked Sendable {
         // speaker get in. Left off with the phone in his hand (see the top of this file); the car does its own
         let processed = handsFree && !car
         if input.isVoiceProcessingEnabled != processed { try? input.setVoiceProcessingEnabled(processed) }
+        processing = input.isVoiceProcessingEnabled
+        // while it is on, what else plays (our own voice reading the next message among it) is turned down as
+        // little as iOS allows, not to a whisper
+        if processing, #available(iOS 17.0, macOS 14.0, *) {
+            input.voiceProcessingOtherAudioDuckingConfiguration = AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
+        }
         if !car && (!Self.hasHardware(input.inputFormat(forBus: 0)) || !Self.hasHardware(input.outputFormat(forBus: 0))) {
             #if os(iOS)
             try? session.setActive(false, options: .notifyOthersOnDeactivation)
@@ -720,7 +740,7 @@ final class Voice: NSObject, @unchecked Sendable {
             failed("\(what), \(route)")
             if installed { input.removeTap(onBus: 0) }
             recEngine.stop()
-            try? input.setVoiceProcessingEnabled(false)
+            endProcessing()
             recLock.lock(); recording = false; recLock.broadcast(); recLock.unlock()
             return false
         }
@@ -735,10 +755,10 @@ final class Voice: NSObject, @unchecked Sendable {
         recording = false
         recLock.broadcast()
         recLock.unlock()
-        guard was else { return }
+        guard was else { endProcessing(); return }
         recEngine.inputNode.removeTap(onBus: 0)
         recEngine.stop()
-        try? recEngine.inputNode.setVoiceProcessingEnabled(false) // held only while listening: it quietens playback
+        endProcessing() // held only while listening: it quietens playback
         beep(660) // "got it"
         set(.idle)
     }
