@@ -582,9 +582,10 @@ pub(crate) fn strengthen() -> Result<Option<Holder>, String> {
 }
 
 /// Could keys that will not open now open later in this same place, with nothing changed but his unlocking
-/// something? The login keyring, which logging in at the computer unlocks: the tower waits for it then.
+/// something, or the system finishing its start? The login keyring, which logging in at the computer unlocks, and
+/// systemd's, whose service may not be up yet early in a start: the tower waits for either then.
 pub(crate) fn opens_later() -> bool {
-    matches!(file::form(), Ok(file::Form::Held(Holder::SecretService)))
+    matches!(file::form(), Ok(file::Form::Held(Holder::SecretService | Holder::SystemdCreds)))
 }
 
 /// The keys. From the keychain where this program can use it, else from the sealed file.
