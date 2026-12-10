@@ -213,7 +213,7 @@ fn a_button_is_sent_as_what_it_stands_for_and_never_as_words_to_be_read() {
             ("Leave".to_string(), Some("q1".to_string()), act(Act::Option { index: 1 }), vec![]),
             ("Do whatever you think is best.".to_string(), Some("q1".to_string()), act(Act::YourCall), vec![]),
             ("Keep going.".to_string(), None, act(Act::Control { control: airband_core::routing::Control::Poke }), vec![]),
-            ("New chat in shop".to_string(), None, act(Act::Launch(airband_core::radio::Launch { team: TeamId::new("shop"), tool: None, model: None, effort: None, task: String::new(), settings: Default::default() })), vec![]),
+            ("New chat in shop".to_string(), None, act(Act::Launch(airband_core::radio::Launch { team: TeamId::new("shop"), tool: None, model: None, effort: None, task: String::new(), settings: Default::default(), account: None })), vec![]),
             ("ship it".to_string(), None, None, vec!["shop two".to_string()]),
         ]
     );

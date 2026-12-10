@@ -140,6 +140,14 @@ fn starts(l: &config::Launcher) -> Option<&str> {
     .map(String::as_str)
 }
 
+/// Whether a coding tool can be started on this computer by what is on `path`: its row's program, or a program
+/// one of his launchers of it starts, is found there.
+pub(crate) fn tool_found(cfg: &Config, tool: &str, path: &OsStr) -> bool {
+    let row = crate::adapters::tool_row(tool).map(|row| row.told(airband_core::catalog::ToolKey::Program).to_string()).filter(|p| !p.is_empty());
+    let launched = cfg.launchers.values().filter(|l| l.harness == tool).filter_map(starts).map(str::to_string);
+    row.into_iter().chain(launched).any(|program| found(&program, path).is_some())
+}
+
 /// Of the programs the tower is set up to run, the ones `path` does not lead to.
 pub(crate) fn unfound(cfg: &Config, path: &OsStr) -> Vec<Program> {
     needed(cfg).into_iter().filter(|p| found(&p.program, path).is_none()).collect()

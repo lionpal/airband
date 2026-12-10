@@ -30,6 +30,11 @@ pub(crate) fn use_account(harness: &str, id: &str) -> Result<std::thread::JoinHa
     super::logins::switch(&kept(harness)?, id)
 }
 
+/// Whether airband keeps a saved login of this tool, from its own folder alone.
+pub(crate) fn any_saved_login(tool: &str) -> bool {
+    super::logins::any_saved(tool)
+}
+
 /// Saved logins sealed by this machine's id alone, sealed again under a secret of his own where this run has one.
 /// True when they were.
 pub(crate) fn strengthen_saved_logins() -> Result<bool, String> {

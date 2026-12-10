@@ -617,7 +617,7 @@ impl Radio {
     /// one-line answer.
     pub fn launch(&self, team: String, tool: Option<String>, model: Option<String>, effort: Option<String>, task: String) -> Result<String, RadioError> {
         let shown = "New chat".to_string();
-        Ok(self.session.say(&self.link, &shown, None, None, Some(Act::Launch(airband_core::radio::Launch { team: airband_core::ids::TeamId::new(team), tool, model, effort, task, settings: Default::default() })))?.said())
+        Ok(self.session.say(&self.link, &shown, None, None, Some(Act::Launch(airband_core::radio::Launch { team: airband_core::ids::TeamId::new(team), tool, model, effort, task, settings: Default::default(), account: None })))?.said())
     }
 
     /// These lines of the chat are on screen in front of him: the tower is told so, in the version of the

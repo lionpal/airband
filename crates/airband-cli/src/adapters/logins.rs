@@ -265,6 +265,11 @@ fn new_id() -> String {
     airband_core::encode::random_hex(4)
 }
 
+/// Whether airband keeps a saved login of this tool. Reads airband's own folder alone, never the keychain.
+pub(super) fn any_saved(tool: &str) -> bool {
+    !saved_ids(tool).is_empty()
+}
+
 fn saved_ids(tool: &str) -> Vec<String> {
     let mut ids: Vec<(u64, String)> = airband_io::files::entries(&saved_dir(tool))
         .unwrap_or_default()
