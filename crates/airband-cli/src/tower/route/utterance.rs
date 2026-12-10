@@ -499,6 +499,44 @@ mod tests {
         assert_eq!(line.as_deref(), Some("Poked shop"), "his line is not the radio's");
     }
 
+    /// His words reach an agent waiting between turns and nothing is heard from it: something on its screen
+    /// holds it, and he is told so once, in a line that waits on him. One heard from after is let be.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_agent_that_does_not_take_in_his_words_is_said_to_be_held_by_its_screen_once() {
+        let ways = Arc::new(crate::tower::edges::deliver::FakeWays::default());
+        let app = crate::tower::http::tests::app_on("not-taken-in", serde_json::json!({}), Arc::new(crate::tower::edges::procs::FakeProcs::ending_after(Some(0))), Some(ways.clone()));
+        for id in ["a", "b"] {
+            let mut inner = app.change();
+            let a = airband_core::agent::Agent { cwd: Some(format!("/x/{id}")), deliver: Some(airband_core::agent::Deliver::Command { argv: vec!["never-run".into()] }), ..crate::adapters::agent_with(id, "test") };
+            inner.check_in(&a).unwrap();
+            let s = inner.session(id).unwrap();
+            (s.waiting, s.hooked) = (true, true);
+        }
+        let said = airband_core::radio::Utterance { text: "go on".into(), id: "u1".into(), to: vec!["a".into(), "b".into()], ..Default::default() };
+        on_utterance(&app, "radio", "go on", &said).await;
+        let handed = app.read().find("a").unwrap().handed_at;
+        assert!(handed > 0, "handed to it while it waited");
+        // not long enough yet
+        crate::tower::loops::not_taken_in(&app);
+        assert!(!app.read().log.iter().any(|e| e.full == crate::tower::loops::NOT_TAKEN_IN));
+        // b was heard from; a was not, and the time is up
+        {
+            let mut inner = app.change();
+            for id in ["a", "b"] {
+                inner.session(id).unwrap().handed_at = handed - 60_000;
+            }
+            inner.session("b").unwrap().active_at = handed;
+        }
+        crate::tower::loops::not_taken_in(&app);
+        let told: Vec<(Option<String>, Option<Kind>)> = app.read().log.iter().filter(|e| e.full == crate::tower::loops::NOT_TAKEN_IN).map(|e| (e.agent.clone(), e.kind)).collect();
+        assert_eq!(told, [(Some("a".to_string()), Some(Kind::Stalled))]);
+        let state = { let inner = app.read(); let open = inner.open_ids(); inner.state_of(inner.find("a").unwrap(), &open) };
+        assert_eq!(state, AgentState::Stalled);
+        // said once
+        crate::tower::loops::not_taken_in(&app);
+        assert_eq!(app.read().log.iter().filter(|e| e.full == crate::tower::loops::NOT_TAKEN_IN).count(), 1);
+    }
+
     #[tokio::test]
     async fn an_agent_found_gone_while_he_speaks_is_let_go_for_good_and_the_radios_told() {
         let app = crate::tower::http::tests::app("reaped");

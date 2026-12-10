@@ -47,6 +47,42 @@ pub(super) async fn activity_loop(app: Arc<App>) {
     }
 }
 
+/// What he is told of an agent his words reached that has not taken them in ([`Inner::not_taking_in`]).
+pub(super) const NOT_TAKEN_IN: &str = "Hasn't taken in your message: something on its screen, like a menu or a question, is waiting. Check the computer it's on.";
+
+/// Every few seconds, the agents his words were handed to that have not been heard from since: each is said to
+/// be held by something on its screen, once, as a line of its own that waits on him.
+pub(super) async fn taken_in_loop(app: Arc<App>) {
+    loop {
+        tokio::time::sleep(super::tasks::every::TAKEN_IN).await;
+        // the ones about to be said held have their records read first: a tool that tells nothing mid-turn may
+        // be at work all the same, as its record shows
+        let due = app.read().due_to_take_in(now_ms());
+        if !due.is_empty() {
+            let read = tokio::task::spawn_blocking(move || due.into_iter().map(|a| (crate::adapters::heard(&a), a.id)).collect::<Vec<_>>()).await.unwrap_or_default();
+            let mut inner = app.change();
+            for (heard, id) in read {
+                if let Some(s) = inner.session(&id) {
+                    s.active_at = s.active_at.max(heard.written.unwrap_or_default()).max(heard.helpers.unwrap_or_default());
+                }
+            }
+        }
+        not_taken_in(&app);
+    }
+}
+
+pub(super) fn not_taken_in(app: &App) {
+    let mut inner = app.change();
+    let held = inner.not_taking_in(now_ms());
+    for id in &held {
+        log(format!("{}: has not taken in his words; something on its screen holds it", short_id(id)));
+        intake::enqueue(&mut inner, id, true, NOT_TAKEN_IN.into(), Some(Kind::Stalled), Vec::new(), None);
+    }
+    if !held.is_empty() {
+        inner.tell();
+    }
+}
+
 /// A turn can end with no word from its tool: Claude Code sends no `Stop` when the session is taken from under it
 /// (signed in to another account, moved to another device), and an older one none for a turn an error or he
 /// ended. Without this the agent shows at work for ever. Once a minute the record of each agent the tower thinks

@@ -101,6 +101,10 @@ pub(super) struct Session {
     /// taken as the answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) at_keyboard: Option<String>,
+    /// When his words were last handed to it while it waited between turns (milliseconds since 1970): what is
+    /// heard from it after shows it took them in. 0 when nothing waits on that. Never kept.
+    #[serde(skip)]
+    pub(super) handed_at: u64,
     /// When it was given the number it goes by, in milliseconds since 1970: once, when it first appeared or
     /// moved to another team, never worked out again. What decides, of two agents on his computers given the
     /// same number before either knew of the other, which keeps it. Nothing while it has a name of its own; one
@@ -142,7 +146,7 @@ impl Session {
     /// One just met: nothing heard, nothing queued, nothing known of what it is doing.
     pub(super) fn new(agent: Agent, callsign: Callsign, team: TeamId) -> Session {
         let numbered_at = callsign.numbered().then(now_ms);
-        Session { numbered_at, agent, callsign, team, waiting: false, recorded: None, last_heard: None, pictures: Vec::new(), sending: Default::default(), subagents: 0, doing: None, model: None, effort: None, moved: None, reports: 0, told_upto: 0, queue: Vec::new(), listed: false, hooked: false, turn: None, tool_commands: None, tool_commands_rev: Count::default(), tasks: Vec::new(), helpers: 0, active_at: 0, helper_at: 0, calling: false, settings_rev: Count::default(), archived: false, at_keyboard: None }
+        Session { numbered_at, agent, callsign, team, waiting: false, recorded: None, last_heard: None, pictures: Vec::new(), sending: Default::default(), subagents: 0, doing: None, model: None, effort: None, moved: None, reports: 0, told_upto: 0, queue: Vec::new(), listed: false, hooked: false, turn: None, tool_commands: None, tool_commands_rev: Count::default(), tasks: Vec::new(), helpers: 0, active_at: 0, helper_at: 0, calling: false, settings_rev: Count::default(), archived: false, at_keyboard: None, handed_at: 0 }
     }
     /// It is in the room he was looking at, or he was in none.
     pub(super) fn in_room(&self, room: Option<&str>) -> bool {

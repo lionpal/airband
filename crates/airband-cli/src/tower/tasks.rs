@@ -25,6 +25,8 @@ pub(super) mod every {
     /// The record of each agent at work is read for a turn that ended with no word from its tool: one that reads
     /// ended twice running, this far apart, is taken as ended.
     pub(in crate::tower) const SETTLE: Duration = Duration::from_secs(60);
+    /// Agents his words were handed to are looked at for whether they took them in.
+    pub(in crate::tower) const TAKEN_IN: Duration = Duration::from_secs(15);
     /// The folders his coding tools have had sessions in are read again.
     pub(in crate::tower) const WORKED: Duration = Duration::from_secs(60);
     /// What an agent's tool could not hand over while the tower was away is looked for.
