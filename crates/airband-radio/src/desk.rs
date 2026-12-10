@@ -493,11 +493,15 @@ impl State {
         if let Some(room) = &self.focus.room
             && !rooms.contains(room)
             && self.focus.made.as_ref() != Some(room)
+            && !self.focus.agent.as_ref().is_some_and(|a| self.take_overs.under_way(a))
         {
             self.focus = Focus { made: self.focus.made.take(), ..Focus::default() };
         }
+        // an agent being taken over is on no roster between its terminal session ending and the one carried on
+        // here reporting in, under the same id: the screen stays on it, and does not go back to everyone
         if let Some(agent) = &self.focus.agent
             && !self.computers.iter().any(|s| s.agents.iter().any(|a| a.id == *agent))
+            && !self.take_overs.under_way(agent)
         {
             self.focus.agent = None;
         }
