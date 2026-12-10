@@ -678,6 +678,8 @@ extension FeedView {
         var now = Transaction()
         now.disablesAnimations = true
         withTransaction(now) {
+            // the pull is over: what was kept back comes with everyone's chat, in the same frame
+            model.holdForPull(false)
             model.look()
             backDrag = 0
         }
@@ -691,6 +693,8 @@ extension FeedView {
             SwipeBackStage(back: back, lines: team != nil ? model.view.behind : [], width: g.size.width) { feed }
             .onAppear { chatWidth = g.size.width }
             .onChange(of: g.size.width) { _, w in chatWidth = w }
+            // what changes on his computers waits while he pulls, so nothing but the pull is drawn under his finger
+            .onChange(of: back.pulling) { _, on in model.holdForPull(on) }
             #if DEBUG && os(iOS)
             // development only: `-airband.devSendTray YES` (with `-airband.devTray YES`) sends a line with the photo
             // in the tray, the keyboard down, and logs how smoothly it drew
@@ -712,6 +716,12 @@ extension FeedView {
             .task(id: team?.id) {
                 guard team != nil, Dev.flag("devSwipe") else { return }
                 try? await Task.sleep(for: .seconds(8))
+                // `-airband.devSwipeBusy YES`: the model says it changed every 100 ms all along, as it does while
+                // agents are at work, so the swipe is measured with the chat being told to draw again under it
+                let busy = Dev.flag("devSwipeBusy") ? Task { @MainActor in
+                    while !Task.isCancelled { model.devChanged(); try? await Task.sleep(for: .milliseconds(100)) }
+                } : nil
+                defer { busy?.cancel() }
                 for _ in 0..<3 {
                     DevFrames.start()
                     for i in 1...45 {
