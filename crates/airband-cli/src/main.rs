@@ -20,6 +20,7 @@ mod teammates;
 mod engine;
 mod update;
 mod mcp;
+mod screen;
 mod terminal;
 mod tower;
 mod vars;
@@ -181,6 +182,7 @@ enum Command {
     Cancel,
     Move,
     Mcp,
+    Screen,
 }
 
 /// Which copy of the catalogue a command reads, and what is said of it.
@@ -242,6 +244,7 @@ const COMMANDS: &[Listed] = &[
     Listed { command: Command::Progress, names: &["progress"], usage: "progress", does: "try what reads progress notes by hand, on standard input", catalogue: Catalogue::Kept },
     Listed { command: Command::Hook, names: &["hook"], usage: "hook <tool>", does: "run by a coding tool's own hooks, as its row names them", catalogue: Catalogue::BuiltIn },
     Listed { command: Command::Report, names: &["report"], usage: "report ...", does: "put any other agent on the radio from a script (see `airband report` with no arguments)", catalogue: Catalogue::BuiltIn },
+    Listed { command: Command::Screen, names: &["screen"], usage: "screen ...", does: "run by the tower: read or answer a menu on an agent's console", catalogue: Catalogue::BuiltIn },
     Listed { command: Command::Hold, names: &["hold"], usage: "hold ...", does: "run by the tower: drive a coding tool's program it holds", catalogue: Catalogue::BuiltIn },
     Listed { command: Command::Version, names: &["version", "--version", "-V"], usage: "--version", does: "which version this is (`airband version --json`: and what it was built with)", catalogue: Catalogue::BuiltIn },
     Listed { command: Command::Wire, names: &["wire"], usage: "wire", does: "the protocols' schemas, headers, routes and key labels, as JSON (for the test suites)", catalogue: Catalogue::BuiltIn },
@@ -290,6 +293,7 @@ fn main() {
         // a script reads what came of it from the exit status alone (`report::Answer::code`)
         Command::Report => std::process::exit(adapters::report::exit_code(rest)),
         Command::Hold => hold::run(rest),
+        Command::Screen => screen::command(rest),
         Command::Run => cfg().and_then(tower::run),
         Command::Install => words("install", rest, &[], &install::START_FLAGS).and_then(|w| install::start_flag(&w)).and_then(install::install),
         Command::Startup => cfg().and_then(|cfg| install::startup(cfg, rest)),

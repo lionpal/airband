@@ -4,6 +4,10 @@ use super::*;
 /// An agent not heard doing anything for this long, with no tool call open, is not at work: a turn its tool
 /// never said was over, or helpers that are only there, are not shown as work for ever.
 pub(in crate::tower) const ACTIVE_FOR_MS: u64 = 15 * 60 * 1000;
+/// How long an agent that waited between turns has to be heard from once his words are handed to it, before it
+/// is taken as held by something on its screen ([`Inner::not_taking_in`]). A turn starts in a second or two; a
+/// busy computer's can take some seconds more.
+pub(in crate::tower) const TAKES_IN_WITHIN_MS: u64 = 45_000;
 /// A radio not heard from for this long has nothing worth keeping: it is let go.
 const RADIO_KEPT_FOR: Duration = Duration::from_secs(86_400);
 
@@ -174,6 +178,30 @@ impl Inner {
             Some(e) if e.kind == Some(Kind::Stalled) => AgentState::Stalled,
             _ => AgentState::Idle,
         }
+    }
+    /// The agents [`Inner::not_taking_in`] would say are held now, before what their records say is heard.
+    pub(in crate::tower) fn due_to_take_in(&self, now: u64) -> Vec<Agent> {
+        self.sessions.iter().filter(|s| s.handed_at != 0 && s.active_at < s.handed_at && now.saturating_sub(s.handed_at) >= TAKES_IN_WITHIN_MS).map(|s| s.agent.clone()).collect()
+    }
+    /// The agents his words were handed to while they waited between turns that nothing has been heard from in
+    /// the [`TAKES_IN_WITHIN_MS`] since: a session between turns starts one on his words at once, so something
+    /// on its screen holds it, as a menu of its tool's or a question no hook tells of. Each is waiting again, and
+    /// is not looked at again until his words are next handed to it. One heard from is let be.
+    pub(in crate::tower) fn not_taking_in(&mut self, now: u64) -> Vec<String> {
+        let mut held = Vec::new();
+        for s in &mut self.sessions {
+            if s.handed_at == 0 {
+                continue;
+            }
+            if s.active_at >= s.handed_at {
+                s.handed_at = 0;
+            } else if now.saturating_sub(s.handed_at) >= TAKES_IN_WITHIN_MS {
+                s.handed_at = 0;
+                s.waiting = true;
+                held.push(s.agent.id.clone());
+            }
+        }
+        held
     }
     /// Whether an agent the tower runs itself is stopped on a request of its own that closed with no answer from
     /// him: the last thing it said (or the notice that says so), with nothing heard from it since. Its own prompt for it is on no screen

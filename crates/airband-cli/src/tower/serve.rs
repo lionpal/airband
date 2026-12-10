@@ -201,6 +201,7 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
     tasks.run("notes on the way", progress_loop(on(app)));
     tasks.run("what agents are doing", activity_loop(on(app)));
     tasks.run("turns that ended unsaid", settle_loop(on(app)));
+    tasks.run("words not taken in", taken_in_loop(on(app)));
     tasks.run("defaults for new agents", peers::defaults::share_loop(on(app)));
     tasks.run("engine: telling the other computers", engine::sync::share_loop(on(app)));
     tasks.run("engine: memory backed up to git", engine::backup::backup_loop(on(app)));

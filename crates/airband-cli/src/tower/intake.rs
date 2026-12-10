@@ -372,6 +372,13 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
                 log(format!("{logged}: its turn ended with nothing said ({ended:?})"));
             }
             let why = why.map(|w| w.trim().to_string()).filter(|w| !w.is_empty());
+            // a turn that failed or ended with nothing said may leave a menu of its tool's on its screen: looked
+            // for once its tool has had a moment to draw it (`loops::screens_looked_at`)
+            if (why.is_some() || ended.is_some())
+                && let Some(s) = inner.session(&id)
+            {
+                s.look_at_screen = now_ms() + LOOK_AT_SCREEN_AFTER_MS;
+            }
             if why.is_some() || ended == Some(airband_core::agent::TurnEnded::Failed) {
                 // the tool's words can quote his: the log has their length only
                 log(format!("{logged}: its turn failed ({} characters said why, {failure:?})", why.as_deref().map_or(0, |w| w.chars().count())));
@@ -395,6 +402,9 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
     inner.tell();
     Ok(())
 }
+
+/// How long after a turn ends failed its screen is looked at for a menu.
+const LOOK_AT_SCREEN_AFTER_MS: u64 = 5_000;
 
 /// Whether an event shows its agent doing something now ([`Session::active_at`]): a step, a turn begun, something
 /// it made or took in. Not one that ends a turn or asks him something (what it is then is said by its turn being

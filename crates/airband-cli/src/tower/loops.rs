@@ -47,6 +47,106 @@ pub(super) async fn activity_loop(app: Arc<App>) {
     }
 }
 
+/// What he is told of an agent his words reached that has not taken them in ([`Inner::not_taking_in`]).
+pub(super) const NOT_TAKEN_IN: &str = "Hasn't taken in your message: something on its screen, like a menu or a question, is waiting. Check the computer it's on.";
+
+/// Every few seconds, the agents his words were handed to that have not been heard from since: each is said to
+/// be held by something on its screen, once, as a line of its own that waits on him.
+pub(super) async fn taken_in_loop(app: Arc<App>) {
+    loop {
+        tokio::time::sleep(super::tasks::every::TAKEN_IN).await;
+        // the ones about to be said held have their records read first: a tool that tells nothing mid-turn may
+        // be at work all the same, as its record shows
+        let due = app.read().due_to_take_in(now_ms());
+        if !due.is_empty() {
+            let read = tokio::task::spawn_blocking(move || due.into_iter().map(|a| (crate::adapters::heard(&a), a.id)).collect::<Vec<_>>()).await.unwrap_or_default();
+            let mut inner = app.change();
+            for (heard, id) in read {
+                if let Some(s) = inner.session(&id) {
+                    s.active_at = s.active_at.max(heard.written.unwrap_or_default()).max(heard.helpers.unwrap_or_default());
+                }
+            }
+        }
+        not_taken_in(&app).await;
+        screens_looked_at(&app).await;
+    }
+}
+
+/// The agents whose screens are due a look after a turn that ended failed or unsaid (`Session::look_at_screen`):
+/// a menu on one is put to him with its choices. Nothing is said when there is none.
+pub(super) async fn screens_looked_at(app: &Arc<App>) {
+    let due: Vec<agent::Agent> = {
+        let mut inner = app.change();
+        let now = now_ms();
+        let mut due = Vec::new();
+        for s in inner.sessions.iter_mut().filter(|s| s.look_at_screen != 0 && s.look_at_screen <= now) {
+            s.look_at_screen = 0;
+            due.push(s.agent.clone());
+        }
+        due
+    };
+    if due.is_empty() {
+        return;
+    }
+    let read = tokio::task::spawn_blocking(move || due.into_iter().map(|a| (crate::screen::menu_of(&a), a.id)).collect::<Vec<_>>()).await.unwrap_or_default();
+    let mut inner = app.change();
+    let mut any = false;
+    for (menu, id) in read {
+        match menu {
+            Ok(Some(menu)) => {
+                log(format!("{}: a menu is on its screen after its turn ended", short_id(&id)));
+                put_menu(&mut inner, &id, &menu);
+                any = true;
+            }
+            Ok(None) => {}
+            Err(why) => log(format!("{}: its screen could not be read: {why}", short_id(&id))),
+        }
+    }
+    if any {
+        inner.tell();
+    }
+}
+
+/// A menu read off an agent's screen, put to him as a line of its with the menu's choices as answers.
+fn put_menu(inner: &mut Inner, id: &str, menu: &crate::screen::Menu) {
+    let words = format!("Waiting on its screen: {}", if menu.question.is_empty() { "a choice" } else { menu.question.as_str() });
+    if let Some(line) = intake::enqueue_with(inner, id, true, words, Some(Kind::NeedsYou), Vec::new(), Vec::new(), None) {
+        if let Some(e) = inner.log.iter_mut().find(|e| e.id == line) {
+            e.options = menu.options.clone();
+        }
+        inner.screen_menus.insert(line, (id.to_string(), menu.at));
+    }
+}
+
+/// The agents that have not taken in his words ([`Inner::not_taking_in`]), each said to be held by its screen,
+/// once. Where the screen can be read and shows a menu, he is put the menu itself, with its choices as answers
+/// (`route::utterance::screen_menu` takes his pick there).
+pub(super) async fn not_taken_in(app: &Arc<App>) {
+    let held: Vec<agent::Agent> = {
+        let mut inner = app.change();
+        let ids = inner.not_taking_in(now_ms());
+        ids.iter().filter_map(|id| inner.find(id).map(|s| s.agent.clone())).collect()
+    };
+    if held.is_empty() {
+        return;
+    }
+    let read = tokio::task::spawn_blocking(move || held.into_iter().map(|a| (crate::screen::menu_of(&a), a.id)).collect::<Vec<_>>()).await.unwrap_or_default();
+    let mut inner = app.change();
+    for (menu, id) in read {
+        log(format!("{}: has not taken in his words; something on its screen holds it", short_id(&id)));
+        let menu = menu.unwrap_or_else(|why| {
+            log(format!("{}: its screen could not be read: {why}", short_id(&id)));
+            None
+        });
+        let Some(menu) = menu else {
+            intake::enqueue(&mut inner, &id, true, NOT_TAKEN_IN.into(), Some(Kind::Stalled), Vec::new(), None);
+            continue;
+        };
+        put_menu(&mut inner, &id, &menu);
+    }
+    inner.tell();
+}
+
 /// A turn can end with no word from its tool: Claude Code sends no `Stop` when the session is taken from under it
 /// (signed in to another account, moved to another device), and an older one none for a turn an error or he
 /// ended. Without this the agent shows at work for ever. Once a minute the record of each agent the tower thinks

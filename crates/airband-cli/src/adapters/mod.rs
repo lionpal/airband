@@ -587,6 +587,11 @@ pub(crate) fn heard(agent: &Agent) -> Heard {
     harness(&agent.harness).and_then(|h| h.record).map(|r| (r.heard)(agent)).unwrap_or_default()
 }
 
+/// Whether this agent's harness's adapter reads its record, so what it does can be heard there.
+pub(crate) fn has_record(harness_id: &str) -> bool {
+    harness(harness_id).is_some_and(|h| h.record.is_some())
+}
+
 /// Where this agent's latest turn stands, if its harness's adapter can tell.
 pub(crate) fn turn(agent: &Agent) -> Turn {
     harness(&agent.harness).and_then(|h| h.record).map(|r| (r.turn)(agent)).unwrap_or(Turn::Unsaid)
