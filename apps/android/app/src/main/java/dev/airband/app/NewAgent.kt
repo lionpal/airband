@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.sp
 import uniffi.airband_radio.CodingTool
 import uniffi.airband_radio.NoteLevel
 import uniffi.airband_radio.ComputerPicture
+import uniffi.airband_radio.DeskChatStart
 import uniffi.airband_radio.DeskConfirm
 import uniffi.airband_radio.DeskFolders
 import uniffi.airband_radio.DeskRecent
@@ -142,6 +143,10 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
     var filled by remember { mutableStateOf(false) }
 
     var available by remember { mutableStateOf<List<CodingTool>>(emptyList()) }
+    /// The coding tools a chat can start with on the computer picked, each with the account it uses there now,
+    /// and the one picked ([`DeskChatStart.id`]). Empty from a computer too old to say: the tools as before.
+    var starts by remember { mutableStateOf<List<DeskChatStart>>(emptyList()) }
+    var startPicked by remember { mutableStateOf("") }
     var settingsReady by remember { mutableStateOf(false) }
     val tools = if (helper) available else view.tools
     val team: DeskRoom? = room?.let { id -> (view.listed + view.rooms).firstOrNull { it.id == id } }
@@ -212,6 +217,21 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
             }
         }
     }
+    // a new chat: the computer's tools and the account each uses there; the one he picked last is chosen, else
+    // the tool he used last, else the first with an account in use, else the first
+    LaunchedEffect(helper, computer) {
+        if (helper) return@LaunchedEffect
+        starts = emptyList(); startPicked = ""
+        if (computer.isEmpty()) return@LaunchedEffect
+        val asked = computer
+        radio.fetch({ radio.desk.chatStarts(asked) }) { found, _ ->
+            if (asked != computer) return@fetch
+            starts = found.orEmpty()
+            val last = prefs.getString("newChat.start", "") ?: ""
+            val first = starts.firstOrNull { it.id == last } ?: starts.firstOrNull { it.tool == tool && tool.isNotEmpty() } ?: starts.firstOrNull { it.live } ?: starts.firstOrNull()
+            if (first != null) { startPicked = first.id; if (first.tool != tool) { tool = first.tool; loadSettings() } }
+        }
+    }
     LaunchedEffect(Unit) { if (!filled) { filled = true; fill() } }
     // the computers and tools can become known after the card opens: filled then, as on opening
     LaunchedEffect(view.stations) { if (filled && computer.isEmpty()) fill() }
@@ -244,6 +264,9 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
         val picked = tools.firstOrNull { it.id == tool } ?: view.newAgent.tool
         val before = view.rooms.flatMap { it.members }.map { it.id }.toSet()
         val chosen = picks.toMap()
+        // as the account the tool picked uses there, or the one he picked
+        val start = starts.firstOrNull { it.id == startPicked && it.tool == tool }
+        if (start != null) prefs.edit().putString("newChat.start", start.id).apply()
         if (helper) {
             val on = computer
             val harness = tool
@@ -259,14 +282,14 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
             return
         }
         if (inTeam && room != null) {
-            radio.work({ radio.desk.newAgentSet(room, picked, chosen) }) { problem ->
+            radio.work({ if (start != null) radio.desk.newChatOn(room, computer, start.tool, start.account, chosen) else radio.desk.newAgentSet(room, picked, chosen) }) { problem ->
                 if (problem != null) { starting = false; wrong = problem } else waiting = room to before
             }
             return
         }
         val p = place ?: return
         val on = computer; val called = teamCalled; val with = tool.ifEmpty { null }
-        radio.fetch({ radio.desk.newTeamSet(on, called, p.folder, p.make, with, chosen) }) { made, problem ->
+        radio.fetch({ radio.desk.newTeamAs(on, called, p.folder, p.make, with, start?.account, chosen) }) { made, problem ->
             if (made != null) {
                 // a team just made: the desk already shows it, empty, until its first agent comes
                 radio.pick(null)
@@ -301,7 +324,8 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
                     FormGroup {
                         val computerName = view.stations.firstOrNull { it.id == computer }?.name
                         CardRow("Computer", computerName) { path.add(Step.Computer) }
-                        if (tools.isNotEmpty()) { FormLine(); CardRow("Coding agent", tools.firstOrNull { it.id == tool }?.name) { path.add(Step.Tool) } }
+                        if (!helper && starts.isNotEmpty()) { FormLine(); CardRow("Coding agent", starts.firstOrNull { it.id == startPicked }?.let(::called)) { path.add(Step.Tool) } }
+                        else if (tools.isNotEmpty()) { FormLine(); CardRow("Coding agent", tools.firstOrNull { it.id == tool }?.name) { path.add(Step.Tool) } }
                         FormLine()
                         val folderShown = place?.let { if (it.make) "New folder in ${it.shown}" else it.shown } ?: if (inTeam) team?.name else null
                         if (!helper) CardRow("Folder", folderShown, loading = loading && place == null && !inTeam) { path.add(Step.Folder) }
@@ -340,7 +364,12 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
                 if (pick != computer) { computer = pick; place = null; name = ""; load(); loadSettings() }
                 path.clear()
             }
-            Step.Tool -> Choices(tools.map { Choice(it.id, it.name, tool = it.id) }, tool) { pick ->
+            Step.Tool -> if (!helper && starts.isNotEmpty()) Choices(starts.map { Choice(it.id, called(it), tool = it.tool, detail = it.maker.ifEmpty { null }) }, startPicked) { pick ->
+                val s = starts.first { it.id == pick }
+                startPicked = pick
+                if (s.tool != tool) { tool = s.tool; loadSettings() }
+                path.clear()
+            } else Choices(tools.map { Choice(it.id, it.name, tool = it.id) }, tool) { pick ->
                 if (pick != tool) { tool = pick; loadSettings() }
                 path.clear()
             }
@@ -394,7 +423,10 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
 }
 
 /// One of a few things to pick, with its mark.
-private data class Choice(val id: String, val name: String, val picture: ComputerPicture? = null, val tool: String? = null)
+private data class Choice(val id: String, val name: String, val picture: ComputerPicture? = null, val tool: String? = null, val detail: String? = null)
+
+/// A coding tool as the card says it: "Claude Code · you@example.com", or its name alone with no account in use.
+private fun called(s: DeskChatStart): String = if (s.label.isEmpty()) s.toolName else "${s.toolName} \u00B7 ${s.label}"
 
 /// A page of choices, the chosen one checked: a tap picks it.
 @Composable
@@ -406,7 +438,10 @@ private fun ColumnScope.Choices(all: List<Choice>, chosen: String, pick: (String
                 Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { pick(c.id) }.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     c.picture?.let { Box(Modifier.width(22.dp), contentAlignment = Alignment.Center) { PictureIcon(it, 20.dp, Palette.ink) } }
                     c.tool?.let { ToolMark(it, 20) }
-                    Text(c.name, color = Palette.ink, fontSize = 17.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.weight(1f).padding(vertical = if (c.detail != null) 8.dp else 0.dp)) {
+                        Text(c.name, color = Palette.ink, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        c.detail?.let { Text(it, color = Palette.quiet, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
                     if (c.id == chosen) Icon(Icons.Filled.Check, "Chosen", tint = Palette.signal, modifier = Modifier.size(18.dp))
                 }
             }
