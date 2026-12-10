@@ -351,3 +351,17 @@ fn the_demos_agents_list_commands_and_one_team_shares_its_own() {
     assert_eq!(pile("refunds", "demo shop"), Some(vec!["demo-shop-1"]));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The demo computer says its terminal chats do not come back after a restart, and the New chat card offers its
+/// two pretend accounts: the screens that show them can be seen in the demo.
+#[test]
+fn the_demo_offers_its_accounts_and_its_terminal_chats_switch() {
+    let dir = temp("starts");
+    let desk = opened(&dir);
+    let v = in_demo(&desk);
+    let demo = v.stations[0].id.clone();
+    assert_eq!(desk.terminal_chats_come_back(demo.clone(), None).unwrap(), false);
+    assert!(desk.terminal_chats_come_back(demo.clone(), Some(true)).unwrap());
+    let starts = desk.chat_starts(Some(demo)).unwrap();
+    assert_eq!(starts.iter().filter_map(|s| s.account.as_deref()).collect::<Vec<_>>(), ["personal", "work"]);
+}

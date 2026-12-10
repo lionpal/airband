@@ -336,7 +336,9 @@ private struct ResumeSwitch: View {
     @State private var on: Bool?
 
     var body: some View {
-        Group {
+        // something is always there, so it appears and asks the computer; the switch only once it has answered
+        VStack(spacing: 0) {
+            Color.clear.frame(height: 0)
             if let on {
                 Toggle("Bring back terminal chats after a restart", isOn: Binding(get: { on }, set: { set($0) }))
                     .font(.footnote).tint(Palette.signal)
