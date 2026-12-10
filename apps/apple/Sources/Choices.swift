@@ -114,8 +114,8 @@ struct ServiceEntry: View {
             }
             Button(action: tryIt) {
                 HStack(spacing: 8) { Text("Use it"); if checking { ProgressView().controlSize(.small) } }
-                    .font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ground)
-                    .frame(maxWidth: .infinity, minHeight: 44).background(ready ? Palette.ink : Palette.dim, in: RoundedRectangle(cornerRadius: 12))
+                    .font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.goWords(ready))
+                    .frame(maxWidth: .infinity, minHeight: 44).background(Palette.goFill(ready), in: RoundedRectangle(cornerRadius: 12))
             }
             .buttonStyle(.plain).disabled(!ready)
             if let wrong { Text(wrong).font(.system(size: 13)).foregroundStyle(.red) }

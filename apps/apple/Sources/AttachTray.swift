@@ -49,8 +49,8 @@ struct Tray: View {
             // send them with nothing said: "look at this"
             if sends {
                 Button { model.send("") } label: {
-                    Image(systemName: "arrow.up").font(.system(size: 19, weight: .bold)).foregroundStyle(Palette.ground)
-                        .frame(width: 46, height: 46).background(model.trayReady ? Palette.ink : Palette.dim, in: Circle())
+                    Image(systemName: "arrow.up").font(.system(size: 19, weight: .bold)).foregroundStyle(Palette.goWords(model.trayReady))
+                        .frame(width: 46, height: 46).background(Palette.goFill(model.trayReady), in: Circle())
                 }
                 .buttonStyle(.plain).disabled(!model.trayReady).padding(.trailing, 16)
                 .accessibilityLabel("Send what is attached").tip("Send what is attached").accessibilityHint(model.trayReady ? "" : "Still on its way to your computer")
