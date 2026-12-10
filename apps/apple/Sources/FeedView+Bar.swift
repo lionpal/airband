@@ -218,10 +218,12 @@ extension FeedView {
     /// he stays where he was, talking. Words nothing could take yet open the box again, to send another way.
     private func sendTypedAndSaid() {
         Haptics.tap()
-        let back = model.send(draft)
-        draft = back ?? ""
+        let sent = draft
+        draft = ""
         boxMade += 1
-        if back != nil {
+        model.send(sent) { back in
+            // put back in front of anything he has typed since
+            draft = draft.isBlank ? back : back + " " + draft
             typingOpen = true
             DispatchQueue.main.async { typing = true }
         }
@@ -272,15 +274,17 @@ extension FeedView {
             typingOpen = false
         } else {
             Haptics.tap()
-            // words nothing could take yet come back to where he typed them
-            let back = model.send(draft)
-            draft = back ?? ""
-            if back == nil {
-                // a new field, empty, with the keyboard kept up
-                boxMade += 1
-                DispatchQueue.main.async { typing = true }
+            // a new field, empty, with the keyboard kept up; words nothing could take yet come back to it, in front
+            // of anything he has typed since
+            let sent = draft
+            draft = ""
+            boxMade += 1
+            DispatchQueue.main.async { typing = true }
+            boxSend = .going
+            model.send(sent) { back in
+                draft = draft.isBlank ? back : back + " " + draft
+                boxSend = nil
             }
-            boxSend = back == nil ? .going : nil
         }
     }
 
