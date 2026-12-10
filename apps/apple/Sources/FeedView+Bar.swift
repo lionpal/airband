@@ -134,7 +134,7 @@ extension FeedView {
                 if !showQuick { talkingStatus }
                 // he typed before he went back to talking: it is kept, and what he says goes after it
                 if !draft.isBlank && !showQuick {
-                    Text(model.listening ? "Tap \u{2191} to add this to what you typed" : "What you typed is kept")
+                    Text(model.listening ? "Tap \u{2191} to send this with what you typed" : "What you typed is kept")
                         .font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.soft)
                         .padding(.horizontal, 12).padding(.vertical, 4).frosted(Capsule())
                         .onTapGesture { if !model.listening { toKeyboard() } }
@@ -172,6 +172,13 @@ extension FeedView {
         // what he said before he moved to the keyboard, made out: after what he has typed since, and then the
         // core lets go of its recording
         .onChange(of: model.view.composer.intoBox) { _, words in takeIntoBox(words) }
+        // he pressed send while talking and nothing he said was made out: what he typed goes on its own
+        .onChange(of: model.view.composer.intoBoxWaiting) { _, waiting in
+            if !waiting, sendWhenInBox, model.view.composer.intoBox == nil {
+                sendWhenInBox = false
+                sendTypedAndSaid()
+            }
+        }
         // his words go to an agent as the chat opens: its list is asked for then, so it is here when he types "/"
         .onAppear {
             // what he had typed when the app was last closed, back in the box
@@ -186,9 +193,15 @@ extension FeedView {
         guard let words else { return }
         let gap = draft.isEmpty || draft.last?.isWhitespace == true ? "" : " "
         draft += gap + words.text
+        model.inBox(words)
+        // he pressed send: all of it goes, what he typed and then what he said
+        if sendWhenInBox {
+            sendWhenInBox = false
+            sendTypedAndSaid()
+            return
+        }
         typingOpen = true
         typing = true
-        model.inBox(words)
     }
 
     /// The keyboard: while he talks, what he said so far goes into the box to carry on by hand.
@@ -197,6 +210,19 @@ extension FeedView {
         if model.listening { model.recordToKeyboard() }
         typingOpen = true
         typing = true
+    }
+
+    /// Send pressed while he talked, with words typed before: the box, with what he said after it, is sent, and
+    /// he stays where he was, talking. Words nothing could take yet open the box again, to send another way.
+    private func sendTypedAndSaid() {
+        Haptics.tap()
+        let back = model.send(draft)
+        draft = back ?? ""
+        boxMade += 1
+        if back != nil {
+            typingOpen = true
+            DispatchQueue.main.async { typing = true }
+        }
     }
 
     /// Where what he typed and has not sent is kept on the phone.
@@ -508,8 +534,9 @@ extension FeedView {
             Spacer(minLength: 0)
             Button {
                 showQuick = false
-                // what he typed waits in the box: what he said goes after it, and the box opens to send it all
-                if model.listening && !draft.isBlank { toKeyboard() } else { Task { await model.talk() } }
+                // what he typed waits in the box: what he said goes after it, and all of it is sent once his
+                // words are made out
+                if model.listening && !draft.isBlank { sendWhenInBox = true; model.recordToKeyboard() } else { Task { await model.talk() } }
             } label: {
                 ZStack {
                     if let readying = model.micReadying {
@@ -527,7 +554,7 @@ extension FeedView {
                 .frame(width: 96, height: 112)
             }
             // not ready yet: it shows how far, and opens nothing
-            .buttonStyle(.plain).disabled(waitingForEars).accessibilityIdentifier("mic").accessibilityLabel(model.listening ? (draft.isBlank ? "Send what you said" : "Add to what you typed") : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk)).tip(model.listening ? "Send what you said" : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk))
+            .buttonStyle(.plain).disabled(waitingForEars).accessibilityIdentifier("mic").accessibilityLabel(model.listening ? (draft.isBlank ? "Send what you said" : "Send it with what you typed") : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk)).tip(model.listening ? "Send what you said" : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk))
             // while it is getting ready the core says again each time it has got further: nothing is asked here
             Spacer(minLength: 0)
             // the keyboard; while he talks, what he said so far goes into the box to carry on typing
