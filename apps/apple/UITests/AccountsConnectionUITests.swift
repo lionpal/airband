@@ -55,7 +55,7 @@ final class AccountsConnectionUITests: DemoTestCase {
         retry.tap()
         let account = app.buttons["local@example.com, in use"]
         XCTAssertTrue(account.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["Usage didn’t arrive. You can refresh to try again."].waitForExistence(timeout: 25))
+        XCTAssertTrue(app.staticTexts["Usage didn’t arrive. Refresh to try again."].waitForExistence(timeout: 25))
         XCTAssertTrue(account.exists)
         retry.tap()
         XCTAssertTrue(retry.waitForExistence(timeout: 10))

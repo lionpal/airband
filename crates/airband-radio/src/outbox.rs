@@ -347,9 +347,9 @@ pub(crate) fn stale_level(why: airband_core::radio::Stale) -> NoteLevel {
 pub(crate) fn stale_said(why: airband_core::radio::Stale) -> String {
     use airband_core::radio::Stale;
     match why {
-        Stale::Sent => "Nothing more was sent: those words had already gone, to the agent picked first.".into(),
-        Stale::LetGo => "Nothing was sent: those words had been let go.".into(),
-        Stale::NotHeld => "Nothing was sent: your computer no longer has those words. Send them again if they did not go.".into(),
+        Stale::Sent => "Nothing more sent: those words already went to the agent picked first.".into(),
+        Stale::LetGo => "Nothing sent: those words were let go.".into(),
+        Stale::NotHeld => "Nothing sent: your computer no longer has those words. Send them again if needed.".into(),
     }
 }
 
@@ -407,7 +407,7 @@ pub(crate) fn not_delivered_why(o: &Outgoing, named: &dyn Fn(&str) -> String) ->
     match why {
         NotDelivered::Expired => expired(&o.trail),
         NotDelivered::NeverSettled => NEVER_SETTLED.into(),
-        NotDelivered::AwayTooLong => "Your computer was away for more than a week, and the relay keeps a message that long.".into(),
+        NotDelivered::AwayTooLong => "Your computer was away for over a week.".into(),
         NotDelivered::Refused { why } => why.clone(),
         NotDelivered::Agents { why: Undelivered::NobodyRunning } => "No agents are running.".into(),
         NotDelivered::Agents { why: Undelivered::Files } => "Your files hadn\u{2019}t arrived.".into(),
@@ -427,7 +427,7 @@ pub(crate) fn not_delivered_why(o: &Outgoing, named: &dyn Fn(&str) -> String) ->
                     NotReachable::Gone if names.len() == 1 => format!("{who} isn\u{2019}t running anymore."),
                     NotReachable::Gone => format!("{who} aren\u{2019}t running anymore."),
                     NotReachable::Failed => format!("Couldn\u{2019}t hand it to {who}."),
-                    NotReachable::TurnedAway => format!("It was held on your computer and not let through to {who}."),
+                    NotReachable::TurnedAway => format!("{who} didn\u{2019}t let it in."),
                     NotReachable::Untold => format!("airband restarted before {who} took it."),
                 });
             }
@@ -463,14 +463,14 @@ pub(crate) fn told(steps: &[Step]) -> Vec<String> {
     out
 }
 
-/// What he is told of a message his computer took and, in half an hour, never said what came of.
-pub(crate) const NEVER_SETTLED: &str = "Your computer took it and in five minutes did not say what came of it.";
+/// What he is told of a message his computer took and, in five minutes, never said what came of.
+pub(crate) const NEVER_SETTLED: &str = "Your computer didn\u{2019}t confirm it.";
 
 /// What he is told of a message that half an hour of trying did not send.
 fn expired(trail: &[String]) -> String {
     match trail {
-        [] => "Half an hour of trying did not get it through.".into(),
-        last => format!("Half an hour of trying did not get it through. {}", last.join(" ")),
+        [] => "Couldn\u{2019}t send it for half an hour.".into(),
+        last => format!("Couldn\u{2019}t send it for half an hour. {}", last.join(" ")),
     }
 }
 
@@ -502,7 +502,7 @@ mod tests {
         let steps = [step(Way::Relay, Err(LinkError::Away)), step(Way::Near, Err(LinkError::Unreachable(Way::Near))), step(Way::Kept, Err(LinkError::HoldRefused(507))), step(Way::Kept, Err(LinkError::HoldRefused(507))), step(Way::Near, Ok(200))];
         // each cause once, in the order tried; the try that worked says nothing
         assert_eq!(told(&steps), [LinkError::Away.said(), LinkError::Unreachable(Way::Near).said(), LinkError::HoldRefused(507).said()]);
-        assert_eq!(expired(&[]), "Half an hour of trying did not get it through.");
+        assert_eq!(expired(&[]), "Couldn\u{2019}t send it for half an hour.");
         assert_eq!(expired(&told(&steps[..1])), format!("{} {}", expired(&[]), LinkError::Away.said()));
     }
 
@@ -699,7 +699,7 @@ mod tests {
         let c = kept("c").expect("kept as not delivered");
         assert_eq!(c.undelivered, Some(NotDelivered::Agents { why: Undelivered::Missed { missed } }));
         assert_eq!(host.0.lock().unwrap().last().unwrap().1.as_deref(), Some("Not delivered: “words of c”."));
-        assert_eq!(not_delivered_why(&c, &|_| "shop one".to_string()), "It was held on your computer and not let through to shop one.");
+        assert_eq!(not_delivered_why(&c, &|_| "shop one".to_string()), "shop one didn\u{2019}t let it in.");
         assert!(c.undelivered.as_ref().unwrap().answered(), "sent again under a new id");
         // asked after again when its answer may have been missed, the asking never moves it to another stage
         assert_eq!(after_failure(Retry::Soon, Stage::Handed), AfterFailure::AskAfter(ASK_AFTER_LEFT));

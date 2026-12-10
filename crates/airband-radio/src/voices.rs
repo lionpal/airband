@@ -66,9 +66,9 @@ impl Unsaid {
         match self {
             Unsaid::Cannot(why) => why.told(),
             Unsaid::Prints => "This radio shows what is said and makes no sound.".into(),
-            Unsaid::NoRate { model: None } => "That voice service's row does not say the rate of its sound.".into(),
+            Unsaid::NoRate { model: None } => "That voice service does not say its sample rate.".into(),
             Unsaid::NoRate { model: Some(model) } => format!("{model} does not say what rate it speaks at."),
-            Unsaid::NotARate { written } => format!("{written} is not a rate a voice can be played at. It is a number like 24000."),
+            Unsaid::NotARate { written } => format!("{written} is not a sample rate. Use a number like 24000."),
             Unsaid::Setting { why } | Unsaid::Service { why } | Unsaid::Model { why } => why.clone(),
             Unsaid::Stopped { service, said: Some(said) } => format!("{service}: {said}"),
             Unsaid::Stopped { service, said: None } => format!("{service}: it stopped with an error."),
@@ -277,7 +277,7 @@ mod tests {
         assert_eq!(rate_written("", unsaid()), Err(unsaid()));
         assert_eq!(rate_written("fast", unsaid()), Err(Unsaid::NotARate { written: "\"fast\"".into() }));
         assert_eq!(rate_written("5", unsaid()), rate_of(Some(5), unsaid()));
-        assert_eq!(Unsaid::NotARate { written: "\"fast\"".into() }.said(), "\"fast\" is not a rate a voice can be played at. It is a number like 24000.");
+        assert_eq!(Unsaid::NotARate { written: "\"fast\"".into() }.said(), "\"fast\" is not a sample rate. Use a number like 24000.");
     }
 
     #[test]

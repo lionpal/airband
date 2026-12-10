@@ -57,7 +57,7 @@ struct ConversationHistorySheet: View {
         history = nil
         selected = nil
         error = nil
-        model.ask("The tower could not load earlier replies.", { try model.desk.conversationHistory(agent: agent) }) {
+        model.ask("Couldn\u{2019}t load earlier replies.", { try model.desk.conversationHistory(agent: agent) }) {
             history = $0
             error = $1
         }

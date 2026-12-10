@@ -155,12 +155,12 @@ impl LinkError {
             LinkError::TimedOut(Way::Near | Way::Paired) => "your computer did not answer in time".into(),
             LinkError::Away => "the relay says your computer is not connected".into(),
             LinkError::Behind => "earlier messages are still on their way to your computer".into(),
-            LinkError::TowerSilent => "your computer took it from the relay and has not answered yet".into(),
+            LinkError::TowerSilent => "your computer has not answered yet".into(),
             LinkError::Relay(401 | 403) | LinkError::HoldRefused(401 | 403) => format!("the relay does not know {this} for that computer"),
-            LinkError::Relay(413) | LinkError::HoldRefused(413) => "it is more than the relay carries in one message".into(),
+            LinkError::Relay(413) | LinkError::HoldRefused(413) => "it is too big for the relay".into(),
             LinkError::Relay(429) | LinkError::HoldRefused(429) => "the relay was being asked too often".into(),
             LinkError::Relay(status) => format!("the relay answered {status}"),
-            LinkError::HoldRefused(507) => "the relay is keeping as many messages as it can for your computer".into(),
+            LinkError::HoldRefused(507) => "the relay can hold no more for your computer".into(),
             LinkError::HoldRefused(status) => format!("the relay could not keep it ({status})"),
             LinkError::Unreadable(Way::Near | Way::Paired) => "your computer sent an answer that could not be read".into(),
             LinkError::Unreadable(_) => "an answer came through the relay that could not be read".into(),
@@ -168,8 +168,8 @@ impl LinkError {
             LinkError::Refused(Refusal::OtherVersion { .. }) | LinkError::NoCommonVersion(None) => OTHER_VERSION.into(),
             LinkError::NoCommonVersion(Some(Older::Asker)) => UPDATE_APP.into(),
             LinkError::NoCommonVersion(Some(Older::Answerer)) => UPDATE_COMPUTER.into(),
-            LinkError::Refused(Refusal::NotNow { reason }) => format!("your computer could not do it just now: {reason}"),
-            LinkError::Refused(Refusal::TooBig) => "it is more than your computer takes in one message".into(),
+            LinkError::Refused(Refusal::NotNow { reason }) => format!("your computer can\u{2019}t do it now: {reason}"),
+            LinkError::Refused(Refusal::TooBig) => "it is too big for your computer".into(),
             LinkError::Refused(Refusal::Gone) => "your computer no longer has what it names".into(),
             // a tower from before the words gave none
             LinkError::Refused(Refusal::NotAllowed { reason }) if reason.is_empty() => format!("your computer does not let {this} do that"),
@@ -178,7 +178,7 @@ impl LinkError {
             // trouble of its own, which may pass: not a no
             LinkError::Trouble(status @ 500..=599) => format!("your computer ran into trouble with it ({status})"),
             LinkError::Trouble(status) => format!("your computer refused it ({status})"),
-            LinkError::Rejected(airband_core::radio::Rejected::TooOld) => "your computer got it more than a week after you said it, and did nothing with it".into(),
+            LinkError::Rejected(airband_core::radio::Rejected::TooOld) => "it reached your computer over a week late and was dropped".into(),
             LinkError::Ended => format!("the relay says this pairing was ended; pair {this} again"),
             LinkError::Forgotten => format!("the relay no longer knows {this} for that computer; pair {this} again"),
         }
@@ -192,7 +192,7 @@ mod tests {
     #[test]
     fn what_will_never_go_is_told_as_such_and_not_as_waiting_for_a_connection() {
         let e: RadioError = LinkError::Relay(413).into();
-        assert!(matches!(&e, RadioError::Told { reason } if reason == "It is more than the relay carries in one message."), "{e:?}");
+        assert!(matches!(&e, RadioError::Told { reason } if reason == "It is too big for the relay."), "{e:?}");
         assert!(matches!(RadioError::from(LinkError::Away), RadioError::Offline));
     }
 

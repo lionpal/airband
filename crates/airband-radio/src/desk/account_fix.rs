@@ -17,7 +17,7 @@ pub struct AccountFix {
 pub fn account_fix(problem: AccountProblem) -> AccountFix {
     let why = match problem {
         AccountProblem::UsageLimit => "Its account has used all it may for now.",
-        AccountProblem::SignIn => "Its account needs signing in again, which is done at that computer.",
+        AccountProblem::SignIn => "Its account needs signing in again, at that computer.",
         AccountProblem::Billing | AccountProblem::Other => "Its account cannot be used now.",
     };
     AccountFix { label: "Switch account".into(), help: format!("{why} Opens the accounts on that computer, to move its agents to another.") }

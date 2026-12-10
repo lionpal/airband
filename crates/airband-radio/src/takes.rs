@@ -98,8 +98,8 @@ impl Unheard {
         match self {
             Unheard::Unreachable => "Couldn\u{2019}t reach the listening service.".into(),
             Unheard::Service { why } | Unheard::Model { why } | Unheard::Cannot { why } => why.clone(),
-            Unheard::NotReady { model, backup: None } => format!("Waiting for {model} to get ready. Your words will show up then."),
-            Unheard::NotReady { model, backup: Some(why) } => format!("Your backup couldn\u{2019}t hear it: {why} Waiting for {model} to get ready; your words will show up then."),
+            Unheard::NotReady { model, backup: None } => format!("Your words show up once {model} is ready."),
+            Unheard::NotReady { model, backup: Some(why) } => format!("The backup couldn\u{2019}t hear it: {why} Your words show up once {model} is ready."),
             Unheard::Dropped => "The line to the listening service dropped.".into(),
             Unheard::TimedOut => "The listening service took too long to answer.".into(),
             Unheard::NoWords => "No words came back.".into(),
@@ -311,8 +311,8 @@ impl Takes {
         if let Some(n) = full {
             self.say(match self.on {
                 // on a PC "your computer" could be this one
-                crate::engines::DeviceKind::Pc => format!("This PC is keeping {n} recordings the computer they are for does not have yet. Let go of the ones you don't need in the chat."),
-                on => format!("{} is keeping {n} recordings your computer does not have yet. Let go of the ones you don't need in the chat.", on.your_capital()),
+                crate::engines::DeviceKind::Pc => format!("This PC is holding {n} unsent recordings. Discard the ones you don't need in the chat."),
+                on => format!("{} is holding {n} unsent recordings. Discard the ones you don't need in the chat.", on.your_capital()),
             });
         }
         // the record first, then its file: a file is never without one

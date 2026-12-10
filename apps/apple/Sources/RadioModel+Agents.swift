@@ -444,7 +444,7 @@ extension RadioModel {
                 guard !Task.isCancelled, let self, self.accountReads[station] == read else { return }
                 self.accountReadProblems[station] = namesOnly && cacheAttempt == 0
                     ? "The computer didn’t answer. Check its connection and try again."
-                    : "Usage didn’t arrive. You can refresh to try again."
+                    : "Usage didn’t arrive. Refresh to try again."
                 self.accountReads[station] = nil
             }
             ask("This computer’s accounts could not be read.", {
@@ -466,7 +466,7 @@ extension RadioModel {
                             }
                             return
                         }
-                        self.accountReadProblems[station] = got.note ?? "Usage didn’t arrive. You can refresh to try again."
+                        self.accountReadProblems[station] = got.note ?? "Usage didn’t arrive. Refresh to try again."
                     } else if namesOnly && cacheAttempt == 0 && (got.checkedAt == 0 || fresh) {
                         fetchAccounts(namesOnly: false)
                         return
