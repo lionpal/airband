@@ -89,3 +89,18 @@ fn credential_store_accounts_can_be_listed_with_only_saved_metadata() {
     assert!(note.is_none());
     airband_io::files::remove_folder(&h).ok();
 }
+
+/// Antigravity keeps its login in the credential store the way Go's keyring does, with the email it signed in as
+/// beside the token: that is the name shown, not a made-up one.
+#[test]
+fn a_login_kept_in_the_credential_store_is_named_by_the_email_in_it() {
+    let shape: Shape = serde_json::from_value(serde_json::json!({
+        "kept": [{ "kind": "credential", "service": "gemini", "account": "antigravity" }],
+        "label": { "file": "", "credential": "gemini", "path": ["id_token_email"] }
+    })).unwrap();
+    let inner = serde_json::json!({ "token": { "access_token": "a" }, "id_token_email": "him@example.com" }).to_string();
+    let item = format!("go-keyring-base64:{}", airband_core::encode::base64(inner.as_bytes()));
+    assert_eq!(about("antigravity-cli", &shape, &[Some(item.into_bytes())]).label, "him@example.com");
+    // one it cannot read is still named, by what it holds
+    assert!(about("antigravity-cli", &shape, &[Some(b"go-keyring-base64:!!".to_vec())]).label.starts_with("login "));
+}

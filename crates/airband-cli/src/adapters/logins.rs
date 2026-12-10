@@ -58,11 +58,15 @@ pub(crate) enum Kept {
     },
 }
 
-/// Where in a kept file the name to show is: a field at `path`, read in the payload of the token at `jwt` when
-/// that is given.
+/// Where in a kept file, or in the item kept in the system's credential store under the service `credential`, the
+/// name to show is: a field at `path`, read in the payload of the token at `jwt` when that is given. An item a
+/// tool keeps the way Go's keyring does (`go-keyring-base64:` and base64) is read as what it encodes.
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct Label {
+    #[serde(default)]
     pub(crate) file: String,
+    #[serde(default)]
+    pub(crate) credential: Option<String>,
     #[serde(default)]
     pub(crate) jwt: Vec<String>,
     pub(crate) path: Vec<String>,
@@ -167,8 +171,17 @@ fn about(tool: &str, shape: &Shape, held: &[Option<Vec<u8>>]) -> About {
         })
         .find_map(|name| file_doc(name).map(|doc| identity_in_copy(tool, name, &doc)).filter(|i| *i != AccountIdentity::None))
         .unwrap_or_default();
+    let credential_doc = |service: &str| {
+        shape.kept.iter().zip(held).find_map(|(p, b)| match p {
+            Kept::Credential { service: s, .. } if s == service => b.as_deref().and_then(credential_json),
+            _ => None,
+        })
+    };
     let label = shape.label.as_ref().and_then(|l| {
-        let doc = file_doc(&l.file)?;
+        let doc = match &l.credential {
+            Some(service) => credential_doc(service)?,
+            None => file_doc(&l.file)?,
+        };
         let mut at = &doc;
         let claims;
         if !l.jwt.is_empty() {
@@ -190,6 +203,16 @@ fn about(tool: &str, shape: &Shape, held: &[Option<Vec<u8>>]) -> About {
         format!("login {}", &airband_core::encode::hex(&h.finalize())[..8])
     });
     About { label, identity, saved_at: airband_core::clock::now_ms() }
+}
+
+/// What an item in the system's credential store holds, as JSON: as it is, or as the base64 a tool written in Go
+/// keeps it in (`go-keyring-base64:`).
+fn credential_json(bytes: &[u8]) -> Option<Value> {
+    let text = std::str::from_utf8(bytes).ok()?.trim();
+    match text.strip_prefix("go-keyring-base64:") {
+        Some(encoded) => serde_json::from_slice(&airband_core::encode::unbase64(encoded)?).ok(),
+        None => serde_json::from_str(text).ok(),
+    }
 }
 
 /// A saved login's id: its folder's name.
@@ -282,7 +305,16 @@ pub(crate) fn list(tool: &str, names_only: bool) -> (Vec<Account>, Option<String
     let accounts = saved
         .into_iter()
         .filter_map(|id| {
-            let a = read_about(tool, &id)?;
+            let mut a = read_about(tool, &id)?;
+            // one saved before its name could be read: named from airband's own copy of it now
+            if a.label.starts_with("login ") && shape.label.is_some()
+                && let Ok(copy) = read_saved(tool, &shape, &id)
+            {
+                let now = about(tool, &shape, &copy).label;
+                if !now.starts_with("login ") {
+                    a.label = now;
+                }
+            }
             Some(Account { live: live.as_deref() == Some(id.as_str()), id, harness: tool.to_string(), label: a.label, identity: a.identity, limits: Vec::new(), problem: None })
         })
         .collect::<Vec<_>>();
