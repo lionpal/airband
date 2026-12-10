@@ -511,7 +511,11 @@ impl DemoTower {
         let folder = ask.team.filter(|t| self.script.agents.iter().chain(chat.started.iter()).any(|a| a.team == *t)).map(|t| FolderGuess { shown: format!("~/{t}"), path: t.into_string(), make: false, name: String::new() });
         let choice = |id: &str, name: &str| airband_core::settings::SettingChoice { id: id.into(), name: name.into(), widest: false };
         let model = DefaultRow { opens_with: None, id: "model".into(), role: airband_core::settings::Role::Model, name: "Model".into(), choices: vec![choice("quick", "Quick"), choice("careful", "Careful")] };
-        DefaultsHere { defaults: chat.defaults.clone(), tools: vec![ToolDefaults { harness: HARNESS.into(), name: "Demo agent".into(), settings: vec![model], found: true }], folder, usual: Some(HARNESS.into()) }
+        // the demo's own tool, and three real ones by their catalogue ids, so the new chat's list shows what a
+        // real computer's does: each tool's mark and maker, and the account it uses now
+        let tool = |harness: &str, name: &str| ToolDefaults { harness: harness.into(), name: name.into(), settings: vec![model.clone()], found: true };
+        let tools = vec![tool("claude-code", "Claude Code"), tool("codex", "Codex"), tool("antigravity-cli", "Antigravity CLI"), tool(HARNESS, "Demo agent")];
+        DefaultsHere { defaults: chat.defaults.clone(), tools, folder, usual: Some("claude-code".into()) }
     }
 
     /// What is asked is done by `f`, under the lock, and whoever waits looks again.
@@ -523,10 +527,17 @@ impl DemoTower {
 }
 
 /// Something this agent said.
-/// The demo computer's accounts: two of its pretend tool, the first in use.
+/// The demo computer's accounts: two of Claude Code's, the first in use, one of Codex's, and one of its pretend
+/// tool. Antigravity CLI has none.
 fn demo_accounts() -> airband_core::radio::Accounts {
-    let account = |id: &str, label: &str, live: bool| airband_core::radio::Account { id: id.into(), harness: HARNESS.into(), label: label.into(), identity: Default::default(), live, limits: Vec::new(), problem: None };
-    airband_core::radio::Accounts { accounts: vec![account("personal", "you@example.com", true), account("work", "you@work.example", false)], ..Default::default() }
+    let account = |id: &str, harness: &str, label: &str, live: bool| airband_core::radio::Account { id: id.into(), harness: harness.into(), label: label.into(), identity: Default::default(), live, limits: Vec::new(), problem: None };
+    let accounts = vec![
+        account("personal", "claude-code", "you@example.com", true),
+        account("work", "claude-code", "you@work.example", false),
+        account("codex", "codex", "you@example.com", true),
+        account("demo", HARNESS, "you@example.com", true),
+    ];
+    airband_core::radio::Accounts { accounts, ..Default::default() }
 }
 
 fn said(agent: &Agent, id: String, at: u64, text: String) -> Message {
