@@ -49,7 +49,8 @@ fn a_pick_stays_through_sends_until_he_lets_go_of_it() {
     // on everyone's chat he taps a line of shop two's, and sends twice
     desk.pick(Some("q1".into()));
     assert_eq!(desk.send("first".into(), None, None, None), None);
-    assert_eq!(last(), Some((Some("q1".into()), vec![], "first".into())), "the first answers the line he picked");
+    // the first answers the line he picked, and is for its agent by id: nothing is read to find who it is for
+    assert_eq!(last(), Some((Some("q1".into()), vec!["shop two".to_string()], "first".into())), "the first answers the line he picked");
     let shown = desk.view().composer;
     let to = shown.send_to.expect("the bubble stays");
     assert_eq!((shown.picked.as_deref(), to.name.as_str(), to.undo.as_deref()), (Some("q1"), "shop two", Some("tap to deselect")));

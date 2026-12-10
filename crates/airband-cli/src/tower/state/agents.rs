@@ -36,6 +36,11 @@ impl Inner {
     pub(in crate::tower) fn find(&self, id: &str) -> Option<&Session> {
         self.sessions.iter().find(|s| s.agent.id == id)
     }
+    /// An agent that works for another (a worker in memory, `reports_to`): it answers to its lead, so his words
+    /// never reach it by a guess, a group tag or a question of who they are for. Only his pick of it does.
+    pub(in crate::tower) fn has_lead(&self, s: &Session) -> bool {
+        self.reporting.contains_key(s.agent.id.as_str())
+    }
     /// The agent that said a logged message, if it is still on the radio.
     pub(in crate::tower) fn sender(&self, e: &Entry) -> Option<&Session> {
         e.agent.as_deref().and_then(|id| self.find(id))

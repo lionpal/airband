@@ -150,7 +150,7 @@ fn a_reply_from_a_question_card_carries_the_card_and_the_box_goes_as_ever_withou
     desk.pick(Some("q9".into()));
     assert_eq!(desk.send("No".into(), None, None, None), None);
     let card = sent_on(1).last().cloned().expect("to the computer that has the card");
-    assert_eq!((card.re.as_deref(), card.to.as_slice(), card.recent.is_empty()), (Some("q9"), &[][..], true));
+    assert_eq!((card.re.as_deref(), card.to.as_slice(), card.recent.is_empty()), (Some("q9"), &["ff one".to_string()][..], true));
     // the box, nothing picked: to his main computer for its model, with no line between agents in front of it
     desk.pick(None);
     assert_eq!(desk.send("No".into(), None, None, None), None);

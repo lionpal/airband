@@ -201,8 +201,9 @@ pub(in crate::tower) async fn route(app: &Arc<App>, radio: &str, rest: &str, re:
 /// his words are read against the room like any others.
 fn scene(app: &App, radio: &str, re: Option<&str>, room: Option<&str>, began: Option<&airband_core::radio::BeganAfter>, recent: &[airband_core::radio::RecentLine]) -> Result<Scene, Box<Session>> {
     let inner = app.read();
-    // an agent he put away is meant only when he answers it, never by a guess; one he hid, not even then
-    let within = |s: &Session| !s.archived && !inner.is_hidden(Some(&s.agent.id)) && s.in_room(room);
+    // an agent he put away is meant only when he answers it, never by a guess; one he hid, not even then; nor
+    // one that works for another agent
+    let within = |s: &Session| !s.archived && !inner.is_hidden(Some(&s.agent.id)) && !inner.has_lead(s) && s.in_room(room);
     if let Some(target) = re.and_then(|id| inner.log.iter().find(|e| e.id == id)).and_then(|e| inner.sender(e)) {
         return Err(Box::new(target.clone()));
     }

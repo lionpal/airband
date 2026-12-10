@@ -375,6 +375,10 @@ fn route(shared: &Arc<Shared>, text: String, pasted: Option<&str>, label: Option
             Some(writer) => (None, Some(writer)),
             None => (re, agent),
         };
+        // a message he picked that an agent wrote: his words are for that agent, by id, on the computer that has
+        // it, with the message they answer. Nothing is read to find who they are for, whichever computer's copy of
+        // the line he picked
+        let picked = re.as_ref().and_then(|id| state.merged().iter().find(|m| m.id == *id).and_then(|m| m.agent.clone())).filter(|a| !a.is_empty() && state.with_agent(a).is_some());
         // a tag that names agents on several computers (`@all`, a team on two of them) goes to each of them
         if tagging.len() > 1 {
             drop(state);
@@ -387,7 +391,11 @@ fn route(shared: &Arc<Shared>, text: String, pasted: Option<&str>, label: Option
         // looking at one agent, with nobody tagged and no message picked: it is for that agent
         let aimed = matches!((&agent, tagged, &re), (Some(_), false, None));
         // with several computers and no main one chosen the app asks him first, and nothing is sent until then
-        let Some(wanted) = pick_station(&state, &text, re.as_deref(), room.as_deref(), agent.as_deref()) else {
+        let wanted = match &picked {
+            Some(a) => state.with_agent(a).map(Computer::id),
+            None => pick_station(&state, &text, re.as_deref(), room.as_deref(), agent.as_deref()),
+        };
+        let Some(wanted) = wanted else {
             drop(state);
             return unsent();
         };
@@ -410,8 +418,8 @@ fn route(shared: &Arc<Shared>, text: String, pasted: Option<&str>, label: Option
         // It goes to him even when this computer's list does not have him as it goes (it is still being had again
         // after the app was away): who it is for is where he was when he said it, and his computer says if that
         // agent cannot have it, never guesses another.
-        let to: Vec<String> = match (&agent, aimed) {
-            (Some(id), true) => vec![id.clone()],
+        let to: Vec<String> = match (&picked, &agent, aimed) {
+            (Some(id), _, _) | (None, Some(id), true) => vec![id.clone()],
             _ => Vec::new(),
         };
         // the room's team on that computer, by its id: its tower then chooses only among that team's agents (and
@@ -498,7 +506,8 @@ fn others(state: &State, pick: &StationId, room: Option<&str>) -> Vec<airband_co
         .iter()
         .filter(|s| s.id() != *pick)
         .flat_map(|s| s.agents.iter().map(move |a| (s, a)))
-        .filter(|(_, a)| room.is_none_or(|r| a.room == r) && seen.insert(a.id.clone()))
+        // never one put away, hidden, or working for another agent: his words do not reach those by a guess
+        .filter(|(_, a)| room.is_none_or(|r| a.room == r) && !a.archived && !a.hidden && a.reports_to.is_none() && seen.insert(a.id.clone()))
         .map(|(s, a)| {
             let last = s.messages.iter().rev().find(|m| m.agent.as_deref() == Some(a.id.as_str()) && !m.fyi);
             airband_core::radio::Other { id: a.id.as_str().into(), callsign: a.callsign.clone(), badge: a.badge.clone(), group: a.group.clone(), team: airband_core::ids::TeamId::new(a.team.clone()), said: last.map(|m| m.text.chars().take(OTHER_SAID_MOST).collect()).unwrap_or_default(), ago: last.map(|m| now.saturating_sub(m.at) / 1000).unwrap_or(0) }
