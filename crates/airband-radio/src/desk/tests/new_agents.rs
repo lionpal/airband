@@ -188,6 +188,24 @@ fn the_card_has_his_defaults_in_place_and_starts_the_agent_with_what_he_chose() 
     assert_eq!((sent["folder"].as_str(), sent["tool"].as_str()), (Some("/w/shop"), Some("tool")));
 }
 
+/// A new team started as an account asks its computer for that account with the team, and switches nothing first;
+/// started with none, it names none.
+#[test]
+fn a_new_team_started_as_an_account_names_it_to_its_computer() {
+    let dir = temp("team-account");
+    let (laptop, _) = tower("laptop");
+    let desk = desk_with(&dir, vec![(link(1), laptop.clone())]);
+    desk.set_links(vec![link(1)]);
+    page(&desk);
+    let sent = |laptop: &FakeTower| laptop.bodies.lock().unwrap().iter().rev().find(|(p, _)| p == "/v1/radio/project").map(|(_, b)| b.clone()).unwrap();
+    desk.new_team_as(None, "shop".into(), "/w/shop".into(), false, Some("tool".into()), Some("work".into()), HashMap::new()).unwrap();
+    assert_eq!(sent(&laptop)["account"].as_str(), Some("work"));
+    assert!(laptop.bodies.lock().unwrap().iter().all(|(p, _)| !p.contains("accounts")), "nothing switched first");
+    desk.new_team_as(None, "shop".into(), "/w/shop".into(), false, Some("tool".into()), None, HashMap::new()).unwrap();
+    desk.stop();
+    assert!(sent(&laptop).get("account").is_none());
+}
+
 /// A computer that starts no agent of a tool, and one that does: a default he sets for that tool shows set on the
 /// page, and stays set as both computers answer again.
 #[test]
