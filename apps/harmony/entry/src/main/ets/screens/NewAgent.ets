@@ -589,7 +589,7 @@ export struct NewAgentCard {
         this.wait(room, before);
       }).catch((e: Error) => {
         this.starting = false;
-        this.wrong = wrongWords(e, 'The agent did not start.');
+        this.wrong = wrongWords(e, 'The chat did not start.');
       });
       return;
     }
@@ -604,7 +604,7 @@ export struct NewAgentCard {
       this.wait(made, before);
     }).catch((e: Error) => {
       this.starting = false;
-      this.wrong = wrongWords(e, 'The agent did not start.');
+      this.wrong = wrongWords(e, 'The chat did not start.');
     });
   }
 

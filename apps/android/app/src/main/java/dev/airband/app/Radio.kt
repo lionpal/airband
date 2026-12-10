@@ -303,7 +303,7 @@ class Radio private constructor(context: Context) : DeskHost {
     /// A core call off the main thread, then what went wrong, or null, handed back on it.
     fun work(block: () -> Unit, done: (String?) -> Unit) {
         work.execute {
-            val wrong = try { block(); null } catch (e: RadioException) { errorWords(e) } catch (e: Exception) { Log.line("work ${e.javaClass.simpleName}"); "It did not work." }
+            val wrong = try { block(); null } catch (e: RadioException) { errorWords(e) } catch (e: Exception) { Log.line("work ${e.javaClass.simpleName}"); "That did not work. Try again." }
             main.post { refresh(); done(wrong) }
         }
     }

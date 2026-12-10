@@ -166,7 +166,6 @@ struct StateDot: View {
     /// Someone here is at work, whatever else the dot says: a team with a question waiting and an agent busy
     /// is amber with the green ring going.
     var working = false
-    @State private var out = false
 
     private var color: Color {
         switch state {
@@ -183,10 +182,8 @@ struct StateDot: View {
                 if state == .idle { Circle().strokeBorder(Palette.dim, lineWidth: 1.5) }
             }
             .overlay {
-                if state == .working || working {
-                    Circle().stroke(Palette.signal.opacity(out ? 0 : 0.6), lineWidth: 2).scaleEffect(out ? 2.4 : 1)
-                        .onAppear { withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) { out = true } }
-                }
+                // a layer the system animates (LayerMotion): a screen of teams at work is not redrawn for it
+                if state == .working || working { LayerMotion.ring(colour: Palette.signal) }
             }
             .accessibilityHidden(true)
     }

@@ -200,7 +200,7 @@ export class Lines {
     const player = this.player;
     this.player = null;
     if (player !== null) {
-      player.release().catch((e: Error) => log('take: ' + e.message));
+      player.release().catch((e: Error): void => log('take: ' + e.message));
     }
     if (this.playerFile !== null) {
       try {

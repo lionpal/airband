@@ -68,7 +68,7 @@ export class Platform {
         radio.tell('Allow the microphone for airband in Settings to talk.', NoteLevel.Warning,
           NoticeAction.OpenMicrophoneSettings);
       }
-    }).catch((e: Error) => log('microphone: ' + e.message));
+    }).catch((e: Error): void => log('microphone: ' + e.message));
   }
 
   /** The phone's settings for airband, where the microphone is allowed. */
@@ -80,13 +80,13 @@ export class Platform {
       uri: 'application_info_entry',
       parameters: { pushParams: context.abilityInfo.bundleName }
     };
-    context.startAbility(want).catch((e: Error) => log('settings: ' + e.message));
+    context.startAbility(want).catch((e: Error): void => log('settings: ' + e.message));
   }
 
   /** Put words on the clipboard. Writing needs no leave; reading does, which is why pasting goes through a button. */
   static copy(text: string): void {
     const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
-    pasteboard.getSystemPasteboard().setData(data).catch((e: Error) => log('copy: ' + e.message));
+    pasteboard.getSystemPasteboard().setData(data).catch((e: Error): void => log('copy: ' + e.message));
   }
 
   /** The text on the clipboard, read after he tapped the system's paste button (which is what allows it). */
@@ -113,7 +113,7 @@ export class Platform {
   }
 
   static open(context: common.UIAbilityContext, url: string): void {
-    context.openLink(url).catch((e: Error) => log('open: ' + e.message));
+    context.openLink(url).catch((e: Error): void => log('open: ' + e.message));
   }
 
   /**

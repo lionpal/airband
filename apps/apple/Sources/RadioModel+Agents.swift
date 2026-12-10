@@ -25,6 +25,24 @@ extension RadioModel {
         ask("The chat did not start.", { try self.desk.newTeamSet(computer: computer, name: name, folder: folder, make: make, tool: tool, settings: settings) }, then: done)
     }
 
+    /// The ways a new chat can start on a computer: each of its accounts, grouped by tool, then each tool it has no
+    /// account for.
+    func chatStarts(on computer: String, done: @escaping ([DeskChatStart]?, String?) -> Void) {
+        ask("Couldn\u{2019}t read this computer\u{2019}s accounts.", { try self.desk.chatStarts(computer: computer) }, then: done)
+    }
+
+    /// Start a chat as one of the computer's accounts (nothing: as whichever is in use): in the team that works in
+    /// the folder, or a new one of this name. Calls back with the team's room id, or with what is wrong.
+    func newTeam(_ name: String, on computer: String, folder: String, make: Bool, start: DeskChatStart, settings: [String: String] = [:], done: @escaping (String?, String?) -> Void) {
+        ask("The chat did not start.", { try self.desk.newTeamAs(computer: computer, name: name, folder: folder, make: make, tool: start.tool, account: start.account, settings: settings) }, then: done)
+    }
+
+    /// Start a chat in a team as one of the computer's accounts. Calls back with what is wrong, or nothing once it
+    /// was sent.
+    func startChat(in room: String, on computer: String, start: DeskChatStart, settings: [String: String] = [:], done: @escaping (String?) -> Void) {
+        ask("The chat did not start.", { try self.desk.newChatOn(room: room, computer: computer, tool: start.tool, account: start.account, settings: settings) }) { _, wrong in done(wrong) }
+    }
+
     /// He picked a message to answer, by id, or let go of the one he picked (nil). The core keeps it through his
     /// sends, so he can send its agent several in a row, until he taps it off, picks another, looks elsewhere or
     /// its agent ends or is put away.
@@ -48,12 +66,20 @@ extension RadioModel {
 
     /// Send what he typed: to the message he picked if he picked one, else to whoever the desk and the tower
     /// work out from his words and where he is looking.
-    /// Returns his words when nothing could take them yet, to put back where he typed them.
-    @discardableResult func send(_ text: String) -> String? {
+    /// The core works out who it is for and sends it off the main thread, in the order he sent: with files it can
+    /// take a moment, and the screen never waits for it. His words, when nothing could take them yet, are told to
+    /// `back` on the main thread, to put back where he typed them.
+    func send(_ text: String, back: @escaping @MainActor (String) -> Void = { _ in }) {
         // with nothing typed there is still something to send when files are attached: the core sends the files
         // alone, to the message he picked when he picked one
-        return desk.send(text: text, re: nil, room: room, agent: only)
+        let (desk, room, agent): (Desk, String?, String?) = (desk, room, only)
+        Self.sending.async {
+            guard let words = desk.send(text: text, re: nil, room: room, agent: agent) else { return }
+            DispatchQueue.main.async { back(words) }
+        }
     }
+    /// Where what he sends is handed to the core: one at a time, so two lines go in the order he sent them.
+    private static let sending = DispatchQueue(label: "airband.send", qos: .userInitiated)
 
     /// Try the computers again, now.
     func reconnect() {
