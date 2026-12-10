@@ -45,6 +45,9 @@ pub(super) struct Inner {
     /// Take-overs he asked for, by the agent's id: under way, or the last one, when it failed
     /// ([`held::take_over`]).
     pub(super) taking_over: HashMap<String, airband_core::radio::TakingOver>,
+    /// Agents in his terminals that were running when the computer restarted, as they were kept: carried on,
+    /// held, once the tower is up ([`super::held::carry_on_ended_by_restart`]). Never kept.
+    pub(in crate::tower) ended_by_restart: Vec<Session>,
     /// What an agent of each launcher that says so itself last said it can be set to, by the launcher's name
     /// (`held::offers`).
     pub(super) menus: BTreeMap<String, airband_core::tools::Offers>,

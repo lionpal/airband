@@ -296,6 +296,16 @@ pub(crate) struct Ran {
     pub(crate) mode: Said,
 }
 
+impl Ran {
+    /// What its records do not say taken as none set, so it is carried on with what its tool gives a session
+    /// that sets none (his defaults for new chats): for one the computer's restart ended, which would otherwise
+    /// not run at all.
+    pub(crate) fn unsaid_as_unset(self) -> Ran {
+        let unset = |said: Said| if said == Said::Unsaid { Said::Unset } else { said };
+        Ran { model: unset(self.model), effort: unset(self.effort), mode: unset(self.mode) }
+    }
+}
+
 /// One of the settings a session runs with, as its tool's records say.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) enum Said {

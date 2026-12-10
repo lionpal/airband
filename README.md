@@ -202,6 +202,7 @@ airband pair [name]     # pair another phone
 airband relay off       # no relay: the phone reaches this computer on its network or over Tailscale
 airband relay on        # airband's relay again (or `airband relay <url>` for your own)
 airband lan off         # never answer the phone on the local network
+airband resume on       # after this computer restarts, bring back the chats that were open in your terminals
 airband install         # restart airband; run it after `brew upgrade airband`
 airband uninstall       # run it before `brew uninstall airband`
 ```

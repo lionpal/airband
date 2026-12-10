@@ -27,6 +27,11 @@ pub(crate) struct Config {
     /// sealed requests only. `airband lan off` turns it off.
     #[serde(default = "airband_core::yes")]
     pub(crate) lan: bool,
+    /// Bring back the chats in his terminals that a restart of the computer ended: the tower carries each on,
+    /// held, with the same session and name, once it starts after the restart. Off unless he turns it on
+    /// (`airband resume on`). The agents and chats airband runs itself always come back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) resume_terminal_chats: bool,
     /// Whether the tower starts each time he logs in: his answer when `airband start` asked, a flag, or `airband
     /// startup on|off`. Nothing until he has answered, which is on: a computer set up before it was asked, or
     /// with nobody at the keyboard to ask, keeps starting as it always did.

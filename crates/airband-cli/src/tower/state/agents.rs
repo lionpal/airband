@@ -71,6 +71,17 @@ impl Inner {
         let folders = self.teams.values().filter_map(|t| t.folder.clone()).collect();
         (pids, folders)
     }
+    /// The computer restarted since the tower last ran: every agent in his terminals whose process the tower knew
+    /// ended with it. Each is taken off the radio and, when he has it so (`resume`, `airband resume on`), kept to
+    /// be carried on, held, once the tower is up ([`Inner::ended_by_restart`]); one he put away is let go.
+    pub(in crate::tower) fn ended_by_the_restart(&mut self, resume: bool) {
+        let ended: Vec<Session> = self.sessions.iter().filter(|s| s.agent.deliver != Some(Deliver::Held) && s.agent.pid.is_some()).cloned().collect();
+        for s in &ended {
+            log(format!("agent {} ended with the computer", super::super::short_id(&s.agent.id)));
+            self.remove(&s.agent.id);
+        }
+        self.ended_by_restart = ended.into_iter().filter(|s| resume && !s.archived).collect();
+    }
     /// Is there anything to let go, by what was `looked` at: asked first, so a look that finds nothing changes
     /// nothing.
     pub(in crate::tower) fn anything_to_reap(&self, looked: &super::Looked) -> bool {
