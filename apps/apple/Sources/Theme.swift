@@ -20,6 +20,10 @@ enum Palette {
     static let field = Color(red: 0.102, green: 0.106, blue: 0.110)
     static let quiet = Color(red: TeamColours.none.0, green: TeamColours.none.1, blue: TeamColours.none.2)
     static let soft = Color(red: 0.788, green: 0.788, blue: 0.773)
+    /// A button that cannot be pressed yet: its words, readable but quiet, on a raised fill, so it reads as waiting
+    /// for something and not as broken. Ready, it is ground on ink.
+    static func goWords(_ ready: Bool) -> Color { ready ? ground : soft.opacity(0.5) }
+    static func goFill(_ ready: Bool) -> Color { ready ? ink : raised }
     static let dim = Color(red: 0.333, green: 0.341, blue: 0.353)
     /// Light blue: something to read in full.
     static let read = Color(red: 0.36, green: 0.80, blue: 0.95)

@@ -24,7 +24,7 @@ mod starting;
 #[cfg(test)]
 use carry::*;
 use starting::*;
-pub(super) use carry::{being_taken_over, can_take_over, carried_as, carried_on, carry_on, carry_on_moved, holder_for, kept_for_take_over, take_over};
+pub(super) use carry::{being_taken_over, can_take_over, carried_as, carried_on, carry_on, carry_on_ended_by_restart, carry_on_moved, holder_for, kept_for_take_over, take_over};
 pub(super) use starting::{New, ask_menu, start, start_as};
 pub(super) use keyboard::{after_keyboard, kept_at_keyboard};
 pub(super) use back::{Report, end_copies, give_back, gives_back, pass_on, say_back, sorted};
@@ -693,6 +693,48 @@ mod tests {
         let failed = TakingOver::Failed { why: TakeOverFailed::NotCarriedOn { why: "airband's log here says why".into() } };
         assert!(until(|| taking(&app) == Some(failed.clone())).await, "{:?}", taking(&app));
         assert!(!held_now(&app));
+    }
+
+    /// The case on his PC: the computer restarted, and every agent in his terminals ended with it. Once the tower
+    /// is up, each is carried on, held, with the same session and name, even one that was in the middle of its
+    /// work; one he put away is let go, and one he opened again himself meanwhile is left as it is.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn agents_in_his_terminals_that_the_restart_ended_are_carried_on_held_with_their_names() {
+        let app = terminal_agent("restart-carry", Arc::new(edges::procs::FakeProcs::ending_after(Some(0))), None);
+        let terminal = |id: &str| airband_core::agent::Agent { cwd: Some("/w/shop".into()), pid: Some(43), deliver: Some(Deliver::Command { argv: vec!["never-run".into()] }), ..crate::adapters::agent_with(id, "test") };
+        app.change().check_in(&terminal("away")).unwrap();
+        app.change().session("away").unwrap().archived = true;
+        app.change().check_in(&terminal("again")).unwrap();
+        // "a" was at work when the computer went down
+        app.change().session("a").unwrap().waiting = false;
+        let named = app.read().find("a").unwrap().callsign.clone();
+        // with it off (as it is unless he turns it on), each is taken off the radio and nothing is kept to carry on
+        let off = terminal_agent("restart-off", Arc::new(edges::procs::FakeProcs::ending_after(Some(0))), None);
+        off.change().ended_by_the_restart(false);
+        assert!(off.read().find("a").is_none() && off.read().ended_by_restart.is_empty());
+        app.change().ended_by_the_restart(true);
+        assert!(app.read().find("a").is_none() && app.read().find("away").is_none(), "off the radio as the tower starts");
+        let kept: Vec<String> = app.read().ended_by_restart.iter().map(|s| s.agent.id.clone()).collect();
+        assert_eq!(kept, ["a", "again"], "the one he put away is let go");
+        // he opened "again" in a terminal himself before the tower got to it
+        app.change().check_in(&terminal("again")).unwrap();
+        carry_on_ended_by_restart_with(&app, stand_in()).await;
+        assert!(held_now(&app), "carried on, held");
+        assert_eq!(app.read().find("a").unwrap().callsign, named, "with the name it had");
+        assert_eq!(app.read().kept_held("a").and_then(|k| k.session), Some("a".to_string()), "the same session");
+        assert_eq!(taking(&app), None);
+        assert!(app.read().find("again").is_some_and(|s| s.agent.deliver != Some(Deliver::Held)), "his own is left as it is");
+        assert!(app.read().kept_held("again").is_none() && app.read().ended_by_restart.is_empty());
+    }
+
+    #[test]
+    fn the_tower_starts_after_a_restart_only_when_the_computer_started_after_it_last_wrote() {
+        use crate::tower::serve::restarted_since;
+        assert!(restarted_since(Some(2_000), Some(1_000)));
+        assert!(!restarted_since(Some(1_000), Some(2_000)), "the tower alone restarted");
+        assert!(!restarted_since(None, Some(1_000)) && !restarted_since(Some(2_000), None));
+        let booted = crate::platform::booted_at().expect("this computer says when it started");
+        assert!(booted > 1_600_000_000 && booted <= airband_core::clock::now_secs());
     }
 
     /// One whose process will not end is not waited for without end: past the bound it did not end, and that is

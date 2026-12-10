@@ -126,8 +126,9 @@ struct OnboardingView: View {
                     Text(run.go == .scan ? Words.pasteLink : "Continue").font(.system(size: 18, weight: .semibold))
                     #endif
                 }
-                .foregroundStyle(Palette.ground).frame(maxWidth: .infinity, minHeight: 56)
-                .background(run.canGo ? Palette.ink : Palette.dim, in: RoundedRectangle(cornerRadius: 18))
+                .foregroundStyle(Palette.goWords(run.canGo)).frame(maxWidth: .infinity, minHeight: 56)
+                .background(Palette.goFill(run.canGo), in: RoundedRectangle(cornerRadius: 18))
+                .animation(.easeOut(duration: 0.15), value: run.canGo)
             }
             .buttonStyle(.plain).disabled(!run.canGo)
             #if os(macOS)

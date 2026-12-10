@@ -4,8 +4,9 @@ use super::*;
 pub(crate) fn run(cfg: Config) -> Result<(), String> {
     let cfg = match cfg.keyless.clone() {
         None => cfg,
-        // sealed with a key in his login keyring, which is locked until he logs in at the computer: waited for,
-        // rather than stopping and being started again until the system gives up on it
+        // sealed with a key in his login keyring, which is locked until he logs in at the computer, or with one
+        // systemd keeps, whose service may not be up yet: waited for, rather than stopping and being started
+        // again until the system gives up on it
         Some(why) if crate::vault::opens_later() => keys_awaited(&why)?,
         Some(why) => return Err(format!("airband's keys could not be read: {why}")),
     };
@@ -202,6 +203,10 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
     tasks.run("engine: telling the other computers", engine::sync::share_loop(on(app)));
     tasks.run("engine: memory backed up to git", engine::backup::backup_loop(on(app)));
     held::carry_on(app).await;
+    {
+        let app2 = on(app);
+        app.tasks.now("agents the computer's restart ended, carried on", async move { held::carry_on_ended_by_restart(&app2).await });
+    }
     watch_tools(app);
     {
         let app = on(app);
@@ -265,8 +270,28 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
     log(format!("running: {}", tasks.names().join(", ")));
 }
 
+/// Has the computer started since the tower last wrote its state at `db`? Then every process it knew of ended
+/// with the computer, and the tower is starting with it.
+fn computer_restarted_since(db: &std::path::Path) -> bool {
+    let written = [db.to_path_buf(), airband_io::files::beside(db, "-wal")]
+        .iter()
+        .filter_map(|p| airband_io::files::metadata(p).ok()?.modified().ok())
+        .filter_map(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .max();
+    restarted_since(crate::platform::booted_at(), written)
+}
+
+/// Did the computer start (`booted`) after the tower last wrote (`written`), both in seconds since 1970? Not
+/// when either is unknown: then nothing is carried on.
+pub(super) fn restarted_since(booted: Option<u64>, written: Option<u64>) -> bool {
+    matches!((booted, written), (Some(booted), Some(written)) if booted > written)
+}
+
 /// The tower's state as it was kept, settled for this run, and written again if settling changed it.
 fn open(cfg: Config) -> Result<Arc<App>, String> {
+    // asked before the store is opened, which writes to it
+    let restarted = computer_restarted_since(&config::dir().join("airband.db"));
     let store = Arc::new(Store::open(&config::dir().join("airband.db"))?);
     let (saved, entries) = store.load(LOG_KEEP)?;
     let (seq, rev) = store.last_counts()?;
@@ -279,6 +304,9 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
     inner.remove_unselected_sessions();
     inner.teams_at_start(&cfg.projects);
     inner.links = links::Book::settled(saved.links);
+    if restarted {
+        inner.ended_by_the_restart(cfg.resume_terminal_chats);
+    }
     let looked = Looked::now(&inner);
     inner.reap(&looked);
     inner.close_requests_from_before();

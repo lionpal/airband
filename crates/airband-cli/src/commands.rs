@@ -141,6 +141,29 @@ pub(crate) fn lan(cfg: Config, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `airband resume [on | off]`: whether the chats in his terminals come back, run by airband, after the computer
+/// restarts.
+pub(crate) fn resume(cfg: Config, args: &[String]) -> Result<(), String> {
+    let read = crate::words("resume", args, &[], &[])?;
+    let on = match read.rest.as_slice() {
+        [] => None,
+        [one] if one == "on" => Some(true),
+        [one] if one == "off" => Some(false),
+        _ => return Err("airband resume takes on or off".into()),
+    };
+    let Some(on) = on else {
+        println!("{}", if cfg.resume_terminal_chats { "On: after this computer restarts, the chats that were open in your terminals come back, run by airband." } else { "Off: after this computer restarts, the chats that were open in your terminals stay ended. airband's own always come back." });
+        println!("Change it:  airband resume on  |  airband resume off");
+        return Ok(());
+    };
+    config::change(|now| {
+        now.resume_terminal_chats = on;
+        Ok(())
+    })?;
+    println!("Saved. airband uses it the next time this computer restarts.");
+    Ok(())
+}
+
 pub(crate) fn pair(cfg: Config, name: &str) -> Result<(), String> {
     // a slip like `airband pair --help` must not make a pairing called "--help"
     if name.starts_with('-') {

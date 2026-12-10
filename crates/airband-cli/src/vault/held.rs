@@ -1,12 +1,15 @@
 //! A secret of his own that the system keeps for him, to seal the tower's keys with: his Windows sign-in (the Data
-//! Protection API), or a key in his login keyring on Linux (the Secret Service, where the session's bus offers
-//! one). A machine's id is no secret: any program on it can read it, and with it and a copy of airband's folder
+//! Protection API), or on Linux a key in his login keyring (the Secret Service, where the session's bus offers
+//! one) or, with no keyring (a server with no desktop), a key systemd seals for his user on this machine
+//! (`systemd-creds --user`, systemd 256 and later): with the machine's TPM where it has one, and with a host key
+//! only root can read. A machine's id is no secret: any program on it can read it, and with it and a copy of airband's folder
 //! the keys sealed with the id alone open. What one of these seals opens only for him, signed in.
 //!
 //! Neither ever asks anything on the screen. Windows opens what it sealed in any session he signed in to with
 //! his password, PIN or face: at the computer, over Remote Desktop, and the task airband starts at sign-in. It
 //! does not in one signed in another way (SSH with a key, a service). A login keyring gives its key only while
-//! it is unlocked, which logging in at the computer does. Where neither can, the words say so and what to do;
+//! it is unlocked, which logging in at the computer does. systemd opens what it sealed for the same user on the
+//! same machine, with nobody there. Where none can, the words say so and what to do;
 //! what they sealed is never opened, or sealed again, any other way.
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +21,8 @@ pub(crate) enum Holder {
     Windows,
     /// A key kept in his login keyring, through the Secret Service on the session's bus.
     SecretService,
+    /// A key systemd sealed for his user on this machine (`systemd-creds --user`), kept beside the keys.
+    SystemdCreds,
     /// The tests' own, standing in for either.
     #[cfg(test)]
     StandIn,
@@ -29,6 +34,7 @@ impl Holder {
         match self {
             Holder::Windows => "under your Windows sign-in",
             Holder::SecretService => "with a key in your login keyring",
+            Holder::SystemdCreds => "with a key systemd keeps for your user",
             #[cfg(test)]
             Holder::StandIn => "by the tests' stand-in",
         }
@@ -43,6 +49,7 @@ impl Holder {
             Holder::SecretService => format!(
                 "your login keyring would not {doing} airband's keys here ({why}). They are sealed with a key it keeps, which it gives only while it is unlocked: log in at the computer, or unlock the keyring, and try again. The tower waits for it by itself"
             ),
+            Holder::SystemdCreds => format!("systemd would not {doing} airband's keys here ({why}). They open only for the user who sealed them, on this computer: run airband as that user"),
             #[cfg(test)]
             Holder::StandIn => format!("the tests' stand-in would not {doing} airband's keys ({why})"),
         }
@@ -50,13 +57,14 @@ impl Holder {
 }
 
 /// What this run can seal with now: Windows' always (it is asked when sealing), a login keyring when the session's
-/// bus has one unlocked, and nothing on a Mac, where the keychain does this for a signed build.
+/// bus has one unlocked, else systemd where it seals for a user, and nothing on a Mac, where the keychain does
+/// this for a signed build.
 #[cfg(not(test))]
 pub(crate) fn offered() -> Option<Holder> {
     #[cfg(windows)]
     return Some(Holder::Windows);
     #[cfg(target_os = "linux")]
-    return keyring::offered().then_some(Holder::SecretService);
+    return if keyring::offered() { Some(Holder::SecretService) } else { creds::offered().then_some(Holder::SystemdCreds) };
     #[cfg(not(any(windows, target_os = "linux")))]
     None
 }
@@ -78,6 +86,8 @@ pub(crate) fn hold(by: Holder, plain: &[u8], bound: &[u8]) -> Result<Vec<u8>, St
         Holder::Windows => dpapi::protect(plain, bound),
         #[cfg(target_os = "linux")]
         Holder::SecretService => keyring::key(true).and_then(|key| sealed(&key, plain, bound)),
+        #[cfg(target_os = "linux")]
+        Holder::SystemdCreds => creds::key(true).and_then(|key| sealed(&key, plain, bound)),
         #[cfg(test)]
         Holder::StandIn => sealed(&STAND_IN, plain, bound),
         #[allow(unreachable_patterns, reason = "each system has its own")]
@@ -98,6 +108,8 @@ pub(crate) fn open(by: Holder, held: &[u8], bound: &[u8]) -> Result<Vec<u8>, Str
         Holder::Windows => dpapi::unprotect(held, bound),
         #[cfg(target_os = "linux")]
         Holder::SecretService => keyring::key(false).and_then(|key| opened(&key, held, bound)),
+        #[cfg(target_os = "linux")]
+        Holder::SystemdCreds => creds::key(false).and_then(|key| opened(&key, held, bound)),
         #[cfg(test)]
         Holder::StandIn => opened(&STAND_IN, held, bound),
         #[allow(unreachable_patterns, reason = "each system has its own")]
@@ -259,6 +271,107 @@ mod keyring {
             keyring.create_item("airband's keys", attributes(&folder), &key, false, "application/octet-stream").map_err(|e| format!("it did not take a key: {e}"))?;
             Ok(key)
         })?;
+        Ok(*KEY.get_or_init(|| key))
+    }
+}
+
+/// A key of 32 bytes that systemd sealed for his user on this machine (`systemd-creds --user`, systemd 256 and
+/// later), kept in `keys.cred` beside the keys. systemd mixes in his user's id and name and the machine's id, and
+/// seals with the machine's TPM where there is one and with a host key only root can read: a copy of airband's
+/// folder, with the machine's id, opens nothing anywhere, and another user here cannot open it either. Nothing is
+/// ever asked on the screen.
+#[cfg(target_os = "linux")]
+mod creds {
+    use std::io::Write;
+    use std::path::PathBuf;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    /// What the key is sealed as: a credential sealed as one thing never opens as another.
+    const NAME: &str = "airband-keys";
+    /// Long enough for systemd to start its service and ask a TPM, short of one that hangs.
+    const WITHIN: Duration = Duration::from_secs(20);
+
+    /// The key, once opened: systemd is asked once in each run.
+    static KEY: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
+    /// Whether systemd seals for a user here, once asked.
+    static SEALS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+    fn at() -> PathBuf {
+        crate::config::dir().join("keys.cred")
+    }
+
+    /// `systemd-creds --user` doing `what` with `input`: what it wrote, or why not.
+    fn run(what: &str, input: &[u8]) -> Result<Vec<u8>, String> {
+        let mut child = airband_io::child::command("systemd-creds")
+            .args(["--user", what, &format!("--name={NAME}"), "-", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("systemd-creds could not be run: {e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(input).map_err(|e| e.to_string())?;
+        }
+        let until = Instant::now() + WITHIN;
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(50)),
+                _ => {
+                    child.kill().ok();
+                    child.wait().ok();
+                    return Err(format!("systemd-creds did not answer within {} seconds", WITHIN.as_secs()));
+                }
+            }
+        }
+        let out = child.wait_with_output().map_err(|e| e.to_string())?;
+        if out.status.success() {
+            Ok(out.stdout)
+        } else {
+            Err(airband_core::prose::clip(String::from_utf8_lossy(&out.stderr).trim(), 160))
+        }
+    }
+
+    /// Does systemd seal for a user here? A key sealed already says so; else a sealing is tried and opened again.
+    #[cfg_attr(test, allow(dead_code, reason = "a test never asks the system"))]
+    pub(super) fn offered() -> bool {
+        KEY.get().is_some()
+            || at().exists()
+            || *SEALS.get_or_init(|| {
+                let mut probe = [0u8; 16];
+                getrandom::fill(&mut probe).is_ok() && run("encrypt", &probe).and_then(|sealed| run("decrypt", &sealed)).is_ok_and(|back| back == probe)
+            })
+    }
+
+    /// The key: the one sealed beside the keys, or (`make`) a new one sealed there now when there is none.
+    pub(super) fn key(make: bool) -> Result<[u8; 32], String> {
+        if let Some(key) = KEY.get() {
+            return Ok(*key);
+        }
+        let opened = |sealed: &[u8]| -> Result<[u8; 32], String> { <[u8; 32]>::try_from(run("decrypt", sealed)?.as_slice()).map_err(|_| "what it keeps for airband is not a key".to_string()) };
+        let read = || airband_io::files::read_bytes(&at()).map_err(|e| format!("{} could not be read: {e}", at().display()));
+        if let Some(sealed) = read()? {
+            let key = opened(&sealed)?;
+            return Ok(*KEY.get_or_init(|| key));
+        }
+        if !make {
+            return Err(format!("there is no {}", at().display()));
+        }
+        // made by one airband process at a time: two made at once would leave the keys sealed with the wrong one
+        let _held = crate::lock::take(&crate::config::dir().join("keys.cred.lock"))?;
+        if let Some(sealed) = read()? {
+            let key = opened(&sealed)?;
+            return Ok(*KEY.get_or_init(|| key));
+        }
+        let mut key = [0u8; 32];
+        getrandom::fill(&mut key).map_err(|e| e.to_string())?;
+        let sealed = run("encrypt", &key)?;
+        // opened again before it is kept: a key systemd would not give back is never used
+        if opened(&sealed)? != key {
+            return Err("it did not give back the key it sealed".into());
+        }
+        airband_io::files::write_private(&at(), &sealed).map_err(|e| format!("{} could not be written: {e}", at().display()))?;
         Ok(*KEY.get_or_init(|| key))
     }
 }

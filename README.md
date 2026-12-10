@@ -202,6 +202,7 @@ airband pair [name]     # pair another phone
 airband relay off       # no relay: the phone reaches this computer on its network or over Tailscale
 airband relay on        # airband's relay again (or `airband relay <url>` for your own)
 airband lan off         # never answer the phone on the local network
+airband resume on       # after this computer restarts, bring back the chats that were open in your terminals
 airband install         # restart airband; run it after `brew upgrade airband`
 airband uninstall       # run it before `brew uninstall airband`
 ```
@@ -250,10 +251,13 @@ Keys are never written in `~/.airband/config.json`. On a Mac, a build signed wit
   starts at sign-in. Over SSH signed in with a key they do not, and a command that needs them says so.
 - On Linux with a desktop, sealed with a key kept in your login keyring (the Secret Service). The tower waits
   for the keyring to be unlocked (logging in at the computer does that) before it starts.
-- On a Linux server with no keyring, and with an unsigned build on a Mac (such as the one Homebrew installs),
-  encrypted with a key made from the machine's own id: the weaker form. A copy of the folder on another machine
-  opens nothing, but the id is no secret, so anyone with a copy of the folder and the id can open them.
-  `airband keys` and `airband status` say which form yours are in.
+- On a Linux server with no keyring, sealed with a key systemd keeps for your user (`systemd-creds --user`,
+  systemd 256 and later): with the machine's TPM where it has one, and a host key only root can read. A copy of
+  the folder opens nothing, here as another user or anywhere else.
+- With an older systemd and no keyring, and with a Mac build you made yourself and did not sign (the releases
+  and Homebrew's are signed), encrypted with a key made from the machine's own id: the weaker form. A copy of
+  the folder on another machine opens nothing, but the id is no secret, so anyone with a copy of the folder and
+  the id can open them. `airband keys` and `airband status` say which form yours are in.
 
 Keys an older airband sealed with the id alone are sealed again under your own the first time the tower starts.
 An older airband will not then read or change them: it says to run the newer one.
