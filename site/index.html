@@ -254,6 +254,19 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 .mic.live::before, .mic.live::after { content: ""; position: absolute; inset: -9px; border-radius: 50%; border: 2px solid var(--signal); opacity: 0; animation: ring 1.3s ease-out infinite; }
 .mic.live::after { animation-delay: 0.65s; }
 @keyframes ring { from { transform: scale(0.85); opacity: 0.7; } to { transform: scale(1.35); opacity: 0; } }
+/* recording, as in the app: a slow turning rainbow rises behind the bottom of the screen, the talk button becomes
+   send, and the two beside it become cancel and attach */
+.wash { position: absolute; left: 0; right: 0; bottom: 0; height: 250px; z-index: 2; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity 0.35s; -webkit-mask-image: linear-gradient(to top, #000 15%, transparent); mask-image: linear-gradient(to top, #000 15%, transparent); }
+.wash::before { content: ""; position: absolute; left: 50%; top: 70%; width: 600px; height: 600px; margin: -300px 0 0 -300px; background: conic-gradient(#5C8CFF, #B366FF, #FF619E, #FF9E4D, #52DBB8, #5C8CFF); filter: blur(30px); opacity: 0.85; animation: turn 9s linear infinite; }
+@keyframes turn { to { transform: rotate(1turn); } }
+.phone.rec .wash { opacity: 1; }
+.phone.rec .mic::before, .phone.rec .mic::after { display: none; }
+.mic .send, .round .rec { display: none; }
+.phone.rec .mic > svg:not(.send), .phone.rec #quickbtn > svg:not(.rec), .phone.rec .spk > svg:not(.rec) { display: none; }
+.phone.rec .mic .send, .phone.rec .round .rec, .phone.rec .spk .rec { display: block; }
+.spk .rec { display: none; }
+.phone.rec .spk { width: 44px; height: 44px; margin: 0 13px; background: var(--field); color: var(--ink); }
+.heard small.to { opacity: 1; }
 .tap { position: absolute; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(244, 244, 240, 0.35); opacity: 0; pointer-events: none; }
 .tap.go { animation: tap 0.55s ease-out; }
 @keyframes tap { from { transform: scale(0.3); opacity: 0.9; } to { transform: scale(1.5); opacity: 0; } }
@@ -461,7 +474,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   .cp { left: 3%; top: 36%; width: 94%; bottom: 4%; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cursor::after, .mic.live::before, .mic.live::after, .tap.go, .eq i, .dot, .term.hit, .me p { animation: none; }
+  .cursor::after, .mic.live::before, .mic.live::after, .wash::before, .tap.go, .eq i, .dot, .term.hit, .me p { animation: none; }
   .it, .quick, .look { transition: none; }
   .cpmic.live { animation: none; }
   .cl, .mem .mbar { transition: none; }
@@ -531,11 +544,12 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
       <div class="chips" id="chips"></div>
       <div class="feed"><div class="list" id="feed"></div></div>
       <div class="working none" id="foot" aria-hidden="true"></div>
+      <div class="wash" aria-hidden="true"></div>
       <div class="heard" id="heard"></div>
       <div class="bar">
-        <div class="round" id="quickbtn" title="Attach, or quick messages"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></div>
-        <div class="spk on" title="Read aloud is on"><svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 9.5h3.2L12 5.6v12.8l-4.8-3.9H4z"/><path d="M15.2 9.2a4 4 0 0 1 0 5.6M17.7 6.8a7.4 7.4 0 0 1 0 10.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></div>
-        <div class="mic" id="mic"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg></div>
+        <div class="round" id="quickbtn" title="Attach, or quick messages"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><svg class="rec" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></div>
+        <div class="spk on" title="Read aloud is on"><svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 9.5h3.2L12 5.6v12.8l-4.8-3.9H4z"/><path d="M15.2 9.2a4 4 0 0 1 0 5.6M17.7 6.8a7.4 7.4 0 0 1 0 10.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><svg class="rec" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10" r="1.6" fill="currentColor"/><path d="M4 17l5-4 4 3 3-2 4 3"/></svg></div>
+        <div class="mic" id="mic"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg><svg class="send" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></div>
         <div class="round"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#F4F4F0" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8"/></svg></div>
       </div>
       <div class="look" id="look" aria-hidden="true"></div>
@@ -1109,12 +1123,14 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   async function listen(text) {
     const heard = $("heard"), mic = $("mic");
     mic.classList.add("live");
-    heard.innerHTML = "<q></q>";
+    phone.classList.add("rec");
+    heard.innerHTML = '<small class="to">tap to send</small><q></q>';
     const q = heard.querySelector("q"), parts = text.split(" ");
     await wait(450);
     for (let i = 1; i <= parts.length; i++) { q.textContent = parts.slice(0, i).join(" "); await wait(150); }
     await wait(380);
     mic.classList.remove("live");
+    phone.classList.remove("rec");
     heard.innerHTML = "";
   }
   async function speak(a, text) {
