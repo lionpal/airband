@@ -855,7 +855,7 @@ again makes a new secret. Details and tests: `crates/airband-core/src/relay.rs`.
 The pairing link (`crates/airband-core/src/pairing.rs`) is `airband://pair?schema=airband.pair%2F1&relay=…&secret=…`;
 with no relay, `…&secret=…&at=…` (sealed the same way, straight to the tower at the addresses given); and for a
 tower on the same machine, `…&url=…&token=…` (not sealed; the command line's own way to its tower). A `url` that
-is not plain HTTP to a loopback IP address (`127.0.0.0/8`, `::1`) is refused as the link is read, so a token is
+is not plain HTTP to a loopback IP address (127.x.x.x or ::1) is refused as the link is read, so a token is
 never sent across a network. A link with no `schema` is from before versions and
 pairs as version 1 does; a phone from before versions skips the field; a link of a newer version is refused as
 one ("update the app"). A secret that is not 64 hex characters is refused as the link is read.
