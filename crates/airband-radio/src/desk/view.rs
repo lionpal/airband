@@ -31,6 +31,9 @@ pub(super) struct Marks {
     /// His picks an older build does not read ([`ComputerPicture::read_by_older`]), over `pictures`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) newer_pictures: BTreeMap<String, ComputerPicture>,
+    /// The name he gave each computer on this device, by its [`DeskComputer::id`], over the one it gives itself.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) names: BTreeMap<String, String>,
 }
 
 /// `read.json` (`airband.kept.read/1`; version 0, from before versions, has the same shape).
@@ -67,6 +70,10 @@ impl crate::kept::Rejoin for Marks {
             if let Some(picture) = since.picture(computer) {
                 self.set_picture(computer.clone(), picture);
             }
+        }
+        // names he gave since, and names he took back (kept as empty until written)
+        for (computer, name) in since.names {
+            self.names.insert(computer, name);
         }
         for (agent, at) in since.upto {
             let mine = self.upto.entry(agent).or_insert(at);
@@ -114,6 +121,20 @@ impl Desk {
         let lost = {
             let mut state = self.shared.state.lock().unwrap();
             state.read.marks.main = Some(StationId::new(computer));
+            state.read.keep()
+        };
+        if let Some(lost) = lost.write(self.shared.chooser.kind()) {
+            self.shared.host.note(lost, NoteLevel::Error);
+        }
+        self.shared.host.changed();
+    }
+
+    /// Call one of his computers, by its [`DeskComputer::id`], by this name on this device from now on, wherever
+    /// it is named. An empty name gives it back its own.
+    pub fn rename_computer(&self, computer: String, name: String) {
+        let lost = {
+            let mut state = self.shared.state.lock().unwrap();
+            state.read.marks.names.insert(computer, name.trim().to_string());
             state.read.keep()
         };
         if let Some(lost) = lost.write(self.shared.chooser.kind()) {

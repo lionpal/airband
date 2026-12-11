@@ -49,6 +49,7 @@ struct ComputerSection: View {
                 }
                 .accessibilityIdentifier("accounts \(computer.id)")
             }
+            NameRow(computer: computer)
             IconRow(computer: computer) { model.setPicture($0, of: computer.id) }
             // only when it cannot be reached, or cannot reach another of his, is it said, and why
             if !model.view.demo, let link = model.view.links.first(where: { $0.computer == computer.id }) {
@@ -75,6 +76,26 @@ struct ComputerSection: View {
             .padding(.bottom, 2)
         }
         .task(id: computer.id) { model.loadAccounts(station: computer.id, fresh: false) }
+    }
+}
+
+/// A computer's name, as a row: what he types is what this device calls it, everywhere; emptied, its own again.
+private struct NameRow: View {
+    @EnvironmentObject var model: RadioModel
+    let computer: DeskComputer
+    @State private var name = ""
+
+    var body: some View {
+        HStack {
+            Text("Name")
+            TextField(computer.name, text: $name)
+                .multilineTextAlignment(.trailing).foregroundStyle(.secondary)
+                .submitLabel(.done)
+                .onSubmit { model.desk.renameComputer(computer: computer.id, name: name); model.refresh() }
+                .accessibilityIdentifier("name \(computer.id)")
+        }
+        .onAppear { name = computer.name }
+        .onChange(of: computer.name) { _, now in name = now }
     }
 }
 

@@ -318,6 +318,29 @@ fn a_computer_is_drawn_as_his_pick_else_its_shape_else_a_plain_computer_and_his_
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn a_name_he_gives_a_computer_is_its_name_on_this_device_until_he_clears_it_and_outlives_the_app() {
+    let dir = temp_dir("names");
+    let host = Arc::new(Watching(std::sync::atomic::AtomicBool::new(true)));
+    let mini = "airband://pair?url=http%3A%2F%2F127.0.0.1%3A9&token=t1&name=mini".to_string();
+    let names = |desk: &Desk| desk.view().stations.into_iter().map(|c| c.name).collect::<Vec<_>>();
+    let first = Desk::open(dir.display().to_string(), host.clone());
+    first.set_links(vec![mini.clone()]);
+    assert_eq!(names(&first), ["mini"]);
+    let id = first.view().stations[0].id.clone();
+    first.rename_computer(id.clone(), "  studio  ".into());
+    assert_eq!(names(&first), ["studio"]);
+    first.stop();
+    let again = Desk::open(dir.display().to_string(), host);
+    again.set_links(vec![mini]);
+    assert_eq!(names(&again), ["studio"]);
+    // an empty name gives it back its own
+    again.rename_computer(id, String::new());
+    assert_eq!(names(&again), ["mini"]);
+    again.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Every computer's connection was made a while ago: not the one a launch has only just made.
 fn made_a_while_ago(desk: &Desk) {
     for c in &mut desk.shared.state.lock().unwrap().computers {
