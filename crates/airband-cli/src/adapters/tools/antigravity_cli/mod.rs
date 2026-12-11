@@ -13,7 +13,7 @@
 //! What it does not have, and so what such a session does not do here:
 //! - no hook that asks leave: its own prompt is not one a hook can answer (`PreToolUse` runs for every tool,
 //!   before Antigravity has decided whether to ask), so its requests for leave stay at its own keyboard;
-//! - no way into a session that is open: his words reach only an agent the tower holds;
+//! - on Windows the owner of the conversation lock can be reached at its terminal; elsewhere only a held session takes words;
 //! - no hook when a session ends: one has ended when the lock it holds while open (`presence/`) is let go.
 #![cfg_attr(test, allow(clippy::disallowed_macros, reason = "fixtures in the tool's own shapes"))]
 mod keys;
@@ -25,7 +25,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-const NAME: &str = "antigravity-cli";
+pub(crate) const NAME: &str = "antigravity-cli";
 
 /// Its folder (`home`), and its own files in it (`state`), as its row has them.
 fn home() -> PathBuf {
@@ -91,8 +91,29 @@ fn agent(id: &str, cwd: Option<String>, model: Option<String>) -> Agent {
     if let Some(model) = model.filter(|m| !m.trim().is_empty()) {
         meta.insert("model".into(), Value::String(model));
     }
-    // no way into one of its open sessions: his words reach only an agent the tower holds
-    Agent { cwd: cwd.filter(|c| !c.is_empty()), name: crate::adapters::env(crate::vars::NAME), meta, ..crate::adapters::agent_with(id, NAME) }
+    let agent = Agent { cwd: cwd.filter(|c| !c.is_empty()), name: crate::adapters::env(crate::vars::NAME), meta, ..crate::adapters::agent_with(id, NAME) };
+    #[cfg(windows)]
+    if let Some(pid) = terminal_owner(id)
+        && let Ok(exe) = std::env::current_exe()
+    {
+        let argv = vec![exe.to_string_lossy().into_owned(), "screen".into(), "send-agy".into(), pid.to_string(), id.into()];
+        return Agent { pid: Some(pid), deliver: Some(airband_core::agent::Deliver::Command { argv }), ..agent };
+    }
+    agent
+}
+
+/// A single conversation file, never a path supplied by a caller.
+#[cfg(windows)]
+pub(crate) fn terminal_owner(id: &str) -> Option<u32> {
+    if id.len() != 36 || !id.bytes().enumerate().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { c == b'-' } else { c.is_ascii_hexdigit() }) {
+        return None;
+    }
+    let path = state().join(crate::adapters::row_says(NAME, Row::Presence)).join(format!("{id}.lock"));
+    if !airband_io::files::locked(&path).ok().flatten()? { return None; }
+    let pid = crate::win::agy_using(&path)?;
+    let args = crate::win::process_args(pid)?;
+    if args.iter().any(|arg| matches!(arg.as_str(), "acp" | "-p" | "--print" | "remote-control") || arg.starts_with("--print=")) { return None; }
+    Some(pid)
 }
 
 fn events(hook: &Value) -> Vec<AgentEvent> {
@@ -340,11 +361,35 @@ fn acp_leave(request: &Value, agent: &Agent) -> Option<Box<PermissionAsk>> {
     crate::adapters::leave::ask(agent.clone(), tool, what, input, crate::adapters::leave::Rest::Unsaid, None, crate::adapters::leave::unworded(NAME, tool, call)).map(Box::new)
 }
 
-/// What a session runs with, as far as Antigravity says: the model its hooks name. Its effort and its agent
-/// mode are in no hook or record airband reads, so neither is said, and it is not carried on without them.
+/// The settings its Windows terminal shows, or just the model from its hooks when there is no readable terminal.
 fn ran(agent: &Agent) -> crate::adapters::Ran {
     use crate::adapters::Said;
+    #[cfg(windows)]
+    if let Some(pid) = agent.pid
+        && terminal_owner(&agent.id) == Some(pid)
+        && let Ok(lines) = crate::screen::read(&crate::screen::Screen::Console(pid))
+        && let Some(args) = crate::win::process_args(pid)
+        && let Some(settings) = terminal_settings(&lines, args.iter().any(|a| a == "--dangerously-skip-permissions"))
+    {
+        return settings;
+    }
     crate::adapters::Ran { model: agent.meta.get("model").and_then(Value::as_str).map_or(Said::Unsaid, |m| Said::Is(m.to_string())), effort: Said::Unsaid, mode: Said::Unsaid }
+}
+
+/// The model and effort the terminal currently shows. A launch flag can override its permission label.
+#[cfg(any(windows, test))]
+fn terminal_settings(lines: &[String], skip: bool) -> Option<crate::adapters::Ran> {
+    use crate::adapters::{Ran, Said};
+    let footer = lines.iter().rev().find(|s| !s.trim().is_empty())?;
+    let mut parts = footer.rsplitn(3, '\u{b7}').map(str::trim);
+    let effort = parts.next()?;
+    let model = parts.next()?;
+    let mode = parts.next()?.split_whitespace().last()?;
+    if model.is_empty() || !matches!(effort, "low" | "medium" | "high" | "xhigh" | "max" | "none") { return None; }
+    let mode = if skip { "skip-permissions" } else {
+        match mode { "auto" | "plan" | "accept-edits" | "default" => mode, _ => return None }
+    };
+    Some(Ran { model: Said::Is(model.into()), effort: Said::Is(effort.into()), mode: Said::Is(mode.into()) })
 }
 
 /// What it runs on, as its hooks say.
@@ -411,11 +456,21 @@ mod tests {
     }
 
     #[test]
+    fn the_terminal_footer_preserves_settings_and_a_skip_flag_overrides_the_mode_label() {
+        use crate::adapters::Said;
+        let lines = vec!["? for shortcuts          auto \u{b7} Gemini 4 Neon \u{b7} high".to_string()];
+        let normal = terminal_settings(&lines, false).unwrap();
+        assert_eq!((normal.model, normal.effort, normal.mode), (Said::Is("Gemini 4 Neon".into()), Said::Is("high".into()), Said::Is("auto".into())));
+        assert_eq!(terminal_settings(&lines, true).unwrap().mode, Said::Is("skip-permissions".into()));
+        assert!(terminal_settings(&["unknown terminal".into()], true).is_none());
+    }
+
+    #[test]
     fn a_session_checks_in_works_from_its_first_call_to_the_model_and_says_its_last_answer() {
         let e = events(&hook("SessionStart", json!({})));
         assert_eq!((e[0].agent.id.as_str(), e[0].agent.harness.as_str(), e[0].agent.cwd.as_deref(), &e[0].event), ("c1", NAME, Some("/x/shop"), &Event::Checkin));
         assert_eq!(glance(&e[0].agent).model.as_deref(), Some("gemini-4-neon-low"));
-        // nothing reaches one of its own open sessions from here
+        // A hook alone, without a matching terminal process, gives no way in.
         assert_eq!(e[0].agent.deliver, None);
         assert_eq!(events(&hook("PreInvocation", json!({ "invocationNum": 0 })))[0].event, Event::Working);
         assert!(events(&hook("PreInvocation", json!({ "invocationNum": 1 }))).is_empty());
