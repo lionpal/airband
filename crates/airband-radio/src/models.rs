@@ -236,7 +236,8 @@ mod tests {
     }
 
     /// The listening model's row has Core AI files for iOS 27 (`by_arch`): a phone fetches the Core ML files it
-    /// always did, and from 27 the set compiled for its chip, else the portable one. Whatever it fetches is what
+    /// always did, and from 27 the set compiled for its chip, else the portable one, in place of the Core ML
+    /// encoder. Whatever it fetches is what
     /// it waits for, counts and checks.
     #[test]
     fn a_phone_fetches_core_ai_files_only_from_ios_27_and_only_its_own_chips() {
@@ -248,13 +249,17 @@ mod tests {
             m.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>()
         };
         let core_ml: Vec<String> = row.files.iter().map(|f| f.path.clone()).collect();
+        // on 27 the Core AI set stands in for the Core ML encoder: everything else of the row is still fetched
+        let replaced = |p: &String| row.by_arch.as_ref().unwrap().replaces.iter().any(|r| p.split('/').next() == Some(r.as_str()));
+        let kept: Vec<String> = core_ml.iter().filter(|p| !replaced(p)).cloned().collect();
+        assert!(kept.len() < core_ml.len(), "the Core ML encoder is not fetched on 27");
         let extra = |paths: Vec<String>| paths.into_iter().filter(|p| !core_ml.contains(p)).map(|p| p.split('/').next().unwrap().to_string()).collect::<std::collections::BTreeSet<_>>();
         // iOS 26: Core ML only, as before
         assert_eq!(on(26, "h16g"), core_ml);
         // iOS 27 on a chip there is a compiled set for: that set and no other
         let chip = row.by_arch.as_ref().unwrap().arch.keys().next().unwrap().clone();
         let all = on(27, &chip);
-        assert_eq!(all[..core_ml.len()], core_ml[..]);
+        assert_eq!(all[..kept.len()], kept[..]);
         assert_eq!(extra(all), [format!("Phonon-2.5-English.{chip}.aimodelc")].into());
         // a chip there is none for, or none said: the portable one
         assert_eq!(extra(on(27, "h99g")), ["Phonon-2.5-English.aimodel".to_string()].into());

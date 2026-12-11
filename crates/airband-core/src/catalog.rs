@@ -316,8 +316,9 @@ pub struct PhoneModel {
 /// Files of a phone model that a device fetches only on a system `min_os` names, at the version it gives or
 /// later: the set made for its own chip (`arch`, by the name the system gives the chip, "h16g"), else the one
 /// for any other chip (`other`). On any other system, none of them. They sit beside the model's other files,
-/// under the same version, and are checked the same way. In a row as
-/// `"by_arch": {"min_os": {"ios": 27}, "arch": {"h16g": [[path, size, sha256], ...]}, "other": [...]}`.
+/// under the same version, and are checked the same way, and those of the model's files that a set stands in for
+/// (`replaces`, by top folder) are left out. In a row as
+/// `"by_arch": {"min_os": {"ios": 27}, "arch": {"h16g": [[path, size, sha256], ...]}, "other": [...], "replaces": ["m.mlmodelc"]}`.
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct ArchFiles {
@@ -326,6 +327,11 @@ pub struct ArchFiles {
     pub arch: BTreeMap<String, Vec<ModelFile>>,
     #[serde(default)]
     pub other: Vec<ModelFile>,
+    /// Folders of the row's own `files` that a device fetching one of these sets never reads, and so does not
+    /// fetch: the Core ML encoder, on a system that runs the Core AI one in its place. A catalogue without it
+    /// (and an app too old to read it) fetches every file, as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replaces: Vec<String>,
 }
 
 impl ArchFiles {
@@ -364,7 +370,9 @@ impl PhoneModel {
     /// is this device's, when there is one ([`ArchFiles::for_device`]).
     pub fn files_for(&self, os: &str, os_version: u32, arch: &str) -> Vec<ModelFile> {
         let more = self.by_arch.as_ref().map(|b| b.for_device(os, os_version, arch)).unwrap_or_default();
-        self.files.iter().chain(more).cloned().collect()
+        // a device that takes a set leaves out what that set stands in for
+        let left = |f: &&ModelFile| more.is_empty() || !self.by_arch.as_ref().is_some_and(|b| b.replaces.iter().any(|r| f.path.split('/').next() == Some(r.as_str())));
+        self.files.iter().filter(left).chain(more).cloned().collect()
     }
 }
 
@@ -794,7 +802,7 @@ mod tests {
         let f = |p: &str| ModelFile { path: p.into(), size: 1, sha256: "0".repeat(64) };
         let mut m = (*built().models.iter().find(|m| m.job == Job::Ears).unwrap().clone()).clone();
         m.files = vec![f("manifest.json"), f("m.mlmodelc/weight.bin")];
-        m.by_arch = Some(ArchFiles { min_os: [("ios".to_string(), 27)].into(), arch: [("h15g".to_string(), vec![f("m.h15g.aimodelc/a.bin"), f("m.h15g.aimodelc/b.bin")]), ("h16g".to_string(), vec![f("m.h16g.aimodelc/a.bin")])].into(), other: vec![f("m.aimodel/main.mlirb")] });
+        m.by_arch = Some(ArchFiles { min_os: [("ios".to_string(), 27)].into(), arch: [("h15g".to_string(), vec![f("m.h15g.aimodelc/a.bin"), f("m.h15g.aimodelc/b.bin")]), ("h16g".to_string(), vec![f("m.h16g.aimodelc/a.bin")])].into(), other: vec![f("m.aimodel/main.mlirb")], replaces: vec![] });
         m
     }
     fn paths(files: &[ModelFile]) -> Vec<&str> {
@@ -818,6 +826,13 @@ mod tests {
         // a row without them, as every row was before: its files, on any device
         let plain = PhoneModel { by_arch: None, ..m.clone() };
         assert_eq!(plain.files_for("ios", 27, "h16g"), plain.files);
+        // a set that stands in for the Core ML encoder: a device that takes it does not fetch that, one that does
+        // not take it does
+        let mut instead = m.clone();
+        instead.by_arch.as_mut().unwrap().replaces = vec!["m.mlmodelc".into()];
+        assert_eq!(paths(&instead.files_for("ios", 27, "h15g")), ["manifest.json", "m.h15g.aimodelc/a.bin", "m.h15g.aimodelc/b.bin"]);
+        assert_eq!(paths(&instead.files_for("ios", 27, "")), ["manifest.json", "m.aimodel/main.mlirb"]);
+        assert_eq!(paths(&instead.files_for("ios", 26, "h15g")), ["manifest.json", "m.mlmodelc/weight.bin"]);
     }
 
     #[test]
