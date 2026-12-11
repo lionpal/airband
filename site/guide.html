@@ -115,8 +115,12 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 .tchip.on { background: var(--ink); color: var(--ground); font-weight: 600; }
 .tchip.back { width: 32px; padding: 0; justify-content: center; flex: none; }
 .tchip .ul { padding-bottom: 1.5px; box-shadow: inset 0 -1.5px var(--c, transparent); }
+.chev { display: inline-block; width: 10px; height: 10px; flex: none; vertical-align: -1px; }
+.chev-in { display: inline-block; width: 13px; height: 13px; vertical-align: -2px; }
+.comp-ic { display: inline-flex; align-items: center; color: var(--quiet); opacity: 0.85; margin-left: 1px; }
 .tdot { width: 6.5px; height: 6.5px; border-radius: 50%; background: var(--signal); flex: none; }
 .tdot.ask { background: var(--ask); }
+.tchip.on .tdot.ask, .ph .chip.on .pdot.ask { background: #D49617; }
 .bd { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 4.5px; background: var(--c, var(--dim)); color: var(--ground); font: 700 8px var(--sans); font-style: normal; flex: none; }
 .tfeed { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 11px; overflow: hidden; padding-bottom: 146px; position: relative; z-index: 1; transition: padding-bottom 0.25s ease; }
 .tphone.rec .tfeed { padding-bottom: 180px; }
@@ -184,41 +188,60 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 /* overlay layers inside tour phone */
 .toverlay { position: absolute; inset: 0; background: rgba(0,0,0,0.55); opacity: 0; pointer-events: none; transition: opacity 0.28s; z-index: 4; }
 .toverlay.on { opacity: 1; }
-.tdrawer { position: absolute; left: 0; top: 0; bottom: 0; width: 244px; background: #111314; border-right: 1px solid #26292B; padding: 22px 12px 16px; display: flex; flex-direction: column; gap: 7px; transform: translateX(-104%); transition: transform 0.34s cubic-bezier(0.2, 0.85, 0.25, 1); z-index: 5; }
+.tdrawer { position: absolute; left: 0; top: 0; bottom: 0; width: 252px; background: var(--ground); border-right: 1px solid #26292B; padding: 26px 10px 0; display: flex; flex-direction: column; gap: 2px; transform: translateX(-104%); transition: transform 0.34s cubic-bezier(0.2, 0.85, 0.25, 1); z-index: 5; }
 .tdrawer.on { transform: translateX(0); }
-.td-all { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; border-radius: 10px; background: var(--raised); color: var(--ink); font-size: 12.5px; font-weight: 600; }
-.td-team { margin-top: 4px; font-size: 11px; font-weight: 700; color: var(--quiet); display: flex; align-items: center; gap: 6px; padding: 0 4px; }
-.td-team i { width: 3px; height: 11px; border-radius: 2px; background: var(--c); }
-.td-row { display: flex; align-items: center; gap: 7px; padding: 6px 8px; border-radius: 9px; background: rgba(255,255,255,0.025); }
+.td-all { display: flex; align-items: center; justify-content: space-between; padding: 9px 11px; border-radius: 12px; background: var(--card); color: var(--ink); font-size: 13.5px; font-weight: 600; margin-bottom: 4px; }
+.td-team { margin-top: 6px; font-size: 13px; font-weight: 600; color: var(--ink); display: flex; align-items: center; gap: 8px; padding: 6px 11px 4px; }
+.td-team i.sq { width: 9px; height: 9px; border-radius: 2.5px; background: var(--c); flex: none; }
+.td-team .add { margin-left: auto; color: var(--quiet); display: grid; place-items: center; }
+.td-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 22px; border-radius: 11px; }
 .td-row .meta { min-width: 0; flex: 1; }
-.td-row b { display: block; font-size: 12px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.td-row span { display: block; font-size: 10px; color: var(--quiet); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.td-row span.go { color: var(--signal); }
-.td-foot { margin-top: auto; padding-top: 8px; border-top: 1px solid #232628; display: flex; gap: 8px; }
-.td-foot span { flex: 1; padding: 7px; border-radius: 9px; background: var(--field); text-align: center; font-size: 11.5px; font-weight: 600; color: var(--ink); }
-.tpop { position: absolute; right: 16px; top: 96px; width: 210px; background: #1B1E20; border: 1px solid #323638; border-radius: 14px; padding: 6px; box-shadow: 0 18px 40px rgba(0,0,0,0.75); z-index: 6; opacity: 0; transform: scale(0.92) translateY(-6px); transition: opacity 0.22s, transform 0.22s; pointer-events: none; }
+.td-row b { display: block; font-size: 13px; font-weight: 500; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.25; }
+.td-row span { display: block; font-size: 10.5px; color: var(--quiet); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.25; }
+.td-row span em { font-style: normal; color: var(--signal); }
+.td-row .marks { display: flex; align-items: center; gap: 5px; color: var(--quiet); flex: none; }
+.td-row .marks .pin-on { color: var(--ink); }
+.td-foot { margin-top: auto; margin-left: -10px; margin-right: -10px; padding: 0 6px 12px; border-top: 1px solid var(--raised); background: var(--ground); display: flex; }
+.td-foot span { flex: 1; height: 46px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; font-size: 13px; font-weight: 500; color: var(--ink); }
+.tpop { position: absolute; right: 14px; top: 102px; width: 214px; background: rgba(34,36,38,0.96); border: 1px solid #383B3E; border-radius: 14px; padding: 5px; box-shadow: 0 18px 42px rgba(0,0,0,0.78); z-index: 6; opacity: 0; transform: scale(0.92) translateY(-6px); transition: opacity 0.22s, transform 0.22s; pointer-events: none; }
 .tpop.on { opacity: 1; transform: none; }
-.tpop-it { display: flex; align-items: center; justify-content: space-between; padding: 7px 9px; border-radius: 8px; font-size: 12px; color: var(--ink); font-weight: 500; }
+.tpop-it { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border-radius: 9px; font-size: 12.5px; color: var(--ink); font-weight: 500; }
 .tpop-it small { color: var(--quiet); font-size: 11px; }
+.tpop-it .ic-r { color: var(--soft); display: grid; place-items: center; flex: none; }
 .tpop-it.hi { background: rgba(61,220,151,0.16); color: var(--signal); font-weight: 600; }
-.tpop-sep { height: 1px; background: #2B2F31; margin: 4px 6px; }
-.tsheet { position: absolute; inset: 0; background: #121415; padding: 22px 14px 16px; display: flex; flex-direction: column; gap: 10px; z-index: 6; transform: translateY(102%); transition: transform 0.34s cubic-bezier(0.2, 0.85, 0.25, 1); }
+.tpop-it.hi .ic-r { color: var(--signal); }
+.tpop-it.red { color: var(--danger); }
+.tpop-it.red .ic-r { color: var(--danger); }
+.tpop-sep { height: 1px; background: #33373A; margin: 4px 6px; }
+.tsheet { position: absolute; inset: 0; background: var(--ground); padding: 26px 14px 18px; display: flex; flex-direction: column; gap: 12px; z-index: 6; transform: translateY(102%); transition: transform 0.34s cubic-bezier(0.2, 0.85, 0.25, 1); }
 .tsheet.on { transform: translateY(0); }
-.tsheet-top { display: flex; align-items: center; justify-content: space-between; font-size: 15px; font-weight: 700; color: var(--ink); }
-.tsheet-top small { font-size: 12px; font-weight: 600; color: var(--signal); }
-.tgroup { background: #1B1E1F; border-radius: 13px; border: 1px solid #2A2E30; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
-.tgroup-lbl { font-size: 10.5px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--quiet); margin-bottom: -2px; }
-.tset-row { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; color: var(--ink); }
-.tset-row span { color: var(--signal); font-weight: 600; }
-.tbar-meter { height: 6px; border-radius: 99px; background: #2A2E30; overflow: hidden; margin-top: 3px; }
+.tsheet-top { display: flex; align-items: center; justify-content: space-between; font-size: 15.5px; font-weight: 700; color: var(--ink); padding: 0 2px; }
+.tsheet-top small { font-size: 13px; font-weight: 600; color: var(--ink); }
+.tgroup-hd { font-size: 11px; font-weight: 600; color: var(--quiet); padding: 0 10px; margin-bottom: -7px; }
+.tgroup { background: #161819; border-radius: 14px; border: 1px solid #242729; padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+.tset-row { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; font-size: 13px; color: var(--ink); border-top: 1px solid #222527; }
+.tset-row:first-child { border-top: 0; }
+.tset-row b { font-weight: 500; }
+.tset-row small { display: block; font-size: 10.5px; color: var(--quiet); font-weight: 400; margin-top: 1px; }
+.tset-row .val { display: inline-flex; align-items: center; gap: 4px; color: var(--quiet); font-size: 12px; }
+.tacct-row { padding: 10px 12px; border-top: 1px solid #222527; transition: background 0.2s; }
+.tacct-row:first-child { border-top: 0; }
+.tacct-row.live { background: rgba(255,255,255,0.03); }
+.tacct-top { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--ink); font-weight: 400; }
+.tacct-row.live .tacct-top span:first-child { font-weight: 600; }
+.tacct-chk { color: var(--signal); opacity: 0; transition: opacity 0.2s; display: grid; place-items: center; }
+.tacct-row.live .tacct-chk { opacity: 1; }
+.tbar-wrap { padding-left: 10px; margin-top: 6px; }
+.tbar-meter { height: 5px; border-radius: 99px; background: var(--raised); overflow: hidden; }
 .tbar-meter i { display: block; height: 100%; border-radius: 99px; }
+.tacct-sub { font-size: 10px; color: var(--quiet); margin-top: 4px; }
 
 /* finger cursor inside tour phone */
 .finger { position: absolute; left: 50%; top: 50%; width: 32px; height: 32px; margin: -16px 0 0 -16px; border-radius: 50%; background: rgba(244,244,240,0.3); border: 2px solid var(--ink); box-shadow: 0 0 16px rgba(244,244,240,0.35); opacity: 0; pointer-events: none; z-index: 10; transition: left 0.42s cubic-bezier(0.2,0.85,0.25,1), top 0.42s cubic-bezier(0.2,0.85,0.25,1), transform 0.16s, opacity 0.22s; }
 .finger.show { opacity: 1; }
 .finger.press { transform: scale(0.74); background: rgba(244,244,240,0.58); }
 .finger.swipe { transition: left 0.65s cubic-bezier(0.2,0.8,0.25,1), top 0.2s, opacity 0.2s; }
-.finger-lbl { position: absolute; left: 50%; top: 108px; transform: translateX(-50%); padding: 4px 10px; border-radius: 999px; background: rgba(11,11,12,0.92); border: 1px solid #303436; font-size: 11px; font-weight: 600; color: var(--ink); white-space: nowrap; z-index: 11; opacity: 0; transition: opacity 0.2s; pointer-events: none; }
+.finger-lbl { margin-top: 10px; min-height: 22px; text-align: center; font-size: 12.5px; font-weight: 600; color: var(--soft); opacity: 0; transition: opacity 0.2s; }
 .finger-lbl.on { opacity: 1; }
 
 @media (max-width: 820px) {
@@ -252,21 +275,28 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 @media (max-width: 580px) { .moves { grid-template-columns: 1fr; } }
 
 /* mini phone inside each gesture card */
-.ph { position: relative; height: 274px; border: 1px solid #2E3234; border-radius: 20px; background: var(--ground); overflow: hidden; font-size: 11.5px; line-height: 1.3; color: var(--soft); }
-.ph .bar { display: flex; gap: 4px; padding: 9px 9px 0; align-items: center; }
-.ph .chip { padding: 3.5px 8px; border-radius: 999px; background: #1B1E1F; color: var(--soft); font-weight: 600; font-size: 10.5px; white-space: nowrap; }
-.ph .chip.on { background: var(--ink); color: var(--ground); }
-.ph .msg { margin: 9px 9px 0; padding: 8px 9px; border-radius: 13px; background: #141716; border: 1.5px solid transparent; }
+.ph { position: relative; height: 274px; border: 1px solid #2E3234; border-radius: 22px; background: var(--ground); overflow: hidden; font-size: 11.5px; line-height: 1.3; color: var(--soft); }
+.ph .bar { display: flex; gap: 5px; padding: 10px 10px 0; align-items: center; }
+.ph .chip { display: inline-flex; align-items: center; gap: 4px; height: 25px; padding: 0 9px; border-radius: 999px; background: var(--field); color: var(--ink); font-weight: 500; font-size: 10.5px; white-space: nowrap; }
+.ph .chip.on { background: var(--ink); color: var(--ground); font-weight: 600; }
+.ph .chip.bk { width: 25px; padding: 0; justify-content: center; flex: none; }
+.ph .chip .ul { padding-bottom: 1px; box-shadow: inset 0 -1.5px var(--c, transparent); }
+.ph .chip .bd { width: 13px; height: 13px; font-size: 6.5px; border-radius: 3.5px; }
+.ph .pdot { width: 5.5px; height: 5.5px; border-radius: 50%; background: var(--signal); flex: none; }
+.ph .pdot.ask { background: var(--ask); }
+.ph .msg { margin: 9px 9px 0; padding: 8px 9px; border-radius: 14px; background: transparent; border: 1.5px solid transparent; }
+.ph .msg.qcard { background: var(--card); border: 1px solid var(--ask-edge); border-radius: 16px; padding: 9px 10px; color: var(--ink); }
+.ph .msg.qcard .qtxt { font-weight: 600; font-size: 12px; line-height: 1.28; }
 .ph .msg b { display: flex; align-items: center; gap: 5px; margin-bottom: 4px; font-size: 10.5px; color: var(--quiet); font-weight: 600; }
-.ph .msg b .mic-ic { margin-left: auto; display: flex; gap: 3px; }
-.ph .msg b .mic-ic i { width: 16px; height: 16px; border-radius: 50%; background: var(--raised); color: var(--soft); display: grid; place-items: center; font: 700 9px var(--sans); font-style: normal; }
-.ph .ans { display: flex; gap: 4px; margin-top: 7px; align-items: stretch; }
-.ph .ans span { flex: 1; min-height: 29px; display: grid; place-items: center; border-radius: 8px; background: #23272A; color: var(--ink); font-weight: 600; font-size: 10px; line-height: 1.1; text-align: center; padding: 2px 3px; }
+.ph .msg b .mic-ic { margin-left: auto; display: flex; gap: 4px; }
+.ph .msg b .mic-ic i { width: 18px; height: 18px; border-radius: 50%; background: var(--raised); color: var(--soft); display: grid; place-items: center; font-style: normal; }
+.ph .ans { display: flex; gap: 4px; margin-top: 8px; align-items: stretch; }
+.ph .ans span { flex: 1; min-height: 30px; display: grid; place-items: center; border-radius: 9px; background: var(--raised); color: var(--ink); font-weight: 600; font-size: 10px; line-height: 1.1; text-align: center; padding: 2px 3px; }
 .ph .ans span.go { background: var(--signal); color: var(--ground); }
-.ph .ans span.sq { flex: none; width: 26px; font-size: 8px; font-weight: 800; }
+.ph .ans span.sq { flex: none; width: 28px; font-size: 8px; font-weight: 800; }
 .ph .mwash { position: absolute; left: 0; right: 0; bottom: 0; height: 135px; pointer-events: none; overflow: hidden; -webkit-mask-image: linear-gradient(to top, #000 18%, transparent); mask-image: linear-gradient(to top, #000 18%, transparent); }
 .ph .mwash::before { content: ""; position: absolute; left: 50%; top: 75%; width: 340px; height: 340px; margin: -170px 0 0 -170px; background: conic-gradient(#5C8CFF, #B366FF, #FF619E, #FF9E4D, #52DBB8, #5C8CFF); filter: blur(22px); opacity: 0.88; animation: turn 9s linear infinite; }
-.ph .mpill { position: absolute; left: 0; right: 0; bottom: 56px; z-index: 2; display: flex; justify-content: center; pointer-events: none; }
+.ph .mpill { position: absolute; left: 0; right: 0; bottom: 58px; z-index: 2; display: flex; justify-content: center; pointer-events: none; }
 .ph .mpill span { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; background: rgba(20,22,23,0.9); font-size: 10px; font-weight: 600; color: var(--ink); }
 .ph .mbar { position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 2; display: flex; align-items: center; justify-content: space-between; padding: 0 10px; }
 .ph .mb-sm { width: 28px; height: 28px; border-radius: 50%; background: var(--field); color: var(--ink); display: grid; place-items: center; }
@@ -274,28 +304,47 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 .ph .mb-lg { width: 40px; height: 40px; border-radius: 50%; background: var(--field); color: var(--ink); display: grid; place-items: center; }
 .ph .mb-lg.mic { background: var(--ink); color: var(--ground); }
 .ph .mb-lg.send { background: var(--signal); color: var(--ground); box-shadow: 0 0 0 5px rgba(61,220,151,0.25); }
-.ph .mine { margin: 8px 9px 0 42px; padding: 7px 9px; border-radius: 12px 12px 4px 12px; background: var(--ink); color: var(--ground); font-weight: 500; }
+.ph .mine { margin: 10px 10px 0 44px; padding: 7px 10px; border-radius: 13px 13px 4px 13px; background: var(--ink); color: var(--ground); font-weight: 500; font-size: 11px; }
+.ph .mread { text-align: right; margin: 2px 12px 0 0; font-size: 9px; font-weight: 600; color: var(--signal); }
 .ph .stack { position: absolute; inset: 0; background: var(--ground); }
-.ph .drawer-m { position: absolute; left: 0; top: 0; bottom: 0; width: 76%; background: #111314; border-right: 1px solid #2A2E30; padding: 10px 9px; display: flex; flex-direction: column; gap: 5px; }
-.ph .drow { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border-radius: 8px; background: rgba(255,255,255,0.03); font-size: 10.5px; color: var(--ink); font-weight: 600; }
-.ph .drow small { margin-left: auto; color: var(--signal); font-size: 9.5px; font-weight: 500; }
-.ph .pop-m { position: absolute; right: 10px; top: 44px; width: 158px; background: #1C1F21; border: 1px solid #35393B; border-radius: 11px; padding: 5px; box-shadow: 0 12px 26px rgba(0,0,0,0.7); }
-.ph .pop-m div { padding: 5px 7px; border-radius: 6px; font-size: 10.5px; color: var(--ink); display: flex; justify-content: space-between; }
+.ph .drawer-m { position: absolute; left: 0; top: 0; bottom: 0; width: 78%; background: var(--ground); border-right: 1px solid #2A2E30; padding: 10px 8px 0; display: flex; flex-direction: column; gap: 2px; }
+.ph .dall { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; border-radius: 9px; background: var(--card); color: var(--ink); font-size: 11px; font-weight: 600; margin-bottom: 3px; }
+.ph .dteam { display: flex; align-items: center; gap: 6px; padding: 4px 8px 2px; font-size: 10.5px; font-weight: 600; color: var(--ink); }
+.ph .dteam i.sq { width: 7px; height: 7px; border-radius: 2px; background: var(--c); flex: none; }
+.ph .drow { display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 16px; border-radius: 7px; font-size: 10.5px; color: var(--ink); font-weight: 500; }
+.ph .drow .dmeta { min-width: 0; flex: 1; }
+.ph .drow .dsub { display: block; font-size: 9px; color: var(--quiet); }
+.ph .drow .dsub em { font-style: normal; color: var(--signal); }
+.ph .dfoot { margin-top: auto; margin-left: -8px; margin-right: -8px; border-top: 1px solid var(--raised); display: flex; }
+.ph .dfoot span { flex: 1; height: 32px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; font-size: 10.5px; font-weight: 500; color: var(--ink); }
+.ph .pop-m { position: absolute; right: 10px; top: 42px; width: 168px; background: rgba(34,36,38,0.97); border: 1px solid #383B3E; border-radius: 12px; padding: 4px; box-shadow: 0 12px 26px rgba(0,0,0,0.75); }
+.ph .pop-m div { padding: 5.5px 8px; border-radius: 7px; font-size: 10.5px; color: var(--ink); display: flex; align-items: center; justify-content: space-between; }
 .ph .pop-m div.hi { background: rgba(61,220,151,0.16); color: var(--signal); font-weight: 600; }
-.ph .pop-m small { color: var(--quiet); }
-.ph .shot-v { position: absolute; inset: 0; background: #070809; padding: 10px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
-.ph .mock-pg { position: relative; width: 136px; height: 196px; border-radius: 14px; background: #EFEFEA; padding: 9px; display: flex; flex-direction: column; gap: 6px; }
-.ph .mock-pg .ln { height: 6px; border-radius: 3px; background: #C8CAC6; }
-.ph .mock-pg .im { height: 66px; border-radius: 7px; background: #D2D5D0; }
-.ph .mock-pg .btn { margin-top: auto; height: 22px; width: 64%; border-radius: 6px; background: #3DDC97; }
+.ph .pop-m div.red { color: var(--danger); }
+.ph .pop-m small { color: var(--quiet); font-size: 9.5px; }
+.ph .pop-m .sep { height: 1px; background: #33373A; margin: 3px 5px; padding: 0; }
+.ph .shot-v { position: absolute; inset: 0; background: #000; display: flex; flex-direction: column; }
+.ph .vtop { display: flex; align-items: center; justify-content: space-between; padding: 7px 9px; background: var(--ground); border-bottom: 1px solid var(--raised); }
+.ph .vtop-r { display: flex; align-items: center; gap: 5px; }
+.ph .vbtn { width: 22px; height: 22px; border-radius: 50%; background: var(--raised); color: var(--ink); display: grid; place-items: center; }
+.ph .vbtn.on { background: var(--ink); color: var(--ground); }
+.ph .vcol { width: 22px; height: 22px; border-radius: 50%; background: var(--raised); display: grid; place-items: center; }
+.ph .vcol i { width: 12px; height: 12px; border-radius: 50%; background: #FF2D95; border: 1.5px solid var(--ink); display: block; }
+.ph .vdone { height: 22px; padding: 0 9px; border-radius: 999px; background: var(--ink); color: var(--ground); font-size: 10px; font-weight: 600; display: grid; place-items: center; }
+.ph .vstage { flex: 1; min-height: 0; display: grid; place-items: center; padding: 6px; }
+.ph .mock-pg { position: relative; width: 112px; height: 158px; border-radius: 12px; background: #EFEFEA; padding: 8px; display: flex; flex-direction: column; gap: 5px; }
+.ph .mock-pg .ln { height: 5px; border-radius: 3px; background: #C8CAC6; }
+.ph .mock-pg .im { height: 52px; border-radius: 6px; background: #D2D5D0; }
+.ph .mock-pg .btn { margin-top: auto; height: 18px; width: 66%; border-radius: 5px; background: #3DDC97; }
 .ph .mock-pg svg.ink { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.ph .vbar { display: flex; gap: 8px; align-items: center; }
-.ph .vbar span { padding: 4px 11px; border-radius: 999px; background: var(--ink); color: var(--ground); font-size: 10.5px; font-weight: 700; }
-.ph .vbar span.sec { background: var(--raised); color: var(--ink); }
+.ph .vbot { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 7px 9px 8px; background: var(--ground); border-top: 1px solid var(--raised); }
+.ph .vbot .sp { width: 28px; }
+.ph .vbot .vmic { width: 38px; height: 38px; border-radius: 50%; background: var(--ink); color: var(--ground); display: grid; place-items: center; }
+.ph .vbot .vkb { width: 28px; height: 28px; border-radius: 50%; background: var(--raised); color: var(--ink); display: grid; place-items: center; }
 
 .tap { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; background: rgba(244,244,240,0.3); border: 2px solid var(--ink); opacity: 0; pointer-events: none; z-index: 5; }
 @keyframes k-tap { 0%, 16% { opacity: 0; transform: scale(1.45); } 25% { opacity: 1; transform: scale(1); } 33% { opacity: 1; transform: scale(0.76); } 45%, 100% { opacity: 0; transform: scale(1.35); } }
-@keyframes k-picked { 0%, 32% { border-color: transparent; } 38%, 90% { border-color: var(--ink); } 100% { border-color: transparent; } }
+@keyframes k-picked { 0%, 32% { border-color: transparent; background: transparent; } 38%, 90% { border-color: var(--ink); background: var(--card); } 100% { border-color: transparent; background: transparent; } }
 @keyframes k-after { 0%, 34% { opacity: 0; } 40%, 90% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes k-before { 0%, 34% { opacity: 1; } 40%, 90% { opacity: 0; } 100% { opacity: 1; } }
 @keyframes k-swipe { 0%, 14% { opacity: 0; left: 8px; } 22% { opacity: 1; left: 8px; } 56% { opacity: 1; left: 155px; } 64%, 100% { opacity: 0; left: 155px; } }
@@ -308,7 +357,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 .a-picked { animation: k-picked 5.2s infinite; }
 .a-after { animation: k-after 5.2s infinite; opacity: 0; }
 .a-before { animation: k-before 5.2s infinite; }
-.a-swipe { animation: k-swipe 5.2s infinite; top: 136px; }
+.a-swipe { animation: k-swipe 5.2s infinite; top: 196px; }
 .a-slide { animation: k-slide 5.2s infinite; }
 .a-drawer { animation: k-drawer 5.2s infinite; }
 .a-pop { animation: k-pop 5.2s infinite; }
@@ -443,7 +492,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
           <span class="prog"></span>
         </button>
         <button type="button" class="chbtn" data-ch="4">
-          <div class="chtop"><span class="num">5</span><strong>Tap &#8964; next to an agent</strong><span class="chsec">0:20</span></div>
+          <div class="chtop"><span class="num">5</span><strong>Tap <svg class="chev-in" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg> next to an agent</strong><span class="chsec">0:20</span></div>
           <p>Change its model, effort, or permissions, or tap <b>Take over</b> so airband runs a terminal session for you.</p>
           <span class="prog"></span>
         </button>
@@ -488,7 +537,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
           </div>
           <div class="tchips" id="tfchips"></div>
           <div class="tfeed" id="tffeed"></div>
-          <div class="theard"><div class="aim"><i class="bd" style="--c:var(--t-orders)">OR</i>to refunds · every message</div></div>
+          <div class="theard" id="tfaim"><div class="aim"><i class="bd" style="--c:var(--t-orders)">OR</i>to refunds · every message</div></div>
           <div class="tbar-bot">
             <div class="tround"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></div>
             <div class="tspk"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3.2L12 5.6v12.8l-4.8-3.9H4z" fill="currentColor" stroke="none"/><path d="M16 9l5 6M21 9l-5 6"/></svg></div>
@@ -499,54 +548,63 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 
         <div class="toverlay" id="toverlay"></div>
         <div class="tdrawer" id="tdrawer">
-          <div class="td-all"><span>all agents</span><small style="color:var(--quiet)">5 active</small></div>
-          <div class="td-team" style="--c:var(--t-orders)"><i></i>orders</div>
-          <div class="td-row"><i class="bd" style="--c:var(--t-orders)">OR</i><div class="meta"><b>refunds</b><span class="go">Running payment tests…</span></div><span style="color:var(--ask);font-size:11px">&#9733;</span></div>
-          <div class="td-team" style="--c:var(--t-catalog)"><i></i>catalog</div>
-          <div class="td-row"><i class="bd" style="--c:var(--t-catalog)">CP</i><div class="meta"><b>part page</b><span>Opus · MacBook</span></div></div>
-          <div class="td-row"><i class="bd" style="--c:var(--t-catalog)">CI</i><div class="meta"><b>import</b><span>Codex · terminal · Workstation</span></div></div>
-          <div class="td-team" style="--c:var(--t-payouts)"><i></i>payouts</div>
-          <div class="td-row"><i class="bd" style="--c:var(--t-payouts)">PS</i><div class="meta"><b>schedule</b><span>OpenCode · Workstation</span></div></div>
-          <div class="td-team" style="--c:var(--t-logistics)"><i></i>logistics</div>
-          <div class="td-row"><i class="bd" style="--c:var(--t-logistics)">LR</i><div class="meta"><b>rates</b><span>Gemini · MacBook</span></div></div>
-          <div class="td-foot"><span>Agents</span><span style="background:var(--ink);color:var(--ground)">Settings</span></div>
+          <div class="td-all"><span>all agents</span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--signal)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg></div>
+          <div class="td-team" style="--c:var(--t-orders)"><i class="tdot"></i><i class="sq"></i><span>orders</span><span class="add"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span></div>
+          <div class="td-row"><i class="tdot"></i><i class="bd" style="--c:var(--t-orders)">OR</i><div class="meta"><b>refunds</b><span>Opus · <em>Running payment tests…</em></span></div><span class="marks"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg><svg class="pin-on" width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M16 3l5 5-4 4 1 5-4-4-5 5-1 3-2-2 3-1 5-5-4-4 5 1 4-4z"/></svg></span></div>
+          <div class="td-team" style="--c:var(--t-catalog)"><i class="tdot"></i><i class="sq"></i><span>catalog</span><span class="add"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span></div>
+          <div class="td-row"><i class="tdot"></i><i class="bd" style="--c:var(--t-catalog)">CP</i><div class="meta"><b>part page</b><span>Opus · High</span></div><span class="marks"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg></span></div>
+          <div class="td-row"><i class="tdot ask"></i><i class="bd" style="--c:var(--t-catalog)">CI</i><div class="meta"><b>import</b><span>Codex · terminal</span></div><span class="marks"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span></div>
+          <div class="td-team" style="--c:var(--t-payouts)"><i class="tdot"></i><i class="sq"></i><span>payouts</span><span class="add"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span></div>
+          <div class="td-row"><i class="tdot"></i><i class="bd" style="--c:var(--t-payouts)">PS</i><div class="meta"><b>schedule</b><span>OpenCode · High</span></div><span class="marks"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span></div>
+          <div class="td-team" style="--c:var(--t-logistics)"><i class="tdot"></i><i class="sq"></i><span>logistics</span><span class="add"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span></div>
+          <div class="td-row"><i class="tdot"></i><i class="bd" style="--c:var(--t-logistics)">LR</i><div class="meta"><b>rates</b><span>Gemini · High</span></div><span class="marks"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg></span></div>
+          <div class="td-foot">
+            <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="9" cy="8" r="3"/><path d="M3 19c0-3 2.7-5 6-5s6 2 6 5"/><circle cx="17" cy="9" r="2.2"/><path d="M17 14c2.2 0 4 1.4 4 4"/></svg>Agents</span>
+            <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>Settings</span>
+          </div>
         </div>
 
         <div class="tpop" id="tpop">
-          <div class="tpop-it"><span>Model</span><small>Opus 4.7 &#8250;</small></div>
-          <div class="tpop-it"><span>Effort</span><small>High &#8250;</small></div>
-          <div class="tpop-it"><span>Rewind conversation…</span></div>
+          <div class="tpop-it"><span>Rewind conversation…</span><span class="ic-r"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg></span></div>
+          <div class="tpop-it"><span>Model · Opus 4.7</span><span class="ic-r"><svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4.25 2.5L7.75 6L4.25 9.5"/></svg></span></div>
+          <div class="tpop-it"><span>Effort · High</span><span class="ic-r"><svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4.25 2.5L7.75 6L4.25 9.5"/></svg></span></div>
           <div class="tpop-sep"></div>
-          <div class="tpop-it hi" id="tpop-take"><span>Take over from terminal</span></div>
-          <div class="tpop-it"><span>Rename</span></div>
-          <div class="tpop-it"><span>Archive / Hide</span></div>
+          <div class="tpop-it hi" id="tpop-take"><span>Take over</span><span class="ic-r"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg></span></div>
+          <div class="tpop-it"><span>Rename</span><span class="ic-r"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></span></div>
+          <div class="tpop-it"><span>Archive</span><span class="ic-r"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8M10 12h4"/></svg></span></div>
+          <div class="tpop-it"><span>Hide</span><span class="ic-r"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M17.94 17.94A10.1 10.1 0 0 1 12 20c-7 0-11-8-11-8a18.5 18.5 0 0 1 5.06-5.94M9.9 4.24A9.1 9.1 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19M1 1l22 22"/></svg></span></div>
+          <div class="tpop-it red"><span>End</span><span class="ic-r"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M15 9l-6 6M9 9l6 6"/></svg></span></div>
         </div>
 
         <div class="tsheet" id="tsheet">
           <div class="tsheet-top"><span>Settings</span><small>Done</small></div>
+          <div class="tgroup-hd">Coding agents</div>
           <div class="tgroup">
-            <div class="tgroup-lbl">Coding agents</div>
-            <div class="tset-row"><b>New chats</b><span>Opus · High</span></div>
-            <div class="tset-row"><b>Default computer</b><span>MacBook</span></div>
+            <div class="tset-row"><b>Default computer</b><span class="val">MacBook<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4.25 2.5L7.75 6L4.25 9.5"/></svg></span></div>
+            <div class="tset-row"><div><b>New chats</b><small>Each tool's model, effort and mode</small></div><span class="val"><svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4.25 2.5L7.75 6L4.25 9.5"/></svg></span></div>
           </div>
+          <div class="tgroup-hd">MacBook · Claude Code</div>
           <div class="tgroup">
-            <div class="tgroup-lbl">MacBook · Accounts</div>
-            <div class="acct" id="tacct1">
-              <div class="acct-top"><span>work@northwayparts.example</span><span style="color:var(--danger)">98%</span></div>
-              <div class="tbar-meter"><i style="width:98%;background:var(--danger)"></i></div>
-              <div class="acct-sub"><span>Weekly · resets Thu 9am</span><span id="tacct1-st">Active</span></div>
+            <div class="tacct-row live" id="tacct1">
+              <div class="tacct-top"><span>work@northwayparts.example</span><span class="tacct-chk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg></span></div>
+              <div class="tbar-wrap">
+                <div class="tbar-meter"><i style="width:98%;background:var(--danger)"></i></div>
+                <div class="tacct-sub" id="tacct1-st">Weekly 98% · resets Thu 9:00 AM</div>
+              </div>
             </div>
-            <div class="acct" id="tacct2">
-              <div class="acct-top"><span>personal@northwayparts.example</span><span style="color:var(--signal)">14%</span></div>
-              <div class="tbar-meter"><i style="width:14%;background:var(--signal)"></i></div>
-              <div class="acct-sub"><span>Weekly · ready</span><span id="tacct2-st" style="color:var(--signal)">Tap to switch</span></div>
+            <div class="tacct-row" id="tacct2">
+              <div class="tacct-top"><span>personal@northwayparts.example</span><span class="tacct-chk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg></span></div>
+              <div class="tbar-wrap">
+                <div class="tbar-meter"><i style="width:14%;background:var(--signal)"></i></div>
+                <div class="tacct-sub" id="tacct2-st">Weekly 14% · resets Sun 9:00 AM</div>
+              </div>
             </div>
           </div>
         </div>
 
         <div class="finger" id="tfinger"></div>
-        <div class="finger-lbl" id="tflbl"></div>
       </div>
+      <div class="finger-lbl" id="tflbl"></div>
     </div>
   </div>
 
@@ -602,12 +660,12 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 
     <ol class="moves">
       <li>
-        <div class="ph" role="img" aria-label="A question card from refunds with Send now, Show first, mic, keyboard, and YOLO buttons; a finger taps Send now.">
-          <div class="bar"><span class="chip on">all</span><span class="chip">orders</span><span class="chip">catalog</span></div>
+        <div class="ph" role="img" aria-label="A question card from refunds with Send, Show, mic, keyboard, and YOLO buttons; a finger taps Send.">
+          <div class="bar"><span class="chip on">all</span><span class="chip"><i class="pdot ask"></i><span class="ul" style="--c:var(--t-orders)">orders</span></span><span class="chip"><i class="pdot"></i><span class="ul" style="--c:var(--t-catalog)">catalog</span></span></div>
           <div class="msg"><b><i class="bd" style="--c:var(--t-catalog)">CP</i>part page</b>Mobile part page is built. 2 screenshots attached.</div>
-          <div class="msg" style="border-color:var(--ask-edge)">
+          <div class="msg qcard">
             <b><i class="bd" style="--c:var(--t-orders)">OR</i>refunds<span class="mic-ic"><i><svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></i><i><svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></i></span></b>
-            Refunds for 14 double-charged orders ($1,246) are ready. Send now?
+            <div class="qtxt">Refunds for 14 double-charged orders ($1,246) are ready. Send now?</div>
             <div class="ans">
               <span class="go a-btngo">Send</span>
               <span>Show</span>
@@ -616,7 +674,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
               <span class="sq">YO<br>LO</span>
             </div>
           </div>
-          <div class="tap a-tap" style="left: 19%; top: 212px;"></div>
+          <div class="tap a-tap" style="left: 19%; top: 214px;"></div>
         </div>
         <h3><span class="mn">1</span>Answer a question card</h3>
         <p>Every question card has its choices alongside a mic button, a keyboard button, and <strong>YOLO</strong>. Tap a choice, or tap the mic on the card to reply out loud.</p>
@@ -625,7 +683,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 
       <li>
         <div class="ph" role="img" aria-label="A finger taps a report message from schedule. The message outlines, the rainbow recording glow rises at the bottom, and the mic turns into a green send arrow.">
-          <div class="bar"><span class="chip on">all</span><span class="chip">orders</span><span class="chip">payouts</span></div>
+          <div class="bar"><span class="chip on">all</span><span class="chip"><i class="pdot"></i><span class="ul" style="--c:var(--t-orders)">orders</span></span><span class="chip"><i class="pdot"></i><span class="ul" style="--c:var(--t-payouts)">payouts</span></span></div>
           <div class="msg"><b><i class="bd" style="--c:var(--t-orders)">OR</i>refunds</b>All 14 refunds sent.</div>
           <div class="msg a-picked"><b><i class="bd" style="--c:var(--t-payouts)">PS</i>schedule</b>Weekly payout summary is built and checked against all 312 sellers.</div>
           <div class="mwash a-after" aria-hidden="true"></div>
@@ -652,13 +710,14 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       <li>
         <div class="ph" role="img" aria-label="Inside refunds's own chat, a finger swipes in from the left edge and the screen slides away to show everyone again.">
           <div class="stack">
-            <div class="bar"><span class="chip on">all</span><span class="chip">orders</span><span class="chip">catalog</span></div>
+            <div class="bar"><span class="chip on">all</span><span class="chip"><i class="pdot"></i><span class="ul" style="--c:var(--t-orders)">orders</span></span><span class="chip"><i class="pdot"></i><span class="ul" style="--c:var(--t-catalog)">catalog</span></span></div>
             <div class="msg"><b><i class="bd" style="--c:var(--t-catalog)">CP</i>part page</b>Add to Cart button is now full width.</div>
             <div class="msg"><b><i class="bd" style="--c:var(--t-orders)">OR</i>refunds</b>Committed and pushed to main.</div>
           </div>
           <div class="stack a-slide">
-            <div class="bar"><span class="chip">&lsaquo;</span><span class="chip">orders</span><span class="chip on">refunds &#8964;</span></div>
+            <div class="bar"><span class="chip bk"><svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.75 2.5L4.25 6L7.75 9.5"/></svg></span><span class="chip"><i class="pdot"></i><span class="ul" style="--c:var(--t-orders)">orders</span></span><span class="chip on"><i class="pdot"></i><i class="bd" style="--c:var(--t-orders)">OR</i>refunds<svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg></span></div>
             <div class="mine">Did we add a regression test for the webhook?</div>
+            <div class="mread">&#10003; read</div>
             <div class="msg"><b><i class="bd" style="--c:var(--t-orders)">OR</i>refunds</b>Yes, 2 new tests. All 65 pass.</div>
           </div>
           <div class="tap a-swipe"></div>
@@ -669,17 +728,21 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       </li>
 
       <li>
-        <div class="ph" role="img" aria-label="On Home, a finger swipes from the left edge and the Agents menu slides open showing teams across MacBook and Workstation.">
-          <div class="bar"><span class="chip on">all</span><span class="chip">orders</span><span class="chip">catalog</span></div>
+        <div class="ph" role="img" aria-label="On Home, a finger swipes from the left edge and the Agents menu slides open showing teams across your computers.">
+          <div class="bar"><span class="chip on">all</span><span class="chip"><i class="pdot"></i><span class="ul" style="--c:var(--t-orders)">orders</span></span><span class="chip"><i class="pdot"></i><span class="ul" style="--c:var(--t-catalog)">catalog</span></span></div>
           <div class="msg"><b><i class="bd" style="--c:var(--t-orders)">OR</i>refunds</b>All 14 refunds sent.</div>
           <div class="msg"><b><i class="bd" style="--c:var(--t-logistics)">LR</i>rates</b>Average ground quote is now $8.12.</div>
           <div class="drawer-m a-drawer">
-            <div class="drow" style="background:var(--raised)">all agents <small style="color:var(--quiet)">5</small></div>
-            <div class="drow"><i class="bd" style="--c:var(--t-orders)">OR</i>refunds <small>working…</small></div>
-            <div class="drow"><i class="bd" style="--c:var(--t-catalog)">CP</i>part page <small style="color:var(--quiet)">MacBook</small></div>
-            <div class="drow"><i class="bd" style="--c:var(--t-catalog)">CI</i>import <small style="color:var(--ask)">terminal</small></div>
-            <div class="drow"><i class="bd" style="--c:var(--t-payouts)">PS</i>schedule <small style="color:var(--quiet)">Workstation</small></div>
-            <div class="drow" style="margin-top:auto;justify-content:center;background:var(--ink);color:var(--ground)">Settings</div>
+            <div class="dall"><span>all agents</span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--signal)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg></div>
+            <div class="dteam" style="--c:var(--t-orders)"><i class="pdot"></i><i class="sq"></i>orders</div>
+            <div class="drow"><i class="pdot"></i><i class="bd" style="--c:var(--t-orders)">OR</i><div class="dmeta">refunds<span class="dsub">Opus · <em>Running tests…</em></span></div></div>
+            <div class="dteam" style="--c:var(--t-catalog)"><i class="pdot"></i><i class="sq"></i>catalog</div>
+            <div class="drow"><i class="pdot"></i><i class="bd" style="--c:var(--t-catalog)">CP</i><div class="dmeta">part page<span class="dsub">Opus · High</span></div></div>
+            <div class="drow"><i class="pdot ask"></i><i class="bd" style="--c:var(--t-catalog)">CI</i><div class="dmeta">import<span class="dsub">Codex · terminal</span></div></div>
+            <div class="dfoot">
+              <span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3"/><path d="M3 19c0-3 2.7-5 6-5s6 2 6 5"/></svg>Agents</span>
+              <span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>Settings</span>
+            </div>
           </div>
           <div class="tap a-swipe"></div>
         </div>
@@ -689,42 +752,60 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       </li>
 
       <li>
-        <div class="ph" role="img" aria-label="A finger taps the chevron next to import's name and the Agent Menu drops down with Model, Effort, Take over, Archive, and Hide.">
-          <div class="bar"><span class="chip">&lsaquo;</span><span class="chip">catalog</span><span class="chip on">import &#8964;</span></div>
+        <div class="ph" role="img" aria-label="A finger taps the chevron next to import's name and the Agent Menu drops down with Rewind, Model, Effort, Take over, Archive, and Hide.">
+          <div class="bar"><span class="chip bk"><svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.75 2.5L4.25 6L7.75 9.5"/></svg></span><span class="chip"><i class="pdot"></i><span class="ul" style="--c:var(--t-catalog)">catalog</span></span><span class="chip on"><i class="pdot ask"></i><i class="bd" style="--c:var(--t-catalog)">CI</i>import<svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg></span></div>
           <div class="msg"><b><i class="bd" style="--c:var(--t-catalog)">CI</i>import</b>Dry run matched 1,240 active parts.</div>
           <div class="pop-m a-pop">
-            <div><span>Model</span><small>Opus &#8250;</small></div>
-            <div><span>Effort</span><small>High &#8250;</small></div>
+            <div><span>Rewind conversation…</span></div>
+            <div><span>Model · Opus</span><small>&#8250;</small></div>
+            <div><span>Effort · High</span><small>&#8250;</small></div>
+            <div class="sep"></div>
             <div class="hi"><span>Take over</span></div>
-            <div><span>Rewind…</span></div>
-            <div><span>Archive / Hide</span></div>
+            <div><span>Archive</span></div>
+            <div><span>Hide</span></div>
+            <div class="red"><span>End</span></div>
           </div>
-          <div class="tap a-tap" style="left: 54%; top: 22px;"></div>
+          <div class="tap a-tap" style="left: 56%; top: 22px;"></div>
         </div>
-        <h3><span class="mn">5</span>Tap &#8964; next to an agent</h3>
+        <h3><span class="mn">5</span>Tap <svg class="chev-in" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg> next to an agent</h3>
         <p>Inside an agent's chat, tap the little arrow next to its name to change its <strong>Model</strong>, <strong>Effort</strong>, or <strong>Permissions</strong>, <strong>Take over</strong>, <strong>Rewind</strong>, or <strong>Archive</strong> and <strong>Hide</strong>.</p>
         <div class="tip"><strong>Archive</strong> puts an agent away until it asks you something. <strong>Hide</strong> mutes it without ending it.</div>
       </li>
 
       <li>
-        <div class="ph" role="img" aria-label="A screenshot from part page opens full-screen, a pink circle is drawn around the Add to Cart button, and Talk and Type buttons sit at the bottom.">
+        <div class="ph" role="img" aria-label="A screenshot opens full-screen with the pen tool bar at the top, a pink circle drawn around the button, and the round mic and keyboard buttons at the bottom.">
           <div class="shot-v">
-            <div class="mock-pg">
-              <div class="ln" style="width:55%;background:#0B0B0C"></div>
-              <div class="im"></div>
-              <div class="ln" style="width:80%"></div>
-              <div class="ln" style="width:60%"></div>
-              <div class="btn"></div>
-              <svg class="ink" viewBox="0 0 136 196" aria-hidden="true">
-                <ellipse class="a-draw" cx="50" cy="175" rx="44" ry="16" fill="none" stroke="#FF5CA8" stroke-width="3.5" stroke-linecap="round"/>
-              </svg>
+            <div class="vtop">
+              <div class="vbtn"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></div>
+              <div class="vtop-r">
+                <div class="vbtn"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg></div>
+                <div class="vcol"><i></i></div>
+                <div class="vbtn on"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></div>
+                <div class="vdone">Done</div>
+              </div>
             </div>
-            <div class="vbar"><span>Talk</span><span class="sec">Type</span></div>
+            <div class="vstage">
+              <div class="mock-pg">
+                <div class="ln" style="width:55%;background:#0B0B0C"></div>
+                <div class="im"></div>
+                <div class="ln" style="width:80%"></div>
+                <div class="ln" style="width:60%"></div>
+                <div class="btn"></div>
+                <svg class="ink" viewBox="0 0 112 158" aria-hidden="true">
+                  <ellipse class="a-draw" cx="42" cy="141" rx="36" ry="13" fill="none" stroke="#FF2D95" stroke-width="3.2" stroke-linecap="round"/>
+                </svg>
+              </div>
+            </div>
+            <div class="vbot">
+              <div class="sp"></div>
+              <div class="vmic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></div>
+              <div class="vkb"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M12 10h.01M17 10h.01M8 14h8"/></svg></div>
+            </div>
           </div>
-          <div class="tap a-tap" style="left: 42%; top: 248px;"></div>
+          <div class="tap a-tap" style="left: 50%; top: 247px;"></div>
         </div>
         <h3><span class="mn">6</span>Draw on screenshots and reply</h3>
-        <p>Tap any screenshot an agent sends, tap <strong>Draw</strong> to circle what's wrong, and tap <strong>Talk</strong> at the bottom. Your edited picture goes right along with your reply.</p>
+        <p>Tap any screenshot an agent sends, tap the pen icon to circle what's wrong, and tap the mic at the bottom. Your marked-up picture goes right along with your reply.</p>
         <div class="tip">While recording, tap the transcript bubble (or the keyboard button) to edit your words as text before sending.</div>
       </li>
     </ol>
@@ -752,16 +833,20 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
         <span class="path">Menu &#8594; Settings &#8594; Computer &#8594; Accounts</span>
         <h3>Switch and add accounts</h3>
         <p>See how much of each Claude account is used, and move running sessions on that computer to another account with one tap. When an agent hits a limit in chat, you can also tap the green <strong>Switch account</strong> link under its message.</p>
-        <div class="mini-ui" aria-hidden="true">
-          <div class="acct">
-            <div class="acct-top"><span>work@northwayparts.example</span><span style="color:var(--danger)">98%</span></div>
-            <div class="tbar-meter"><i style="width:98%;background:var(--danger)"></i></div>
-            <div class="acct-sub"><span>Resets Thu 9am</span><span>Active</span></div>
+        <div class="mini-ui" aria-hidden="true" style="gap:0;padding:0;overflow:hidden">
+          <div class="tacct-row live">
+            <div class="tacct-top"><span>work@northwayparts.example</span><span class="tacct-chk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg></span></div>
+            <div class="tbar-wrap">
+              <div class="tbar-meter"><i style="width:98%;background:var(--danger)"></i></div>
+              <div class="tacct-sub">Weekly 98% · resets Thu 9:00 AM</div>
+            </div>
           </div>
-          <div class="acct active">
-            <div class="acct-top"><span>personal@northwayparts.example</span><span style="color:var(--signal)">14%</span></div>
-            <div class="tbar-meter"><i style="width:14%;background:var(--signal)"></i></div>
-            <div class="acct-sub"><span>Ready</span><span style="color:var(--signal)">Tap to switch</span></div>
+          <div class="tacct-row">
+            <div class="tacct-top"><span>personal@northwayparts.example</span></div>
+            <div class="tbar-wrap">
+              <div class="tbar-meter"><i style="width:14%;background:var(--signal)"></i></div>
+              <div class="tacct-sub">Weekly 14% · resets Sun 9:00 AM</div>
+            </div>
           </div>
         </div>
         <div>
@@ -807,7 +892,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       </div>
       <div class="pcard">
         <h3>Scheduled agents</h3>
-        <p>Open the left menu, tap <strong>Agents</strong>, and tap <strong>New agent</strong> (or pick <strong>Create agent</strong> from a chat's <code>&#8964;</code> menu) to set up an agent that runs on a schedule and messages you only when it needs you.</p>
+        <p>Open the left menu, tap <strong>Agents</strong>, and tap <strong>New agent</strong> (or pick <strong>Create agent</strong> from a chat's <svg class="chev-in" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg> menu) to set up an agent that runs on a schedule and messages you only when it needs you.</p>
       </div>
       <div class="pcard">
         <h3>Agents talking across computers</h3>
@@ -856,7 +941,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
         <div class="fixes">
           <div class="tfix">
             <b>Fix</b>
-            Open the agent's chat, tap <code>&#8964;</code> next to its name, and tap <strong>Take over</strong>. You can use <strong>Give back to the terminal</strong> anytime you want it back in your shell.
+            Open the agent's chat, tap <svg class="chev-in" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg> next to its name, and tap <strong>Take over</strong>. You can use <strong>Give back to the terminal</strong> anytime you want it back in your shell.
           </div>
         </div>
       </div>
@@ -965,6 +1050,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
     });
   });
 
+  const CHEV_TXT = '<svg class="chev-in" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg>';
   const PLATS = {
     ios: {
       name: "iPhone & iPad",
@@ -977,7 +1063,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
         ["Reply to a report message", "Tap the message, then tap the bottom mic (tap the green arrow to send)."],
         ["Focus on one agent, then go back", "Tap the agent's name. Swipe in from the left edge to go back to everyone."],
         ["Open the agents menu", "Swipe in from the left edge on Home, or tap \u2261 (always open on wide iPads)."],
-        ["Agent menu and Take over", "Tap the focused agent's chip (name \u2304), or long-press an agent in the menu."],
+        ["Agent menu and Take over", "Tap the focused agent's chip (name " + CHEV_TXT + "), or long-press an agent in the menu."],
         ["Speaker and Action Button", "Tap Speaker to hear updates while locked. You can map the Action Button to the \"Talk to Airband\" Shortcut."],
         ["iPad Grid view", "Tap the Grid icon at the top or press <kbd>\u2318G</kbd>."],
       ],
@@ -992,7 +1078,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
         ["Reply to a question card", "Tap a choice, or tap the mic or keyboard button right on the card."],
         ["Reply to a report message", "Tap the message, then tap the bottom mic (tap the green arrow to send)."],
         ["Focus on one agent, then go back", "Tap the agent's name. System Back returns to everyone, and Back on Home opens the drawer."],
-        ["Agent menu and Take over", "Tap the focused agent's chip (name \u2304), or long-press an agent in the drawer."],
+        ["Agent menu and Take over", "Tap the focused agent's chip (name " + CHEV_TXT + "), or long-press an agent in the drawer."],
         ["Move an agent to another team", "Hold an agent row in the drawer and drag it onto another team."],
         ["Speaker and Android Auto", "Tap Speaker to keep reading aloud in other apps. The Google Play build supports Android Auto replies."],
         ["Pairing", "Scan the QR code from your computer, or tap \"Already using airband?\" to pair from another device."],
@@ -1009,7 +1095,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
         ["Grid and Chat", "Press <kbd>\u2318G</kbd> to switch between the live Grid and Chat."],
         ["Common shortcuts", "<kbd>\u2318N</kbd> New chat · <kbd>\u2318,</kbd> Settings · <kbd>\u2318T</kbd> Type · <kbd>Esc</kbd> close popups."],
         ["Go back to everyone", "Press <kbd>\u23180</kbd> or <kbd>\u2318[</kbd>, or click all agents in the sidebar."],
-        ["Agent menu and Take over", "Click the focused agent's chip (name \u2304) or right-click any agent in the sidebar."],
+        ["Agent menu and Take over", "Click the focused agent's chip (name " + CHEV_TXT + ") or right-click any agent in the sidebar."],
         ["Pairing", "Click \"I already use airband on my phone\" to show a QR code for your phone, or paste an <code>airband pair</code> link (<kbd>\u2318V</kbd>)."],
       ],
     },
@@ -1076,6 +1162,10 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 
   const MIC_SM = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
   const KB_SM = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M12 10h.01M17 10h.01M8 14h8"/></svg>';
+  const CHEV_DN = '<svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg>';
+  const CHEV_BK = '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.75 2.5L4.25 6L7.75 9.5"/></svg>';
+  const LAPTOP_IC = '<span class="comp-ic"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg></span>';
+  const DESK_IC = '<span class="comp-ic"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span>';
   const CARD_TOOLS = '<span class="tools"><span class="ic"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></span><span class="ic"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></span></span>';
 
   let current = 0, playing = !still, runId = 0, visible = true;
@@ -1114,10 +1204,8 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
     tsheet.classList.remove("on");
     theard.innerHTML = "";
     $("tpoke").classList.remove("live");
-    $("tacct1").classList.add("active");
-    $("tacct2").classList.remove("active");
-    $("tacct1-st").textContent = "Active";
-    $("tacct2-st").textContent = "Tap to switch";
+    $("tacct1").classList.add("live");
+    $("tacct2").classList.remove("live");
     tchips.innerHTML = '<span class="tchip on">all</span>'
       + '<span class="tchip"><i class="tdot ask"></i><span class="ul" style="--c:var(--t-orders)">orders</span></span>'
       + '<span class="tchip"><i class="tdot"></i><span class="ul" style="--c:var(--t-catalog)">catalog</span></span>'
@@ -1150,8 +1238,8 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
     startProgress(ch, id);
 
     if (ch === 0) {
-      tfeed.innerHTML = '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-catalog)">CP</i>part page<span class="comp">MacBook</span></div><p class="txt">New mobile layout is built. Screenshots attached.</p></div>'
-        + '<div class="tmsg card" id="c0-card"><div class="who"><i class="bd" style="--c:var(--t-orders)">OR</i>refunds' + CARD_TOOLS + '</div><p class="txt">Refunds for 14 double-charged orders ($1,246) are ready. Send now?</p><div class="tans">'
+      tfeed.innerHTML = '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-catalog)">CP</i>part page' + LAPTOP_IC + '</div><p class="txt">New mobile layout is built. Screenshots attached.</p></div>'
+        + '<div class="tmsg card" id="c0-card"><div class="who"><i class="bd" style="--c:var(--t-orders)">OR</i>refunds' + LAPTOP_IC + CARD_TOOLS + '</div><p class="txt">Refunds for 14 double-charged orders ($1,246) are ready. Send now?</p><div class="tans">'
         + '<span class="ch rec" id="c0-go">Send</span><span class="ch" id="c0-no">Show</span>'
         + '<span class="sq" id="c0-mic">' + MIC_SM + '</span><span class="sq" id="c0-kb">' + KB_SM + '</span><span class="sq yolo" id="c0-yo">YO<br>LO</span></div></div>';
       if (still) { const p = posOf($("c0-go")); moveFinger(p.x, p.y, { label: "Tap Send" }); return; }
@@ -1165,11 +1253,11 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       $("c0-card").querySelector(".tans").style.display = "none";
       tfeed.insertAdjacentHTML("beforeend", '<div class="tme"><small>to <i class="bd" style="--c:var(--t-orders)">OR</i>refunds</small><p>Send</p><small class="read">&#10003; read</small></div>');
       await sleep(1050, id);
-      tfeed.insertAdjacentHTML("beforeend", '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-orders)">OR</i>refunds<span class="comp">MacBook</span></div><p class="txt">All 14 refunds sent and emails are out.</p></div>');
+      tfeed.insertAdjacentHTML("beforeend", '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-orders)">OR</i>refunds' + LAPTOP_IC + '</div><p class="txt">All 14 refunds sent and emails are out.</p></div>');
       await sleep(2100, id);
     } else if (ch === 1) {
-      tfeed.innerHTML = '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-orders)">OR</i>refunds<span class="comp">MacBook</span></div><p class="txt">All 14 refunds sent.</p></div>'
-        + '<div class="tmsg card" id="c1-card"><div class="who"><i class="bd" style="--c:var(--t-payouts)">PS</i>schedule' + CARD_TOOLS + '</div><p class="txt">Build 184 is green on staging. Promote now, or wait till tomorrow?</p><div class="tans">'
+      tfeed.innerHTML = '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-orders)">OR</i>refunds' + LAPTOP_IC + '</div><p class="txt">All 14 refunds sent.</p></div>'
+        + '<div class="tmsg card" id="c1-card"><div class="who"><i class="bd" style="--c:var(--t-payouts)">PS</i>schedule' + DESK_IC + CARD_TOOLS + '</div><p class="txt">Build 184 is green on staging. Promote now, or wait till tomorrow?</p><div class="tans">'
         + '<span class="ch">Promote</span><span class="ch">Wait</span>'
         + '<span class="sq" id="c1-mic">' + MIC_SM + '</span><span class="sq">' + KB_SM + '</span><span class="sq yolo">YO<br>LO</span></div></div>';
       if (still) { phone.classList.add("rec"); $("c1-card").classList.add("picked"); theard.innerHTML = '<span class="to"><i class="bd" style="--c:var(--t-payouts);width:13px;height:13px;font-size:7px">PS</i>to schedule</span><q>Leave it on staging, finish the CSV fix first</q>'; return; }
@@ -1195,9 +1283,10 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       tfeed.insertAdjacentHTML("beforeend", '<div class="tme"><small>to <i class="bd" style="--c:var(--t-payouts)">PS</i>schedule</small><p>Leave it on staging, finish the CSV fix first</p><small class="read">&#10003; read</small></div>');
       await sleep(1400, id);
     } else if (ch === 2) {
-      tfeed.innerHTML = '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-catalog)">CP</i>part page<span class="comp">MacBook</span></div><p class="txt">Fixed button overlap on small screens.</p></div>'
-        + '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-orders)">OR</i><strong id="c2-name" style="color:var(--ink)">refunds</strong><span class="comp">MacBook</span></div><p class="txt">All 14 refunds sent and emails are out.</p></div>';
-      tfchips.innerHTML = '<span class="tchip back">&lsaquo;</span><span class="tchip"><i class="tdot"></i><span class="ul" style="--c:var(--t-orders)">orders</span></span><span class="tchip on"><i class="bd" style="--c:var(--t-orders)">OR</i>refunds &#8964;</span>';
+      tfeed.innerHTML = '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-catalog)">CP</i>part page' + LAPTOP_IC + '</div><p class="txt">Fixed button overlap on small screens.</p></div>'
+        + '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-orders)">OR</i><strong id="c2-name" style="color:var(--ink)">refunds</strong>' + LAPTOP_IC + '</div><p class="txt">All 14 refunds sent and emails are out.</p></div>';
+      tfchips.innerHTML = '<span class="tchip back">' + CHEV_BK + '</span><span class="tchip"><i class="tdot"></i><span class="ul" style="--c:var(--t-orders)">orders</span></span><span class="tchip on"><i class="tdot"></i><i class="bd" style="--c:var(--t-orders)">OR</i>refunds' + CHEV_DN + '</span>';
+      $("tfaim").innerHTML = '<div class="aim"><i class="bd" style="--c:var(--t-orders)">OR</i>to refunds · every message</div>';
       tffeed.innerHTML = '<div class="tme"><p>Did we add a regression test for the webhook?</p><small class="read">&#10003; read</small></div>'
         + '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-orders)">OR</i>refunds</div><p class="txt">Yes, 2 new tests for retries. All 65 pass.</p></div>'
         + '<div class="tme"><p>Nice, ship it.</p><small class="read">&#10003; read</small></div>'
@@ -1207,54 +1296,53 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       await pressEl($("c2-name"), "Tap the agent's name", id);
       tfocus.style.transform = "translateX(0)";
       await sleep(1250, id);
-      moveFinger(10, 300, { label: "Swipe from left edge to go back" });
+      moveFinger(10, 320, { label: "Swipe from left edge to go back" });
       await sleep(320, id);
       finger.classList.add("press");
-      moveFinger(220, 300, { swipe: true, label: "Swipe from left edge to go back" });
+      moveFinger(220, 320, { swipe: true, label: "Swipe from left edge to go back" });
       tfocus.style.transform = "translateX(102%)";
       await sleep(800, id);
       hideFinger();
       await sleep(1400, id);
     } else if (ch === 3) {
-      tfeed.innerHTML = '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-payouts)">PS</i>schedule<span class="comp">Workstation</span></div><p class="txt">Staging migration finished in 4s. All 48 tests pass.</p></div>'
-        + '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-logistics)">LR</i>rates<span class="comp">MacBook</span></div><p class="txt">Average ground quote is now $8.12.</p></div>';
+      tfeed.innerHTML = '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-payouts)">PS</i>schedule' + DESK_IC + '</div><p class="txt">Staging migration finished in 4s. All 48 tests pass.</p></div>'
+        + '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-logistics)">LR</i>rates' + LAPTOP_IC + '</div><p class="txt">Average ground quote is now $8.12.</p></div>';
       if (still) { toverlay.classList.add("on"); tdrawer.classList.add("on"); return; }
       await sleep(550, id);
-      moveFinger(10, 300, { label: "Swipe from left edge (or tap \u2261)" });
+      moveFinger(10, 320, { label: "Swipe from left edge (or tap \u2261)" });
       await sleep(300, id);
       finger.classList.add("press");
-      moveFinger(200, 300, { swipe: true, label: "All agents across your computers" });
+      moveFinger(200, 320, { swipe: true, label: "All agents across your computers" });
       toverlay.classList.add("on");
       tdrawer.classList.add("on");
-      await sleep(750, id);
-      finger.classList.remove("press");
-      await sleep(2700, id);
+      await sleep(650, id);
+      finger.classList.remove("show", "press", "swipe");
+      await sleep(2800, id);
       hideFinger();
     } else if (ch === 4) {
-      tfchips.innerHTML = '<span class="tchip back">&lsaquo;</span><span class="tchip"><i class="tdot"></i><span class="ul" style="--c:var(--t-catalog)">catalog</span></span><span class="tchip on" id="c4-chip"><i class="bd" style="--c:var(--t-catalog)">CI</i>import &#8964;</span>';
-      tffeed.innerHTML = '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-catalog)">CI</i>import<span class="comp">terminal</span></div><p class="txt">Loaded 1,240 parts from supplier CSV.</p></div>'
+      tfchips.innerHTML = '<span class="tchip back">' + CHEV_BK + '</span><span class="tchip"><i class="tdot"></i><span class="ul" style="--c:var(--t-catalog)">catalog</span></span><span class="tchip on" id="c4-chip"><i class="tdot ask"></i><i class="bd" style="--c:var(--t-catalog)">CI</i>import' + CHEV_DN + '</span>';
+      $("tfaim").innerHTML = '<div class="aim"><i class="bd" style="--c:var(--t-catalog)">CI</i>to import · every message</div>';
+      tffeed.innerHTML = '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-catalog)">CI</i>import' + DESK_IC + '</div><p class="txt">Loaded 1,240 parts from supplier CSV.</p></div>'
         + '<div class="tme held"><p>Skip discontinued SKUs and re-run</p><span class="subnote">waiting on your computer</span></div>';
       tfocus.style.transform = "translateX(0)";
       if (still) { tpop.classList.add("on"); return; }
       await sleep(650, id);
-      await pressEl($("c4-chip"), "Tap \u2304 next to the name", id);
+      await pressEl($("c4-chip"), "Tap the arrow next to the name", id);
       tpop.classList.add("on");
       await sleep(950, id);
       await pressEl($("tpop-take"), "Tap Take over", id);
       tpop.classList.remove("on");
       hideFinger();
       tffeed.innerHTML = '<div class="tme"><p>Skip discontinued SKUs and re-run</p><small class="read">&#10003; read</small></div>'
-        + '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-catalog)">CI</i>import<span class="comp">Workstation</span></div><p class="txt">Skipped 42 discontinued SKUs. 1,240 active parts matched.</p></div>';
+        + '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-catalog)">CI</i>import' + DESK_IC + '</div><p class="txt">Skipped 42 discontinued SKUs. 1,240 active parts matched.</p></div>';
       await sleep(2100, id);
     } else if (ch === 5) {
       tsheet.classList.add("on");
-      if (still) { $("tacct2").classList.add("active"); $("tacct1").classList.remove("active"); $("tacct2-st").textContent = "Active"; return; }
+      if (still) { $("tacct2").classList.add("live"); $("tacct1").classList.remove("live"); return; }
       await sleep(900, id);
       await pressEl($("tacct2"), "Tap another account to switch", id);
-      $("tacct1").classList.remove("active");
-      $("tacct1-st").textContent = "98% used";
-      $("tacct2").classList.add("active");
-      $("tacct2-st").textContent = "Active \u2713";
+      $("tacct1").classList.remove("live");
+      $("tacct2").classList.add("live");
       await sleep(2500, id);
       hideFinger();
     }
