@@ -122,14 +122,14 @@ fun Field(value: String, onValue: (String) -> Unit, hint: String, secret: Boolea
     }
 }
 
-/// A full-width button: ink when it can go, dim when it cannot.
+/// A full-width button: ink when it can go; quiet words on a raised fill when it cannot yet.
 @Composable
 fun BigButton(text: String, enabled: Boolean = true, height: Int = 44, corner: Int = 12, busy: Boolean = false, onTap: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = height.dp).clip(RoundedCornerShape(corner.dp)).background(if (enabled) Palette.ink else Palette.dim).clickable(enabled = enabled, onClick = onTap),
+        Modifier.fillMaxWidth().heightIn(min = height.dp).clip(RoundedCornerShape(corner.dp)).background(Palette.goFill(enabled)).clickable(enabled = enabled, onClick = onTap),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
-        Text(text, color = Palette.ground, fontSize = if (height > 50) 18.sp else 16.sp, fontWeight = FontWeight.SemiBold)
+        Text(text, color = Palette.goWords(enabled), fontSize = if (height > 50) 18.sp else 16.sp, fontWeight = FontWeight.SemiBold)
         if (busy) CircularProgressIndicator(Modifier.size(14.dp), color = Palette.ground, strokeWidth = 2.dp)
     }
 }

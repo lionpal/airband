@@ -813,7 +813,7 @@ export struct NewAgentCard {
   title(): string {
     const s = this.step();
     if (s === null) {
-      return 'New agent';
+      return Words.feed.newAgent;
     }
     switch (s.kind) {
       case StepKind.Computer:

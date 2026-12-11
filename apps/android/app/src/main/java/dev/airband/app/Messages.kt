@@ -26,9 +26,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloseFullscreen
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Keyboard
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material.icons.filled.Done
@@ -122,7 +122,7 @@ fun Report(radio: Radio, m: ChatMessage) {
     // a request for leave that is over is worth a glance, however long its command, even when he reads everything
     val whole = chosen ?: (if (m.permission) false else m.starts == Fold.OPEN || radio.showWhole)
     val unshortened = m.marks.any { it is LineMark.Unjudged } && (m.long || m.text.length > 280)
-    val cut = (unshortened || m.long) && !whole
+    val cut = (unshortened || (m.long && m.permission)) && !whole
     var menu by remember { mutableStateOf(false) }
     // opened, all of what it wrote is fetched, as the line comes on screen when he reads everything
     LaunchedEffect(m.id, whole) { if (whole) radio.loadFull(m) }
@@ -146,7 +146,7 @@ fun Report(radio: Radio, m: ChatMessage) {
                 prose(m.text, 17.sp),
                 color = Palette.soft,
                 fontSize = 17.sp, lineHeight = 22.sp,
-                maxLines = if (cut) (if (m.permission) 3 else 5) else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis,
+                maxLines = if (cut) 5 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false).clickable(onClick = tap),
             )
             if (m.long || unshortened) {
@@ -154,9 +154,10 @@ fun Report(radio: Radio, m: ChatMessage) {
                     Modifier.size(30.dp).background(Palette.field, CircleShape).clickable { radio.chosenWhole[m.id] = !whole },
                     contentAlignment = Alignment.Center,
                 ) {
-                    // while all of it is on its way, the button says so in its own place
+                    // while all of it is on its way, the button says so in its own place; else the same mark as a
+                    // question's way to see more: arrows out to open it whole, in to close it
                     if (whole && radio.view?.whole?.get(m.id) is DeskWhole.Loading) CircularProgressIndicator(Modifier.size(14.dp), color = Palette.quiet, strokeWidth = 2.dp)
-                    else Icon(if (whole) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, if (whole) "Show the short version" else "Show everything it wrote", tint = Palette.quiet, modifier = Modifier.size(18.dp))
+                    else Icon(if (whole) Icons.Filled.CloseFullscreen else Icons.Filled.OpenInFull, if (whole) "Show the short version" else "Show everything it wrote", tint = Palette.quiet, modifier = Modifier.size(15.dp))
                 }
             }
         }
@@ -246,7 +247,7 @@ fun Question(radio: Radio, m: ChatMessage) {
         if (m.open) {
             // more about it, and beside it the way to let it go unanswered
             Row(Modifier.align(Alignment.TopEnd).padding(end = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.size(38.dp, 44.dp).clickable { showContext = true }, contentAlignment = Alignment.Center) { RoundIcon(InfoGlyph, 28.dp, 13.dp, Palette.soft, "More about this question") }
+                Box(Modifier.size(38.dp, 44.dp).clickable { showContext = true }, contentAlignment = Alignment.Center) { RoundIcon(Icons.Filled.OpenInFull, 28.dp, 12.dp, Palette.soft, "More about this question") }
                 Box(Modifier.size(38.dp, 44.dp).clickable { radio.dismiss(m) }, contentAlignment = Alignment.Center) { RoundIcon(Icons.Filled.Close, 28.dp, 14.dp, Palette.soft, "Ignore this question") }
             }
         }
@@ -449,7 +450,7 @@ fun Mine(radio: Radio, m: ChatMessage, follows: Boolean) {
                 maxLines = if (whole) Int.MAX_VALUE else 5, overflow = TextOverflow.Ellipsis,
                 onTextLayout = { if (!whole) cut = it.hasVisualOverflow },
             )
-            if (long) Icon(if (whole) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null, tint = Palette.ground.copy(alpha = 0.45f), modifier = Modifier.size(16.dp))
+            if (long) Icon(if (whole) Icons.Filled.CloseFullscreen else Icons.Filled.OpenInFull, null, tint = Palette.ground.copy(alpha = 0.45f), modifier = Modifier.size(13.dp))
         }
         MineMenu(radio, m, menu) { menu = false }
         }
@@ -514,8 +515,12 @@ fun Unsent(radio: Radio, o: DeskOutgoing) {
         } else o.trying?.let { trying ->
             val since = o.tryingSince?.let { "Trying since ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it.toLong()))}." } ?: "Trying."
             Text("$since $trying", color = Palette.quiet, fontSize = 13.sp, textAlign = TextAlign.End)
-            // one that has been tried for a while can be given up on: it stops being tried and leaves the chat
-            Action("Delete", Palette.quiet, delete)
+            // one that has been tried for a while can be given up on: it stops being tried and leaves the chat; its
+            // words can be copied while it is still being tried, as once it was not delivered
+            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                Action("Delete", Palette.quiet, delete)
+                Action("Copy", Palette.quiet) { clipboard.setText(AnnotatedString(o.text)) }
+            }
         }
     }
 }

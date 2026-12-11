@@ -28,12 +28,14 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.UnfoldMore
@@ -133,22 +135,90 @@ fun NewAgentsSettings(radio: Radio) {
     }
 }
 
-/// A computer's row in Settings: its name, and the picture it is drawn with, which opens a grid to pick another; then
-/// the ✕ that forgets it.
+/// One of his computers in Settings, a box of its own (ComputerSection.swift): first its icon and name, the icon
+/// opening the grid to pick another and the name his to change (what he types is what this device calls it,
+/// everywhere; emptied, its own again); then Accounts, with each coding tool's account in use as a small line beside
+/// it, opening that computer's accounts; why it cannot be reached, said only when it cannot; and the way to forget it.
 @Composable
-fun ComputerRow(c: DeskComputer, forgets: Boolean, pick: (ComputerPicture) -> Unit, forget: () -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { open = true }.padding(start = 18.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(c.name, color = Palette.ink, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                PictureIcon(c.picture, 20.dp, Palette.soft, "Picture of ${c.name}")
-                Icon(Icons.Filled.UnfoldMore, null, tint = Palette.dim, modifier = Modifier.size(16.dp))
+fun ComputerBox(radio: Radio, c: DeskComputer, main: Boolean, demo: Boolean, openAccounts: () -> Unit, forget: () -> Unit) {
+    var picking by remember { mutableStateOf(false) }
+    var name by remember(c.name) { mutableStateOf(c.name) }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    SettingsGroup {
+        // first, its icon and name, both his to change: the box has no heading of its own
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 14.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box {
+                Box(Modifier.size(34.dp, 30.dp).clip(RoundedCornerShape(8.dp)).background(Palette.raised).clickable { picking = true }, contentAlignment = Alignment.Center) {
+                    PictureIcon(c.picture, 18.dp, Palette.ink, "Icon")
+                }
+                if (picking) PictureGrid(c.picture, { picking = false }) { picking = false; radio.desk.setComputerPicture(c.id, it); radio.refresh() }
             }
-            if (open) PictureGrid(c.picture, { open = false }) { open = false; pick(it) }
+            androidx.compose.foundation.text.BasicTextField(
+                name, { name = it }, Modifier.weight(1f),
+                singleLine = true,
+                textStyle = androidx.compose.ui.text.TextStyle(color = Palette.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, fontFamily = Inter),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(Palette.signal),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { radio.desk.renameComputer(c.id, name.trim()); radio.refresh(); focus.clearFocus() }),
+            )
+            // the computer new chats start on, when he has several
+            if (main) Text("Default", color = Palette.signal, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.border(1.dp, Palette.signal, CircleShape).padding(horizontal = 7.dp, vertical = 1.dp))
         }
-        if (forgets) Box(Modifier.padding(start = 6.dp).size(28.dp).clip(CircleShape).background(Palette.raised).clickable(onClick = forget), contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.Close, "Forget ${c.name}", tint = Palette.soft, modifier = Modifier.size(14.dp))
+        if (!demo) {
+            // its accounts in use, one small line each to the right: the account and the tool's mark
+            val tools = uniffi.airband_radio.accountsByComputer(radio.accounts.accounts.filter { it.station == c.id }).firstOrNull()?.tools.orEmpty()
+            val live = tools.filter { tool -> tool.rows.any { it.entry.live } }
+            val count = tools.sumOf { it.rows.size }
+            SettingsLine()
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = openAccounts).padding(start = 18.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Accounts", color = Palette.ink, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                if (live.isEmpty()) {
+                    if (count > 0) Text("$count", color = Palette.soft, fontSize = 17.sp)
+                } else Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    live.forEach { tool ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(tool.rows.firstOrNull { it.entry.live }?.shown ?: tool.name, color = Palette.soft, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.widthIn(max = 200.dp))
+                            ToolMark(tool.harness, 13, Palette.soft)
+                        }
+                    }
+                }
+                Icon(Icons.Filled.ChevronRight, null, tint = Palette.soft, modifier = Modifier.size(22.dp))
+            }
+            // only when it cannot be reached, or cannot reach another of his, is it said, and why
+            radio.view?.links?.firstOrNull { it.computer == c.id }?.let { link ->
+                if (link.down) Text(link.line, color = Red, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp))
+                link.toOthers.filter { it.down }.forEach { other ->
+                    Text("To " + other.to + ": " + other.line, color = Red, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp))
+                }
+            }
+            SettingsLine()
+            Text("Forget this computer", color = Red, fontSize = 17.sp, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = forget).padding(horizontal = 18.dp, vertical = 14.dp))
+        }
+    }
+}
+
+/// "Bring back terminal chats after a restart", one switch for all his computers: on when every computer that says
+/// has it on, and set on all of them at once. Each computer is asked as it appears; not shown when none of them is
+/// new enough to say.
+@Composable
+fun ResumeSwitch(radio: Radio, computers: List<String>, line: @Composable () -> Unit) {
+    /// What each computer that answered says, by its id.
+    val said = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
+    LaunchedEffect(computers) {
+        computers.forEach { computer ->
+            radio.fetch({ radio.desk.terminalChatsComeBack(computer, null) }) { now, _ -> if (now != null) said[computer] = now }
+        }
+    }
+    if (said.isEmpty()) return
+    line()
+    SettingsSwitch("Bring back terminal chats after a restart", said.values.all { it }) { want ->
+        said.keys.toList().forEach { computer ->
+            said[computer] = want
+            radio.fetch({ radio.desk.terminalChatsComeBack(computer, want) }) { now, wrong ->
+                said[computer] = now ?: !want
+                if (wrong != null) radio.tell(wrong, NoteLevel.WARNING)
+            }
         }
     }
 }

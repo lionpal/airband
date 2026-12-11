@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -65,14 +66,18 @@ fun WorkingFoot(workers: List<DeskWorker>, ticker: Ticker? = null, modifier: Mod
     }
 }
 
-/// Three dots that rise and fade in turn.
+/// Three dots that rise and fade in turn. The beat is read only in each dot's layer, so it moves them without
+/// composing anything again.
 @Composable
 private fun Dots() {
-    val t = rememberInfiniteTransition(label = "dots").animateFloat(0f, 1f, infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "beat").value
+    val beat = rememberInfiniteTransition(label = "dots").animateFloat(0f, 1f, infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "beat")
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         repeat(3) { i ->
-            val phase = ((sin(t * 2 * PI - i * 2 * PI / 3) + 1) / 2).toFloat()
-            Box(Modifier.size(5.dp).offset(y = (-2 * phase).dp).alpha(0.35f + 0.65f * phase).background(Palette.signal, CircleShape))
+            Box(Modifier.size(5.dp).graphicsLayer {
+                val phase = ((sin(beat.value * 2 * PI - i * 2 * PI / 3) + 1) / 2).toFloat()
+                translationY = -2.dp.toPx() * phase
+                alpha = 0.35f + 0.65f * phase
+            }.background(Palette.signal, CircleShape))
         }
     }
 }

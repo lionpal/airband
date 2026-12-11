@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.HighlightOff
@@ -142,8 +143,8 @@ fun NewAgentPlus(radio: Radio, room: DeskRoom) {
     ) { Icon(Icons.Filled.Add, "New chat in ${room.name}", tint = Palette.ink, modifier = Modifier.size(18.dp)) }
 }
 
-/// The agent he is looking at: its chip opens Stop, its settings, Rename, Move to, Take over, Pin, Archive, Hide and
-/// End, as the core lists them.
+/// The agent he is looking at: its chip opens Stop, its settings, Rename, Move to, Take over, Pin, Archive, Hide,
+/// End and Remove, as the core lists them.
 @Composable
 fun AgentMenu(radio: Radio, view: DeskView, menu: DeskAgentMenu, chip: @Composable () -> Unit) {
     var open by remember { mutableStateOf(false) }
@@ -161,7 +162,7 @@ fun AgentMenu(radio: Radio, view: DeskView, menu: DeskAgentMenu, chip: @Composab
             if (menu.history) MenuItem("Rewind conversation", null) { close(); history = true }
             menu.items.forEach { item ->
                 when (item) {
-                    is DeskMenuItem.Stop -> MenuItem(words.stop, Icons.Filled.Stop) { close(); desk.askStop(menu.agent); radio.refresh() }
+                    is DeskMenuItem.Stop -> MenuItem("Stop", Icons.Filled.Stop) { close(); radio.call("It did not stop.") { desk.stopAgent(menu.agent) } }
                     is DeskMenuItem.CreateAgent -> MenuItem(words.createAgent, Icons.Outlined.AutoAwesome) {
                         close()
                         radio.fetch({ desk.createAgentFrom(menu.agent) }) { chat, problem ->
@@ -210,6 +211,12 @@ fun AgentMenu(radio: Radio, view: DeskView, menu: DeskAgentMenu, chip: @Composab
                     is DeskMenuItem.Hide -> MenuItem(words.hide, Icons.Outlined.VisibilityOff) { close(); radio.call("It was not hidden.") { desk.hideAgent(menu.agent, true) } }
                     is DeskMenuItem.Show -> MenuItem(words.show, Icons.Outlined.Visibility) { close(); radio.call("It was not shown.") { desk.hideAgent(menu.agent, false) } }
                     is DeskMenuItem.End -> MenuItem(words.end, Icons.Outlined.HighlightOff, colour = Red) { close(); asking = Asking.End(menu.agent, agent?.callsign ?: view.hidden.firstOrNull { it.id == menu.agent }?.callsign ?: menu.agent) }
+                    // an archived or hidden one, forgotten for good: back to everyone, as it leaves the lists
+                    is DeskMenuItem.Remove -> MenuItem("Remove", Icons.Outlined.Delete, colour = Red) {
+                        close()
+                        radio.look()
+                        radio.call("It was not removed.") { desk.removeAgents(listOf(menu.agent)) }
+                    }
                 }
             }
         }

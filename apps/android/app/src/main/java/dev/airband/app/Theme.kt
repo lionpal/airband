@@ -27,6 +27,10 @@ object Palette {
     val dim = Color(0.333f, 0.341f, 0.353f)
     /// Light blue: something to read in full.
     val read = Color(0.36f, 0.80f, 0.95f)
+    /// A button that cannot be pressed yet: its words, readable but quiet, on a raised fill, so it reads as waiting
+    /// for something and not as broken. Ready, it is ground on ink.
+    fun goWords(ready: Boolean): Color = if (ready) ground else soft.copy(alpha = 0.5f)
+    fun goFill(ready: Boolean): Color = if (ready) ink else raised
     /// A colour for each team, in the order the phone hands them out (the core's, as every host draws them).
     fun team(place: UByte?): Color = place?.toInt()?.let { core.teams.getOrNull(it % core.teams.size)?.color() } ?: quiet
 }

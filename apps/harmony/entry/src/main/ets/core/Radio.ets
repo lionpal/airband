@@ -9,7 +9,10 @@ import {
   keepPairingLinks, colours, RadioException, errorWords, MicState, MicTap, ChatMessage, ChatPicture, DeskWhole_Here, DeskMember,
   DeskRoom, Tapped, DeskOutgoing, LineMark_Unjudged, isPairingLink, VoiceChoice, DeskPoking_Failed
 } from './airband_radio';
-import { nativeVault, setWatching, stopPlaying, stopRecording, log } from 'libairband_ohos.so';
+import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
+import { wantAgent } from '@kit.AbilityKit';
+import { audio } from '@kit.AudioKit';
+import { micStartFailure, nativeVault, setWatching, stopPlaying, stopRecording, log } from 'libairband_ohos.so';
 import { fileIo } from '@kit.CoreFileKit';
 import { TrayItem, Viewing, attachDir } from './Attach';
 import { media } from '@kit.MediaKit';
@@ -92,7 +95,19 @@ class Host implements DeskHost {
     }
   }
   note(text: string, level: NoteLevel): void {
-    this.radio.tell(text, level);
+    const step = text.startsWith('The microphone could not start') ? micStartFailure() : '';
+    if (step.length > 0) {
+      let route = 'no active input route';
+      try {
+        const inputs = audio.getAudioManager().getRoutingManager().getPreferredInputDeviceForCapturerInfoSync({
+          source: audio.SourceType.SOURCE_TYPE_VOICE_RECOGNITION, capturerFlags: 0
+        });
+        if (inputs.length > 0) route = inputs[0].displayName || inputs[0].name || route;
+      } catch (e) {}
+      this.radio.tell(text + ' ' + step + ' (' + route + ').', level);
+    } else {
+      this.radio.tell(text, level);
+    }
   }
   hearing(text: string): void {
     this.radio.heard = text;
@@ -399,13 +414,6 @@ export class Radio {
     if (on) {
       this.refresh();
       this.desk.wakeAsync().catch((e: Error): void => log('wake: ' + e.message));
-    } else {
-      // from the phone's own speaker the reading stops when he puts the phone away; through headphones it goes on
-      // (the core decides, from where the sound goes)
-      if (this.desk.putAway(false)) {
-        stopPlaying();
-        this.refresh();
-      }
     }
   }
 
@@ -523,7 +531,22 @@ export class Radio {
   }
 
   /** Turn reading aloud on or off. Off: the core is told first, so it hands over no more sound. */
+  private callTask: Promise<void> = Promise.resolve();
+
   setCalling(on: boolean): void {
+    this.callTask = this.callTask.then(async () => {
+      const context = this.abilityContext();
+      if (on) {
+        const open = await wantAgent.getWantAgent({
+          wants: [{ bundleName: context.abilityInfo.bundleName, abilityName: context.abilityInfo.name }],
+          actionType: wantAgent.OperationType.START_ABILITY, requestCode: 1,
+          actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
+        });
+        await backgroundTaskManager.startBackgroundRunning(context, backgroundTaskManager.BackgroundMode.AUDIO_PLAYBACK, open);
+      } else {
+        await backgroundTaskManager.stopBackgroundRunning(context);
+      }
+    }).catch((e: Error): void => { log('background call: ' + e.message); });
     this.desk.setCallMode(on);
     if (!on) {
       stopPlaying();

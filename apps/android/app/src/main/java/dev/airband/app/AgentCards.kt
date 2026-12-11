@@ -3,6 +3,8 @@ package dev.airband.app
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -45,19 +47,20 @@ internal fun AgentAvatar(radio: Radio, card: DeskAgentCard, colour: UByte?, size
 }
 
 @Composable
-internal fun AgentCard(radio: Radio, card: DeskAgentCard, colour: UByte?, modifier: Modifier = Modifier) {
+internal fun AgentCard(radio: Radio, card: DeskAgentCard, colour: UByte?, modifier: Modifier = Modifier, doing: String? = null, selected: Boolean = false) {
     Surface(modifier.fillMaxWidth(), color = Palette.card, shape = RoundedCornerShape(16.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 AgentAvatar(radio, card, colour, 44.dp)
-                Column {
+                Column(Modifier.weight(1f)) {
                     Text(card.name, color = Palette.ink)
                     Text(card.line, color = Palette.soft)
                 }
+                if (selected) Icon(Icons.Filled.Check, "Selected", tint = Palette.signal)
             }
-            val words = remember { agentCardWords() }
-            listOfNotNull(card.purpose, card.stateLine, card.workingOn?.let { words.workingOn + " · " + it },
-                card.lately?.let { words.lately + " · " + it }).forEach { Text(it, color = Palette.soft) }
+            listOfNotNull(card.purpose, card.stateLine).forEach { Text(it, color = Palette.soft) }
+            if (!doing.isNullOrBlank()) Text(doing, color = Palette.signal)
+            else (card.lately ?: card.workingOn)?.let { Text(it, color = Palette.soft) }
         }
     }
 }
