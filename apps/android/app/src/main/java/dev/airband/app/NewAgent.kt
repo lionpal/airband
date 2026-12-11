@@ -282,9 +282,12 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
             }
             return
         }
+        // looked for from the tap on: a computer slow to answer (Antigravity takes twenty seconds or more to open its
+        // session) lists the agent before the call returns, and its chat opens as soon as it is there
+        waiting = (room ?: "") to before
         if (inTeam && room != null) {
             radio.work({ if (start != null) radio.desk.newChatOn(room, computer, start.tool, start.account, chosen) else radio.desk.newAgentSet(room, picked, chosen) }) { problem ->
-                if (problem != null) { starting = false; wrong = problem } else waiting = room to before
+                if (problem != null) { starting = false; wrong = problem; waiting = null }
             }
             return
         }
@@ -295,7 +298,7 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
                 // a team just made: the desk already shows it, empty, until its first agent comes
                 radio.pick(null)
                 waiting = made to before
-            } else { starting = false; wrong = problem }
+            } else { starting = false; wrong = problem; waiting = null }
         }
     }
 
@@ -367,9 +370,9 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
                 Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
                     Box(
                         Modifier.widthIn(max = 520.dp).fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(18.dp))
-                            .background(Palette.ink.copy(alpha = if (ready || starting) 1f else 0.35f)).clickable(enabled = ready, onClick = ::start),
+                            .background(Palette.goFill(ready || starting)).clickable(enabled = ready, onClick = ::start),
                         contentAlignment = Alignment.Center,
-                    ) { Text(if (starting) "Starting…" else if (helper) "Start Agent Builder" else "Start", color = Palette.ground, fontSize = 18.sp, fontWeight = FontWeight.SemiBold) }
+                    ) { Text(if (starting) "Starting…" else if (helper) "Start Agent Builder" else "Start", color = Palette.goWords(ready || starting), fontSize = 18.sp, fontWeight = FontWeight.SemiBold) }
                 }
             }
             Step.Computer -> Choices(view.stations.map { Choice(it.id, it.name, picture = it.picture) }, computer) { pick ->
@@ -572,13 +575,13 @@ private fun ColumnScope.FolderWalk(radio: Radio, computer: String, use: (Place) 
     val h = here
     Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
         Box(
-            Modifier.widthIn(max = 520.dp).fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(18.dp)).background(Palette.ink.copy(alpha = if (h == null) 0.35f else 1f))
+            Modifier.widthIn(max = 520.dp).fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(18.dp)).background(Palette.goFill(h != null))
                 .clickable(enabled = h != null) {
                     if (h != null) use(Place(h.path, h.shown, called = named[h.path], make = makeNew, team = h.hasTeam && !makeNew, name = if (makeNew) "" else h.team))
                 }.padding(horizontal = 16.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(if (makeNew) "New folder in ${h?.shown ?: ""}" else "Use ${h?.shown ?: ""}", color = Palette.ground, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.StartEllipsis)
+            Text(if (makeNew) "New folder in ${h?.shown ?: ""}" else "Use ${h?.shown ?: ""}", color = Palette.goWords(h != null), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.StartEllipsis)
         }
     }
 }
