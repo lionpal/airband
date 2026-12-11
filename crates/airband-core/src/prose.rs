@@ -279,7 +279,7 @@ impl Reader<'_> {
             if text.is_empty() {
                 return;
             }
-            let span = ProseSpan { text: String::new(), strong: open.strong > 0, emphasis: open.emphasis > 0, strike: open.strike > 0, code, link: open.links.last().map(|(to, _)| to.clone()), bare: open.links.last().is_some_and(|(_, bare)| *bare) };
+            let span = ProseSpan { text: String::new(), strong: open.strong > 0, emphasis: open.emphasis > 0, strike: open.strike > 0, code, link: open.links.last().map(|(to, _)| to.clone()).filter(|to| opens(to)), bare: open.links.last().is_some_and(|(to, bare)| *bare && opens(to)) };
             match out.last_mut() {
                 Some(last) if ProseSpan { text: String::new(), ..last.clone() } == span => last.text.push_str(text),
                 _ => out.push(ProseSpan { text: text.to_string(), ..span }),
@@ -334,6 +334,13 @@ impl Reader<'_> {
 
 /// The scanner for web addresses written out bare in a run of words: whole addresses that name how they are
 /// reached (`https://…`), and nothing else.
+/// Can a link to `to` be opened from another device: an address with a scheme of its own (a web page, mail),
+/// never a file on the computer its agent runs on (`notes.md`, `/Users/...`, `file://...`), which is shown as
+/// its words instead of as a link that does nothing.
+fn opens(to: &str) -> bool {
+    url::Url::parse(to).is_ok_and(|u| u.scheme() != "file")
+}
+
 fn addresses() -> linkify::LinkFinder {
     let mut finder = linkify::LinkFinder::new();
     finder.kinds(&[linkify::LinkKind::Url]).url_must_have_scheme(true);
@@ -584,6 +591,16 @@ mod tests {
             ProseBlock::List { items, .. } => items,
             other => panic!("not a list: {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_link_to_a_file_on_the_computer_is_its_words() {
+        let spans = |text: &str| match &blocks(text)[0] { ProseBlock::Paragraph { spans } => spans.clone(), _ => panic!() };
+        for text in ["see [the script](demo-script.md)", "see [the script](/Users/me/demo-script.md)", "see [the script](file:///tmp/a.md)"] {
+            assert!(spans(text).iter().all(|s| s.link.is_none()), "{text}");
+        }
+        assert!(spans("see [the run](https://example.com/run)").iter().any(|s| s.link.as_deref() == Some("https://example.com/run")));
+        assert!(spans("write to [us](mailto:a@example.com)").iter().any(|s| s.link.is_some()));
     }
 
     #[test]

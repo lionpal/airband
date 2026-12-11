@@ -77,9 +77,15 @@ pub(super) fn holds(inner: &Inner, session: &str) -> bool {
 /// the tool adds a model.
 pub(super) const ASK_MENUS_EVERY: Duration = Duration::from_secs(12 * 3600);
 
-/// Keep what a launcher's agents said they can be set to, as if one had just opened.
+/// Keep what a launcher said a new agent can be set to, as if it had just been asked.
 #[cfg(test)]
 pub(super) fn learn_menu(app: &App, name: &str, offers: airband_core::tools::Offers) {
+    learn_asked(app, &mut app.change(), name, offers);
+}
+
+/// Keep what one of a launcher's agents said as it opened.
+#[cfg(test)]
+pub(super) fn learn_from_chat(app: &App, name: &str, offers: airband_core::tools::Offers) {
     learn(app, &mut app.change(), name, offers);
 }
 
