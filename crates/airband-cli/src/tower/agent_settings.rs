@@ -314,7 +314,7 @@ mod tests {
     /// the values of, and the tool does not say, it does not have.
     #[test]
     fn a_mode_taken_only_at_the_start_shows_on_a_running_agent_whose_tool_does_not_say_it() {
-        let acp = config::Launcher { name: "l".into(), harness: "some-tool".into(), held: Some(config::Held::Acp { program: vec!["acp".into()], mode: None, with_mode: Default::default(), with_mode_env: Default::default() }), ..Default::default() };
+        let acp = config::Launcher { name: "l".into(), harness: "some-tool".into(), held: Some(config::Held::Acp { program: vec!["acp".into()], mode: None, with_mode: Default::default(), with_mode_env: Default::default(), installed: Default::default() }), ..Default::default() };
         let mut mode = row("mode", Role::Access, &["default", "skip"], &["skip"]);
         mode.not_live = vec!["default".into(), "skip".into()];
         let rows = [mode, row("agent", Role::Plan, &[], &[])];

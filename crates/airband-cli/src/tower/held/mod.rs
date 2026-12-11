@@ -943,7 +943,7 @@ mod tests {
     /// which its tool runs, says by it which agent sends a message, or the message is refused as from nobody.
     #[test]
     fn an_agent_its_holder_reports_for_is_given_its_id_for_what_it_runs() {
-        let held = airband_core::tools::Held::Acp { program: vec!["acp".into()], mode: None, with_mode: Default::default(), with_mode_env: Default::default() };
+        let held = airband_core::tools::Held::Acp { program: vec!["acp".into()], mode: None, with_mode: Default::default(), with_mode_env: Default::default(), installed: Default::default() };
         let launcher = airband_core::tools::Launcher { name: "l".into(), harness: "tool".into(), held: Some(held), ..Default::default() };
         let mut cfg: config::Config = serde_json::from_str(r#"{"token":"own","radio_token":"radio"}"#).unwrap();
         cfg.launchers = [("l".to_string(), launcher)].into();
@@ -956,7 +956,7 @@ mod tests {
     #[test]
     fn a_mode_taken_only_at_the_start_is_given_on_the_command_line_and_never_asked_of_the_agent() {
         let with_mode = [("skip".to_string(), vec!["--skip-asking".to_string()])].into();
-        let held = airband_core::tools::Held::Acp { program: vec!["tool".into(), "acp".into()], mode: None, with_mode, with_mode_env: Default::default() };
+        let held = airband_core::tools::Held::Acp { program: vec!["tool".into(), "acp".into()], mode: None, with_mode, with_mode_env: Default::default(), installed: Default::default() };
         let launcher = airband_core::tools::Launcher { name: "l".into(), harness: "tool".into(), held: Some(held), ..Default::default() };
         let mut cfg: config::Config = serde_json::from_str(r#"{"token":"own","radio_token":"radio"}"#).unwrap();
         cfg.launchers = [("l".to_string(), launcher)].into();
@@ -974,13 +974,28 @@ mod tests {
         assert!(run.words().windows(2).any(|w| w == ["--mode", "plan"]), "{:?}", run.words());
         // one its program takes from its environment
         let with_mode_env = [("allow".to_string(), [("TOOL_CONFIG".to_string(), "{\"permission\":\"allow\"}".to_string())].into())].into();
-        let held = airband_core::tools::Held::Acp { program: vec!["tool".into(), "acp".into()], mode: None, with_mode: Default::default(), with_mode_env };
+        let held = airband_core::tools::Held::Acp { program: vec!["tool".into(), "acp".into()], mode: None, with_mode: Default::default(), with_mode_env, installed: Default::default() };
         cfg.launchers.get_mut("l").unwrap().held = Some(held);
         agent.mode = Some("allow".into());
         let (run, program) = holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/a.sock"), &agent, true).unwrap();
         assert_eq!(program, ["tool", "acp"]);
         assert!(run.set.contains(&("TOOL_CONFIG".into(), "{\"permission\":\"allow\"}".into())), "{:?}", run.set);
         assert!(!run.words().contains(&"--mode".to_string()), "{:?}", run.words());
+    }
+
+    /// An adapter that brings its own copy of its tool is told where the tool is installed here, so it runs that
+    /// one; nothing is said of a program that is not installed.
+    #[cfg(unix)]
+    #[test]
+    fn an_adapter_is_given_the_tool_installed_here_and_nothing_for_one_that_is_not() {
+        let installed = [("TOOL_PATH".to_string(), "/bin/sh".to_string()), ("GONE_PATH".to_string(), "/no/such/program".to_string())].into();
+        let held = airband_core::tools::Held::Acp { program: vec!["tool-acp".into()], mode: None, with_mode: Default::default(), with_mode_env: Default::default(), installed };
+        let launcher = airband_core::tools::Launcher { name: "l".into(), harness: "tool".into(), held: Some(held), ..Default::default() };
+        let mut cfg: config::Config = serde_json::from_str(r#"{"token":"own","radio_token":"radio"}"#).unwrap();
+        cfg.launchers = [("l".to_string(), launcher)].into();
+        let (run, _) = holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/a.sock"), &kept("a", "/work/shop"), true).unwrap();
+        assert!(run.set.contains(&("TOOL_PATH".into(), "/bin/sh".into())), "{:?}", run.set);
+        assert!(!run.set.iter().any(|(k, _)| k == "GONE_PATH"), "{:?}", run.set);
     }
 
     #[test]
