@@ -38,6 +38,8 @@ final class Voice: NSObject, @unchecked Sendable {
     #endif
     private var keepAlive: AVAudioPlayer?
     private var tone: AVAudioPlayer?
+    /// His media volume, 0 to 1, as last read while only playing (`set`): the beeps are as loud as it says.
+    private var mediaVolume: Float = 1
     /// `pressed`: he opened the microphone himself. Only then is his music paused; listening for his reply after
     /// something was read to him only turns it down.
     private enum Mode { case idle, speaking, listening(handsFree: Bool, pressed: Bool) }
@@ -179,6 +181,9 @@ final class Voice: NSObject, @unchecked Sendable {
         // nothing to capture: voice processing, which turns down what plays, is let go of
         if case .listening = mode {} else if !isRecording { endProcessing() }
         #if os(iOS)
+        // how loud he keeps his media, read while it is what the buttons set: recording plays on the call volume,
+        // which stays up when he has turned his media down, so the beeps follow this instead
+        if session.category == .playback { mediaVolume = session.outputVolume }
         do {
             switch mode {
             case .idle where car:
@@ -817,8 +822,10 @@ final class Voice: NSObject, @unchecked Sendable {
 
     /// On the audio queue.
     private func beep(_ frequency: Double) {
+        // his media turned all the way down: no beep at all
+        guard mediaVolume > 0.01 else { return }
         tone = try? AVAudioPlayer(data: Voice.wav(frequency: frequency, seconds: 0.12))
-        tone?.volume = 0.5
+        tone?.volume = 0.5 * mediaVolume
         tone?.play()
         Thread.sleep(forTimeInterval: 0.18)
     }

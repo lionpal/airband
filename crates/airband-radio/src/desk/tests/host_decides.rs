@@ -119,6 +119,11 @@ fn what_settings_show_is_said_only_while_a_screen_of_them_is_open() {
     assert!(desk.view().settings.is_none());
 }
 
+/// The first run's first screen: its first job.
+fn first_job(desk: &Desk) -> FirstRunPage {
+    FirstRunPage::Job { job: desk.view().settings.unwrap().jobs[0].job }
+}
+
 #[test]
 fn the_first_run_goes_through_each_job_to_the_computer_and_someone_paired_already_skips_that() {
     let first_run = |desk: &Desk| desk.view().settings.and_then(|s| s.first_run).expect("a first run is open");
@@ -126,11 +131,9 @@ fn the_first_run_goes_through_each_job_to_the_computer_and_someone_paired_alread
     desk.first_run_open(0);
     let start = first_run(&desk);
     let jobs = desk.view().settings.unwrap().jobs.len() as u32;
-    // no coding agent picked: the first screen waits for one, none is picked for him
-    assert_eq!((start.page, start.steps, start.back, start.can_go), (FirstRunPage::Tools, jobs + 2, false, false));
-    assert_eq!(desk.first_run_go(), FirstRunNext::Nothing);
-    // past it: every job, then the computer's screen, whose button scans
-    desk.first_run_open(1);
+    // no screen asks which coding agent: the first is the first job, and it can go on at once
+    assert_eq!((start.page, start.steps, start.back, start.can_go), (first_job(&desk), jobs + 1, false, true));
+    // every job, then the computer's screen, whose button scans
     for n in 1..=jobs {
         assert!(matches!(first_run(&desk).page, FirstRunPage::Job { .. }), "screen {n}");
         assert_eq!(desk.first_run_go(), FirstRunNext::Moved);
@@ -144,8 +147,8 @@ fn the_first_run_goes_through_each_job_to_the_computer_and_someone_paired_alread
     assert!(desk.view().settings.is_none());
     // paired already: the last job finishes it, and there is no computer's screen
     let paired = desk_of(two());
-    paired.first_run_open(jobs);
-    assert_eq!(first_run(&paired).steps, jobs + 1);
+    paired.first_run_open(jobs - 1);
+    assert_eq!(first_run(&paired).steps, jobs);
     assert_eq!(paired.first_run_go(), FirstRunNext::Finish);
 }
 
