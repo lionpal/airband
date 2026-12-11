@@ -341,5 +341,13 @@ mod tests {
         assert_eq!(model.choices.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["sol", "astra"]);
         assert_eq!((model.opens_with.as_deref(), effort.opens_with.as_deref()), (Some("sol"), Some("low")));
         assert!(app.cfg().agent_defaults.of("codex").is_empty(), "the tool's own default is not made his");
+        // then a chat opens on another model and names only it: the list keeps every model, and the tool's own
+        // default stays what it said when asked
+        let one = airband_core::tools::Offers { models: vec![choice("astra"), choice("nova")], efforts: Vec::new(), opens_with: [("model".to_string(), "astra".to_string())].into() };
+        held::learn_from_chat(&app, "c", one);
+        let model = of(Role::Model);
+        assert_eq!(model.choices.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["sol", "astra", "nova"], "a model it named is added; none is let go");
+        assert_eq!(model.opens_with.as_deref(), Some("sol"), "what a chat is on is not the tool's default");
+        assert_eq!(of(Role::Effort).choices.len(), 2);
     }
 }

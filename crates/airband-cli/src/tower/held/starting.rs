@@ -8,8 +8,26 @@ pub(super) struct Started {
     pub(super) offers: airband_core::tools::Offers,
 }
 
-/// Remember what a launcher's agent said it can be set to, when it is the agent that says.
+/// Remember what one of a launcher's agents said it can be set to as it opened, when it is the agent that says:
+/// the models and efforts it named are added to those known, and none is let go. What it is on now is not taken
+/// for what a new one opens with: a chat started on a model, or carried on from one, says that model. What a
+/// new one opens with, and the whole list, are what the launcher says when asked with none running ([`ask_menu`]).
 pub(super) fn learn(app: &App, inner: &mut Inner, launcher: &str, offers: airband_core::tools::Offers) {
+    if app.cfg().launchers.get(launcher).is_some_and(config::Launcher::says_its_settings) {
+        let known = inner.menus.entry(launcher.to_string()).or_default();
+        for (have, said) in [(&mut known.models, offers.models), (&mut known.efforts, offers.efforts)] {
+            for choice in said {
+                if !have.iter().any(|h| h.id == choice.id) {
+                    have.push(choice);
+                }
+            }
+        }
+    }
+}
+
+/// Remember what a launcher said a new agent can be set to when asked with none running ([`ask_menu`]): all of it,
+/// in place of what was known.
+pub(super) fn learn_asked(app: &App, inner: &mut Inner, launcher: &str, offers: airband_core::tools::Offers) {
     if app.cfg().launchers.get(launcher).is_some_and(config::Launcher::says_its_settings) {
         inner.menus.insert(launcher.to_string(), offers);
     }
@@ -17,7 +35,8 @@ pub(super) fn learn(app: &App, inner: &mut Inner, launcher: &str, offers: airban
 
 /// Ask a launcher whose agents say their own settings what a new one can be set to, with none of its agents
 /// running: its program opens a session in an empty folder of airband's own, says what it lists, and ends
-/// (`airband hold --menu`). What it says is kept as an agent's would be. Nothing for any other launcher.
+/// (`airband hold --menu`). What it says is kept in place of what was known ([`learn_asked`]). Nothing for any
+/// other launcher.
 pub(in crate::tower) async fn ask_menu(app: &Arc<App>, name: &str) -> Result<(), String> {
     let launcher = app.cfg().launchers.get(name).cloned().ok_or_else(|| format!("no launcher called {name} is configured"))?;
     let Some(config::Held::Acp { program, .. }) = &launcher.held else { return Ok(()) };
@@ -37,7 +56,7 @@ pub(in crate::tower) async fn ask_menu(app: &Arc<App>, name: &str) -> Result<(),
         return Err(String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("it ended without saying").to_string());
     }
     let menu: crate::hold::Menu = String::from_utf8_lossy(&out.stdout).lines().rev().find_map(|l| serde_json::from_str(l).ok()).ok_or("it said nothing that reads")?;
-    learn(app, &mut app.change(), name, menu.offers);
+    learn_asked(app, &mut app.change(), name, menu.offers);
     Ok(())
 }
 
