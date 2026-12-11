@@ -145,7 +145,7 @@ struct FeedView: View {
         // back to everyone, from a team or an agent: a chevron in the window's toolbar, and Command-[
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                if team != nil {
+                if awayFromAll {
                     Button { goBack() } label: { Image(systemName: "chevron.left") }
                         .keyboardShortcut("[", modifiers: .command)
                         .accessibilityLabel("Back").tip("Back")
@@ -475,10 +475,10 @@ struct FeedView: View {
                 backDrag = max(0, g.translation.width)
             }.onEnded { g in
                 settleEdgeSwipe(flung: g.predictedEndTranslation.width - g.translation.width)
-            }, isEnabled: team != nil)
+            }, isEnabled: awayFromAll)
             .onChange(of: edgeSwiping) { _, on in if !on { settleEdgeSwipe(flung: 0) } }
             #if os(iOS)
-            .gesture(DrawerOpeningSwipe(enabled: !wide && team == nil && !model.view.agentsOpen,
+            .gesture(DrawerOpeningSwipe(enabled: !wide && !awayFromAll && !model.view.agentsOpen,
                 changed: { drawerDrag = $0 }, ended: { settleEdgeSwipe(flung: $0) }))
             #endif
             // opened from a notification: once the chat has it, that message is brought into view
@@ -655,14 +655,14 @@ extension FeedView {
         if backDrag > 0 {
             // far enough, or flung: everyone's chat at once, top bar and all, as the half button does. Sliding
             // the rest of the way first left the top bar and the newest lines to pop in after it
-            if team != nil && (backDrag > chatWidth * Drawer.far || flung > Drawer.fling) {
+            if awayFromAll && (backDrag > chatWidth * Drawer.far || flung > Drawer.fling) {
                 goBack()
             } else {
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { backDrag = 0 }
             }
         }
         if drawerDrag > 0 {
-            let open = team == nil && Drawer.settlesOpen(moved: drawerDrag, flung: flung)
+            let open = !awayFromAll && Drawer.settlesOpen(moved: drawerDrag, flung: flung)
             withAnimation(.snappy(duration: 0.25)) {
                 drawerDrag = 0
                 if open { model.showAgents(true) }
@@ -700,7 +700,7 @@ extension FeedView {
     /// it is uncovered.
     var swipeable: some View {
         GeometryReader { g in
-            SwipeBackStage(back: back, lines: team != nil ? model.view.behind : [], width: g.size.width) { feed }
+            SwipeBackStage(back: back, lines: awayFromAll ? model.view.behind : [], width: g.size.width) { feed }
             .onAppear { chatWidth = g.size.width }
             .onChange(of: g.size.width) { _, w in chatWidth = w }
             // what changes on his computers waits while he pulls, so nothing but the pull is drawn under his finger

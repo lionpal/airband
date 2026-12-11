@@ -92,6 +92,9 @@ extension FeedView {
         guard team == nil, let only = model.only else { return nil }
         return (model.view.archived + model.view.hidden).first { $0.id == only }
     }
+    /// He is in a chat of its own, a team's or an agent's, put away or hidden ones included: the way back to
+    /// everyone's (the half button, the swipe from the left edge) is there.
+    var awayFromAll: Bool { team != nil || apart != nil }
     /// How many unread things are outside the team he is in: shown on the way back to all of them.
     private var elsewhere: UInt32 { model.view.unreadElsewhere }
     /// What is selected, as the id of its chip: for scrolling the row to it.
