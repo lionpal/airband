@@ -2,7 +2,7 @@
 //!
 //! OpenCode has no hooks. It runs one small server on the computer that every one of its sessions goes
 //! through, and says where it is in a file of its own (`service.json`: an address on this computer and a
-//! password). So nothing is installed and nothing has to be trusted: the tower looks at that server every
+//! password). A terminal plugin identifies its open tabs for handoff. The tower looks at the server every
 //! couple of seconds and tells itself what it sees, as the same events any other tool sends.
 //!
 //! - A session that became busy is working. One that became idle has spoken: its newest answer is what it said.
@@ -435,8 +435,8 @@ fn put_away(session: &str) -> Result<(), String> {
 
 fn after_held_end(session: &str) -> Result<(), String> {
     // A separately opened terminal may have taken this chat back while its holder was ending.
-    if tabs::owners(session).is_empty() && get(&format!("/api/session/{session}")).is_some_and(|v| v["data"]["id"] == session && !put_away_already(&v["data"])) {
-        return put_away(session);
+    if get(&format!("/api/session/{session}")).is_some_and(|v| v["data"]["id"] == session && !put_away_already(&v["data"]) && idle(&v["data"])) && tabs::owners(session).is_empty() {
+        return archive(session);
     }
     Ok(())
 }
