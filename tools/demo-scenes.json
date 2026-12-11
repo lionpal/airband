@@ -1,0 +1,202 @@
+{
+  "company": "Northway Parts",
+  "computers": [
+    { "id": "macbook", "name": "MacBook", "icon": "laptop" },
+    { "id": "workstation", "name": "Workstation", "icon": "tower" }
+  ],
+  "accounts": [
+    {
+      "email": "work@northwayparts.example",
+      "active": true,
+      "five_hour": 88,
+      "week": 98,
+      "resets": "Thu 9am"
+    },
+    {
+      "email": "personal@northwayparts.example",
+      "active": false,
+      "five_hour": 11,
+      "week": 14
+    }
+  ],
+  "agents": [
+    {
+      "id": "demo-orders-refunds",
+      "team": "orders",
+      "name": "orders refunds",
+      "short": "refunds",
+      "harness": "claude-code",
+      "computer": "macbook",
+      "model": "Opus 4.7",
+      "effort": "high",
+      "held": true,
+      "activity": "Checking duplicate webhook charges"
+    },
+    {
+      "id": "demo-catalog-page",
+      "team": "catalog",
+      "name": "catalog part page",
+      "short": "part page",
+      "harness": "claude-code",
+      "computer": "macbook",
+      "model": "Sonnet 4.6",
+      "effort": "medium",
+      "held": true,
+      "activity": "Rendering mobile part page preview"
+    },
+    {
+      "id": "demo-catalog-import",
+      "team": "catalog",
+      "name": "catalog import",
+      "short": "import",
+      "harness": "codex",
+      "computer": "workstation",
+      "model": "GPT-5",
+      "held": false,
+      "activity": "Mapping supplier CSV columns"
+    },
+    {
+      "id": "demo-payouts-schedule",
+      "team": "payouts",
+      "name": "payouts schedule",
+      "short": "schedule",
+      "harness": "opencode",
+      "computer": "workstation",
+      "held": true,
+      "activity": "Verifying weekly seller totals"
+    },
+    {
+      "id": "demo-logistics-rates",
+      "team": "logistics",
+      "name": "logistics rates",
+      "short": "rates",
+      "harness": "antigravity",
+      "computer": "macbook",
+      "held": true,
+      "activity": "Updating carrier rate tables"
+    },
+    {
+      "id": "demo-ops-watchdog",
+      "team": "ops",
+      "name": "ops watchdog",
+      "short": "watchdog",
+      "harness": "claude-code",
+      "computer": "workstation",
+      "held": true,
+      "defined": true,
+      "activity": "Checking service health"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "report-summary",
+      "title": "1. Noise compression & expandable report",
+      "agent": "demo-payouts-schedule",
+      "type": "said",
+      "kind": "report",
+      "text": "The weekly seller payout summary is built and verified against all 312 sellers ($46,600 total).\n\n- Checked fee calculations and payout dates against last week's ledger.\n- Rendered HTML and plain-text email previews.\n- All 48 payout unit tests pass.\n- Ready to run the staging migration when you say the word."
+    },
+    {
+      "id": "question-tap",
+      "title": "2. One-tap question card",
+      "agent": "demo-orders-refunds",
+      "type": "question",
+      "question": "Webhook retry bug is fixed. Refunds and apology emails for 14 double-charged orders ($1,246) are ready. Send now, or review first?",
+      "choices": ["Send now", "Show me first"],
+      "on_reply": {
+        "delay": 1.6,
+        "kind": "report",
+        "text": "All 14 refunds issued and apology emails queued. Zero webhook errors."
+      }
+    },
+    {
+      "id": "screenshot-markup",
+      "title": "3. Screenshot review + pink markup + voice reply",
+      "agent": "demo-catalog-page",
+      "type": "picture",
+      "picture": "before",
+      "kind": "report",
+      "text": "New mobile part page layout is built for brake-pad-7741. Screenshot attached.",
+      "on_reply": {
+        "delay": 2.0,
+        "picture": "after",
+        "kind": "report",
+        "text": "Fixed the overlap and made Add to Cart full-width with 16px padding. Updated screenshot attached."
+      }
+    },
+    {
+      "id": "voice-override",
+      "title": "4. Question card overridden by casual voice",
+      "agent": "demo-payouts-schedule",
+      "type": "question",
+      "question": "Build 184 is green on staging. Promote to production now, or wait until tomorrow's payout run?",
+      "choices": ["Promote now", "Wait till tomorrow"],
+      "on_reply": {
+        "delay": 1.6,
+        "kind": "report",
+        "text": "Got it — keeping build 184 on staging. Checking the CSV export fix now and will re-run the payout tests before asking again."
+      }
+    },
+    {
+      "id": "permission-allow",
+      "title": "5. Permission prompt (Allow / Deny)",
+      "agent": "demo-payouts-schedule",
+      "type": "permission",
+      "what": "run `npm run migrate -- --env staging`",
+      "detail": "Run database migration 20261211_payout_summary.sql against staging.",
+      "on_allow": {
+        "delay": 1.6,
+        "kind": "report",
+        "text": "Staging migration finished in 4s. All 48 payout tests pass."
+      },
+      "on_deny": {
+        "delay": 1.2,
+        "kind": "report",
+        "text": "Skipped the staging migration. Waiting on your go-ahead."
+      }
+    },
+    {
+      "id": "stalled-poke",
+      "title": "6. Stalled agent -> one-tap Poke",
+      "agent": "demo-logistics-rates",
+      "type": "said",
+      "kind": "stalled",
+      "text": "Updated ground rates for UPS and FedEx. I'll do USPS next and re-run the benchmarks.",
+      "on_reply": {
+        "delay": 1.8,
+        "kind": "report",
+        "text": "USPS updated and all 96 rate tests pass. Average ground quote dropped from $8.64 to $8.12."
+      }
+    },
+    {
+      "id": "terminal-takeover",
+      "title": "7. Terminal session -> reply & Take over",
+      "agent": "demo-catalog-import",
+      "type": "said",
+      "kind": "report",
+      "text": "Loaded 1,282 rows from the supplier CSV. 42 look like discontinued SKUs.",
+      "on_reply": {
+        "delay": 1.6,
+        "kind": "report",
+        "text": "Skipped 42 discontinued SKUs. Dry run matched 1,240 active parts with 0 duplicates."
+      }
+    },
+    {
+      "id": "usage-limit",
+      "title": "8. Usage limit hit -> Switch account",
+      "agent": "demo-orders-refunds",
+      "type": "stopped",
+      "failure": "usage-limit",
+      "resets": "Thu 9am",
+      "why": "Hit the weekly usage limit on work@northwayparts.example."
+    },
+    {
+      "id": "watchdog-rollup",
+      "title": "9. Scheduled autonomous watchdog rollup",
+      "agent": "demo-ops-watchdog",
+      "type": "said",
+      "kind": "report",
+      "text": "Checked all four services. 1,240 parts synced, 14 refunds settled, 0 webhook failures. Nothing needs you."
+    }
+  ]
+}
