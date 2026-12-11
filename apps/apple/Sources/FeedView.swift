@@ -486,6 +486,16 @@ struct FeedView: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            #if os(iOS)
+            // The left edge is the swipe's (back from a chat, the drawer from everyone's): a touch that starts there
+            // never reaches the line under it. A name at the start of a line is a button, and iOS lets a button go
+            // off after the finger has slid a long way, so a short swipe back opened what the name opens.
+            .overlay(alignment: .leading) {
+                if awayFromAll || (!wide && !model.view.agentsOpen) {
+                    Color.clear.frame(width: Drawer.edge).contentShape(Rectangle()).accessibilityHidden(true)
+                }
+            }
+            #endif
             // Going back can follow a scroll and still settle when iOS cancels it.
             .simultaneousGesture(DragGesture(minimumDistance: 20, coordinateSpace: .global).updating($edgeSwiping) { g, on, _ in
                 if g.startLocation.x < Drawer.edge && (g.translation.width > abs(g.translation.height) || backDrag > 0) { on = true }
