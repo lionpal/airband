@@ -154,7 +154,6 @@ fun App(radio: Radio) {
             }
             if (paired && !wide) Drawer(radio, view!!) { settings = true }
             if (paired) LiveOverlay(radio)
-            StopAsk(radio)
             if (paired) { ConversationSheet(radio); ChooseMain(radio) }
             // an adding no screen of its own holds (one asked of this phone from another device): a page over all
             if (radio.join != null && radio.joinHeld == 0) JoinPage(radio, hold = false) {}
