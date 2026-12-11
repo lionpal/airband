@@ -277,14 +277,15 @@ impl State {
 /// How long after the tower starts it first looks, at the least and at the most: soon, but not with every other
 /// tower that was started at the same moment (after a release, or a power cut).
 pub const FIRST_LOOK: (u64, u64) = (2 * 60, 10 * 60);
-/// How often it looks after that, and by how much either way that is moved at random.
-pub const LOOK_EVERY: u64 = 24 * 60 * 60;
-pub const LOOK_JITTER: u64 = 2 * 60 * 60;
+/// How often it looks after that, and by how much either way that is moved at random: often, so a fix reaches
+/// every computer of his within minutes of its release, not a day later.
+pub const LOOK_EVERY: u64 = 15 * 60;
+pub const LOOK_JITTER: u64 = 2 * 60;
 
 /// When to look next, in seconds since 1970: `random` is any number, of which the part used is taken here.
 pub fn next_look(checked_at: Option<u64>, started_at: u64, now: u64, random: u64) -> u64 {
     match checked_at {
-        // looked at lately (before a restart): a day after that, moved a little
+        // looked at lately (before a restart): [`LOOK_EVERY`] after that, moved a little
         Some(at) if at + LOOK_EVERY > now => at + LOOK_EVERY - LOOK_JITTER + random % (2 * LOOK_JITTER),
         _ => started_at + FIRST_LOOK.0 + random % (FIRST_LOOK.1 - FIRST_LOOK.0),
     }
@@ -324,16 +325,17 @@ pub fn open_pulled(key: &[u8; 32], document: &[u8], signature: &str) -> Result<V
     Ok(list.pulled)
 }
 
-/// How long a release ready to go in waits for a radio's call to end: a phone can stay on a call for days, and a
-/// call picks up again once the tower is back, so past this it waits only for the agents.
-pub const CALL_WAIT_MOST: u64 = 24 * 60 * 60;
+/// How long a release ready to go in waits for a radio's call to end: a call picks up again once the tower is
+/// back, so past this it waits only for the agents.
+pub const CALL_WAIT_MOST: u64 = 10 * 60;
 
 /// How long a release ready to go in waits for an agent waiting on his answer, and for one at work. An agent keeps
 /// running while the tower restarts (its holder is a process apart) and its question is still there after, so the
 /// wait only keeps a turn's end from coming while the tower is down; a computer whose agents run around the clock
-/// would otherwise never take a release.
-pub const ASKING_WAIT_MOST: u64 = 60 * 60;
-pub const WORKING_WAIT_MOST: u64 = 4 * 60 * 60;
+/// would otherwise never take a release. A fix is worth more than the moments a restart takes, so neither is waited
+/// for long.
+pub const ASKING_WAIT_MOST: u64 = 10 * 60;
+pub const WORKING_WAIT_MOST: u64 = 10 * 60;
 
 /// What keeps a tower from restarting now: an agent working or waiting on his answer, or him on a call.
 #[derive(Debug, Clone, PartialEq, Eq)]
