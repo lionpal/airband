@@ -286,10 +286,15 @@ private fun Below(radio: Radio, view: DeskView) {
         if (emptyNow) kotlinx.coroutines.delay(1500)
         empty = emptyNow
     }
+    // the microphone recording: the colours rise behind the buttons, from the foot of the screen (Glow.kt)
+    val recording = view.mic == MicState.OPEN || view.mic == MicState.REPLY
     if (empty) {
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f).fillMaxWidth()) { Blank(radio, view) }
-            Foot(radio, view) { Bar(radio, view) }
+        Box(Modifier.fillMaxSize()) {
+            RecordingWash(recording, Modifier.align(Alignment.BottomCenter))
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxWidth()) { Blank(radio, view) }
+                Foot(radio, view) { Bar(radio, view) }
+            }
         }
         return
     }
@@ -299,6 +304,7 @@ private fun Below(radio: Radio, view: DeskView) {
         // where he is in each chat, and the way back to the latest (Feed.kt)
         val place = remember { FeedPlace() }
         FeedList(radio, view, place, barHeight)
+        RecordingWash(recording, Modifier.align(Alignment.BottomCenter))
         Box(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .background(Brush.verticalGradient(0f to Palette.ground.copy(alpha = 0f), 0.4f to Palette.ground.copy(alpha = 0.5f), 1f to Palette.ground.copy(alpha = 0.82f)))
