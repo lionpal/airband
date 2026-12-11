@@ -283,6 +283,12 @@ pub enum Held {
         /// set for it (OpenCode's `OPENCODE_CONFIG_CONTENT`, `{"permission":"allow"}`).
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         with_mode_env: BTreeMap<String, BTreeMap<String, String>>,
+        /// Variables set to where a program is installed on the computer, when it is, by the variable with the
+        /// program's name: an adapter that brings its own copy of its tool runs the one installed there instead,
+        /// which keeps itself up to date (codex-acp's `CODEX_PATH`, `codex`). The new models a tool gets are
+        /// offered only to its newer versions. Nothing is set where the program is not found.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        installed: BTreeMap<String, String>,
     },
 }
 
