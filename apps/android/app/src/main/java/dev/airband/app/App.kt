@@ -276,6 +276,15 @@ private fun Teams(radio: Radio, view: DeskView) {
 @Composable
 private fun Below(radio: Radio, view: DeskView) {
     if (view.rooms.size > 1 || view.focus.agent != null || view.focus.room != null) Teams(radio, view)
+    // each named agent's picture, and which session each lead runs in, asked of his computers as soon as his agents
+    // are known and again as they change: here, on the screen always shown, not only when the agents list is open,
+    // so the badges in the chat show their pictures from the start
+    val known = remember(view.rooms, view.workers) { view.rooms.flatMap { r -> r.members.map { it.id } } + view.workers.map { it.lead } }
+    LaunchedEffect(known) {
+        if (view.demo || view.rooms.isEmpty()) return@LaunchedEffect
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { radio.desk.definedAgents() } }
+        radio.refresh()
+    }
     // the blank page takes the chat's place only once it has had nothing in it for a moment: a chat that empties for
     // an instant (a computer reconnecting, a tower updating) keeps where he is in it, not swapped out and back
     val emptyNow = view.feed.isEmpty() && view.sending.isEmpty() && view.takes.isEmpty()
