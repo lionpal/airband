@@ -67,6 +67,9 @@ pub enum DeskMenuItem {
     Show,
     /// End it, asked first.
     End,
+    /// Forget one he put away or hid, for good ([`Desk::remove_agents`]): it leaves the archived or hidden
+    /// list, and its computer ends it first when it runs it.
+    Remove,
 }
 
 /// One setting, as the menu shows it.
@@ -122,11 +125,16 @@ pub(super) fn menu(agent: &ChatAgent, can_stop: bool, settings: Option<&AgentSet
             if agent.ends {
                 items.push(DeskMenuItem::End);
             }
+            items.push(DeskMenuItem::Remove);
         }
         return DeskAgentMenu { history: false, agent: agent.id.clone(), items, archived: false, hidden: true };
     }
     if agent.archived {
-        return DeskAgentMenu { history: false, agent: agent.id.clone(), items: vec![DeskMenuItem::Unarchive], archived: true, hidden: false };
+        let mut items = vec![DeskMenuItem::Unarchive];
+        if online {
+            items.push(DeskMenuItem::Remove);
+        }
+        return DeskAgentMenu { history: false, agent: agent.id.clone(), items, archived: true, hidden: false };
     }
     let mut items = Vec::new();
     if can_stop && online {
@@ -254,6 +262,46 @@ impl Desk {
         self.shared.host.changed();
         Ok(())
     }
+    /// Forget agents he put away or hid, for good: each leaves the archived and hidden lists, and its computer
+    /// ends it first when it runs it (one at work is left). Asked of each one's computer. Fails with why when a
+    /// computer could not be reached or knew none of them; the others are removed all the same. Blocks: call it
+    /// off the main thread.
+    pub fn remove_agents(&self, agents: Vec<String>) -> Result<(), RadioError> {
+        let asks: Vec<(Arc<crate::radio::Radio>, Vec<String>)> = {
+            let state = self.shared.state.lock().unwrap();
+            state.computers.iter().map(|c| (c.radio.clone(), c.agents.iter().filter(|a| agents.contains(&a.id) && (a.archived || a.hidden)).map(|a| a.id.clone()).collect::<Vec<_>>())).filter(|(_, ids)| !ids.is_empty()).collect()
+        };
+        if asks.is_empty() {
+            return Err(RadioError::gone("agent"));
+        }
+        let mut failed = None;
+        for (radio, ids) in asks {
+            match radio.remove_agents(ids.clone()) {
+                Ok(()) => {
+                    // gone from his lists now, without waiting for the next look at the feed
+                    let mut state = self.shared.state.lock().unwrap();
+                    for c in state.computers_mut() {
+                        c.agents.retain(|a| !ids.contains(&a.id));
+                    }
+                    if state.focus.agent.as_ref().is_some_and(|f| ids.contains(f)) {
+                        state.focus.agent = None;
+                    }
+                }
+                Err(e) => failed = Some(e),
+            }
+        }
+        self.shared.host.changed();
+        failed.map_or(Ok(()), Err)
+    }
+    /// Forget every agent in the archived list (`hidden` false) or the hidden list (`hidden` true), on every
+    /// computer, as [`Desk::remove_agents`] does. Blocks: call it off the main thread.
+    pub fn remove_all_put_away(&self, hidden: bool) -> Result<(), RadioError> {
+        let ids: Vec<String> = {
+            let state = self.shared.state.lock().unwrap();
+            state.computers.iter().flat_map(|c| c.agents.iter()).filter(|a| if hidden { a.hidden && !a.archived } else { a.archived }).map(|a| a.id.clone()).collect()
+        };
+        self.remove_agents(ids)
+    }
     /// Stop following an agent, or follow it again: hidden, nothing of it reaches him (its lines, reading aloud,
     /// notifications, his words), it is listed apart, and it goes on running. Nothing is ended. Blocks: call it
     /// off the main thread.
@@ -341,19 +389,19 @@ mod tests {
     #[test]
     fn an_archived_agents_menu_brings_it_back_and_nothing_else() {
         let m = menu(&agent(true), true, Some(&settings(Changes::Live)), true);
-        assert_eq!((m.items, m.archived, m.hidden), (vec![DeskMenuItem::Unarchive], true, false));
+        assert_eq!((m.items, m.archived, m.hidden), (vec![DeskMenuItem::Unarchive, DeskMenuItem::Remove], true, false));
     }
 
     #[test]
     fn a_hidden_agents_menu_can_archive_and_end_it_when_supported() {
         let m = menu(&ChatAgent { hidden: true, ..agent(false) }, true, Some(&settings(Changes::Live)), true);
-        assert_eq!((m.items, m.archived, m.hidden), (vec![DeskMenuItem::Show, DeskMenuItem::Archive, DeskMenuItem::End], false, true));
+        assert_eq!((m.items, m.archived, m.hidden), (vec![DeskMenuItem::Show, DeskMenuItem::Archive, DeskMenuItem::End, DeskMenuItem::Remove], false, true));
     }
 
     #[test]
     fn hidden_agents_keep_their_online_and_end_capability_checks() {
         let a = ChatAgent { hidden: true, ends: false, ..agent(false) };
-        assert_eq!(menu(&a, false, None, true).items, [DeskMenuItem::Show, DeskMenuItem::Archive]);
+        assert_eq!(menu(&a, false, None, true).items, [DeskMenuItem::Show, DeskMenuItem::Archive, DeskMenuItem::Remove]);
         assert_eq!(menu(&a, false, None, false).items, [DeskMenuItem::Show]);
     }
 

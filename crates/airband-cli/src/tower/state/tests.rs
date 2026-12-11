@@ -58,6 +58,45 @@ fn archiving_a_hidden_agent_keeps_one_archived_entry_even_after_it_ends() {
     }
 }
 
+/// Removing agents he put away or hid forgets them from both lists and the radio; one not put away is left.
+#[test]
+fn removing_put_away_agents_forgets_them_and_leaves_the_rest() {
+    let mut inner = Inner::default();
+    for (id, cwd) in [("a", "/work"), ("b", "/work"), ("c", "/work")] {
+        joins(&mut inner, &agent(id, cwd, None));
+    }
+    assert!(inner.archive("a", true));
+    assert!(inner.hide("b", true));
+    inner.sessions.retain(|s| s.agent.id != "b");
+    let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(inner.remove_put_away(&ids(&["a", "b", "c"])), (2, Vec::new()), "c was neither: left");
+    assert!(inner.archived.is_empty() && inner.hidden.is_empty());
+    assert!(inner.find("a").is_none(), "off the radio too");
+    assert!(inner.find("c").is_some());
+    assert_eq!(inner.remove_put_away(&ids(&["a"])), (0, Vec::new()), "known no more");
+}
+
+/// One put away or hid that has ended and cannot be brought back is let go once it has been so a while; one
+/// still on the radio stays.
+#[test]
+fn put_away_agents_that_are_gone_are_let_go_after_a_while() {
+    let mut inner = Inner::default();
+    joins(&mut inner, &agent("a", "/work", None));
+    joins(&mut inner, &agent("b", "/work", None));
+    assert!(inner.archive("a", true));
+    assert!(inner.hide("b", true));
+    // b ends; a is still running in his terminal
+    inner.sessions.retain(|s| s.agent.id != "b");
+    let gone = crate::tower::sessions::GONE_FOR;
+    assert!(inner.let_go_of_gone(1_000), "b is first seen gone");
+    assert!(!inner.let_go_of_gone(1_000 + gone - 1), "not yet");
+    assert!(inner.is_hidden(Some("b")));
+    assert!(inner.let_go_of_gone(1_000 + gone));
+    assert!(!inner.is_hidden(Some("b")), "let go");
+    assert!(inner.is_archived(Some("a")), "still running: stays");
+    assert!(!inner.let_go_of_gone(10 * gone));
+}
+
 #[test]
 fn a_new_agent_can_be_started_by_name_in_a_folder_a_coding_tool_has_worked_in() {
     let here = std::env::temp_dir().join(format!("airband-recent-{}", config::random_hex(6)));

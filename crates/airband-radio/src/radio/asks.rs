@@ -121,6 +121,10 @@ impl Radio {
     pub(crate) fn hide(&self, agent: String, hidden: bool) -> Result<(), RadioError> {
         self.done::<at::Hide>(&airband_core::radio::HideAgent { agent: agent.into(), hidden })
     }
+    /// Forget agents he put away or hid, for good (`POST remove`). Blocks.
+    pub(crate) fn remove_agents(&self, agents: Vec<String>) -> Result<(), RadioError> {
+        self.done::<at::Remove>(&airband_core::radio::RemoveAgents { agents: agents.into_iter().map(Into::into).collect() })
+    }
     /// The folders the coding tools on this computer have had sessions in, newest first. Blocks.
     pub(crate) fn recent(&self) -> Result<airband_core::radio::Recent, RadioError> {
         Ok(self.link.call::<at::Recent>(None, &Nothing {}, &Nothing {})?)

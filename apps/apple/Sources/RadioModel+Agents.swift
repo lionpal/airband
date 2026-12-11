@@ -110,6 +110,17 @@ extension RadioModel {
     func archive(_ agent: String, _ archived: Bool) {
         tell(archived ? "It was not archived." : "It was not brought back.") { try self.desk.archiveAgent(agent: agent, archived: archived) }
     }
+    /// Forget agents he put away or hid, for good: they leave his lists, and one his computer runs is ended.
+    /// Looking at one of them, he is taken back to everyone.
+    func remove(_ agents: [String]) {
+        if let only, agents.contains(only) { look() }
+        tell("It was not removed.") { try self.desk.removeAgents(agents: agents) }
+    }
+    /// Forget every agent in the archived list, or the hidden one.
+    func removeAll(hidden: Bool) {
+        if let only, (hidden ? view.hidden : view.archived).contains(where: { $0.id == only }) { look() }
+        tell("They were not removed.") { try self.desk.removeAllPutAway(hidden: hidden) }
+    }
     /// Stop following an agent, or follow it again. It is never ended: it runs on, and what it asks stays at its own
     /// keyboard.
     func hide(_ agent: String, _ hidden: Bool) {

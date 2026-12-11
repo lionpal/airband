@@ -30,6 +30,8 @@ struct AgentsMenu: View {
     @State private var archivedOpen = false
     /// The list of the agents he hid is open.
     @State private var hiddenOpen = false
+    /// Which list he tapped Remove all on (true: the hidden one), while he confirms.
+    @State private var removingAll: Bool?
     /// The leads whose workers he opened, by row id ("lead:<name>" for one listed nowhere).
     @State private var leadsOpen: Set<String> = []
     /// The agent he is about to move to another of his computers, and which.
@@ -141,6 +143,20 @@ struct AgentsMenu: View {
         if archivedOpen { rows += model.view.archived.map { .agent($0.id) } }
         if hiddenOpen { rows += model.view.hidden.map { .agent($0.id) } }
         return rows
+    }
+
+    /// The last row of an open archived or hidden list: forget every one in it, asked first.
+    private func removeAll(hidden: Bool) -> some View {
+        Button { removingAll = hidden } label: {
+            Text("Remove all").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.ask)
+                .padding(.leading, 22).padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 40, alignment: .leading).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityIdentifier(hidden ? "remove all hidden" : "remove all archived")
+        .confirmationDialog(hidden ? "Remove every hidden chat?" : "Remove every archived chat?", isPresented: Binding(get: { removingAll == hidden }, set: { if !$0 { removingAll = nil } }), titleVisibility: .visible) {
+            Button("Remove all", role: .destructive) { model.removeAll(hidden: hidden) }
+        } message: {
+            Text("They leave this list for good. One still running on your computer is ended.")
+        }
     }
 
     var body: some View {
@@ -277,9 +293,14 @@ struct AgentsMenu: View {
                             row(dot: nil, title: agent.callsign, strong: false, on: model.only == agent.id, inset: 22, badge: agent.badge) {
                                 model.look(agent: agent.id)
                             }
+                            .contextMenu {
+                                Button { model.archive(agent.id, false) } label: { Label("Unarchive", systemImage: "tray.and.arrow.up") }
+                                Button(role: .destructive) { model.remove([agent.id]) } label: { Label("Remove", systemImage: "trash") }
+                            }
                             .opacity(0.55)
                             .id(MenuRow.agent(agent.id))
                         }
+                        removeAll(hidden: false)
                     }
                 }
                 // the agents he hid, apart from the ones he put away: not followed at all, still running
@@ -306,6 +327,7 @@ struct AgentsMenu: View {
                                         switch item {
                                         case .show: Button("Show") { model.hide(agent.id, false) }
                                         case .archive: Button("Archive") { model.archive(agent.id, true) }
+                                        case .remove: Button("Remove", role: .destructive) { model.remove([agent.id]) }
                                         default: EmptyView()
                                         }
                                     }
@@ -315,6 +337,7 @@ struct AgentsMenu: View {
                             .opacity(0.55)
                             .id(MenuRow.agent(agent.id))
                         }
+                        removeAll(hidden: true)
                     }
                 }
             }

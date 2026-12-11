@@ -47,6 +47,21 @@ pub(super) async fn activity_loop(app: Arc<App>) {
     }
 }
 
+/// Every minute, the agents he put away or hid that have ended and cannot be brought back are let go once they
+/// have been so a while ([`Inner::let_go_of_gone`]).
+pub(super) async fn gone_loop(app: Arc<App>) {
+    loop {
+        tokio::time::sleep(super::tasks::every::GONE).await;
+        if app.read().archived.is_empty() && app.read().hidden.is_empty() {
+            continue;
+        }
+        let mut inner = app.change();
+        if inner.let_go_of_gone(now_ms()) {
+            inner.tell();
+        }
+    }
+}
+
 /// What he is told of an agent his words reached that has not taken them in ([`Inner::not_taking_in`]).
 pub(super) const NOT_TAKEN_IN: &str = "Hasn't taken in your message: something on its screen, like a menu or a question, is waiting. Check the computer it's on.";
 
