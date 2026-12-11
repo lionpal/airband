@@ -135,3 +135,26 @@ fn a_tool_signed_in_with_is_closed_once_its_login_is_there() {
     // SAFETY: signal 0 only asks whether the process is there
     assert_ne!(unsafe { libc::kill(pid as libc::pid_t, 0) }, 0, "it is gone");
 }
+
+/// In the tower, a tool's login kept in the system's store is never read, nor changed: on a Mac that asks him on
+/// the computer's screen. Which saved login is in use is the one airband put in use last.
+#[test]
+fn the_tower_never_reaches_a_login_kept_in_the_system_store() {
+    let h = home("tower-store");
+    let tool = "antigravity-cli";
+    let about = About { label: "him@example.com".into(), ..Default::default() };
+    write_saved(tool, "one", &[Some(b"saved".to_vec())], &about).unwrap();
+    airband_io::files::write_private(&put_in_use_at(tool), "one").unwrap();
+    QUIET.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (all, _) = list(tool, false);
+    #[cfg(target_os = "macos")]
+    let reached = (store::read("gemini", "antigravity", "gemini:antigravity"), store::write("gemini", "antigravity", "gemini:antigravity", b"x"));
+    QUIET.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(all.iter().map(|a| (a.label.as_str(), a.live)).collect::<Vec<_>>(), [("him@example.com", true)]);
+    #[cfg(target_os = "macos")]
+    {
+        assert!(reached.0.is_err_and(|e| e.contains("airband accounts")), "read in the tower");
+        assert!(reached.1.is_err_and(|e| e.contains("airband accounts")), "changed in the tower");
+    }
+    airband_io::files::remove_folder(&h).ok();
+}

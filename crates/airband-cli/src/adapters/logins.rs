@@ -335,21 +335,16 @@ pub(crate) fn list(tool: &str, names_only: bool) -> (Vec<Account>, Option<String
     if let Some(o) = shape.oauth {
         return oauth::list(tool, o, names_only);
     }
-    // Reading a credential can wait for someone at the computer. Its saved account
-    // labels are ordinary metadata, so the first list can show them immediately.
-    // Another tool's keychain item is read only to say which of his saved logins is in use: with none saved, it
-    // is left alone. Reading it asks him on a Mac whenever that tool has written it again since.
+    // Another tool's item in the system's store is read only to say which of his saved logins is in use, and
+    // only by a command he runs at the computer, with some saved. The tower never reads it: on a Mac, reading it
+    // asks him each time that tool has written it again, whatever airband asks the keychain, and nobody may be
+    // at the computer. There, the one airband put in use last is the one in use.
     let saved = saved_ids(tool);
     let files_only = shape.kept.iter().all(|place| matches!(place, Kept::File { .. }));
-    let read_live = (!names_only || files_only) && (files_only || !saved.is_empty());
+    let at_the_computer = !QUIET.load(std::sync::atomic::Ordering::SeqCst);
+    let read_live = (!names_only || files_only) && (files_only || (at_the_computer && !saved.is_empty()));
     let home = tool_home(tool);
-    let held = read_live.then(|| shape.kept.iter().map(|place| {
-        #[cfg(target_os = "macos")]
-        if let Kept::Credential { service, account, .. } = place {
-            return store::read_without_prompt(service, account);
-        }
-        read_place(tool, place, &home)
-    }).collect::<Result<Vec<_>, _>>()).and_then(Result::ok);
+    let held = read_live.then(|| shape.kept.iter().map(|place| read_place(tool, place, &home)).collect::<Result<Vec<_>, _>>()).and_then(Result::ok);
     // where the tool's item could not be read without asking him, the one airband put in use last
     let live = held.as_deref().and_then(|bytes| matching_saved(tool, &shape, bytes)).or_else(|| (!files_only && !saved.is_empty()).then(|| put_in_use(tool)).flatten());
     let accounts = saved
@@ -590,16 +585,16 @@ mod store {
     /// What macOS says when the keychain would have to ask him first (errSecInteractionNotAllowed).
     #[cfg(target_os = "macos")]
     const WOULD_ASK: i32 = -25308;
-    /// In the tower, the keychain is never let ask him anything for another tool's item: a question on the screen
-    /// of a computer nobody may be at holds everything up, and what the tower does is in the background or asked
-    /// from his phone. Where it would ask, airband is refused instead, and says so. A command he runs at the
-    /// computer (`airband accounts add`) may be asked, as he is there to answer.
+    /// The tower never reads or changes another tool's item in the keychain: macOS asks him about it whenever that
+    /// tool has written it again, whatever airband asks of the keychain, and a question on the screen of a
+    /// computer nobody may be at holds everything up. Only a command he runs at the computer (`airband accounts`)
+    /// reaches it, as he is there to answer.
     #[cfg(target_os = "macos")]
-    fn quiet() -> Result<Option<security_framework::os::macos::keychain::KeychainUserInteractionLock>, String> {
-        if !super::QUIET.load(std::sync::atomic::Ordering::SeqCst) {
-            return Ok(None);
+    fn quiet(service: &str) -> Result<(), String> {
+        if super::QUIET.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(format!("macOS would ask you on this Mac before airband reached {service} in its keychain, so airband reaches it only from `airband accounts` run at this Mac"));
         }
-        security_framework::os::macos::keychain::SecKeychain::disable_user_interaction().map(Some).map_err(|e| e.to_string())
+        Ok(())
     }
     #[cfg(target_os = "macos")]
     fn refused(service: &str, doing: &str, e: &security_framework::base::Error) -> String {
@@ -611,7 +606,7 @@ mod store {
     }
     #[cfg(target_os = "macos")]
     pub(super) fn read(service: &str, account: &str, _target: &str) -> Result<Option<Vec<u8>>, String> {
-        let _quiet = quiet()?;
+        quiet(service)?;
         match security_framework::passwords::get_generic_password(service, account) {
             Ok(b) => Ok(Some(b)),
             Err(e) if e.code() == -25300 => Ok(None),
@@ -619,25 +614,13 @@ mod store {
         }
     }
     #[cfg(target_os = "macos")]
-    pub(super) fn read_without_prompt(service: &str, account: &str) -> Result<Option<Vec<u8>>, String> {
-        use security_framework::item::{ItemClass, ItemSearchOptions, SearchResult};
-        let mut query = ItemSearchOptions::new();
-        query.class(ItemClass::generic_password()).service(service).account(account).load_data(true).skip_authenticated_items(true);
-        let _quiet = quiet()?;
-        match query.search() {
-            Ok(items) => Ok(items.into_iter().find_map(|item| match item { SearchResult::Data(bytes) => Some(bytes), _ => None })),
-            Err(e) if e.code() == -25300 => Ok(None),
-            Err(e) => Err(format!("the keychain did not give {service}: {e}")),
-        }
-    }
-    #[cfg(target_os = "macos")]
     pub(super) fn write(service: &str, account: &str, _target: &str, bytes: &[u8]) -> Result<(), String> {
-        let _quiet = quiet()?;
+        quiet(service)?;
         security_framework::passwords::set_generic_password(service, account, bytes).map_err(|e| refused(service, "change", &e))
     }
     #[cfg(target_os = "macos")]
     pub(super) fn remove(service: &str, account: &str, _target: &str) -> Result<(), String> {
-        let _quiet = quiet()?;
+        quiet(service)?;
         match security_framework::passwords::delete_generic_password(service, account) {
             Err(e) if e.code() != -25300 => Err(refused(service, "remove", &e)),
             _ => Ok(()),
