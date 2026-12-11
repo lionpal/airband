@@ -245,7 +245,8 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
             ?: return@LaunchedEffect
         val agent = room.members.first { it.id !in before && (room.id == r || it.station == computer) }
         waiting = null
-        if (view.agentsOpen) radio.showAgents(false)
+        // the drawer it may have been opened from closes too, whatever the view this effect started with said
+        radio.showAgents(false)
         radio.look(room.id, agent.id)
         close()
     }
