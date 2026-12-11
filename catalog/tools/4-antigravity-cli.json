@@ -10,7 +10,13 @@
         "program": [
           "agy",
           "acp"
-        ]
+        ],
+        "with_mode": {
+          "default": [],
+          "skip-permissions": [
+            "--dangerously-skip-permissions"
+          ]
+        }
       },
       "in_terminal": {
         "argv": [
@@ -29,6 +35,9 @@
         ],
         "with_mode": {
           "default": [],
+          "skip-permissions": [
+            "--dangerously-skip-permissions"
+          ],
           "accept-edits": [
             "--mode",
             "accept-edits"
@@ -129,7 +138,14 @@
       "id": "mode",
       "role": "access",
       "name": "Mode",
-      "acp": "mode"
+      "acp": "mode",
+      "choices": [
+        { "id": "default", "name": "Ask first" },
+        { "id": "skip-permissions", "name": "Skip permissions" }
+      ],
+      "widest": ["skip-permissions"],
+      "not_live": ["default", "skip-permissions"],
+      "usual": "default"
     }
   ]
 }

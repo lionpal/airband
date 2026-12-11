@@ -895,12 +895,35 @@ mod tests {
     /// which its tool runs, says by it which agent sends a message, or the message is refused as from nobody.
     #[test]
     fn an_agent_its_holder_reports_for_is_given_its_id_for_what_it_runs() {
-        let held = airband_core::tools::Held::Acp { program: vec!["acp".into()], mode: None };
+        let held = airband_core::tools::Held::Acp { program: vec!["acp".into()], mode: None, with_mode: Default::default() };
         let launcher = airband_core::tools::Launcher { name: "l".into(), harness: "tool".into(), held: Some(held), ..Default::default() };
         let mut cfg: config::Config = serde_json::from_str(r#"{"token":"own","radio_token":"radio"}"#).unwrap();
         cfg.launchers = [("l".to_string(), launcher)].into();
         let (run, _) = holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/a.sock"), &kept("a", "/work/shop"), true).unwrap();
         assert!(run.set.contains(&("AIRBAND_HELD_ID".into(), "a".into())), "{:?}", run.set);
+    }
+
+    /// A mode its program takes only as it starts (Antigravity's skip-permissions) is passed on its command line,
+    /// carried on in it too, and never asked of the agent through the protocol; any other is asked of it.
+    #[test]
+    fn a_mode_taken_only_at_the_start_is_given_on_the_command_line_and_never_asked_of_the_agent() {
+        let with_mode = [("skip".to_string(), vec!["--skip-asking".to_string()])].into();
+        let held = airband_core::tools::Held::Acp { program: vec!["tool".into(), "acp".into()], mode: None, with_mode };
+        let launcher = airband_core::tools::Launcher { name: "l".into(), harness: "tool".into(), held: Some(held), ..Default::default() };
+        let mut cfg: config::Config = serde_json::from_str(r#"{"token":"own","radio_token":"radio"}"#).unwrap();
+        cfg.launchers = [("l".to_string(), launcher)].into();
+        let mut agent = kept("a", "/work/shop");
+        agent.mode = Some("skip".into());
+        for fresh in [true, false] {
+            agent.session = Some("s1".into());
+            let (run, program) = holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/a.sock"), &agent, fresh).unwrap();
+            assert_eq!(program, ["tool", "acp", "--skip-asking"]);
+            assert!(!run.words().contains(&"--mode".to_string()), "{:?}", run.words());
+        }
+        agent.mode = Some("plan".into());
+        let (run, program) = holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/a.sock"), &agent, true).unwrap();
+        assert_eq!(program, ["tool", "acp"]);
+        assert!(run.words().windows(2).any(|w| w == ["--mode", "plan"]), "{:?}", run.words());
     }
 
     #[test]

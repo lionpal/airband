@@ -244,6 +244,13 @@
       "role": "access",
       "name": "Permissions",
       "acp": "mode",
+      "choices": [
+        { "id": "read-only", "name": "Read only" },
+        { "id": "workspace-write", "name": "Workspace write" },
+        { "id": "agent", "name": "Auto review" },
+        { "id": "agent-full-access", "name": "Full access" }
+      ],
+      "usual": "agent",
       "widest": [
         "agent-full-access"
       ]
