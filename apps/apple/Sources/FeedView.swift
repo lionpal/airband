@@ -416,7 +416,7 @@ struct FeedView: View {
             ScrollView {
                 // At most FEED_SHOWN (80) messages: laid out whole, so every height is known and nothing is guessed
                 // and corrected on screen, which is what made the chat jump
-                FeedRows(ticker: ticker, wholeAtOnce: places[chosen] != nil, opened: model.chosenWhole, showWhole: model.showWhole, openLive: { showLive(true) }).equatable().scrollTargetLayout().readable()
+                FeedRows(ticker: ticker, chat: chosen, wholeAtOnce: places[chosen] != nil, opened: model.chosenWhole, showWhole: model.showWhole, openLive: { showLive(true) }).equatable().scrollTargetLayout().readable()
             }
             // back in a chat he had scrolled back in: where he was, from the first frame
             // once he has touched it, only told where he is: a remembered place given back after that pulled the chat
@@ -907,10 +907,14 @@ struct ChatRoom: PreferenceKey {
 /// line; what the chat holds changing still does, through the model.
 private struct FeedRows: View, Equatable {
     nonisolated static func == (a: FeedRows, b: FeedRows) -> Bool {
-        a.ticker === b.ticker && a.wholeAtOnce == b.wholeAtOnce && a.opened == b.opened && a.showWhole == b.showWhole
+        a.ticker === b.ticker && a.chat == b.chat && a.wholeAtOnce == b.wholeAtOnce && a.opened == b.opened && a.showWhole == b.showWhole
     }
     @EnvironmentObject var model: RadioModel
     let ticker: Ticker
+    /// Which chat this is ([`FeedView.chosen`]): once it has been laid out whole it stays whole, however often this
+    /// view is made again. Made again, it began from the newest lines only, and a chat he was scrolling in shrank
+    /// under his finger and jumped.
+    let chat: String
     /// The chat opens where he had scrolled back to, somewhere among its older lines: all of it is laid out at once.
     let wholeAtOnce: Bool
     /// The lines he opened or closed himself, and whether he reads every line whole: passed in, as a change to
@@ -950,10 +954,10 @@ private struct FeedRows: View, Equatable {
         let latest = model.view.latest
         VStack(alignment: .leading, spacing: 14) {
             // an agent's chat opens on its card: who it is, what it does, how it is doing
-            if whole || wholeAtOnce, let only = model.only, let shown = model.card(of: only), !shown.card.name.isEmpty {
+            if whole || wholeAtOnce || model.laidOut.contains(chat), let only = model.only, let shown = model.card(of: only), !shown.card.name.isEmpty {
                 AgentIDCard(card: shown.card, colour: shown.colour, state: AgentIDCard.state(shown.state)).padding(.bottom, 4)
             }
-            ForEach(whole || wholeAtOnce ? model.view.feed : Array(model.view.feed.suffix(Self.first)), id: \.id) { m in
+            ForEach(whole || wholeAtOnce || model.laidOut.contains(chat) ? model.view.feed : Array(model.view.feed.suffix(Self.first)), id: \.id) { m in
                 Group {
                     if m.his {
                         Mine(m: m, follows: following.contains(m.id), delivery: latest?.message == m.id ? latest : nil, fullText: model.view.whole[m.id], look: look)
@@ -987,11 +991,12 @@ private struct FeedRows: View, Equatable {
         .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 10)
         // the older lines, once the newest are on screen: the chat holds its end where it is as they come in above
         .task {
-            guard !whole, !wholeAtOnce else { return }
+            guard !whole, !wholeAtOnce, !model.laidOut.contains(chat) else { return }
             try? await Task.sleep(for: .milliseconds(60))
             var now = Transaction()
             now.disablesAnimations = true
             withTransaction(now) { whole = true }
+            model.laidOut.insert(chat)
         }
         // what comes and goes moves into place rather than popping
         // a line that arrives: quick, and easing out; none of it with Reduce Motion on

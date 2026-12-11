@@ -37,6 +37,9 @@ import AppKit
     @Published var newAgentAsk: NewAgentAsk?
     /// The lines he opened (true) or folded (false) himself, by id: his choice stands over how a line starts.
     @Published var chosenWhole: [String: Bool] = [:]
+    /// The chats laid out whole once, by [`FeedView.chosen`]: drawn whole from then on (not published: nothing
+    /// redraws for it).
+    var laidOut: Set<String> = []
     /// He reads everything each agent wrote, not the short form, unless he closes one.
     @Published var showWhole = UserDefaults.standard.bool(forKey: "airband.show.whole") { didSet { UserDefaults.standard.set(showWhole, forKey: "airband.show.whole") } }
     @Published var pictureFiles: [String: String] = [:] // picture id → the file it was fetched into

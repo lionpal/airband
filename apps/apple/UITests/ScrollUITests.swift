@@ -5,7 +5,7 @@ import XCTest
 final class ScrollUITests: DemoTestCase {
     func testAScrollBackStaysWhereItStops() throws {
         if let link = ProcessInfo.processInfo.environment["AIRBAND_LINK"] {
-            app.launchArguments = ["-airband.onboarded", "YES", "-airband.devNoPush", "YES", "-airband.devLink", link, "-airband.devTeam", "YES"]
+            app.launchArguments = ["-airband.onboarded", "YES", "-airband.devNoPush", "YES", "-airband.devLink", link] + (ProcessInfo.processInfo.environment["AIRBAND_EVERYONE"] == nil ? ["-airband.devTeam", "YES"] : [])
             app.launch()
             sleep(25)
         } else {
@@ -18,7 +18,7 @@ final class ScrollUITests: DemoTestCase {
         func middle() -> String? {
             app.staticTexts.allElementsBoundByIndex.first { $0.frame.midY > 250 && $0.frame.midY < 450 && $0.label.count > 20 }?.label
         }
-        for (a, b) in [(0.4, 0.5), (0.3, 0.6), (0.6, 0.45), (0.35, 0.65), (0.3, 0.6)] {
+        for (a, b) in [(0.4, 0.5), (0.3, 0.6), (0.6, 0.45), (0.35, 0.65), (0.3, 0.6), (0.3, 0.7), (0.3, 0.7), (0.3, 0.7)] {
             window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: a)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: b)), withVelocity: .slow, thenHoldForDuration: 0.1)
             guard let label = middle() else { continue }
             let mark = app.staticTexts.matching(NSPredicate(format: "label == %@", label)).firstMatch
