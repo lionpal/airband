@@ -116,6 +116,30 @@ impl Shared {
     pub(crate) fn mic_waits(&self) -> bool {
         self.chooser.mic_readying().is_some() && !self.senses.ears.has_backup()
     }
+    /// The turn he is in the middle of goes where he now points: the message he picked (answered), else the
+    /// agent or team he looks at, else everyone. Called when he picks a message or looks elsewhere while he
+    /// talks, so what he says goes to whom the screen says. The microphone stays as it is and nothing he said is
+    /// let go. Nothing when no turn of his is open.
+    pub(super) fn aim_turn_here(&self) {
+        let (take, re, room, agent) = {
+            let mut state = self.state.lock().unwrap();
+            let Mic::Open(n) = state.mic else { return };
+            let Some((_, take)) = state.turn_take.as_ref().filter(|(t, _)| *t == n) else { return };
+            let take = take.clone();
+            let aim = state.aim_picked();
+            let (room, agent) = match (&aim.re, &aim.agent) {
+                (None, None) => (state.focus.room.clone(), state.focus.agent.clone()),
+                _ => (None, aim.agent),
+            };
+            state.turn_aimed = aim.re.is_some() || agent.is_some();
+            (take, aim.re, room, agent)
+        };
+        // the takes' own lock, with the desk's let go: keeping them may tell the host something
+        let takes = &self.senses.takes;
+        let Some(was) = takes.aim(&take) else { return };
+        takes.aim_at(&take, crate::takes::Aim { re, room, agent, began: was.began });
+        self.host.changed();
+    }
 }
 
 /// What he is told when he opens the microphone with no computer paired.

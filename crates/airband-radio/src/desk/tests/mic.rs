@@ -627,6 +627,46 @@ fn picking_another_agent_while_he_talks_keeps_the_microphone_open_and_sends_all_
     assert_eq!(waiting(&desk).remove(0).to, vec![b]);
 }
 
+#[test]
+fn opening_another_agents_chat_while_he_talks_sends_what_he_says_to_that_one() {
+    // He starts talking in A's chat, then opens B's: the screen says B, and all he said goes to B, as it does
+    // when he picks B in the car.
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone { hears: true, ..Phone::default() });
+    let desk = agents_desk(phone.clone(), &dir.path());
+    talk_in_chat_of_a(&desk);
+    phone.wait_open();
+    thread::sleep(Duration::from_millis(200));
+    let b = desk.shared.state.lock().unwrap().computers[0].agents[1].clone();
+    desk.look(Some(b.room.clone()), Some(b.id.clone()));
+    assert_eq!(desk.view().mic, MicState::Open, "looking elsewhere closed the microphone");
+    assert_eq!(*phone.stops.lock().unwrap(), 0, "the recording stopped at the switch");
+    assert_eq!(desk.talk(None, None, None), MicTap::Closed);
+    phone.close();
+    assert!(within(|| !waiting(&desk).is_empty()), "what he said never went into the outbox");
+    assert_eq!(waiting(&desk).remove(0).to, vec![b.id], "his words went to the chat he began in, not the one he opened");
+}
+
+#[test]
+fn picking_a_message_while_he_talks_answers_it_with_what_he_says() {
+    // He starts talking to everyone and taps one of B's messages: what he says answers it.
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone { hears: true, ..Phone::default() });
+    let desk = agents_desk(phone.clone(), &dir.path());
+    assert_eq!(desk.talk(None, None, None), MicTap::Opened);
+    phone.wait_open();
+    thread::sleep(Duration::from_millis(200));
+    let b = desk.shared.state.lock().unwrap().computers[0].agents[1].id.clone();
+    let m = desk.view().feed.into_iter().rev().find(|m| m.agent.as_deref() == Some(b.as_str())).expect("a message of B's").id;
+    desk.pick(Some(m.clone()));
+    assert_eq!(desk.view().mic, MicState::Open, "picking closed the microphone");
+    assert_eq!(desk.talk(None, None, None), MicTap::Closed);
+    phone.close();
+    assert!(within(|| !waiting(&desk).is_empty()), "what he said never went into the outbox");
+    let out = waiting(&desk).remove(0);
+    assert_eq!(out.re.as_deref(), Some(m.as_str()), "his words did not answer the message he picked as he talked");
+}
+
 /// A listening service of the catalogue's that takes a whole recording, reached at a stand-in on this machine
 /// at `port` that answers each recording with "ship it": his backup.
 fn backup_at(port: u16) -> airband_core::providers::Use {
