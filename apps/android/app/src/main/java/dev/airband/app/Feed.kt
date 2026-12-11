@@ -13,6 +13,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -221,16 +222,22 @@ private fun OpeningLine(radio: Radio, opening: DeskOpening) {
     }
 }
 
-/// Scrolled back: a thin pill at the very bottom takes him to the latest again.
+/// Scrolled back: a thin pill at the very bottom takes him to the latest again. Its words stay small; a tap anywhere
+/// around them, down to the foot of the screen, takes it.
 @Composable
 fun LatestPill(place: FeedPlace, shown: Boolean, modifier: Modifier = Modifier) {
     AnimatedVisibility(shown && !place.atEnd, modifier, enter = fadeIn(), exit = fadeOut()) {
-        Row(
-            Modifier.height(24.dp).frosted(CircleShape, 0.8f).clickable { place.toEnd += 1 }.padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+        Box(
+            Modifier.clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) { place.toEnd += 1 }
+                .padding(start = 24.dp, end = 24.dp, top = 8.dp),
         ) {
-            Icon(Icons.Filled.ArrowDownward, "Go to the latest message", tint = Palette.soft, modifier = Modifier.size(12.dp))
-            Text("latest", color = Palette.soft, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Row(
+                Modifier.offset(y = 6.dp).height(24.dp).frosted(CircleShape, 0.8f).padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(Icons.Filled.ArrowDownward, "Go to the latest message", tint = Palette.soft, modifier = Modifier.size(12.dp))
+                Text("latest", color = Palette.soft, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }

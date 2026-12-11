@@ -276,7 +276,16 @@ private fun Teams(radio: Radio, view: DeskView) {
 @Composable
 private fun Below(radio: Radio, view: DeskView) {
     if (view.rooms.size > 1 || view.focus.agent != null || view.focus.room != null) Teams(radio, view)
-    val empty = view.feed.isEmpty() && view.sending.isEmpty() && view.takes.isEmpty()
+    // the blank page takes the chat's place only once it has had nothing in it for a moment: a chat that empties for
+    // an instant (a computer reconnecting, a tower updating) keeps where he is in it, not swapped out and back
+    val emptyNow = view.feed.isEmpty() && view.sending.isEmpty() && view.takes.isEmpty()
+    var empty by remember { mutableStateOf(emptyNow) }
+    LaunchedEffect(emptyNow) {
+        if (emptyNow == empty) return@LaunchedEffect
+        // something to show: at once; nothing: only once it has stayed that way
+        if (emptyNow) kotlinx.coroutines.delay(1500)
+        empty = emptyNow
+    }
     if (empty) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) { Blank(radio, view) }
@@ -309,7 +318,7 @@ private fun Below(radio: Radio, view: DeskView) {
                 Foot(radio, view) { Bar(radio, view) }
             }
             // scrolled back: a thin pill at the very bottom takes him to the latest again
-            LatestPill(place, !radio.typingOpen && view.feed.isNotEmpty(), Modifier.align(Alignment.BottomCenter).offset(y = 6.dp))
+            LatestPill(place, !radio.typingOpen && view.feed.isNotEmpty(), Modifier.align(Alignment.BottomCenter))
         }
     }
 }
