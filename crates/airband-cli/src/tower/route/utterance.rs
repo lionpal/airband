@@ -137,17 +137,18 @@ fn button_words(act: Option<&Act>) -> Option<&'static str> {
 /// An answer to a request for permission goes back to the harness that asked, not to the agent as a message. The
 /// buttons say yes or no outright. Anything else he says to a request for leave is read by a model, and only a
 /// plain yes allows it; if his words do not settle it, nothing is decided. `None` when this was not about leave.
-/// His answer to a menu read off an agent's screen (`loops::not_taken_in`): his choice picked there. Words that
-/// are none of its choices go nowhere: what it shows takes nothing else.
+/// His answer to a menu read off an agent's screen (`loops::not_taken_in`): his choice picked there, if the screen
+/// still shows that menu when he answers (`screen::pick_if_shown`). Words that are none of its choices go nowhere:
+/// what it shows takes nothing else.
 async fn screen_menu(app: &Arc<App>, text: &str, said: &airband_core::radio::Utterance) -> Option<Reply> {
     let re = said.re.as_ref()?.as_str().to_string();
-    let (agent_id, at, options, agent) = {
+    let (agent_id, shown, agent) = {
         let inner = app.read();
-        let (agent_id, at) = inner.screen_menus.get(&re)?.clone();
-        let options = inner.entry(&re).map(|e| e.options.clone()).unwrap_or_default();
+        let (agent_id, shown) = inner.screen_menus.get(&re)?.clone();
         let agent = inner.find(&agent_id).map(|s| s.agent.clone());
-        (agent_id, at, options, agent)
+        (agent_id, shown, agent)
     };
+    let options = shown.options.clone();
     let Some(screen) = agent.as_ref().and_then(crate::screen::of) else {
         app.change().screen_menus.remove(&re);
         return Some(say(Say::NotRunning.said()));
@@ -155,9 +156,17 @@ async fn screen_menu(app: &Arc<App>, text: &str, said: &airband_core::radio::Utt
     let Some(to) = options.iter().position(|o| o.eq_ignore_ascii_case(text.trim())) else {
         return Some(say(format!("Pick one of its choices: {}.", options.join(", "))));
     };
-    let picked = tokio::task::spawn_blocking(move || crate::screen::pick(&screen, at, to)).await.map_err(|e| e.to_string()).and_then(|r| r);
+    let picked = tokio::task::spawn_blocking(move || crate::screen::pick_if_shown(&screen, &shown, to)).await.map_err(|e| e.to_string()).and_then(|r| r);
     match picked {
-        Ok(()) => {
+        Ok(false) => {
+            let mut inner = app.change();
+            inner.screen_menus.remove(&re);
+            inner.dismiss(&re);
+            inner.tell();
+            log(format!("{}: its screen no longer shows the menu he answered; nothing pressed", short_id(&agent_id)));
+            Some(say("Its screen has changed since, so nothing was pressed. Check the computer it's on.".into()))
+        }
+        Ok(true) => {
             let mut inner = app.change();
             inner.screen_menus.remove(&re);
             inner.dismiss(&re);

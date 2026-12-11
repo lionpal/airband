@@ -129,7 +129,7 @@ fn put_menu(inner: &mut Inner, id: &str, menu: &crate::screen::Menu) {
         if let Some(e) = inner.log.iter_mut().find(|e| e.id == line) {
             e.options = menu.options.clone();
         }
-        inner.screen_menus.insert(line, (id.to_string(), menu.at));
+        inner.screen_menus.insert(line, (id.to_string(), menu.clone()));
     }
 }
 
