@@ -119,18 +119,18 @@ pub(crate) struct FirstRunAt(u32, bool);
 const OWN_JOBS: [ChoiceJob; 2] = [ChoiceJob::Ears, ChoiceJob::Voice];
 
 impl FirstRunAt {
-    /// The first run's screens, for this many jobs, paired or not, with these coding tools chosen.
-    fn shown(self, jobs: &[ChoiceJob], paired: bool, tools: bool) -> FirstRun {
+    /// The first run's screens, for this many jobs, paired or not.
+    fn shown(self, jobs: &[ChoiceJob], paired: bool) -> FirstRun {
         let at = self.0;
         // added by another of his devices: only this device's own choices, and the last of them finishes
         if self.1 {
             let at = at.min(OWN_JOBS.len() as u32 - 1);
             return FirstRun { at, steps: OWN_JOBS.len() as u32, page: FirstRunPage::Job { job: OWN_JOBS[at as usize] }, go: FirstRunGo::Continue, can_go: true, back: at > 0, paste: false, done: false };
         }
-        let last = jobs.len() as u32 + 1;
+        // no screen asks which coding tool he uses: each computer says which it has, and a new chat lists them
+        let last = jobs.len() as u32;
         let page = match at {
-            0 => FirstRunPage::Tools,
-            n if n <= jobs.len() as u32 => FirstRunPage::Job { job: jobs[n as usize - 1] },
+            n if n < jobs.len() as u32 => FirstRunPage::Job { job: jobs[n as usize] },
             _ => FirstRunPage::Computer,
         };
         FirstRun {
@@ -139,7 +139,7 @@ impl FirstRunAt {
             steps: if paired && at < last { last } else { last + 1 },
             page,
             go: if at >= last { FirstRunGo::Scan } else { FirstRunGo::Continue },
-            can_go: at != 0 || tools,
+            can_go: true,
             back: at > 0,
             paste: at >= last,
             done: paired && at >= last,
@@ -192,13 +192,12 @@ impl Desk {
     /// The main button of the first run: on to the next screen, the end, or the scanner.
     pub fn first_run_go(&self) -> FirstRunNext {
         let jobs = self.choice_jobs();
-        let tools = !self.shared.chooser.tools().is_empty();
         let next = {
             let mut state = self.shared.state.lock().unwrap();
             let paired = !state.computers.is_empty();
             let Some(at) = state.first_run.as_mut() else { return FirstRunNext::Nothing };
-            let last = jobs.len() as u32 + 1;
-            match at.shown(&jobs, paired, tools) {
+            let last = jobs.len() as u32;
+            match at.shown(&jobs, paired) {
                 FirstRun { can_go: false, .. } => return FirstRunNext::Nothing,
                 // added by another of his devices: the last of its own choices finishes it
                 FirstRun { at: n, steps, .. } if at.1 && n + 1 >= steps => FirstRunNext::Finish,
@@ -248,7 +247,7 @@ impl Desk {
         let jobs: Vec<ChoiceJob> = self.choice_jobs();
         let tools = self.tools();
         Some(DeskSettings {
-            first_run: first_run.map(|at| at.shown(&jobs, paired, !tools.is_empty())),
+            first_run: first_run.map(|at| at.shown(&jobs, paired)),
             jobs: jobs.into_iter().map(|job| DeskJob { job, chosen: self.chosen_label(job), choices: self.choices(job), contact: crate::choices::contact_note(ContactFrom::Job { job }) }).collect(),
             coding_tools: crate::services::coding_tools(),
             tools,

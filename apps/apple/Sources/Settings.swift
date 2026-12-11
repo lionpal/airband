@@ -24,6 +24,7 @@ struct SetupView: View {
     var body: some View {
         NavigationStack {
             Form {
+                // airband's own settings, first and with no heading: how it listens, speaks and sums up
                 Section {
                     // one row for each job the core lists, opening the same picker the first run showed; what writes
                     // the summaries sits last, right above how it is told to write them
@@ -35,66 +36,16 @@ struct SetupView: View {
                         }
                     }
                     NavigationLink("Summary instructions") { SummaryBriefPage().environmentObject(model) }
-                }
-                Section {
-                    NavigationLink {
-                        ChoicePage(title: "Coding agents", headline: Headline.tools) {
-                            VStack(alignment: .leading, spacing: 14) {
-                                Text("Check the ones you use.").font(.system(size: 15)).foregroundStyle(Palette.soft)
-                                ToolsPicker(single: false)
-                            }
-                        }
-                        .environmentObject(model)
-                    } label: {
-                        row("Coding agents", model.usedTools.map(\.name).joined(separator: ", "))
-                    }
-                    // what a new agent airband starts is set to, for each coding tool, on all his computers
-                    NavigationLink("New chats") { NewAgentsSettings().environmentObject(model) }
-                        .accessibilityIdentifier("settings-new-agents")
-                    // the accounts those agents run under, on each computer
-                    if model.paired && (!model.view.demo || Dev.number("devAccounts") > 0) {
-                        NavigationLink("Accounts") { AccountsView().environmentObject(model) }
-                    }
-                }
-                Section {
                     Toggle("Show whole messages", isOn: $model.showWhole)
                 } footer: {
                     Text("Messages read aloud stay short.")
                 }
-                // his computers, each with an ✕ to forget it, and the way to pair another under them
+                // each computer, a section of its own: its coding tools as the accounts they use there, its accounts,
+                // its icon, and the way to forget it
+                ForEach(model.computers, id: \.id) { c in
+                    ComputerSection(computer: c, main: model.view.severalComputers && model.view.mainComputer == c.id) { forgetting = c }
+                }
                 Section {
-                    if model.view.severalComputers {
-                        Picker("Default computer", selection: Binding(get: { model.view.mainComputer ?? "" }, set: { model.setMainComputer($0) })) {
-                            if model.view.mainComputer == nil { Text("Not chosen").tag("") }
-                            ForEach(model.computers, id: \.self) { c in Label(c.name, glyph: RadioModel.glyph(c.picture)).tag(c.id) }
-                        }
-                    }
-                    ForEach(model.computers, id: \.id) { c in
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                PicturePicker(computer: c) { model.setPicture($0, of: c.id) }
-                                    .accessibilityIdentifier("picture \(c.id)")
-                                ResumeSwitch(computer: c.id)
-                                // how the phone reaches it: directly, through the relay, or not at all
-                                if !model.view.demo, let link = model.view.links.first(where: { $0.computer == c.id }) {
-                                    Text(link.line).font(.footnote).foregroundStyle(link.down ? Color.red : .secondary)
-                                        .accessibilityIdentifier("link \(c.id)")
-                                    // and how its own calls to his other computers go
-                                    ForEach(link.toOthers, id: \.to) { other in
-                                        Text("To \(other.to): \(other.line)").font(.footnote).foregroundStyle(other.down ? Color.red : .secondary)
-                                    }
-                                }
-                            }
-                            if !model.view.demo {
-                                Button { forgetting = c } label: {
-                                    Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.secondary)
-                                        .frame(width: 28, height: 28).background(Color(.tertiarySystemFill), in: Circle())
-                                }
-                                .buttonStyle(.borderless).accessibilityLabel("Forget \(c.name)")
-                            }
-                        }
-                    }
-                    // the ways to pair another computer (`airband pair`), on a page of their own
                     NavigationLink {
                         AddComputerPage(scan: { scanning = true }, close: { dismiss() }).environmentObject(model)
                     } label: { Label(Words.join.addComputer, systemImage: "plus") }
@@ -102,10 +53,22 @@ struct SetupView: View {
                         Button("Leave the demo", role: .destructive) { model.leaveDemo() }
                     }
                     if let notice = model.notice { NoticeText(notice: notice, font: .body) }
+                }
+                // what every coding agent airband starts gets, on all his computers
+                Section {
+                    if model.view.severalComputers {
+                        Picker("Default computer", selection: Binding(get: { model.view.mainComputer ?? "" }, set: { model.setMainComputer($0) })) {
+                            if model.view.mainComputer == nil { Text("Not chosen").tag("") }
+                            ForEach(model.computers, id: \.self) { c in Label(c.name, glyph: RadioModel.glyph(c.picture)).tag(c.id) }
+                        }
+                    }
+                    NavigationLink("New chats") { NewAgentsSettings().environmentObject(model) }
+                        .accessibilityIdentifier("settings-new-agents")
+                    ResumeSwitch(computers: model.view.demo ? [] : model.computers.map(\.id))
                 } header: {
-                    Text("Computers")
+                    Text("Coding agents")
                 } footer: {
-                    if model.view.severalComputers { Text(RadioModel.mainComputerNote) }
+                    Text("New chats: each coding tool's model, effort and mode when airband starts it.")
                 }
                 .confirmationDialog(forgetting.map { "Forget \($0.name)?" } ?? "", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }), titleVisibility: .visible, presenting: forgetting) { c in
                     Button("Forget", role: .destructive) { model.forget(c.id) }
@@ -328,33 +291,37 @@ private struct PasteRow: View {
     }
 }
 
-/// One computer's "Bring back terminal chats after a restart", as the computer says it is now. Not shown for a
-/// computer too old to say.
+/// "Bring back terminal chats after a restart", one switch for all his computers: on when every computer that
+/// says has it on, and set on all of them at once. Not shown when none of them is new enough to say.
 private struct ResumeSwitch: View {
     @EnvironmentObject var model: RadioModel
-    let computer: String
-    @State private var on: Bool?
+    let computers: [String]
+    /// What each computer that answered says, by its id.
+    @State private var said: [String: Bool] = [:]
 
     var body: some View {
-        // something is always there, so it appears and asks the computer; the switch only once it has answered
-        VStack(spacing: 0) {
-            Color.clear.frame(height: 0)
-            if let on {
-                Toggle("Bring back terminal chats after a restart", isOn: Binding(get: { on }, set: { set($0) }))
-                    .font(.footnote).tint(Palette.signal).padding(.top, 10)
-                    .accessibilityIdentifier("resume \(computer)")
+        Group {
+            if !said.isEmpty {
+                Toggle("Bring back terminal chats after a restart", isOn: Binding(get: { said.values.allSatisfy { $0 } }, set: { set($0) }))
+                    .tint(Palette.signal).accessibilityIdentifier("resume")
             }
         }
-        .task(id: computer) {
-            model.ask("", { try self.model.desk.terminalChatsComeBack(station: computer, on: nil) }) { now, _ in on = now }
+        .task(id: computers) {
+            for computer in computers {
+                model.ask("", { try self.model.desk.terminalChatsComeBack(station: computer, on: nil) }) { now, _ in
+                    if let now { said[computer] = now }
+                }
+            }
         }
     }
 
     private func set(_ want: Bool) {
-        on = want
-        model.ask("It was not changed.", { try self.model.desk.terminalChatsComeBack(station: computer, on: want) }) { now, wrong in
-            on = now ?? !want
-            if let wrong { model.notice = .warning(wrong) }
+        for computer in said.keys {
+            said[computer] = want
+            model.ask("It was not changed.", { try self.model.desk.terminalChatsComeBack(station: computer, on: want) }) { now, wrong in
+                said[computer] = now ?? !want
+                if let wrong { model.notice = .warning(wrong) }
+            }
         }
     }
 }

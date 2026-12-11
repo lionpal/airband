@@ -124,8 +124,10 @@ struct Report: View, Equatable {
                 .accessibilityHint(m.peer != nil ? "See the whole conversation" : picked ? "Stop answering this one" : "Answer this agent: what you say or type next goes to it")
                 if m.long || unshortened {
                     Button {
-                        model.chosenWhole[m.id] = !whole
-                        if whole { model.loadFull(m) }
+                        // `whole` is this row's as it was drawn: the tap opens it when it was closed
+                        let opening = !whole
+                        model.chosenWhole[m.id] = opening
+                        if opening { model.loadFull(m) }
                     } label: {
                         // while all of it is on its way, the button says so in its own place
                         ZStack {

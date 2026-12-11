@@ -75,7 +75,7 @@ struct AccountsView: View {
 }
 
 /// One computer's accounts, on a page of its own: when he has several.
-private struct ComputerAccountsPage: View {
+struct ComputerAccountsPage: View {
     @EnvironmentObject var model: RadioModel
     let station: String
     let title: String

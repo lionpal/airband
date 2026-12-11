@@ -69,6 +69,8 @@ struct FeedView: View {
     /// keyboard) never decides he has left the end.
     @State private var endShown = true
     @State private var scrolling = false
+    /// The chat he has scrolled since it opened: its remembered place is no longer given back to it.
+    @State private var touched: String?
     @State var toEnd = 0
     /// Where he was in each chat he scrolled back in, by what he is looking at (`chosen`): the message at the
     /// top of the screen. A chat he left at its end has none, and opens at its end again.
@@ -414,10 +416,12 @@ struct FeedView: View {
             ScrollView {
                 // At most FEED_SHOWN (80) messages: laid out whole, so every height is known and nothing is guessed
                 // and corrected on screen, which is what made the chat jump
-                FeedRows(ticker: ticker, wholeAtOnce: places[chosen] != nil, openLive: { showLive(true) }).equatable().scrollTargetLayout().readable()
+                FeedRows(ticker: ticker, wholeAtOnce: places[chosen] != nil, opened: model.chosenWhole, showWhole: model.showWhole, openLive: { showLive(true) }).equatable().scrollTargetLayout().readable()
             }
             // back in a chat he had scrolled back in: where he was, from the first frame
-            .scrollPosition(id: Binding(get: { places[chosen] }, set: { id in if scrolling || !atEnd { places[chosen] = id } }), anchor: .top)
+            // once he has touched it, only told where he is: a remembered place given back after that pulled the chat
+            // back to it whenever something on screen changed, a picture loading or a line arriving
+            .scrollPosition(id: Binding(get: { touched == chosen ? nil : places[chosen] }, set: { id in if scrolling || !atEnd { places[chosen] = id } }), anchor: .top)
             // it opens at the latest
             .defaultScrollAnchor(.bottom)
             // When the chat or the room for it changes size (a message comes in, the keyboard or text box opens):
@@ -429,6 +433,7 @@ struct FeedView: View {
             .transaction(value: chosen) { $0.animation = nil }
             // what he now looks at opens where he left it: at its end unless he had scrolled back
             .onChange(of: chosen) { _, now in
+                touched = nil
                 atEnd = places[now] == nil
                 // another chat: it is at its end at once, never glided down to
                 arriving = true
@@ -450,6 +455,7 @@ struct FeedView: View {
             #endif
             .onScrollPhaseChange { _, phase in
                 scrolling = phase != .idle
+                if phase == .interacting { touched = chosen }
                 if phase == .idle {
                     atEnd = endShown
                     if endShown { places[chosen] = nil }
@@ -900,11 +906,17 @@ struct ChatRoom: PreferenceKey {
 /// so the chat around it moving or being drawn again (a swipe back, the bar changing) does not go through every
 /// line; what the chat holds changing still does, through the model.
 private struct FeedRows: View, Equatable {
-    nonisolated static func == (a: FeedRows, b: FeedRows) -> Bool { a.ticker === b.ticker && a.wholeAtOnce == b.wholeAtOnce }
+    nonisolated static func == (a: FeedRows, b: FeedRows) -> Bool {
+        a.ticker === b.ticker && a.wholeAtOnce == b.wholeAtOnce && a.opened == b.opened && a.showWhole == b.showWhole
+    }
     @EnvironmentObject var model: RadioModel
     let ticker: Ticker
     /// The chat opens where he had scrolled back to, somewhere among its older lines: all of it is laid out at once.
     let wholeAtOnce: Bool
+    /// The lines he opened or closed himself, and whether he reads every line whole: passed in, as a change to
+    /// them comes from his tap and not from his computers, so nothing else would draw the lines again.
+    let opened: [String: Bool]
+    let showWhole: Bool
     /// A chat opening at its end lays out its newest lines first, the screenful he sees, and the rest above them
     /// a moment later, where it is out of sight: laying out a whole chat in the frame it opens in (everyone's, as
     /// a swipe back lands on it) held that frame up a fifth of a second. Each chat is a view of its own (`.id`),
@@ -950,7 +962,7 @@ private struct FeedRows: View, Equatable {
                     } else if m.needsYou && m.open {
                         Question(m: m)
                     } else {
-                        Report(m: m, picked: model.picked == m.id, chosen: model.chosenWhole[m.id], showWhole: model.showWhole, full: model.view.whole[m.id], look: look).equatable()
+                        Report(m: m, picked: model.picked == m.id, chosen: opened[m.id], showWhole: showWhole, full: model.view.whole[m.id], look: look).equatable()
                     }
                 }
                 .id(m.id)
