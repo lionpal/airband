@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// One of his computers in Settings, a section of its own: headed by its icon and name, then each coding tool
+/// One of his computers in Settings, a section of its own: first its icon and name (no heading above it), then each coding tool
 /// connected there as the account it uses now (the way to all its accounts), its icon and name to change, and the way to forget it. How
 /// it is reached is said only when it cannot be.
 struct ComputerSection: View {
@@ -21,6 +21,8 @@ struct ComputerSection: View {
         let tools = accounts.filter { tool in tool.rows.contains { $0.entry.live } }
         let count = accounts.reduce(0) { $0 + $1.rows.count }
         Section {
+            // first, its icon and name, both his to change: the section has no heading of its own
+            NameRow(computer: computer, main: main) { model.setPicture($0, of: computer.id) }
             if !model.view.demo {
                 // its accounts in use, one small line each to the right: the tool's mark and the account
                 NavigationLink {
@@ -46,7 +48,6 @@ struct ComputerSection: View {
                 }
                 .accessibilityIdentifier("accounts \(computer.id)")
             }
-            NameRow(computer: computer) { model.setPicture($0, of: computer.id) }
             // only when it cannot be reached, or cannot reach another of his, is it said, and why
             if !model.view.demo, let link = model.view.links.first(where: { $0.computer == computer.id }) {
                 if link.down {
@@ -59,17 +60,6 @@ struct ComputerSection: View {
             if !model.view.demo {
                 Button("Forget this computer", role: .destructive, action: forget)
             }
-        } header: {
-            HStack(spacing: 8) {
-                RadioModel.glyph(computer.picture).image.font(.system(size: 17))
-                Text(computer.name).font(.headline).foregroundStyle(Palette.ink).textCase(nil)
-                if main {
-                    Text("Default").font(.caption.weight(.semibold)).foregroundStyle(Palette.signal).textCase(nil)
-                        .padding(.horizontal, 7).padding(.vertical, 1)
-                        .overlay(Capsule().strokeBorder(Palette.signal, lineWidth: 1))
-                }
-            }
-            .padding(.bottom, 2)
         }
         .task(id: computer.id) { model.loadAccounts(station: computer.id, fresh: false) }
     }
@@ -80,6 +70,8 @@ struct ComputerSection: View {
 private struct NameRow: View {
     @EnvironmentObject var model: RadioModel
     let computer: DeskComputer
+    /// It is the computer new chats start on: marked so at the end of the row.
+    let main: Bool
     let pick: (ComputerPicture) -> Void
     @State private var name = ""
     @State private var open = false
@@ -102,9 +94,15 @@ private struct NameRow: View {
                 .presentationCompactAdaptation(.popover)
             }
             TextField(computer.name, text: $name)
+                .font(.body.weight(.semibold))
                 .submitLabel(.done)
                 .onSubmit { model.desk.renameComputer(computer: computer.id, name: name); model.refresh() }
                 .accessibilityIdentifier("name \(computer.id)")
+            if main {
+                Text("Default").font(.caption.weight(.semibold)).foregroundStyle(Palette.signal)
+                    .padding(.horizontal, 7).padding(.vertical, 1)
+                    .overlay(Capsule().strokeBorder(Palette.signal, lineWidth: 1))
+            }
         }
         .onAppear { name = computer.name }
         .onChange(of: computer.name) { _, now in name = now }

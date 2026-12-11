@@ -36,9 +36,10 @@ struct SetupView: View {
                         }
                     }
                     NavigationLink("Summary instructions") { SummaryBriefPage().environmentObject(model) }
-                    Toggle("Show whole messages", isOn: $model.showWhole)
-                } footer: {
-                    Text("Messages read aloud stay short.")
+                    Toggle(isOn: $model.showWhole) {
+                        Text("Show whole messages")
+                        Text("Read aloud they stay short")
+                    }
                 }
                 // what every coding agent airband starts gets, on all his computers
                 Section {
@@ -48,13 +49,16 @@ struct SetupView: View {
                             ForEach(model.computers, id: \.self) { c in Label(c.name, glyph: RadioModel.glyph(c.picture)).tag(c.id) }
                         }
                     }
-                    NavigationLink("New chats") { NewAgentsSettings().environmentObject(model) }
+                    NavigationLink { NewAgentsSettings().environmentObject(model) } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("New chats")
+                            Text("Each tool's model, effort and mode").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
                         .accessibilityIdentifier("settings-new-agents")
                     ResumeSwitch(computers: model.view.demo ? [] : model.computers.map(\.id))
                 } header: {
                     Text("Coding agents")
-                } footer: {
-                    Text("New chats: each coding tool's model, effort and mode when airband starts it.")
                 }
                 // each computer, a section of its own: its coding tools as the accounts they use there, its accounts,
                 // its icon, and the way to forget it
