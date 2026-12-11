@@ -267,6 +267,7 @@ impl Turn {
                 Mic::Taken(n) | Mic::Open(n) | Mic::Closing(n) if n == self.n => state.mic = Mic::Shut,
                 _ => {}
             }
+            state.let_go_of_named();
         }
         self.shared.host.changed();
     }
@@ -340,7 +341,7 @@ impl Desk {
                 Some(re) => (Some(re), agent),
                 None => {
                     let aim = state.aim_picked();
-                    (aim.re, aim.agent.or(agent))
+                    (aim.re, aim.agent.or(agent).or_else(|| state.named_agent()))
                 }
             };
             // any computer can do the listening, one that is there first; where the words go is worked out when

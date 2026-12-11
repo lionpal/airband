@@ -183,6 +183,7 @@ impl Desk {
             // to whoever it went to
             let named = moved && agent.is_some();
             if moved {
+                state.keep_named();
                 state.set_picked(None);
             }
             state.focus = Focus { room, agent, made };
