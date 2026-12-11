@@ -33,18 +33,26 @@ pub(super) fn learn_asked(app: &App, inner: &mut Inner, launcher: &str, offers: 
     }
 }
 
+/// The variables a held program is given for the programs installed on this computer ([`config::Held::Acp`]'s
+/// `installed`): each set to where its program is, and left out where it is not found.
+pub(super) fn installed_here(installed: &std::collections::BTreeMap<String, String>) -> Vec<(String, String)> {
+    let path = crate::programs::own_path();
+    installed.iter().filter_map(|(var, program)| crate::programs::found(program, &path).map(|at| (var.clone(), at.display().to_string()))).collect()
+}
+
 /// Ask a launcher whose agents say their own settings what a new one can be set to, with none of its agents
 /// running: its program opens a session in an empty folder of airband's own, says what it lists, and ends
 /// (`airband hold --menu`). What it says is kept in place of what was known ([`learn_asked`]). Nothing for any
 /// other launcher.
 pub(in crate::tower) async fn ask_menu(app: &Arc<App>, name: &str) -> Result<(), String> {
     let launcher = app.cfg().launchers.get(name).cloned().ok_or_else(|| format!("no launcher called {name} is configured"))?;
-    let Some(config::Held::Acp { program, .. }) = &launcher.held else { return Ok(()) };
+    let Some(config::Held::Acp { program, installed, .. }) = &launcher.held else { return Ok(()) };
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let folder = crate::config::dir().join("menu");
     airband_io::files::make_folder(&folder).map_err(|e| e.to_string())?;
     let mut run = edges::procs::Run { program: me, ..Default::default() };
     run.set.extend(crate::adapters::own_env(&launcher.harness));
+    run.set.extend(installed_here(installed));
     run.arg("hold").arg("--menu").arg("--cwd").arg(&folder).arg("--id").arg("menu").arg("--harness").arg(&launcher.harness).arg("--by").arg("acp").arg("--");
     for a in program {
         run.arg(a);
@@ -111,7 +119,8 @@ pub(super) fn holder_run(cfg: &config::Config, me: std::path::PathBuf, sock: &st
             let session: Vec<String> = if fresh { new } else { resume }.iter().map(&mut fill).collect();
             argv.into_iter().chain(session).collect()
         }
-        config::Held::Acp { program, mode, with_mode, with_mode_env } => {
+        config::Held::Acp { program, mode, with_mode, with_mode_env, installed } => {
+            holder.set.extend(installed_here(installed));
             // the mode it ran in when he took it over, else the one its launcher opens its agents in: one its program
             // takes only as it starts is passed so, on its command line or in its environment, and never asked of
             // the agent
