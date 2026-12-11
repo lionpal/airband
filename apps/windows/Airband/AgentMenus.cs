@@ -67,7 +67,7 @@ sealed class AgentActions(Radio radio, Func<XamlRoot> root)
         else foreach (var c in computers) menu.Items.Add(ComputerItem(agent, c, MoveWords(agent, c).Item));
         menu.Items.Add(Item(W.NewTeam, "", () => MoveToNewTeam(agent)));
         if (!agent.Held && agent.TakingOver is not DeskTakeOver.Taking) menu.Items.Add(Item(W.TakeOverFromTerminal, "", () => TakeOver(agent)));
-        if (agent.CanStop) menu.Items.Add(Item(W.StopDoing, "", () => { radio.Desk.AskStop(id); radio.Refresh(); }));
+        if (agent.CanStop) menu.Items.Add(Item(W.StopDoing, "", () => radio.Stop(id)));
         if (agent.GivesBack) menu.Items.Add(Item(W.GiveBack, "", () => GiveBack(id)));
         if (agent.Archives || agent.Ends) menu.Items.Add(new MenuFlyoutSeparator());
         if (agent.Archives)
@@ -92,7 +92,7 @@ sealed class AgentActions(Radio radio, Func<XamlRoot> root)
             switch (item)
             {
                 case DeskMenuItem.Stop:
-                    menu.Items.Add(Item(W.Stop, "", () => { radio.Desk.AskStop(id); radio.Refresh(); }));
+                    menu.Items.Add(Item(W.Stop, "", () => radio.Stop(id)));
                     break;
                 case DeskMenuItem.CreateAgent:
                     menu.Items.Add(Item(W.CreateAgent, "", () => radio.CreateAgentFrom(id)));
@@ -129,6 +129,9 @@ sealed class AgentActions(Radio radio, Func<XamlRoot> root)
                     break;
                 case DeskMenuItem.Show:
                     menu.Items.Add(Item(W.Show, "", () => radio.Hide(id, false)));
+                    break;
+                case DeskMenuItem.Remove:
+                    menu.Items.Add(Item("Remove", "\uE74D", () => radio.Remove(id)));
                     break;
                 case DeskMenuItem.End:
                     menu.Items.Add(Item(W.End, "", () => End(id, Agent()?.Callsign ?? radio.View?.Hidden.FirstOrDefault(a => a.Id == id)?.Callsign ?? id)));

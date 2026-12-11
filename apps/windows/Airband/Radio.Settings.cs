@@ -131,43 +131,96 @@ sealed partial class Radio
     // The accounts his agents run under, on each computer.
 
     public StationAccounts[] Accounts { get; private set; } = [];
-    public bool AccountsLoading { get; private set; }
-    public string? AccountsProblem { get; private set; }
+    /// The computers whose accounts are being read now, each with the read under way (a newer one wins).
+    readonly Dictionary<string, Guid> accountReads = [];
+    public bool AccountsLoading => accountReads.Count > 0;
+    /// What went wrong reading or switching each computer's accounts, by computer: said on its own accounts only.
+    public Dictionary<string, string> AccountsProblems { get; } = [];
     /// The account being switched to, on its computer, while it is.
     public (string station, string account)? Switching { get; private set; }
 
-    /// Read every computer's accounts. `fresh` asks each computer to check the allowances again now.
+    /// Read every computer's accounts, each on its own. `fresh` asks each computer to check the allowances again.
     public void LoadAccounts(bool fresh)
     {
         // development only: pretend accounts (DevSamples.cs)
         if (DevSamples.Accounts() is { } dev) { Accounts = dev; Changed?.Invoke(); return; }
-        if (View?.Paired != true || AccountsLoading) return;
-        AccountsLoading = true;
-        Changed?.Invoke();
-        Task.Run(() =>
+        foreach (var c in View?.Stations ?? []) LoadAccounts(c.Id, fresh);
+    }
+
+    /// Read one computer's accounts, as the phone does: their names first, then how much of each is used. A full
+    /// read may give the names while the computer is still gathering usage: then its cache is read again after a
+    /// few seconds, without asking each provider again. A computer that never answers is said so on its own.
+    public void LoadAccounts(string station, bool fresh)
+    {
+        if (DevSamples.Accounts() is { } dev) { Accounts = dev; Changed?.Invoke(); return; }
+        if (View?.Paired != true || accountReads.ContainsKey(station) || Switching?.station == station) return;
+        AccountsProblems.Remove(station);
+        int[] cacheDelays = [2, 5, 10, 15];
+        void Fetch(bool namesOnly, int cacheAttempt)
         {
-            var got = Desk.Accounts(fresh);
-            ui.TryEnqueue(() =>
+            var read = Guid.NewGuid();
+            accountReads[station] = read;
+            Changed?.Invoke();
+            bool Mine() => accountReads.TryGetValue(station, out var r) && r == read;
+            // a computer on an old tower, or a lost connection, may answer after the screen has given up
+            _ = Task.Delay(TimeSpan.FromSeconds(namesOnly ? 12 : 15)).ContinueWith(_ => ui.TryEnqueue(() =>
             {
-                Accounts = got;
-                AccountsLoading = false;
+                if (!Mine()) return;
+                AccountsProblems[station] = namesOnly && cacheAttempt == 0 ? "The computer didn’t answer. Check its connection and try again." : "Usage didn’t arrive. Refresh to try again.";
+                accountReads.Remove(station);
+                Changed?.Invoke();
+            }));
+            Ask("This computer’s accounts could not be read.", () => Desk.ComputerAccounts(station, namesOnly, fresh && !namesOnly), (got, wrong) =>
+            {
+                if (!Mine()) return;
+                if (got != null)
+                {
+                    var waitingForUsage = (!namesOnly || cacheAttempt > 0) && got.CheckedAt == 0;
+                    if (!waitingForUsage || got.Accounts.Length > 0) Store(got);
+                    if (waitingForUsage)
+                    {
+                        if (cacheAttempt < cacheDelays.Length)
+                        {
+                            _ = Task.Delay(TimeSpan.FromSeconds(cacheDelays[cacheAttempt])).ContinueWith(_ => ui.TryEnqueue(() => { if (Mine()) Fetch(true, cacheAttempt + 1); }));
+                            return;
+                        }
+                        AccountsProblems[station] = got.Note ?? "Usage didn’t arrive. Refresh to try again.";
+                    }
+                    else if (namesOnly && cacheAttempt == 0 && (got.CheckedAt == 0 || fresh))
+                    {
+                        Fetch(false, 0);
+                        return;
+                    }
+                }
+                else if (wrong != null) AccountsProblems[station] = wrong;
+                accountReads.Remove(station);
                 Changed?.Invoke();
             });
-        });
+        }
+        Fetch(true, 0);
+    }
+
+    /// One computer's accounts as it said them, in place of what was known of it.
+    void Store(StationAccounts got)
+    {
+        Accounts = Accounts.Any(a => a.Station == got.Station) ? Accounts.Select(a => a.Station == got.Station ? got : a).ToArray() : [.. Accounts, got];
+        Changed?.Invoke();
     }
 
     /// Move one computer's sessions to another of its accounts. How is the computer's business.
     public void UseAccount(string station, AccountEntry a)
     {
         if (Switching != null || a.Live) return;
+        accountReads.Remove(station);
         Switching = (station, a.Id);
-        AccountsProblem = null;
+        AccountsProblems.Remove(station);
         Changed?.Invoke();
         Ask(Said.NotSwitched, () => Desk.UseAccount(station, a.Harness, a.Id), (now, wrong) =>
         {
             Switching = null;
-            AccountsProblem = wrong;
-            if (now != null) Accounts = Accounts.Select(s => s.Station == station ? now : s).ToArray();
+            // said on that computer's accounts only
+            if (wrong != null) AccountsProblems[station] = wrong;
+            if (now != null) Store(now); else LoadAccounts(station, false);
             Changed?.Invoke();
         });
     }

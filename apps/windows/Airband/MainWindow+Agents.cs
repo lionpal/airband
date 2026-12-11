@@ -365,11 +365,25 @@ public sealed partial class MainWindow
             var again = new MenuFlyoutItem { Text = back, Icon = new FontIcon { Glyph = glyph } };
             again.Click += (_, _) => bring(id);
             menu.Items.Add(again);
+            var remove = new MenuFlyoutItem { Text = "Remove", Icon = new FontIcon { Glyph = "\uE74D" } };
+            remove.Click += (_, _) => radio.Remove(id);
+            menu.Items.Add(remove);
             item.ContextFlyout = list == hiddenItem
                 ? Live(() => radio.Desk.HiddenAgentMenu(id) is { } hidden ? Actions.ChatMenu(hidden) : null)
                 : menu;
             list.MenuItems.Add(item);
         }
+        // at the foot of the list: forget every one in it, asked first
+        var hidden = list == hiddenItem;
+        var all = new NavigationViewItem { Content = new TextBlock { Text = "Remove all", Foreground = Palette.Brush(Palette.Ask), FontSize = 13 }, SelectsOnInvoked = false, Tag = "remove-all" };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(all, "Remove all");
+        all.Tapped += async (_, e) =>
+        {
+            e.Handled = true;
+            var sure = new ContentDialog { Title = hidden ? "Remove every hidden chat?" : "Remove every archived chat?", PrimaryButtonText = "Remove all", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
+            if (await Actions.Show(sure) == ContentDialogResult.Primary) radio.RemoveAll(hidden);
+        };
+        list.MenuItems.Add(all);
         return shape;
     }
 }

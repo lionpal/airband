@@ -66,6 +66,24 @@ sealed partial class Radio
     public void Hide(string agent, bool hidden) =>
         Tell(hidden ? "It was not hidden." : "It was not shown again.", () => Desk.HideAgent(agent, hidden));
 
+    /// Forget agents he put away or hid, for good: they leave his lists, and one his computer runs is ended.
+    /// Looking at one of them, he is taken back to everyone.
+    public void Remove(params string[] agents)
+    {
+        if (View?.Focus.Agent is { } only && agents.Contains(only)) Look();
+        Tell("It was not removed.", () => Desk.RemoveAgents(agents));
+    }
+
+    /// Forget every agent in the archived list, or the hidden one.
+    public void RemoveAll(bool hidden)
+    {
+        if (View?.Focus.Agent is { } only && (hidden ? View.Hidden.Select(a => a.Id) : View.Archived.Select(a => a.Id)).Contains(only)) Look();
+        Tell("They were not removed.", () => Desk.RemoveAllPutAway(hidden));
+    }
+
+    /// Stop what an agent is doing, at once: one click, never asked first.
+    public void Stop(string agent) => Tell("It did not stop.", () => Desk.StopAgent(agent));
+
     public void End(string id) => Ask<bool>("It did not end.", () => { Desk.EndAgent(id); return true; }, (done, wrong) =>
     {
         if (wrong != null) Problem?.Invoke(wrong);
