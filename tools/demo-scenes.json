@@ -97,8 +97,8 @@
       "text": "The weekly seller payout summary is built and verified against all 312 sellers ($46,600 total).\n\n- Checked fee calculations and payout dates against last week's ledger.\n- Rendered HTML and plain-text email previews.\n- All 48 payout unit tests pass.\n- Ready to run the staging migration when you say the word."
     },
     {
-      "id": "question-tap",
-      "title": "2. One-tap question card",
+      "id": "question-refunds",
+      "title": "2. One-tap question card (2 choices)",
       "agent": "demo-orders-refunds",
       "type": "question",
       "question": "Webhook retry bug is fixed. Refunds and apology emails for 14 double-charged orders ($1,246) are ready. Send now, or review first?",
@@ -110,36 +110,8 @@
       }
     },
     {
-      "id": "screenshot-markup",
-      "title": "3. Screenshot review + pink markup + voice reply",
-      "agent": "demo-catalog-page",
-      "type": "picture",
-      "picture": "before",
-      "kind": "report",
-      "text": "New mobile part page layout is built for brake-pad-7741. Screenshot attached.",
-      "on_reply": {
-        "delay": 2.0,
-        "picture": "after",
-        "kind": "report",
-        "text": "Fixed the overlap and made Add to Cart full-width with 16px padding. Updated screenshot attached."
-      }
-    },
-    {
-      "id": "voice-override",
-      "title": "4. Question card overridden by casual voice",
-      "agent": "demo-payouts-schedule",
-      "type": "question",
-      "question": "Build 184 is green on staging. Promote to production now, or wait until tomorrow's payout run?",
-      "choices": ["Promote now", "Wait till tomorrow"],
-      "on_reply": {
-        "delay": 1.6,
-        "kind": "report",
-        "text": "Got it — keeping build 184 on staging. Checking the CSV export fix now and will re-run the payout tests before asking again."
-      }
-    },
-    {
-      "id": "permission-allow",
-      "title": "5. Permission prompt (Allow / Deny)",
+      "id": "permission-migrate",
+      "title": "3. Permission prompt: staging migration (Allow / Deny)",
       "agent": "demo-payouts-schedule",
       "type": "permission",
       "what": "run `npm run migrate -- --env staging`",
@@ -156,8 +128,201 @@
       }
     },
     {
+      "id": "question-ui-placement",
+      "title": "4. Three-choice UI question (Above / Below / Both)",
+      "agent": "demo-catalog-page",
+      "type": "question",
+      "question": "Where should the fitment warning show on mobile: above the photo, below the price, or both? I'd pick above the photo.",
+      "choices": ["Above photo", "Below price", "Both"],
+      "on_reply": {
+        "delay": 1.6,
+        "kind": "report",
+        "text": "Updated the mobile layout ({answer}) and rebuilt the part page."
+      }
+    },
+    {
+      "id": "screenshot-markup",
+      "title": "5. Screenshot review + pink markup + voice reply",
+      "agent": "demo-catalog-page",
+      "type": "picture",
+      "picture": "before",
+      "kind": "report",
+      "text": "New mobile part page layout is built for brake-pad-7741. Screenshot attached.",
+      "on_reply": {
+        "delay": 2.0,
+        "picture": "after",
+        "kind": "report",
+        "text": "Fixed the overlap and made Add to Cart full-width with 16px padding. Updated screenshot attached."
+      }
+    },
+    {
+      "id": "permission-rebuild-index",
+      "title": "6. Permission prompt: rebuild search index script",
+      "agent": "demo-catalog-import",
+      "type": "permission",
+      "what": "run `./scripts/rebuild-parts-index.sh --full`",
+      "detail": "Rebuilds the local full-text parts index (~45 seconds, reads 14,200 SKUs).",
+      "on_allow": {
+        "delay": 1.8,
+        "kind": "report",
+        "text": "Rebuilt the parts index in 42s — 14,200 SKUs indexed, zero warnings."
+      },
+      "on_deny": {
+        "delay": 1.2,
+        "kind": "report",
+        "text": "Left the existing index untouched."
+      }
+    },
+    {
+      "id": "voice-override",
+      "title": "7. Question card overridden by casual voice",
+      "agent": "demo-payouts-schedule",
+      "type": "question",
+      "question": "Build 184 is green on staging. Promote to production now, or wait until tomorrow's payout run?",
+      "choices": ["Promote now", "Wait till tomorrow"],
+      "on_reply": {
+        "delay": 1.6,
+        "kind": "report",
+        "text": "Got it — keeping build 184 on staging. Checking the CSV export fix now and will re-run the payout tests before asking again."
+      }
+    },
+    {
+      "id": "question-git-land",
+      "title": "8. Question: uncommitted files from other sessions",
+      "agent": "demo-orders-refunds",
+      "type": "question",
+      "question": "Committed, not pushed: two other sessions left uncommitted changes in payments/. Land them together, or wait for their owners?",
+      "choices": ["Land them", "Wait for owners"],
+      "on_reply": {
+        "delay": 1.6,
+        "kind": "report",
+        "text": "Done ({answer}). Branch is clean and pushed to main."
+      }
+    },
+    {
+      "id": "permission-cleanup-rm",
+      "title": "9. Permission prompt: delete stale build cache (rm -rf)",
+      "agent": "demo-catalog-page",
+      "type": "permission",
+      "what": "run `rm -rf dist/old-snapshots build/cache`",
+      "detail": "Deletes 1.8 GB of stale Playwright snapshots and build cache.",
+      "on_allow": {
+        "delay": 1.4,
+        "kind": "report",
+        "text": "Removed 1.8 GB of stale snapshots and cache files."
+      },
+      "on_deny": {
+        "delay": 1.0,
+        "kind": "report",
+        "text": "Kept dist/old-snapshots and build/cache as they were."
+      }
+    },
+    {
+      "id": "multiselect-targets",
+      "title": "10. Multi-select question: release build targets",
+      "agent": "demo-payouts-schedule",
+      "type": "question",
+      "multiple": true,
+      "question": "Which targets should I build and verify for v2.14?",
+      "choices": ["iOS", "Mac", "Windows", "Android"],
+      "on_reply": {
+        "delay": 1.8,
+        "kind": "report",
+        "text": "Queued builds and checks for {answer}."
+      }
+    },
+    {
+      "id": "permission-playwright",
+      "title": "11. Permission prompt: Playwright browser suite",
+      "agent": "demo-catalog-page",
+      "type": "permission",
+      "what": "run `npx playwright test tests/checkout --workers=4`",
+      "detail": "Runs 84 end-to-end checkout and part-page browser tests on Workstation.",
+      "on_allow": {
+        "delay": 1.8,
+        "kind": "report",
+        "text": "All 84 checkout checks passed in 54s."
+      },
+      "on_deny": {
+        "delay": 1.0,
+        "kind": "report",
+        "text": "Skipped the browser suite for now."
+      }
+    },
+    {
+      "id": "question-restock-notices",
+      "title": "12. Three-choice batch action (supplier restock notices)",
+      "agent": "demo-logistics-rates",
+      "type": "question",
+      "question": "Nine supplier restock notices are drafted. Send all 9, just the 2 urgent ones, or hold for now?",
+      "choices": ["Send all 9", "Just the 2 urgent", "Hold"],
+      "on_reply": {
+        "delay": 1.6,
+        "kind": "report",
+        "text": "Got it ({answer}). Supplier queue updated with zero bounces."
+      }
+    },
+    {
+      "id": "question-low-stock-rule",
+      "title": "13. Two-choice product policy (low-stock threshold)",
+      "agent": "demo-logistics-rates",
+      "type": "question",
+      "question": "Low-stock alert works in dry run. Warn at 10 units left, or at 7 days of stock?",
+      "choices": ["10 units", "7 days"],
+      "on_reply": {
+        "delay": 1.5,
+        "kind": "report",
+        "text": "Alert threshold set to {answer}. First check runs at 08:00."
+      }
+    },
+    {
+      "id": "multiselect-followups",
+      "title": "14. Multi-select question: post-deploy follow-ups",
+      "agent": "demo-orders-refunds",
+      "type": "question",
+      "multiple": true,
+      "question": "Checkout fix is merged. Which follow-ups should I kick off?",
+      "choices": ["Run mobile screenshots", "Backfill yesterday's orders", "Notify #ops"],
+      "on_reply": {
+        "delay": 1.6,
+        "kind": "report",
+        "text": "Started: {answer}."
+      }
+    },
+    {
+      "id": "permission-deploy",
+      "title": "15. Permission prompt: deploy orders-api",
+      "agent": "demo-orders-refunds",
+      "type": "permission",
+      "what": "run `npm run deploy -- --service orders-api`",
+      "detail": "Deploys orders-api v2.14.1 with webhook retry fix to production.",
+      "on_allow": {
+        "delay": 1.8,
+        "kind": "report",
+        "text": "orders-api v2.14.1 is live. Health checks green across 3 instances."
+      },
+      "on_deny": {
+        "delay": 1.0,
+        "kind": "report",
+        "text": "Hold on production deploy — staying on staging."
+      }
+    },
+    {
+      "id": "question-studio-renders",
+      "title": "16. Spend approval question (Yes / No)",
+      "agent": "demo-catalog-import",
+      "type": "question",
+      "question": "Supplier catalog is missing photos for 18 brake kits. Spend ~$12 on high-res studio renders?",
+      "choices": ["Yes", "No"],
+      "on_reply": {
+        "delay": 1.6,
+        "kind": "report",
+        "text": "Understood ({answer}). Updated the catalog import queue."
+      }
+    },
+    {
       "id": "stalled-poke",
-      "title": "6. Stalled agent -> one-tap Poke",
+      "title": "17. Stalled agent -> one-tap Poke",
       "agent": "demo-logistics-rates",
       "type": "said",
       "kind": "stalled",
@@ -170,7 +335,7 @@
     },
     {
       "id": "terminal-takeover",
-      "title": "7. Terminal session -> reply & Take over",
+      "title": "18. Terminal session -> reply & Take over",
       "agent": "demo-catalog-import",
       "type": "said",
       "kind": "report",
@@ -183,7 +348,7 @@
     },
     {
       "id": "usage-limit",
-      "title": "8. Usage limit hit -> Switch account",
+      "title": "19. Usage limit hit -> Switch account",
       "agent": "demo-orders-refunds",
       "type": "stopped",
       "failure": "usage-limit",
@@ -192,7 +357,7 @@
     },
     {
       "id": "watchdog-rollup",
-      "title": "9. Scheduled autonomous watchdog rollup",
+      "title": "20. Scheduled autonomous watchdog rollup",
       "agent": "demo-ops-watchdog",
       "type": "said",
       "kind": "report",

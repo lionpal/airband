@@ -6,9 +6,11 @@ prints a direct pairing link for a dev phone, Mac, or Windows client, and feeds 
 events so you can film demos or try voice/markup flows with zero personal data on screen.
 
 Usage:
-    python3 tools/demo-replay.py                  # interactive: press Enter for each scene
-    python3 tools/demo-replay.py --auto           # auto-paced playback (every 4s)
-    python3 tools/demo-replay.py --bin ./airband  # point at a specific airband binary
+    python3 tools/demo-replay.py                          # interactive: press Enter for each scene
+    python3 tools/demo-replay.py --list                   # list all available scene ids
+    python3 tools/demo-replay.py --only permission-deploy # replay only selected scene id(s)
+    python3 tools/demo-replay.py --auto                   # auto-paced playback (every 4s)
+    python3 tools/demo-replay.py --bin ./airband          # point at a specific airband binary
 """
 import argparse, json, os, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time
 import urllib.error, urllib.parse, urllib.request, uuid, zlib
@@ -154,7 +156,11 @@ def run_permission_wait(base, token, agent_obj, scene, on_settled):
         "detail": scene.get("detail", ""),
     }
     if scene["type"] == "question":
-        body["question"] = {"text": scene["question"], "choices": scene["choices"], "multiple": False}
+        body["question"] = {
+            "text": scene["question"],
+            "choices": scene["choices"],
+            "multiple": bool(scene.get("multiple", False)),
+        }
     code, res = http_json("POST", f"{base}/v1/agent/permission", token, body)
     if code != 200 or not res.get("id"):
         if res.get("state") == "nobody":
@@ -168,7 +174,9 @@ def run_permission_wait(base, token, agent_obj, scene, on_settled):
         c, st = http_json("GET", f"{base}/v1/agent/permission/{req_id}?wait=15", token, timeout=25)
         state = st.get("state")
         if state in ("allow", "deny", "gone", "nobody"):
-            on_settled(state, st.get("message") or "")
+            picked = st.get("picked") or []
+            answer = ", ".join(picked) if picked else (st.get("message") or state)
+            on_settled(state, answer)
             return
         if c == 0:
             return
@@ -179,6 +187,8 @@ def main():
     parser.add_argument("--bin", dest="binary", help="Path to the airband executable.")
     parser.add_argument("--auto", action="store_true", help="Auto-advance scenes without waiting for Enter.")
     parser.add_argument("--delay", type=float, default=4.0, help="Seconds between scenes in --auto mode.")
+    parser.add_argument("--list", action="store_true", help="List all available scene ids and exit.")
+    parser.add_argument("--only", nargs="+", help="Replay only the named scene id(s).")
     parser.add_argument("--station", default="MacBook", help="Computer display name (default: MacBook).")
     parser.add_argument("--deliver", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -187,9 +197,23 @@ def main():
         handle_deliver_callback(args.deliver)
         return
 
-    binary = find_binary(args.binary)
     with open(SCENES_FILE, encoding="utf-8") as f:
         data = json.load(f)
+
+    if args.list:
+        for sc in data["scenes"]:
+            kind = "multi-select" if sc.get("multiple") else sc["type"]
+            print(f"  {sc['id']:26s} [{kind:12s}] {sc['title']}")
+        return
+
+    scenes = data["scenes"]
+    if args.only:
+        wanted = set(args.only)
+        scenes = [sc for sc in scenes if sc["id"] in wanted]
+        if not scenes:
+            sys.exit(f"No matching scene ids in {args.only}. Run with --list to see available ids.")
+
+    binary = find_binary(args.binary)
 
     work = tempfile.mkdtemp(prefix="airband-demo-")
     home = os.path.join(work, "home")
@@ -317,7 +341,7 @@ def main():
         if not args.auto:
             input("Pair your client, then press Enter to play Scene 1 (Ctrl+C to quit)...")
 
-        for scene in data["scenes"]:
+        for scene in scenes:
             ag = agent_payload(agents_by_id[scene["agent"]], inbox, proj)
             print(f"\n[{scene['title']}]", flush=True)
             if scene["type"] == "said":
@@ -330,15 +354,16 @@ def main():
                 post_event(base, own_token, ag, {"type": "picture", "path": shot_files[scene["picture"]], "shown": True})
                 post_event(base, own_token, ag, {"type": "said", "kind": scene.get("kind", "report"), "text": scene["text"]})
             elif scene["type"] in ("question", "permission"):
-                def settled(state, msg, sc=scene, ag_obj=ag):
-                    print(f"  <- Settled ({state}): {msg!r}", flush=True)
+                def settled(state, answer, sc=scene, ag_obj=ag):
+                    print(f"  <- Settled ({state}): {answer!r}", flush=True)
                     follow = sc.get("on_allow") if state == "allow" else sc.get("on_deny") if state == "deny" else sc.get("on_reply")
                     if not follow:
                         follow = sc.get("on_reply")
                     if follow:
                         post_event(base, own_token, ag_obj, {"type": "working"})
                         time.sleep(follow.get("delay", 1.5))
-                        post_event(base, own_token, ag_obj, {"type": "said", "kind": follow.get("kind", "report"), "text": follow["text"]})
+                        reply_text = follow["text"].replace("{answer}", answer or state)
+                        post_event(base, own_token, ag_obj, {"type": "said", "kind": follow.get("kind", "report"), "text": reply_text})
                 threading.Thread(target=run_permission_wait, args=(base, own_token, ag, scene, settled), daemon=True).start()
             elif scene["type"] == "stopped":
                 ev = {"type": "stopped", "ended": "failed", "why": scene["why"], "failure": scene["failure"]}
