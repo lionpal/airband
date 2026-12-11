@@ -2366,7 +2366,7 @@ fn an_agent_he_put_away_is_listed_apart_and_left_out_of_everything_but_its_own_c
     let view = desk.view();
     assert!(view.feed.iter().any(|m| m.id == "d1"));
     let menu = view.agent_menu.unwrap();
-    assert!(menu.archived && menu.items == [super::agent_menu::DeskMenuItem::Unarchive]);
+    assert!(menu.archived && menu.items == [super::agent_menu::DeskMenuItem::Unarchive, super::agent_menu::DeskMenuItem::Remove]);
 }
 
 /// Words whose tries have gone on a while: his line stays where it is in the chat, and how the tries go is
@@ -2812,7 +2812,7 @@ fn a_hidden_agent_opened_has_its_menu() {
     let menu = view.agent_menu.expect("no menu for a hidden agent opened");
     assert_eq!(Some(&menu), desk.hidden_agent_menu("backoffice login fix".into()).as_ref());
     assert_eq!(menu.agent, "backoffice login fix");
-    assert_eq!(menu.items, [super::agent_menu::DeskMenuItem::Show, super::agent_menu::DeskMenuItem::Archive]);
+    assert_eq!(menu.items, [super::agent_menu::DeskMenuItem::Show, super::agent_menu::DeskMenuItem::Archive, super::agent_menu::DeskMenuItem::Remove]);
 }
 
 /// Under each computer in Settings: how the phone reaches it, or how long it has not answered.
