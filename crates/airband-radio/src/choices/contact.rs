@@ -71,7 +71,8 @@ fn note_to(who: &Contact, from: ContactFrom) -> ContactNote {
     };
     match wanted {
         Some(wanted) => ContactNote { label: "Ask for another".into(), to: who.sms.clone(), body: format!("Hi {name}, I'd like airband to have {wanted} that isn't on the list: ") },
-        None => ContactNote { label: format!("Text {name}"), to: who.sms.clone(), body: format!("Hi {name}, ") },
+        // from Settings he says what he wants himself: the message opens empty
+        None => ContactNote { label: format!("Text {name}"), to: who.sms.clone(), body: String::new() },
     }
 }
 
@@ -98,6 +99,7 @@ mod tests {
         }
         let settings = note(ContactFrom::Settings).unwrap();
         assert_eq!(settings.label, format!("Text {}", who.name));
+        assert_eq!(settings.body, "", "the text from Settings opens with words already in it");
     }
 
     #[test]
@@ -107,7 +109,8 @@ mod tests {
         assert_eq!(both.text, note(ContactFrom::Settings).unwrap());
         let link = both.whatsapp.expect("the built-in catalogue gives a WhatsApp number");
         assert_eq!(link.label, format!("WhatsApp {}", who.name));
-        assert_eq!(Some(link.url), who.whatsapp_link(&both.text.body));
+        assert_eq!(Some(link.url.clone()), who.whatsapp_link(&both.text.body));
+        assert!(!link.url.contains("text="), "WhatsApp opens with words already in it: {}", link.url);
 
         let old: Contact = serde_json::from_str(r#"{"id": "d", "name": "Sam", "sms": "+15550100"}"#).unwrap();
         let only = ways_to(&old);
