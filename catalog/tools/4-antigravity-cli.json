@@ -64,6 +64,7 @@
     },
     "program": "agy",
     "home": ".gemini",
+    "titles": { "kind": "sqlite", "file": "antigravity-cli/conversation_summaries.db", "under": "home", "table": "conversation_summaries", "id": "conversation_id", "title": "title" },
     "logins": {
       "kept": [{ "kind": "credential", "service": "gemini", "account": "antigravity", "windows_target": "gemini:antigravity" }],
       "label": { "file": "", "credential": "gemini", "path": ["id_token_email"] }

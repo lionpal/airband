@@ -99,6 +99,7 @@
     },
     "home": ".codex",
     "home_env": "CODEX_HOME",
+    "titles": { "kind": "jsonl", "file": "session_index.jsonl", "under": "home", "id": "id", "title": "thread_name" },
     "logins": {
       "kept": [{ "kind": "file", "file": "auth.json", "under": "home" }],
       "sign_in": ["login"],

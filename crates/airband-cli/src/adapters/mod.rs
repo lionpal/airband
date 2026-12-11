@@ -24,6 +24,7 @@ pub(crate) mod mcp_servers;
 pub(crate) mod report;
 pub(crate) mod resets;
 pub(crate) mod socket;
+pub(crate) mod titles;
 pub(crate) mod words;
 mod tools;
 #[cfg(test)]
