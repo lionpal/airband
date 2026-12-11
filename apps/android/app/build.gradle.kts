@@ -85,6 +85,9 @@ android {
 
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
+// the core's records are values the app never changes: a screen drawn from one is drawn again only when it differs
+composeCompiler { stabilityConfigurationFiles.add(layout.projectDirectory.file("compose-stability.conf")) }
+
 dependencies {
     // how the core's Kotlin module calls into it
     implementation("net.java.dev.jna:jna:5.17.0@aar")
