@@ -108,6 +108,27 @@ pub(super) struct PickedAim {
 }
 
 impl State {
+    /// Words of his are in the making: in the box he types in, or said into the open microphone.
+    pub(super) fn composing(&self) -> bool {
+        self.began.is_some() || self.mic_shown() == MicState::Open
+    }
+    /// The agent his words go to when no message is picked: the one he is looking at, else, while words are in
+    /// the making, the last one he named. One answer for the card above the box ([`composer`]) and for where
+    /// they go ([`Desk::send`], [`Desk::talk`]), so they never disagree.
+    pub(super) fn named_agent(&self) -> Option<String> {
+        self.focus.agent.clone().or_else(|| self.kept.clone().filter(|_| self.composing()))
+    }
+    /// He is about to look elsewhere: while words are in the making, the one they were going to is kept for
+    /// them. With nothing in the making, nothing is kept.
+    pub(super) fn keep_named(&mut self) {
+        self.kept = if self.composing() { self.picked_agent().or_else(|| self.named_agent()) } else { None };
+    }
+    /// Nothing is in the making any more: nothing is kept for it.
+    pub(super) fn let_go_of_named(&mut self) {
+        if !self.composing() {
+            self.kept = None;
+        }
+    }
     /// The message he picked, or none: not yet answered.
     pub(super) fn set_picked(&mut self, message: Option<String>) {
         self.picked = message;
@@ -138,7 +159,9 @@ impl State {
         let id = self.picked.as_ref()?;
         let all = self.merged();
         let m = all.iter().find(|m| m.id == *id)?;
-        m.peer.as_ref().and_then(|p| p.writer.clone()).filter(|w| self.with_agent(w).is_some()).or_else(|| m.agent.clone().filter(|a| !a.is_empty()))
+        // a line between agents: its writer, by the id its own computer gave, else as its header names it
+        let writer = m.peer.as_ref().and_then(|p| p.writer.clone().or_else(|| m.writer.agent.clone()));
+        writer.filter(|w| self.with_agent(w).is_some()).or_else(|| m.agent.clone().filter(|a| !a.is_empty()))
     }
     /// He answered this message another way (a button, his words to it) or let it go: it stays picked, and what
     /// he sends next goes to its agent.
@@ -175,10 +198,16 @@ fn agent_here(state: &State, m: &ChatMessage) -> bool {
 pub(super) fn composer(state: &State, all: &[ChatMessage], rooms: &[DeskRoom], listed: &[DeskRoom], agents: &[&ChatAgent], on: DeviceKind) -> DeskComposer {
     // a message he picked that is no longer in the chat, or whose agent ended or was put away, is not picked
     let picked = state.picked.as_ref().and_then(|id| all.iter().find(|m| m.id == *id)).filter(|m| agent_here(state, m));
-    let looking = state.focus.agent.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id));
+    let named = state.named_agent();
+    let looking = named.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id));
     let (agent, to) = match picked {
-        // who said it, by what it is called now
-        Some(m) => (m.agent.clone().filter(|a| !a.is_empty()), Some(m.from.clone())),
+        // who said it, by what it is called now: the same agent his words go to (`picked_agent`), the writer of a
+        // message between agents too
+        Some(m) => {
+            let id = state.picked_agent();
+            let name = id.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)).map(|a| a.callsign.clone());
+            (id, name.or_else(|| Some(m.writer.name.clone()).filter(|n| !n.is_empty())).or_else(|| Some(m.from.clone())))
+        }
         None => (looking.map(|a| a.id.clone()), looking.map(|a| a.callsign.clone())),
     };
     let team = state.focus.room.as_ref().and_then(|r| rooms.iter().find(|x| x.id == *r));
