@@ -172,7 +172,8 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 .r.speaking p b.said { opacity: 1; }
 .me { align-self: flex-end; max-width: 84%; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; padding-right: 2px; }
 .me small { font-size: 10.5px; font-weight: 600; color: var(--quiet); }
-.me small.read { color: var(--signal); font-weight: 500; animation: pop 0.3s ease-out; }
+.me small.read { color: var(--signal); font-weight: 500; display: inline-flex; align-items: center; gap: 4px; animation: pop 0.3s ease-out; }
+.me small.read i { width: 11px; height: 11px; border-radius: 50%; background: var(--signal); color: var(--ground); display: inline-grid; place-items: center; font-style: normal; font-size: 8px; font-weight: 800; }
 .me small .bd { margin: 0 4px 0 3px; vertical-align: -3px; }
 .me p { margin: 0; background: var(--ink); color: var(--ground); border-radius: 17px 17px 5px 17px; padding: 8px 13px; font-size: 14px; line-height: 1.3; font-weight: 500; transform-origin: bottom right; animation: pop 0.32s cubic-bezier(0.2, 1.4, 0.4, 1); }
 @keyframes pop { from { transform: scale(0.5); opacity: 0; } to { transform: none; opacity: 1; } }
@@ -181,9 +182,12 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 .q.answered p { color: var(--soft); font-weight: 500; font-size: 14.5px; }
 .q .answers, .q .shots { max-height: 90px; transition: max-height 0.35s ease, opacity 0.25s, margin 0.35s; }
 .q.answered .answers, .q.answered .shots { max-height: 0; opacity: 0; margin-top: -10px; overflow: hidden; }
+.q.answered .qtools { display: none; }
 .q { box-shadow: inset 0 0 0 1px var(--ask-edge); background: var(--card); border-radius: 22px; padding: 14px 14px 13px; display: flex; flex-direction: column; gap: 10px; }
 .q.picked { box-shadow: inset 0 0 0 2px var(--ink); }
 .q small { display: flex; align-items: center; gap: 7px; font-size: 11px; font-weight: 600; color: var(--quiet); transition: color 0.2s; }
+.q .qtools { margin-left: auto; display: flex; align-items: center; gap: 5px; }
+.q .qtools span { width: 22px; height: 22px; border-radius: 50%; background: var(--raised); color: var(--soft); display: grid; place-items: center; }
 /* it is comms: a question is said, not posted. While it is being said, bars move by its name and the words light up as they are spoken. */
 .eq { display: none; align-items: flex-end; gap: 2px; height: 11px; }
 .speaking .eq { display: inline-flex; }
@@ -203,12 +207,12 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 .q .shots { display: flex; gap: 8px; }
 .q .shot.b::before { top: 22px; box-shadow: none; }
 .q .shot::after { content: ""; position: absolute; left: 7px; right: 7px; bottom: 8px; height: 10px; border-radius: 5px; background: var(--signal); }
-.answers { display: flex; gap: 7px; }
-.a { flex: 1; min-height: 42px; border-radius: 13px; background: var(--raised); display: flex; align-items: center; justify-content: center; font-size: 13.5px; font-weight: 600; transition: transform 0.12s, filter 0.12s; }
+.answers { display: flex; gap: 5px; }
+.a { flex: 1; min-height: 40px; padding: 3px 5px; border-radius: 13px; background: var(--raised); display: flex; align-items: center; justify-content: center; text-align: center; font-size: 12px; font-weight: 600; line-height: 1.15; transition: transform 0.16s, filter 0.12s, background 0.16s, color 0.16s, opacity 0.2s; }
 .a.rec { background: var(--signal); color: var(--ground); }
-.a.yolo { flex: none; width: 42px; font-size: 9.5px; font-weight: 800; letter-spacing: 0.08em; line-height: 1.1; text-align: center; }
+.a.sq { flex: none; width: 36px; padding: 0; }
+.a.yolo { flex: none; width: 36px; padding: 0; font-size: 9px; font-weight: 800; letter-spacing: 0.05em; line-height: 1.05; text-align: center; }
 .a.down { transform: scale(0.94); filter: brightness(1.5); }
-.a { transition: transform 0.16s, filter 0.12s, background 0.16s, color 0.16s, opacity 0.2s; }
 .a.chosen { background: var(--ink); color: var(--ground); transform: scale(1.05); }
 .a.passed { opacity: 0.22; }
 .term.hit { animation: hit 0.75s ease-out; }
@@ -261,17 +265,19 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 @keyframes ring { from { transform: scale(0.85); opacity: 0.7; } to { transform: scale(1.35); opacity: 0; } }
 /* recording, as in the app: a slow turning rainbow rises behind the bottom of the screen, the talk button becomes
    send, and the two beside it become cancel and attach */
-.wash { position: absolute; left: 0; right: 0; bottom: 0; height: 250px; z-index: 2; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity 0.35s; -webkit-mask-image: linear-gradient(to top, #000 15%, transparent); mask-image: linear-gradient(to top, #000 15%, transparent); }
-.wash::before { content: ""; position: absolute; left: 50%; top: 70%; width: 600px; height: 600px; margin: -300px 0 0 -300px; background: conic-gradient(#5C8CFF, #B366FF, #FF619E, #FF9E4D, #52DBB8, #5C8CFF); filter: blur(30px); opacity: 0.85; animation: turn 9s linear infinite; }
+.wash { position: absolute; left: 0; right: 0; bottom: 0; height: 245px; z-index: 2; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity 0.35s; -webkit-mask-image: linear-gradient(to top, #000 10%, rgba(0, 0, 0, 0.45) 55%, transparent); mask-image: linear-gradient(to top, #000 10%, rgba(0, 0, 0, 0.45) 55%, transparent); }
+.wash::before { content: ""; position: absolute; left: 50%; top: 75%; width: 600px; height: 600px; margin: -300px 0 0 -300px; background: conic-gradient(#5C8CFF, #B366FF, #FF619E, #FF9E4D, #52DBB8, #5C8CFF); filter: blur(34px); opacity: 0.62; animation: turn 9s linear infinite; }
 @keyframes turn { to { transform: rotate(1turn); } }
 .phone.rec .wash { opacity: 1; }
+.phone.rec .mic { box-shadow: 0 0 0 7px rgba(61, 220, 151, 0.24); }
+.phone.rec #quickbtn { background: #EAEAE6; color: var(--ground); }
 .phone.rec .mic::before, .phone.rec .mic::after { display: none; }
 .mic .send, .round .rec { display: none; }
 .phone.rec .mic > svg:not(.send), .phone.rec #quickbtn > svg:not(.rec), .phone.rec .spk > svg:not(.rec) { display: none; }
 .phone.rec .mic .send, .phone.rec .round .rec, .phone.rec .spk .rec { display: block; }
 .spk .rec { display: none; }
-.phone.rec .spk { width: 44px; height: 44px; margin: 0 13px; background: var(--field); color: var(--ink); }
-.heard small.to { opacity: 1; }
+.phone.rec .spk { width: 44px; height: 44px; margin: 0 13px; background: rgba(34, 36, 38, 0.85); color: var(--ink); }
+.heard small.to { opacity: 1; padding: 3px 10px; border-radius: 999px; background: rgba(28, 30, 32, 0.86); color: var(--soft); }
 .tap { position: absolute; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(244, 244, 240, 0.35); opacity: 0; pointer-events: none; }
 .tap.go { animation: tap 0.55s ease-out; }
 @keyframes tap { from { transform: scale(0.3); opacity: 0.9; } to { transform: scale(1.5); opacity: 0; } }
@@ -962,10 +968,13 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   const LINK = (label) => '<div class="link">' + label + '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M9 7h8v8"/></svg></div>';
   const row = (a, text, step, quiet, pic, link) => post("r" + (step ? " step" : ""), "<small>" + badge(a.name) + a.short + ON(a) + EQ + "</small><p>" + words(text) + "</p>" + (pic ? PIC : "") + (link ? LINK(link) : ""), quiet);
   const mine = (text, to) => { const a = to && agents.find((x) => x.short === to); return post("me", (to ? "<small>to " + (a ? badge(a.name) : "") + to + (a ? ON(a) : "") + "</small>" : "") + "<p>" + text + "</p>"); };
+  const QTOOLS = '<span class="qtools"><span><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></span><span><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></span></span>';
+  const QMIC = '<div class="a sq"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div>';
+  const QKB = '<div class="a sq"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M12 10h.01M17 10h.01M8 14h8"/></svg></div>';
   function card(a) {
     const q = asks[a.id];
-    a.card = post("q", "<small>" + badge(a.name) + a.short + ON(a) + EQ + "</small>" + (q.shot ? '<div class="shots"><div class="shot"></div><div class="shot b"></div></div>' : "") + "<p>" + words(q.say) + '</p><div class="answers">' +
-      q.options.map((o, i) => '<div class="a' + (i === q.rec ? " rec" : "") + '">' + o + "</div>").join("") + '<div class="a yolo">YO<br>LO</div></div>');
+    a.card = post("q", "<small>" + badge(a.name) + a.short + ON(a) + EQ + QTOOLS + "</small>" + (q.shot ? '<div class="shots"><div class="shot"></div><div class="shot b"></div></div>' : "") + "<p>" + words(q.say) + '</p><div class="answers">' +
+      q.options.map((o, i) => '<div class="a' + (i === q.rec ? " rec" : "") + '">' + o + "</div>").join("") + QMIC + QKB + '<div class="a yolo">YO<br>LO</div></div>');
     counts();
     return a.card;
   }
@@ -1082,7 +1091,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     await fly(a, false, "#F4F4F0", true);
     a.el.classList.remove("hit"); void a.el.offsetWidth; a.el.classList.add("hit");
     // as in the app: under his line, once the agent has taken it in
-    if (said) said.insertAdjacentHTML("beforeend", '<small class="read">✓ read</small>');
+    if (said) said.insertAdjacentHTML("beforeend", '<small class="read"><i>✓</i>read</small>');
     a.el.classList.remove("waiting");
     const typed = line(a, "› ", "you cursor");
     for (let i = 1; i <= shown.length; i += 2) { typed.textContent = "› " + shown.slice(0, i); await wait(16); }
