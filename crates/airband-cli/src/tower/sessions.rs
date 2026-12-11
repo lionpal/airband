@@ -264,6 +264,29 @@ impl Inner {
             }
         }
     }
+    /// The title its tool made for an agent by itself: it is called by it, when it is free, if it is called by a
+    /// number or by the title its tool made before; never in place of a name he gave it, in its tool or from his
+    /// phone. Kept as the agent's latest made title either way. True when it was renamed.
+    pub(super) fn take_made_title(&mut self, id: &str, title: &str) -> bool {
+        let Some(s) = self.find(id) else { return false };
+        if s.agent.title.is_some() || self.given.contains_key(&AgentId::new(id)) {
+            return false;
+        }
+        let Some(team_name) = self.team_name(&s.team).map(String::from) else { return false };
+        let Some(want) = titled(&team_name, &s.agent, title) else { return false };
+        let same = |a: &Callsign, b: &Callsign| a.project == b.project && a.number == b.number;
+        let before = s.agent.meta.get(airband_core::agent::MADE_TITLE).and_then(serde_json::Value::as_str).and_then(|t| titled(&team_name, &s.agent, t));
+        let renamable = !same(&s.callsign, &want) && (!s.callsign.named || before.is_some_and(|b| same(&b, &s.callsign)));
+        if let Some(s) = self.session(id) {
+            s.agent.meta.insert(airband_core::agent::MADE_TITLE.into(), title.into());
+        }
+        if renamable && self.callsign_free(&want, Some(id)) {
+            self.rename(id, want);
+            return true;
+        }
+        false
+    }
+
     /// An agent reported in. A new one is given a callsign; a known one has what it reported about itself
     /// brought up to date, and takes the name he gave its session if that is new. Returns its callsign, or
     /// nothing for one no team can be found or made for: a team is called by the name the agent was started
@@ -317,16 +340,8 @@ impl Inner {
                 }
         } else if let Some(want) = wanted.filter(|c| self.callsign_free(c, Some(&agent.id))) {
             self.rename(&agent.id, want);
-        } else if let Some(want) = made.filter(|c| self.callsign_free(c, Some(&agent.id))) {
-            // called by a number, or by the title its tool made before: never by a name he gave it
-            let same = |a: &Callsign, b: &Callsign| a.project == b.project && a.number == b.number;
-            let renamable = self.find(&agent.id).is_some_and(|s| {
-                let before = made_of(&s.agent).and_then(|t| titled(&team_name, &s.agent, &t));
-                !same(&s.callsign, &want) && (!s.callsign.named || before.is_some_and(|b| same(&b, &s.callsign)))
-            });
-            if renamable {
-                self.rename(&agent.id, want);
-            }
+        } else if let Some(title) = made_of(agent).filter(|_| made.is_some()) {
+            self.take_made_title(&agent.id, &title);
         }
         // one first heard of from its tool's list of open sessions comes without the name it was started
         // under; its own first report has it, and it goes to the team of that name

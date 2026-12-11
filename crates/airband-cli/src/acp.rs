@@ -545,6 +545,14 @@ fn on_update(update: &Value, said: &mut Words, me: &Agent) {
                 post(me, Event::Activity { text: airband_core::prose::clip(&doing, crate::tower::DOING_LONGEST) });
             }
         }
+        // the title the tool made for the session by itself: the chat is called by it until he names it
+        Some("session_info_update") => {
+            if let Some(title) = update["title"].as_str().map(str::trim).filter(|t| !t.is_empty()) {
+                let mut titled = me.clone();
+                titled.meta.insert(airband_core::agent::MADE_TITLE.into(), title.into());
+                post(&titled, Event::Checkin);
+            }
+        }
         // what the session takes as a command, in the tool's own words: it lists them as the session opens and
         // again when they change
         Some("available_commands_update") => post(me, Event::Commands { list: listed(&update["availableCommands"]) }),

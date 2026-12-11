@@ -44,6 +44,23 @@ pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), Refused> {
         crate::lock::held(&app.events_taken).forget(&id);
         return Err(why);
     }
+    // at the end of a turn, the title its tool made for the session by itself, where its row says it keeps them
+    if let Some(agent) = ended.clone() {
+        let found = {
+            let inner = app.read();
+            inner.find(&agent).map(|s| (s.agent.harness.clone(), inner.kept_held(&agent).and_then(|k| k.session).unwrap_or_else(|| agent.clone())))
+        };
+        if let Some((harness, session)) = found.filter(|(h, _)| crate::adapters::tool_row(h).is_some_and(|t| t.said(airband_core::catalog::ToolKey::Titles).is_some())) {
+            let app2 = app.clone();
+            app.tasks.now("the title its tool made", async move {
+                let Ok(Some(title)) = tokio::task::spawn_blocking(move || crate::adapters::titles::made(&harness, &session)).await else { return };
+                let mut inner = app2.change();
+                if inner.take_made_title(&agent, &title) {
+                    inner.tell();
+                }
+            });
+        }
+    }
     // With a phone that can be woken and nobody reading the chat, what it said is read now: whether it
     // deserves a notification is not known until then. With a radio reading, that radio's own request
     // has it read.

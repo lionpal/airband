@@ -212,6 +212,19 @@ fn choice_name(row: &RowSetting, value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every tool's permissions can be set as a default for its new chats, up to the widest (bypass, full access,
+    /// skip permissions): its row lists them, as a tool that says its own settings says them only once a chat of
+    /// it runs, and some never do.
+    #[test]
+    fn every_tools_permissions_can_be_set_as_a_default_up_to_the_widest() {
+        for tool in &airband_core::catalog::current().tools {
+            for row in tool.settings.iter().filter(|r| r.role == Role::Access) {
+                assert!(!row.choices.is_empty(), "{}: its {} lists no choices", tool.id, row.id);
+                assert!(!row.widest.is_empty() && row.widest.iter().all(|w| row.choices.iter().any(|c| &c.id == w)), "{}: its widest is not among its choices", tool.id);
+            }
+        }
+    }
     use airband_core::defaults::{DefaultValue, Stamp};
 
     fn cfg() -> config::Config {

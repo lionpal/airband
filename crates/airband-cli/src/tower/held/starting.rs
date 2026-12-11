@@ -92,9 +92,17 @@ pub(super) fn holder_run(cfg: &config::Config, me: std::path::PathBuf, sock: &st
             let session: Vec<String> = if fresh { new } else { resume }.iter().map(&mut fill).collect();
             argv.into_iter().chain(session).collect()
         }
-        config::Held::Acp { program, mode } => {
-            // the mode it ran in when he took it over, else the one its launcher opens its agents in
-            if let Some(mode) = kept.mode.as_ref().or(mode.as_ref()) {
+        config::Held::Acp { program, mode, with_mode, with_mode_env } => {
+            // the mode it ran in when he took it over, else the one its launcher opens its agents in: one its program
+            // takes only as it starts is passed so, on its command line or in its environment, and never asked of
+            // the agent
+            let mode = kept.mode.as_ref().or(mode.as_ref());
+            let starts_with = mode.and_then(|m| with_mode.get(m));
+            let starts_in = mode.and_then(|m| with_mode_env.get(m));
+            if let Some(env) = starts_in {
+                holder.set.extend(env.iter().map(|(k, v)| (k.clone(), v.clone())));
+            }
+            if let (Some(mode), None, None) = (mode, starts_with, starts_in) {
                 holder.arg("--mode").arg(mode);
             }
             // set by its holder from what the agent itself lists, or it does not start
@@ -108,7 +116,7 @@ pub(super) fn holder_run(cfg: &config::Config, me: std::path::PathBuf, sock: &st
                 // carried on by what the agent's own tool calls its session, or not at all
                 holder.arg("--session").arg(kept.session.as_ref().ok_or("the tower does not know what its session was called")?);
             }
-            program.clone()
+            program.iter().chain(starts_with.into_iter().flatten()).cloned().collect()
         }
     };
     holder.arg("--");

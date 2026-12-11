@@ -10,7 +10,13 @@
         "program": [
           "opencode",
           "acp"
-        ]
+        ],
+        "with_mode_env": {
+          "default": {},
+          "allow-all": {
+            "OPENCODE_CONFIG_CONTENT": "{\"permission\":\"allow\"}"
+          }
+        }
       },
       "in_terminal": {
         "argv": [
@@ -107,6 +113,18 @@
       "role": "plan",
       "name": "Agent",
       "acp": "mode"
+    },
+    {
+      "id": "permissions",
+      "role": "access",
+      "name": "Permissions",
+      "choices": [
+        { "id": "default", "name": "Ask first" },
+        { "id": "allow-all", "name": "Allow everything" }
+      ],
+      "widest": ["allow-all"],
+      "not_live": ["default", "allow-all"],
+      "usual": "default"
     }
   ]
 }
