@@ -412,6 +412,10 @@ pub(crate) struct State {
     /// When he began the words in the box he types in, and the agent's message to him that was the newest then
     /// ([`began`]). Nothing while the box is empty.
     began: Option<Began>,
+    /// The agent he last named while words of his were in the making (in the box, or said into the open
+    /// microphone), by id, once he looked away from it: they still go to it, and the card above the box says so
+    /// ([`State::named_agent`]). Let go of once nothing is in the making.
+    kept: Option<String>,
     /// A screen that chooses things is open ([`Desk::settings_open`]).
     settings: bool,
     /// When a newer catalogue was last asked for.

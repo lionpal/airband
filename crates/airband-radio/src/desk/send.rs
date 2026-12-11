@@ -145,6 +145,8 @@ impl Desk {
     /// A message that names a command of the agent's that runs only at its computer is not sent: there it would
     /// be read as words. It is put back, and the list above the box says why and offers to take the agent over.
     pub fn send(&self, text: String, re: Option<String>, room: Option<String>, agent: Option<String>) -> Option<String> {
+        // where the card above the box says, when the app names nobody (he went back to everyone's)
+        let agent = agent.or_else(|| self.shared.state.lock().unwrap().named_agent());
         let to = {
             let state = self.shared.state.lock().unwrap();
             match &re {
@@ -166,7 +168,9 @@ impl Desk {
                     (aim.re, aim.agent.or(agent))
                 }
             };
-            (re, agent, used, state.take_began())
+            let began = state.take_began();
+            state.let_go_of_named();
+            (re, agent, used, began)
         };
         let back = deliver_his(&self.shared, text, re, room, agent, None, began.as_ref().and_then(|b| b.last_to_him.clone()));
         // put back in the box: still begun when it was, and the message he picked still to be answered
@@ -370,7 +374,7 @@ fn route(shared: &Arc<Shared>, text: String, pasted: Option<&str>, label: Option
         // a message he picked that an agent on one computer wrote to an agent on another: his answer is for its
         // writer, addressed to it by id on the computer that has it. Either computer's copy of the line may be the
         // one he picked, and only the writer's computer can place words for it
-        let writer = re.as_ref().and_then(|id| state.merged().iter().find(|m| m.id == *id).and_then(|m| m.peer.as_ref()?.writer.clone())).filter(|w| state.with_agent(w).is_some());
+        let writer = re.as_ref().and_then(|id| state.merged().iter().find(|m| m.id == *id).and_then(|m| m.peer.as_ref().and_then(|p| p.writer.clone().or_else(|| m.writer.agent.clone())))).filter(|w| state.with_agent(w).is_some());
         let (re, agent) = match writer {
             Some(writer) => (None, Some(writer)),
             None => (re, agent),
