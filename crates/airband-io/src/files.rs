@@ -422,6 +422,11 @@ pub fn make_folder(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)
 }
 
+/// Open an existing file for reading.
+pub fn for_reading(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(path)
+}
+
 /// A file for another program to write to as it goes (a server's log), made empty.
 pub fn for_writing(path: &Path) -> std::io::Result<std::fs::File> {
     std::fs::File::create(path)

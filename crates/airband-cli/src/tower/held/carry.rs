@@ -407,6 +407,15 @@ pub(super) async fn carry_over(app: &Arc<App>, plan: &Plan, carrier: Arc<dyn Car
     // records do not say: never left ended for want of them
     let ran = if pid.is_none() { ran.unsaid_as_unset() } else { ran };
     let carried = carried_as(&app.cfg().launchers, launcher, &ran).map_err(|why| TakeOverFailed::NotInMode { why: why.said() })?;
+    #[cfg(windows)]
+    if session.agent.harness == crate::adapters::AGY_HARNESS && let Some(pid) = pid {
+        if crate::adapters::agy_owner(id) != Some(*pid) {
+            return Err(TakeOverFailed::NoProcess);
+        }
+        if !app.read().find(id).is_some_and(|s| s.waiting) {
+            return Err(TakeOverFailed::Busy);
+        }
+    }
     // ending it signs it off: written down first is the team it goes back to, by whoever put it there
     app.change().put(id, &session.team, session.moved.unwrap_or(Mover::Tower));
     // ask it to end, and wait for it to be gone: two processes must never run one session, so the one the
