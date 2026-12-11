@@ -104,7 +104,7 @@ private struct AccountsState: View {
     let station: String
 
     var body: some View {
-        if let problem = model.accountReadProblems[station] ?? model.accountsProblem {
+        if let problem = model.accountReadProblems[station] ?? model.accountsProblem[station] {
             Section { Text(problem).foregroundStyle(.red) }
         }
         if model.accountReads[station] != nil {

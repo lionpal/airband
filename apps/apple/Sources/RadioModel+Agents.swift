@@ -512,10 +512,10 @@ extension RadioModel {
         accountReads[station] = nil
         accountReadProblems[station] = nil
         switching = Switching(station: station, account: a.id)
-        accountsProblem = nil
+        accountsProblem[station] = nil
         ask("It did not switch.", { try self.desk.useAccount(station: station, harness: a.harness, id: a.id) }) { now, wrong in
             self.switching = nil
-            self.accountsProblem = wrong
+            self.accountsProblem[station] = wrong
             if let now { self.storeAccounts(now) } else { self.loadAccounts(station: station, fresh: false) }
         }
     }
