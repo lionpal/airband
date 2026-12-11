@@ -169,6 +169,7 @@ pub(crate) fn press(screen: &Screen, key: &str, times: usize) -> Result<(), Stri
 /// (`airband_core::catalog::ToolKey::TerminalInput`).
 #[derive(Debug, Default, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) struct Input {
     /// The start of its last line while its input is open.
     ready: Vec<String>,
@@ -187,6 +188,7 @@ pub(crate) fn input_of(tool: &str) -> Option<Input> {
 /// it shows while open, between two rules of `─`, with the input's line between them empty or showing what the
 /// row says an empty one shows. Err says why not, with the lines it saw, so a tool that rewords its screen is
 /// noticed in the log; nothing is typed then.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn input_open(lines: &[String], input: &Input) -> Result<(), String> {
     let saw = |why: &str, at: usize| format!("{why} (its screen ends: {:?})", lines[at.saturating_sub(3)..=at].iter().map(|l| l.trim()).collect::<Vec<_>>());
     let footer = lines.iter().rposition(|l| !l.trim().is_empty()).ok_or("its chat input is not open")?;
