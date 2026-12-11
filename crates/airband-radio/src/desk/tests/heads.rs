@@ -202,3 +202,20 @@ fn an_agent_long_gone_is_headed_by_the_badge_its_line_carries() {
     let m = looked(&desk, None, None).feed.into_iter().find(|m| m.id == "ask").unwrap();
     assert_eq!((m.writer.badge.as_str(), m.writer.colour), ("", None));
 }
+
+/// He taps a message one agent wrote to another, as he taps any agent's: the card above the box names its
+/// writer, and that is whom his words go to. Shown in the reader's chat, it is still the writer's.
+#[test]
+fn picking_a_line_between_agents_aims_at_its_writer_on_the_card_and_in_what_he_sends() {
+    let answered = wire("back", "win · web one → mini · shop one", None, Some(serde_json::json!({ "thread": "th", "agent": "shop one", "writer": end("win", "web one", Some("web one"), false), "reader": end("mini", "shop one", Some("shop one"), true) })));
+    let desk = coloured(vec![station("mini", 1, &[("shop one", "shop")], vec![answered]), station("win", 2, &[("web one", "web")], Vec::new())]);
+    desk.pick(Some("back".into()));
+    let card = looked(&desk, None, None).composer;
+    assert_eq!((card.agent.as_deref(), card.to.as_deref()), (Some("web one"), Some("web one")), "the card names the reader, not the writer");
+    assert_eq!(desk.shared.state.lock().unwrap().picked_agent().as_deref(), Some("web one"), "his words go to someone else than the card says");
+    // and what he sends goes to the writer, on the computer that has it
+    assert!(desk.send("yes, go on".into(), None, None, None).is_none(), "it was not taken");
+    let unsent = |i: usize| desk.shared.state.lock().unwrap().computers[i].radio.unsent();
+    let went: Vec<_> = unsent(1).into_iter().chain(unsent(0)).map(|o| o.to).collect();
+    assert_eq!(went, vec![vec!["web one".to_string()]], "his words did not go to the writer");
+}

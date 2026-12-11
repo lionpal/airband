@@ -26,7 +26,7 @@ pub(crate) mod resets;
 pub(crate) mod socket;
 pub(crate) mod titles;
 pub(crate) mod words;
-mod tools;
+pub(crate) mod tools;
 #[cfg(test)]
 mod golden;
 #[cfg(test)]

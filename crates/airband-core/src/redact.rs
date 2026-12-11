@@ -56,10 +56,12 @@ pub fn holds_secret(text: &str) -> bool {
     redact(text) != text || text.lines().any(assigns_secret)
 }
 
+/// Words in a value that say it stands in for a secret and is not one.
+const PLACEHOLDERS: [&str; 9] = ["<", "${", "{{", "xxx", "***", "your", "example", "changeme", "redacted"];
+
 /// One line that sets a value for a name that says it is a secret, the value real-looking.
 fn assigns_secret(line: &str) -> bool {
     const NAMES: [&str; 9] = ["password", "passwd", "secret", "api_key", "apikey", "api-key", "access_key", "private_key", "token"];
-    const PLACEHOLDERS: [&str; 9] = ["<", "${", "{{", "xxx", "***", "your", "example", "changeme", "redacted"];
     let lower = line.to_lowercase();
     if let Some(at) = lower.find("bearer ") {
         let value = line[at + 7..].trim().trim_matches(|c| c == '"' || c == '\'');
@@ -80,13 +82,30 @@ fn assigns_secret(line: &str) -> bool {
             let start = line.len() - rest.len();
             let value = line[start..].trim().trim_start_matches(['"', '\'', '`']);
             let value: String = value.chars().take_while(|c| !c.is_whitespace() && !matches!(c, '"' | '\'' | '`' | ',' | ';')).collect();
-            let low = value.to_lowercase();
-            if value.len() >= 12 && value.chars().any(|c| c.is_ascii_digit()) && value.chars().any(char::is_alphabetic) && !PLACEHOLDERS.iter().any(|p| low.contains(p)) {
+            if real_looking(&value, name) {
                 return true;
             }
         }
     }
     false
+}
+
+/// Whether a value set for a secret's name looks like a real one, leaning to yes: a missed secret is published
+/// with memory, while a file wrongly held back is only said. Never a placeholder, nor where a secret is read from
+/// (`process.env.X`, `os.environ[...]`, `$X`, `%X%`). Real-looking: letters and digits, 12 characters at least,
+/// or 8 for a name that says password or secret; or 16 at least of mixed case or with symbols, with no digit.
+fn real_looking(value: &str, name: &str) -> bool {
+    const READ_FROM: [&str; 6] = ["process.env", "os.environ", "env.", "env[", "getenv", "$"];
+    let low = value.to_lowercase();
+    if PLACEHOLDERS.iter().any(|p| low.contains(p)) || READ_FROM.iter().any(|r| low.starts_with(r)) || (value.starts_with('%') && value.ends_with('%')) {
+        return false;
+    }
+    let n = value.chars().count();
+    let (digit, letter) = (value.chars().any(|c| c.is_ascii_digit()), value.chars().any(char::is_alphabetic));
+    let mixed = value.chars().any(char::is_uppercase) && value.chars().any(char::is_lowercase);
+    let symbol = value.chars().any(|c| c.is_ascii_punctuation());
+    let least = if ["password", "passwd", "secret"].contains(&name) { 8 } else { 12 };
+    (digit && letter && n >= least) || (letter && n >= 16 && (mixed || symbol))
 }
 
 pub fn redact(text: &str) -> String {
@@ -180,6 +199,9 @@ mod tests {
             "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYzQ8Rkt42Lw",
             "curl -H 'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc123def456'",
             "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ\n-----END OPENSSH PRIVATE KEY-----",
+            // a short password, and a long one of letters alone
+            "password: s3cretPw",
+            "API_KEY=CorrectHorseBatteryStaple",
         ] {
             assert!(holds_secret(secret), "{secret}");
         }
@@ -191,6 +213,11 @@ mod tests {
             "Set password = to something strong.",
             "the token budget is 4096 a run",
             "passwords: rotate them every 90 days",
+            // where a secret is read from is no secret
+            "api_key: process.env.STRIPE_KEY",
+            "token = os.environ[\"GH_TOKEN\"]",
+            "password: %DB_PASSWORD%",
+            "password: required",
         ] {
             assert!(!holds_secret(fine), "{fine}");
         }

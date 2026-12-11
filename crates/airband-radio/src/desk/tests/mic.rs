@@ -648,6 +648,51 @@ fn opening_another_agents_chat_while_he_talks_sends_what_he_says_to_that_one() {
 }
 
 #[test]
+fn going_back_to_everyone_while_he_talks_keeps_his_words_for_the_agent_he_began_with() {
+    // He starts in A's chat, goes back to everyone's and names nobody: his words still go to A. Opening B's chat
+    // after that sends them to B: the last one he named.
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone { hears: true, ..Phone::default() });
+    let desk = agents_desk(phone.clone(), &dir.path());
+    let a = talk_in_chat_of_a(&desk);
+    phone.wait_open();
+    let take = desk.shared.state.lock().unwrap().turn_take.clone().expect("a turn").1;
+    let aimed = || desk.shared.senses.takes.aim(&take).expect("its aim").agent;
+    desk.look(None, None);
+    desk.pick(None);
+    assert_eq!(aimed(), Some(a), "going back to everyone sent his words to nobody");
+    let b = desk.shared.state.lock().unwrap().computers[0].agents[1].clone();
+    desk.look(Some(b.room.clone()), Some(b.id.clone()));
+    desk.look(None, None);
+    assert_eq!(aimed(), Some(b.id), "his words did not go to the last agent he named");
+    assert_eq!(desk.talk(None, None, None), MicTap::Closed);
+    phone.close();
+}
+
+#[test]
+fn words_typed_in_one_agents_chat_go_where_the_card_says_after_he_goes_back_to_everyone() {
+    // He types in A's chat and goes back to everyone's: the card above the box still says A, and what he sends
+    // goes to A. Once the box is empty again, nothing is kept: everyone's names nobody.
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone::default());
+    let desk = agents_desk(phone.clone(), &dir.path());
+    let a = desk.shared.state.lock().unwrap().computers[0].agents[0].clone();
+    desk.look(Some(a.room.clone()), Some(a.id.clone()));
+    desk.typing("hello".into(), Some(a.id.clone()));
+    desk.look(None, None);
+    assert_eq!(desk.view().composer.agent.as_deref(), Some(a.id.as_str()), "the card forgot whom he was typing to");
+    assert!(desk.send("hello".into(), None, None, None).is_none(), "it was not taken");
+    let to = || {
+        let sent = waiting(&desk).into_iter().map(|o| o.to).next();
+        sent.or_else(|| desk.view().feed.into_iter().rev().find(|m| m.his).map(|m| m.to_agents))
+    };
+    assert!(within(|| to().is_some()), "what he typed went nowhere");
+    assert_eq!(to(), Some(vec![a.id.clone()]), "what he typed did not go where the card said");
+    desk.typing(String::new(), None);
+    assert_eq!(desk.view().composer.agent, None, "an empty box still names the one he typed to before");
+}
+
+#[test]
 fn picking_a_message_while_he_talks_answers_it_with_what_he_says() {
     // He starts talking to everyone and taps one of B's messages: what he says answers it.
     let dir = crate::takes::tests::Folder::new();

@@ -117,8 +117,8 @@ impl Shared {
         self.chooser.mic_readying().is_some() && !self.senses.ears.has_backup()
     }
     /// The turn he is in the middle of goes where he now points: the message he picked (answered), else the
-    /// agent or team he looks at, else everyone. Called when he picks a message or looks elsewhere while he
-    /// talks, so what he says goes to whom the screen says. The microphone stays as it is and nothing he said is
+    /// agent he looks at. Called when he picks a message or opens an agent's chat while he talks, so what he says
+    /// goes to the one he named last, never to nobody because he went back to everyone's. The microphone stays as it is and nothing he said is
     /// let go. Nothing when no turn of his is open.
     pub(super) fn aim_turn_here(&self) {
         let (take, re, room, agent) = {
@@ -267,6 +267,7 @@ impl Turn {
                 Mic::Taken(n) | Mic::Open(n) | Mic::Closing(n) if n == self.n => state.mic = Mic::Shut,
                 _ => {}
             }
+            state.let_go_of_named();
         }
         self.shared.host.changed();
     }
@@ -340,7 +341,7 @@ impl Desk {
                 Some(re) => (Some(re), agent),
                 None => {
                     let aim = state.aim_picked();
-                    (aim.re, aim.agent.or(agent))
+                    (aim.re, aim.agent.or(agent).or_else(|| state.named_agent()))
                 }
             };
             // any computer can do the listening, one that is there first; where the words go is worked out when
