@@ -84,9 +84,12 @@ pub struct DeskMicHint {
 #[uniffi::export]
 impl Desk {
     /// He picked a message to answer (its id), or let go of the one he had picked (nothing). What he sends or says
-    /// next answers it, and what he sends after that goes to its agent, until he lets go of it.
+    /// next answers it, and what he sends after that goes to its agent, until he lets go of it. A turn he is
+    /// in the middle of answers it as well.
     pub fn pick(&self, message: Option<String>) {
         self.shared.state.lock().unwrap().set_picked(message.filter(|m| !m.is_empty()));
+        // what he is saying now goes to it too
+        self.shared.aim_turn_here();
         self.shared.host.changed();
     }
 }

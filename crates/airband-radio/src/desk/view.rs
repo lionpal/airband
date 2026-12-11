@@ -167,9 +167,10 @@ impl Desk {
     }
 
     /// Look at one team (its room id), one agent (its id), or with neither, everyone. Whatever he was looking at
-    /// before is let go. The next [`Desk::view`] shows it.
+    /// before is let go, and a turn he is in the middle of goes to what he looks at now. The next
+    /// [`Desk::view`] shows it.
     pub fn look(&self, room: Option<String>, agent: Option<String>) {
-        {
+        let moved = {
             let mut state = self.shared.state.lock().unwrap();
             let made = state.focus.made.clone();
             // a notification names the room its team had before teams were keyed
@@ -177,13 +178,19 @@ impl Desk {
             let agent = agent.filter(|a| !a.is_empty());
             // he looks somewhere else: a message opened from a notification is no longer what he is on, and the
             // message he picked may no longer be in view. Looking again where he is changes nothing of it
-            if (&state.focus.room, &state.focus.agent) != (&room, &agent) {
+            let moved = (&state.focus.room, &state.focus.agent) != (&room, &agent);
+            if moved {
                 state.set_picked(None);
             }
             state.focus = Focus { room, agent, made };
             state.opening = None;
             // he picked from the list of his agents: it has done its job
             state.agents_open = false;
+            moved
+        };
+        // he looks elsewhere while he talks: what he is saying goes there
+        if moved {
+            self.shared.aim_turn_here();
         }
         super::agent_menu::due(&self.shared);
         self.shared.host.changed();
