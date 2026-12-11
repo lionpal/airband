@@ -362,11 +362,9 @@ export struct AgentMenuButton {
       if (this.menu !== null) {
         ForEach(this.menu.items, (item: DeskMenuItem) => {
           if (item instanceof DeskMenuItem_Stop) {
-            MenuItem({ startIcon: $r('app.media.ic_stop'), content: 'Stop…' })
+            MenuItem({ startIcon: $r('app.media.ic_stop'), content: 'Stop' })
               .onClick(() => {
-                // the core puts the question (`view.stopping`), which is asked over everything
-                this.radio!.desk.askStop(this.menu!.agent);
-                this.radio!.refresh();
+                this.radio!.call('It did not stop.', this.radio!.desk.stopAgentAsync(this.menu!.agent));
               })
           } else if (item instanceof DeskMenuItem_CreateAgent) {
             MenuItem({ startIcon: $r('app.media.ic_star_outline'), content: 'Create agent' })

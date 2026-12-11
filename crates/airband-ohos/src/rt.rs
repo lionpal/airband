@@ -458,6 +458,13 @@ unsafe extern "C" fn js_stop_playing(env: napi_env, _info: napi_callback_info) -
     unsafe { undefined(env) }
 }
 
+unsafe extern "C" fn js_mic_start_failure(env: napi_env, _info: napi_callback_info) -> napi_value {
+    let failure = crate::native::mic_start_failure();
+    let mut value = null_mut();
+    unsafe { napi_create_string_utf8(env, failure.as_ptr().cast(), failure.len(), &mut value); }
+    value
+}
+
 /// `stopRecording()`: the microphone stops, as the core asks when a tap closes it or he cancels.
 unsafe extern "C" fn js_stop_recording(env: napi_env, _info: napi_callback_info) -> napi_value {
     crate::native::stop_recording();
@@ -479,7 +486,7 @@ unsafe extern "C" fn js_log(env: napi_env, info: napi_callback_info) -> napi_val
 }
 
 unsafe extern "C" fn register(env: napi_env, exports: napi_value) -> napi_value {
-    let functions: [(&CStr, napi_callback); 8] = [
+    let functions: [(&CStr, napi_callback); 9] = [
         (c"call", js_call),
         (c"callAsync", js_call_async),
         (c"init", js_init),
@@ -487,6 +494,7 @@ unsafe extern "C" fn register(env: napi_env, exports: napi_value) -> napi_value 
         (c"nativeVault", js_native_vault),
         (c"stopPlaying", js_stop_playing),
         (c"stopRecording", js_stop_recording),
+        (c"micStartFailure", js_mic_start_failure),
         (c"log", js_log),
     ];
     for (name, f) in functions {

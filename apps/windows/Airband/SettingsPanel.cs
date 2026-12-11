@@ -82,6 +82,9 @@ sealed partial class SettingsPanel : Grid
         Open = true;
         page = Page.Main;
         shape = "";
+        // each computer is asked again how it has things, as Settings opens
+        accountsAsked.Clear();
+        resumeAsked = "";
         radio.SettingsShown(true);
         var dev = Environment.GetEnvironmentVariable("AIRBAND_DEV_PAGE");
         if (Enum.TryParse<ChoiceJob>(dev, out var devJob)) Go(Page.Job, devJob);
@@ -197,10 +200,12 @@ sealed partial class SettingsPanel : Grid
         var s = view.Settings;
         var computers = view.Stations;
         var now = string.Join("|", s?.Jobs.Select(j => j.Job + j.Chosen) ?? [], string.Join(",", s?.Tools ?? []), s?.Peers, s?.PeersStart, s?.PeersMove, ShowWhole.On, view.Demo, view.Paired,
-            view.SeveralComputers, view.MainComputer, string.Join(",", computers.Select(c => c.Id + c.Name + c.Picture)), s?.Contact, Notifications());
+            view.SeveralComputers, view.MainComputer, string.Join(",", computers.Select(c => c.Id + c.Name + c.Picture)), s?.Contact, Notifications(),
+            AccountsShape(), string.Join(",", resumeSaid.Select(r => r.Key + r.Value)), string.Join(",", radio.AccountsProblems.Select(p => p.Key + p.Value)));
         if (now == shape) return;
         shape = now;
         body.Children.Clear();
+        AskResume(view);
 
         // one row for each job the core lists, opening the same picker the first run showed; what writes the
         // summaries sits last, right above how it is told to write them
@@ -211,17 +216,27 @@ sealed partial class SettingsPanel : Grid
             body.Children.Add(SettingsKit.Link(words.Title, j.Chosen, () => Go(Page.Job, j.Job), JobGlyph(j.Job)));
         }
         body.Children.Add(SettingsKit.Link(Radio.Said.SummaryBrief, "", () => Go(Page.Brief), "\uE8A5"));
-        body.Children.Add(SettingsKit.Row(Radio.SoundWording.PauseMusic, Radio.SoundWording.PauseMusicNote, SettingsKit.Switch(Radio.SoundWording.PauseMusic, OtherSound.PausesMusic, on => OtherSound.PausesMusic = on), "\uE769"));
-
-        body.Children.Add(SettingsKit.Heading(Radio.Said.CodingAgents));
-        var used = (s?.CodingTools ?? []).Where(t => s!.Tools.Contains(t.Id)).Select(t => t.Name);
-        body.Children.Add(SettingsKit.Link(Radio.Said.CodingAgents, string.Join(", ", used), () => Go(Page.Tools), "\uE943"));
-        // what a new agent airband starts is set to, tool by tool (SettingsNewAgents.cs)
-        if (view.Paired) body.Children.Add(SettingsKit.Link(NewAgentsTitle, "", () => Go(Page.NewAgents), "\uE713"));
-        // the accounts those agents run under, on each computer
-        if (view.Paired && (!view.Demo || DevSamples.Accounts() != null)) body.Children.Add(SettingsKit.Link(Radio.Said.Accounts, "", () => Go(Page.Accounts), "\uE77B"));
         body.Children.Add(SettingsKit.Row(Radio.Said.ShowWhole, Radio.Said.ShowWholeNote, SettingsKit.Switch(Radio.Said.ShowWhole, ShowWhole.On, on => ShowWhole.On = on), "\uE8A4"));
+        body.Children.Add(SettingsKit.Row(Radio.SoundWording.PauseMusic, Radio.SoundWording.PauseMusicNote, SettingsKit.Switch(Radio.SoundWording.PauseMusic, OtherSound.PausesMusic, on => OtherSound.PausesMusic = on), "\uE769"));
         Outside();
+
+        // what every coding agent airband starts gets, on all his computers
+        body.Children.Add(SettingsKit.Heading(Radio.Said.CodingAgents));
+        if (view.SeveralComputers)
+        {
+            var main = new ComboBox { MinWidth = 200 };
+            AutomationProperties.SetName(main, Radio.Said.MainComputer);
+            if (view.MainComputer == null) main.Items.Add(new ComboBoxItem { Content = Radio.Said.NotChosen, Tag = "" });
+            foreach (var c in computers) main.Items.Add(new ComboBoxItem { Content = Labelled(c), Tag = c.Id });
+            main.SelectedItem = main.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == (view.MainComputer ?? ""));
+            main.SelectionChanged += (_, _) => { if (main.SelectedItem is ComboBoxItem { Tag: string id } && id != view.MainComputer) radio.SetMainComputer(id); };
+            body.Children.Add(SettingsKit.Row(Radio.Said.MainComputer, Radio.Said.MainComputerNote, main, "\uE80F"));
+        }
+        // what a new chat airband starts is set to, tool by tool (SettingsNewAgents.cs)
+        if (view.Paired) body.Children.Add(SettingsKit.Link(NewAgentsTitle, "Each tool’s model, effort and mode", () => Go(Page.NewAgents), "\uE713"));
+        // one switch for all his computers, shown once one of them says how it is
+        if (!view.Demo && resumeSaid.Count > 0)
+            body.Children.Add(SettingsKit.Row(ResumeWords, null, SettingsKit.Switch(ResumeWords, resumeSaid.Values.All(on => on), SetResume), "\uE777"));
 
         Computers(view);
 
@@ -286,39 +301,121 @@ sealed partial class SettingsPanel : Grid
         catch (Exception e) when (e is System.Runtime.InteropServices.COMException or InvalidOperationException) { return true; }
     }
 
-    /// His computers, each with its picture and the way to forget it, the one new agents start on, and the way to
-    /// pair another under them.
+    /// "Bring back terminal chats after a restart": what each computer that answered says, by its id.
+    readonly Dictionary<string, bool> resumeSaid = [];
+    /// The computers asked how they have it, so each is asked once while Settings is drawn for them.
+    string resumeAsked = "";
+    /// The computers whose accounts were asked for since Settings opened.
+    readonly HashSet<string> accountsAsked = [];
+    const string ResumeWords = "Bring back terminal chats after a restart";
+
+    /// Ask each computer whether its terminal chats come back after it restarts; one too old to say is left out.
+    void AskResume(DeskView view)
+    {
+        var ids = string.Join(",", view.Stations.Select(c => c.Id));
+        if (view.Demo || ids == resumeAsked) return;
+        resumeAsked = ids;
+        resumeSaid.Clear();
+        foreach (var c in view.Stations)
+        {
+            var id = c.Id;
+            radio.Ask<bool?>("", () => radio.Desk.TerminalChatsComeBack(id, null), (now, _) =>
+            {
+                if (now is { } on) { resumeSaid[id] = on; Draw(); }
+            });
+        }
+    }
+
+    /// Set it on every computer that said, at once.
+    void SetResume(bool want)
+    {
+        foreach (var id in resumeSaid.Keys.ToArray())
+        {
+            resumeSaid[id] = want;
+            radio.Ask<bool?>("It was not changed.", () => radio.Desk.TerminalChatsComeBack(id, want), (now, wrong) =>
+            {
+                resumeSaid[id] = now ?? !want;
+                if (wrong != null) radio.Show(wrong);
+                Draw();
+            });
+        }
+    }
+
+    /// What the accounts known now look like, so the computers are drawn again when one of them is read.
+    string AccountsShape() => string.Join(";", radio.Accounts.Select(a => a.Station + ":" + string.Join(",", a.Accounts.Select(x => x.Id + x.Live))));
+
+    /// His computers, each a box of its own as on the phone: its icon and name (both his to change, and which is
+    /// the default), its coding tools as the accounts they use there (the way to all its accounts), and the way to
+    /// forget it. Then the way to pair another.
     void Computers(DeskView view)
     {
-        body.Children.Add(SettingsKit.Heading(Radio.Said.Computers));
         var computers = view.Stations;
-        if (view.SeveralComputers)
-        {
-            var main = new ComboBox { MinWidth = 200 };
-            AutomationProperties.SetName(main, Radio.Said.MainComputer);
-            if (view.MainComputer == null) main.Items.Add(new ComboBoxItem { Content = Radio.Said.NotChosen, Tag = "" });
-            foreach (var c in computers) main.Items.Add(new ComboBoxItem { Content = Labelled(c), Tag = c.Id });
-            main.SelectedItem = main.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == (view.MainComputer ?? ""));
-            main.SelectionChanged += (_, _) => { if (main.SelectedItem is ComboBoxItem { Tag: string id } && id != view.MainComputer) radio.SetMainComputer(id); };
-            body.Children.Add(SettingsKit.Row(Radio.Said.MainComputer, Radio.Said.MainComputerNote, main, "\uE80F"));
-        }
+        var byComputer = AirbandRadioMethods.AccountsByComputer(radio.Accounts);
         foreach (var c in computers)
         {
-            var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            // its accounts are read once each time Settings opens
+            if (!view.Demo && accountsAsked.Add(c.Id)) radio.LoadAccounts(c.Id, false);
+            var box = new StackPanel { Spacing = 6 };
+            box.Margin = new Thickness(0, 14, 0, 0);
+
+            // its icon and name in one row: the icon opens every picture; what he types is what this device calls it
+            var name = new Grid { ColumnSpacing = 12 };
+            name.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            name.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            name.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var picture = new DropDownButton { Content = new FontIcon { Glyph = SettingsKit.Glyph(c.Picture), FontSize = 16 } };
             AutomationProperties.SetName(picture, $"{Radio.Said.Picture}, {c.Name}");
-            // every picture in one grid (PictureGrid.cs)
             picture.Flyout = PictureGrid.For(c.Picture, chosen => radio.SetPicture(c.Id, chosen));
-            controls.Children.Add(picture);
+            name.Children.Add(picture);
+            var called = new TextBox { Text = c.Name, PlaceholderText = c.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetName(called, $"Name, {c.Name}");
+            var id = c.Id;
+            void Rename()
+            {
+                var to = called.Text.Trim();
+                if (to == c.Name) return;
+                radio.Desk.RenameComputer(id, to);
+                radio.Refresh();
+            }
+            called.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; Rename(); } };
+            called.LostFocus += (_, _) => Rename();
+            Grid.SetColumn(called, 1);
+            name.Children.Add(called);
+            if (view.SeveralComputers && view.MainComputer == c.Id)
+            {
+                var main = new Border { BorderBrush = Palette.Brush(Palette.Signal), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(9), Padding = new Thickness(7, 1, 7, 2), VerticalAlignment = VerticalAlignment.Center, Child = new TextBlock { Text = "Default", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Palette.Brush(Palette.Signal) } };
+                Grid.SetColumn(main, 2);
+                name.Children.Add(main);
+            }
+            box.Children.Add(SettingsKit.Box(name));
+
             if (!view.Demo)
             {
-                var forget = new Button { Content = new FontIcon { Glyph = "\uE711", FontSize = 12 }, Padding = new Thickness(8) };
+                // its accounts in use, one small line each: the account and the tool's mark
+                var tools = byComputer.FirstOrDefault(a => a.Station == c.Id)?.Tools ?? [];
+                var live = tools.Where(t => t.Rows.Any(r => r.Entry.Live)).ToArray();
+                var count = tools.Sum(t => t.Rows.Length);
+                var lines = new StackPanel { Spacing = 3, HorizontalAlignment = HorizontalAlignment.Right };
+                foreach (var t in live)
+                {
+                    var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right };
+                    line.Children.Add(new TextBlock { Text = t.Rows.First(r => r.Entry.Live).Shown, FontSize = 12, Foreground = SettingsKit.Quiet, MaxWidth = 260, TextTrimming = TextTrimming.CharacterEllipsis });
+                    line.Children.Add(AgentMarks.Tool(t.Harness, 13, Palette.Soft));
+                    lines.Children.Add(line);
+                }
+                if (live.Length == 0 && count > 0) lines.Children.Add(new TextBlock { Text = $"{count}", Foreground = SettingsKit.Quiet });
+                var accounts = SettingsKit.Link(Radio.Said.Accounts, "", () => radio.OpenAccounts(id), "\uE77B");
+                if (accounts.Content is Border { Child: Grid g } && g.Children.OfType<StackPanel>().LastOrDefault() is { } right) right.Children.Insert(0, lines);
+                AutomationProperties.SetName(accounts, $"{Radio.Said.Accounts}, {c.Name}");
+                box.Children.Add(accounts);
+                if (radio.AccountsProblems.TryGetValue(c.Id, out var problem)) box.Children.Add(SettingsKit.Wrong(problem));
+
+                var forget = new Button { Content = $"Forget this computer", Foreground = SettingsKit.Red };
                 AutomationProperties.SetName(forget, $"{Radio.Said.Forget} {c.Name}");
-                ToolTipService.SetToolTip(forget, $"{Radio.Said.Forget} {c.Name}");
                 forget.Click += async (_, _) => await Forget(c);
-                controls.Children.Add(forget);
+                box.Children.Add(forget);
             }
-            body.Children.Add(SettingsKit.Row(c.Name, null, controls, SettingsKit.Glyph(c.Picture)));
+            body.Children.Add(box);
         }
 
         // the ways to pair another computer (`airband pair`), on a page of their own (SettingsAdd.cs)

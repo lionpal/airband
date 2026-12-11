@@ -148,8 +148,8 @@ export struct Report {
   /** Cut to its first lines: three for a request for leave, five for anything else. */
   lines(): number {
     const m = this.m!;
-    if ((this.unshortened() || m.long) && !this.whole()) {
-      return m.permission ? 3 : 5;
+    if ((this.unshortened() || (m.long && m.permission)) && !this.whole()) {
+      return 5;
     }
     return -1;
   }

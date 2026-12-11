@@ -16,6 +16,7 @@ android {
         // Android 8: the oldest the core's TLS and the app's audio need
         minSdk = 26
         targetSdk = 36
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = 1
         versionName = "1.3"
         // the core is built for real phones (arm64) and for the emulator on a PC (x86_64)
@@ -84,6 +85,9 @@ android {
 
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
+// the core's records are values the app never changes: a screen drawn from one is drawn again only when it differs
+composeCompiler { stabilityConfigurationFiles.add(layout.projectDirectory.file("compose-stability.conf")) }
+
 dependencies {
     // how the core's Kotlin module calls into it
     implementation("net.java.dev.jna:jna:5.17.0@aar")
@@ -109,6 +113,8 @@ dependencies {
     implementation("androidx.media3:media3-common:1.8.0")
     // Google's push, in the Play build alone: set up by hand from the options above, so no Google plugin
     "playImplementation"("com.google.firebase:firebase-messaging:24.1.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.compose.ui:ui-tooling-preview")
 }

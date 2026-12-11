@@ -69,32 +69,66 @@ class AccountsModel(private val radio: Radio) {
         private set
     var loading by mutableStateOf(false)
         private set
-    /// What went wrong with the last switch.
-    var problem by mutableStateOf<String?>(null)
-        private set
+    /// Why a switch of accounts did not happen, by computer: shown on that computer's accounts only.
+    val problems = androidx.compose.runtime.mutableStateMapOf<String, String>()
     /// The account being switched to, by station and account id.
     var switching by mutableStateOf<Pair<String, String>?>(null)
         private set
 
+    private val switched = mutableSetOf<String>()
+
     /// Read every computer's accounts. `fresh` asks each computer to check the allowances again now.
     fun load(fresh: Boolean) {
         val view = radio.view ?: return
-        if (!view.paired || loading) return
-        loading = true
-        radio.fetch({ radio.desk.accounts(fresh) }) { got, _ ->
-            if (got != null) accounts = got
-            loading = false
+        if (!view.paired || loading || switching != null) return
+        accounts = view.stations.map { station ->
+            accounts.find { it.station == station.id }
+                ?: StationAccounts(station.id, station.name, emptyList(), null, 0uL)
         }
+        switched.clear()
+        var remaining = accounts.size
+        loading = remaining > 0
+        val delays = listOf(2000L, 5000L, 10000L, 15000L)
+        fun read(station: String, namesOnly: Boolean, attempt: Int) {
+            radio.fetch({ radio.desk.computerAccounts(station, namesOnly, fresh && !namesOnly) }) { got, error ->
+                if (station in switched || radio.view?.stations?.none { it.id == station } != false) {
+                    remaining--
+                    loading = remaining > 0
+                    return@fetch
+                }
+                accounts = accounts.map { previous ->
+                    if (previous.station != station) previous
+                    else if (got == null) previous.copy(note = error)
+                    else if (got.checkedAt == 0uL && got.accounts.isEmpty()) previous.copy(note = got.note)
+                    else got
+                }
+                if (got != null && namesOnly && attempt == 0 && (fresh || got.checkedAt == 0uL)) {
+                    read(station, false, 0)
+                } else if (got != null && got.checkedAt == 0uL && attempt < delays.size) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                        read(station, true, attempt + 1)
+                    }, delays[attempt])
+                } else {
+                    if (got?.checkedAt == 0uL && attempt == delays.size) {
+                        accounts = accounts.map { if (it.station == station) it.copy(note = got.note ?: "Usage did not arrive. You can refresh to try again.") else it }
+                    }
+                    remaining--
+                    loading = remaining > 0
+                }
+            }
+        }
+        accounts.forEach { read(it.station, true, 0) }
     }
 
     /// Move one computer's sessions to another of its accounts. Everything about how is the computer's business.
     fun use(station: String, a: AccountEntry) {
         if (switching != null || a.live) return
+        switched.add(station)
         switching = station to a.id
-        problem = null
+        problems.remove(station)
         radio.fetch({ radio.desk.useAccount(station, a.harness, a.id) }) { now, wrong ->
             switching = null
-            problem = wrong
+            if (wrong != null) problems[station] = wrong
             if (now != null) accounts = accounts.map { if (it.station == station) now else it }
         }
     }
@@ -116,7 +150,7 @@ fun AccountsList(radio: Radio, open: (ComputerAccounts) -> Unit) {
     val model = radio.accounts
     val computers = accountsByComputer(model.accounts)
     LaunchedEffect(Unit) { model.load(false) }
-    AccountsScroll(radio) {
+    AccountsScroll(radio, computers.singleOrNull()?.station) {
         if (computers.size > 1) {
             SettingsGroup {
                 computers.forEachIndexed { i, c ->
@@ -138,15 +172,16 @@ fun AccountsList(radio: Radio, open: (ComputerAccounts) -> Unit) {
 /// One computer's accounts, on a page of its own: when he has several. Read again each time, so a switch shows at once.
 @Composable
 fun ComputerAccountsPage(radio: Radio, station: String) {
-    AccountsScroll(radio) {
+    LaunchedEffect(Unit) { radio.accounts.load(false) }
+    AccountsScroll(radio, station) {
         accountsByComputer(radio.accounts.accounts).firstOrNull { it.station == station }?.let { ComputerSections(radio, it) }
     }
 }
 
-/// The page's scroll, with the way to ask every computer again at its top, what went wrong with the last switch, and
-/// the wait for the first answer.
+/// The page's scroll, with the way to ask every computer again at its top, what went wrong with the last switch on
+/// the computer it shows (`station`), and the wait for the first answer.
 @Composable
-private fun AccountsScroll(radio: Radio, content: @Composable ColumnScope.() -> Unit) {
+private fun AccountsScroll(radio: Radio, station: String?, content: @Composable ColumnScope.() -> Unit) {
     val model = radio.accounts
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 32.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -156,7 +191,7 @@ private fun AccountsScroll(radio: Radio, content: @Composable ColumnScope.() -> 
                 else Icon(Icons.Filled.Refresh, "Check again", tint = Palette.signal, modifier = Modifier.size(24.dp))
             }
         }
-        model.problem?.let { SettingsGroup { Text(it, color = Red, fontSize = 16.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) } }
+        station?.let { model.problems[it] }?.let { SettingsGroup { Text(it, color = Red, fontSize = 16.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) } }
         if (model.accounts.isEmpty() && model.loading) SettingsGroup { Text("Checking…", color = Palette.soft, fontSize = 16.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) }
         content()
     }

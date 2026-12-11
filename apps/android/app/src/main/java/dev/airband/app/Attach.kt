@@ -533,9 +533,9 @@ fun Tray(radio: Radio, sends: Boolean) {
             }
         }
         if (sends) Box(
-            Modifier.padding(end = 16.dp).size(46.dp).clip(CircleShape).background(if (ready) Palette.ink else Palette.dim).clickable(enabled = ready) { radio.send("") },
+            Modifier.padding(end = 16.dp).size(46.dp).clip(CircleShape).background(Palette.goFill(ready)).clickable(enabled = ready) { radio.send("") },
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Filled.ArrowUpward, "Send what is attached", tint = Palette.ground, modifier = Modifier.size(22.dp)) }
+        ) { Icon(Icons.Filled.ArrowUpward, "Send what is attached", tint = Palette.goWords(ready), modifier = Modifier.size(22.dp)) }
     }
     trimming?.let { item ->
         val source = item.source

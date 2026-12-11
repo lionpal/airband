@@ -410,6 +410,7 @@ extension RadioModel {
     /// fetches it and keeps it current while it is open (`view.thread`).
     func openThread(_ m: ChatMessage) {
         guard let peer = m.peer else { return }
+        threadFrom = m.id
         openThread(id: peer.thread)
     }
 

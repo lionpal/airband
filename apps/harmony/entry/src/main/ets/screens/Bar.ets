@@ -1,7 +1,7 @@
 // The bottom of the chat (FeedView+Bar.swift): what he is told, who he is answering, and the buttons. Talk is the
 // big one; beside it reading aloud, the keyboard, and + for the commands. What each does is the core's.
 import {
-  CommandOffer, CommandsView, DeskView, MentionOffer, MentionsView, MicState, NoteLevel, Readying, RadioStatus_Listening,
+  AgentState, DeskMenuItem_Stop, CommandOffer, CommandsView, DeskView, MentionOffer, MentionsView, MicState, NoteLevel, Readying, RadioStatus_Listening,
   RadioStatus_Sending, RadioStatus_Speaking, labelWords, ButtonWords, DeskCommandRow, DeskMember, DeskTakeOver_Taking,
   takingOverLine, takeOverTitle, voiceWords, micExample, DeskVoiceWords
 } from '../core/airband_radio';
@@ -833,6 +833,15 @@ export struct Bar {
     }
   }
 
+  private stalledAgent(): string | null {
+    const menu = this.view?.agentMenu;
+    if (!menu || menu.agent !== this.view?.focus.agent || !menu.items.some(item => item instanceof DeskMenuItem_Stop)) {
+      return null;
+    }
+    const state = this.radio?.member(menu.agent)?.agent.state ?? this.view?.workers.find(worker => worker.id === menu.agent)?.state;
+    return state === AgentState.Stalled ? menu.agent : null;
+  }
+
   build() {
     if (this.radio !== null && this.view !== null) {
       // the bar, with the way back to the latest hanging off its foot
@@ -853,6 +862,12 @@ export struct Bar {
               }
               this.radio!.notice = null;
             })
+        }
+        if (this.stalledAgent() !== null) {
+          Button('Stop').onClick(() => {
+            const agent = this.stalledAgent();
+            if (agent !== null) this.radio!.call('It did not stop.', this.radio!.desk.stopAgentAsync(agent));
+          })
         }
         if (this.view.asking !== null) {
           AskCard({ radio: this.radio, ask: this.view.asking })

@@ -2,11 +2,11 @@
 // shows, and who hears what he says next. Each row carries the same dot as the teams bar. Hold an agent for what can
 // be done with it; Settings stays at the foot.
 import {
-  DeskMenuItem, DeskMenuItem_Archive, DeskMenuItem_End, DeskMenuItem_Show, AgentState, CodingTool, DeskArchived, DeskMember, DeskRoom, DeskTeamPick_New, DeskTeamPick_Room, DeskView,
+  newAgentIn, DeskReport, DeskMenuItem, DeskMenuItem_Archive, DeskMenuItem_End, DeskMenuItem_Show, AgentState, CodingTool, DeskArchived, DeskMember, DeskRoom, DeskTeamPick_New, DeskTeamPick_Room, DeskView,
   RadioException, errorWords
 } from '../core/airband_radio';
 import { Radio } from '../core/Radio';
-import { Palette, Inter, alpha } from '../core/Theme';
+import { Palette, Inter, Words, alpha } from '../core/Theme';
 import { AgentBadge, Glyph, RoundIcon, StateDot } from './Marks';
 import { AgentMarks, SLOT, TasksButton, marksKey, takingOverLine } from './RowMarks';
 import { unifiedDataChannel } from '@kit.ArkData';
@@ -276,7 +276,7 @@ export struct Drawer {
       }
     });
     if (a.canStop) {
-      items.push({ value: 'Stop what it is doing', action: () => r.call('It was not stopped.', d.askStopAsync(a.id)) });
+      items.push({ value: 'Stop what it is doing', action: () => r.call('It was not stopped.', d.stopAgentAsync(a.id)) });
     }
     if (a.archives) {
       items.push({ value: 'Archive', action: () => r.call('It was not archived.', d.archiveAgentAsync(a.id, true)) });
@@ -347,6 +347,15 @@ export struct Drawer {
         action: () => this.radio!.call('It was not ended.', this.radio!.desk.endAgentAsync(id))
       }
     });
+  }
+
+  @Builder
+  workerRow(worker: DeskReport) {
+    MenuRow({
+      dot: worker.state, title: worker.agentCard.name, badge: worker.badge,
+      inset: 22 + 12 * Math.min(worker.depth, 4), lead: worker.agentCard.line,
+      on: this.view!.focus.agent === worker.id, tapped: () => this.pick(null, worker.id)
+    })
   }
 
   @Builder
@@ -452,7 +461,7 @@ export struct Drawer {
                       RoundIcon($r('app.media.ic_add'), 34, 17, Palette.ink)
                     }
                     .margin({ right: 6 })
-                    .accessibilityText('New agent in ' + room.name)
+                    .accessibilityText(newAgentIn(room.name))
                     .onClick(() => this.radio!.askNewAgent(room.id))
                   }
                   .margin({ top: 4 })
@@ -526,14 +535,20 @@ export struct Drawer {
                       e.setResult(DragResult.DRAG_SUCCESSFUL);
                       this.drop(room.id);
                     })
+                    ForEach(this.view!.workers.filter(w => w.under === a.id), (w: DeskReport) => {
+                      this.workerRow(w)
+                    }, (w: DeskReport) => w.id + w.agentCard.line + w.state.toString() + (this.view!.focus.agent === w.id))
                   }, (a: DeskMember) => a.id + a.state.toString() + (a.pinned ? 'p' : '') + (a.doing ?? '') + a.model +
                     a.effort + marksKey(a))
                 }, (room: DeskRoom) => room.id + room.name + room.members.length.toString() + room.state.toString())
+                ForEach(this.view.workers.filter(w => w.under === null), (w: DeskReport) => {
+                  this.workerRow(w)
+                }, (w: DeskReport) => w.id + w.agentCard.line + w.state.toString() + (this.view!.focus.agent === w.id))
                 // the New agent card, filled from the team he is in, if any
                 if (this.view.online) {
                   Row({ space: 10 }) {
                     Glyph($r('app.media.ic_add'), 18, Palette.soft)
-                    Text('New agent').fontSize(16).fontFamily(Inter.medium).fontColor(Palette.soft)
+                    Text(Words.feed.newAgent).fontSize(16).fontFamily(Inter.medium).fontColor(Palette.soft)
                   }
                   .width('100%')
                   .constraintSize({ minHeight: 44 })

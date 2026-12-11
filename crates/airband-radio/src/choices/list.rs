@@ -160,8 +160,14 @@ pub(super) fn list(job: ChoiceJob, saved: &Saved, facts: &Facts) -> Vec<Choice> 
         // what reads now could not, the last time his computer asked it: it stays chosen and says why
         let reads_failed = saved.offered.as_ref().and_then(|o| o.failed);
         let chosen = saved.reads.as_ref().map(|w| OfferName { provider: w.wanted.id.clone(), offer: w.wanted.offer.clone() }).or(now);
-        // what uses the sign-in of a coding tool is offered to someone who uses that tool, those first
-        let (mine, rest): (Vec<_>, Vec<_>) = offers.into_iter().filter(|(s, _)| s.login.is_empty() || saved.tools.contains(&s.login)).partition(|(s, _)| !s.login.is_empty());
+        // what uses the sign-in of a coding tool is offered to someone who uses that tool, those first; on a
+        // device that was never told which he uses (no first run asks any more) every one is, and the one his
+        // computer uses now always is
+        let in_use = |s: &Service| chosen.as_ref().is_some_and(|c| c.provider == s.kind && c.offer == s.offer);
+        let (mine, rest): (Vec<_>, Vec<_>) = offers
+            .into_iter()
+            .filter(|(s, _)| s.login.is_empty() || saved.tools.is_empty() || saved.tools.contains(&s.login) || in_use(s))
+            .partition(|(s, _)| !s.login.is_empty());
         return mine
             .into_iter()
             .chain(rest)

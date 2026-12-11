@@ -79,9 +79,15 @@ fun StateDot(state: AgentState, working: Boolean = false) {
         AgentState.IDLE -> Palette.dim
     }
     val pulsing = state == AgentState.WORKING || working
-    val t = if (pulsing) rememberInfiniteTransition(label = "dot").animateFloat(0f, 1f, infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Restart), label = "out").value else 0f
+    // the ring going out, read only while it is drawn: it moves without composing the dot again
+    val pulse = if (pulsing) rememberInfiniteTransition(label = "dot").animateFloat(0f, 1f, infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Restart), label = "out") else null
     Box(Modifier.size(8.dp), contentAlignment = Alignment.Center) {
-        if (pulsing) Box(Modifier.size(8.dp).scale(1f + 1.4f * t).border(2.dp, Palette.signal.copy(alpha = 0.6f * (1 - t)), CircleShape))
+        if (pulse != null) Box(Modifier.size(8.dp).drawBehind {
+            val t = pulse.value
+            val grown = 1f + 1.4f * t
+            val width = 2.dp.toPx() * grown
+            drawCircle(Palette.signal.copy(alpha = 0.6f * (1 - t)), radius = (size.minDimension / 2) * grown - width / 2, style = androidx.compose.ui.graphics.drawscope.Stroke(width))
+        })
         Box(
             Modifier.size(8.dp).then(
                 if (state == AgentState.IDLE) Modifier.border(1.5.dp, Palette.dim, CircleShape) else Modifier.background(color, CircleShape),
@@ -105,7 +111,7 @@ fun BadgePile(agents: List<DeskWorker>, most: Int = 5, step: Dp = 16.dp, size: D
     val corner = RoundedCornerShape(size * 7f / 22f)
     Row(horizontalArrangement = Arrangement.spacedBy(-(size - step))) {
         agents.take(most).forEach { a ->
-            Box(Modifier.border(2.dp, ground, corner)) { Badge(a.badge, a.colour, size, a.id) }
+            Box(Modifier.background(ground, corner).border(2.dp, ground, corner)) { Badge(a.badge, a.colour, size, a.id) }
         }
         if (agents.size > most) {
             Box(Modifier.defaultMinSize(size, size).background(Palette.raised, corner).border(2.dp, ground, corner).padding(horizontal = size / 4.4f), contentAlignment = Alignment.Center) {

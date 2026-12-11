@@ -113,7 +113,7 @@ sealed partial class AccountsPage : StackPanel
 
     public void Draw()
     {
-        var now = string.Join("|", radio.Accounts.Select(a => $"{a}{string.Join(",", a.Accounts.Select(x => $"{x}{string.Join(";", x.Limits)}"))}")) + $"|{radio.AccountsLoading}|{radio.AccountsProblem}|{radio.Switching}|{copied}|{Station}";
+        var now = string.Join("|", radio.Accounts.Select(a => $"{a}{string.Join(",", a.Accounts.Select(x => $"{x}{string.Join(";", x.Limits)}"))}")) + $"|{radio.AccountsLoading}|{string.Join(",", radio.AccountsProblems.Select(p => p.Key + p.Value))}|{radio.Switching}|{copied}|{Station}";
         if (now == shape) return;
         shape = now;
         Children.Clear();
@@ -130,7 +130,9 @@ sealed partial class AccountsPage : StackPanel
         }
         Children.Add(top);
 
-        if (radio.AccountsProblem is { } problem) Children.Add(SettingsKit.Wrong(problem));
+        // what went wrong on the computer shown, or on each when they are listed
+        foreach (var (at, problem) in radio.AccountsProblems)
+            if (Station == null || Station == at) Children.Add(SettingsKit.Wrong(Station == null && radio.Accounts.FirstOrDefault(a => a.Station == at)?.Name is { } name ? $"{name}: {problem}" : problem));
         if (radio.Accounts.Length == 0 && radio.AccountsLoading) { Children.Add(SettingsKit.Note(Radio.Said.Checking, 15)); return; }
         // by computer, then tool, then account (the one in use first); with several computers each opens its own
         var computers = AirbandRadioMethods.AccountsShown(radio.Accounts);

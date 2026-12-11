@@ -143,11 +143,11 @@ fun Onboarding(radio: Radio, close: () -> Unit) {
         }
         wrong?.let { Text(it, color = Color(0xFFFF453A), fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp)) }
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(18.dp)).background(if (run.canGo) Palette.ink else Palette.dim).clickable(enabled = run.canGo) { next() },
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(18.dp)).background(Palette.goFill(run.canGo)).clickable(enabled = run.canGo) { next() },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
         ) {
-            if (run.go == FirstRunGo.SCAN) Icon(Icons.Filled.QrCodeScanner, null, tint = Palette.ground, modifier = Modifier.size(22.dp))
-            Text(if (run.go == FirstRunGo.SCAN) "Scan the code" else "Continue", color = Palette.ground, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            if (run.go == FirstRunGo.SCAN) Icon(Icons.Filled.QrCodeScanner, null, tint = Palette.goWords(run.canGo), modifier = Modifier.size(22.dp))
+            Text(if (run.go == FirstRunGo.SCAN) "Scan the code" else "Continue", color = Palette.goWords(run.canGo), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
         }
         // he has airband on another device already: it adds this one, and only what is this phone's own is chosen
         if (run.page is FirstRunPage.Tools) Box(

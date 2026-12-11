@@ -26,6 +26,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -116,44 +119,64 @@ fun AgentsPanel(radio: Radio, view: DeskView, openSettings: () -> Unit, pinned: 
         var origin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
         Box(Modifier.fillMaxHeight().width(320.dp).onGloballyPositioned { origin = it.positionInRoot() }) {
         Column(Modifier.fillMaxHeight().width(320.dp).background(if (pinned) Palette.card else Palette.ground)) {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 18.dp, bottom = 10.dp)) {
-                MenuRow(null, "all agents", strong = true, on = focus.room == null && focus.agent == null, inset = 0.dp) { pick(null, null) }
+            // built lazily, the workers grouped once for the whole list: a long list is not laid out at once
+            val workers = remember(view.workers) { Workers(view.workers) }
+            var leadsOpen by remember { mutableStateOf(setOf<String>()) }
+            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 18.dp, bottom = 10.dp)) {
+                item(key = "all") { MenuRow(null, "all agents", strong = true, on = focus.room == null && focus.agent == null, inset = 0.dp) { pick(null, null) } }
                 view.listed.forEach { room ->
-                    Box(Modifier.padding(top = 4.dp).dropOn(drag, "room:" + room.id, room.id).dropRing(drag.over == room.id, room.colour)) {
-                        TeamRow(radio, view, room, on = focus.room == room.id && focus.agent == null, onRename = { asking = Asking.RenameTeam(room) }) {
-                            // a second tap on the one he is looking at goes back to everyone
-                            val was = focus.room == room.id && focus.agent == null
-                            pick(if (was) null else room.id, null)
+                    item(key = "room:" + room.id) {
+                        Box(Modifier.padding(top = 4.dp).dropOn(drag, "room:" + room.id, room.id).dropRing(drag.over == room.id, room.colour)) {
+                            TeamRow(radio, view, room, on = focus.room == room.id && focus.agent == null, onRename = { asking = Asking.RenameTeam(room) }) {
+                                // a second tap on the one he is looking at goes back to everyone
+                                val was = focus.room == room.id && focus.agent == null
+                                pick(if (was) null else room.id, null)
+                            }
                         }
                     }
                     room.members.forEach { agent ->
-                        AgentRow(radio, view, room, agent, on = focus.agent == agent.id, ask = { asking = it }, drag = drag, refused = { notMoved = it }) {
-                            pick(room.id, if (focus.agent == agent.id) null else agent.id)
+                        item(key = "agent:" + agent.id) {
+                            AgentRow(radio, view, room, agent, on = focus.agent == agent.id, ask = { asking = it }, drag = drag, refused = { notMoved = it }) {
+                                pick(room.id, if (focus.agent == agent.id) null else agent.id)
+                            }
                         }
-                        view.workers.filter { it.under == agent.id }.forEach { worker ->
-                            AgentCard(radio, worker.agentCard, room.colour, Modifier.padding(start = 22.dp).clickable { pick(null, worker.id) })
+                        workers.byAgent[agent.id]?.forEach { worker ->
+                            item(key = "worker:" + worker.id) {
+                                AgentCard(radio, worker.agentCard, room.colour, Modifier.padding(start = 22.dp).clickable { pick(null, worker.id) }, selected = focus.agent == worker.id)
+                            }
                         }
                     }
                 }
-                view.workers.filter { it.under == null }.groupBy { it.lead }.forEach { (lead, workers) ->
-                    var expanded by remember(lead) { mutableStateOf(false) }
-                    MenuRow(null, lead + " (" + workers.size + ")", strong = true, on = false, inset = 0.dp) { expanded = !expanded }
-                    if (expanded) workers.forEach { worker ->
-                        AgentCard(radio, worker.agentCard, null, Modifier.padding(start = 22.dp).clickable { pick(null, worker.id) })
+                workers.leads.forEach { lead ->
+                    val reports = workers.byLead[lead].orEmpty()
+                    val expanded = lead in leadsOpen
+                    item(key = "lead:" + lead) {
+                        MenuRow(null, lead + " (" + reports.size + ")", strong = true, on = false, inset = 0.dp) { leadsOpen = if (expanded) leadsOpen - lead else leadsOpen + lead }
+                    }
+                    if (expanded) reports.forEach { worker ->
+                        item(key = "worker:" + worker.id) {
+                            AgentCard(radio, worker.agentCard, null, Modifier.padding(start = 22.dp).clickable { pick(null, worker.id) }, selected = focus.agent == worker.id)
+                        }
                     }
                 }
-                if (view.online) Row(
-                    Modifier.padding(top = 6.dp).fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(14.dp))
-                        .clickable { radio.askNewAgent(focus.room) }.padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(Icons.Filled.Add, null, tint = Palette.soft, modifier = Modifier.size(18.dp))
-                    Text("New chat", color = Palette.soft, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                if (view.online) item(key = "new") {
+                    Row(
+                        Modifier.padding(top = 6.dp).fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(14.dp))
+                            .clickable { radio.askNewAgent(focus.room) }.padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(Icons.Filled.Add, null, tint = Palette.soft, modifier = Modifier.size(18.dp))
+                        Text("New chat", color = Palette.soft, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    }
                 }
                 // the agents he put away, faded, at the very foot: closed until he opens it
-                PutAway("Archived", view.archived, archivedOpen, top = 14.dp, focus.agent, { archivedOpen = !archivedOpen }) { pick(null, it) }
+                item(key = "archived") {
+                    PutAway("Archived", view.archived, archivedOpen, top = 14.dp, focus.agent, { archivedOpen = !archivedOpen }, radio, hidden = false, ask = { asking = it }) { pick(null, it) }
+                }
                 // the agents he hid, apart from the ones he put away: not followed at all, still running
-                PutAway("Hidden", view.hidden, hiddenOpen, top = 6.dp, focus.agent, { hiddenOpen = !hiddenOpen }, hiddenRadio = radio, ask = { asking = it }) { pick(null, it) }
+                item(key = "hidden") {
+                    PutAway("Hidden", view.hidden, hiddenOpen, top = 6.dp, focus.agent, { hiddenOpen = !hiddenOpen }, radio, hidden = true, ask = { asking = it }) { pick(null, it) }
+                }
             }
             MenuRow(null, "Agents", strong = true, on = false, inset = 0.dp) { definedOpen = true }
             // Settings stays at the bottom, whatever the list above it is scrolled to
@@ -265,7 +288,7 @@ private fun AgentRow(radio: Radio, view: DeskView, room: DeskRoom, agent: DeskMe
             agent.moveToComputers.forEach { c -> item("Move to ${c.name}", Palette.ink) { ask(Asking.MoveTo(agent, c)) } }
             item("New team", Palette.ink) { ask(Asking.NewTeam(agent)) }
             if (!agent.held && !agent.beingTakenOver) item("Take over from the terminal", Palette.ink) { ask(Asking.TakeOver(agent)) }
-            if (agent.canStop) item("Stop what it is doing", Palette.ink) { radio.call("It was not stopped.") { desk.askStop(agent.id) } }
+            if (agent.canStop) item("Stop", Palette.ink) { radio.call("It did not stop.") { desk.stopAgent(agent.id) } }
             if (agent.givesBack) item("Give back to the terminal", Palette.ink) { radio.call("It was not given back.") { val given = desk.giveBack(agent.id); android.os.Handler(android.os.Looper.getMainLooper()).post { ask(Asking.GivenBack(given)) } } }
             if (agent.archives) {
                 item("Archive", Palette.ink) { radio.call("It was not archived.") { desk.archiveAgent(agent.id, true) } }
@@ -276,37 +299,90 @@ private fun AgentRow(radio: Radio, view: DeskView, room: DeskRoom, agent: DeskMe
     }
 }
 
-/// The agents he put away, or hid: a faded heading with how many, and the list under it when he opens it.
-@Composable
-private fun PutAway(title: String, agents: List<uniffi.airband_radio.DeskArchived>, open: Boolean, top: Dp, only: String?, toggle: () -> Unit, hiddenRadio: Radio? = null, ask: (Asking) -> Unit = {}, pick: (String) -> Unit) {
-    if (agents.isEmpty()) return
-    Row(
-        Modifier.padding(top = top).fillMaxWidth().heightIn(min = 44.dp).alpha(0.7f).clickable(onClick = toggle).padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Icon(if (open) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Palette.soft, modifier = Modifier.size(16.dp))
-        Text(title, color = Palette.soft, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-        Text("${agents.size}", color = Palette.dim, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-    }
-    if (open) agents.forEach { a ->
-        var menu by remember(a.id) { mutableStateOf<DeskAgentMenu?>(null) }
-        Box {
-            Box(Modifier.alpha(0.55f)) {
-                MenuRow(null, a.callsign, strong = false, on = only == a.id, inset = 22.dp, badge = a.badge,
-                    onHold = hiddenRadio?.let { r -> { menu = r.desk.hiddenAgentMenu(a.id) } }) { pick(a.id) }
-            }
-            if (hiddenRadio != null && menu != null) DropdownMenu(true, { menu = null }, containerColor = Palette.card) {
-                menu?.items?.forEach { item ->
-                    when (item) {
-                        is DeskMenuItem.Show -> DropdownMenuItem({ Text("Show") }, { menu = null; hiddenRadio.call("It was not shown.") { hiddenRadio.desk.hideAgent(a.id, false) } })
-                        is DeskMenuItem.Archive -> DropdownMenuItem({ Text("Archive") }, { menu = null; hiddenRadio.call("It was not archived.") { hiddenRadio.desk.archiveAgent(a.id, true) } })
-                        is DeskMenuItem.End -> DropdownMenuItem({ Text("End\u2026", color = Color(0xFFFF453A)) }, { menu = null; ask(Asking.End(a.id, a.callsign)) })
-                        else -> Unit
-                    }
-                }
+/// The workers of agent teams, grouped once for the list: under the agent listed as their lead, or by the name of a
+/// lead listed nowhere he can see, those leads in the order first seen.
+private class Workers(reports: List<uniffi.airband_radio.DeskReport>) {
+    val byAgent = mutableMapOf<String, MutableList<uniffi.airband_radio.DeskReport>>()
+    val byLead = mutableMapOf<String, MutableList<uniffi.airband_radio.DeskReport>>()
+    val leads = mutableListOf<String>()
+    init {
+        reports.forEach { r ->
+            val under = r.under
+            if (under != null) byAgent.getOrPut(under) { mutableListOf() }.add(r)
+            else {
+                if (r.lead !in byLead) leads.add(r.lead)
+                byLead.getOrPut(r.lead) { mutableListOf() }.add(r)
             }
         }
     }
+}
+
+/// Forget agents he put away or hid, for good: they leave his lists, and one his computer runs is ended. Looking at
+/// one of them, he is taken back to everyone.
+private fun remove(radio: Radio, agents: List<String>) {
+    if (radio.view?.focus?.agent in agents) radio.look()
+    radio.call("It was not removed.") { radio.desk.removeAgents(agents) }
+}
+
+/// The agents he put away (`hidden` false), or hid: a faded heading with how many, and the list under it when he
+/// opens it. Each holds its menu (Unarchive, or what the core lists for a hidden one; and Remove); Remove all, asked
+/// first, is the list's last row.
+@Composable
+private fun PutAway(title: String, agents: List<uniffi.airband_radio.DeskArchived>, open: Boolean, top: Dp, only: String?, toggle: () -> Unit, radio: Radio, hidden: Boolean, ask: (Asking) -> Unit, pick: (String) -> Unit) {
+    if (agents.isEmpty()) return
+    var removingAll by remember { mutableStateOf(false) }
+    Column {
+        Row(
+            Modifier.padding(top = top).fillMaxWidth().heightIn(min = 44.dp).alpha(0.7f).clickable(onClick = toggle).padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(if (open) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Palette.soft, modifier = Modifier.size(16.dp))
+            Text(title, color = Palette.soft, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text("${agents.size}", color = Palette.dim, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        }
+        if (open) {
+            agents.forEach { a ->
+                var menu by remember(a.id) { mutableStateOf<List<DeskMenuItem>?>(null) }
+                Box {
+                    Box(Modifier.alpha(0.55f)) {
+                        MenuRow(null, a.callsign, strong = false, on = only == a.id, inset = 22.dp, badge = a.badge,
+                            onHold = { menu = if (hidden) radio.desk.hiddenAgentMenu(a.id)?.items else listOf(DeskMenuItem.Unarchive, DeskMenuItem.Remove) }) { pick(a.id) }
+                    }
+                    if (menu != null) DropdownMenu(true, { menu = null }, containerColor = Palette.card) {
+                        menu?.forEach { item ->
+                            when (item) {
+                                is DeskMenuItem.Show -> DropdownMenuItem({ Text("Show") }, { menu = null; radio.call("It was not shown.") { radio.desk.hideAgent(a.id, false) } })
+                                is DeskMenuItem.Archive -> DropdownMenuItem({ Text("Archive") }, { menu = null; radio.call("It was not archived.") { radio.desk.archiveAgent(a.id, true) } })
+                                is DeskMenuItem.Unarchive -> DropdownMenuItem({ Text("Unarchive") }, { menu = null; radio.call("It was not brought back.") { radio.desk.archiveAgent(a.id, false) } })
+                                is DeskMenuItem.End -> DropdownMenuItem({ Text("End\u2026", color = Color(0xFFFF453A)) }, { menu = null; ask(Asking.End(a.id, a.callsign)) })
+                                is DeskMenuItem.Remove -> DropdownMenuItem({ Text("Remove", color = Color(0xFFFF453A)) }, { menu = null; remove(radio, listOf(a.id)) })
+                                else -> Unit
+                            }
+                        }
+                    }
+                }
+            }
+            Text(
+                "Remove all", color = Palette.ask, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(14.dp)).clickable { removingAll = true }
+                    .padding(start = 36.dp, end = 14.dp).wrapContentHeight(Alignment.CenterVertically),
+            )
+        }
+    }
+    if (removingAll) AlertDialog(
+        { removingAll = false },
+        {
+            TextButton({
+                removingAll = false
+                if (agents.any { it.id == only }) radio.look()
+                radio.call("They were not removed.") { radio.desk.removeAllPutAway(hidden) }
+            }) { Text("Remove all", color = Color(0xFFFF453A)) }
+        },
+        dismissButton = { TextButton({ removingAll = false }) { Text("Cancel", color = Palette.soft) } },
+        title = { Text(if (hidden) "Remove every hidden chat?" else "Remove every archived chat?") },
+        text = { Text("They leave this list for good. One still running on your computer is ended.") },
+        containerColor = Palette.card,
+    )
 }
 
 /// The questions the menu asks before it acts, as the iPhone's alerts ask them.

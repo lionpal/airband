@@ -3,7 +3,8 @@
 // copy (`onPhone`) the moment he sends it; any other is fetched from his computer once, off the screen's way, and
 // kept as a file. A video shows as its first frame in the row and plays full screen, from the file the core says.
 
-import { fileUri } from '@kit.CoreFileKit';
+import { photoAccessHelper } from '@kit.MediaLibraryKit';
+import { fileIo, fileUri } from '@kit.CoreFileKit';
 import {
   ChatFile, ChatMessage, ChatPicture, ChatVideo, DeskVideo, DeskVideo_Failed, DeskVideo_Here, DeskVideo_Loading,
   NoteLevel
@@ -525,6 +526,36 @@ struct PictureViewer {
     return wholeFile(this.radio!, p);
   }
 
+  savePath(): string | null {
+    const video = this.shownPicture()?.video;
+    if (!video) return this.drawable();
+    const state = this.radio!.view?.videos.get(video.id);
+    return state instanceof DeskVideo_Here ? state.path : null;
+  }
+
+  async save(): Promise<void> {
+    const path = this.savePath();
+    if (path === null) return;
+    const video = this.shownPicture()?.video != null;
+    const config: photoAccessHelper.PhotoCreationConfig = {
+      fileNameExtension: video ? 'mp4' : 'jpg',
+      photoType: video ? photoAccessHelper.PhotoType.VIDEO : photoAccessHelper.PhotoType.IMAGE
+    };
+    try {
+      const helper = photoAccessHelper.getPhotoAccessHelper(this.radio!.abilityContext());
+      const uris = await helper.showAssetsCreationDialog([fileUri.getUriFromPath(path)], [config]);
+      if (uris.length === 0) return;
+      const target = await fileIo.open(uris[0], fileIo.OpenMode.WRITE_ONLY);
+      try {
+        await fileIo.copyFile(path, target.fd);
+      } finally {
+        await fileIo.close(target);
+      }
+    } catch (e) {
+      this.radio!.tell('The file could not be saved.', NoteLevel.Error);
+    }
+  }
+
   close(): void {
     this.radio!.showPicture(null);
   }
@@ -552,6 +583,9 @@ struct PictureViewer {
             .accessibilityText('Close')
             .onClick(() => this.close())
             Blank()
+            if (this.savePath() !== null) {
+              Button('Save').onClick(() => { this.save(); })
+            }
             if (this.drawable() !== null) {
               Stack() {
                 ViewerGlyph($r('app.media.ic_draw'), false)
