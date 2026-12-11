@@ -344,7 +344,7 @@ mod tests {
         assert!(matches!(lines, Held::Lines { ref line, stop: None, .. } if line.contains("{text}")));
         assert!(serde_json::from_str::<Held>(r#"{"line":"{text}"}"#).is_err());
         let acp: Held = serde_json::from_str(r#"{"by":"acp","program":["some-tool","acp"]}"#).unwrap();
-        assert_eq!(acp, Held::Acp { program: vec!["some-tool".into(), "acp".into()], mode: None, with_mode: BTreeMap::new(), with_mode_env: BTreeMap::new() });
+        assert_eq!(acp, Held::Acp { program: vec!["some-tool".into(), "acp".into()], mode: None, with_mode: BTreeMap::new(), with_mode_env: BTreeMap::new(), installed: BTreeMap::new() });
         assert_eq!(serde_json::to_value(&acp).unwrap()["by"], "acp");
         // a kind this build has no driver for does not read, and says so
         assert!(serde_json::from_str::<Held>(r#"{"by":"telepathy"}"#).is_err());
