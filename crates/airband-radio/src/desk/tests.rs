@@ -2366,7 +2366,7 @@ fn an_agent_he_put_away_is_listed_apart_and_left_out_of_everything_but_its_own_c
     let view = desk.view();
     assert!(view.feed.iter().any(|m| m.id == "d1"));
     let menu = view.agent_menu.unwrap();
-    assert!(menu.archived && menu.items == [super::agent_menu::DeskMenuItem::Unarchive]);
+    assert!(menu.archived && menu.items == [super::agent_menu::DeskMenuItem::Unarchive, super::agent_menu::DeskMenuItem::Remove]);
 }
 
 /// Words whose tries have gone on a while: his line stays where it is in the chat, and how the tries go is
@@ -2812,7 +2812,7 @@ fn a_hidden_agent_opened_has_its_menu() {
     let menu = view.agent_menu.expect("no menu for a hidden agent opened");
     assert_eq!(Some(&menu), desk.hidden_agent_menu("backoffice login fix".into()).as_ref());
     assert_eq!(menu.agent, "backoffice login fix");
-    assert_eq!(menu.items, [super::agent_menu::DeskMenuItem::Show, super::agent_menu::DeskMenuItem::Archive]);
+    assert_eq!(menu.items, [super::agent_menu::DeskMenuItem::Show, super::agent_menu::DeskMenuItem::Archive, super::agent_menu::DeskMenuItem::Remove]);
 }
 
 /// Under each computer in Settings: how the phone reaches it, or how long it has not answered.
@@ -2886,4 +2886,42 @@ fn a_member_defined_in_memory_has_its_picture_fetched_once_with_no_screen_asking
     desk.stop();
     assert_eq!(shown.as_deref(), Some("v1"), "its picture, with no screen asking");
     assert_eq!(tower.asked_on::<at::Agents>(), 1, "asked once, not on every feed");
+}
+
+/// "Remove all" on the archived list asks the computer to forget every archived agent and only those, and they
+/// leave his lists at once; an archived chat he has open has a menu that removes it.
+#[test]
+fn removing_every_archived_agent_asks_its_computer_and_leaves_the_rest() {
+    use airband_core::radio::{Feed, RemoveAgents, wire::{Done, at}};
+    let tower = Arc::new(fake::FakeTower::default());
+    let entry = |id: &str, archived: bool, hidden: bool| serde_json::json!({ "id": id, "callsign": { "project": "shop", "number": id, "named": true }, "team": "t1", "harness": "claude-code", "waiting": true, "state": "idle", "reach": { "kind": "reaches" }, "archived": archived, "hidden": hidden });
+    let roster: Vec<airband_core::radio::RosterEntry> = serde_json::from_value(serde_json::json!([entry("kept", false, false), entry("old", true, false), entry("older", true, false), entry("quiet", false, true)])).unwrap();
+    tower.answers::<at::Feed>(&Feed { station: "mini".into(), roster, ..Feed::default() });
+    tower.answers::<at::Seen>(&Done {}).answers::<at::Heard>(&Done {});
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    tower.makes::<at::Remove>(move |r: &RemoveAgents| {
+        seen.lock().unwrap().push(r.agents.iter().map(|a| a.as_str().to_string()).collect::<Vec<_>>());
+        Ok(Done {})
+    });
+    let real = tower.clone();
+    let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), move |_| real.clone());
+    desk.set_links(vec!["airband://pair?url=http%3A%2F%2F127.0.0.1%3A9&token=t&name=mini".into()]);
+    for _ in 0..300 {
+        if desk.shared.state.lock().unwrap().everyone().len() == 4 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    // an archived chat he opens has a menu, and it can remove it
+    desk.shared.state.lock().unwrap().focus.agent = Some("old".into());
+    let menu = desk.shared.state.lock().unwrap().agent_menu(&[]).expect("a menu for an archived chat");
+    assert!(menu.archived && menu.items.contains(&agent_menu::DeskMenuItem::Remove), "{:?}", menu.items);
+    desk.remove_all_put_away(false).unwrap();
+    let left: Vec<String> = desk.shared.state.lock().unwrap().everyone().iter().map(|a| a.id.clone()).collect();
+    desk.stop();
+    let mut sent = asked.lock().unwrap().clone();
+    sent.iter_mut().for_each(|s| s.sort());
+    assert_eq!(sent, [vec!["old".to_string(), "older".to_string()]], "only the archived ones, in one ask");
+    assert!(left.contains(&"kept".to_string()) && left.contains(&"quiet".to_string()) && !left.iter().any(|a| a.starts_with("old")), "{left:?}");
 }

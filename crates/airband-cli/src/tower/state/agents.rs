@@ -260,7 +260,7 @@ impl Inner {
     /// Put an agent away (`archived`), or bring it back. One that is on the radio is marked; it is also kept
     /// as it is now, so it is still listed for him once it has ended. False when there is no such agent.
     pub(in crate::tower) fn archive(&mut self, id: &str, archived: bool) -> bool {
-        let snapshot = self.find(id).map(|s| super::sessions::Archived { id: id.to_string(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), model: s.model.clone() });
+        let snapshot = self.find(id).map(|s| super::sessions::Archived { id: id.to_string(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), model: s.model.clone(), gone_at: None });
         let snapshot = snapshot.or_else(|| self.hidden.iter().find(|a| archived && a.id == id).cloned());
         let known = snapshot.is_some() || self.archived.iter().any(|a| a.id == id);
         if archived {
@@ -283,13 +283,55 @@ impl Inner {
     /// Stop following an agent (`hidden`), or follow it again. It is kept as it is now, so it is still listed for
     /// him once it has ended; nothing about it is ended or changed. False when there is no such agent.
     pub(in crate::tower) fn hide(&mut self, id: &str, hidden: bool) -> bool {
-        let snapshot = self.find(id).map(|s| super::sessions::Archived { id: id.to_string(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), model: s.model.clone() });
+        let snapshot = self.find(id).map(|s| super::sessions::Archived { id: id.to_string(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), model: s.model.clone(), gone_at: None });
         let known = snapshot.is_some() || self.hidden.iter().any(|a| a.id == id);
         self.hidden.retain(|a| a.id != id);
         if hidden && let Some(snapshot) = snapshot {
             self.hidden.push(snapshot);
         }
         known
+    }
+    /// Forget agents he put away or hid, for good: each leaves both lists, and one still on the radio leaves it
+    /// too (it comes back only if its tool is heard from again). The ones the tower runs among them are given
+    /// back, to be ended. How many were known.
+    pub(in crate::tower) fn remove_put_away(&mut self, ids: &[String]) -> (usize, Vec<String>) {
+        let mut known = 0;
+        let mut held = Vec::new();
+        for id in ids {
+            let listed = self.archived.iter().chain(self.hidden.iter()).any(|a| a.id == *id) || self.find(id).is_some_and(|s| s.archived);
+            if !listed {
+                continue;
+            }
+            known += 1;
+            self.archived.retain(|a| a.id != *id);
+            self.hidden.retain(|a| a.id != *id);
+            if let Some(s) = self.find(id) {
+                if s.agent.deliver == Some(Deliver::Held) {
+                    held.push(id.clone());
+                } else {
+                    self.remove(id);
+                }
+            }
+        }
+        (known, held)
+    }
+    /// The ones he put away or hid that have ended and cannot be brought back are let go [`GONE_FOR`] after
+    /// that was first seen. True when any list changed.
+    pub(in crate::tower) fn let_go_of_gone(&mut self, now: u64) -> bool {
+        use super::sessions::GONE_FOR;
+        let gone: std::collections::HashSet<String> = self.archived.iter().chain(self.hidden.iter()).map(|a| a.id.clone()).filter(|id| self.find(id).is_none() && !self.held.iter().any(|k| k.id == *id)).collect();
+        let mut changed = false;
+        for list in [&mut self.archived, &mut self.hidden] {
+            let before = list.len();
+            for a in list.iter_mut() {
+                let at = if gone.contains(&a.id) { Some(a.gone_at.unwrap_or(now)) } else { None };
+                changed |= at != a.gone_at;
+                a.gone_at = at;
+            }
+            list.retain(|a| a.gone_at.is_none_or(|at| now.saturating_sub(at) < GONE_FOR));
+            changed |= list.len() != before;
+        }
+        changed
     }
     /// Whether a line is from an agent he hid.
     pub(in crate::tower) fn is_hidden(&self, agent: Option<&str>) -> bool {
