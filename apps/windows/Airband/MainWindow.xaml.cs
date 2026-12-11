@@ -238,8 +238,7 @@ public sealed partial class MainWindow : Window
     void StopClicked(object sender, RoutedEventArgs e)
     {
         if (radio.View?.Stoppable is not { } agent) return;
-        radio.Desk.AskStop(agent.Id);
-        radio.Refresh();
+        radio.Stop(agent.Id);
     }
 
     async void AskStop(DeskStopAsk stopping)

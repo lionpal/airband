@@ -696,6 +696,20 @@ mod tests {
         let all = list(ChoiceJob::Reads, &waiting, &facts(HERE, &|_| true));
         assert_eq!(chosen(&all), vec!["a/x"]);
         assert_eq!(all[1].state, ChoiceState::Waiting);
+        // a device never told which coding tools he uses: every tool's sign-in is offered, and the one in use chosen
+        let untold = Saved { offered: Some(ReadsOffered { now: Some(named("d", "x")), ..saved_offers(&offer) }), ..Saved::default() };
+        let all = list(ChoiceJob::Reads, &untold, &facts(HERE, NO_KEYS));
+        assert_eq!(all.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec!["c/x", "d/x", "a/x", "b/x"]);
+        assert_eq!(chosen(&all), vec!["d/x"]);
+        // told, another tool's sign-in is left out, unless it is the one his computer uses now
+        let told = Saved { tools: vec!["some-tool".into()], ..untold };
+        let all = list(ChoiceJob::Reads, &told, &facts(HERE, NO_KEYS));
+        assert_eq!(all.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec!["c/x", "d/x", "a/x", "b/x"]);
+        assert_eq!(chosen(&all), vec!["d/x"]);
+    }
+    /// The computer's four summary offers of the test above: two with keys, two through a coding tool's sign-in.
+    fn saved_offers(offer: &dyn Fn(&str, &str, bool, bool) -> airband_core::radio::ReadsOffer) -> ReadsOffered {
+        ReadsOffered { now: None, failed: None, offers: vec![offer("a", "", true, false), offer("b", "", true, true), offer("c", "some-tool", false, false), offer("d", "other-tool", false, false)] }
     }
 
     #[test]

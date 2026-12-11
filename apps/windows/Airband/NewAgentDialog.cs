@@ -1,5 +1,5 @@
-// Start a new chat, as NewAgent.swift on the Mac: the computer, then its coding tools one row each with the account
-// each uses there now ("Claude Code · you@example.com"), the one he picked last chosen, and the folder it works in. The
+// Start a new chat, as NewAgent.swift on the Mac: the computer, then its coding tools, each a card two to a row
+// with the account it uses there now, the one he picked last chosen, and the folder it works in. The
 // folders his coding tools have lately had sessions in are offered first; any other folder on the computer is
 // reached by walking to it, in the same dialog. Under them, the tool's settings, from its catalog row as the core
 // gives them, with his defaults for new agents in place (Settings, "New agents"); what he changes here is for
@@ -178,34 +178,29 @@ sealed class NewAgentDialog
         if (radio.OnlyComputer == null)
         {
             page.Children.Add(Label(W.Computer));
-            page.Children.Add(Chips((radio.View?.Stations ?? []).Select(s => (s.Id, s.Name, (FrameworkElement)new FontIcon { Glyph = AgentMarks.Glyph(s.Picture), FontSize = 16 })), computer, id =>
+            page.Children.Add(Tiles((radio.View?.Stations ?? []).Select(s => Tile(new FontIcon { Glyph = AgentMarks.Glyph(s.Picture), FontSize = 24 }, s.Name, null, false, null, s.Id == computer, () =>
             {
-                computer = id;
+                if (s.Id == computer) return;
+                computer = s.Id;
                 place = null;
                 nameBox.Text = "";
                 Load();
                 Settings();
                 Draw();
-            }));
+            }))));
         }
         if (starts.Length > 0 || startsLoading)
         {
-            // one row per coding tool there, with the account it uses now: the chat starts as that account
+            // a card per coding tool there, with the account it uses now: the chat starts as that account
             page.Children.Add(Label(W.CodingAgent));
-            var rows = new StackPanel { Spacing = 8 };
-            if (startsLoading && starts.Length == 0) rows.Children.Add(new ProgressRing { IsActive = true, Width = 24, Height = 24, Margin = new Thickness(0, 14, 0, 14) });
-            foreach (var s in starts)
-            {
-                var start = s;
-                rows.Children.Add(StartRow(start, start.Id == startPicked, () => { startPicked = start.Id; tool = start.Tool; Settings(); Draw(); }));
-            }
-            page.Children.Add(rows);
+            if (startsLoading && starts.Length == 0) page.Children.Add(new ProgressRing { IsActive = true, Width = 24, Height = 24, Margin = new Thickness(0, 14, 0, 14) });
+            page.Children.Add(Tiles(starts.Select(s => Tile(AgentMarks.Tool(s.Tool, 24, Palette.Ink), s.ToolName, s.Label.Length == 0 ? "No account in use" : s.Label, s.Label.Length == 0, s.Maker, s.Id == startPicked, () => { startPicked = s.Id; tool = s.Tool; Settings(); Draw(); }))));
         }
         else if (radio.OnlyTool == null)
         {
             // a computer too old to say its tools and accounts: the tools he uses, as before
             page.Children.Add(Label(W.CodingAgent));
-            page.Children.Add(Chips(radio.UsedTools.Select(t => (t.Id, t.Name, AgentMarks.Tool(t.Id, 18, Palette.Ink))), tool, id => { tool = id; Settings(); Draw(); }));
+            page.Children.Add(Tiles(radio.UsedTools.Select(t => Tile(AgentMarks.Tool(t.Id, 24, Palette.Ink), t.Name, null, false, null, t.Id == tool, () => { tool = t.Id; Settings(); Draw(); }))));
         }
 
         page.Children.Add(Label(W.RecentFolders));
@@ -216,7 +211,7 @@ sealed class NewAgentDialog
         foreach (var r in recent.Take(RecentShown))
         {
             var chosen = place?.Folder == r.Folder && place?.Make == false;
-            folders.Children.Add(Row(r.Name.Length == 0 ? r.Shown : r.Name, r.Shown, Meta(r), chosen, () => Choose(new Place(r.Folder, r.Shown, Team: r.Team), r.Name)));
+            folders.Children.Add(Row(r.Name.Length == 0 ? r.Shown : r.Name, r.Shown, Meta(r), chosen, () => Choose(new Place(r.Folder, r.Shown, Team: r.Team, Name: r.Name), r.Name)));
         }
         if (Walked is { } walked)
             folders.Children.Add(Row(walked.Make ? W.NewFolder : walked.Called ?? walked.Shown, walked.Make ? AirbandRadioMethods.FolderWords(walked.Shown).Inside : walked.Shown, "", true, () => { }));
@@ -353,51 +348,50 @@ sealed class NewAgentDialog
     static TextBlock Label(string text) => new() { Text = text, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Palette.Brush(Palette.Quiet), Margin = new Thickness(0, 4, 0, 0) };
     static TextBlock Wrong(string text) => new() { Text = text, Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.IndianRed), TextWrapping = TextWrapping.Wrap };
 
-    /// A few choices side by side, one of them chosen: (what it is, what it is called, its mark).
-    static FrameworkElement Chips(IEnumerable<(string id, string called, FrameworkElement mark)> all, string chosen, Action<string> pick)
+    /// Choices as cards two to a row, as on the iPhone (NewAgent.swift `PickTile`): a click picks one at once.
+    static FrameworkElement Tiles(IEnumerable<FrameworkElement> all)
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        foreach (var (id, called, mark) in all)
+        var grid = new Grid { ColumnSpacing = 10, RowSpacing = 10 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var n = 0;
+        foreach (var tile in all)
         {
-            var inside = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            inside.Children.Add(mark);
-            inside.Children.Add(new TextBlock { Text = called, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-            var chip = new ToggleButton { Content = inside, IsChecked = id == chosen, MinHeight = 40, Padding = new Thickness(12, 6, 14, 6) };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, called);
-            chip.Click += (_, _) => pick(id);
-            row.Children.Add(chip);
+            if (n % 2 == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetRow(tile, n / 2);
+            Grid.SetColumn(tile, n % 2);
+            grid.Children.Add(tile);
+            n++;
         }
-        return new ScrollViewer { Content = row, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollMode = ScrollMode.Auto, VerticalScrollMode = ScrollMode.Disabled };
+        return grid;
     }
 
-    /// A coding tool as the card says it: "Claude Code · you@example.com", or its name alone with no account in use.
-    static string Called(DeskChatStart s) => s.Label.Length == 0 ? s.ToolName : $"{s.ToolName} \u00B7 {s.Label}";
-
-    /// One coding tool to start the chat with: its mark, its name and the account it uses there now, and who makes it.
-    static FrameworkElement StartRow(DeskChatStart s, bool chosen, Action tap)
+    /// One card to pick: its mark on top, then its name, a line under it (quiet when it says nothing is there), and
+    /// who makes it. The chosen one is ringed.
+    static FrameworkElement Tile(FrameworkElement mark, string name, string? detail, bool dimDetail, string? maker, bool chosen, Action tap)
     {
-        var grid = new Grid { ColumnSpacing = 12 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var mark = AgentMarks.Tool(s.Tool, 20, Palette.Ink);
-        mark.VerticalAlignment = VerticalAlignment.Center;
-        grid.Children.Add(mark);
-        var words = new StackPanel { Spacing = 2 };
-        words.Children.Add(new TextBlock { Text = Called(s), FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
-        if (s.Maker.Length > 0) words.Children.Add(new TextBlock { Text = s.Maker, FontSize = 12, Foreground = Palette.Brush(Palette.Quiet), TextTrimming = TextTrimming.CharacterEllipsis });
-        Grid.SetColumn(words, 1);
-        grid.Children.Add(words);
+        var words = new StackPanel { Spacing = 3 };
+        mark.HorizontalAlignment = HorizontalAlignment.Left;
+        mark.Margin = new Thickness(0, 0, 0, 4);
+        words.Children.Add(mark);
+        words.Children.Add(new TextBlock { Text = name, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis });
+        if (detail is { Length: > 0 }) words.Children.Add(new TextBlock { Text = detail, FontSize = 12, Foreground = Palette.Brush(dimDetail ? Palette.Quiet : Palette.Soft), TextTrimming = TextTrimming.CharacterEllipsis });
+        if (maker is { Length: > 0 }) words.Children.Add(new TextBlock { Text = maker, FontSize = 11, Foreground = Palette.Brush(Palette.Quiet), TextTrimming = TextTrimming.CharacterEllipsis });
         var button = new Button
         {
-            Content = grid,
+            Content = words,
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Padding = new Thickness(14, 9, 14, 9),
-            MinHeight = 52,
-            BorderBrush = chosen ? Palette.Brush(Palette.Ink) : Palette.Clear,
-            BorderThickness = new Thickness(chosen ? 2 : 1),
+            VerticalAlignment = VerticalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            VerticalContentAlignment = VerticalAlignment.Top,
+            Padding = new Thickness(12),
+            MinHeight = 72,
+            CornerRadius = new CornerRadius(14),
+            BorderBrush = chosen ? Palette.Brush(Palette.Signal) : Palette.Clear,
+            BorderThickness = new Thickness(chosen ? 2 : 0),
         };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, s.Maker.Length > 0 ? $"{Called(s)}, {s.Maker}" : Called(s));
+        var called = string.Join(", ", new[] { name, detail, maker }.Where(w => !string.IsNullOrEmpty(w)));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, called);
         if (chosen) Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(button, "chosen");
         button.Click += (_, _) => tap();
         return button;
@@ -555,11 +549,31 @@ sealed class NewAgentDialog
         var before = (radio.View?.Rooms ?? []).SelectMany(r => r.Members).Select(m => m.Id).ToHashSet();
         // as the account the tool he picked uses there, or the one he picked
         var start = starts.FirstOrDefault(s => s.Id == startPicked && s.Tool == tool);
-        radio.Ask("The chat did not start.", () => radio.Desk.NewTeamAs(computer.Length == 0 ? null : computer, Team, p.Folder, p.Make, tool.Length == 0 ? null : tool, start?.Account, chosen), (string? made, string? problem) =>
+        // the new agent opens as soon as it is listed, on that computer, even before the computer answers the start
+        var on = computer;
+        var opened = false;
+        void Listed()
+        {
+            if (opened) return;
+            var agent = (radio.View?.Rooms ?? []).SelectMany(r => r.Members.Select(m => (room: r.Id, m))).FirstOrDefault(x => !before.Contains(x.m.Id) && (on.Length == 0 || x.m.Station == on));
+            if (agent.m == null) return;
+            opened = true;
+            radio.Changed -= Listed;
+            if (start != null) LastStart = start.Id;
+            GridShown.On = false;
+            dialog.Hide();
+            radio.Look(agent.room, agent.m.Id);
+        }
+        radio.Changed += Listed;
+        // read here, on the window's thread: the name box cannot be read from the thread the core is called on
+        var team = Team;
+        radio.Ask("The chat did not start.", () => radio.Desk.NewTeamAs(computer.Length == 0 ? null : computer, team, p.Folder, p.Make, tool.Length == 0 ? null : tool, start?.Account, chosen), (string? made, string? problem) =>
         {
             starting = false;
+            if (opened) return;
             if (made != null)
             {
+                radio.Changed -= Listed;
                 if (start != null) LastStart = start.Id;
                 radio.OpenMade();
                 GridShown.On = false;
@@ -568,6 +582,7 @@ sealed class NewAgentDialog
             }
             else
             {
+                radio.Changed -= Listed;
                 wrong = problem;
                 Draw();
             }

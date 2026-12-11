@@ -22,6 +22,8 @@ sealed partial class Radio
             try { got = call(); }
             catch (RadioException e) { wrong = AirbandRadioMethods.ErrorWords(e); }
             catch (uniffi.airband_radio.UniffiException e) { Log.Line($"{fallback} {e.GetType().Name}"); wrong = fallback; }
+            // anything else the call throws still ends in words for him, never in a card left waiting
+            catch (Exception e) { Log.Line($"{fallback} {e.GetType().Name}: {e.Message}"); wrong = fallback; }
             ui.TryEnqueue(() =>
             {
                 then(got, wrong);
@@ -65,6 +67,24 @@ sealed partial class Radio
     /// Stop following it, without ending it, or follow it again ([`Desk.HideAgent`]).
     public void Hide(string agent, bool hidden) =>
         Tell(hidden ? "It was not hidden." : "It was not shown again.", () => Desk.HideAgent(agent, hidden));
+
+    /// Forget agents he put away or hid, for good: they leave his lists, and one his computer runs is ended.
+    /// Looking at one of them, he is taken back to everyone.
+    public void Remove(params string[] agents)
+    {
+        if (View?.Focus.Agent is { } only && agents.Contains(only)) Look();
+        Tell("It was not removed.", () => Desk.RemoveAgents(agents));
+    }
+
+    /// Forget every agent in the archived list, or the hidden one.
+    public void RemoveAll(bool hidden)
+    {
+        if (View?.Focus.Agent is { } only && (hidden ? View.Hidden.Select(a => a.Id) : View.Archived.Select(a => a.Id)).Contains(only)) Look();
+        Tell("They were not removed.", () => Desk.RemoveAllPutAway(hidden));
+    }
+
+    /// Stop what an agent is doing, at once: one click, never asked first.
+    public void Stop(string agent) => Tell("It did not stop.", () => Desk.StopAgent(agent));
 
     public void End(string id) => Ask<bool>("It did not end.", () => { Desk.EndAgent(id); return true; }, (done, wrong) =>
     {

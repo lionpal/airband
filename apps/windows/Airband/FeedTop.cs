@@ -118,7 +118,9 @@ sealed partial class FeedPanel
             // the computer it is on, drawn as its picture: the one named, else his only one
             var stations = radio.View?.Stations ?? [];
             var picture = (member.agent.Station is { } s ? stations.FirstOrDefault(c => c.Id == s) : stations.Length == 1 ? stations[0] : null)?.Picture;
-            fresh.Add(Kept("card:" + shownAgent, AgentCardView.Shape(card, colour, state, picture), () => AgentCardView.Build(card, colour, state, picture)));
+            // what it is doing right now, as the agents list says it in green: only while it works
+            var doing = state == AgentState.Working ? AirbandRadioMethods.TakingOverLine(member.agent.TakingOver) ?? member.agent.Doing : null;
+            fresh.Add(Kept("card:" + shownAgent, AgentCardView.Shape(card, colour, state, picture) + doing, () => AgentCardView.Build(card, colour, state, picture, doing)));
         }
         foreach (var m in view.Feed)
         {
@@ -140,10 +142,23 @@ sealed partial class FeedPanel
         return fresh;
     }
 
+    /// Since when the chat has had no lines, while it has none.
+    DateTime? emptySince;
+    static readonly TimeSpan EmptyFor = TimeSpan.FromSeconds(1.5);
+
     /// Everything but the lines, after they are drawn.
     void DrawAround(DeskView view)
     {
-        var none = view.Feed.Length == 0 && view.Sending.Length == 0 && view.Takes.Length == 0 || NoAgents(view);
+        var empty = view.Feed.Length == 0 && view.Sending.Length == 0 && view.Takes.Length == 0 || NoAgents(view);
+        // the blank page takes the chat's place only once it has stayed empty a moment: a chat that empties for an
+        // instant (a computer coming back, a switch between chats) keeps where he is
+        if (!empty) emptySince = null;
+        else if (emptySince == null)
+        {
+            emptySince = DateTime.UtcNow;
+            _ = Task.Delay(EmptyFor).ContinueWith(_ => DispatcherQueue.TryEnqueue(() => { if (radio.View is { } now) DrawAround(now); }));
+        }
+        var none = empty && DateTime.UtcNow - emptySince >= EmptyFor;
         list.Visibility = none ? Visibility.Collapsed : Visibility.Visible;
         blank.Visibility = none ? Visibility.Visible : Visibility.Collapsed;
         if (none) Blank(view);

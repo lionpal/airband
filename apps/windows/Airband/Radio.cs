@@ -113,14 +113,26 @@ sealed partial class Radio : DeskHost
     public void Pick(string? message) { Desk.Pick(message); Refresh(); }
 
     /// Send what he typed: to the message he picked if he picked one, else to whoever the desk works out from his
-    /// words and where he is looking. His words back when nothing could take them yet.
-    public string? Send(string text)
+    /// words and where he is looking. Handed to the core off the window's thread, one send after another in the
+    /// order he sent them; `back` is given his words again, on the window's thread, when nothing could take them.
+    public void Send(string text, Action<string?> back)
     {
         var focus = View?.Focus;
-        var back = Desk.Send(text, null, focus?.Room, focus?.Agent);
-        Refresh();
-        return back;
+        var (room, agent) = (focus?.Room, focus?.Agent);
+        lock (sendsLock)
+        {
+            sends = sends.ContinueWith(_ =>
+            {
+                string? words;
+                try { words = Desk.Send(text, null, room, agent); }
+                catch (Exception e) { Log.Line($"send: {e.GetType().Name}"); words = text; }
+                ui.TryEnqueue(() => { Refresh(); back(words); });
+            }, TaskScheduler.Default);
+        }
     }
+    /// The sends handed to the core, one after another.
+    Task sends = Task.CompletedTask;
+    readonly object sendsLock = new();
 
     public void Tap(ChatMessage m, Tapped tapped) => Tell("It was not sent.", () => Desk.Tap(m.Id, tapped));
     public void PickSeveral(ChatMessage m, uint[] picks) => Tell("It was not sent.", () => Desk.PickSeveral(m.Id, picks));

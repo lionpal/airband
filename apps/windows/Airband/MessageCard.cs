@@ -178,7 +178,7 @@ static class MessageCard
             // while all of it is on its way, the button says so in its own place
             object mark = whole && fetched is DeskWhole.Loading
                 ? new ProgressRing { Width = 14, Height = 14, IsActive = true, Foreground = Palette.Brush(Palette.Quiet) }
-                : new FontIcon { Glyph = whole ? "" : "", FontSize = 11, Foreground = Palette.Brush(Palette.Quiet) };
+                : new FontIcon { Glyph = whole ? "\uE73F" : "\uE740", FontSize = 12, Foreground = Palette.Brush(Palette.Quiet) };
             var more = new Button { Content = mark, Width = 30, Height = 30, Padding = new Thickness(0), CornerRadius = new CornerRadius(15), Background = Palette.Brush(Palette.Field), BorderThickness = new Thickness(0), VerticalAlignment = VerticalAlignment.Bottom };
             var name = whole ? words.ShowShort : words.ShowEverything;
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(more, name);
@@ -237,7 +237,7 @@ static class MessageCard
         var column = new StackPanel { Spacing = m.Open ? 12 : 6 };
         column.Children.Add(Speaker(radio, m));
 
-        var text = Prose.Block(m.Text, size, settled ? 3 : 0, m.Open ? Palette.Ink : Palette.Soft);
+        var text = Prose.Block(m.Text, size, settled ? 5 : 0, m.Open ? Palette.Ink : Palette.Soft);
         text.FontWeight = m.Open ? FontWeights.SemiBold : FontWeights.Normal;
         text.Margin = new Thickness(0, 0, m.Open ? 72 : 0, 0);
         // a request for leave whose command is very tall is cut to a height until he opens it
@@ -288,7 +288,7 @@ static class MessageCard
         {
             // more about it, and to its right the way to let it go unanswered
             var corner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -6, -8, 0) };
-            corner.Children.Add(Round("", words.AboutQuestion, () => Context.Open(radio, m, inside.XamlRoot)));
+            corner.Children.Add(Round("\uE740", words.AboutQuestion, () => Context.Open(radio, m, inside.XamlRoot)));
             corner.Children.Add(Round("", words.IgnoreQuestion, () => radio.Dismiss(m)));
             inside.Children.Add(corner);
         }
@@ -406,7 +406,7 @@ static class MessageCard
         var said = new StackPanel { Spacing = 4 };
         var text = new TextBlock { Text = whole ? radio.Whole(m) : m.Text, FontSize = 16, FontWeight = FontWeights.Medium, Foreground = Palette.Brush(Palette.Ground), TextWrapping = TextWrapping.Wrap, MaxLines = whole ? 0 : 5, TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = true };
         said.Children.Add(text);
-        var chevron = new FontIcon { Glyph = whole ? "" : "", FontSize = 11, Foreground = Palette.Brush(Palette.Ground, 0.45), HorizontalAlignment = HorizontalAlignment.Right, Visibility = m.Long || whole ? Visibility.Visible : Visibility.Collapsed };
+        var chevron = new FontIcon { Glyph = whole ? "\uE73F" : "\uE740", FontSize = 12, Foreground = Palette.Brush(Palette.Ground, 0.45), HorizontalAlignment = HorizontalAlignment.Right, Visibility = m.Long || whole ? Visibility.Visible : Visibility.Collapsed };
         said.Children.Add(chevron);
         // the same words with no limit would take more than the lines shown
         text.IsTextTrimmedChanged += (_, _) => { if (text.IsTextTrimmed) chevron.Visibility = Visibility.Visible; };
