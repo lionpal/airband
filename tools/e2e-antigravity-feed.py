@@ -10,7 +10,9 @@ from harness import Suite, Tower, until
 with Suite("gemini-feed") as suite:
     project = suite.folder("project")
     tower = Tower(suite, projects={"scratch": project}, lan=False, updates_off=True)
-    tower.env.pop("AIRBAND_INTERNAL", None)
+    for key in list(tower.env):
+        if key.startswith("AIRBAND_") and key != "AIRBAND_STAND_IN_NO_PRIVATE_NETWORK":
+            tower.env.pop(key)
     tower.start()
     chat = str(uuid.uuid4())
     transcript = Path(tower.home) / ".gemini" / "antigravity-cli" / "brain" / chat / ".system_generated" / "logs" / "transcript_full.jsonl"
