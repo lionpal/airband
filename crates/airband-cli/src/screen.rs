@@ -171,6 +171,13 @@ pub(crate) fn command(args: &[String]) -> Result<(), String> {
     let pid = |s: Option<&String>| s.and_then(|p| p.parse::<u32>().ok()).ok_or("which process? airband screen read <pid>");
     match args.first().map(String::as_str) {
         Some("read") => console::read(pid(args.get(1))?).map(|lines| lines.iter().for_each(|l| println!("{l}"))),
+        #[cfg(windows)]
+        Some("send-agy") => {
+            let pid = pid(args.get(1))?;
+            let id = args.get(2).ok_or("which Antigravity conversation?")?;
+            let words = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
+            console::send_agy(pid, id, &words)
+        }
         Some("press") => {
             let key = match args.get(2).map(String::as_str) {
                 Some(k @ ("Up" | "Down" | "Enter")) => k,
@@ -249,6 +256,46 @@ mod console {
             lines.push(String::from_utf16_lossy(&row).trim_end().to_string());
         }
         Ok(lines)
+    }
+
+    /// Paste into an empty Antigravity composer. A menu or a partly typed prompt stays untouched.
+    pub(super) fn send_agy(pid: u32, id: &str, words: &str) -> Result<(), String> {
+        let owns = || crate::adapters::agy_owner(id) == Some(pid);
+        if !owns() { return Err("the conversation is no longer open there".into()); }
+        let _one = airband_io::files::lock(&crate::config::dir().join("terminal-input").join(id)).map_err(|e| e.to_string())?;
+        let lines = read(pid)?;
+        let footer = lines.iter().rposition(|l| !l.trim().is_empty()).ok_or("its chat input is not open")?;
+        let status = lines[footer].trim_start();
+        let border = |line: &String| {
+            let line = line.trim();
+            line.len() >= 9 && line.chars().all(|c| c == '\u{2500}')
+        };
+        if !(status.starts_with("? for shortcuts") || status.starts_with("esc to cancel"))
+            || footer < 3 || !border(&lines[footer-1]) || !border(&lines[footer-3]) {
+            return Err("its chat input is not open".into());
+        }
+        let prompt = lines.get(footer.saturating_sub(2)).and_then(|l| l.trim().strip_prefix('>')).map(str::trim).ok_or("its chat input is not open")?;
+        if !prompt.is_empty() && !["Auto mode: edits & safe commands auto-approved (shift+tab to cycle)", "Type a message"].contains(&prompt) {
+            return Err("its input is occupied; the message was not typed".into());
+        }
+        if words.trim().is_empty() || words.chars().any(|c| c.is_control() && !matches!(c, '\r' | '\n' | '\t')) {
+            return Err("the message cannot be pasted into its terminal".into());
+        }
+        let input = opened(pid, "CONIN$")?;
+        let mut mode = 0;
+        // SAFETY: input is the open console input handle and mode is writable.
+        if unsafe { GetConsoleMode(input.0, &mut mode) } == 0 || mode & ENABLE_VIRTUAL_TERMINAL_INPUT == 0 || !owns() {
+            return Err("its terminal is no longer taking chat input".into());
+        }
+        let pasted = format!("\x1b[200~{}\x1b[201~", words.replace("\r\n", "\n").replace('\r', "\n"));
+        let keys: Vec<_> = pasted.encode_utf16().flat_map(|ch| key(0, 0, ch, false)).collect();
+        let mut written = 0;
+        // SAFETY: keys holds the indicated number of initialized console input records.
+        if unsafe { WriteConsoleInputW(input.0, keys.as_ptr(), keys.len() as u32, &mut written) } == 0 || written as usize != keys.len() {
+            return Err("the whole message could not be pasted".into());
+        }
+        if !owns() { return Err("the session ended before the message could be submitted".into()); }
+        press(pid, "Enter", 1)
     }
 
     /// One key, down then up, as its virtual key, its scan code, the character it types, and whether it is one of

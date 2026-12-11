@@ -456,3 +456,72 @@ pub(crate) fn ends_with_me(pid: u32) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// The sole other process using this file, when it is an Antigravity executable.
+/// A conversation holds its private presence file open for its lifetime.
+pub(crate) fn agy_using(path: &std::path::Path) -> Option<u32> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Wdk::Storage::FileSystem::{FileProcessIdsUsingFileInformation, NtQueryInformationFile};
+    use windows_sys::Win32::System::Threading::QueryFullProcessImageNameW;
+
+    let file = airband_io::files::for_reading(path).ok()?;
+    // A ULONG count followed by pointer-aligned ULONG_PTR process ids.
+    let mut users = [0usize; 16];
+    // SAFETY: both output buffers live through the synchronous query and have the given sizes.
+    let status = unsafe {
+        let mut io = std::mem::zeroed();
+        NtQueryInformationFile(file.as_raw_handle(), &mut io, users.as_mut_ptr().cast(), std::mem::size_of_val(&users) as u32, FileProcessIdsUsingFileInformation)
+    };
+    if status < 0 { return None; }
+    let mut owners = users.get(1..)?.get(..users[0])?.iter().copied().filter(|&p| p != std::process::id() as usize);
+    let pid = u32::try_from(owners.next()?).ok()?;
+    if owners.next().is_some() { return None; }
+    let mut image = [0u16; 1024];
+    let mut len = image.len() as u32;
+    // SAFETY: the handle is checked and closed here, and the name buffer holds len wide characters.
+    let found = unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() { return None; }
+        let found = QueryFullProcessImageNameW(process, 0, image.as_mut_ptr(), &mut len);
+        CloseHandle(process);
+        found
+    };
+    let image = String::from_utf16_lossy(&image[..len as usize]);
+    (found != 0 && std::path::Path::new(&image).file_name()?.eq_ignore_ascii_case("agy.exe")).then_some(pid)
+}
+
+/// Arguments of the running process. The kernel copies its counted command line into our buffer.
+pub(crate) fn process_args(pid: u32) -> Option<Vec<String>> {
+    use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessCommandLineInformation};
+    use windows_sys::Win32::Foundation::UNICODE_STRING;
+    use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
+
+    // SAFETY: the handle and the two allocations are owned here. The system-reported string is
+    // checked against the returned allocation before being read and NUL-terminated for Windows' parser.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() { return None; }
+        let mut len = 0;
+        NtQueryInformationProcess(process, ProcessCommandLineInformation, std::ptr::null_mut(), 0, &mut len);
+        if !(size_of::<UNICODE_STRING>()..=131072).contains(&(len as usize)) {
+            CloseHandle(process);
+            return None;
+        }
+        let mut buf = vec![0usize; (len as usize).div_ceil(size_of::<usize>())];
+        let status = NtQueryInformationProcess(process, ProcessCommandLineInformation, buf.as_mut_ptr().cast(), len, &mut len);
+        CloseHandle(process);
+        if status < 0 { return None; }
+        let text = &*buf.as_ptr().cast::<UNICODE_STRING>();
+        let at = text.Buffer as usize;
+        if at < buf.as_ptr() as usize || !at.is_multiple_of(2) || !text.Length.is_multiple_of(2) || at.checked_add(text.Length as usize)? > buf.as_ptr_range().end as usize {
+            return None;
+        }
+        let wide: Vec<_> = std::slice::from_raw_parts(text.Buffer, usize::from(text.Length) / 2).iter().copied().chain([0]).collect();
+        let mut n = 0;
+        let argv = CommandLineToArgvW(wide.as_ptr(), &mut n);
+        if argv.is_null() { return None; }
+        let args = std::slice::from_raw_parts(argv, n as usize).iter().skip(1).map(|arg| from_wide(*arg)).collect();
+        LocalFree(argv.cast());
+        Some(args)
+    }
+}
