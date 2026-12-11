@@ -105,6 +105,21 @@ pub(crate) fn read(screen: &Screen) -> Result<Vec<String>, String> {
     Ok(String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect())
 }
 
+/// Where the pointer is now in the menu he was shown, when these lines still show it: the same question and the
+/// same choices in the same order, as the last menu on them. None when the screen has moved on: the menu answered
+/// at the computer, another one put up in its place, or none at all.
+pub(crate) fn still_shows(shown: &Menu, lines: &[String]) -> Option<usize> {
+    menu_in(lines).filter(|now| now.question == shown.question && now.options == shown.options).map(|now| now.at)
+}
+
+/// His choice `to` in the menu he was shown, made on the screen if it still shows that menu: read again first, and
+/// moved to from where its pointer is now. False, with no key pressed, when the screen has moved on
+/// ([`still_shows`]).
+pub(crate) fn pick_if_shown(screen: &Screen, shown: &Menu, to: usize) -> Result<bool, String> {
+    let Some(at) = still_shows(shown, &read(screen)?) else { return Ok(false) };
+    pick(screen, at, to).map(|()| true)
+}
+
 /// Move from the choice picked now (`from`) to the one he chose (`to`), and press Enter.
 pub(crate) fn pick(screen: &Screen, from: usize, to: usize) -> Result<(), String> {
     let (key, times) = if to >= from { ("Down", to - from) } else { ("Up", from - to) };
@@ -284,6 +299,18 @@ mod tests {
         assert!(menu_in(&lines("nothing here")).is_none());
     }
 
+    /// His answer is made only on the menu he was shown: the pointer is found where it is now, and a screen that
+    /// has moved on (another question, other choices, or none) takes no keys.
+    #[test]
+    fn a_choice_is_made_only_on_the_menu_he_was_shown_from_where_its_pointer_is_now() {
+        let shown = menu_in(&lines("Continue?\n❯ 1. Yes\n  2. No, exit\n")).unwrap();
+        assert_eq!(still_shows(&shown, &lines("Continue?\n  1. Yes\n❯ 2. No, exit\n")), Some(1), "moved at the computer");
+        assert_eq!(still_shows(&shown, &lines("Continue?\n❯ 1. Yes\n  2. No, exit\n")), Some(0));
+        assert_eq!(still_shows(&shown, &lines("Delete the folder?\n❯ 1. Yes\n  2. No, exit\n")), None, "another question");
+        assert_eq!(still_shows(&shown, &lines("Continue?\n❯ 1. Yes\n  2. Yes, always\n  3. No\n")), None, "other choices");
+        assert_eq!(still_shows(&shown, &lines("> working on it\n")), None, "answered at the computer");
+    }
+
     /// A menu in a real tmux pane, of a server of the test's own: read off its screen, and his choice picked by
     /// moving to it and pressing Enter. Left out where tmux is not installed.
     #[cfg(unix)]
@@ -301,7 +328,10 @@ mod tests {
         }
         let menu = menu.expect("the menu on its screen");
         assert_eq!((menu.question.as_str(), menu.options.len(), menu.at), ("You have hit your limit", 3, 0));
-        pick(&screen, menu.at, 1).unwrap();
+        // an answer to a menu it no longer shows presses nothing: the pointer is still on the first choice below
+        let other = Menu { question: "Delete the folder?".into(), ..menu.clone() };
+        assert!(!pick_if_shown(&screen, &other, 2).unwrap());
+        assert!(pick_if_shown(&screen, &menu, 1).unwrap());
         assert_eq!(pane.picked().as_deref(), Some("Switch to extra usage"));
     }
 

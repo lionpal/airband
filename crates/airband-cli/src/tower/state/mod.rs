@@ -20,8 +20,8 @@ pub(super) struct Inner {
     /// names that id when it takes the words in: that, and nothing about the words, is how a line is marked read.
     pub(super) receipts: HashMap<String, Vec<String>>,
     /// Menus read off agents' screens and put to him as lines with their choices ([`super::loops::not_taken_in`]),
-    /// by the line's id: whose screen, and which choice was picked there when it was read. Never kept.
-    pub(super) screen_menus: HashMap<String, (String, usize)>,
+    /// by the line's id: whose screen, and the menu as he was shown it. Never kept.
+    pub(super) screen_menus: HashMap<String, (String, crate::screen::Menu)>,
     /// By the id each went under, his messages handed to a tool that has yet to say whether it lets them in
     /// ([`handed`]).
     pub(super) handed: HashMap<String, super::handed::Handed>,
