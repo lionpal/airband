@@ -59,30 +59,28 @@ a { color: var(--ink); }
 /* headings & sections */
 .hero { margin-top: 34px; }
 h1 { margin: 0; font-size: clamp(34px, 4.4vw, 50px); line-height: 1.06; letter-spacing: -0.035em; color: var(--ink); text-wrap: balance; }
-.lead { margin: 12px 0 0; max-width: 42em; font-size: clamp(17px, 1.8vw, 19.5px); line-height: 1.45; color: var(--quiet); }
-.jump { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 16px 0 0; font-size: 14px; font-weight: 600; }
-.jump a { color: var(--soft); text-decoration: none; }
+.jump { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 14px 0 0; font-size: 14.5px; font-weight: 600; }
+.jump a { color: var(--quiet); text-decoration: none; }
 .jump a:hover { color: var(--ink); text-decoration: underline; }
 section { margin-top: 72px; scroll-margin-top: 24px; }
-section > h2 { margin: 0 0 8px; font-size: clamp(24px, 3vw, 30px); line-height: 1.15; letter-spacing: -0.025em; color: var(--ink); }
-.sec-sub { margin: 0 0 22px; max-width: 46em; color: var(--quiet); font-size: 16px; }
+section > h2 { margin: 0 0 14px; font-size: clamp(24px, 3vw, 30px); line-height: 1.15; letter-spacing: -0.025em; color: var(--ink); }
+.sec-sub { margin: -6px 0 20px; max-width: 44em; color: var(--quiet); font-size: 16px; }
 h3 { margin: 0 0 6px; font-size: 17.5px; letter-spacing: -0.01em; color: var(--ink); }
 strong { color: var(--ink); font-weight: 600; }
 code { font: 13.5px/1.4 var(--mono); background: #171A1B; border: 1px solid #262A2C; border-radius: 6px; padding: 1px 6px; color: var(--ink); }
 kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: var(--raised); border: 1px solid #3A3D3F; color: var(--ink); font: 600 12.5px/1.4 var(--mono); vertical-align: 1px; }
 
-/* platform switcher */
-.plats { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 20px; }
-.plats .plabel { font-size: 13px; font-weight: 600; color: var(--quiet); margin-right: 4px; }
-.pbtn { height: 34px; padding: 0 13px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--soft); font: 600 13.5px var(--sans); cursor: pointer; transition: background 0.15s, color 0.15s, border-color 0.15s; }
+/* platform tabs inside shortcuts */
+.plats { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pbtn { height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--field); color: var(--soft); font: 600 13px var(--sans); cursor: pointer; transition: background 0.15s, color 0.15s, border-color 0.15s; }
 .pbtn:hover { border-color: #3D4144; color: var(--ink); }
 .pbtn[aria-pressed="true"] { background: var(--ink); color: var(--ground); border-color: var(--ink); }
-.pbtn:focus-visible, .chbtn:focus-visible, .tctrl:focus-visible, .copybtn:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+.pbtn:focus-visible, .chbtn:focus-visible, .tctrl:focus-visible, .copybtn:focus-visible, .wabtn:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
 
 /* interactive walkthrough */
-.tour { margin-top: 26px; display: grid; grid-template-columns: minmax(0, 1fr) 318px; gap: 36px; align-items: start; padding: 22px; border-radius: 22px; border: 1px solid var(--line); background: linear-gradient(180deg, #101213 0%, #0C0D0E 100%); }
+.tour { margin-top: 26px; display: grid; grid-template-columns: minmax(0, 1fr) 318px; gap: 36px; align-items: start; padding: 22px; border-radius: 22px; border: 1px solid var(--line); background: #0E1011; }
 .tour-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
-.tour-head b { font-size: 13px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--signal); }
+.tour-head b { font-size: 16px; font-weight: 600; color: var(--ink); }
 .tour-ctrls { display: flex; gap: 8px; }
 .tctrl { height: 30px; padding: 0 12px; border: 1px solid #2C3032; border-radius: 999px; background: var(--field); color: var(--ink); font: 600 12.5px var(--sans); cursor: pointer; }
 .tctrl:hover { border-color: var(--soft); }
@@ -255,12 +253,8 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 .fstep .sn { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--raised); color: var(--ink); font-size: 12.5px; font-weight: 700; margin-bottom: 10px; }
 .fstep p { margin: 6px 0 0; font-size: 14.5px; line-height: 1.48; color: var(--soft); }
 .duo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
-.boxcard { padding: 18px 20px; border-radius: 16px; border: 1px solid var(--line); background: #101213; }
-.boxcard.accent { border-color: rgba(61,220,151,0.34); background: linear-gradient(180deg, rgba(61,220,151,0.055), #101213 65%); }
-.tag { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; margin-bottom: 8px; }
-.tag.term { background: rgba(245,196,81,0.14); color: var(--ask); }
-.tag.held { background: rgba(61,220,151,0.14); color: var(--signal); }
-.boxcard ul { margin: 8px 0 0; padding-left: 18px; font-size: 14.5px; }
+.boxcard { padding: 18px 20px; border-radius: 16px; border: 1px solid var(--line); background: #0E1011; }
+.boxcard ul { margin: 10px 0 0; padding-left: 18px; font-size: 14.5px; }
 .boxcard li { margin-bottom: 6px; }
 @media (max-width: 760px) { .flow3, .duo { grid-template-columns: 1fr; } }
 
@@ -367,17 +361,13 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 /* Section 4: Settings */
 .setgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .setcard { border: 1px solid var(--line); border-radius: 18px; background: var(--card); padding: 18px; display: flex; flex-direction: column; gap: 12px; scroll-margin-top: 24px; }
-.setcard .path { font: 600 12px var(--mono); color: var(--signal); }
+.setcard .path { font-size: 13px; color: var(--quiet); }
 .setcard p { margin: 0; font-size: 14.5px; line-height: 1.48; }
 .mini-ui { border: 1px solid #2A2E30; border-radius: 14px; background: #0E1011; padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; }
 .mini-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mini-row b { color: var(--ink); font-weight: 600; }
 .mini-pill { padding: 2px 8px; border-radius: 7px; background: var(--raised); color: var(--ink); font-size: 11.5px; font-weight: 600; }
 .mini-pill.go { background: rgba(61,220,151,0.16); color: var(--signal); }
-.acct { padding: 8px 10px; border-radius: 10px; background: #151819; border: 1px solid #24282A; }
-.acct.active { border-color: rgba(61,220,151,0.45); }
-.acct-top { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--ink); font-weight: 600; }
-.acct-sub { display: flex; justify-content: space-between; font-size: 11px; color: var(--quiet); margin-top: 4px; }
 .cmdbox { display: flex; align-items: center; gap: 8px; padding: 7px 8px 7px 11px; border-radius: 10px; background: #0B0C0D; border: 1px solid #2A2E30; }
 .cmdbox code { flex: 1; background: none; border: 0; padding: 0; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .copybtn { height: 26px; padding: 0 10px; border: 0; border-radius: 7px; background: var(--raised); color: var(--ink); font: 600 11.5px var(--sans); cursor: pointer; }
@@ -387,32 +377,34 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 
 /* Section 5: More features & shortcuts */
 .pgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-.pcard { padding: 16px 17px; border-radius: 16px; border: 1px solid var(--line); background: #101213; }
+.pcard { padding: 16px 17px; border-radius: 16px; border: 1px solid var(--line); background: #0E1011; }
 .pcard p { margin: 6px 0 0; font-size: 14px; line-height: 1.48; color: var(--soft); }
 @media (max-width: 820px) { .pgrid { grid-template-columns: 1fr; } }
 
 .cheat { margin-top: 22px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); overflow: hidden; }
-.cheat-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
-.cheat-head b { color: var(--ink); font-size: 15px; }
-.cheat-head span { font-size: 13px; color: var(--signal); font-weight: 600; }
+.cheat-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.cheat-head b { color: var(--ink); font-size: 15.5px; }
 .cheat table { width: 100%; border-collapse: collapse; font-size: 14.5px; }
-.cheat th, .cheat td { text-align: left; padding: 10px 18px; border-top: 1px solid #1E2123; vertical-align: top; }
+.cheat th, .cheat td { text-align: left; padding: 11px 18px; border-top: 1px solid #1E2123; vertical-align: top; }
 .cheat tr:first-child td, .cheat tr:first-child th { border-top: 0; }
-.cheat th { width: 34%; color: var(--ink); font-weight: 600; }
+.cheat th { width: 32%; color: var(--ink); font-weight: 600; }
 @media (max-width: 600px) { .cheat th, .cheat td { display: block; width: 100%; padding: 6px 14px; } .cheat th { padding-top: 12px; padding-bottom: 2px; } .cheat td { border-top: 0; padding-bottom: 10px; } }
 
 /* Section 6: Troubleshooting */
-.tlist { display: flex; flex-direction: column; gap: 12px; }
-.tcard { border: 1px solid var(--line); border-radius: 16px; background: var(--card); padding: 18px 20px; scroll-margin-top: 24px; }
-.tcard.top-issue { border-color: var(--ask-edge); background: linear-gradient(180deg, rgba(245,196,81,0.06), var(--card) 55%); }
-.tcard-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.tcard h3 { font-size: 17px; }
-.tcard .badge-sym { font-size: 11.5px; font-weight: 700; color: var(--ask); text-transform: uppercase; letter-spacing: 0.04em; }
-.tcard .why { margin: 6px 0 10px; font-size: 14.5px; color: var(--quiet); }
-.tcard .fixes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
-.tfix { padding: 12px 14px; border-radius: 12px; background: #0E1011; border: 1px solid #24282A; font-size: 14px; line-height: 1.45; }
-.tfix b { display: block; margin-bottom: 4px; color: var(--signal); font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.04em; }
-.tfix .cmdbox { margin-top: 8px; }
+.tlist { display: flex; flex-direction: column; gap: 18px; max-width: 720px; }
+.titem { padding-top: 18px; border-top: 1px solid var(--line); scroll-margin-top: 24px; }
+.titem:first-child { padding-top: 0; border-top: 0; }
+.titem h3 { font-size: 17.5px; margin: 0 0 6px; }
+.titem p { margin: 0 0 8px; font-size: 15px; line-height: 1.52; color: var(--soft); }
+.titem p:last-child { margin-bottom: 0; }
+.titem .cmdbox { margin-top: 8px; max-width: 420px; }
+
+/* WhatsApp button */
+.contact-row { margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.contact-row p { margin: 0; font-size: 15px; color: var(--quiet); }
+.wabtn { display: inline-flex; align-items: center; gap: 8px; height: 42px; padding: 0 16px; border-radius: 999px; border: 1px solid rgba(61,220,151,0.35); background: var(--card); color: var(--ink); font: 600 14.5px var(--sans); text-decoration: none; white-space: nowrap; }
+.wabtn:hover { border-color: var(--signal); }
+.wabtn svg { color: var(--signal); flex: none; }
 
 .foot { margin-top: 72px; padding-top: 20px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; font-size: 14px; color: var(--quiet); }
 .foot a { color: var(--soft); }
@@ -442,7 +434,6 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 
   <header class="hero">
     <h1>Using airband</h1>
-    <p class="lead">How to reply to agents, move around the app, set your defaults, and fix common problems.</p>
     <div class="jump">
       <a href="#connecting">Existing agents</a>
       <a href="#gestures">Gestures</a>
@@ -450,21 +441,13 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       <a href="#power">Shortcuts</a>
       <a href="#troubleshooting">Troubleshooting</a>
     </div>
-    <div class="plats" role="group" aria-label="Choose your platform">
-      <span class="plabel">Platform:</span>
-      <button type="button" class="pbtn" data-plat="ios" aria-pressed="true">iPhone &amp; iPad</button>
-      <button type="button" class="pbtn" data-plat="android" aria-pressed="false">Android</button>
-      <button type="button" class="pbtn" data-plat="mac" aria-pressed="false">Mac</button>
-      <button type="button" class="pbtn" data-plat="windows" aria-pressed="false">Windows</button>
-      <button type="button" class="pbtn" data-plat="car" aria-pressed="false">Car</button>
-    </div>
   </header>
 
-  <!-- 1. QUICK WALKTHROUGH -->
+  <!-- 1. WALKTHROUGH -->
   <div class="tour" id="tour" aria-label="Animated walkthrough of airband">
     <div>
       <div class="tour-head">
-        <b>Quick walkthrough</b>
+        <b>Walkthrough</b>
         <div class="tour-ctrls">
           <button type="button" class="tctrl" id="tplay">Pause</button>
           <button type="button" class="tctrl" id="treplay">Replay</button>
@@ -473,32 +456,32 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       <div class="chapters" id="chapters">
         <button type="button" class="chbtn on" data-ch="0">
           <div class="chtop"><span class="num">1</span><strong>Tap an answer</strong><span class="chsec">0:00</span></div>
-          <p>Question cards come with choices, a mic, a keyboard, and <b>YOLO</b>. Tap a choice, or tap <b>YOLO</b> to let the agent pick.</p>
+          <p>Tap a choice on a card, or tap <b>YOLO</b> to let the agent pick.</p>
           <span class="prog"></span>
         </button>
         <button type="button" class="chbtn" data-ch="1">
           <div class="chtop"><span class="num">2</span><strong>Reply by voice on a card</strong><span class="chsec">0:05</span></div>
-          <p>To answer a question in your own words, tap the mic right on the card, talk, then tap the green arrow to send.</p>
+          <p>Tap the mic on the card, talk, then tap the green arrow to send.</p>
           <span class="prog"></span>
         </button>
         <button type="button" class="chbtn" data-ch="2">
           <div class="chtop"><span class="num">3</span><strong>Focus on one agent, then go back</strong><span class="chsec">0:10</span></div>
-          <p>Tap an agent's name to open its own chat. <span data-swap="back-short">Swipe from the left edge</span> to go back to everyone.</p>
+          <p>Tap an agent's name to open its chat. Swipe from the left edge to go back.</p>
           <span class="prog"></span>
         </button>
         <button type="button" class="chbtn" data-ch="3">
-          <div class="chtop"><span class="num">4</span><strong>Open the agents menu</strong><span class="chsec">0:15</span></div>
-          <p><span data-swap="drawer-short">Swipe from the left edge on Home (or tap &#8801;)</span> to see all your agents across your computers and open Settings.</p>
+          <div class="chtop"><span class="num">4</span><strong>Open the left menu</strong><span class="chsec">0:15</span></div>
+          <p>Swipe from the left edge on Home (or tap &#8801;) to see all your agents and Settings.</p>
           <span class="prog"></span>
         </button>
         <button type="button" class="chbtn" data-ch="4">
           <div class="chtop"><span class="num">5</span><strong>Tap <svg class="chev-in" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg> next to an agent</strong><span class="chsec">0:20</span></div>
-          <p>Change its model, effort, or permissions, or tap <b>Take over</b> so airband runs a terminal session for you.</p>
+          <p>Change its model, effort, or permissions, or tap <b>Take over</b>.</p>
           <span class="prog"></span>
         </button>
         <button type="button" class="chbtn" data-ch="5">
           <div class="chtop"><span class="num">6</span><strong>Defaults and accounts</strong><span class="chsec">0:25</span></div>
-          <p>Set your default tool and model under <b>New chats</b>, and switch Claude accounts in one tap when you hit a limit.</p>
+          <p>Set defaults under <b>New chats</b>, and switch Claude accounts in one tap.</p>
           <span class="prog"></span>
         </button>
       </div>
@@ -611,43 +594,41 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
   <!-- 2. EXISTING AGENTS -->
   <section id="connecting">
     <h2>Agents you already have running</h2>
-    <p class="sec-sub">You can keep starting Claude Code, Codex, OpenCode, or Antigravity CLI in your terminal the way you already do.</p>
+    <p class="sec-sub">Keep starting Claude Code, Codex, OpenCode, or Antigravity CLI in your terminal like you already do.</p>
 
     <div class="flow3">
       <div class="fstep">
         <span class="sn">1</span>
         <h3>Install and pair</h3>
-        <p>Run the install command on your computer and scan the code in the app (<a href="/setup">setup steps</a>). In Codex, type <code>/hooks</code> once to trust airband. For OpenCode, use version 2 or later.</p>
+        <p>Run the install command and scan the code (<a href="/setup">setup steps</a>). In Codex, type <code>/hooks</code> once. For OpenCode, use v2+.</p>
       </div>
       <div class="fstep">
         <span class="sn">2</span>
-        <h3>Your sessions show up</h3>
-        <p>The next time a running agent finishes a turn or asks a question, it appears in the app under its project folder with a short name like <code>orders refunds</code>.</p>
+        <h3>Sessions show up</h3>
+        <p>Next time an agent finishes a turn or asks a question, it shows up in the app under its folder name.</p>
       </div>
       <div class="fstep">
         <span class="sn">3</span>
-        <h3>Reply, or take over</h3>
-        <p>Tap an answer, tap the mic on a card, tap any message to reply to it, or tap <strong>Take over</strong> if a terminal session holds your messages.</p>
+        <h3>Reply or take over</h3>
+        <p>Tap an answer, tap the mic on a card, or tap <strong>Take over</strong> if a terminal session holds your messages.</p>
       </div>
     </div>
 
     <div class="duo">
       <div class="boxcard">
-        <span class="tag term">Started in your terminal</span>
-        <h3>Marked <code>terminal</code> in the menu</h3>
+        <h3>Started in your terminal</h3>
         <ul>
-          <li>You see its reports, questions, and permission prompts on your phone.</li>
-          <li>Replies go through the tool's inbox. Some Claude Code modes wait for you to approve them at the terminal (see <a href="#not-replying">Troubleshooting</a>).</li>
-          <li>Changing its model, stopping it, or running <code>/</code> skills stays off until you tap <strong>Take over</strong>.</li>
+          <li>Marked <code>terminal</code> in the menu. Reports, questions, and permission prompts show up on your phone.</li>
+          <li>Some Claude Code modes hold outside messages until you approve them at the terminal (<a href="#not-replying">how to fix</a>).</li>
+          <li>Model, stop, and <code>/</code> skills stay off until you tap <strong>Take over</strong>.</li>
         </ul>
       </div>
-      <div class="boxcard accent">
-        <span class="tag held">Started by airband, or taken over</span>
-        <h3>Run by airband</h3>
+      <div class="boxcard">
+        <h3>Started by airband, or taken over</h3>
         <ul>
-          <li>Your replies go straight in as your own turn, without waiting at a terminal prompt.</li>
+          <li>Your replies go straight in without waiting at a terminal prompt.</li>
           <li>You can change its model, effort, and permissions, stop it, rewind it, and run <code>/</code> skills.</li>
-          <li>Want it back in a terminal later? Tap <strong>Give back to the terminal</strong> to get its resume command.</li>
+          <li>Tap <strong>Give back to the terminal</strong> anytime to get a resume command.</li>
         </ul>
       </div>
     </div>
@@ -655,8 +636,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 
   <!-- 3. GESTURES -->
   <section id="gestures">
-    <h2>Basic gestures</h2>
-    <p class="sec-sub">Most of using the app comes down to these six things.</p>
+    <h2>Gestures</h2>
 
     <ol class="moves">
       <li>
@@ -723,7 +703,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
           <div class="tap a-swipe"></div>
         </div>
         <h3><span class="mn">3</span>Focus on one agent, then go back</h3>
-        <p>Tap an agent's name to open its own chat so every message goes to it. <span data-swap="back-full">Swipe right from the left edge</span> to go back to everyone.</p>
+        <p>Tap an agent's name to open its chat so every message goes to it. Swipe right from the left edge to go back to everyone.</p>
         <div class="tip">Tapping a project name at the top filters the feed to that project.</div>
       </li>
 
@@ -747,7 +727,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
           <div class="tap a-swipe"></div>
         </div>
         <h3><span class="mn">4</span>Open the left menu</h3>
-        <p><span data-swap="drawer-full">On the main feed, swipe from the left edge (or tap &#8801;)</span> to see all your agents across your computers, what each one is doing, Archived and Hidden, and <strong>Settings</strong>.</p>
+        <p>Swipe from the left edge on Home (or tap &#8801;) to see all your agents across your computers, Archived and Hidden, and <strong>Settings</strong>.</p>
         <div class="tip">Tap the pin icon to keep an agent in the top bar. Hold and drag an agent onto another project to move it.</div>
       </li>
 
@@ -814,25 +794,24 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
   <!-- 4. SETTINGS -->
   <section id="settings">
     <h2>Defaults, accounts, and extra devices</h2>
-    <p class="sec-sub">Three places in Settings that are easy to miss at first.</p>
 
     <div class="setgrid">
       <div class="setcard" id="defaults">
-        <span class="path">Menu &#8594; Settings &#8594; New chats</span>
+        <span class="path">Settings &#8594; New chats</span>
         <h3>Set your defaults</h3>
-        <p>Under <strong>Coding agents</strong>, open <strong>New chats</strong> to pick the model, effort, and mode you want for new agents. It applies on every computer you pair, and doesn't change sessions you start yourself in a terminal.</p>
+        <p>Pick the default model, effort, and mode for new agents across all your computers. Sessions you start in a terminal aren't changed.</p>
         <div class="mini-ui" aria-hidden="true">
           <div class="mini-row"><b>Claude Code</b><span class="mini-pill go">Opus · High</span></div>
           <div class="mini-row"><b>Codex</b><span class="mini-pill">Tool's own</span></div>
           <div class="mini-row"><b>Default computer</b><span class="mini-pill">MacBook</span></div>
         </div>
-        <p style="font-size:13px;color:var(--quiet)">With more than one computer, pick a <strong>Default computer</strong> right above <strong>New chats</strong> so new agents start there.</p>
+        <p style="font-size:13px;color:var(--quiet)">With multiple computers, pick a <strong>Default computer</strong> right above <strong>New chats</strong>.</p>
       </div>
 
       <div class="setcard" id="accounts">
-        <span class="path">Menu &#8594; Settings &#8594; Computer &#8594; Accounts</span>
+        <span class="path">Settings &#8594; Computer &#8594; Accounts</span>
         <h3>Switch and add accounts</h3>
-        <p>See how much of each Claude account is used, and move running sessions on that computer to another account with one tap. When an agent hits a limit in chat, you can also tap the green <strong>Switch account</strong> link under its message.</p>
+        <p>Check each Claude account's usage and move sessions on that computer with one tap, or tap <strong>Switch account</strong> under a limit message.</p>
         <div class="mini-ui" aria-hidden="true" style="gap:0;padding:0;overflow:hidden">
           <div class="tacct-row live">
             <div class="tacct-top"><span>work@northwayparts.example</span><span class="tacct-chk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg></span></div>
@@ -850,7 +829,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
           </div>
         </div>
         <div>
-          <p style="font-size:13px;color:var(--quiet);margin-bottom:6px">To add another Claude account, run this on your computer:</p>
+          <p style="font-size:13px;color:var(--quiet);margin-bottom:6px">Add another Claude account on your computer:</p>
           <div class="cmdbox"><code>airband accounts add</code><button type="button" class="copybtn" data-copy="airband accounts add">Copy</button></div>
         </div>
       </div>
@@ -858,13 +837,13 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       <div class="setcard" id="devices">
         <span class="path">Settings &#8594; Your devices &#8594; Add a device</span>
         <h3>Add a Mac, PC, or second phone</h3>
-        <p>If airband is already set up on your phone, you don't need to run <code>airband pair</code> on every computer again. Open the new app, click <strong>I already use airband on my phone</strong>, and scan one code to pair all your computers at once.</p>
+        <p>Open the new app, click <strong>I already use airband on my phone</strong>, and scan one code to pair all your computers at once.</p>
         <div class="mini-ui" aria-hidden="true">
           <div style="text-align:center;color:var(--quiet);font-size:11.5px">Check that both devices show this code</div>
           <div class="code6">482 193</div>
           <div class="mini-row" style="justify-content:center;gap:6px"><span class="mini-pill go">Face ID / Windows Hello</span><span class="mini-pill">All computers</span></div>
         </div>
-        <p style="font-size:13px;color:var(--quiet)">Every paired phone, Mac, and PC is listed right under <strong>Your devices</strong> in Settings, and you can disconnect one anytime.</p>
+        <p style="font-size:13px;color:var(--quiet)">Every paired device shows up under <strong>Your devices</strong> in Settings.</p>
       </div>
     </div>
   </section>
@@ -876,34 +855,40 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
     <div class="pgrid">
       <div class="pcard">
         <h3>Poke</h3>
-        <p>Agents sometimes stop halfway and tell you what they'd do next instead of doing it. When <strong>Poke</strong> lights up at the top right, one tap tells them to keep going.</p>
+        <p>When an agent stops early and tells you what it would do next, tap <strong>Poke</strong> at the top right to tell it to keep going.</p>
       </div>
       <div class="pcard">
         <h3>Read aloud</h3>
-        <p>Tap the <strong>Speaker</strong> button to hear new questions and reports out loud. It works with your screen locked, on headphones, and in <strong>CarPlay</strong> or <strong>Android Auto</strong>.</p>
+        <p>Tap <strong>Speaker</strong> to hear new messages out loud. Works with your screen locked, on headphones, and in CarPlay or Android Auto.</p>
       </div>
       <div class="pcard">
         <h3>Slash commands and new chats</h3>
-        <p>Type <code>/</code> (or tap <code>+</code> then <strong>Skills</strong>) to run a project's skills or commands. You can also start a new agent by voice: <em>"new idea in logistics: …"</em></p>
+        <p>Type <code>/</code> (or tap <code>+</code> then <strong>Skills</strong>) for project commands. Start a new chat by voice: <em>"new idea in logistics: …"</em></p>
       </div>
       <div class="pcard">
         <h3>Live activity and Grid</h3>
-        <p>Tap <strong>"N agents are working"</strong> at the bottom of the chat to see live updates as they come in. On Mac, Windows, and iPad, press <kbd>&#8984;G</kbd> or <kbd>Ctrl+G</kbd> for the Grid view.</p>
+        <p>Tap <strong>"N agents are working"</strong> at the bottom to see live progress. Press <kbd>&#8984;G</kbd> or <kbd>Ctrl+G</kbd> on Mac, Windows, or iPad for Grid view.</p>
       </div>
       <div class="pcard">
         <h3>Scheduled agents</h3>
-        <p>Open the left menu, tap <strong>Agents</strong>, and tap <strong>New agent</strong> (or pick <strong>Create agent</strong> from a chat's <svg class="chev-in" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg> menu) to set up an agent that runs on a schedule and messages you only when it needs you.</p>
+        <p>Open the left menu, tap <strong>Agents</strong>, and tap <strong>New agent</strong> (or <strong>Create agent</strong> from a chat's <svg class="chev-in" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg> menu).</p>
       </div>
       <div class="pcard">
-        <h3>Agents talking across computers</h3>
-        <p>Under <code>Settings &#8594; Experimental</code>, you can let agents on one computer ask agents on another to run builds or tests, or move a running session between computers. <a href="/architecture#agents">How it works &#8594;</a></p>
+        <h3>Agents across computers</h3>
+        <p>Under <code>Settings &#8594; Experimental</code>, let agents message each other or move sessions between computers. <a href="/architecture#agents">How it works &#8594;</a></p>
       </div>
     </div>
 
     <div class="cheat" id="cheat">
       <div class="cheat-head">
         <b>Shortcuts and gestures</b>
-        <span id="cheat-plat">iPhone &amp; iPad</span>
+        <div class="plats" role="group" aria-label="Choose your platform">
+          <button type="button" class="pbtn" data-plat="ios" aria-pressed="true">iPhone &amp; iPad</button>
+          <button type="button" class="pbtn" data-plat="android" aria-pressed="false">Android</button>
+          <button type="button" class="pbtn" data-plat="mac" aria-pressed="false">Mac</button>
+          <button type="button" class="pbtn" data-plat="windows" aria-pressed="false">Windows</button>
+          <button type="button" class="pbtn" data-plat="car" aria-pressed="false">Car</button>
+        </div>
       </div>
       <table id="cheat-table"></table>
     </div>
@@ -914,125 +899,58 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
     <h2>Troubleshooting</h2>
 
     <div class="tlist">
-      <div class="tcard top-issue" id="not-replying">
-        <div class="tcard-head">
-          <h3>I replied to an agent, and it didn't respond (or says "waiting on your computer")</h3>
-          <span class="badge-sym">Common</span>
-        </div>
-        <p class="why">Since Claude Code 2.1.331, a session running without permission prompts holds messages that come from outside the terminal. It shows a prompt in that terminal for 5 minutes and drops the message if you don't approve it.</p>
-        <div class="fixes">
-          <div class="tfix">
-            <b>From your phone</b>
-            Tap <strong>Take over</strong> on the agent (or <strong>Take over and send</strong> on the held message). airband carries on the same session with the same history, and your messages go straight in.
-          </div>
-          <div class="tfix">
-            <b>In Claude Code settings</b>
-            Add this line to <code>~/.claude/settings.json</code> so terminal sessions accept messages without waiting:
-            <div class="cmdbox"><code>"crossSessionInbound": "accept"</code><button type="button" class="copybtn" data-copy='"crossSessionInbound": "accept"'>Copy</button></div>
-          </div>
-        </div>
+      <div class="titem" id="not-replying">
+        <h3>I replied to an agent and it didn't respond (or says "waiting on your computer")</h3>
+        <p>Claude Code 2.1.331+ sessions running without permission prompts hold outside messages for 5 minutes waiting for you to approve them in the terminal.</p>
+        <p>Tap <strong>Take over</strong> on the agent (or <strong>Take over and send</strong> on the held message) so airband carries on the session. Or add this line to <code>~/.claude/settings.json</code> to let terminal sessions take messages automatically:</p>
+        <div class="cmdbox"><code>"crossSessionInbound": "accept"</code><button type="button" class="copybtn" data-copy='"crossSessionInbound": "accept"'>Copy</button></div>
       </div>
 
-      <div class="tcard" id="terminal-locked">
-        <div class="tcard-head">
-          <h3>Settings are greyed out, or I can't stop an agent or run <code>/</code> skills</h3>
-        </div>
-        <p class="why">That session was started in your terminal (shown as <code>terminal</code> in the menu), so airband can't control its process directly.</p>
-        <div class="fixes">
-          <div class="tfix">
-            <b>Fix</b>
-            Open the agent's chat, tap <svg class="chev-in" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg> next to its name, and tap <strong>Take over</strong>. You can use <strong>Give back to the terminal</strong> anytime you want it back in your shell.
-          </div>
-        </div>
+      <div class="titem" id="terminal-locked">
+        <h3>Settings are greyed out, or I can't stop an agent or run <code>/</code> skills</h3>
+        <p>That session was started in your terminal (marked <code>terminal</code> in the menu). Open its chat, tap <svg class="chev-in" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg> next to its name, and tap <strong>Take over</strong>. You can use <strong>Give back to the terminal</strong> anytime.</p>
       </div>
 
-      <div class="tcard" id="codex">
-        <div class="tcard-head">
-          <h3>Codex sessions don't show up</h3>
-        </div>
-        <p class="why">Codex asks you to trust hooks once before it sends updates to airband.</p>
-        <div class="fixes">
-          <div class="tfix">
-            <b>Fix</b>
-            Open a Codex session in your terminal, type <code>/hooks</code>, and trust airband's hooks.
-          </div>
-        </div>
+      <div class="titem" id="codex">
+        <h3>Codex sessions don't show up</h3>
+        <p>Open a Codex session in your terminal, type <code>/hooks</code>, and trust airband's hooks.</p>
       </div>
 
-      <div class="tcard" id="opencode">
-        <div class="tcard-head">
-          <h3>OpenCode sessions don't appear, or can't ask questions</h3>
-        </div>
-        <p class="why">The 1.x copy npm installs (<code>opencode-ai</code>) doesn't let airband see terminal sessions or answer questions.</p>
-        <div class="fixes">
-          <div class="tfix">
-            <b>Fix</b>
-            Install OpenCode 2 or later from its releases or its own installer, then run <code>airband install</code>.
-          </div>
-        </div>
+      <div class="titem" id="opencode">
+        <h3>OpenCode sessions don't appear, or can't ask questions</h3>
+        <p>The 1.x npm package (<code>opencode-ai</code>) doesn't support this. Install OpenCode 2+ from its releases or installer, then run <code>airband install</code>.</p>
       </div>
 
-      <div class="tcard" id="mic-readying">
-        <div class="tcard-head">
-          <h3>The microphone is greyed out or has a ring around it</h3>
-        </div>
-        <p class="why">The on-device listening model (Fermion Phonon 2.5) takes up to 15 minutes to get ready on iPhone the first time, and again after app updates.</p>
-        <div class="fixes">
-          <div class="tfix">
-            <b>Talk right away</b>
-            Open <code>Settings &#8594; Listening</code>, add a free <a href="/setup#elevenlabs">ElevenLabs</a> key, and tap <strong>Use as backup</strong>. ElevenLabs listens while the on-device model finishes.
-          </div>
-        </div>
+      <div class="titem" id="mic-readying">
+        <h3>The microphone is greyed out or has a ring around it</h3>
+        <p>The on-device listening model (Fermion Phonon 2.5) takes up to 15 minutes to get ready on iPhone the first time and after app updates. To talk right away, open <code>Settings &#8594; Listening</code>, add a free <a href="/setup#elevenlabs">ElevenLabs</a> key, and tap <strong>Use as backup</strong>.</p>
       </div>
 
-      <div class="tcard" id="account-limit">
-        <div class="tcard-head">
-          <h3>An agent stopped with a usage limit</h3>
-        </div>
-        <p class="why">Your active Claude account ran out of its 5-hour or weekly allowance.</p>
-        <div class="fixes">
-          <div class="tfix">
-            <b>Fix</b>
-            Tap the green <strong>Switch account</strong> link right under the message (or open <code>Settings &#8594; Accounts</code>) and pick another saved login. Add accounts on your computer with <code>airband accounts add</code>.
-          </div>
-        </div>
+      <div class="titem" id="account-limit">
+        <h3>An agent stopped with a usage limit</h3>
+        <p>Tap the green <strong>Switch account</strong> link under the message (or open <code>Settings &#8594; Computer &#8594; Accounts</code>) and pick another login. Add accounts on your computer with <code>airband accounts add</code>.</p>
       </div>
 
-      <div class="tcard" id="offline">
-        <div class="tcard-head">
-          <h3>Computer shows offline, or no notifications</h3>
-        </div>
-        <p class="why">Your computer has to be awake and online. On Windows, airband runs while you are signed in. Pairing without the relay doesn't send push notifications.</p>
-        <div class="fixes">
-          <div class="tfix">
-            <b>Check the connection</b>
-            Open <code>Settings &#8594; Connection</code> to see how the app is reaching your computer, and run <code>airband status</code> on the computer.
-          </div>
-          <div class="tfix">
-            <b>Notifications</b>
-            Check that notifications are turned on in your phone's settings, and that you paired with the relay on (<code>airband relay on</code>, then pair again).
-          </div>
-        </div>
+      <div class="titem" id="offline">
+        <h3>Computer shows offline, or no notifications</h3>
+        <p>Your computer needs to be awake and online (on Windows, signed in). Open <code>Settings &#8594; Connection</code> and run <code>airband status</code> on the computer. Notifications require the relay (<code>airband relay on</code>, then pair again).</p>
       </div>
 
-      <div class="tcard" id="summaries">
-        <div class="tcard-head">
-          <h3>Messages show up long instead of as one-line summaries</h3>
-        </div>
-        <p class="why">The summary model on your computer didn't answer, so airband sends the raw text instead of dropping the message.</p>
-        <div class="fixes">
-          <div class="tfix">
-            <b>Fix</b>
-            Check <code>Settings &#8594; Summaries</code> in the app, or run <code>airband setup</code> on the computer to test and pick a summary model.
-          </div>
-        </div>
+      <div class="titem" id="summaries">
+        <h3>Messages show up long instead of as one-line summaries</h3>
+        <p>The summary model didn't answer, so airband sent the raw text. Check <code>Settings &#8594; Summaries</code>, or run <code>airband setup</code> on your computer.</p>
       </div>
+    </div>
+
+    <div class="contact-row">
+      <a class="wabtn" href="https://wa.me/12245320039"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.82 9.82 0 0 0 12.04 2Zm5.78 14.07c-.24.68-1.41 1.3-1.95 1.38-.5.08-1.13.11-1.82-.11-.42-.13-.96-.31-1.65-.61-2.9-1.25-4.79-4.18-4.94-4.37-.14-.19-1.18-1.57-1.18-3 0-1.43.75-2.13 1.02-2.42.27-.29.58-.36.78-.36h.56c.18 0 .42-.07.66.5.24.58.82 2 .89 2.15.07.14.12.31.02.5-.1.19-.14.31-.29.48-.14.17-.3.38-.43.51-.14.14-.29.3-.13.58.17.29.75 1.24 1.61 2 1.11.99 2.04 1.3 2.33 1.44.29.14.46.12.63-.07.17-.19.72-.84.91-1.13.19-.29.39-.24.65-.14.27.1 1.69.8 1.98.94.29.14.48.22.55.34.07.12.07.7-.17 1.38Z"/></svg>Message Charles on WhatsApp</a>
+      <p>Still stuck? Message me directly, email <a href="mailto:hi@airband.dev">hi@airband.dev</a>, or open a <a href="https://github.com/lionpal/airband/issues">GitHub issue</a>.</p>
     </div>
   </section>
 
   <footer class="foot">
     <span><a href="/setup">Setup</a> · <a href="/architecture">How it works</a> · <a href="/help">Help</a></span>
-    <span><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="https://github.com/lionpal/airband/issues">GitHub issues</a></span>
+    <span><a href="https://wa.me/12245320039">Message Charles on WhatsApp</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="https://github.com/lionpal/airband/issues">GitHub</a></span>
   </footer>
 </div>
 
@@ -1133,11 +1051,6 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
   function setPlatform(id) {
     const p = PLATS[id] || PLATS.ios;
     pbtns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.plat === id)));
-    document.querySelectorAll("[data-swap]").forEach((el) => {
-      const v = p[el.dataset.swap];
-      if (v) el.innerHTML = v;
-    });
-    document.getElementById("cheat-plat").textContent = p.name;
     document.getElementById("cheat-table").innerHTML = p.rows
       .map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`)
       .join("");
