@@ -39,6 +39,8 @@ struct NewAgentSheet: View {
     /// The tool's settings for a new agent, with his defaults chosen, and what he changed of them (setting → choice).
     @State private var settings: [DeskSetting] = []
     @State private var picks: [String: String] = [:]
+    /// What he changed is kept as his default for new chats of this tool, as he starts it: on until he unticks it.
+    @State private var keepAsDefault = true
     @State private var starting = false
     /// Started: the team it was started in, by room id, and every agent there was before, by id. The card
     /// stays, starting, until the new one shows up, and then opens its chat.
@@ -200,6 +202,7 @@ struct NewAgentSheet: View {
                     .animation(.easeOut(duration: 0.15), value: ready)
             }
             .buttonStyle(.plain).disabled(!ready).accessibilityIdentifier("new-agent-start")
+            keepRow
             // Agent Builder is a new session of his own coding tool: said under the button, and changed from there
             if helper && !customizing && !runsOn.isEmpty {
                 HStack(spacing: 6) {
@@ -209,6 +212,27 @@ struct NewAgentSheet: View {
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 12).frame(maxWidth: 560).frame(maxWidth: .infinity).background(Palette.ground)
+    }
+
+    /// The settings he changed from his defaults for this tool (setting → choice).
+    private var changed: [String: String] {
+        picks.filter { id, pick in settings.first { $0.id == id }.map { $0.choices.first(where: \.chosen)?.id != pick } ?? false }
+    }
+
+    /// Under the button when he changed a setting: keep it as the default for new chats of this tool, ticked.
+    @ViewBuilder private var keepRow: some View {
+        if !changed.isEmpty, let name = tools.first(where: { $0.id == tool })?.name ?? picked?.toolName {
+            Button { keepAsDefault.toggle() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: keepAsDefault ? "checkmark.square.fill" : "square").font(.system(size: 17))
+                        .foregroundStyle(keepAsDefault ? Palette.read : Palette.quiet)
+                    Text("Save as default for new \(name) chats").font(.footnote).foregroundStyle(Palette.soft)
+                }
+                .frame(minHeight: 32).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityIdentifier("new-agent-keep-default")
+            .accessibilityAddTraits(keepAsDefault ? .isSelected : [])
+        }
     }
 
     /// What a setting is set to: his change, or the default the core gave.
@@ -504,6 +528,12 @@ struct NewAgentSheet: View {
         (starting, wrong) = (true, nil)
         if !tool.isEmpty { lastTool = tool }
         if !helper, let picked { lastStart = picked.id }
+        if keepAsDefault, !tool.isEmpty {
+            let (harness, kept) = (tool, changed)
+            for (setting, value) in kept {
+                model.ask("That was not saved as your default.", { try self.model.desk.setNewAgentDefault(harness: harness, setting: setting, value: value) }) { _, problem in if let problem { model.notice = .warning(problem) } }
+            }
+        }
         if helper {
             let (station, harness, settings) = (computer, tool, picks)
             model.ask("Agent Builder did not start.", { try self.model.desk.startNamedAgentChat(computer: station, tool: harness, settings: settings) }) { result, failed in
