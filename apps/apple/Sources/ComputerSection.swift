@@ -59,6 +59,8 @@ struct ComputerSection: View {
             }
             if !model.view.demo {
                 Button("Forget this computer", role: .destructive, action: forget)
+                    // red words, as on the phone: a Mac's form draws a button in the accent colour otherwise
+                    .buttonStyle(.borderless).foregroundStyle(.red)
             }
         }
         .task(id: computer.id) { model.loadAccounts(station: computer.id, fresh: false) }
@@ -94,6 +96,8 @@ private struct NameRow: View {
                 .presentationCompactAdaptation(.popover)
             }
             TextField(computer.name, text: $name)
+                // a Mac's form puts a field's label beside it: here the field is the whole row
+                .labelsHidden()
                 .font(.body.weight(.semibold))
                 .submitLabel(.done)
                 .onSubmit { model.desk.renameComputer(computer: computer.id, name: name); model.refresh() }

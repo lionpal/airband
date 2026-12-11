@@ -202,11 +202,15 @@ struct AgentCard: View {
         #endif
         // a tap on its picture: the choice every app gives, then that picker
         .confirmationDialog("Change \(agent.name)'s picture", isPresented: $choosing, titleVisibility: .hidden) {
+            #if os(iOS)
             if UIImagePickerController.isSourceTypeAvailable(.camera) { Button("Take Photo") { fromCamera = true } }
+            #endif
             Button("Photo Library") { fromLibrary = true }
             Button("Choose File") { fromFiles = true }
         }
         .photosPicker(isPresented: $fromLibrary, selection: $picking, matching: .images, preferredItemEncoding: .current)
+        #if os(iOS)
+        // a phone's camera; a Mac has none to take one with here
         .fullScreenCover(isPresented: $fromCamera) {
             CameraPicker { taken in
                 fromCamera = false
@@ -214,6 +218,7 @@ struct AgentCard: View {
             }
             .ignoresSafeArea()
         }
+        #endif
         .fileImporter(isPresented: $fromFiles, allowedContentTypes: [.image]) { result in
             guard case .success(let url) = result else { return }
             setPicture {
@@ -414,7 +419,8 @@ extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }
 }
 
-/// The camera, for a picture taken now: what it took, or nothing when he cancels.
+#if os(iOS)
+/// The camera, for a picture taken now: what it took, or nothing when he cancels. A phone's only.
 struct CameraPicker: UIViewControllerRepresentable {
     let done: (UIImage?) -> Void
 
@@ -436,3 +442,4 @@ struct CameraPicker: UIViewControllerRepresentable {
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { done(nil) }
     }
 }
+#endif
