@@ -29,12 +29,16 @@ struct Conversation: View {
             Group {
                 switch model.view.thread?.state {
                 case .here(let turns):
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 18) {
-                            ForEach(turns, id: \.id) { t in Turn(t: t) }
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 18) {
+                                ForEach(turns, id: \.id) { t in Turn(t: t).id(t.id) }
+                            }
+                            .padding(.horizontal, 18).padding(.vertical, 14)
+                            .frame(maxWidth: 640).frame(maxWidth: .infinity)
                         }
-                        .padding(.horizontal, 18).padding(.vertical, 14)
-                        .frame(maxWidth: 640).frame(maxWidth: .infinity)
+                        // opened at the message he tapped, not at the conversation's start
+                        .onAppear { if let from = model.threadFrom, turns.contains(where: { $0.id == from }) { proxy.scrollTo(from, anchor: .top) } }
                     }
                 case .failed(let why):
                     VStack(spacing: 12) {

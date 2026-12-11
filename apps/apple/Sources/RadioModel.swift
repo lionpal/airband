@@ -40,6 +40,9 @@ import AppKit
     /// The chats laid out whole once, by [`FeedView.chosen`]: drawn whole from then on (not published: nothing
     /// redraws for it).
     var laidOut: Set<String> = []
+    /// The message a conversation between agents was opened from: it opens scrolled to that message (its turn has
+    /// the same id).
+    var threadFrom: String?
     /// He reads everything each agent wrote, not the short form, unless he closes one.
     @Published var showWhole = UserDefaults.standard.bool(forKey: "airband.show.whole") { didSet { UserDefaults.standard.set(showWhole, forKey: "airband.show.whole") } }
     @Published var pictureFiles: [String: String] = [:] // picture id → the file it was fetched into

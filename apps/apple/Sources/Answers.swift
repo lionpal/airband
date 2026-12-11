@@ -323,7 +323,9 @@ struct ContextView: View {
                     }
                     .padding(.horizontal, 16).padding(.bottom, 12)
                 }
+                // at the question, and again as what came before it arrives above it
                 .onAppear { proxy.scrollTo("question", anchor: .top) }
+                .onChange(of: before.map(\.id)) { _, _ in proxy.scrollTo("question", anchor: .top) }
             }
             VStack(spacing: 10) {
                 // the answers, and the microphone and keyboard for one of his own: both close this and open the
