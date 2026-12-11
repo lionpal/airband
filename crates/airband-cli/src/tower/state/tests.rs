@@ -1038,3 +1038,32 @@ fn an_agent_held_here_left_on_a_closed_request_is_stuck_and_he_is_told() {
     inner.close_permit("p2", permit::Ended::Answered { allow: true, reason: String::new(), picked: Vec::new(), on: None });
     assert_eq!(state(&inner, "b"), AgentState::Working);
 }
+
+/// A chat he gave no name is called by the title its tool made for it ("japanese"), not a number, and by the
+/// next one its tool makes; once he names it, a title the tool makes never takes his name's place.
+#[test]
+fn a_chat_he_did_not_name_is_called_by_the_title_its_tool_made() {
+    let mut inner = Inner::default();
+    let made = |title: Option<&str>| {
+        let mut a = agent("a", "/x/shop", None);
+        if let Some(t) = title {
+            a.meta.insert(airband_core::agent::MADE_TITLE.into(), t.into());
+        }
+        a
+    };
+    // no title yet: a number
+    assert_eq!(joins(&mut inner, &made(None)).text(), "shop one");
+    // its tool titles it, then retitles it
+    let _ = joins(&mut inner, &made(Some("japanese")));
+    assert_eq!(names(&inner), ["shop japanese"]);
+    let _ = joins(&mut inner, &made(Some("kana drills")));
+    assert_eq!(names(&inner), ["shop kana drills"]);
+    // he names it from his phone: the tool's next title leaves his name as it is
+    inner.rename_agent("a", "tutor").unwrap();
+    let _ = joins(&mut inner, &made(Some("grammar")));
+    assert_eq!(names(&inner), ["shop tutor"]);
+    // a new chat that comes with its tool's title is called by it from the start
+    let mut b = made(Some("photo sorter"));
+    b.id = "b".into();
+    assert_eq!(joins(&mut inner, &b).text(), "shop photo sorter");
+}

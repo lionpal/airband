@@ -22,7 +22,7 @@
 mod live;
 mod saved;
 mod service;
-mod vault;
+pub(super) mod vault;
 
 use crate::config;
 use airband_core::radio::Account;

@@ -37,10 +37,27 @@ fn session_name(hook: &Value) -> Option<String> {
     renamed.or_else(|| remote_control_name(hook["transcript_path"].as_str()?, hook["session_id"].as_str()?))
 }
 
-/// The name in a session's record when he gave it; one Claude Code made up by itself is not used. The one place
-/// a record's name is read.
+/// The name in a session's record when he gave it. The one place a record's name is read, with [`made_by_it`].
 fn named_by_him(record: &Value) -> Option<String> {
-    (record["nameSource"].as_str() == Some("user")).then(|| record["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).map(String::from)).flatten()
+    named_as(record, "user")
+}
+
+/// The title Claude Code made for a session by itself from what was said in it ("japanese"); never the one it
+/// makes of the folder's name and a code ("airband-cf"), which says nothing a number does not.
+fn made_by_it(record: &Value) -> Option<String> {
+    named_as(record, "auto")
+}
+
+fn named_as(record: &Value, source: &str) -> Option<String> {
+    (record["nameSource"].as_str() == Some(source)).then(|| record["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).map(String::from)).flatten()
+}
+
+/// The title Claude Code made for this session, from its record.
+fn made_title(hook: &Value) -> Option<String> {
+    row_env(crate::adapters::tools::claude_code::Row::PidEnv)
+        .and_then(|pid| record(&claude_home(), &pid))
+        .filter(|s| s["sessionId"].as_str() == hook["session_id"].as_str())
+        .and_then(|s| made_by_it(&s))
 }
 
 /// Who a notification is about: the session, where it works, how to reach it, and the name he gave it.
@@ -55,7 +72,7 @@ fn agent_of(hook: &Value) -> Option<Agent> {
         deliver: row_env(crate::adapters::tools::claude_code::Row::InboxEnv).and_then(|s| inbox_path(&s)).map(|path| inbox(path, row_env(crate::adapters::tools::claude_code::Row::InboxTokenEnv), &claude_home())),
         // where its transcript is, so the tower can ask what it is doing without a hook on every step; and the
         // permission mode it runs in, which every hook but SessionStart says, for a take-over to carry on in
-        meta: [("transcript", text(hook, "transcript_path")), (MODE, text(hook, "permission_mode"))].into_iter().filter_map(|(k, v)| Some((k.to_string(), Value::String(v?)))).collect(),
+        meta: [("transcript", text(hook, "transcript_path")), (MODE, text(hook, "permission_mode")), (airband_core::agent::MADE_TITLE, made_title(hook))].into_iter().filter_map(|(k, v)| Some((k.to_string(), Value::String(v?)))).collect(),
         ..crate::adapters::agent_with(text(hook, "session_id")?, HARNESS)
     })
 }

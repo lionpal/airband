@@ -60,6 +60,10 @@ pub enum Via {
     Hook,
 }
 
+/// The key in an agent's `meta` for the title its tool made for its session by itself, from what was said in it
+/// ("japanese"), when he gave it no name: what the tower calls it, in place of a number, until he names it.
+pub const MADE_TITLE: &str = "made_title";
+
 /// Who is reporting. Sent in full with every event, so the tower can restart without losing anyone.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Agent {

@@ -135,3 +135,20 @@ fn a_tool_signed_in_with_is_closed_once_its_login_is_there() {
     // SAFETY: signal 0 only asks whether the process is there
     assert_ne!(unsafe { libc::kill(pid as libc::pid_t, 0) }, 0, "it is gone");
 }
+
+/// In the tower, listing a tool's logins never reads one kept in the system's store: on a Mac that asks him on the
+/// computer's screen. (Here a keychain call stops the test, as no keychain file of its own is named.) Which saved
+/// login is in use is the one airband put in use last.
+#[test]
+fn the_tower_lists_logins_kept_in_the_system_store_without_reading_it() {
+    let h = home("tower-store");
+    let tool = "antigravity-cli";
+    let about = About { label: "him@example.com".into(), ..Default::default() };
+    write_saved(tool, "one", &[Some(b"saved".to_vec())], &about).unwrap();
+    airband_io::files::write_private(&put_in_use_at(tool), "one").unwrap();
+    QUIET.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (all, _) = list(tool, false);
+    QUIET.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(all.iter().map(|a| (a.label.as_str(), a.live)).collect::<Vec<_>>(), [("him@example.com", true)]);
+    airband_io::files::remove_folder(&h).ok();
+}
