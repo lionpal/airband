@@ -69,9 +69,8 @@ class AccountsModel(private val radio: Radio) {
         private set
     var loading by mutableStateOf(false)
         private set
-    /// What went wrong with the last switch.
-    var problem by mutableStateOf<String?>(null)
-        private set
+    /// Why a switch of accounts did not happen, by computer: shown on that computer's accounts only.
+    val problems = androidx.compose.runtime.mutableStateMapOf<String, String>()
     /// The account being switched to, by station and account id.
     var switching by mutableStateOf<Pair<String, String>?>(null)
         private set
@@ -126,10 +125,10 @@ class AccountsModel(private val radio: Radio) {
         if (switching != null || a.live) return
         switched.add(station)
         switching = station to a.id
-        problem = null
+        problems.remove(station)
         radio.fetch({ radio.desk.useAccount(station, a.harness, a.id) }) { now, wrong ->
             switching = null
-            problem = wrong
+            if (wrong != null) problems[station] = wrong
             if (now != null) accounts = accounts.map { if (it.station == station) now else it }
         }
     }
@@ -151,7 +150,7 @@ fun AccountsList(radio: Radio, open: (ComputerAccounts) -> Unit) {
     val model = radio.accounts
     val computers = accountsByComputer(model.accounts)
     LaunchedEffect(Unit) { model.load(false) }
-    AccountsScroll(radio) {
+    AccountsScroll(radio, computers.singleOrNull()?.station) {
         if (computers.size > 1) {
             SettingsGroup {
                 computers.forEachIndexed { i, c ->
@@ -173,15 +172,15 @@ fun AccountsList(radio: Radio, open: (ComputerAccounts) -> Unit) {
 /// One computer's accounts, on a page of its own: when he has several. Read again each time, so a switch shows at once.
 @Composable
 fun ComputerAccountsPage(radio: Radio, station: String) {
-    AccountsScroll(radio) {
+    AccountsScroll(radio, station) {
         accountsByComputer(radio.accounts.accounts).firstOrNull { it.station == station }?.let { ComputerSections(radio, it) }
     }
 }
 
-/// The page's scroll, with the way to ask every computer again at its top, what went wrong with the last switch, and
-/// the wait for the first answer.
+/// The page's scroll, with the way to ask every computer again at its top, what went wrong with the last switch on
+/// the computer it shows (`station`), and the wait for the first answer.
 @Composable
-private fun AccountsScroll(radio: Radio, content: @Composable ColumnScope.() -> Unit) {
+private fun AccountsScroll(radio: Radio, station: String?, content: @Composable ColumnScope.() -> Unit) {
     val model = radio.accounts
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 32.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -191,7 +190,7 @@ private fun AccountsScroll(radio: Radio, content: @Composable ColumnScope.() -> 
                 else Icon(Icons.Filled.Refresh, "Check again", tint = Palette.signal, modifier = Modifier.size(24.dp))
             }
         }
-        model.problem?.let { SettingsGroup { Text(it, color = Red, fontSize = 16.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) } }
+        station?.let { model.problems[it] }?.let { SettingsGroup { Text(it, color = Red, fontSize = 16.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) } }
         if (model.accounts.isEmpty() && model.loading) SettingsGroup { Text("Checking…", color = Palette.soft, fontSize = 16.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) }
         content()
     }
