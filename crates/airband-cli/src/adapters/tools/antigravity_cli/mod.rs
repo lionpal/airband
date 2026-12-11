@@ -25,7 +25,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-const NAME: &str = "antigravity-cli";
+pub(crate) const NAME: &str = "antigravity-cli";
 
 /// Its folder (`home`), and its own files in it (`state`), as its row has them.
 fn home() -> PathBuf {

@@ -408,7 +408,7 @@ pub(super) async fn carry_over(app: &Arc<App>, plan: &Plan, carrier: Arc<dyn Car
     let ran = if pid.is_none() { ran.unsaid_as_unset() } else { ran };
     let carried = carried_as(&app.cfg().launchers, launcher, &ran).map_err(|why| TakeOverFailed::NotInMode { why: why.said() })?;
     #[cfg(windows)]
-    if session.agent.harness == "antigravity-cli" && let Some(pid) = pid {
+    if session.agent.harness == crate::adapters::AGY_HARNESS && let Some(pid) = pid {
         if crate::adapters::agy_owner(id) != Some(*pid) {
             return Err(TakeOverFailed::NoProcess);
         }

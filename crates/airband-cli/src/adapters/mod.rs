@@ -1120,4 +1120,4 @@ mod named_only_in_their_folders {
 }
 
 #[cfg(windows)]
-pub(crate) use tools::antigravity_cli::terminal_owner as agy_owner;
+pub(crate) use tools::antigravity_cli::{NAME as AGY_HARNESS, terminal_owner as agy_owner};
