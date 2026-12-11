@@ -648,6 +648,28 @@ fn opening_another_agents_chat_while_he_talks_sends_what_he_says_to_that_one() {
 }
 
 #[test]
+fn going_back_to_everyone_while_he_talks_keeps_his_words_for_the_agent_he_began_with() {
+    // He starts in A's chat, goes back to everyone's and names nobody: his words still go to A. Opening B's chat
+    // after that sends them to B: the last one he named.
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone { hears: true, ..Phone::default() });
+    let desk = agents_desk(phone.clone(), &dir.path());
+    let a = talk_in_chat_of_a(&desk);
+    phone.wait_open();
+    let take = desk.shared.state.lock().unwrap().turn_take.clone().expect("a turn").1;
+    let aimed = || desk.shared.senses.takes.aim(&take).expect("its aim").agent;
+    desk.look(None, None);
+    desk.pick(None);
+    assert_eq!(aimed(), Some(a), "going back to everyone sent his words to nobody");
+    let b = desk.shared.state.lock().unwrap().computers[0].agents[1].clone();
+    desk.look(Some(b.room.clone()), Some(b.id.clone()));
+    desk.look(None, None);
+    assert_eq!(aimed(), Some(b.id), "his words did not go to the last agent he named");
+    assert_eq!(desk.talk(None, None, None), MicTap::Closed);
+    phone.close();
+}
+
+#[test]
 fn picking_a_message_while_he_talks_answers_it_with_what_he_says() {
     // He starts talking to everyone and taps one of B's messages: what he says answers it.
     let dir = crate::takes::tests::Folder::new();

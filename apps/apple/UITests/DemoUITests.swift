@@ -245,6 +245,23 @@ final class ChatUITests: DemoTestCase {
         XCTAssertFalse(edgeBack.exists, "the back button is still there on everyone's chat")
     }
 
+    func testASwipeBackStartingOnANameOpensNothingElse() {
+        // a short swipe from the edge, starting on the name at the start of a line: back to everyone, and the
+        // name's own page or conversation never opens
+        openAgent()
+        sleep(1)
+        let name = app.buttons.matching(NSPredicate(format: "label ENDSWITH 'Show only this agent.'")).allElementsBoundByIndex.first { $0.isHittable }
+        XCTAssertNotNil(name, "no name at the start of a line")
+        guard let name else { return }
+        let y = name.frame.midY
+        let window = app.windows.firstMatch
+        let from = window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 6, dy: y))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: window.frame.width * 0.75, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0)
+        sleep(2)
+        XCTAssertFalse(app.navigationBars["Conversation"].exists, "the swipe opened a conversation")
+        XCTAssert(everyone.waitForExistence(timeout: 5) && everyone.isSelected, "the swipe did not go back to everyone's")
+    }
+
     func testSwipeFromTheLeftGoesBackToEveryone() {
         openAgent()
         // from the very edge, above the half button (which hangs in the middle of it), most of the way across
