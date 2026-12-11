@@ -211,7 +211,7 @@ sealed class NewAgentDialog
         foreach (var r in recent.Take(RecentShown))
         {
             var chosen = place?.Folder == r.Folder && place?.Make == false;
-            folders.Children.Add(Row(r.Name.Length == 0 ? r.Shown : r.Name, r.Shown, Meta(r), chosen, () => Choose(new Place(r.Folder, r.Shown, Team: r.Team), r.Name)));
+            folders.Children.Add(Row(r.Name.Length == 0 ? r.Shown : r.Name, r.Shown, Meta(r), chosen, () => Choose(new Place(r.Folder, r.Shown, Team: r.Team, Name: r.Name), r.Name)));
         }
         if (Walked is { } walked)
             folders.Children.Add(Row(walked.Make ? W.NewFolder : walked.Called ?? walked.Shown, walked.Make ? AirbandRadioMethods.FolderWords(walked.Shown).Inside : walked.Shown, "", true, () => { }));
@@ -565,7 +565,9 @@ sealed class NewAgentDialog
             radio.Look(agent.room, agent.m.Id);
         }
         radio.Changed += Listed;
-        radio.Ask("The chat did not start.", () => radio.Desk.NewTeamAs(computer.Length == 0 ? null : computer, Team, p.Folder, p.Make, tool.Length == 0 ? null : tool, start?.Account, chosen), (string? made, string? problem) =>
+        // read here, on the window's thread: the name box cannot be read from the thread the core is called on
+        var team = Team;
+        radio.Ask("The chat did not start.", () => radio.Desk.NewTeamAs(computer.Length == 0 ? null : computer, team, p.Folder, p.Make, tool.Length == 0 ? null : tool, start?.Account, chosen), (string? made, string? problem) =>
         {
             starting = false;
             if (opened) return;

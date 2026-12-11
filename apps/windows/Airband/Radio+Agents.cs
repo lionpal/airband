@@ -22,6 +22,8 @@ sealed partial class Radio
             try { got = call(); }
             catch (RadioException e) { wrong = AirbandRadioMethods.ErrorWords(e); }
             catch (uniffi.airband_radio.UniffiException e) { Log.Line($"{fallback} {e.GetType().Name}"); wrong = fallback; }
+            // anything else the call throws still ends in words for him, never in a card left waiting
+            catch (Exception e) { Log.Line($"{fallback} {e.GetType().Name}: {e.Message}"); wrong = fallback; }
             ui.TryEnqueue(() =>
             {
                 then(got, wrong);

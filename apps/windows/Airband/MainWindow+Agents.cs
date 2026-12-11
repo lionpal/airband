@@ -335,6 +335,7 @@ public sealed partial class MainWindow
             Nav.ItemInvoked += (_, e) =>
             {
                 if (ReferenceEquals(e.InvokedItemContainer, newAgentItem)) OpenNewAgent();
+                else if (e.InvokedItemContainer is NavigationViewItem { Tag: string tag } && tag.StartsWith("remove-all:")) RemoveAll(tag == "remove-all:hidden");
             };
         }
         newAgentItem.Visibility = view.Online ? Visibility.Visible : Visibility.Collapsed;
@@ -375,15 +376,17 @@ public sealed partial class MainWindow
         }
         // at the foot of the list: forget every one in it, asked first
         var hidden = list == hiddenItem;
-        var all = new NavigationViewItem { Content = new TextBlock { Text = "Remove all", Foreground = Palette.Brush(Palette.Ask), FontSize = 13 }, SelectsOnInvoked = false, Tag = "remove-all" };
+        // invoked as the list's other items are (Nav.ItemInvoked), so the keyboard and a screen reader reach it too
+        var all = new NavigationViewItem { Content = new TextBlock { Text = "Remove all", Foreground = Palette.Brush(Palette.Ask), FontSize = 13 }, SelectsOnInvoked = false, Tag = hidden ? "remove-all:hidden" : "remove-all:archived" };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(all, "Remove all");
-        all.Tapped += async (_, e) =>
-        {
-            e.Handled = true;
-            var sure = new ContentDialog { Title = hidden ? "Remove every hidden chat?" : "Remove every archived chat?", PrimaryButtonText = "Remove all", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
-            if (await Actions.Show(sure) == ContentDialogResult.Primary) radio.RemoveAll(hidden);
-        };
         list.MenuItems.Add(all);
         return shape;
+    }
+
+    /// Forget every archived chat, or every hidden one, once he says so.
+    async void RemoveAll(bool hidden)
+    {
+        var sure = new ContentDialog { Title = hidden ? "Remove every hidden chat?" : "Remove every archived chat?", PrimaryButtonText = "Remove all", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
+        if (await Actions.Show(sure) == ContentDialogResult.Primary) radio.RemoveAll(hidden);
     }
 }
