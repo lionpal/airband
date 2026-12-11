@@ -38,8 +38,17 @@ enum DevShot {
         DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 5) {
             NSLog("airband dev: loading the listening model, footprint %.1f MB", footprint())
             let began = Date()
-            let heard = ears.hear(folder: folder, pcm: Data(count: 32000))
+            // a second of silence, or `-airband.devListenWav <file>`: a 16 kHz 16-bit mono recording (in the app's own
+            // folders: the sandbox reads nothing else), whose words are logged
+            let wav = Dev.text("devListenWav").flatMap { try? Data(contentsOf: URL(fileURLWithPath: $0)) }
+            let heard = ears.hear(folder: folder, pcm: wav.map { $0.dropFirst(44) } ?? Data(count: 32000))
             NSLog("airband dev: the listening model heard (%@) in %.1f s, footprint %.1f MB", heard == nil ? "failed" : "ok", Date().timeIntervalSince(began), footprint())
+            if wav != nil {
+                // and in a file beside the recording: a Mac's log keeps an app's own words private
+                let words = heard.flatMap { String(data: $0, encoding: .utf8) } ?? "(failed)"
+                let line = String(format: "%.1f s, %.0f MB: %@\n", Date().timeIntervalSince(began), footprint(), words)
+                try? line.write(toFile: NSTemporaryDirectory() + "heard.txt", atomically: true, encoding: .utf8)
+            }
         }
     }
 

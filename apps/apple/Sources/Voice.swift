@@ -294,6 +294,22 @@ final class Voice: NSObject, @unchecked Sendable {
     /// When the audio queued so far will have finished playing, by the clock.
     private var queuedUntil = Date.distantPast
     private let playLock = NSLock()
+    #if DEBUG
+    /// Development only: `-airband.devKeepSpoken YES` writes each line the voice speaks to spoken.wav in the
+    /// app's temporary folder (16-bit mono at the voice's own rate), for a test to listen to.
+    private var spoken = Data()
+    private func keepSpoken(rate: UInt32, pcm: Data, last: Bool) {
+        guard Dev.flag("devKeepSpoken") else { return }
+        spoken.append(pcm)
+        guard last else { return }
+        var wav = Data("RIFF".utf8)
+        func le<T: FixedWidthInteger>(_ v: T) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
+        wav += le(UInt32(36 + spoken.count)) + Data("WAVEfmt ".utf8) + le(UInt32(16)) + le(UInt16(1)) + le(UInt16(1))
+        wav += le(rate) + le(rate * 2) + le(UInt16(2)) + le(UInt16(16)) + Data("data".utf8) + le(UInt32(spoken.count)) + spoken
+        try? wav.write(to: URL(fileURLWithPath: NSTemporaryDirectory() + "spoken.wav"))
+        spoken = Data()
+    }
+    #endif
 
     /// Queue a part of a clip. Returns once it is queued, except on the last part, when it returns as the clip
     /// ends. Called from the core's threads.
@@ -302,6 +318,9 @@ final class Voice: NSObject, @unchecked Sendable {
         // would take the microphone from under him. The line waits, on the core's own thread, until he is done
         holdWhileHeTalks()
         let ends = audio.sync { queue(rate: rate, pcm: pcm) }
+        #if DEBUG
+        keepSpoken(rate: rate, pcm: pcm, last: last)
+        #endif
         guard last else { return }
         // wait for what is queued to be heard, off the audio queue, then give the music back
         let wait = ends.timeIntervalSinceNow
