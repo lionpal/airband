@@ -87,7 +87,13 @@ struct Report: View, Equatable {
     /// starts, else whether he reads everything.
     /// A request for leave that is over is worth a glance, however long its command, even when he reads
     /// everything: its first lines, and the button beside them for the rest.
-    private var whole: Bool { chosen ?? (m.permission ? false : m.starts == .open || showWhole) }
+    private var whole: Bool { chosen ?? (m.permission || answered ? false : m.starts == .open || showWhole) }
+    /// A question or request for leave he has answered (a request that is over comes back without its mark as one):
+    /// a glance is enough, whatever he reads whole.
+    private var answered: Bool { m.needsYou && !m.open }
+    /// An answered one taller than a glance: cut to three lines, with the button beside them for the rest.
+    private var answeredLong: Bool { answered && (m.long || m.text.count > Self.answeredLong || m.text.filter { $0 == "\n" }.count > 2) }
+    private static let answeredLong = 160
     /// No model could shorten it, so its line is all it wrote, on one line: a long one, or one laid out in
     /// paragraphs, lists or code (`long`), is cut to a few lines all the same, unless he reads everything, and
     /// the button beside it opens all of it as it was laid out.
@@ -95,7 +101,7 @@ struct Report: View, Equatable {
     private static let unshortenedLong = 280
     /// Cut to its first five lines: only what no model shortened (a request for leave, or a line the summary
     /// could not judge). A summary is shown whole; the button beside it opens what the agent wrote instead.
-    private var cut: Bool { (unshortened || (m.long && (m.permission || m.marks.contains(.unjudged)))) && !whole }
+    private var cut: Bool { (unshortened || answeredLong || (m.long && (m.permission || m.marks.contains(.unjudged)))) && !whole }
 
     var body: some View {
         #if DEBUG && os(iOS)
@@ -117,12 +123,12 @@ struct Report: View, Equatable {
                         CallCard(m: m, call: call)
                     } else {
                         Prose(text: whole ? wholeText : m.text, plain: !whole).rewritten(whole ? "" : m.text)
-                            .lineLimit(cut ? 5 : nil)
+                            .lineLimit(cut ? (answeredLong ? 3 : 5) : nil)
                     }
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint(m.peer != nil ? "See the whole conversation" : picked ? "Stop answering this one" : "Answer this agent: what you say or type next goes to it")
-                if m.long || unshortened {
+                if m.long || unshortened || answeredLong {
                     Button {
                         // `whole` is this row's as it was drawn: the tap opens it when it was closed
                         let opening = !whole
