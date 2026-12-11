@@ -328,7 +328,7 @@ pub struct ArchFiles {
     #[serde(default)]
     pub other: Vec<ModelFile>,
     /// Folders of the row's own `files` that a device fetching one of these sets never reads, and so does not
-    /// fetch: the Core ML encoder, on a system that runs the Core AI one in its place. A catalogue without it
+    /// fetch: the Core ML encoder, on a device that runs the Core AI one in its place (one that named its chip). A catalogue without it
     /// (and an app too old to read it) fetches every file, as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replaces: Vec<String>,
@@ -370,8 +370,10 @@ impl PhoneModel {
     /// is this device's, when there is one ([`ArchFiles::for_device`]).
     pub fn files_for(&self, os: &str, os_version: u32, arch: &str) -> Vec<ModelFile> {
         let more = self.by_arch.as_ref().map(|b| b.for_device(os, os_version, arch)).unwrap_or_default();
-        // a device that takes a set leaves out what that set stands in for
-        let left = |f: &&ModelFile| more.is_empty() || !self.by_arch.as_ref().is_some_and(|b| b.replaces.iter().any(|r| f.path.split('/').next() == Some(r.as_str())));
+        // a device that takes a set leaves out what that set stands in for, but only one that named its chip: an
+        // app names it only when it can run Core AI, and one that cannot runs the Core ML encoder
+        let instead = !more.is_empty() && !arch.is_empty();
+        let left = |f: &&ModelFile| !instead || !self.by_arch.as_ref().is_some_and(|b| b.replaces.iter().any(|r| f.path.split('/').next() == Some(r.as_str())));
         self.files.iter().filter(left).chain(more).cloned().collect()
     }
 }
@@ -831,7 +833,9 @@ mod tests {
         let mut instead = m.clone();
         instead.by_arch.as_mut().unwrap().replaces = vec!["m.mlmodelc".into()];
         assert_eq!(paths(&instead.files_for("ios", 27, "h15g")), ["manifest.json", "m.h15g.aimodelc/a.bin", "m.h15g.aimodelc/b.bin"]);
-        assert_eq!(paths(&instead.files_for("ios", 27, "")), ["manifest.json", "m.aimodel/main.mlirb"]);
+        assert_eq!(paths(&instead.files_for("ios", 27, "h99g")), ["manifest.json", "m.aimodel/main.mlirb"]);
+        // an app that named no chip cannot run Core AI (built without it): it keeps the Core ML encoder
+        assert_eq!(paths(&instead.files_for("ios", 27, "")), ["manifest.json", "m.mlmodelc/weight.bin", "m.aimodel/main.mlirb"]);
         assert_eq!(paths(&instead.files_for("ios", 26, "h15g")), ["manifest.json", "m.mlmodelc/weight.bin"]);
     }
 
