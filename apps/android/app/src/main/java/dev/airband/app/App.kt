@@ -395,12 +395,29 @@ private fun Bar(radio: Radio, view: DeskView) {
     }
     LaunchedEffect(radio.typeNow) { if (radio.typeNow) { radio.typeNow = false; typingOpen = true } }
     LaunchedEffect(view.mic) { if (view.mic != MicState.SHUT) typingOpen = false }
+    // he pressed send while talking, with words typed before: what he said is sent with them once it is made out
+    var sendWhenInBox by remember { mutableStateOf(false) }
+    // send pressed while he talked: the box, with what he said after it, is sent, and he stays where he was,
+    // talking. Words nothing could take yet open the box again, to send another way.
+    fun sendTypedAndSaid() {
+        val back = radio.send(draft)
+        redraft(back ?: "")
+        if (back != null) typingOpen = true
+    }
     // what he said before he moved to the keyboard, made out: after what he has typed since
     LaunchedEffect(view.composer.intoBox) {
         view.composer.intoBox?.let { words ->
             draft += (if (draft.isEmpty() || draft.last().isWhitespace()) "" else " ") + words.text
-            typingOpen = true
             radio.inBox(words.turn)
+            // he pressed send: all of it goes, what he typed and then what he said
+            if (sendWhenInBox) { sendWhenInBox = false; sendTypedAndSaid() } else typingOpen = true
+        }
+    }
+    // he pressed send while talking and nothing he said was made out: what he typed goes on its own
+    LaunchedEffect(view.composer.intoBoxWaiting) {
+        if (!view.composer.intoBoxWaiting && sendWhenInBox && view.composer.intoBox == null) {
+            sendWhenInBox = false
+            sendTypedAndSaid()
         }
     }
     val listening = view.mic == MicState.OPEN || view.mic == MicState.REPLY
@@ -475,7 +492,7 @@ private fun Bar(radio: Radio, view: DeskView) {
             // while the panel is open it rests on the buttons: the line above them waits until it closes
             if (!showQuick) TalkingStatus(radio, view)
             if (!showQuick && draft.isNotBlank()) {
-                Text(if (listening) "Tap \u2191 to add this to what you typed" else "What you typed is kept",
+                Text(if (listening) "Tap \u2191 to send this with what you typed" else "What you typed is kept",
                     color = Palette.soft, fontSize = 13.sp, modifier = Modifier.clickable(enabled = !listening) { typingOpen = true })
             }
             // what the speaker does, once: a line of its own above the buttons, so it covers none of them
@@ -522,10 +539,10 @@ private fun Bar(radio: Radio, view: DeskView) {
                     else if (listening) Box(Modifier.size(104.dp).clip(CircleShape).background(Palette.signal.copy(alpha = 0.25f)))
                     Box(
                         Modifier.size(88.dp).clip(CircleShape).background(if (listening) Palette.signal else if (waiting) Palette.raised else Palette.ink)
-                            .clickable(enabled = !waiting) { showQuick = false; if (listening && draft.isNotBlank()) { radio.recordToKeyboard(); typingOpen = true } else if (listening) radio.talk() else withMic { radio.talk() } },
+                            .clickable(enabled = !waiting) { showQuick = false; if (listening && draft.isNotBlank()) { sendWhenInBox = true; radio.recordToKeyboard() } else if (listening) radio.talk() else withMic { radio.talk() } },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(if (listening) Icons.Filled.ArrowUpward else Icons.Filled.Mic, if (listening && draft.isNotBlank()) "Add to what you typed" else if (listening) "Send what you said" else labelWords(ButtonWords.TALK), tint = if (waiting) Palette.soft else Palette.ground, modifier = Modifier.size(38.dp))
+                        Icon(if (listening) Icons.Filled.ArrowUpward else Icons.Filled.Mic, if (listening && draft.isNotBlank()) "Send it with what you typed" else if (listening) "Send what you said" else labelWords(ButtonWords.TALK), tint = if (waiting) Palette.soft else Palette.ground, modifier = Modifier.size(38.dp))
                     }
                 }
                 Spacer(Modifier.weight(1f))
