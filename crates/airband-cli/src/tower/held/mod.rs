@@ -350,7 +350,11 @@ pub(super) async fn end(app: &Arc<App>, id: &str) -> bool {
 /// He ended an agent: one the tower runs is ended by its holder; a session of a tool's own is put away by that
 /// tool, and the tower then sees it is no longer open. Err is what he is told.
 pub(super) async fn end_agent(app: &Arc<App>, id: &str) -> Result<(), String> {
-    let reached = app.read().find(id).map(|s| s.agent.deliver.clone());
+    let reached = {
+        let inner = app.read();
+        if being_taken_over(&inner, id) { return Err("The session is being taken over. Wait for the handoff to finish.".into()); }
+        inner.find(id).map(|s| s.agent.deliver.clone())
+    };
     match reached {
         None => Err(Say::NotRunning.said()),
         Some(Some(Deliver::Held)) => {
@@ -359,6 +363,10 @@ pub(super) async fn end_agent(app: &Arc<App>, id: &str) -> Result<(), String> {
                 Some(kept) => tell_holder(kept, crate::hold::Tell::End).await.is_ok(),
                 None => false,
             };
+            let cleanup = kept.as_ref().and_then(|k| Some((crate::adapters::after_held_end(&k.launcher)?, k.session.clone()?)));
+            if let Some((finish, session)) = cleanup {
+                tokio::task::spawn_blocking(move || finish(&session)).await.map_err(|_| "The native session could not be put away.".to_string())??;
+            }
             let mut inner = app.change();
             inner.held.retain(|k| k.id != id);
             // its process has gone, so nothing will sign it off: it is taken off here, as it would have been

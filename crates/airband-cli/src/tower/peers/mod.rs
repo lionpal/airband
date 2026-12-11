@@ -588,7 +588,11 @@ pub(in crate::tower) fn tell_tools_as(told: &mut ToolsTold, exe: Option<std::pat
         told.done = Some(on);
         return;
     };
-    let set = crate::adapters::mcp_servers::set_all(on, &exe);
+    let mut set = crate::adapters::mcp_servers::set_all(on, &exe);
+    if let Err(why) = crate::adapters::set_terminal_plugins(&[], on) {
+        set.failed = true;
+        set.said.push(format!("The terminal integration could not be set up: {why}"));
+    }
     // what it said is logged once, however often a file that cannot be written is tried again
     if set.said != told.said {
         for line in &set.said {

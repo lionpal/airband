@@ -48,6 +48,8 @@ use std::time::Duration;
 /// Finds the command a line of his calls, with the commands the agent listed when it has listed them.
 pub(crate) type Commands = fn(&Agent, Option<&[airband_core::commands::Listed]>) -> Option<commands::Found>;
 /// Puts away a session by its id.
+pub(crate) type RestoreSession = Option<Box<dyn FnOnce() -> Result<(), String> + Send>>;
+pub(crate) type ReleaseSession = fn(&str) -> Result<RestoreSession, String>;
 pub(crate) type PutAway = fn(&str) -> Result<(), String>;
 /// A request for leave from an agent held through the Agent Client Protocol, as he is asked it.
 pub(crate) type AcpAsk = fn(&Value, &Agent) -> Option<Box<PermissionAsk>>;
@@ -99,6 +101,8 @@ pub(crate) struct Harness {
     /// install` after its own line (a setting of his that keeps what he says from the phone from its sessions,
     /// say, or a version of it airband cannot follow). Nothing when all is well, or for a tool with nothing such.
     pub(crate) advice: Option<fn() -> Option<String>>,
+    /// Install or remove its terminal integration when the user installs or removes airband.
+    pub(crate) terminal_plugin: Option<fn(bool) -> Result<(), String>>,
     /// What its row says that only its own code reads, by name: each tool's `Row`. A row is held to these and
     /// `airband_core::catalog::ToolKey` by a test, which is all that reads it.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -120,7 +124,7 @@ pub(crate) fn terminal_access(agent: &Agent) -> Option<(&'static TerminalAccess,
 impl Harness {
     /// A tool known by its id and nothing else: every ability is added to what this returns.
     pub(crate) const fn named(name: &'static str) -> Harness {
-        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, record: None, acp: None, ran: None, access: None, history: None, moves: None, commands: None, mcp: None, advice: None, row: &[] }
+        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, record: None, acp: None, ran: None, access: None, history: None, moves: None, commands: None, mcp: None, advice: None, terminal_plugin: None, row: &[] }
     }
 }
 
@@ -179,6 +183,10 @@ pub(crate) struct Reach {
     /// Put the session away, for a tool that has such a thing: it is then no longer one of the open ones, and
     /// what it did is kept.
     pub(crate) put_away: Option<PutAway>,
+    /// Put away the native record if its server still advertises a session after its holder ends.
+    pub(crate) after_held_end: Option<PutAway>,
+    /// Release just this live session for a holder, keeping its history available for resume.
+    pub(crate) release_session: fn(&Agent) -> Option<ReleaseSession>,
 }
 
 /// How a tool's sessions move to another of his computers ([`airband_core::peer::moving`]). The tool's own
@@ -561,10 +569,17 @@ pub(crate) fn install(exe: &std::path::Path, tools: &[String]) -> Result<Vec<Str
     for (name, hooked, file) in HARNESSES.iter().filter(|h| tools.is_empty() || tools.iter().any(|t| t == h.name)).filter_map(|h| h.hooks.and_then(|hooked| Some((h.name, hooked, (hooked.file)()?)))) {
         said.push(installed(name, hooked, &file, file.install(exe)?));
     }
+    set_terminal_plugins(tools, true)?;
     said.extend(HARNESSES.iter().filter_map(|h| h.advice.and_then(|advice| advice())));
     Ok(said)
 }
+pub(crate) fn set_terminal_plugins(tools: &[String], on: bool) -> Result<(), String> {
+    HARNESSES.iter().filter(|h| tools.is_empty() || tools.iter().any(|t| t == h.name))
+        .filter_map(|h| h.terminal_plugin).try_for_each(|plugin| plugin(on))
+}
+
 pub(crate) fn uninstall() -> Result<(), String> {
+    set_terminal_plugins(&[], false)?;
     HARNESSES.iter().filter_map(|h| (h.hooks?.file)()).try_for_each(|file| file.uninstall())
 }
 
@@ -727,7 +742,17 @@ pub(crate) fn put_away(name: &str, session: &str) -> Result<(), String> {
         None => Err("Only an agent airband runs can be ended from here.".into()),
     }
 }
-/// Whether a tool's sessions can be put away from here.
+/// How to release this session without stopping its shared server.
+pub(crate) fn session_release(agent: &Agent) -> Option<ReleaseSession> {
+    let Some(airband_core::agent::Deliver::Harness { name, session }) = &agent.deliver else { return None };
+    if name != &agent.harness || session != &agent.id { return None; }
+    (harness(name)?.reach?.release_session)(agent)
+}
+
+pub(crate) fn after_held_end(name: &str) -> Option<PutAway> {
+    harness(name)?.reach?.after_held_end
+}
+
 pub(crate) fn puts_away(name: &str) -> bool {
     put_away_of(name).is_some()
 }

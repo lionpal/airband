@@ -34,7 +34,7 @@ pub(super) fn mcp_folder() -> Option<PathBuf> {
 }
 
 /// His OpenCode config folder: under the folder his system names for settings, or its usual place.
-fn config_folder() -> PathBuf {
+pub(super) fn config_folder() -> PathBuf {
     let base = crate::adapters::env(&crate::adapters::row_says(NAME, crate::adapters::tools::opencode::Row::ConfigEnv)).map(PathBuf::from).unwrap_or_else(|| crate::config::home().join(crate::adapters::row_says(NAME, crate::adapters::tools::opencode::Row::ConfigHome)));
     base.join(crate::adapters::row_says(NAME, crate::adapters::tools::opencode::Row::Config))
 }

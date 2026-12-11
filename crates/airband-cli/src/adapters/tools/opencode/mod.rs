@@ -22,6 +22,7 @@
 mod keys;
 pub(crate) use keys::Row;
 mod commands;
+mod tabs;
 mod record;
 use crate::adapters::Tower;
 use airband_io::http::Ask;
@@ -70,12 +71,18 @@ fn post(path: &str, body: Value) -> Option<u16> {
 }
 
 fn agent(id: &str, cwd: Option<&str>) -> Agent {
-    Agent {
+    agent_with_tab(id, cwd, tabs::owners(id).len() == 1)
+}
+
+fn agent_with_tab(id: &str, cwd: Option<&str>, has_tab: bool) -> Agent {
+    let mut agent = Agent {
         cwd: cwd.map(String::from),
         // his words go to the session through the tool's own server (`deliver` below)
         deliver: Some(Deliver::Harness { name: NAME.into(), session: id.into() }),
         ..crate::adapters::agent_with(id, NAME)
-    }
+    };
+    agent.meta.insert(tabs::HAS_TAB.into(), Value::Bool(has_tab));
+    agent
 }
 
 /// Where a session's newest answer is: the server is asked for its answers only, newest first, and one of
@@ -291,12 +298,21 @@ type Clocks = (Option<u64>, Option<u64>);
 /// The sessions on the radio now (`on_radio`), of `already` those it is on now. Nothing when OpenCode is not
 /// running. The listing is whole only when the server listed fewer than it was asked for: with a full page,
 /// one on the radio that is not on it may be further back, and is not taken to have gone.
+fn idle(s: &Value) -> bool {
+    s["time"]["idle"].as_u64().is_some_and(|idle| s["time"]["busy"].as_u64().is_none_or(|busy| idle >= busy))
+}
+
 fn open(already: &[String]) -> Option<crate::adapters::Listing> {
     let since = *SINCE.get_or_init(airband_core::clock::now_ms);
     let list = listed()?;
     let sessions = list["data"].as_array()?;
-    let open = on_radio(sessions, already, since).into_iter().filter_map(|s| Some(crate::adapters::Open { agent: agent(s["id"].as_str()?, s["location"]["directory"].as_str()), // idle only when its own clocks say so: one with no idle time is not taken to be idle
-        idle: s["time"]["idle"].as_u64().is_some_and(|idle| s["time"]["busy"].as_u64().is_none_or(|busy| idle >= busy)) })).collect();
+    let mut tabs = std::collections::HashMap::new();
+    for (_, sessions) in tabs::registrations() {
+        for id in sessions { *tabs.entry(id).or_insert(0usize) += 1; }
+    }
+    let known: Vec<_> = already.iter().chain(tabs.keys()).cloned().collect();
+    let open = on_radio(sessions, &known, since).into_iter().filter_map(|s| Some(crate::adapters::Open { agent: agent_with_tab(s["id"].as_str()?, s["location"]["directory"].as_str(), tabs.get(s["id"].as_str()?) == Some(&1)), // idle only when its own clocks say so: one with no idle time is not taken to be idle
+        idle: idle(s) })).collect();
     Some(crate::adapters::Listing { open, whole: sessions.len() < PAGE })
 }
 
@@ -400,6 +416,32 @@ fn deliver(session: &str, words: &str) -> Result<(), String> {
 
 /// Put a session away in OpenCode (its own "archive"): it keeps what was done and stops listing it as current.
 fn put_away(session: &str) -> Result<(), String> {
+    let data = get(&format!("/api/session/{session}")).ok_or_else(|| if service().is_none() { format!("{} is not running on this computer.", tool()) } else { "The session could not be read.".into() })?;
+    let s = &data["data"];
+    if s["id"] != session { return Err("This session is no longer open.".into()); }
+    if put_away_already(s) { return Ok(()); }
+    if s["time"]["busy"].as_u64().is_some() && !idle(s) {
+        return Err("It is working. End it once its turn has finished.".into());
+    }
+    let restore = match tabs::owners(session).as_slice() {
+        [] => None,
+        [owner] => tabs::close(session, owner)?,
+        _ => return Err("This session is open in more than one terminal.".into()),
+    };
+    let result = archive(session);
+    if result.is_err() && let Some(restore) = restore { restore()?; }
+    result
+}
+
+fn after_held_end(session: &str) -> Result<(), String> {
+    // A separately opened terminal may have taken this chat back while its holder was ending.
+    if tabs::owners(session).is_empty() && get(&format!("/api/session/{session}")).is_some_and(|v| v["data"]["id"] == session && !put_away_already(&v["data"])) {
+        return put_away(session);
+    }
+    Ok(())
+}
+
+fn archive(session: &str) -> Result<(), String> {
     let (url, password) = service().ok_or_else(|| format!("{} is not running on this computer.", tool()))?;
     match client().send(Ask::patch(format!("{url}/api/session/{session}")).header("authorization", auth(&password)).json(&json!({ "archived": true }))) {
         Ok(res) if (200..300).contains(&res.status().as_u16()) => Ok(()),
@@ -444,8 +486,7 @@ fn ran_of(session: &Value) -> crate::adapters::Ran {
 /// and gives an agent it starts over the Agent Client Protocol no question tool. Nothing when its version cannot
 /// be read, or when OpenCode is not here.
 fn advice() -> Option<String> {
-    let program = crate::adapters::row_says(NAME, airband_core::catalog::ToolKey::Program);
-    let found = crate::programs::found(&program, &crate::programs::own_path())?;
+    let found = crate::programs::found(NAME, &crate::programs::own_path())?;
     let out = airband_io::child::command(&found).arg("--version").env(crate::vars::INTERNAL, "1").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok().filter(|o| o.status.success())?;
     too_old(&String::from_utf8_lossy(&out.stdout))
 }
@@ -462,12 +503,13 @@ fn too_old(said: &str) -> Option<String> {
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     watch: Some(watch),
     sessions: Some(&crate::adapters::Sessions { open, worked }),
-    reach: Some(&crate::adapters::Reach { deliver, put_away: Some(put_away) }),
+    reach: Some(&crate::adapters::Reach { deliver, put_away: Some(put_away), after_held_end: Some(after_held_end), release_session: |a| (a.meta.get(tabs::HAS_TAB) == Some(&Value::Bool(true))).then_some(tabs::handoff) }),
     acp: Some(&crate::adapters::Acp { leave: None, record: Some(|session| Box::new(record::Record::of(session))), form_question: None }),
     ran: Some(ran),
     commands: Some(commands::commands),
     mcp: Some(commands::mcp_folder),
     advice: Some(advice),
+    terminal_plugin: Some(tabs::install),
     row: <Row as airband_core::catalog::Key>::NAMES,
     ..crate::adapters::Harness::named(NAME)
 };

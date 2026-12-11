@@ -666,9 +666,9 @@
     }
   ],
   "accounts": true,
-  "puts_away": false,
+  "puts_away": true,
   "put_away": {
-    "Err": "Only an agent airband runs can be ended from here."
+    "Err": "The session server could not be reached."
   },
   "open": null
 }
