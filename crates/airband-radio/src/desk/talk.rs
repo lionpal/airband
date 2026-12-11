@@ -117,8 +117,8 @@ impl Shared {
         self.chooser.mic_readying().is_some() && !self.senses.ears.has_backup()
     }
     /// The turn he is in the middle of goes where he now points: the message he picked (answered), else the
-    /// agent or team he looks at, else everyone. Called when he picks a message or looks elsewhere while he
-    /// talks, so what he says goes to whom the screen says. The microphone stays as it is and nothing he said is
+    /// agent he looks at. Called when he picks a message or opens an agent's chat while he talks, so what he says
+    /// goes to the one he named last, never to nobody because he went back to everyone's. The microphone stays as it is and nothing he said is
     /// let go. Nothing when no turn of his is open.
     pub(super) fn aim_turn_here(&self) {
         let (take, re, room, agent) = {
