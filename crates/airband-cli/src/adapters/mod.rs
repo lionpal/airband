@@ -76,6 +76,7 @@ pub(crate) struct Harness {
     /// couple of seconds while a radio is looking, so it must be quick.
     pub(crate) glance: Option<fn(&Agent) -> Glance>,
     /// For a tool whose record of a session the tower reads as it goes.
+    pub(crate) prompts: Option<PromptReader>,
     pub(crate) record: Option<&'static Record>,
     /// For a tool held through the Agent Client Protocol that reads some of it in a way of its own.
     pub(crate) acp: Option<&'static Acp>,
@@ -124,7 +125,7 @@ pub(crate) fn terminal_access(agent: &Agent) -> Option<(&'static TerminalAccess,
 impl Harness {
     /// A tool known by its id and nothing else: every ability is added to what this returns.
     pub(crate) const fn named(name: &'static str) -> Harness {
-        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, record: None, acp: None, ran: None, access: None, history: None, moves: None, commands: None, mcp: None, advice: None, terminal_plugin: None, row: &[] }
+        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, prompts: None, record: None, acp: None, ran: None, access: None, history: None, moves: None, commands: None, mcp: None, advice: None, terminal_plugin: None, row: &[] }
     }
 }
 
@@ -235,16 +236,14 @@ pub(crate) fn moves(harness: &str) -> Option<&'static Moves> {
     self::harness(harness).and_then(|h| h.moves)
 }
 
+/// Read new user prompts and return the cursor just past the last complete record.
+pub(crate) type PromptReader = fn(&Agent, u64) -> (Vec<Told>, u64);
+
 /// What a tool's record of a session says as it goes.
 pub(crate) struct Record {
     /// The files and commands of an agent's latest steps, newest first, as the tool wrote them. For working
     /// out which project it is working on; asked now and then, not on every look.
     pub(crate) touched: fn(&Agent) -> Vec<String>,
-    /// What he has said to an agent at its own keyboard since `from`, a place in the tool's record that an
-    /// earlier call returned (0 the first time). Returns his words, oldest first, and the place to ask from next
-    /// time. What he typed himself comes back with `his` set; what the tower passed on comes back without, when
-    /// the agent has taken it in.
-    pub(crate) told: fn(&Agent, u64) -> (Vec<Told>, u64),
     /// The steps an agent has taken since a moment (milliseconds since 1970), oldest first, each as the few
     /// words the tool has for it: what it set out to do, not how it went.
     pub(crate) steps: fn(&Agent, u64) -> Vec<String>,
@@ -625,7 +624,7 @@ pub(crate) fn failed(agent: &Agent) -> Failed {
 
 /// What he has typed to this agent at its keyboard since `from`, if its harness's adapter can tell.
 pub(crate) fn told(agent: &Agent, from: u64) -> (Vec<Told>, u64) {
-    harness(&agent.harness).and_then(|h| h.record).map(|r| (r.told)(agent, from)).unwrap_or((Vec::new(), from))
+    harness(&agent.harness).and_then(|h| h.prompts).map(|read| read(agent, from)).unwrap_or((Vec::new(), from))
 }
 
 /// Start watching every tool that is watched and not hooked, each on a thread of its own. `tower` makes

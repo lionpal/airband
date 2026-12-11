@@ -74,6 +74,7 @@ mod calls;
 mod commands;
 mod defaults;
 mod deliver;
+pub(crate) use deliver::framed_delivery;
 mod edges;
 mod entries;
 mod follow;
