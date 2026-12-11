@@ -363,7 +363,11 @@ pub(super) async fn end_agent(app: &Arc<App>, id: &str) -> Result<(), String> {
                 Some(kept) => tell_holder(kept, crate::hold::Tell::End).await.is_ok(),
                 None => false,
             };
-            let cleanup = kept.as_ref().and_then(|k| Some((crate::adapters::after_held_end(&k.launcher)?, k.session.clone()?)));
+            let cleanup = kept.as_ref().and_then(|k| {
+                let cfg = app.cfg();
+                let launcher = cfg.launchers.get(&k.launcher)?;
+                Some((crate::adapters::after_held_end(&launcher.harness)?, k.session.clone()?))
+            });
             if let Some((finish, session)) = cleanup {
                 tokio::task::spawn_blocking(move || finish(&session)).await.map_err(|_| "The native session could not be put away.".to_string())??;
             }
