@@ -79,9 +79,15 @@ fun StateDot(state: AgentState, working: Boolean = false) {
         AgentState.IDLE -> Palette.dim
     }
     val pulsing = state == AgentState.WORKING || working
-    val t = if (pulsing) rememberInfiniteTransition(label = "dot").animateFloat(0f, 1f, infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Restart), label = "out").value else 0f
+    // the ring going out, read only while it is drawn: it moves without composing the dot again
+    val pulse = if (pulsing) rememberInfiniteTransition(label = "dot").animateFloat(0f, 1f, infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Restart), label = "out") else null
     Box(Modifier.size(8.dp), contentAlignment = Alignment.Center) {
-        if (pulsing) Box(Modifier.size(8.dp).scale(1f + 1.4f * t).border(2.dp, Palette.signal.copy(alpha = 0.6f * (1 - t)), CircleShape))
+        if (pulse != null) Box(Modifier.size(8.dp).drawBehind {
+            val t = pulse.value
+            val grown = 1f + 1.4f * t
+            val width = 2.dp.toPx() * grown
+            drawCircle(Palette.signal.copy(alpha = 0.6f * (1 - t)), radius = (size.minDimension / 2) * grown - width / 2, style = androidx.compose.ui.graphics.drawscope.Stroke(width))
+        })
         Box(
             Modifier.size(8.dp).then(
                 if (state == AgentState.IDLE) Modifier.border(1.5.dp, Palette.dim, CircleShape) else Modifier.background(color, CircleShape),
