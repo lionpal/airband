@@ -134,7 +134,8 @@ struct Report: View, Equatable {
                             if whole, case .loading = full {
                                 ProgressView().controlSize(.mini).tint(Palette.quiet)
                             } else {
-                                Image(systemName: whole ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.quiet)
+                                // the same mark as a question's way to see more: arrows out to open it whole, in to close it
+                                Image(systemName: whole ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.quiet)
                             }
                         }
                         .frame(width: 30, height: 30).background(Palette.field, in: Circle())
@@ -294,7 +295,7 @@ struct Question: View {
                 // with a gap between, so one is not hit for the other
                 HStack(spacing: 6) {
                     Button { showContext = true } label: {
-                        RoundIcon("info", side: 28, glyph: 13, weight: .bold).foregroundStyle(Palette.soft)
+                        RoundIcon("arrow.up.left.and.arrow.down.right", side: 28, glyph: 12, weight: .bold).foregroundStyle(Palette.soft)
                             .frame(width: 38, height: 44)
                     }
                     .buttonStyle(.plain).accessibilityLabel("More about this question").tip("More about this question")
