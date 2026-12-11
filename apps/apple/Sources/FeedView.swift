@@ -69,6 +69,11 @@ struct FeedView: View {
     /// keyboard) never decides he has left the end.
     @State private var endShown = true
     @State private var scrolling = false
+    /// The chat has had nothing in it for a moment (or he has no agents): only then does the blank page take its
+    /// place. A chat that empties for an instant (a computer reconnecting, a tower updating) keeps its scroll view
+    /// and where he is in it; swapped out and back, it began again at its newest lines and jumped.
+    @State private var emptyShown = false
+    private var emptyNow: Bool { model.view.feed.isEmpty && model.view.sending.isEmpty && model.view.takes.isEmpty || noAgents }
     /// The chat he has scrolled since it opened: its remembered place is no longer given back to it.
     @State private var touched: String?
     @State var toEnd = 0
@@ -244,6 +249,14 @@ struct FeedView: View {
     /// What is under the header: pairing, or the teams, the chat and the bar, one under another.
     private var below: some View {
         VStack(spacing: 0) { belowParts }
+            .onAppear { emptyShown = emptyNow }
+            .task(id: emptyNow) {
+                guard emptyNow != emptyShown else { return }
+                // something to show: at once; nothing: only once it has stayed that way
+                if emptyNow { try? await Task.sleep(for: .seconds(1.5)) }
+                guard !Task.isCancelled, emptyNow != emptyShown else { return }
+                emptyShown = emptyNow
+            }
     }
     @ViewBuilder private var belowParts: some View {
         if !model.paired {
@@ -253,7 +266,7 @@ struct FeedView: View {
             if model.view.rooms.count > 1 || model.only != nil || model.room != nil { teams.zIndex(1) }
             // a chat with nothing in it yet; what he is sending is in it at once, so it is no longer blank
             // or no agents at all: the chat of everyone is the way to start one
-            if model.view.feed.isEmpty && model.view.sending.isEmpty && model.view.takes.isEmpty || noAgents {
+            if emptyShown {
                 VStack(spacing: 0) {
                     blank
                     foot
