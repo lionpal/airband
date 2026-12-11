@@ -582,49 +582,29 @@ mod store {
         win::remove(target, account)
     }
 
-    /// What macOS says when the keychain would have to ask him first (errSecInteractionNotAllowed).
+    /// Another tool's item, read and written through /usr/bin/security, as the tool itself does (Antigravity, by
+    /// Go's keyring): macOS lets that program at the item without asking him, while any other way asks him each
+    /// time the tool has written it again. The tower reaches it only for a switch he asked for; it never reads it
+    /// to list his accounts.
     #[cfg(target_os = "macos")]
-    const WOULD_ASK: i32 = -25308;
-    /// The tower never reads or changes another tool's item in the keychain: macOS asks him about it whenever that
-    /// tool has written it again, whatever airband asks of the keychain, and a question on the screen of a
-    /// computer nobody may be at holds everything up. Only a command he runs at the computer (`airband accounts`)
-    /// reaches it, as he is there to answer.
-    #[cfg(target_os = "macos")]
-    fn quiet(service: &str) -> Result<(), String> {
-        if super::QUIET.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(format!("macOS would ask you on this Mac before airband reached {service} in its keychain, so airband reaches it only from `airband accounts` run at this Mac"));
-        }
-        Ok(())
-    }
-    #[cfg(target_os = "macos")]
-    fn refused(service: &str, doing: &str, e: &security_framework::base::Error) -> String {
-        if e.code() == WOULD_ASK {
-            format!("macOS would ask you before airband {doing} {service}, and airband never makes it ask, so nothing was changed")
-        } else {
-            format!("the keychain did not let airband {doing} {service}: {e}")
-        }
+    fn keychain() -> super::oauth::vault::Keychain {
+        super::oauth::vault::Keychain { saved: String::new() }
     }
     #[cfg(target_os = "macos")]
     pub(super) fn read(service: &str, account: &str, _target: &str) -> Result<Option<Vec<u8>>, String> {
-        quiet(service)?;
-        match security_framework::passwords::get_generic_password(service, account) {
-            Ok(b) => Ok(Some(b)),
-            Err(e) if e.code() == -25300 => Ok(None),
-            Err(e) => Err(refused(service, "read", &e)),
-        }
+        use super::oauth::vault::{Item, Vault};
+        keychain().read(&Item::Keychain(service.into()), account).map(|got| got.map(String::into_bytes))
     }
     #[cfg(target_os = "macos")]
     pub(super) fn write(service: &str, account: &str, _target: &str, bytes: &[u8]) -> Result<(), String> {
-        quiet(service)?;
-        security_framework::passwords::set_generic_password(service, account, bytes).map_err(|e| refused(service, "change", &e))
+        use super::oauth::vault::{Item, Vault};
+        let text = std::str::from_utf8(bytes).map_err(|_| format!("the login for {service} is not text, so airband does not put it in the keychain"))?;
+        keychain().write(&Item::Keychain(service.into()), account, text)
     }
     #[cfg(target_os = "macos")]
     pub(super) fn remove(service: &str, account: &str, _target: &str) -> Result<(), String> {
-        quiet(service)?;
-        match security_framework::passwords::delete_generic_password(service, account) {
-            Err(e) if e.code() != -25300 => Err(refused(service, "remove", &e)),
-            _ => Ok(()),
-        }
+        use super::oauth::vault::{Item, Vault};
+        keychain().delete(&Item::Keychain(service.into()), account)
     }
 
     /// Whether the keychain has the item, from its attributes alone, which macOS gives without asking; and it is
