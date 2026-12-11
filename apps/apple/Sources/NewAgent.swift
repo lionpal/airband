@@ -39,7 +39,6 @@ struct NewAgentSheet: View {
     /// The tool's settings for a new agent, with his defaults chosen, and what he changed of them (setting → choice).
     @State private var settings: [DeskSetting] = []
     @State private var picks: [String: String] = [:]
-    @State private var asking: (setting: String, choice: DeskSettingChoice, ask: DeskConfirm)?
     @State private var starting = false
     /// Started: the team it was started in, by room id, and every agent there was before, by id. The card
     /// stays, starting, until the new one shows up, and then opens its chat.
@@ -162,9 +161,6 @@ struct NewAgentSheet: View {
         .onChange(of: model.view.stations) { _, _ in if computer.isEmpty { fill() } }
         .onChange(of: model.view.rooms) { _, _ in arrived() }
         .onChange(of: model.view.tools) { _, _ in if helper && tool.isEmpty { tool = firstTool; loadSettings() } }
-        .confirmationDialog(asking?.ask.title ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), titleVisibility: .visible) {
-            if let asking { Button(asking.ask.yes) { picks[asking.setting] = asking.choice.id; path = [] } }
-        }
     }
 
     // MARK: The card's rows
@@ -248,7 +244,7 @@ struct NewAgentSheet: View {
             if let s = settings.first(where: { $0.id == id }) {
                 let now = picks[s.id] ?? s.choices.first(where: \.chosen)?.id ?? ""
                 choices(s.name, s.choices.map { Choice(id: $0.id, name: $0.name) }, chosen: now) { pick in
-                    if let c = s.choices.first(where: { $0.id == pick }), let ask = c.asksFirst, pick != now { asking = (s.id, c, ask) } else { picks[s.id] = pick }
+                    picks[s.id] = pick
                 }
             }
         }
@@ -294,7 +290,7 @@ struct NewAgentSheet: View {
                 ForEach(all, id: \.id) { c in
                     Button {
                         pick(c.id)
-                        if asking == nil { path = [] }
+                        path = []
                     } label: {
                         HStack(spacing: 12) {
                             if let glyph = c.glyph { glyph.image.frame(width: 22) }

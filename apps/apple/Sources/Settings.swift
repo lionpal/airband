@@ -40,20 +40,6 @@ struct SetupView: View {
                 } footer: {
                     Text("Messages read aloud stay short.")
                 }
-                // each computer, a section of its own: its coding tools as the accounts they use there, its accounts,
-                // its icon, and the way to forget it
-                ForEach(model.computers, id: \.id) { c in
-                    ComputerSection(computer: c, main: model.view.severalComputers && model.view.mainComputer == c.id) { forgetting = c }
-                }
-                Section {
-                    NavigationLink {
-                        AddComputerPage(scan: { scanning = true }, close: { dismiss() }).environmentObject(model)
-                    } label: { Label(Words.join.addComputer, systemImage: "plus") }
-                    if model.view.demo {
-                        Button("Leave the demo", role: .destructive) { model.leaveDemo() }
-                    }
-                    if let notice = model.notice { NoticeText(notice: notice, font: .body) }
-                }
                 // what every coding agent airband starts gets, on all his computers
                 Section {
                     if model.view.severalComputers {
@@ -69,6 +55,20 @@ struct SetupView: View {
                     Text("Coding agents")
                 } footer: {
                     Text("New chats: each coding tool's model, effort and mode when airband starts it.")
+                }
+                // each computer, a section of its own: its coding tools as the accounts they use there, its accounts,
+                // its icon, and the way to forget it
+                ForEach(model.computers, id: \.id) { c in
+                    ComputerSection(computer: c, main: model.view.severalComputers && model.view.mainComputer == c.id) { forgetting = c }
+                }
+                Section {
+                    NavigationLink {
+                        AddComputerPage(scan: { scanning = true }, close: { dismiss() }).environmentObject(model)
+                    } label: { Label(Words.join.addComputer, systemImage: "plus") }
+                    if model.view.demo {
+                        Button("Leave the demo", role: .destructive) { model.leaveDemo() }
+                    }
+                    if let notice = model.notice { NoticeText(notice: notice, font: .body) }
                 }
                 .confirmationDialog(forgetting.map { "Forget \($0.name)?" } ?? "", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }), titleVisibility: .visible, presenting: forgetting) { c in
                     Button("Forget", role: .destructive) { model.forget(c.id) }

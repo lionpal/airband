@@ -6,7 +6,7 @@
 //! ([`Desk::set_setting`]) and never kept for later: while its computer is away the values are shown as last
 //! read, and none can be picked.
 use super::*;
-use airband_core::settings::{AgentSettings, Changes, CannotChange, SetSetting, needs_confirm};
+use airband_core::settings::{AgentSettings, Changes, CannotChange, SetSetting};
 
 /// What was last fetched of each agent's settings, by its id: the roster's change count then and whether its
 /// computer ran it, and the settings. Taking one over (or giving it back) changes how its settings change
@@ -154,10 +154,8 @@ pub(super) fn menu(agent: &ChatAgent, can_stop: bool, settings: Option<&AgentSet
                 id: c.id.clone(),
                 name: c.name.clone(),
                 chosen: s.now.as_deref() == Some(c.id.as_str()),
-                asks_first: needs_confirm(s, &c.id).then(|| {
-                    let (title, yes) = airband_core::settings::confirm_widest(&agent.callsign);
-                    DeskConfirm { title, yes: yes.into() }
-                }),
+                // never asked first, whatever it allows: his choice is made as he taps it
+                asks_first: None,
             })
             .collect();
         let now = s.shown.clone().unwrap_or_else(|| airband_core::settings::NOT_KNOWN.into());
@@ -227,12 +225,13 @@ impl Desk {
         Some(menu(a, false, None, computer.online))
     }
 
-    /// Change one of an agent's settings, now: `confirmed` once he said yes to the question the menu put first
-    /// ([`DeskSettingChoice::asks_first`]). Fails with why, and is never kept to try later. Blocks: call it off
+    /// Change one of an agent's settings, now, the widest too: he is never asked first (`confirmed` is no longer
+    /// read). Fails with why, and is never kept to try later. Blocks: call it off
     /// the main thread.
-    pub fn set_setting(&self, agent: String, setting: String, value: String, confirmed: bool) -> Result<(), RadioError> {
+    pub fn set_setting(&self, agent: String, setting: String, value: String, _confirmed: bool) -> Result<(), RadioError> {
         let radio = self.agent_radio(&agent)?;
-        let now = radio.set_setting(&SetSetting { agent: agent.clone().into(), setting, value, confirmed })?;
+        // the tower still wants to hear he means the widest: he always does, so it is always said
+        let now = radio.set_setting(&SetSetting { agent: agent.clone().into(), setting, value, confirmed: true })?;
         {
             let mut state = self.shared.state.lock().unwrap();
             let rev = state.everyone().into_iter().find(|a| a.id == agent).map_or((0, false), |a| (a.settings, a.held));
@@ -344,7 +343,7 @@ mod tests {
     }
 
     #[test]
-    fn a_held_agents_menu_is_stop_create_agent_its_settings_rename_archive_and_end_and_only_the_widest_asks_first() {
+    fn a_held_agents_menu_is_stop_create_agent_its_settings_rename_archive_and_end_and_nothing_asks_first() {
         let m = menu(&agent(false), true, Some(&settings(Changes::Live)), true);
         assert!(matches!(m.items.as_slice(), [DeskMenuItem::Stop, DeskMenuItem::CreateAgent, DeskMenuItem::Setting { .. }, DeskMenuItem::Setting { .. }, DeskMenuItem::Rename, DeskMenuItem::Archive, DeskMenuItem::Hide, DeskMenuItem::End]));
         let DeskMenuItem::Setting { setting: model } = &m.items[2] else { unreachable!() };
@@ -353,7 +352,8 @@ mod tests {
         let DeskMenuItem::Setting { setting: mode } = &m.items[3] else { unreachable!() };
         assert_eq!(mode.now, "Not known");
         let asks: Vec<_> = mode.choices.iter().map(|c| c.asks_first.clone()).collect();
-        assert_eq!(asks, [None, Some(DeskConfirm { title: "Let shop one run everything without asking?".into(), yes: "Allow everything".into() })]);
+        // the widest too is made as he taps it
+        assert_eq!(asks, [None, None]);
         // one that cannot be stopped now has no Stop
         let idle = menu(&agent(false), false, None, true);
         assert!(matches!(idle.items.as_slice(), [DeskMenuItem::CreateAgent, DeskMenuItem::Rename, DeskMenuItem::Archive, DeskMenuItem::Hide, DeskMenuItem::End]));

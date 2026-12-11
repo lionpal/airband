@@ -8,7 +8,6 @@ struct AgentMenuButton<Look: View>: View {
     /// What opens it: the chip of the agent he is looking at, so it is plain whose menu it is.
     @ViewBuilder var look: () -> Look
     /// A choice that asks him first, until he answers.
-    @State private var confirming: (setting: String, choice: DeskSettingChoice, ask: DeskConfirm)?
     @State private var ending: EndSessionChoice?
     @State private var history = false
     @State private var taking: DeskMember?
@@ -39,7 +38,7 @@ struct AgentMenuButton<Look: View>: View {
                     Menu {
                         ForEach(setting.choices, id: \.id) { choice in
                             Button {
-                                if let ask = choice.asksFirst { confirming = (setting.id, choice, ask) } else { model.setSetting(menu.agent, setting.id, choice.id, confirmed: false) }
+                                model.setSetting(menu.agent, setting.id, choice.id, confirmed: true)
                             } label: {
                                 if choice.chosen { Label(choice.name, systemImage: "checkmark") } else { Text(choice.name) }
                             }
@@ -92,13 +91,6 @@ struct AgentMenuButton<Look: View>: View {
         .accessibilityLabel(callsign).accessibilityHint("Its menu")
         .accessibilityIdentifier("agent menu")
         .sheet(isPresented: $history) { ConversationHistorySheet(agent: menu.agent) }
-        .alert(confirming?.ask.title ?? "", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })) {
-            Button(confirming?.ask.yes ?? "") {
-                if let c = confirming { model.setSetting(menu.agent, c.setting, c.choice.id, confirmed: true) }
-                confirming = nil
-            }
-            Button("Cancel", role: .cancel) { confirming = nil }
-        }
         .confirmEnd($ending, model: model)
         .selectsAllWhenEditing(renaming)
         .alert("Rename agent", isPresented: $renaming) {

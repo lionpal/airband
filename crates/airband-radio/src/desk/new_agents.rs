@@ -12,7 +12,7 @@
 use super::agent_menu::{DeskConfirm, DeskSetting, DeskSettingChoice};
 use super::fanout::{Reach, fan_out};
 use super::*;
-use airband_core::defaults::{AgentDefaults, DefaultRow, DefaultsAsk, DefaultsHere, FolderGuess, ToolDefaults, UNSET, confirm_widest_default};
+use airband_core::defaults::{AgentDefaults, DefaultRow, DefaultsAsk, DefaultsHere, FolderGuess, ToolDefaults, UNSET};
 use std::collections::{BTreeMap, HashSet};
 
 /// What his computers last said, and what is being asked of him. Kept in memory: asked again as the app opens.
@@ -217,20 +217,13 @@ pub fn new_agent_words() -> DeskNewAgentWords {
 /// What the page says when no computer has said what its tools are.
 const NONE_YET: &str = "Waiting for your computers to say which tools they start.";
 
-/// Whether this value of a tool's setting lets an agent do everything without asking: as a computer said, or as
-/// the tool's row built into this app says. Either is enough.
-fn widest(harness: &str, row: &DefaultRow, value: &str) -> bool {
-    use airband_core::settings::Role;
-    row.role == Role::Access && (row.choices.iter().any(|c| c.id == value && c.widest) || airband_core::catalog::built().tools.iter().find(|t| t.id == harness).is_some_and(|t| t.settings.iter().any(|s| s.id == row.id && s.widest.iter().any(|w| w == value))))
-}
-
 /// The key a yes to a widest default is kept under.
 fn allowed_key(harness: &str, setting: &str, value: &str) -> String {
     format!("{harness}/{setting}/{value}")
 }
 
-/// One setting as shown, with `value` in place, and on the card the question before a widest one.
-fn setting_shown(harness: &str, row: &DefaultRow, value: Option<&str>, ask_widest: Option<&str>) -> DeskDefaultSetting {
+/// One setting as shown, with `value` in place.
+fn setting_shown(row: &DefaultRow, value: Option<&str>) -> DeskDefaultSetting {
     let choices: Vec<DeskDefaultChoice> = row
         .choices
         .iter()
@@ -238,10 +231,8 @@ fn setting_shown(harness: &str, row: &DefaultRow, value: Option<&str>, ask_wides
             id: c.id.clone(),
             name: c.name.clone(),
             chosen: value == Some(c.id.as_str()),
-            asks_first: ask_widest.filter(|_| value != Some(c.id.as_str()) && widest(harness, row, &c.id)).map(|tool| {
-                let (title, yes) = airband_core::settings::confirm_widest(&format!("this {tool} agent"));
-                DeskConfirm { title, yes: yes.into() }
-            }),
+            // never asked first, whatever it allows (kept for the apps that still read it)
+            asks_first: None,
         })
         .collect();
     let shown = value.map_or_else(|| UNSET.to_string(), |v| row.choices.iter().find(|c| c.id == v).map_or_else(|| v.to_string(), |c| c.name.clone()));
@@ -362,7 +353,7 @@ impl Desk {
         let defaults = state.defaults_now();
         let tools: Vec<DeskToolDefaults> = joined(&state.new_agents.tools)
             .into_iter()
-            .map(|t| DeskToolDefaults { settings: t.settings.iter().map(|r| setting_shown(&t.harness, r, defaults.value(&t.harness, &r.id), None)).collect(), harness: t.harness, name: t.name })
+            .map(|t| DeskToolDefaults { settings: t.settings.iter().map(|r| setting_shown(r, defaults.value(&t.harness, &r.id))).collect(), harness: t.harness, name: t.name })
             .collect();
         let asking = state.new_agents.question.clone().map(|p| DeskDefaultQuestion { harness: p.harness, setting: p.setting, value: p.value, question: DeskConfirm { title: p.title, yes: p.yes } });
         let note = tools.is_empty().then(|| NONE_YET.to_string());
@@ -386,24 +377,14 @@ impl Desk {
     }
 
     /// Make `value` the default for one setting of a tool (nothing: the tool's own, and nothing is passed), on
-    /// every computer. A value that lets every new agent do everything without asking is first put to him
-    /// ([`DeskNewAgents::asking`]), the first time only. Err for a tool or setting no computer said.
+    /// every computer, at once: the widest too, which he is never asked about. Err for a tool or setting no
+    /// computer said.
     pub fn set_new_agent_default(&self, harness: String, setting: String, value: Option<String>) -> Result<(), RadioError> {
         {
-            let mut state = self.shared.state.lock().unwrap();
+            let state = self.shared.state.lock().unwrap();
             let tools = joined(&state.new_agents.tools);
             let tool = tools.iter().find(|t| t.harness == harness).ok_or_else(|| RadioError::gone("tool"))?;
-            let row = tool.settings.iter().find(|r| r.id == setting).ok_or_else(|| RadioError::gone("setting"))?;
-            if let Some(v) = &value
-                && widest(&harness, row, v)
-                && !state.intents.now.widest_allowed.contains(&allowed_key(&harness, &setting, v))
-            {
-                let (title, yes) = confirm_widest_default(&tool.name);
-                state.new_agents.question = Some(Pending { harness, setting, value: v.clone(), title, yes: yes.into() });
-                drop(state);
-                self.shared.host.changed();
-                return Ok(());
-            }
+            tool.settings.iter().find(|r| r.id == setting).ok_or_else(|| RadioError::gone("setting"))?;
         }
         self.make_default(&harness, &setting, value, false);
         Ok(())
@@ -459,20 +440,14 @@ impl Desk {
     /// picked), with each setting as he left it (`settings`: a value, or nothing to pass nothing). `confirmed`:
     /// he said yes to a choice's question ([`DeskDefaultChoice::asks_first`]). Answers with the team's room.
     /// Blocks: call it off the main thread.
-    pub fn start_new_agent(&self, room: String, computer: String, tool: String, folder: DeskCardFolder, settings: Vec<DeskSettingPick>, confirmed: bool) -> Result<String, RadioError> {
+    pub fn start_new_agent(&self, room: String, computer: String, tool: String, folder: DeskCardFolder, settings: Vec<DeskSettingPick>, _confirmed: bool) -> Result<String, RadioError> {
         let station = StationId::new(computer);
-        let (radio, name, widest_unasked) = {
+        let (radio, name) = {
             let state = self.shared.state.lock().unwrap();
             let c = state.computers.iter().find(|c| c.id() == station).ok_or_else(|| RadioError::gone("computer"))?;
             let name = c.agents.iter().find(|a| a.room == room).or_else(|| state.computers.iter().flat_map(|c| c.agents.iter()).find(|a| a.room == room)).map(|a| a.group.clone()).ok_or_else(|| RadioError::gone("team"))?;
-            let defaults = state.defaults_now();
-            let rows = state.new_agents.tools.get(&station).and_then(|t| t.iter().find(|t| t.harness == tool)).map(|t| t.settings.clone()).unwrap_or_default();
-            let widest_unasked = settings.iter().any(|p| p.value.as_deref().is_some_and(|v| defaults.value(&tool, &p.id) != Some(v) && rows.iter().find(|r| r.id == p.id).is_some_and(|r| widest(&tool, r, v))));
-            (c.radio.clone(), name, widest_unasked)
+            (c.radio.clone(), name)
         };
-        if widest_unasked && !confirmed {
-            return Err(crate::choices::told("Say yes to letting it run everything without asking first."));
-        }
         let picks = settings.into_iter().map(|p| (p.id, p.value)).collect();
         let ask = airband_core::radio::NewProject { name: if folder.make { folder.name } else { name }, folder: folder.path, make: folder.make, tool: Some(tool), settings: picks, account: None };
         let made = room_id(&station, &radio.new_agent_in(&ask)?);
@@ -657,7 +632,7 @@ fn picked(settings: HashMap<String, String>) -> BTreeMap<String, Option<String>>
 fn as_menu(harness: &str, tool: &str, row: &DefaultRow, defaults: &AgentDefaults) -> DeskSetting {
     let value = defaults.value(harness, &row.id).filter(|v| row.choices.is_empty() || row.choices.iter().any(|c| c.id == *v));
     let unset = value.is_none();
-    let shown = setting_shown(harness, row, value, Some(tool));
+    let shown = setting_shown(row, value);
     // nothing chosen: the tool opens with its own, which the computer says: named, as "Codex's default (Low)"
     let opens = row.opens_with.as_ref().and_then(|o| row.choices.iter().find(|c| c.id == *o)).map(|c| format!("{tool}\u{2019}s default ({})", c.name));
     let choices = shown.choices.into_iter().map(|c| DeskSettingChoice { name: if c.id == UNSET { opens.clone().unwrap_or(c.name) } else { c.name }, id: c.id, chosen: c.chosen, asks_first: c.asks_first }).collect();
@@ -727,7 +702,7 @@ fn card(room: &str, team: &str, here: Vec<(StationId, DefaultsHere)>, name_of: i
                 .iter()
                 .map(|r| {
                     let value = defaults.value(&t.harness, &r.id).filter(|v| r.choices.is_empty() || r.choices.iter().any(|c| c.id == *v));
-                    setting_shown(&t.harness, r, value, Some(&t.name))
+                    setting_shown(r, value)
                 })
                 .collect()
         })

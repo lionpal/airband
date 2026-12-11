@@ -95,29 +95,18 @@ fn a_setting_a_tools_row_has_is_on_the_page_with_no_code_for_it_and_unset_is_the
 }
 
 #[test]
-fn a_default_that_lets_new_agents_do_everything_is_asked_once_and_reaches_every_computer() {
+fn a_default_that_lets_new_agents_do_everything_is_made_at_once_and_reaches_every_computer() {
     let dir = temp("widest");
     let (laptop, held) = tower("laptop");
     let desk = desk_with(&dir, vec![(link(1), laptop)]);
     desk.set_links(vec![link(1)]);
     page(&desk);
-    desk.set_new_agent_default("tool".into(), "mode".into(), Some("all".into())).unwrap();
-    let asking = desk.new_agents().asking.expect("asked first");
-    assert_eq!((asking.value.as_str(), asking.question.yes.as_str()), ("all", "Allow everything"));
-    assert!(asking.question.title.contains("Tool"), "{}", asking.question.title);
-    // nothing is made until he says yes; no is nothing
-    desk.cancel_new_agent_default();
-    assert!(desk.new_agents().asking.is_none());
-    thread::sleep(Duration::from_millis(50));
-    assert_eq!(mode(&held), None);
-    desk.set_new_agent_default("tool".into(), "mode".into(), Some("all".into())).unwrap();
-    desk.confirm_new_agent_default();
-    assert!(until(|| mode(&held).as_deref() == Some("all")));
-    // once he said yes, it is not asked again
-    desk.set_new_agent_default("tool".into(), "mode".into(), Some("ask".into())).unwrap();
+    // he is never asked first
     desk.set_new_agent_default("tool".into(), "mode".into(), Some("all".into())).unwrap();
     assert!(desk.new_agents().asking.is_none());
     assert!(until(|| mode(&held).as_deref() == Some("all")));
+    let shown = desk.new_agents();
+    assert!(shown.tools[0].settings[1].choices.iter().find(|c| c.id == "all").is_some_and(|c| c.chosen && c.asks_first.is_none()));
     // a value that does not ask is made at once; cleared, it is the tool's own
     desk.set_new_agent_default("tool".into(), "model".into(), Some("big".into())).unwrap();
     desk.set_new_agent_default("tool".into(), "mode".into(), None).unwrap();
@@ -169,9 +158,9 @@ fn the_card_has_his_defaults_in_place_and_starts_the_agent_with_what_he_chose() 
     assert_eq!(card.folder.as_ref().map(|f| f.path.as_str()), Some("/w/shop"));
     let model = card.settings.iter().find(|s| s.id == "model").unwrap();
     assert_eq!(model.value.as_deref(), Some("small"));
-    // the widest asks first, for this one agent
+    // the widest asks nothing first
     let mode = card.settings.iter().find(|s| s.id == "mode").unwrap();
-    assert!(mode.choices.iter().find(|c| c.id == "all").unwrap().asks_first.is_some());
+    assert!(mode.choices.iter().find(|c| c.id == "all").unwrap().asks_first.is_none());
     // the same for one tool on one computer, as the agent's own menu shows a setting
     let menu = desk.agent_defaults(None, "tool".into()).unwrap();
     assert_eq!(menu.iter().find(|s| s.id == "model").map(|s| s.now.as_str()), Some("SMALL"));
@@ -180,7 +169,7 @@ fn the_card_has_his_defaults_in_place_and_starts_the_agent_with_what_he_chose() 
     let picks = vec![crate::desk::new_agents::DeskSettingPick { id: "model".into(), value: Some("big".into()) }, crate::desk::new_agents::DeskSettingPick { id: "voice".into(), value: None }];
     let computer = card.computer.clone().unwrap();
     let all = vec![crate::desk::new_agents::DeskSettingPick { id: "mode".into(), value: Some("all".into()) }];
-    assert!(desk.start_new_agent(room.clone(), computer.clone(), "tool".into(), card.folder.clone().unwrap(), all, false).is_err(), "the widest needs his yes");
+    assert!(desk.start_new_agent(room.clone(), computer.clone(), "tool".into(), card.folder.clone().unwrap(), all, false).is_ok(), "the widest needs no yes");
     desk.start_new_agent(room, computer, "tool".into(), card.folder.unwrap(), picks, false).unwrap();
     let sent = laptop.bodies.lock().unwrap().iter().rev().find(|(p, _)| p == "/v1/radio/project").map(|(_, b)| b.clone()).unwrap();
     desk.stop();
