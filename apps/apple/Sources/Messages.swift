@@ -114,8 +114,9 @@ struct Report: View, Equatable {
             // a tap picks it as the message he is answering, and nothing else: it does not change size under his
             // finger. Seeing all of what it wrote is the small button beside it.
             HStack(alignment: .bottom, spacing: 6) {
-                // a message between agents on two of his computers opens their whole conversation instead
-                Button { if m.peer != nil { model.openThread(m) } else { model.pick(picked ? nil : m.id) } } label: {
+                // a message between agents too: what he says next goes to its writer. Its whole conversation is the
+                // arrow between their names
+                Button { model.pick(picked ? nil : m.id) } label: {
                     // words are laid out once for their width and never moved by an animation: a change to them
                     // (opened, closed, made shorter) is drawn at once, never word by word across the line
                     if let call = m.shownCall {
@@ -127,7 +128,7 @@ struct Report: View, Equatable {
                     }
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint(m.peer != nil ? "See the whole conversation" : picked ? "Stop answering this one" : "Answer this agent: what you say or type next goes to it")
+                .accessibilityHint(picked ? "Stop answering this one" : "Answer this agent: what you say or type next goes to it")
                 if m.long || unshortened || answeredLong {
                     Button {
                         // `whole` is this row's as it was drawn: the tap opens it when it was closed

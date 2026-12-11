@@ -58,6 +58,7 @@ impl State {
     pub(super) fn box_holds(&mut self, text: &str) {
         if text.is_empty() {
             self.began = None;
+            self.let_go_of_named();
         } else if self.began.is_none() {
             self.began = Some(Began { at: now_ms(), last_to_him: self.last_to_him() });
         }
