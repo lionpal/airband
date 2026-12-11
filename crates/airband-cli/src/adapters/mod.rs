@@ -1118,3 +1118,6 @@ mod named_only_in_their_folders {
         assert!(named.is_empty(), "a coding tool named in shared code:\n{}", named.join("\n"));
     }
 }
+
+#[cfg(windows)]
+pub(crate) use tools::antigravity_cli::terminal_owner as agy_owner;
