@@ -73,6 +73,7 @@
     },
     "program": "agy",
     "home": ".gemini",
+    "terminal_input": { "ready": ["? for shortcuts", "esc to cancel"], "empty": ["Type a message", "Auto mode: edits & safe commands auto-approved (shift+tab to cycle)"] },
     "titles": { "kind": "sqlite", "file": "antigravity-cli/conversation_summaries.db", "under": "home", "table": "conversation_summaries", "id": "conversation_id", "title": "title" },
     "logins": {
       "kept": [{ "kind": "credential", "service": "gemini", "account": "antigravity", "windows_target": "gemini:antigravity" }],

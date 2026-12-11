@@ -39,26 +39,33 @@ fn choice(line: &str) -> Option<(usize, String, bool)> {
     (!words.is_empty()).then(|| (n, words.to_string(), picked))
 }
 
-/// The last menu on these lines: choices numbered 1, 2, ... in order, two at least, with the line above the first
-/// as what it asks. None when there is none.
+/// The last menu on these lines: choices numbered 1, 2, ... in order, two at least, exactly one of them marked by
+/// a pointer, with the line above the first as what it asks. None when there is none. A numbered list in what an
+/// agent wrote has no pointer, so it is never taken for a menu; nor is a menu with more choices than are read
+/// ([`MOST`]), whose pointer could be on one not read.
 pub(crate) fn menu_in(lines: &[String]) -> Option<Menu> {
     let firsts: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| choice(l).is_some_and(|(n, _, _)| n == 1)).map(|(i, _)| i).collect();
     for &first in firsts.iter().rev() {
-        let (mut options, mut at) = (Vec::new(), 0);
+        let (mut options, mut pointed, mut more) = (Vec::new(), Vec::new(), false);
         for line in lines.iter().skip(first).take(MENU_LINES) {
             match choice(line) {
                 Some((n, words, picked)) if n == options.len() + 1 && options.len() < MOST => {
                     if picked {
-                        at = options.len();
+                        pointed.push(options.len());
                     }
                     options.push(words);
+                }
+                Some((n, _, _)) if n == options.len() + 1 => {
+                    more = true;
+                    break;
                 }
                 // a line under a choice that says more of it, or space between them
                 Some(_) => break,
                 None => {}
             }
         }
-        if options.len() < 2 {
+        let [at] = pointed[..] else { continue };
+        if options.len() < 2 || more {
             continue;
         }
         let question = lines[..first].iter().rev().map(|l| bare(l)).find(|l| !l.is_empty()).unwrap_or_default().to_string();
@@ -156,6 +163,46 @@ pub(crate) fn press(screen: &Screen, key: &str, times: usize) -> Result<(), Stri
     }
     .map_err(|e| e.to_string())?;
     if status.success() { Ok(()) } else { Err(format!("pressing the keys stopped with an error ({status})")) }
+}
+
+/// How a tool's chat input looks in a terminal when it is open and empty, as its row says
+/// (`airband_core::catalog::ToolKey::TerminalInput`).
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Input {
+    /// The start of its last line while its input is open.
+    ready: Vec<String>,
+    /// What its input shows with nothing typed in it.
+    empty: Vec<String>,
+}
+
+/// What this tool's row says its chat input looks like. Nothing when it says nothing, or what it says does not
+/// read: then nothing is typed.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn input_of(tool: &str) -> Option<Input> {
+    serde_json::from_value(crate::adapters::tool_row(tool)?.said(airband_core::catalog::ToolKey::TerminalInput)?.clone()).ok()
+}
+
+/// Whether these lines show the tool's chat input open with nothing typed in it: its last line one its row says
+/// it shows while open, between two rules of `─`, with the input's line between them empty or showing what the
+/// row says an empty one shows. Err says why not, with the lines it saw, so a tool that rewords its screen is
+/// noticed in the log; nothing is typed then.
+pub(crate) fn input_open(lines: &[String], input: &Input) -> Result<(), String> {
+    let saw = |why: &str, at: usize| format!("{why} (its screen ends: {:?})", lines[at.saturating_sub(3)..=at].iter().map(|l| l.trim()).collect::<Vec<_>>());
+    let footer = lines.iter().rposition(|l| !l.trim().is_empty()).ok_or("its chat input is not open")?;
+    let rule = |line: &String| {
+        let line = line.trim();
+        line.chars().count() >= 9 && line.chars().all(|c| c == '\u{2500}')
+    };
+    let status = lines[footer].trim_start();
+    if !input.ready.iter().any(|r| status.starts_with(r.as_str())) || footer < 3 || !rule(&lines[footer - 1]) || !rule(&lines[footer - 3]) {
+        return Err(saw("its chat input is not open", footer));
+    }
+    let typed = lines[footer - 2].trim().strip_prefix('>').map(str::trim).ok_or_else(|| saw("its chat input is not open", footer))?;
+    if !typed.is_empty() && !input.empty.iter().any(|e| e == typed) {
+        return Err(saw("its input is occupied; the message was not typed", footer));
+    }
+    Ok(())
 }
 
 /// This program, as the helper that reaches a console.
@@ -263,21 +310,8 @@ mod console {
         let owns = || crate::adapters::agy_owner(id) == Some(pid);
         if !owns() { return Err("the conversation is no longer open there".into()); }
         let _one = airband_io::files::lock(&crate::config::dir().join("terminal-input").join(id)).map_err(|e| e.to_string())?;
-        let lines = read(pid)?;
-        let footer = lines.iter().rposition(|l| !l.trim().is_empty()).ok_or("its chat input is not open")?;
-        let status = lines[footer].trim_start();
-        let border = |line: &String| {
-            let line = line.trim();
-            line.len() >= 9 && line.chars().all(|c| c == '\u{2500}')
-        };
-        if !(status.starts_with("? for shortcuts") || status.starts_with("esc to cancel"))
-            || footer < 3 || !border(&lines[footer-1]) || !border(&lines[footer-3]) {
-            return Err("its chat input is not open".into());
-        }
-        let prompt = lines.get(footer.saturating_sub(2)).and_then(|l| l.trim().strip_prefix('>')).map(str::trim).ok_or("its chat input is not open")?;
-        if !prompt.is_empty() && !["Auto mode: edits & safe commands auto-approved (shift+tab to cycle)", "Type a message"].contains(&prompt) {
-            return Err("its input is occupied; the message was not typed".into());
-        }
+        let input = super::input_of(crate::adapters::tools::antigravity_cli::NAME).ok_or("its row does not say how its chat input looks")?;
+        super::input_open(&read(pid)?, &input)?;
         if words.trim().is_empty() || words.chars().any(|c| c.is_control() && !matches!(c, '\r' | '\n' | '\t')) {
             return Err("the message cannot be pasted into its terminal".into());
         }
@@ -378,6 +412,13 @@ mod tests {
         assert_eq!((menu.question.as_str(), menu.options.len(), menu.at), ("The account changed. Continue?", 2, 0));
         assert!(menu_in(&lines("1. only one\nand words")).is_none(), "one choice is no menu");
         assert!(menu_in(&lines("nothing here")).is_none());
+        // a numbered list an agent wrote, with no pointer, is no menu, however it ends
+        assert!(menu_in(&lines("Next steps:\n1. Deploy the site\n2. Delete the old bucket\n")).is_none());
+        // two pointers say nothing of which is picked
+        assert!(menu_in(&lines("Pick:\n> 1. Yes\n> 2. No\n")).is_none());
+        // more choices than are read: the pointer could be on one not read, so none is
+        let long: String = (1..=MOST + 1).map(|n| format!("{}{n}. choice {n}\n", if n == MOST + 1 { "❯ " } else { "  " })).collect();
+        assert!(menu_in(&lines(&format!("Which?\n{long}"))).is_none());
     }
 
     /// His answer is made only on the menu he was shown: the pointer is found where it is now, and a screen that
@@ -434,6 +475,29 @@ mod tests {
         let menu = menu.expect("the menu on its screen");
         assert!(pick_if_shown(&screen, &menu, 2).is_err());
         assert_eq!(still_shows(&menu, &read(&screen).unwrap()), Some(0), "still open, on the choice it was on");
+    }
+
+    /// A tool's chat input is typed into only when it is open and empty, as its row says it looks: words it
+    /// shows while open, its empty input's words, the rules around it. Anything else is refused, with what was seen.
+    #[test]
+    fn words_are_typed_only_into_a_chat_input_that_shows_open_and_empty_as_its_row_says() {
+        let input = Input { ready: vec!["? for shortcuts".into()], empty: vec!["Type a message".into()] };
+        let rule = "─".repeat(20);
+        let screen = |typed: &str, last: &str| lines(&format!("some work\n{rule}\n> {typed}\n{rule}\n  {last}\n\n"));
+        assert!(input_open(&screen("", "? for shortcuts"), &input).is_ok());
+        assert!(input_open(&screen("Type a message", "? for shortcuts · model"), &input).is_ok());
+        let occupied = input_open(&screen("half a sentence", "? for shortcuts"), &input).unwrap_err();
+        assert!(occupied.contains("occupied") && occupied.contains("half a sentence"), "{occupied}");
+        let reworded = input_open(&screen("", "Press ? for help"), &input).unwrap_err();
+        assert!(reworded.contains("not open") && reworded.contains("Press ? for help"), "says what it saw: {reworded}");
+        assert!(input_open(&lines("1. Yes\n2. No\n"), &input).is_err(), "a menu is not its input");
+    }
+
+    /// Antigravity's row says how its chat input looks, in a shape this reads.
+    #[test]
+    fn antigravitys_row_says_how_its_chat_input_looks() {
+        let input = input_of(crate::adapters::tools::antigravity_cli::NAME).expect("its row's terminal_input");
+        assert!(!input.ready.is_empty() && !input.empty.is_empty());
     }
 
     /// An agent the tower runs has no screen; one in a tmux pane has that pane.
