@@ -85,8 +85,9 @@ fn shown(of: &Of, rows: &[RowSetting], held: Option<&[crate::hold::HeldSetting]>
         .iter()
         .filter_map(|row| {
             let said = held.and_then(|h| h.iter().find(|s| s.id == holder_key(row, launcher)));
-            // a tool that lists its settings and does not list this one does not have it now
-            if of.held && held.is_some() && launcher.is_some_and(|l| l.says_its_settings()) && said.is_none() {
+            // a tool that lists its settings and does not list this one does not have it now; one whose values the
+            // row lists itself it has however it runs (a mode it takes only as it starts, as it was started)
+            if of.held && held.is_some() && launcher.is_some_and(|l| l.says_its_settings()) && said.is_none() && row.choices.is_empty() {
                 return None;
             }
             let offers = launcher.map(|l| l.offers()).unwrap_or_default();
@@ -303,6 +304,20 @@ mod tests {
         // a setting its launcher has no line for cannot be changed while it runs
         let no_line = shown(&agent(true, false, Some(lines_launcher(&[]))), &rows, Some(&[]), &[]);
         assert!(no_line.iter().all(|s| s.changes == Changes::Cannot { why: CannotChange::ToolCannot }));
+    }
+
+    /// A running agent whose tool says its own settings, and never says a mode it takes only as it starts
+    /// (Antigravity's skip permissions), still shows that mode, as it was started; one the row does not list
+    /// the values of, and the tool does not say, it does not have.
+    #[test]
+    fn a_mode_taken_only_at_the_start_shows_on_a_running_agent_whose_tool_does_not_say_it() {
+        let acp = config::Launcher { name: "l".into(), harness: "some-tool".into(), held: Some(config::Held::Acp { program: vec!["acp".into()], mode: None, with_mode: Default::default(), with_mode_env: Default::default() }), ..Default::default() };
+        let mut mode = row("mode", Role::Access, &["default", "skip"], &["skip"]);
+        mode.not_live = vec!["default".into(), "skip".into()];
+        let rows = [mode, row("agent", Role::Plan, &[], &[])];
+        let of = Of { started: vec![(Role::Access, Some("skip".into()))], ..agent(true, false, Some(acp)) };
+        let got = shown(&of, &rows, Some(&[]), &[]);
+        assert_eq!(got.iter().map(|s| (s.id.as_str(), s.now.as_deref())).collect::<Vec<_>>(), [("mode", Some("skip"))]);
     }
 
     #[test]

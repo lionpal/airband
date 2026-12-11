@@ -279,6 +279,10 @@ pub enum Held {
         /// A mode named here is never asked of the agent once it runs.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         with_mode: BTreeMap<String, Vec<String>>,
+        /// The same, for modes its program takes from its environment as it starts: by the row's id, the variables
+        /// set for it (OpenCode's `OPENCODE_CONFIG_CONTENT`, `{"permission":"allow"}`).
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        with_mode_env: BTreeMap<String, BTreeMap<String, String>>,
     },
 }
 
@@ -334,7 +338,7 @@ mod tests {
         assert!(matches!(lines, Held::Lines { ref line, stop: None, .. } if line.contains("{text}")));
         assert!(serde_json::from_str::<Held>(r#"{"line":"{text}"}"#).is_err());
         let acp: Held = serde_json::from_str(r#"{"by":"acp","program":["some-tool","acp"]}"#).unwrap();
-        assert_eq!(acp, Held::Acp { program: vec!["some-tool".into(), "acp".into()], mode: None, with_mode: BTreeMap::new() });
+        assert_eq!(acp, Held::Acp { program: vec!["some-tool".into(), "acp".into()], mode: None, with_mode: BTreeMap::new(), with_mode_env: BTreeMap::new() });
         assert_eq!(serde_json::to_value(&acp).unwrap()["by"], "acp");
         // a kind this build has no driver for does not read, and says so
         assert!(serde_json::from_str::<Held>(r#"{"by":"telepathy"}"#).is_err());
