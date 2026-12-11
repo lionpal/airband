@@ -267,6 +267,8 @@ mod tests {
         let mac = HostDevice { engines: vec![row.engine.clone()], os: "ios".into(), os_version: 27, arch: chip.clone(), kind: crate::engines::DeviceKind::Mac, ..HostDevice::default() };
         assert_eq!(extra(model(&row.kind, &mac).unwrap().files.iter().map(|f| f.path.clone()).collect()), ["Phonon-2.5-English.aimodel".to_string()].into());
         assert_eq!(extra(on(27, "")), ["Phonon-2.5-English.aimodel".to_string()].into());
+        // an app that named no chip was built without Core AI: it keeps the Core ML encoder it runs
+        assert_eq!(on(27, "")[..core_ml.len()], core_ml[..]);
         // a row with none (an older catalogue): its files, on 27 as on 26
         let old = Arc::new(Model { by_arch: None, ..(*row).clone() });
         let device = HostDevice { os: "ios".into(), os_version: 27, arch: chip, ..HostDevice::default() };
