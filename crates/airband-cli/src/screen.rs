@@ -138,7 +138,7 @@ pub(crate) fn pick_if_shown(screen: &Screen, shown: &Menu, to: usize) -> Result<
             }
         }
         if !on {
-            return Err("the pointer did not move to his choice, so Enter was not pressed".into());
+            return Err("the pointer did not move to the choice picked, so Enter was not pressed".into());
         }
     }
     press(screen, "Enter", 1).map(|()| true)
