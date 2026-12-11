@@ -131,7 +131,7 @@ fun AgentsPanel(radio: Radio, view: DeskView, openSettings: () -> Unit, pinned: 
                             pick(room.id, if (focus.agent == agent.id) null else agent.id)
                         }
                         view.workers.filter { it.under == agent.id }.forEach { worker ->
-                            AgentCard(radio, worker.agentCard, room.colour, Modifier.padding(start = 22.dp).clickable { pick(null, worker.id) })
+                            AgentCard(radio, worker.agentCard, room.colour, Modifier.padding(start = 22.dp).clickable { pick(null, worker.id) }, selected = focus.agent == worker.id)
                         }
                     }
                 }
@@ -139,7 +139,7 @@ fun AgentsPanel(radio: Radio, view: DeskView, openSettings: () -> Unit, pinned: 
                     var expanded by remember(lead) { mutableStateOf(false) }
                     MenuRow(null, lead + " (" + workers.size + ")", strong = true, on = false, inset = 0.dp) { expanded = !expanded }
                     if (expanded) workers.forEach { worker ->
-                        AgentCard(radio, worker.agentCard, null, Modifier.padding(start = 22.dp).clickable { pick(null, worker.id) })
+                        AgentCard(radio, worker.agentCard, null, Modifier.padding(start = 22.dp).clickable { pick(null, worker.id) }, selected = focus.agent == worker.id)
                     }
                 }
                 if (view.online) Row(
@@ -265,7 +265,7 @@ private fun AgentRow(radio: Radio, view: DeskView, room: DeskRoom, agent: DeskMe
             agent.moveToComputers.forEach { c -> item("Move to ${c.name}", Palette.ink) { ask(Asking.MoveTo(agent, c)) } }
             item("New team", Palette.ink) { ask(Asking.NewTeam(agent)) }
             if (!agent.held && !agent.beingTakenOver) item("Take over from the terminal", Palette.ink) { ask(Asking.TakeOver(agent)) }
-            if (agent.canStop) item("Stop what it is doing", Palette.ink) { radio.call("It was not stopped.") { desk.askStop(agent.id) } }
+            if (agent.canStop) item("Stop what it is doing", Palette.ink) { radio.call("It was not stopped.") { desk.stopAgent(agent.id) } }
             if (agent.givesBack) item("Give back to the terminal", Palette.ink) { radio.call("It was not given back.") { val given = desk.giveBack(agent.id); android.os.Handler(android.os.Looper.getMainLooper()).post { ask(Asking.GivenBack(given)) } } }
             if (agent.archives) {
                 item("Archive", Palette.ink) { radio.call("It was not archived.") { desk.archiveAgent(agent.id, true) } }

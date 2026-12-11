@@ -122,7 +122,7 @@ fun Report(radio: Radio, m: ChatMessage) {
     // a request for leave that is over is worth a glance, however long its command, even when he reads everything
     val whole = chosen ?: (if (m.permission) false else m.starts == Fold.OPEN || radio.showWhole)
     val unshortened = m.marks.any { it is LineMark.Unjudged } && (m.long || m.text.length > 280)
-    val cut = (unshortened || m.long) && !whole
+    val cut = (unshortened || (m.long && m.permission)) && !whole
     var menu by remember { mutableStateOf(false) }
     // opened, all of what it wrote is fetched, as the line comes on screen when he reads everything
     LaunchedEffect(m.id, whole) { if (whole) radio.loadFull(m) }
@@ -146,7 +146,7 @@ fun Report(radio: Radio, m: ChatMessage) {
                 prose(m.text, 17.sp),
                 color = Palette.soft,
                 fontSize = 17.sp, lineHeight = 22.sp,
-                maxLines = if (cut) (if (m.permission) 3 else 5) else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis,
+                maxLines = if (cut) 5 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false).clickable(onClick = tap),
             )
             if (m.long || unshortened) {

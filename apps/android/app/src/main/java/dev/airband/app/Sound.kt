@@ -71,33 +71,59 @@ class Sound {
     private val heard = LinkedBlockingQueue<ByteArray>()
     @Volatile private var recording = false
 
+    @Volatile var microphoneFailure: String? = null
+        private set
+
+    private fun failed(step: String, recorder: AudioRecord? = null): Boolean {
+        val route = runCatching { recorder?.routedDevice?.productName }.getOrNull() ?: "no active input route"
+        microphoneFailure = "$step ($route)"
+        recorder?.release()
+        return false
+    }
+
     /// Start the microphone at `rate`. False when it cannot be opened (no permission, or another app has it).
     @SuppressLint("MissingPermission") // asked for before the core is told it may talk (MainActivity)
     fun recordStart(rate: Int): Boolean = synchronized(lock) {
         recordStopLocked()
+        microphoneFailure = null
         val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        if (min <= 0) return false
+        if (min <= 0) return failed("Unsupported microphone format at $rate Hz")
         val r = try {
             AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, rate))
         } catch (e: Exception) {
-            Log.line("the microphone could not be opened: ${e.javaClass.simpleName}")
-            return false
+            return failed("Opening microphone: ${e.javaClass.simpleName}")
         }
-        if (r.state != AudioRecord.STATE_INITIALIZED) { r.release(); return false }
+        if (r.state != AudioRecord.STATE_INITIALIZED) return failed("Initializing microphone", r)
         heard.clear()
-        r.startRecording()
+        try {
+            r.startRecording()
+        } catch (e: IllegalStateException) {
+            return failed("Starting microphone: ${e.javaClass.simpleName}", r)
+        }
+        if (r.recordingState != AudioRecord.RECORDSTATE_RECORDING) return failed("Starting microphone", r)
         record = r
         recording = true
         // a tenth of a second at a time
         val piece = rate / 10 * 2
+        val firstSound = java.util.concurrent.CountDownLatch(1)
         reader = Thread {
             val buf = ByteArray(piece)
             while (recording) {
                 val n = r.read(buf, 0, buf.size)
-                if (n > 0) heard.put(buf.copyOf(n)) else if (n < 0) break
+                if (n > 0) {
+                    heard.put(buf.copyOf(n))
+                    firstSound.countDown()
+                } else if (n < 0) break
             }
             heard.put(ByteArray(0))
         }.apply { name = "airband-mic"; start() }
+        val route = r.routedDevice
+        if (route?.type in setOf(android.media.AudioDeviceInfo.TYPE_BUS, android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                android.media.AudioDeviceInfo.TYPE_BLE_HEADSET) && !firstSound.await(3, TimeUnit.SECONDS)) {
+            microphoneFailure = "No microphone sound after 3 seconds (${route?.productName})"
+            recordStopLocked()
+            return false
+        }
         true
     }
 
@@ -113,9 +139,10 @@ class Sound {
 
     private fun recordStopLocked() {
         recording = false
+        record?.let { runCatching { it.stop() } }
         reader?.join(500)
         reader = null
-        record?.let { runCatching { it.stop() }; it.release() }
+        record?.release()
         record = null
     }
 }

@@ -76,20 +76,55 @@ class AccountsModel(private val radio: Radio) {
     var switching by mutableStateOf<Pair<String, String>?>(null)
         private set
 
+    private val switched = mutableSetOf<String>()
+
     /// Read every computer's accounts. `fresh` asks each computer to check the allowances again now.
     fun load(fresh: Boolean) {
         val view = radio.view ?: return
-        if (!view.paired || loading) return
-        loading = true
-        radio.fetch({ radio.desk.accounts(fresh) }) { got, _ ->
-            if (got != null) accounts = got
-            loading = false
+        if (!view.paired || loading || switching != null) return
+        accounts = view.stations.map { station ->
+            accounts.find { it.station == station.id }
+                ?: StationAccounts(station.id, station.name, emptyList(), null, 0uL)
         }
+        switched.clear()
+        var remaining = accounts.size
+        loading = remaining > 0
+        val delays = listOf(2000L, 5000L, 10000L, 15000L)
+        fun read(station: String, namesOnly: Boolean, attempt: Int) {
+            radio.fetch({ radio.desk.computerAccounts(station, namesOnly, fresh && !namesOnly) }) { got, error ->
+                if (station in switched || radio.view?.stations?.none { it.id == station } != false) {
+                    remaining--
+                    loading = remaining > 0
+                    return@fetch
+                }
+                accounts = accounts.map { previous ->
+                    if (previous.station != station) previous
+                    else if (got == null) previous.copy(note = error)
+                    else if (got.checkedAt == 0uL && got.accounts.isEmpty()) previous.copy(note = got.note)
+                    else got
+                }
+                if (got != null && namesOnly && attempt == 0 && (fresh || got.checkedAt == 0uL)) {
+                    read(station, false, 0)
+                } else if (got != null && got.checkedAt == 0uL && attempt < delays.size) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                        read(station, true, attempt + 1)
+                    }, delays[attempt])
+                } else {
+                    if (got?.checkedAt == 0uL && attempt == delays.size) {
+                        accounts = accounts.map { if (it.station == station) it.copy(note = got.note ?: "Usage did not arrive. You can refresh to try again.") else it }
+                    }
+                    remaining--
+                    loading = remaining > 0
+                }
+            }
+        }
+        accounts.forEach { read(it.station, true, 0) }
     }
 
     /// Move one computer's sessions to another of its accounts. Everything about how is the computer's business.
     fun use(station: String, a: AccountEntry) {
         if (switching != null || a.live) return
+        switched.add(station)
         switching = station to a.id
         problem = null
         radio.fetch({ radio.desk.useAccount(station, a.harness, a.id) }) { now, wrong ->
