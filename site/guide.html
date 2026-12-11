@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>airband: 30-second quick start guide</title>
-<meta name="description" content="Learn airband in 30 seconds: tap to reply, focus an agent, swipe back, open the menu, set harness defaults, switch accounts, and troubleshoot on iPhone, Android, Mac, Windows, and CarPlay.">
-<meta property="og:title" content="airband: 30-second quick start guide">
-<meta property="og:description" content="The few taps, swipes, and settings that make running a squad of coding agents effortless.">
+<title>airband: guide</title>
+<meta name="description" content="How to use airband: tap to reply, focus on one agent, swipe back, open the menu, set defaults, switch accounts, and fix common problems.">
+<meta property="og:title" content="airband: guide">
+<meta property="og:description" content="How to reply to agents, switch views, change settings, and fix common problems.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://airband.dev/guide">
 <meta name="theme-color" content="#0B0B0C">
@@ -58,50 +58,50 @@ a { color: var(--ink); }
 
 /* headings & sections */
 .hero { margin-top: 34px; }
-h1 { margin: 0; font-size: clamp(34px, 4.4vw, 52px); line-height: 1.05; letter-spacing: -0.035em; color: var(--ink); text-wrap: balance; }
-.lead { margin: 14px 0 0; max-width: 44em; font-size: clamp(17px, 1.8vw, 20px); line-height: 1.45; color: var(--quiet); }
-.jump { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 18px 0 0; font-size: 14px; font-weight: 600; }
+h1 { margin: 0; font-size: clamp(34px, 4.4vw, 50px); line-height: 1.06; letter-spacing: -0.035em; color: var(--ink); text-wrap: balance; }
+.lead { margin: 12px 0 0; max-width: 42em; font-size: clamp(17px, 1.8vw, 19.5px); line-height: 1.45; color: var(--quiet); }
+.jump { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 16px 0 0; font-size: 14px; font-weight: 600; }
 .jump a { color: var(--soft); text-decoration: none; }
 .jump a:hover { color: var(--ink); text-decoration: underline; }
-section { margin-top: 76px; scroll-margin-top: 24px; }
-section > h2 { margin: 0 0 8px; font-size: clamp(24px, 3vw, 32px); line-height: 1.15; letter-spacing: -0.025em; color: var(--ink); }
-.sec-sub { margin: 0 0 24px; max-width: 48em; color: var(--quiet); font-size: 16.5px; }
-h3 { margin: 0 0 6px; font-size: 18px; letter-spacing: -0.01em; color: var(--ink); }
+section { margin-top: 72px; scroll-margin-top: 24px; }
+section > h2 { margin: 0 0 8px; font-size: clamp(24px, 3vw, 30px); line-height: 1.15; letter-spacing: -0.025em; color: var(--ink); }
+.sec-sub { margin: 0 0 22px; max-width: 46em; color: var(--quiet); font-size: 16px; }
+h3 { margin: 0 0 6px; font-size: 17.5px; letter-spacing: -0.01em; color: var(--ink); }
 strong { color: var(--ink); font-weight: 600; }
 code { font: 13.5px/1.4 var(--mono); background: #171A1B; border: 1px solid #262A2C; border-radius: 6px; padding: 1px 6px; color: var(--ink); }
 kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: var(--raised); border: 1px solid #3A3D3F; color: var(--ink); font: 600 12.5px/1.4 var(--mono); vertical-align: 1px; }
 
 /* platform switcher */
-.plats { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 22px; }
+.plats { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 20px; }
 .plats .plabel { font-size: 13px; font-weight: 600; color: var(--quiet); margin-right: 4px; }
 .pbtn { height: 34px; padding: 0 13px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--soft); font: 600 13.5px var(--sans); cursor: pointer; transition: background 0.15s, color 0.15s, border-color 0.15s; }
 .pbtn:hover { border-color: #3D4144; color: var(--ink); }
 .pbtn[aria-pressed="true"] { background: var(--ink); color: var(--ground); border-color: var(--ink); }
 .pbtn:focus-visible, .chbtn:focus-visible, .tctrl:focus-visible, .copybtn:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
 
-/* ---- 30-second interactive tour ---- */
-.tour { margin-top: 28px; display: grid; grid-template-columns: minmax(0, 1fr) 318px; gap: 36px; align-items: start; padding: 24px; border-radius: 24px; border: 1px solid var(--line); background: linear-gradient(180deg, #101213 0%, #0C0D0E 100%); }
-.tour-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
-.tour-head b { font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--signal); }
+/* interactive tour */
+.tour { margin-top: 26px; display: grid; grid-template-columns: minmax(0, 1fr) 318px; gap: 36px; align-items: start; padding: 22px; border-radius: 22px; border: 1px solid var(--line); background: linear-gradient(180deg, #101213 0%, #0C0D0E 100%); }
+.tour-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.tour-head b { font-size: 13px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--signal); }
 .tour-ctrls { display: flex; gap: 8px; }
 .tctrl { height: 30px; padding: 0 12px; border: 1px solid #2C3032; border-radius: 999px; background: var(--field); color: var(--ink); font: 600 12.5px var(--sans); cursor: pointer; }
 .tctrl:hover { border-color: var(--soft); }
 .chapters { display: flex; flex-direction: column; gap: 8px; }
-.chbtn { position: relative; width: 100%; text-align: left; padding: 13px 15px 14px; border-radius: 14px; border: 1px solid transparent; background: rgba(255,255,255,0.02); color: var(--soft); font: inherit; cursor: pointer; overflow: hidden; transition: background 0.15s, border-color 0.15s; }
+.chbtn { position: relative; width: 100%; text-align: left; padding: 12px 14px 13px; border-radius: 14px; border: 1px solid transparent; background: rgba(255,255,255,0.02); color: var(--soft); font: inherit; cursor: pointer; overflow: hidden; transition: background 0.15s, border-color 0.15s; }
 .chbtn:hover { background: rgba(255,255,255,0.045); }
 .chbtn.on { background: var(--card); border-color: #2F3436; color: var(--ink); }
 .chbtn .chtop { display: flex; align-items: center; gap: 10px; }
 .chbtn .num { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--raised); color: var(--soft); font-size: 12px; font-weight: 700; flex: none; }
 .chbtn.on .num { background: var(--signal); color: var(--ground); }
-.chbtn strong { font-size: 15.5px; }
+.chbtn strong { font-size: 15px; }
 .chbtn .chsec { margin-left: auto; font: 600 11.5px var(--mono); color: var(--quiet); }
 .chbtn p { margin: 5px 0 0 32px; font-size: 13.5px; line-height: 1.4; color: var(--quiet); }
 .chbtn.on p { color: var(--soft); }
 .chbtn .prog { position: absolute; left: 0; bottom: 0; height: 2.5px; width: 0%; background: var(--signal); opacity: 0; }
 .chbtn.on .prog { opacity: 1; }
-.tour-note { margin: 14px 0 0; font-size: 13.5px; color: var(--quiet); }
+.tour-note { margin: 12px 0 0; font-size: 13px; color: var(--quiet); }
 
-/* the interactive phone frame */
+/* interactive phone frame */
 .pwrap { justify-self: center; width: 306px; max-width: 100%; }
 .tphone { position: relative; width: 306px; height: 590px; border-radius: 42px; background: var(--ground); border: 1px solid #2D3032; box-shadow: 0 26px 70px rgba(0,0,0,0.68); overflow: hidden; user-select: none; }
 .tscreen { position: absolute; inset: 0; padding: 20px 13px 16px; display: flex; flex-direction: column; gap: 9px; background: var(--ground); transition: transform 0.36s cubic-bezier(0.2, 0.85, 0.25, 1), opacity 0.25s; }
@@ -150,7 +150,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 .tbig.mic { background: var(--ink); color: var(--ground); }
 .tbig.mic.live { background: var(--signal); color: var(--ground); box-shadow: 0 0 0 7px rgba(61,220,151,0.22); }
 
-/* overlay layers inside tour phone: drawer, agent menu, settings */
+/* overlay layers inside tour phone */
 .toverlay { position: absolute; inset: 0; background: rgba(0,0,0,0.55); opacity: 0; pointer-events: none; transition: opacity 0.28s; z-index: 4; }
 .toverlay.on { opacity: 1; }
 .tdrawer { position: absolute; left: 0; top: 0; bottom: 0; width: 244px; background: #111314; border-right: 1px solid #26292B; padding: 20px 12px 14px; display: flex; flex-direction: column; gap: 7px; transform: translateX(-104%); transition: transform 0.34s cubic-bezier(0.2, 0.85, 0.25, 1); z-index: 5; }
@@ -182,7 +182,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 .tbar-meter { height: 6px; border-radius: 99px; background: #2A2E30; overflow: hidden; margin-top: 3px; }
 .tbar-meter i { display: block; height: 100%; border-radius: 99px; }
 
-/* visible animated finger cursor inside tour phone */
+/* finger cursor inside tour phone */
 .finger { position: absolute; left: 50%; top: 50%; width: 32px; height: 32px; margin: -16px 0 0 -16px; border-radius: 50%; background: rgba(61,220,151,0.28); border: 2.5px solid var(--signal); box-shadow: 0 0 18px rgba(61,220,151,0.45); opacity: 0; pointer-events: none; z-index: 10; transition: left 0.45s cubic-bezier(0.2,0.85,0.25,1), top 0.45s cubic-bezier(0.2,0.85,0.25,1), transform 0.16s, opacity 0.22s; }
 .finger.show { opacity: 1; }
 .finger.press { transform: scale(0.76); background: rgba(61,220,151,0.52); }
@@ -195,7 +195,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
   .pwrap { order: -1; }
 }
 
-/* ---- Section 2: Already running agents ---- */
+/* Section 2: Existing agents */
 .flow3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .fstep { padding: 18px; border-radius: 16px; border: 1px solid var(--line); background: var(--card); }
 .fstep .sn { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--raised); color: var(--ink); font-size: 12.5px; font-weight: 700; margin-bottom: 10px; }
@@ -210,7 +210,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 .boxcard li { margin-bottom: 6px; }
 @media (max-width: 760px) { .flow3, .duo { grid-template-columns: 1fr; } }
 
-/* ---- Section 3: 6 Core Animated Gesture Cards ---- */
+/* Section 3: Gesture cards */
 .moves { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding: 0; margin: 0; list-style: none; }
 .moves li { border: 1px solid var(--line); border-radius: 18px; background: var(--card); padding: 14px 14px 16px; display: flex; flex-direction: column; }
 .moves h3 { margin: 13px 0 5px; font-size: 16px; }
@@ -253,7 +253,6 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 .ph .vbar span { padding: 4px 11px; border-radius: 999px; background: var(--ink); color: var(--ground); font-size: 10.5px; font-weight: 700; }
 .ph .vbar span.sec { background: var(--raised); color: var(--ink); }
 
-/* CSS keyframes for the 6 gesture cards */
 .tap { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; background: rgba(61,220,151,0.34); border: 2px solid var(--signal); opacity: 0; pointer-events: none; z-index: 5; }
 @keyframes k-tap { 0%, 16% { opacity: 0; transform: scale(1.45); } 25% { opacity: 1; transform: scale(1); } 33% { opacity: 1; transform: scale(0.76); } 45%, 100% { opacity: 0; transform: scale(1.35); } }
 @keyframes k-picked { 0%, 32% { border-color: transparent; } 38%, 90% { border-color: var(--ink); } 100% { border-color: transparent; } }
@@ -276,7 +275,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 .a-draw { stroke-dasharray: 220; stroke-dashoffset: 220; animation: k-draw 5.2s infinite; }
 .a-btngo { animation: k-btn-go 5.2s infinite; }
 
-/* ---- Section 4: Three Quick Settings ---- */
+/* Section 4: Settings */
 .setgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .setcard { border: 1px solid var(--line); border-radius: 18px; background: var(--card); padding: 18px; display: flex; flex-direction: column; gap: 12px; scroll-margin-top: 24px; }
 .setcard .path { font: 600 12px var(--mono); color: var(--signal); }
@@ -297,7 +296,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 .code6 { font: 700 22px/1 var(--mono); letter-spacing: 0.14em; color: var(--ink); text-align: center; padding: 10px 0 6px; }
 @media (max-width: 900px) { .setgrid { grid-template-columns: 1fr; } }
 
-/* ---- Section 5: Power Moves & Platform Cheat Sheet ---- */
+/* Section 5: More features & shortcuts */
 .pgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .pcard { padding: 16px 17px; border-radius: 16px; border: 1px solid var(--line); background: #101213; }
 .pcard p { margin: 6px 0 0; font-size: 14px; line-height: 1.48; color: var(--soft); }
@@ -313,7 +312,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 .cheat th { width: 34%; color: var(--ink); font-weight: 600; }
 @media (max-width: 600px) { .cheat th, .cheat td { display: block; width: 100%; padding: 6px 14px; } .cheat th { padding-top: 12px; padding-bottom: 2px; } .cheat td { border-top: 0; padding-bottom: 10px; } }
 
-/* ---- Section 6: Symptom-First Troubleshooting ---- */
+/* Section 6: Troubleshooting */
 .tlist { display: flex; flex-direction: column; gap: 12px; }
 .tcard { border: 1px solid var(--line); border-radius: 16px; background: var(--card); padding: 18px 20px; scroll-margin-top: 24px; }
 .tcard.top-issue { border-color: var(--ask-edge); background: linear-gradient(180deg, rgba(245,196,81,0.06), var(--card) 55%); }
@@ -326,7 +325,6 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 .tfix b { display: block; margin-bottom: 4px; color: var(--signal); font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.04em; }
 .tfix .cmdbox { margin-top: 8px; }
 
-/* footer */
 .foot { margin-top: 72px; padding-top: 20px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; font-size: 14px; color: var(--quiet); }
 .foot a { color: var(--soft); }
 
@@ -354,17 +352,17 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
   </div>
 
   <header class="hero">
-    <h1>Learn airband in 30 seconds.</h1>
-    <p class="lead">The few taps, swipes, and settings that make running a squad of coding agents feel effortless—on your phone, your desk, or in the car.</p>
+    <h1>Using airband</h1>
+    <p class="lead">How to reply to agents, move around the app, set your defaults, and fix common problems.</p>
     <div class="jump">
-      <a href="#connecting">Connecting existing agents</a>
-      <a href="#gestures">6 core moves</a>
+      <a href="#connecting">Existing agents</a>
+      <a href="#gestures">Gestures</a>
       <a href="#settings">Defaults &amp; accounts</a>
-      <a href="#power">Platform shortcuts</a>
+      <a href="#power">Shortcuts</a>
       <a href="#troubleshooting">Troubleshooting</a>
     </div>
     <div class="plats" role="group" aria-label="Choose your platform">
-      <span class="plabel">Showing tips for:</span>
+      <span class="plabel">Platform:</span>
       <button type="button" class="pbtn" data-plat="ios" aria-pressed="true">iPhone &amp; iPad</button>
       <button type="button" class="pbtn" data-plat="android" aria-pressed="false">Android</button>
       <button type="button" class="pbtn" data-plat="mac" aria-pressed="false">Mac</button>
@@ -373,54 +371,53 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
     </div>
   </header>
 
-  <!-- 1. THE 30-SECOND INTERACTIVE TOUR -->
-  <div class="tour" id="tour" aria-label="Interactive 30-second tour of airband">
+  <!-- 1. QUICK WALKTHROUGH -->
+  <div class="tour" id="tour" aria-label="Animated walkthrough of airband">
     <div>
       <div class="tour-head">
-        <b>30-second tour</b>
+        <b>Quick walkthrough</b>
         <div class="tour-ctrls">
           <button type="button" class="tctrl" id="tplay">Pause</button>
-          <button type="button" class="tctrl" id="treplay">Replay step</button>
+          <button type="button" class="tctrl" id="treplay">Replay</button>
         </div>
       </div>
       <div class="chapters" id="chapters">
         <button type="button" class="chbtn on" data-ch="0">
-          <div class="chtop"><span class="num">1</span><strong>Answer in one tap</strong><span class="chsec">0:00</span></div>
-          <p>Questions arrive as one sentence with buttons. Tap one—or tap <b>YOLO</b> to let the agent decide.</p>
+          <div class="chtop"><span class="num">1</span><strong>Tap an answer</strong><span class="chsec">0:00</span></div>
+          <p>Questions show up as one sentence with buttons. Tap one, or tap <b>YOLO</b> to let the agent pick.</p>
           <span class="prog"></span>
         </button>
         <button type="button" class="chbtn" data-ch="1">
-          <div class="chtop"><span class="num">2</span><strong>Tap a message to reply by voice</strong><span class="chsec">0:05</span></div>
-          <p>Tap any message to aim at that agent, tap the mic once, speak naturally, then tap the green arrow to send.</p>
+          <div class="chtop"><span class="num">2</span><strong>Tap a message to reply</strong><span class="chsec">0:05</span></div>
+          <p>Tap a message, then tap the mic to talk and tap it again to send. Your reply goes straight to that agent.</p>
           <span class="prog"></span>
         </button>
         <button type="button" class="chbtn" data-ch="2">
-          <div class="chtop"><span class="num">3</span><strong>Focus one agent, then go back</strong><span class="chsec">0:10</span></div>
-          <p>Tap an agent's name so every reply goes straight to it. <span data-swap="back-short">Swipe from the left edge</span> to return to everyone.</p>
+          <div class="chtop"><span class="num">3</span><strong>Focus on one agent, then go back</strong><span class="chsec">0:10</span></div>
+          <p>Tap an agent's name to open its own chat. <span data-swap="back-short">Swipe from the left edge</span> to go back to everyone.</p>
           <span class="prog"></span>
         </button>
         <button type="button" class="chbtn" data-ch="3">
-          <div class="chtop"><span class="num">4</span><strong>Open the left menu</strong><span class="chsec">0:15</span></div>
-          <p><span data-swap="drawer-short">Swipe from the left edge on Home (or tap &#8801;)</span> to see all agents across computers, pin favorites, and open Settings.</p>
+          <div class="chtop"><span class="num">4</span><strong>Open the agents menu</strong><span class="chsec">0:15</span></div>
+          <p><span data-swap="drawer-short">Swipe from the left edge on Home (or tap &#8801;)</span> to see all your agents across your computers and open Settings.</p>
           <span class="prog"></span>
         </button>
         <button type="button" class="chbtn" data-ch="4">
           <div class="chtop"><span class="num">5</span><strong>Tap &#8964; next to an agent</strong><span class="chsec">0:20</span></div>
-          <p>Change its model, effort, or permissions live—or <b>Take over</b> a terminal session so replies go straight through.</p>
+          <p>Change its model, effort, or permissions, or tap <b>Take over</b> so airband runs a terminal session for you.</p>
           <span class="prog"></span>
         </button>
         <button type="button" class="chbtn" data-ch="5">
-          <div class="chtop"><span class="num">6</span><strong>Set defaults &amp; switch accounts</strong><span class="chsec">0:25</span></div>
-          <p>Pick your default tool and model once under <b>New agents</b>, and swap Claude accounts in one tap when you hit a limit.</p>
+          <div class="chtop"><span class="num">6</span><strong>Defaults and accounts</strong><span class="chsec">0:25</span></div>
+          <p>Set your default tool and model under <b>New agents</b>, and switch Claude accounts in one tap when you hit a limit.</p>
           <span class="prog"></span>
         </button>
       </div>
-      <p class="tour-note">Demo uses a fictional parts shop (<code>orders</code>, <code>catalog</code>, <code>payouts</code>, <code>logistics</code>) across <code>MacBook</code> and <code>Workstation</code>. Click any step to jump straight to it.</p>
+      <p class="tour-note">The examples below use a made-up parts shop across two computers, <code>MacBook</code> and <code>Workstation</code>. Click any step to jump to it.</p>
     </div>
 
     <div class="pwrap">
-      <div class="tphone" id="tphone" role="img" aria-label="Animated preview of the airband app showing each step of the 30-second tour">
-        <!-- main home / focused screen -->
+      <div class="tphone" id="tphone" role="img" aria-label="Animated preview of the airband app showing each step of the walkthrough">
         <div class="tscreen" id="tmain">
           <div class="tbar-top">
             <div class="tbar-left">
@@ -442,7 +439,6 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
           </div>
         </div>
 
-        <!-- focused agent overlay (for swipe-back chapter) -->
         <div class="tscreen" id="tfocus" style="transform:translateX(102%); z-index:3;">
           <div class="tbar-top">
             <div class="tbar-left">
@@ -457,14 +453,13 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
             <div class="taim"><i class="bd" style="--c:var(--t-orders)">OR</i>to refunds · every message</div>
             <div class="tbtns">
               <div class="tround"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></div>
-              <div class="tbig spk-on"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M4 9.5h3.2L12 5.6v12.8l-4.8-3.9H4z"/><path d="M15.2 9.2a4 4 0 0 1 0 5.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></div>
+              <div class="tbig spk-on"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M4 9.5h3.2L12 5.6v12.8l-4.8-3.9H4z"/><path d="M15.2 9.2a4 4 0 0 1 0 5.6M17.7 6.8a7.4 7.4 0 0 1 0 10.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></div>
               <div class="tbig mic"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg></div>
               <div class="tround"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8"/></svg></div>
             </div>
           </div>
         </div>
 
-        <!-- drawer overlay -->
         <div class="toverlay" id="toverlay"></div>
         <div class="tdrawer" id="tdrawer">
           <div class="td-all"><span>all agents</span><small style="color:var(--quiet)">5 active</small></div>
@@ -480,7 +475,6 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
           <div class="td-foot"><span>Agents</span><span style="background:var(--ink);color:var(--ground)">Settings</span></div>
         </div>
 
-        <!-- agent chevron menu popover -->
         <div class="tpop" id="tpop">
           <div class="tpop-it"><span>Model</span><small>Opus 4.7 &#8250;</small></div>
           <div class="tpop-it"><span>Effort</span><small>High &#8250;</small></div>
@@ -491,7 +485,6 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
           <div class="tpop-it"><span>Archive / Hide</span></div>
         </div>
 
-        <!-- settings sheet (defaults & accounts) -->
         <div class="tsheet" id="tsheet">
           <div class="tsheet-top"><span>Settings</span><small>Done</small></div>
           <div class="tgroup">
@@ -520,62 +513,61 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
     </div>
   </div>
 
-  <!-- 2. ALREADY RUNNING AGENTS -->
+  <!-- 2. EXISTING AGENTS -->
   <section id="connecting">
-    <h2>Already have agents running? Here's what happens.</h2>
-    <p class="sec-sub">You don't need to change how you start Claude Code, Codex, OpenCode, or Antigravity CLI. Pair once and your existing sessions flow in automatically.</p>
+    <h2>Agents you already have running</h2>
+    <p class="sec-sub">You can keep starting Claude Code, Codex, OpenCode, or Antigravity CLI in your terminal the way you already do.</p>
 
     <div class="flow3">
       <div class="fstep">
         <span class="sn">1</span>
-        <h3>Install &amp; scan once</h3>
-        <p>Run the one-line install on your computer and scan the QR code in the app (<a href="/setup">full setup steps</a>). For Codex, type <code>/hooks</code> once to trust airband. For OpenCode, use v2.0+.</p>
+        <h3>Install and pair</h3>
+        <p>Run the install command on your computer and scan the code in the app (<a href="/setup">setup steps</a>). In Codex, type <code>/hooks</code> once to trust airband. For OpenCode, use version 2 or later.</p>
       </div>
       <div class="fstep">
         <span class="sn">2</span>
-        <h3>Existing agents appear</h3>
-        <p>As each running terminal session finishes a turn or asks a question, it shows up automatically—grouped by project folder, color-coded, with a short callsign like <code>orders refunds</code>.</p>
+        <h3>Your sessions show up</h3>
+        <p>The next time a running agent finishes a turn or asks a question, it appears in the app under its project folder with a short name like <code>orders refunds</code>.</p>
       </div>
       <div class="fstep">
         <span class="sn">3</span>
-        <h3>Just reply—or Take over</h3>
-        <p>Tap an answer button, tap a message to speak back, or tap <strong>Take over</strong> if a terminal session holds outside messages or you want to change its model from your phone.</p>
+        <h3>Reply, or take over</h3>
+        <p>Tap an answer, tap a message to talk back, or tap <strong>Take over</strong> if a terminal session holds your messages or you want to change its settings from the app.</p>
       </div>
     </div>
 
     <div class="duo">
       <div class="boxcard">
         <span class="tag term">Started in your terminal</span>
-        <h3>Labeled <code>terminal</code> in the menu</h3>
+        <h3>Marked <code>terminal</code> in the menu</h3>
         <ul>
-          <li>You see every report, question, and permission prompt on your phone.</li>
-          <li>Replies enter through the tool's inbox (some Claude Code modes hold outside messages at the terminal—see <a href="#not-replying">Troubleshooting</a>).</li>
-          <li>Live settings (Model / Effort), Stop, and <code>/</code> skills stay locked until you tap <strong>Take over</strong>.</li>
+          <li>You see its reports, questions, and permission prompts on your phone.</li>
+          <li>Replies go through the tool's inbox. Some Claude Code modes wait for you to approve them at the terminal (see <a href="#not-replying">Troubleshooting</a>).</li>
+          <li>Changing its model, stopping it, or running <code>/</code> skills stays off until you tap <strong>Take over</strong>.</li>
         </ul>
       </div>
       <div class="boxcard accent">
-        <span class="tag held">Started by airband · or Taken over</span>
-        <h3>Full remote control</h3>
+        <span class="tag held">Started by airband, or taken over</span>
+        <h3>Run by airband</h3>
         <ul>
-          <li>Your replies go straight in as your own turn—never held at a terminal prompt.</li>
-          <li>Change Model, Effort, and Permissions live, run <code>/</code> skills, Stop, or Rewind/Fork anytime.</li>
-          <li>Back at your desk? Tap <strong>Give back to the terminal</strong> for a copyable resume command.</li>
+          <li>Your replies go straight in as your own turn, without waiting at a terminal prompt.</li>
+          <li>You can change its model, effort, and permissions, stop it, rewind it, and run <code>/</code> skills.</li>
+          <li>Want it back in a terminal later? Tap <strong>Give back to the terminal</strong> to get its resume command.</li>
         </ul>
       </div>
     </div>
   </section>
 
-  <!-- 3. THE 6 CORE MOVES -->
+  <!-- 3. GESTURES -->
   <section id="gestures">
-    <h2>The 6 core moves</h2>
-    <p class="sec-sub">Almost everything you do every day comes down to these six gestures. Every card shows where the finger goes.</p>
+    <h2>Basic gestures</h2>
+    <p class="sec-sub">Most of using the app comes down to these six things.</p>
 
     <ol class="moves">
-      <!-- Move 1 -->
       <li>
-        <div class="ph" role="img" aria-label="A question card arrives from refunds with Send now, Show me first, and YOLO buttons; a finger taps Send now.">
+        <div class="ph" role="img" aria-label="A question card from refunds with Send now, Show first, and YOLO buttons; a finger taps Send now.">
           <div class="bar"><span class="chip on">all</span><span class="chip">orders</span><span class="chip">catalog</span></div>
-          <div class="msg"><b><i class="bd" style="--c:var(--t-catalog)">CP</i>part page</b>Mobile part page built. 2 screenshots.</div>
+          <div class="msg"><b><i class="bd" style="--c:var(--t-catalog)">CP</i>part page</b>Mobile part page is built. 2 screenshots attached.</div>
           <div class="msg" style="border-color:var(--ask-edge)">
             <b><i class="bd" style="--c:var(--t-orders)">OR</i>refunds</b>
             Refunds for 14 double-charged orders ($1,246) are ready. Send now?
@@ -583,16 +575,15 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
           </div>
           <div class="tap a-tap" style="left: 25%; top: 204px;"></div>
         </div>
-        <h3><span class="mn">1</span>Tap an answer—or let it decide</h3>
-        <p>Questions and permission prompts arrive as one sentence with buttons. Tap an option, tap <strong>Allow / Deny</strong>, or tap <strong>YOLO</strong> to hand the call back to the agent.</p>
-        <div class="tip">Tap <code>&#8964;</code> beside any summary to read the full wall of text, or <code>i</code> on a question for full context.</div>
+        <h3><span class="mn">1</span>Tap an answer</h3>
+        <p>Questions and permission prompts show up with buttons. Tap an option, tap <strong>Allow</strong> or <strong>Deny</strong>, or tap <strong>YOLO</strong> to let the agent decide.</p>
+        <div class="tip">Tap <code>&#8964;</code> beside a summary to read the whole message, or <code>i</code> on a question to see the context.</div>
       </li>
 
-      <!-- Move 2 -->
       <li>
-        <div class="ph" role="img" aria-label="A finger taps schedule's message. The message gets a white outline and the bottom bar switches to reply to schedule.">
+        <div class="ph" role="img" aria-label="A finger taps schedule's message. The message is outlined and the bottom bar switches to reply to schedule.">
           <div class="bar"><span class="chip on">all</span><span class="chip">orders</span><span class="chip">payouts</span></div>
-          <div class="msg"><b><i class="bd" style="--c:var(--t-orders)">OR</i>refunds</b>All 14 refunds sent. Zero errors.</div>
+          <div class="msg"><b><i class="bd" style="--c:var(--t-orders)">OR</i>refunds</b>All 14 refunds sent.</div>
           <div class="msg a-picked"><b><i class="bd" style="--c:var(--t-payouts)">PS</i>schedule</b>Build 184 is green on staging. Promote now, or wait till tomorrow?</div>
           <div class="tap a-tap" style="left: 52%; top: 158px;"></div>
           <div class="foot">
@@ -600,14 +591,13 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
             <div class="mic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></div>
           </div>
         </div>
-        <h3><span class="mn">2</span>Tap a message to aim your reply</h3>
-        <p>Tap any message to target that agent, then tap the mic once to talk and tap again to send—no need to hold it down. Even on button cards, you can speak nuance instead.</p>
-        <div class="tip">Nothing picked? Just talk—airband routes by context and asks if it's unsure.</div>
+        <h3><span class="mn">2</span>Tap a message to reply to it</h3>
+        <p>Tap a message and whatever you say or type next goes to that agent. Tap the mic to start recording, then tap it again to send. You don't have to hold it down.</p>
+        <div class="tip">With nothing picked, just talk. airband picks the agent from context, or asks if it isn't sure.</div>
       </li>
 
-      <!-- Move 3 -->
       <li>
-        <div class="ph" role="img" aria-label="Inside refunds's own chat, a finger swipes in from the left edge and the screen slides away to show all agents again.">
+        <div class="ph" role="img" aria-label="Inside refunds's own chat, a finger swipes in from the left edge and the screen slides away to show everyone again.">
           <div class="stack">
             <div class="bar"><span class="chip on">all</span><span class="chip">orders</span><span class="chip">catalog</span></div>
             <div class="msg"><b><i class="bd" style="--c:var(--t-catalog)">CP</i>part page</b>Add to Cart button is now full width.</div>
@@ -616,21 +606,20 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
           <div class="stack a-slide">
             <div class="bar"><span class="chip">&lsaquo;</span><span class="chip">orders</span><span class="chip on">refunds &#8964;</span></div>
             <div class="mine">Did we add a regression test for the webhook?</div>
-            <div class="msg"><b><i class="bd" style="--c:var(--t-orders)">OR</i>refunds</b>Yes—2 new tests, all 65 pass.</div>
+            <div class="msg"><b><i class="bd" style="--c:var(--t-orders)">OR</i>refunds</b>Yes, 2 new tests. All 65 pass.</div>
           </div>
           <div class="tap a-swipe"></div>
         </div>
-        <h3><span class="mn">3</span>Focus one agent, then go back</h3>
-        <p>Tap an agent's name to open its own chat where every message goes straight to it. <span data-swap="back-full">Swipe right from the left edge</span> to jump back to everyone.</p>
-        <div class="tip">Tapping a team chip at the top works the same way for a whole project.</div>
+        <h3><span class="mn">3</span>Focus on one agent, then go back</h3>
+        <p>Tap an agent's name to open its own chat so every message goes to it. <span data-swap="back-full">Swipe right from the left edge</span> to go back to everyone.</p>
+        <div class="tip">Tapping a project name at the top filters the feed to that project.</div>
       </li>
 
-      <!-- Move 4 -->
       <li>
         <div class="ph" role="img" aria-label="On Home, a finger swipes from the left edge and the Agents menu slides open showing teams across MacBook and Workstation.">
           <div class="bar"><span class="chip on">all</span><span class="chip">orders</span><span class="chip">catalog</span></div>
           <div class="msg"><b><i class="bd" style="--c:var(--t-orders)">OR</i>refunds</b>All 14 refunds sent.</div>
-          <div class="msg"><b><i class="bd" style="--c:var(--t-logistics)">LR</i>rates</b>Average ground quote down to $8.12.</div>
+          <div class="msg"><b><i class="bd" style="--c:var(--t-logistics)">LR</i>rates</b>Average ground quote is now $8.12.</div>
           <div class="drawer-m a-drawer">
             <div class="drow" style="background:var(--raised)">all agents <small style="color:var(--quiet)">5</small></div>
             <div class="drow"><i class="bd" style="--c:var(--t-orders)">OR</i>refunds <small>working…</small></div>
@@ -642,11 +631,10 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
           <div class="tap a-swipe"></div>
         </div>
         <h3><span class="mn">4</span>Open the left menu</h3>
-        <p><span data-swap="drawer-full">On Home, swipe from the left edge (or tap &#8801;)</span> to see every agent across all your computers, live progress, task donuts, Archived/Hidden, and <strong>Settings</strong>.</p>
-        <div class="tip">Tap the pin icon to keep an agent on the top bar; hold and drag an agent onto another team to move it.</div>
+        <p><span data-swap="drawer-full">On the main feed, swipe from the left edge (or tap &#8801;)</span> to see all your agents across your computers, what each one is doing, Archived and Hidden, and <strong>Settings</strong>.</p>
+        <div class="tip">Tap the pin icon to keep an agent in the top bar. Hold and drag an agent onto another project to move it.</div>
       </li>
 
-      <!-- Move 5 -->
       <li>
         <div class="ph" role="img" aria-label="A finger taps the chevron next to import's name and the Agent Menu drops down with Model, Effort, Take over, Archive, and Hide.">
           <div class="bar"><span class="chip">&lsaquo;</span><span class="chip">catalog</span><span class="chip on">import &#8964;</span></div>
@@ -660,14 +648,13 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
           </div>
           <div class="tap a-tap" style="left: 54%; top: 22px;"></div>
         </div>
-        <h3><span class="mn">5</span>Tap &#8964; on an agent for controls</h3>
-        <p>Inside an agent's chat, tap the little arrow next to its name to change its <strong>Model / Effort / Permissions</strong>, <strong>Take over</strong>, <strong>Rewind / Fork</strong>, or <strong>Archive / Hide</strong>.</p>
-        <div class="tip"><strong>Archive</strong> tucks it away (it returns if it asks you). <strong>Hide</strong> silences it completely without ending it.</div>
+        <h3><span class="mn">5</span>Tap &#8964; next to an agent</h3>
+        <p>Inside an agent's chat, tap the little arrow next to its name to change its <strong>Model</strong>, <strong>Effort</strong>, or <strong>Permissions</strong>, <strong>Take over</strong>, <strong>Rewind</strong>, or <strong>Archive</strong> and <strong>Hide</strong>.</p>
+        <div class="tip"><strong>Archive</strong> puts an agent away until it asks you something. <strong>Hide</strong> mutes it without ending it.</div>
       </li>
 
-      <!-- Move 6 -->
       <li>
-        <div class="ph" role="img" aria-label="A screenshot from part page opens full-screen, a pink circle is drawn around the Add to Cart button, and Talk / Type buttons sit at the bottom.">
+        <div class="ph" role="img" aria-label="A screenshot from part page opens full-screen, a pink circle is drawn around the Add to Cart button, and Talk and Type buttons sit at the bottom.">
           <div class="shot-v">
             <div class="mock-pg">
               <div class="ln" style="width:55%;background:#0B0B0C"></div>
@@ -683,35 +670,35 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
           </div>
           <div class="tap a-tap" style="left: 42%; top: 242px;"></div>
         </div>
-        <h3><span class="mn">6</span>Mark up screenshots &amp; talk</h3>
-        <p>Tap any screenshot an agent sends, tap <strong>Draw</strong> to circle what looks wrong, then tap <strong>Talk</strong> right inside the viewer—your marked-up image attaches automatically.</p>
-        <div class="tip">Tap the live transcript bubble (or keyboard icon) while talking to edit your words as text before sending.</div>
+        <h3><span class="mn">6</span>Draw on screenshots and reply</h3>
+        <p>Tap any screenshot an agent sends, tap <strong>Draw</strong> to circle what's wrong, and tap <strong>Talk</strong> at the bottom. Your edited picture goes right along with your reply.</p>
+        <div class="tip">While recording, tap the transcript bubble (or the keyboard button) to edit your words as text before sending.</div>
       </li>
     </ol>
   </section>
 
-  <!-- 4. THREE QUICK SETTINGS -->
+  <!-- 4. SETTINGS -->
   <section id="settings">
-    <h2>Three settings worth doing first</h2>
-    <p class="sec-sub">You only have to set these once, and they save dozens of taps every week.</p>
+    <h2>Defaults, accounts, and extra devices</h2>
+    <p class="sec-sub">Three places in Settings that are easy to miss at first.</p>
 
     <div class="setgrid">
       <div class="setcard" id="defaults">
         <span class="path">Menu &#8594; Settings &#8594; New agents</span>
-        <h3>Set your harness defaults</h3>
-        <p>Pick your preferred coding tool, model, effort, and permission mode once. Every new agent airband starts—on <strong>every paired computer</strong>—uses these defaults, while leaving manual terminal sessions untouched.</p>
+        <h3>Set your defaults</h3>
+        <p>Choose the coding tool, model, effort, and permission mode you want for new agents. This applies on every computer you pair, and doesn't change sessions you start yourself in a terminal.</p>
         <div class="mini-ui" aria-hidden="true">
           <div class="mini-row"><b>Claude Code</b><span class="mini-pill go">Opus · High</span></div>
           <div class="mini-row"><b>Codex</b><span class="mini-pill">Tool's default</span></div>
           <div class="mini-row"><b>Default computer</b><span class="mini-pill">MacBook</span></div>
         </div>
-        <p style="font-size:13px;color:var(--quiet)">Have more than one computer? Also pick <strong>Default computer</strong> under <code>Settings &#8594; Computers</code> so voice-launched agents know where to start.</p>
+        <p style="font-size:13px;color:var(--quiet)">With more than one computer, pick a <strong>Default computer</strong> under <code>Settings &#8594; Computers</code> so new agents start there.</p>
       </div>
 
       <div class="setcard" id="accounts">
         <span class="path">Menu &#8594; Settings &#8594; Accounts</span>
-        <h3>Switch &amp; add Claude accounts</h3>
-        <p>See 5-hour and weekly allowance bars per computer and move every running session to another login in one tap—or tap the green <strong>Switch account</strong> link right on a limit error in chat.</p>
+        <h3>Switch and add accounts</h3>
+        <p>See how much of each Claude account is used, and move running sessions to another account with one tap. When an agent hits a limit in chat, you can also tap the green <strong>Switch account</strong> link under its message.</p>
         <div class="mini-ui" aria-hidden="true">
           <div class="acct">
             <div class="acct-top"><span>work@northwayparts.example</span><span style="color:var(--danger)">98%</span></div>
@@ -725,86 +712,84 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
           </div>
         </div>
         <div>
-          <p style="font-size:13px;color:var(--quiet);margin-bottom:6px">To add another Claude account, run on that computer:</p>
+          <p style="font-size:13px;color:var(--quiet);margin-bottom:6px">To add another Claude account, run this on your computer:</p>
           <div class="cmdbox"><code>airband accounts add</code><button type="button" class="copybtn" data-copy="airband accounts add">Copy</button></div>
         </div>
       </div>
 
       <div class="setcard" id="devices">
         <span class="path">Settings &#8594; Devices &#8594; Add a device</span>
-        <h3>Add a Mac, PC, or 2nd phone</h3>
-        <p>Already paired on your phone? Skip running <code>airband pair</code> on every computer. Open the new app, tap <strong>I already use airband on my phone</strong>, and scan one QR to pair all your computers at once.</p>
+        <h3>Add a Mac, PC, or second phone</h3>
+        <p>If airband is already set up on your phone, you don't need to run <code>airband pair</code> on every computer again. Open the new app, click <strong>I already use airband on my phone</strong>, and scan one code to pair all your computers at once.</p>
         <div class="mini-ui" aria-hidden="true">
-          <div style="text-align:center;color:var(--quiet);font-size:11.5px">Confirm this code matches on both devices</div>
+          <div style="text-align:center;color:var(--quiet);font-size:11.5px">Check that both devices show this code</div>
           <div class="code6">482 193</div>
-          <div class="mini-row" style="justify-content:center;gap:6px"><span class="mini-pill go">Face ID / Windows Hello</span><span class="mini-pill">Pairs all computers</span></div>
+          <div class="mini-row" style="justify-content:center;gap:6px"><span class="mini-pill go">Face ID / Windows Hello</span><span class="mini-pill">All computers</span></div>
         </div>
-        <p style="font-size:13px;color:var(--quiet)">See every paired phone, Mac, and PC—and disconnect a lost one everywhere—under <code>Settings &#8594; Devices &#8594; Clients</code>.</p>
+        <p style="font-size:13px;color:var(--quiet)">You can see every paired device and disconnect one under <code>Settings &#8594; Devices &#8594; Clients</code>.</p>
       </div>
     </div>
   </section>
 
-  <!-- 5. POWER MOVES & PLATFORM CHEAT SHEET -->
+  <!-- 5. MORE FEATURES & SHORTCUTS -->
   <section id="power">
-    <h2>Power moves &amp; platform shortcuts</h2>
-    <p class="sec-sub">Once the basics feel natural, these turn airband into a full command center.</p>
+    <h2>More features and shortcuts</h2>
 
     <div class="pgrid">
       <div class="pcard">
-        <h3>Poke stalled agents</h3>
-        <p>Agents love to stop halfway and describe what they'd do next. When <strong>Poke</strong> lights up at the top right, one tap tells every stalled agent in view to keep going.</p>
+        <h3>Poke</h3>
+        <p>Agents sometimes stop halfway and tell you what they'd do next instead of doing it. When <strong>Poke</strong> lights up at the top right, one tap tells them to keep going.</p>
       </div>
       <div class="pcard">
-        <h3>Listen hands-free</h3>
-        <p>Tap the <strong>Speaker</strong> button and airband reads new questions and reports aloud—even with your phone locked, on AirPods, or over <strong>CarPlay</strong> and <strong>Android Auto</strong>.</p>
+        <h3>Read aloud</h3>
+        <p>Tap the <strong>Speaker</strong> button to hear new questions and reports out loud. It works with your screen locked, on headphones, and in <strong>CarPlay</strong> or <strong>Android Auto</strong>.</p>
       </div>
       <div class="pcard">
-        <h3>Run <code>/</code> skills &amp; commands</h3>
-        <p>Type <code>/</code> (or tap <code>+</code> &#8594; <strong>Skills</strong>) to pick project skills and slash commands. Start a brand-new agent anytime by speaking: <em>"new idea in logistics: …"</em></p>
+        <h3>Slash commands and new chats</h3>
+        <p>Type <code>/</code> (or tap <code>+</code> then <strong>Skills</strong>) to run a project's skills or commands. You can also start a new agent by voice: <em>"new idea in logistics: …"</em></p>
       </div>
       <div class="pcard">
-        <h3>Watch live progress</h3>
-        <p>Tap <strong>"N agents are working"</strong> at the foot of the chat to slide up the live event stream. On Mac, Windows, and iPad, press <kbd>&#8984;G</kbd> / <kbd>Ctrl+G</kbd> for the multi-column <strong>Grid</strong>.</p>
+        <h3>Live activity and Grid</h3>
+        <p>Tap <strong>"N agents are working"</strong> at the bottom of the chat to see live updates as they come in. On Mac, Windows, and iPad, press <kbd>&#8984;G</kbd> or <kbd>Ctrl+G</kbd> for the Grid view.</p>
       </div>
       <div class="pcard">
-        <h3>Recurring autonomous agents</h3>
-        <p>Open the left menu &#8594; <strong>Agents</strong> &#8594; <strong>New agent</strong> (or <strong>Create agent</strong> in any chat's <code>&#8964;</code> menu) to turn repeated checks into a scheduled agent that only interrupts you when needed.</p>
+        <h3>Scheduled agents</h3>
+        <p>Open the left menu, tap <strong>Agents</strong>, and tap <strong>New agent</strong> (or pick <strong>Create agent</strong> from a chat's <code>&#8964;</code> menu) to set up an agent that runs on a schedule and messages you only when it needs you.</p>
       </div>
       <div class="pcard">
-        <h3>Agents across computers</h3>
-        <p>In <code>Settings &#8594; Experimental</code>, let agents on your laptop ask agents on your desktop to run builds or tests—and move running sessions between computers. <a href="/architecture#agents">Read how it stays safe &#8594;</a></p>
+        <h3>Agents talking across computers</h3>
+        <p>Under <code>Settings &#8594; Experimental</code>, you can let agents on one computer ask agents on another to run builds or tests, or move a running session between computers. <a href="/architecture#agents">How it works &#8594;</a></p>
       </div>
     </div>
 
     <div class="cheat" id="cheat">
       <div class="cheat-head">
-        <b>Quick reference</b>
+        <b>Shortcuts and gestures</b>
         <span id="cheat-plat">iPhone &amp; iPad</span>
       </div>
       <table id="cheat-table"></table>
     </div>
   </section>
 
-  <!-- 6. SYMPTOM-FIRST TROUBLESHOOTING -->
+  <!-- 6. TROUBLESHOOTING -->
   <section id="troubleshooting">
-    <h2>Something feels stuck?</h2>
-    <p class="sec-sub">Quick fixes for the most common snags, organized by what you actually see.</p>
+    <h2>Troubleshooting</h2>
 
     <div class="tlist">
       <div class="tcard top-issue" id="not-replying">
         <div class="tcard-head">
-          <h3>I replied to an agent, and nothing happened (or it says "waiting on your computer")</h3>
-          <span class="badge-sym">Most common</span>
+          <h3>I replied to an agent, and it didn't respond (or says "waiting on your computer")</h3>
+          <span class="badge-sym">Common</span>
         </div>
-        <p class="why">Since Claude Code 2.1.331, terminal sessions running without permission prompts hold incoming messages from outside the terminal for 5 minutes until you approve them in that terminal's little menu.</p>
+        <p class="why">Since Claude Code 2.1.331, a session running without permission prompts holds messages that come from outside the terminal. It shows a prompt in that terminal for 5 minutes and drops the message if you don't approve it.</p>
         <div class="fixes">
           <div class="tfix">
-            <b>Instant fix — from your phone</b>
-            Tap <strong>Take over</strong> on the agent (or <strong>Take over and send</strong> right on the stuck message). airband ends the terminal process and carries on the exact same session as yours, so replies go straight in.
+            <b>From your phone</b>
+            Tap <strong>Take over</strong> on the agent (or <strong>Take over and send</strong> on the held message). airband carries on the same session with the same history, and your messages go straight in.
           </div>
           <div class="tfix">
-            <b>Permanent fix — for all terminal sessions</b>
-            Add this line to <code>~/.claude/settings.json</code> on your computer (<code>airband start</code> reminds you when it's missing):
+            <b>In Claude Code settings</b>
+            Add this line to <code>~/.claude/settings.json</code> so terminal sessions accept messages without waiting:
             <div class="cmdbox"><code>"crossSessionInbound": "accept"</code><button type="button" class="copybtn" data-copy='"crossSessionInbound": "accept"'>Copy</button></div>
           </div>
         </div>
@@ -812,26 +797,26 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 
       <div class="tcard" id="terminal-locked">
         <div class="tcard-head">
-          <h3>Settings are greyed out, or I can't Stop / run <code>/</code> skills on an agent</h3>
+          <h3>Settings are greyed out, or I can't stop an agent or run <code>/</code> skills</h3>
         </div>
-        <p class="why">That session was started by hand in your terminal (labeled <code>terminal</code> in the menu), so airband can't directly control its process or switch its model.</p>
+        <p class="why">That session was started in your terminal (shown as <code>terminal</code> in the menu), so airband can't control its process directly.</p>
         <div class="fixes">
           <div class="tfix">
             <b>Fix</b>
-            Open that agent's chat, tap the <code>&#8964;</code> arrow next to its name, and tap <strong>Take over</strong>. Whenever you want it back in your shell, tap <strong>Give back to the terminal</strong>.
+            Open the agent's chat, tap <code>&#8964;</code> next to its name, and tap <strong>Take over</strong>. You can use <strong>Give back to the terminal</strong> anytime you want it back in your shell.
           </div>
         </div>
       </div>
 
       <div class="tcard" id="codex">
         <div class="tcard-head">
-          <h3>Codex sessions aren't showing up</h3>
+          <h3>Codex sessions don't show up</h3>
         </div>
-        <p class="why">Codex requires a one-time approval before running external hooks.</p>
+        <p class="why">Codex asks you to trust hooks once before it sends updates to airband.</p>
         <div class="fixes">
           <div class="tfix">
             <b>Fix</b>
-            Open Codex in your terminal, type <code>/hooks</code>, and trust airband's hooks.
+            Open a Codex session in your terminal, type <code>/hooks</code>, and trust airband's hooks.
           </div>
         </div>
       </div>
@@ -840,24 +825,24 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
         <div class="tcard-head">
           <h3>OpenCode sessions don't appear, or can't ask questions</h3>
         </div>
-        <p class="why">The 1.x version npm installs (<code>opencode-ai</code>) does not expose terminal sessions or question forms to airband.</p>
+        <p class="why">The 1.x copy npm installs (<code>opencode-ai</code>) doesn't let airband see terminal sessions or answer questions.</p>
         <div class="fixes">
           <div class="tfix">
             <b>Fix</b>
-            Install <strong>OpenCode 2.0 or later</strong> from OpenCode's releases or official installer, then run <code>airband install</code>.
+            Install OpenCode 2 or later from its releases or its own installer, then run <code>airband install</code>.
           </div>
         </div>
       </div>
 
       <div class="tcard" id="mic-readying">
         <div class="tcard-head">
-          <h3>The microphone is greyed out or has a spinning ring</h3>
+          <h3>The microphone is greyed out or has a ring around it</h3>
         </div>
-        <p class="why">The free on-device listening model (Fermion Phonon 2.5) takes up to ~15 minutes to compile on iPhone the first time, and again after app updates.</p>
+        <p class="why">The on-device listening model (Fermion Phonon 2.5) takes up to 15 minutes to get ready on iPhone the first time, and again after app updates.</p>
         <div class="fixes">
           <div class="tfix">
             <b>Talk right away</b>
-            Open <code>Settings &#8594; Listening</code>, add a free <a href="/setup#elevenlabs">ElevenLabs</a> key, and tap <strong>Use as backup</strong>. ElevenLabs listens while the on-device model finishes in the background.
+            Open <code>Settings &#8594; Listening</code>, add a free <a href="/setup#elevenlabs">ElevenLabs</a> key, and tap <strong>Use as backup</strong>. ElevenLabs listens while the on-device model finishes.
           </div>
         </div>
       </div>
@@ -866,41 +851,41 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
         <div class="tcard-head">
           <h3>An agent stopped with a usage limit</h3>
         </div>
-        <p class="why">Your active Claude login used its 5-hour or weekly allowance.</p>
+        <p class="why">Your active Claude account ran out of its 5-hour or weekly allowance.</p>
         <div class="fixes">
           <div class="tfix">
             <b>Fix</b>
-            Tap the green <strong>Switch account</strong> link right beneath the failed message (or open <code>Settings &#8594; Accounts</code>) and pick another saved login. Add logins with <code>airband accounts add</code>.
+            Tap the green <strong>Switch account</strong> link right under the message (or open <code>Settings &#8594; Accounts</code>) and pick another saved login. Add accounts on your computer with <code>airband accounts add</code>.
           </div>
         </div>
       </div>
 
       <div class="tcard" id="offline">
         <div class="tcard-head">
-          <h3>Computer shows offline, or no push notifications</h3>
+          <h3>Computer shows offline, or no notifications</h3>
         </div>
-        <p class="why">Your computer must be awake and online (on Windows, airband runs while you're signed in). Direct pairing without the relay has no push notifications.</p>
+        <p class="why">Your computer has to be awake and online. On Windows, airband runs while you are signed in. Pairing without the relay doesn't send push notifications.</p>
         <div class="fixes">
           <div class="tfix">
             <b>Check the connection</b>
-            Open <code>Settings &#8594; Connection</code> to see the live path diagram, then run <code>airband status</code> on your computer.
+            Open <code>Settings &#8594; Connection</code> to see how the app is reaching your computer, and run <code>airband status</code> on the computer.
           </div>
           <div class="tfix">
-            <b>Missing notifications</b>
-            Make sure OS notifications are enabled for airband, and that you paired with the relay on (<code>airband relay on</code>, then pair again).
+            <b>Notifications</b>
+            Check that notifications are turned on in your phone's settings, and that you paired with the relay on (<code>airband relay on</code>, then pair again).
           </div>
         </div>
       </div>
 
       <div class="tcard" id="summaries">
         <div class="tcard-head">
-          <h3>I'm seeing huge raw messages instead of 1-line summaries</h3>
+          <h3>Messages show up long instead of as one-line summaries</h3>
         </div>
-        <p class="why">The summary model on your computer couldn't answer (expired login, missing key, or provider error), so airband falls back to raw text rather than dropping messages.</p>
+        <p class="why">The summary model on your computer didn't answer, so airband sends the raw text instead of dropping the message.</p>
         <div class="fixes">
           <div class="tfix">
             <b>Fix</b>
-            Open <code>Settings &#8594; Summaries</code> in the app, or run <code>airband setup</code> on the computer to test and choose a summary model (Claude Haiku via your Claude login, an API key, or local Qwen on Mac/Windows).
+            Check <code>Settings &#8594; Summaries</code> in the app, or run <code>airband setup</code> on the computer to test and pick a summary model.
           </div>
         </div>
       </div>
@@ -908,14 +893,13 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
   </section>
 
   <footer class="foot">
-    <span>Need a hand? <a href="/help">Help &amp; support</a> · <a href="/setup">Step-by-step setup</a> · <a href="/architecture">How it works</a></span>
+    <span><a href="/setup">Setup</a> · <a href="/architecture">How it works</a> · <a href="/help">Help</a></span>
     <span><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="https://github.com/lionpal/airband/issues">GitHub issues</a></span>
   </footer>
 </div>
 
 <script>
 (() => {
-  // ---- Copy buttons ----
   document.querySelectorAll(".copybtn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const text = btn.dataset.copy;
@@ -928,21 +912,20 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
     });
   });
 
-  // ---- Platform switcher & cheat sheet ----
   const PLATS = {
     ios: {
       name: "iPhone & iPad",
       "back-short": "Swipe from the left edge",
       "back-full": "Swipe right from the left edge",
       "drawer-short": "Swipe from the left edge on Home (or tap \u2261)",
-      "drawer-full": "On Home, swipe from the left edge (or tap \u2261)",
+      "drawer-full": "On the main feed, swipe from the left edge (or tap \u2261)",
       rows: [
         ["Reply to one message", "Tap the message, then tap Mic (tap again to send) or Keyboard."],
-        ["Focus one agent & return", "Tap the agent's name; swipe in from the left edge to go back to all."],
-        ["Open Agents menu", "Swipe in from the left edge on all, or tap \u2261 (always open on wide iPad)."],
-        ["Agent controls & Take over", "Tap the focused agent's chip (name \u2304), or long-press an agent in the menu."],
-        ["Hands-free & Action Button", "Tap Speaker for lock-screen voice; map the Action Button to the \"Talk to Airband\" Shortcut."],
-        ["iPad Grid view", "Tap the Grid icon in the top bar or press <kbd>\u2318G</kbd>."],
+        ["Focus on one agent, then go back", "Tap the agent's name. Swipe in from the left edge to go back to everyone."],
+        ["Open the agents menu", "Swipe in from the left edge on Home, or tap \u2261 (always open on wide iPads)."],
+        ["Agent menu and Take over", "Tap the focused agent's chip (name \u2304), or long-press an agent in the menu."],
+        ["Speaker and Action Button", "Tap Speaker to hear updates while locked. You can map the Action Button to the \"Talk to Airband\" Shortcut."],
+        ["iPad Grid view", "Tap the Grid icon at the top or press <kbd>\u2318G</kbd>."],
       ],
     },
     android: {
@@ -950,14 +933,14 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       "back-short": "Use your Back gesture",
       "back-full": "Use your system Back gesture",
       "drawer-short": "Use Back on Home (or tap \u2261)",
-      "drawer-full": "On Home, use Back or tap \u2261 (always open on tablets & unfolded screens)",
+      "drawer-full": "On the main feed, use Back or tap \u2261 (always open on tablets and unfolded screens)",
       rows: [
         ["Reply to one message", "Tap the message, then tap Mic (tap again to send) or Keyboard."],
-        ["Focus one agent & return", "Tap the agent's name; system Back returns to all (and Back on all opens the drawer)."],
-        ["Agent controls & Take over", "Tap the focused agent's chip (name \u2304), or long-press an agent in the drawer."],
-        ["Move agent to another team", "Hold an agent row in the drawer and drag it onto another team."],
-        ["Hands-free & Android Auto", "Tap Speaker to keep reading aloud in other apps; Google Play build supports Android Auto replies."],
-        ["Pairing", "Scan the QR code from your computer, or tap \"Already using airband?\" to join from another device."],
+        ["Focus on one agent, then go back", "Tap the agent's name. System Back returns to everyone, and Back on Home opens the drawer."],
+        ["Agent menu and Take over", "Tap the focused agent's chip (name \u2304), or long-press an agent in the drawer."],
+        ["Move an agent to another team", "Hold an agent row in the drawer and drag it onto another team."],
+        ["Speaker and Android Auto", "Tap Speaker to keep reading aloud in other apps. The Google Play build supports Android Auto replies."],
+        ["Pairing", "Scan the QR code from your computer, or tap \"Already using airband?\" to pair from another device."],
       ],
     },
     mac: {
@@ -965,14 +948,14 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       "back-short": "Press \u2318[ or \u23180",
       "back-full": "Press <kbd>\u2318[</kbd> or <kbd>\u23180</kbd>",
       "drawer-short": "Use the left sidebar",
-      "drawer-full": "Use the always-open left sidebar",
+      "drawer-full": "Use the left sidebar",
       rows: [
-        ["Talk from any app", "Press <kbd>\u2325Space</kbd> anywhere (press again to send). Uses the Mac mic so Bluetooth audio stays sharp."],
-        ["Grid vs. Chat", "Press <kbd>\u2318G</kbd> to switch between the live working Grid and Chat."],
-        ["New chat / Settings / Type", "<kbd>\u2318N</kbd> New chat · <kbd>\u2318,</kbd> Settings · <kbd>\u2318T</kbd> focus composer · <kbd>Esc</kbd> close popups."],
-        ["Jump back to everyone", "Press <kbd>\u23180</kbd> or <kbd>\u2318[</kbd> (or click all agents in the sidebar)."],
-        ["Agent controls & Take over", "Click the focused agent's chip (name \u2304) or right-click any agent in the sidebar."],
-        ["Fast pairing", "Click \"I already use airband on my phone\" to show a QR for your phone, or paste an <code>airband pair</code> link (<kbd>\u2318V</kbd>)."],
+        ["Talk from any app", "Press <kbd>\u2325Space</kbd> anywhere, then press it again to send. Uses the Mac mic so Bluetooth headphones stay in high quality."],
+        ["Grid and Chat", "Press <kbd>\u2318G</kbd> to switch between the live Grid and Chat."],
+        ["Common shortcuts", "<kbd>\u2318N</kbd> New chat · <kbd>\u2318,</kbd> Settings · <kbd>\u2318T</kbd> Type · <kbd>Esc</kbd> close popups."],
+        ["Go back to everyone", "Press <kbd>\u23180</kbd> or <kbd>\u2318[</kbd>, or click all agents in the sidebar."],
+        ["Agent menu and Take over", "Click the focused agent's chip (name \u2304) or right-click any agent in the sidebar."],
+        ["Pairing", "Click \"I already use airband on my phone\" to show a QR code for your phone, or paste an <code>airband pair</code> link (<kbd>\u2318V</kbd>)."],
       ],
     },
     windows: {
@@ -980,27 +963,27 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       "back-short": "Press Alt+Left or Ctrl+0",
       "back-full": "Press <kbd>Alt+Left</kbd>, mouse Back, or <kbd>Ctrl+0</kbd>",
       "drawer-short": "Use the left sidebar",
-      "drawer-full": "Use the collapsible left sidebar",
+      "drawer-full": "Use the left sidebar",
       rows: [
-        ["Talk hotkey", "Press <kbd>Ctrl+Shift+Space</kbd> (enable global use from any app in Settings)."],
-        ["Grid vs. Chat", "Press <kbd>Ctrl+G</kbd> to switch between the live working Grid and Chat."],
-        ["New chat / Settings / Type", "<kbd>Ctrl+N</kbd> New chat · <kbd>Ctrl+,</kbd> Settings · <kbd>Ctrl+T</kbd> focus composer · <kbd>Ctrl+V</kbd> paste images."],
-        ["Jump back to everyone", "Press <kbd>Alt+Left</kbd>, mouse Back, or <kbd>Ctrl+0</kbd> (or click the selected sidebar item again)."],
-        ["System Tray & Music", "Left-click the tray icon for quick answers; toggle \"Pause music while you talk\" in Settings."],
-        ["Fast pairing", "Click \"I already use airband on my phone\" to show a QR for your phone, or paste an <code>airband pair</code> link."],
+        ["Talk shortcut", "Press <kbd>Ctrl+Shift+Space</kbd>. You can turn on global use from any app in Settings."],
+        ["Grid and Chat", "Press <kbd>Ctrl+G</kbd> to switch between the live Grid and Chat."],
+        ["Common shortcuts", "<kbd>Ctrl+N</kbd> New chat · <kbd>Ctrl+,</kbd> Settings · <kbd>Ctrl+T</kbd> Type · <kbd>Ctrl+V</kbd> paste images."],
+        ["Go back to everyone", "Press <kbd>Alt+Left</kbd>, mouse Back, or <kbd>Ctrl+0</kbd>, or click the selected sidebar item again."],
+        ["System tray and music", "Left-click the tray icon for quick answers. Turn on \"Pause music while you talk\" in Settings if you want media to pause automatically."],
+        ["Pairing", "Click \"I already use airband on my phone\" to show a QR code for your phone, or paste an <code>airband pair</code> link."],
       ],
     },
     car: {
       name: "CarPlay & Android Auto",
       "back-short": "Tap the back button",
-      "back-full": "Tap the back arrow",
+      "back-full": "Tap the back button",
       "drawer-short": "Switch tabs (Agents / Teams)",
       "drawer-full": "Use the Agents and Teams tabs",
       rows: [
-        ["CarPlay (iPhone)", "Opens straight to the voice screen. Hear reports over music; tap a question banner to answer out loud."],
-        ["One-tap answers in CarPlay", "Open an agent from the Agents or Teams tab to tap Allow/Deny, choices, or Reply by voice."],
-        ["Audio behavior", "CarPlay releases the car mic immediately when idle so your music or podcast resumes cleanly."],
-        ["Android Auto", "Non-permission questions arrive as Messaging notifications you can hear and reply to hands-free (Play build)."],
+        ["CarPlay (iPhone)", "Opens to the voice screen. Reports are read out over your music, and a banner pops up when an agent asks a question."],
+        ["Buttons in CarPlay", "Open an agent from the Agents or Teams tab to tap Allow, Deny, an answer button, or Reply by voice."],
+        ["Audio", "CarPlay lets go of the mic as soon as you're done talking so music or podcasts resume."],
+        ["Android Auto", "Questions show up as messaging notifications you can listen to and answer by voice (Google Play build)."],
       ],
     },
   };
@@ -1020,7 +1003,6 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
   }
   pbtns.forEach((b) => b.addEventListener("click", () => setPlatform(b.dataset.plat)));
 
-  // Auto-detect visitor platform cleanly
   const ua = navigator.userAgent || "";
   const platGuess = /Android/i.test(ua) ? "android"
     : /iPhone|iPad|iPod/i.test(ua) ? "ios"
@@ -1028,7 +1010,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
     : /Macintosh|Mac OS X/i.test(ua) ? "mac" : "ios";
   setPlatform(platGuess);
 
-  // ---- 30-second interactive 6-chapter phone tour ----
+  // Animated 6-step phone walkthrough
   const $ = (id) => document.getElementById(id);
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const chBtns = [...document.querySelectorAll(".chbtn")];
@@ -1104,7 +1086,6 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
     startProgress(ch, id);
 
     if (ch === 0) {
-      // 1. Answer in one tap
       tfeed.innerHTML = '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-catalog)">CP</i>part page<span class="comp">MacBook</span></div><p class="txt">New mobile layout is built. Screenshots attached.</p></div>'
         + '<div class="tmsg card" id="c0-card"><div class="who"><i class="bd" style="--c:var(--t-orders)">OR</i>refunds<span class="comp">MacBook</span></div><p class="txt">Refunds for 14 double-charged orders ($1,246) are ready. Send now?</p><div class="tans"><span class="rec" id="c0-go">Send now</span><span id="c0-no">Show first</span><span class="yolo" id="c0-yo">YO<br>LO</span></div></div>';
       if (still) { moveFinger(78, 434, { label: "Tap Send now" }); return; }
@@ -1119,23 +1100,22 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       $("c0-card").querySelector(".tans").style.display = "none";
       tfeed.insertAdjacentHTML("beforeend", '<div class="tme"><small>to <i class="bd" style="--c:var(--t-orders)">OR</i>refunds</small><p>Send now</p></div>');
       await sleep(1100, id);
-      tfeed.insertAdjacentHTML("beforeend", '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-orders)">OR</i>refunds<span class="comp">MacBook</span></div><p class="txt">All 14 refunds issued and emails queued. Zero errors.</p></div>');
+      tfeed.insertAdjacentHTML("beforeend", '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-orders)">OR</i>refunds<span class="comp">MacBook</span></div><p class="txt">All 14 refunds sent and emails are out.</p></div>');
       await sleep(2100, id);
     } else if (ch === 1) {
-      // 2. Tap a message to aim + voice reply
-      tfeed.innerHTML = '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-orders)">OR</i>refunds<span class="comp">MacBook</span></div><p class="txt">All 14 refunds issued. Zero errors.</p></div>'
+      tfeed.innerHTML = '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-orders)">OR</i>refunds<span class="comp">MacBook</span></div><p class="txt">All 14 refunds sent.</p></div>'
         + '<div class="tmsg card" id="c1-card"><div class="who"><i class="bd" style="--c:var(--t-payouts)">PS</i>schedule<span class="comp">Workstation</span></div><p class="txt">Build 184 is green on staging. Promote now, or wait till tomorrow?</p><div class="tans"><span>Promote now</span><span>Wait</span></div></div>';
       if (still) { $("c1-card").classList.add("picked"); taimwrap.innerHTML = '<div class="taim"><i class="bd" style="--c:var(--t-payouts)">PS</i>to schedule</div>'; return; }
       await sleep(600, id);
-      await pressFinger(153, 368, "1. Tap message to aim", id);
+      await pressFinger(153, 368, "Tap the message", id);
       $("c1-card").classList.add("picked");
       taimwrap.innerHTML = '<div class="taim"><i class="bd" style="--c:var(--t-payouts)">PS</i>to schedule · tap to clear</div>';
       await sleep(700, id);
-      await pressFinger(206, 540, "2. Tap mic & speak", id);
+      await pressFinger(206, 540, "Tap mic and talk", id);
       tmic.classList.add("live");
       taimwrap.innerHTML = '<div class="tsaid">\u201cLeave it on staging, finish the CSV fix first\u201d</div>';
       await sleep(1250, id);
-      await pressFinger(206, 540, "3. Tap again to send", id);
+      await pressFinger(206, 540, "Tap again to send", id);
       tmic.classList.remove("live");
       hideFinger();
       taimwrap.innerHTML = "";
@@ -1145,17 +1125,16 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       tfeed.insertAdjacentHTML("beforeend", '<div class="tme"><small>to <i class="bd" style="--c:var(--t-payouts)">PS</i>schedule</small><p>Leave it on staging, finish the CSV fix first</p></div>');
       await sleep(1400, id);
     } else if (ch === 2) {
-      // 3. Focus one agent, then swipe left edge back
       tfeed.innerHTML = '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-catalog)">CP</i>part page<span class="comp">MacBook</span></div><p class="txt">Fixed button overlap on small screens.</p></div>'
-        + '<div class="tmsg"><div class="who" id="c2-who"><i class="bd" style="--c:var(--t-orders)">OR</i><strong style="color:var(--ink)">refunds</strong><span class="comp">MacBook</span></div><p class="txt">All 14 refunds issued and emails queued.</p></div>';
+        + '<div class="tmsg"><div class="who" id="c2-who"><i class="bd" style="--c:var(--t-orders)">OR</i><strong style="color:var(--ink)">refunds</strong><span class="comp">MacBook</span></div><p class="txt">All 14 refunds sent and emails are out.</p></div>';
       tfchips.innerHTML = '<span class="tchip">&lsaquo;</span><span class="tchip">orders</span><span class="tchip on">refunds &#8964;</span>';
       tffeed.innerHTML = '<div class="tme"><p>Did we add a regression test for the webhook?</p></div>'
-        + '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-orders)">OR</i>refunds</div><p class="txt">Yes—2 new tests covering retries. All 65 pass.</p></div>'
+        + '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-orders)">OR</i>refunds</div><p class="txt">Yes, 2 new tests for retries. All 65 pass.</p></div>'
         + '<div class="tme"><p>Nice, ship it.</p></div>'
         + '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-orders)">OR</i>refunds</div><p class="txt">Committed and pushed to main.</p></div>';
       if (still) { tfocus.style.transform = "translateX(0)"; moveFinger(16, 295, { label: "Swipe from left edge to go back" }); return; }
       await sleep(550, id);
-      await pressFinger(70, 412, "Tap agent name to focus", id);
+      await pressFinger(70, 412, "Tap the agent's name", id);
       tfocus.style.transform = "translateX(0)";
       await sleep(1250, id);
       moveFinger(10, 295, { label: "Swipe from left edge to go back" });
@@ -1167,15 +1146,14 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       hideFinger();
       await sleep(1400, id);
     } else if (ch === 3) {
-      // 4. Open left menu
       tfeed.innerHTML = '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-payouts)">PS</i>schedule<span class="comp">Workstation</span></div><p class="txt">Staging migration finished in 4s. All 48 tests pass.</p></div>'
-        + '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-logistics)">LR</i>rates<span class="comp">MacBook</span></div><p class="txt">Average ground quote dropped to $8.12.</p></div>';
+        + '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-logistics)">LR</i>rates<span class="comp">MacBook</span></div><p class="txt">Average ground quote is now $8.12.</p></div>';
       if (still) { toverlay.classList.add("on"); tdrawer.classList.add("on"); return; }
       await sleep(550, id);
       moveFinger(10, 290, { label: "Swipe from left edge (or tap \u2261)" });
       await sleep(300, id);
       finger.classList.add("press");
-      moveFinger(195, 290, { swipe: true, label: "All agents across every computer" });
+      moveFinger(195, 290, { swipe: true, label: "All agents across your computers" });
       toverlay.classList.add("on");
       tdrawer.classList.add("on");
       await sleep(750, id);
@@ -1183,28 +1161,26 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       await sleep(2700, id);
       hideFinger();
     } else if (ch === 4) {
-      // 5. Tap chevron next to agent for controls & Take over
       tfchips.innerHTML = '<span class="tchip">&lsaquo;</span><span class="tchip">catalog</span><span class="tchip on">import &#8964;</span>';
       tffeed.innerHTML = '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-catalog)">CI</i>import<span class="comp">terminal</span></div><p class="txt">Loaded 1,240 parts from supplier CSV.</p></div>'
         + '<div class="tme held"><p>Skip discontinued SKUs and re-run</p><span class="subnote">waiting on your computer</span></div>';
       tfocus.style.transform = "translateX(0)";
       if (still) { tpop.classList.add("on"); return; }
       await sleep(650, id);
-      await pressFinger(166, 68, "Tap \u2304 next to agent name", id);
+      await pressFinger(166, 68, "Tap \u2304 next to the name", id);
       tpop.classList.add("on");
       await sleep(1100, id);
-      await pressFinger(190, 198, "Take over to unlock controls", id);
+      await pressFinger(190, 198, "Tap Take over", id);
       tpop.classList.remove("on");
       hideFinger();
       tffeed.innerHTML = '<div class="tme"><p>Skip discontinued SKUs and re-run</p></div>'
-        + '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-catalog)">CI</i>import<span class="comp">held · Workstation</span></div><p class="txt">Skipped 42 discontinued SKUs. 1,240 active parts, 0 duplicates.</p></div>';
+        + '<div class="tmsg"><div class="who"><i class="bd" style="--c:var(--t-catalog)">CI</i>import<span class="comp">Workstation</span></div><p class="txt">Skipped 42 discontinued SKUs. 1,240 active parts matched.</p></div>';
       await sleep(2100, id);
     } else if (ch === 5) {
-      // 6. Defaults & Accounts
       tsheet.classList.add("on");
       if (still) { $("tacct2").classList.add("active"); $("tacct1").classList.remove("active"); $("tacct2-st").textContent = "Active"; return; }
       await sleep(950, id);
-      await pressFinger(153, 354, "Switch Claude accounts in 1 tap", id);
+      await pressFinger(153, 354, "Tap another account to switch", id);
       $("tacct1").classList.remove("active");
       $("tacct1-st").textContent = "98% used";
       $("tacct2").classList.add("active");
