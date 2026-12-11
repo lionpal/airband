@@ -378,6 +378,8 @@ private fun Bar(radio: Radio, view: DeskView) {
     // the + panel: the way to attach, and the commands
     var showQuick by remember { mutableStateOf(false) }
     fun redraft(text: String) { draft = text; radio.typing(text, view.composer.agent) }
+    // after a send: words nothing could take yet come back to where he typed them, before anything typed since
+    fun putBack(back: String?) = redraft(listOf(back ?: "", draft).filter { it.isNotBlank() }.joinToString(" "))
     val context = LocalContext.current
     val allowed = { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
     var afterAllowed by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -400,9 +402,9 @@ private fun Bar(radio: Radio, view: DeskView) {
     // send pressed while he talked: the box, with what he said after it, is sent, and he stays where he was,
     // talking. Words nothing could take yet open the box again, to send another way.
     fun sendTypedAndSaid() {
-        val back = radio.send(draft)
-        redraft(back ?: "")
-        if (back != null) typingOpen = true
+        val text = draft
+        draft = ""
+        radio.send(text) { back -> putBack(back); if (back != null) typingOpen = true }
     }
     // what he said before he moved to the keyboard, made out: after what he has typed since
     LaunchedEffect(view.composer.intoBox) {
@@ -485,8 +487,10 @@ private fun Bar(radio: Radio, view: DeskView) {
             }
             TypingRow(radio, view, draft, ::redraft, showQuick, { showQuick = !showQuick }, talk = { withMic { showQuick = false; typingOpen = false; radio.talk() } }, close = { showQuick = false; typingOpen = false }) {
                 showQuick = false
-                // words nothing could take yet come back to where he typed them
-                radio.send(draft).also { redraft(it ?: "") }
+                // the box empties at once; words nothing could take yet come back to it
+                val text = draft
+                draft = ""
+                radio.send(text) { back -> putBack(back); if (back != null) it() }
             }
         } else {
             // while the panel is open it rests on the buttons: the line above them waits until it closes
@@ -651,7 +655,7 @@ fun MicRing(readying: uniffi.airband_radio.Readying, width: Dp = 5.dp, modifier:
 /// While the keyboard is up, a small button over the far right puts it down.
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun TypingRow(radio: Radio, view: DeskView, draft: String, onDraft: (String) -> Unit, plusOpen: Boolean, plus: () -> Unit, talk: () -> Unit, close: () -> Unit, send: () -> String?) {
+private fun TypingRow(radio: Radio, view: DeskView, draft: String, onDraft: (String) -> Unit, plusOpen: Boolean, plus: () -> Unit, talk: () -> Unit, close: () -> Unit, send: (notSent: () -> Unit) -> Unit) {
     val focus = remember { FocusRequester() }
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     LaunchedEffect(Unit) { focus.requestFocus() }
@@ -686,7 +690,8 @@ private fun TypingRow(radio: Radio, view: DeskView, draft: String, onDraft: (Str
                 focusManager.clearFocus()
                 close()
             } else {
-                boxSend = if (send() == null) BoxSend.GOING else null
+                boxSend = BoxSend.GOING
+                send { boxSend = null }
             }
         }
     }
