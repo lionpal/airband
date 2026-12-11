@@ -95,7 +95,10 @@ fn shown(of: &Of, rows: &[RowSetting], held: Option<&[crate::hold::HeldSetting]>
             // one the tower holds: what its program last said, else what it was started with, else what its tool
             // always starts with; with none of these, the tool decided, and he is told so, never "not known"
             let started = || of.started.iter().find(|(r, _)| *r == row.role).and_then(|(_, v)| v.clone());
-            let now = if of.held { said.and_then(|s| s.now.clone()).or_else(started).or_else(|| row.usual.clone()) } else { watched.iter().find(|(r, _)| *r == row.role).and_then(|(_, v)| v.clone()) };
+            // started in a value its tool takes only as it starts (Antigravity's skip permissions): that is how it
+            // runs, whatever its program says now, which knows nothing of it
+            let start_only = started().filter(|v| row.not_live.contains(v));
+            let now = if of.held { start_only.or_else(|| said.and_then(|s| s.now.clone())).or_else(started).or_else(|| row.usual.clone()) } else { watched.iter().find(|(r, _)| *r == row.role).and_then(|(_, v)| v.clone()) };
             let shown = now.as_ref().map(|n| listed.iter().find(|c| c.id == *n).map(|c| c.name.clone()).or_else(|| names.get(n).cloned()).unwrap_or_else(|| n.clone()));
             let shown = shown.or_else(|| of.held.then(|| airband_core::settings::TOOLS_OWN.to_string()));
             let choices = listed.into_iter().map(|c| SettingChoice { widest: row.widest.contains(&c.id), id: c.id, name: c.name }).collect();
@@ -318,6 +321,9 @@ mod tests {
         let of = Of { started: vec![(Role::Access, Some("skip".into()))], ..agent(true, false, Some(acp)) };
         let got = shown(&of, &rows, Some(&[]), &[]);
         assert_eq!(got.iter().map(|s| (s.id.as_str(), s.now.as_deref())).collect::<Vec<_>>(), [("mode", Some("skip"))]);
+        // and when its program says a mode of its own, which knows nothing of the one it was started in
+        let got = shown(&of, &rows, Some(&[held_said("mode", "default")]), &[]);
+        assert_eq!(got.iter().map(|s| (s.id.as_str(), s.now.as_deref(), s.shown.as_deref())).collect::<Vec<_>>(), [("mode", Some("skip"), Some("skip"))]);
     }
 
     #[test]
