@@ -240,7 +240,8 @@ struct Question: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: m.open ? 12 : 6) {
-            Speaker(m: m)
+            // the name ends before the two buttons in the corner, never under them
+            Speaker(m: m).padding(.trailing, m.open ? 84 : 0)
             Button {
                 // a long command opens and closes under his finger; Allow and Deny are buttons of their own below
                 if m.permission && m.open && tall && m.shownCall == nil { withAnimation(.snappy(duration: 0.25)) { opened.toggle() } }
@@ -300,7 +301,7 @@ struct Question: View {
             if m.open {
                 // more about it, and to its right the way to let it go unanswered. Each has its own touch area,
                 // with a gap between, so one is not hit for the other
-                HStack(spacing: 6) {
+                HStack(spacing: 2) {
                     Button { showContext = true } label: {
                         RoundIcon("arrow.up.left.and.arrow.down.right", side: 28, glyph: 12, weight: .bold).foregroundStyle(Palette.soft)
                             .frame(width: 38, height: 44)
