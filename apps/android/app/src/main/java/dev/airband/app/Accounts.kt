@@ -172,6 +172,7 @@ fun AccountsList(radio: Radio, open: (ComputerAccounts) -> Unit) {
 /// One computer's accounts, on a page of its own: when he has several. Read again each time, so a switch shows at once.
 @Composable
 fun ComputerAccountsPage(radio: Radio, station: String) {
+    LaunchedEffect(Unit) { radio.accounts.load(false) }
     AccountsScroll(radio, station) {
         accountsByComputer(radio.accounts.accounts).firstOrNull { it.station == station }?.let { ComputerSections(radio, it) }
     }

@@ -2,7 +2,8 @@ package dev.airband.app
 
 // Settings (Settings.swift): a grouped list as the iPhone's, each row opening its own page. A row for each job the
 // core lists (what listens, what speaks, what writes the summaries) opens the same picker the first run showed;
-// then his coding agents, whole messages, his computers with the way to add one, support and the legal pages.
+// then whole messages, what every coding agent gets, each computer in a box of its own with the way to add one,
+// support and the legal pages.
 // While it is open the core says what its choices show (`settingsOpen`).
 
 import android.content.Intent
@@ -89,11 +90,9 @@ private sealed interface Page {
     data object List : Page
     data class Job(val job: ChoiceJob) : Page
     data object Brief : Page
-    data object Tools : Page
     data object Thanks : Page
     data object Invite : Page
     data object NewAgents : Page
-    data object Accounts : Page
     data class ComputerAccounts(val station: String, val name: String) : Page
     data object Connection : Page
     data object AddComputer : Page
@@ -129,16 +128,11 @@ fun Settings(radio: Radio, close: () -> Unit) {
         when (page) {
             Page.List -> SettingsList(radio, open = { pages.add(it) }, scan = { scanning = true }, close = close)
             is Page.Job -> ChoicePage(page.job.headline) { androidx.compose.runtime.key(page.job) { ChoicePicker(radio, page.job, ChoiceMode.SETTINGS) } }
-            Page.Tools -> ChoicePage(ToolsHeadline) {
-                Text("Check the ones you use.", color = Palette.soft, fontSize = 15.sp)
-                ToolsPicker(radio, single = false)
-            }
             Page.Brief -> BriefPage(radio)
             Page.Invite -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
                 JoinShow(radio, uniffi.airband_core.Role.INVITER) { pages.removeAt(pages.lastIndex) }
             }
             Page.NewAgents -> NewAgentsSettings(radio)
-            Page.Accounts -> AccountsList(radio) { pages.add(Page.ComputerAccounts(it.station, it.name)) }
             is Page.ComputerAccounts -> ComputerAccountsPage(radio, page.station)
             Page.Connection -> ConnectionPage(radio)
             Page.AddComputer -> AddComputerPage(radio, scan = { scanning = true }, close = close)
@@ -155,11 +149,9 @@ private fun title(radio: Radio, page: Page): String = when (page) {
     Page.List -> "Settings"
     is Page.Job -> page.job.title
     Page.Brief -> "Summary instructions"
-    Page.Tools -> "Coding agents"
     Page.Thanks -> "Acknowledgments"
     Page.Invite -> Words.join.pairNew
     Page.NewAgents -> radio.desk.newAgents().title
-    Page.Accounts -> "Accounts"
     is Page.ComputerAccounts -> page.name
     Page.Connection -> "Connection"
     Page.AddComputer -> Words.join.addComputer
@@ -197,38 +189,33 @@ private fun SettingsList(radio: Radio, open: (Page) -> Unit, scan: () -> Unit, c
             NavRow("Summary instructions") { open(Page.Brief) }
         }
         Group {
-            NavRow("Coding agents", view.tools.joinToString(", ") { it.name }) { open(Page.Tools) }
-            // what a new agent airband starts is set to, for each coding tool, on all his computers
-            Line()
-            NavRow("New chats") { open(Page.NewAgents) }
-            // the accounts those agents run under, on each computer
-            if (view.paired && !view.demo) {
-                Line()
-                NavRow("Accounts") { open(Page.Accounts) }
-            }
-        }
-        Group {
             SwitchRow("Show whole messages", radio.showWhole) { radio.keepShowWhole(it) }
         }
         Footer("Messages read aloud stay short.")
-        // his computers, each with an ✕ to forget it, and the way to pair another under them
-        Heading("Computers")
+        // what every coding agent airband starts gets, on all his computers
+        Heading("Coding agents")
         Group {
             if (view.severalComputers) {
                 MainComputer(radio, view.stations, view.mainComputer)
                 Line()
             }
-            view.stations.forEach { c ->
-                ComputerRow(c, forgets = !view.demo, pick = { radio.desk.setComputerPicture(c.id, it); radio.refresh() }) { forgetting = c }
-                if (!view.demo) view.links.firstOrNull { it.computer == c.id }?.let { link ->
-                    Text(link.line, color = if (link.down) Red else Palette.soft, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp))
-                    link.toOthers.forEach { other ->
-                        Text("To " + other.to + ": " + other.line, color = if (other.down) Red else Palette.soft,
-                            fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp))
-                    }
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { open(Page.NewAgents) }.padding(start = 18.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("New chats", color = Palette.ink, fontSize = 17.sp)
+                    Text("Each tool's model, effort and mode", color = Palette.soft, fontSize = 13.sp)
                 }
-                Line()
+                Icon(Icons.Filled.ChevronRight, null, tint = Palette.soft, modifier = Modifier.size(22.dp))
             }
+            ResumeSwitch(radio, if (view.demo) emptyList() else view.stations.map { it.id }) { Line() }
+        }
+        // each computer, a box of its own: its icon and name, the accounts its coding tools use there, and the way to
+        // forget it
+        if (view.paired && !view.demo) androidx.compose.runtime.LaunchedEffect(Unit) { radio.accounts.load(false) }
+        view.stations.forEach { c ->
+            ComputerBox(radio, c, main = view.severalComputers && view.mainComputer == c.id, demo = view.demo,
+                openAccounts = { open(Page.ComputerAccounts(c.id, c.name)) }) { forgetting = c }
+        }
+        Group {
             // the ways to pair another computer (`airband pair`), on a page of their own
             ActionRow(Icons.Filled.Add, Words.join.addComputer) { open(Page.AddComputer) }
             if (view.demo) {
@@ -236,7 +223,6 @@ private fun SettingsList(radio: Radio, open: (Page) -> Unit, scan: () -> Unit, c
                 Text("Leave the demo", color = Red, fontSize = 17.sp, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { radio.leaveDemo(); close() }.padding(horizontal = 18.dp, vertical = 14.dp))
             }
         }
-        if (view.severalComputers) Footer("New chats start here.")
         // his airband apps (this one, his phones, the Mac and PC apps), and the ways to add another
         Heading(Words.join.devices)
         Group {
@@ -381,4 +367,5 @@ internal val SettingsCard = Card
 @Composable internal fun SettingsLine() = Line()
 @Composable internal fun SettingsHeading(text: String) = Heading(text)
 @Composable internal fun SettingsFooter(text: String) = Footer(text)
+@Composable internal fun SettingsSwitch(title: String, on: Boolean, set: (Boolean) -> Unit) = SwitchRow(title, on, set)
 @Composable internal fun SettingsFooter(text: androidx.compose.ui.text.AnnotatedString) = Footer(text)
