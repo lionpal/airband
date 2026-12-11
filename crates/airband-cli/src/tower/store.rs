@@ -90,6 +90,14 @@ pub(super) struct Handed {
     pub(super) failed: Vec<String>,
 }
 
+impl Handed {
+    /// The agents it was for with nothing on record of how handing it to them went: reached or not, unknown.
+    pub(super) fn untold(&self) -> impl Iterator<Item = &str> {
+        let told = |id: &str| self.failed.iter().any(|f| f == id) || self.reached.iter().any(|(r, _)| r.as_deref() == Some(id));
+        self.intended.iter().flatten().map(|(id, _)| id.as_str()).filter(move |id| !told(id))
+    }
+}
+
 /// How many of the newest messages the database keeps (`Store::prune`).
 const MESSAGES_KEPT: u32 = 5000;
 
@@ -601,13 +609,15 @@ impl Store {
                     Receipt::Done(Reply { say: "This was already answered; the answer could not be read.".into(), listen: false, came: airband_core::radio::Came::Done, ..Reply::default() })
                 }
             },
-            // A receipt with no answer: the tower stopped part way. If the words had already reached an agent,
-            // nothing is handed over again (a message arriving twice can be acted on twice), and what had been
-            // done is given back for him to be told. If who they reached cannot be read, nothing is done now:
-            // doing it again could deliver them twice.
+            // A receipt with no answer: the tower stopped part way. If the words had already reached an agent, or
+            // may have (one they were for has no outcome on record: the tower can stop after handing them over and
+            // before writing that down), nothing is handed over again (a message arriving twice can be acted on
+            // twice), and what had been done is given back for him to be told, each it may not have reached among
+            // them. Only words that reached none, each try written down as failed, are taken up again. If who they
+            // reached cannot be read, nothing is done now: doing it again could deliver them twice.
             Some(None) => match Self::handed(&db, id) {
                 Err(e) => Receipt::Unknown(e),
-                Ok(handed) if !handed.reached.is_empty() => Receipt::Interrupted(handed),
+                Ok(handed) if !handed.reached.is_empty() || handed.untold().next().is_some() => Receipt::Interrupted(handed),
                 Ok(_) => Self::take(&db, id),
             },
             None => Self::take(&db, id),
@@ -1023,10 +1033,18 @@ mod tests {
         // same utterance again: what had been done comes back by id, with who it was for
         let Receipt::Interrupted(handed) = s.begin_receipt("u2") else { panic!("taken as handed over part way") };
         assert_eq!(handed, Handed { intended: Some(both.to_vec()), reached: vec![(Some("a1".into()), "backoffice one".into())], failed: vec!["a2".into()] });
-        // one that stopped before reaching anyone is taken up again
+        // one that reached no one, each try on record as failed, is taken up again
         assert!(matches!(s.begin_receipt("u3"), Receipt::Begun));
+        s.intend("u3", &[("a2".to_string(), "shop one".to_string())]).unwrap();
         s.delivery("m2", Some("u3"), "a2", "shop one", &Err("gone".into()));
         assert!(matches!(s.begin_receipt("u3"), Receipt::Begun));
+        // one that stopped after handing it over and before writing down how that went may have reached it: it
+        // is never handed over again, and he is told it may not have
+        assert!(matches!(s.begin_receipt("u4"), Receipt::Begun));
+        s.intend("u4", &[("a2".to_string(), "shop one".to_string()), ("a3".to_string(), "shop two".to_string())]).unwrap();
+        s.delivery("m3", Some("u4"), "a2", "shop one", &Err("refused".into()));
+        let Receipt::Interrupted(handed) = s.begin_receipt("u4") else { panic!("one with no outcome on record is not handed over again") };
+        assert_eq!(handed.untold().collect::<Vec<_>>(), ["a3"]);
         let _ = std::fs::remove_file(path);
     }
 

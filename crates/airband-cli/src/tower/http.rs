@@ -579,6 +579,19 @@ pub(super) mod tests {
         req.body(axum::body::Body::from(if method == wire::Method::Get { "" } else { "{}" })).unwrap()
     }
 
+    /// A radio's token opens the radio's routes and nothing else: every route an agent or the tower's own tools
+    /// call is refused to it, whatever it asks. An agent's route can name a command for the tower to run.
+    #[tokio::test]
+    async fn a_radios_token_opens_no_route_but_the_radios() {
+        let app = app("radio-token-bounds");
+        for (name, method, path) in agent::at::ALL {
+            let mut req = as_radio(*method, path);
+            req.headers_mut().insert("authorization", "Bearer radio".parse().unwrap());
+            let res = router(app.clone()).oneshot(req).await.unwrap();
+            assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{name} ({method:?} {path}) let a radio's token in");
+        }
+    }
+
     #[tokio::test]
     async fn every_route_of_the_wire_is_served_by_its_method() {
         let app = app("every-route");

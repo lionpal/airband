@@ -624,6 +624,19 @@ impl std::fmt::Debug for Event {
 mod tests {
     use super::*;
 
+    /// The tower lets a radio's token into the radio's path and no other (`tower::http::auth`): so every route a
+    /// radio calls is under it, and no route of an agent's is. An agent's route can name a command for the tower
+    /// to run; one put under the radio's path would be open to a radio.
+    #[test]
+    fn no_route_of_an_agents_is_under_the_radios_path_and_every_radio_route_is() {
+        for (name, _, path) in at::ALL {
+            assert!(!path.starts_with(crate::radio::PATH), "{name} is an agent's route under the radio's path: {path}");
+        }
+        for (name, _, path) in crate::radio::wire::at::ALL {
+            assert!(path.starts_with(crate::radio::PATH), "{name} is a radio's route outside the radio's path: {path}");
+        }
+    }
+
     #[test]
     fn what_an_agent_may_say_is_the_agent_protocols_own_and_spelled_as_version_1_spells_it() {
         // matched whole: a value added here does not build until it is spelled here, and the radio's own values

@@ -618,24 +618,32 @@ fn answered(mut judged: Out, scene: &Scene, listed: &[Listed], marked: Option<us
     if scene.all.is_empty() {
         return Routed::Ask(Vec::new());
     }
-    // who the numbers are
-    let meant: Vec<&Listed> = judged.to.iter().filter_map(|n| judge::listed(Some(*n), listed)).collect();
+    // who the numbers are, each once: a number given twice is still one agent, and its words go to it once
+    let mut meant: Vec<&Listed> = Vec::new();
+    for l in judged.to.iter().filter_map(|n| judge::listed(Some(*n), listed)) {
+        if !meant.iter().any(|m| same(m, l)) {
+            meant.push(l);
+        }
+    }
     let here: Vec<Session> = meant.iter().filter_map(|l| if let Listed::Here(s) = l { Some((*s).clone()) } else { None }).collect();
+    // a number on no list: the model did not read the list it was given, so nothing is sent on what it said, and
+    // he is asked
+    let misread = judged.to.iter().any(|n| judge::listed(Some(*n), listed).is_none());
     // one of the agents on another computer, and none here: the radio takes it there
-    if let Some(o) = meant.iter().find_map(|l| if let Listed::Elsewhere(o) = l { Some(*o) } else { None }).filter(|_| judged.sure && here.is_empty()) {
+    if let Some(o) = meant.iter().find_map(|l| if let Listed::Elsewhere(o) = l { Some(*o) } else { None }).filter(|_| judged.sure && here.is_empty() && !misread) {
         return Routed::Elsewhere(o.clone());
     }
     // Several agents go to only when he called on them together outright: otherwise he is asked first
     let several = |to: Vec<Session>| if to.len() > 1 && !judged.outright { Routed::Group(likeliest_first(to, scene)) } else { Routed::Sure(to) };
-    if judged.sure && judged.all {
+    if judged.sure && judged.all && !misread {
         return several(scene.all.clone());
     }
-    if judged.sure && !here.is_empty() {
+    if judged.sure && !here.is_empty() && !misread {
         return several(here);
     }
     // Not sure, and nothing points away from the agent he began his words after: it is the one, rather than
     // asking him. Read as for anyone else, or as for several, he is asked as before.
-    let leaning = marked.filter(|_| !judged.not_for_marked && !judged.all).and_then(|n| judge::listed(Some(n), listed));
+    let leaning = marked.filter(|_| !judged.not_for_marked && !judged.all && !misread).and_then(|n| judge::listed(Some(n), listed));
     if let Some(m) = leaning
         && meant.iter().all(|l| same(l, m))
     {
@@ -822,6 +830,39 @@ mod tests {
         assert_eq!(listing.picked(&[3, 1, 3]), heard(vec![offer(&b, "sol-2", "6.2 Sol"), offer(&a, "gpt-6.2-sol", "6.2 Sol")]));
         assert_eq!(listing.picked(&[4]), None);
         assert_eq!(listing.picked(&[]), None);
+    }
+
+    /// What the model's numbers come to when they are odd: a number given twice is one agent, told once; a
+    /// number on no list, alone or beside one that is, sends nothing and he is asked; numbers that say two things
+    /// at once are not taken outright; and not sure, with nothing named and nothing against it, the agent he
+    /// began his words after is the one.
+    #[test]
+    fn odd_numbers_from_the_model_never_send_twice_or_on_a_misread_list() {
+        let session = |id: &str, number: &str| Session::new(airband_core::agent::Agent { id: id.into(), ..crate::adapters::agent_with("", "t") }, Callsign { project: "shop".into(), number: number.into(), named: false, with_team: false }, TeamId::new("/a"));
+        let (a, b) = (session("a", "one"), session("b", "two"));
+        let callsigns = [a.callsign.clone(), b.callsign.clone()];
+        let scene = Scene { spoken: Vec::new(), focus: None, all: vec![a.clone(), b.clone()], quiet: vec![(a.clone(), None), (b.clone(), None)], names: airband_core::routing::Names::new(&callsigns), active: HashMap::new(), began: None, recent: Vec::new() };
+        let listed = [Listed::Here(&a), Listed::Here(&b)];
+        let menus = Menus { tools: Vec::new(), models: Listing::of(&[], |m| &m.models), efforts: Listing::of(&[], |m| &m.efforts) };
+        let routed = |said: &str, marked: Option<usize>| answered(serde_json::from_str(said).unwrap(), &scene, &listed, marked, &menus, &[], false);
+        let ids = |r: &Routed| match r {
+            Routed::Sure(to) => ("sure", to.iter().map(|s| s.agent.id.clone()).collect::<Vec<_>>()),
+            Routed::Group(to) => ("group", to.iter().map(|s| s.agent.id.clone()).collect()),
+            Routed::Ask(among) => ("ask", among.iter().map(|s| s.agent.id.clone()).collect()),
+            _ => ("other", Vec::new()),
+        };
+        // the same number twice, outright: told once
+        assert_eq!(ids(&routed(r#"{"to":[2,2],"sure":true,"outright":true}"#, None)), ("sure", vec!["b".to_string()]));
+        // a number on no list: asked, even with one he began after, and even sure
+        assert_eq!(ids(&routed(r#"{"to":[7],"sure":false}"#, Some(1))).0, "ask");
+        assert_eq!(ids(&routed(r#"{"to":[7],"sure":true}"#, None)).0, "ask");
+        assert_eq!(ids(&routed(r#"{"to":[2,9],"sure":true}"#, None)).0, "ask");
+        // two agents named, not outright: he is asked which, never both told
+        assert_eq!(ids(&routed(r#"{"to":[1,2],"sure":true,"outright":false}"#, None)).0, "group");
+        // not sure, nothing named, nothing against the one he began after: it is the one
+        assert_eq!(ids(&routed(r#"{"to":[],"sure":false}"#, Some(1))), ("sure", vec!["a".to_string()]));
+        // not sure and plainly not for it: asked
+        assert_eq!(ids(&routed(r#"{"to":[],"sure":false,"not_for_marked":true}"#, Some(1))).0, "ask");
     }
 
     #[test]
