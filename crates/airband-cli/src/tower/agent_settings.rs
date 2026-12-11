@@ -85,8 +85,9 @@ fn shown(of: &Of, rows: &[RowSetting], held: Option<&[crate::hold::HeldSetting]>
         .iter()
         .filter_map(|row| {
             let said = held.and_then(|h| h.iter().find(|s| s.id == holder_key(row, launcher)));
-            // a tool that lists its settings and does not list this one does not have it now
-            if of.held && held.is_some() && launcher.is_some_and(|l| l.says_its_settings()) && said.is_none() {
+            // a tool that lists its settings and does not list this one does not have it now; one whose values the
+            // row lists itself it has however it runs (a mode it takes only as it starts, as it was started)
+            if of.held && held.is_some() && launcher.is_some_and(|l| l.says_its_settings()) && said.is_none() && row.choices.is_empty() {
                 return None;
             }
             let offers = launcher.map(|l| l.offers()).unwrap_or_default();
@@ -94,7 +95,10 @@ fn shown(of: &Of, rows: &[RowSetting], held: Option<&[crate::hold::HeldSetting]>
             // one the tower holds: what its program last said, else what it was started with, else what its tool
             // always starts with; with none of these, the tool decided, and he is told so, never "not known"
             let started = || of.started.iter().find(|(r, _)| *r == row.role).and_then(|(_, v)| v.clone());
-            let now = if of.held { said.and_then(|s| s.now.clone()).or_else(started).or_else(|| row.usual.clone()) } else { watched.iter().find(|(r, _)| *r == row.role).and_then(|(_, v)| v.clone()) };
+            // started in a value its tool takes only as it starts (Antigravity's skip permissions): that is how it
+            // runs, whatever its program says now, which knows nothing of it
+            let start_only = started().filter(|v| row.not_live.contains(v));
+            let now = if of.held { start_only.or_else(|| said.and_then(|s| s.now.clone())).or_else(started).or_else(|| row.usual.clone()) } else { watched.iter().find(|(r, _)| *r == row.role).and_then(|(_, v)| v.clone()) };
             let shown = now.as_ref().map(|n| listed.iter().find(|c| c.id == *n).map(|c| c.name.clone()).or_else(|| names.get(n).cloned()).unwrap_or_else(|| n.clone()));
             let shown = shown.or_else(|| of.held.then(|| airband_core::settings::TOOLS_OWN.to_string()));
             let choices = listed.into_iter().map(|c| SettingChoice { widest: row.widest.contains(&c.id), id: c.id, name: c.name }).collect();
@@ -303,6 +307,23 @@ mod tests {
         // a setting its launcher has no line for cannot be changed while it runs
         let no_line = shown(&agent(true, false, Some(lines_launcher(&[]))), &rows, Some(&[]), &[]);
         assert!(no_line.iter().all(|s| s.changes == Changes::Cannot { why: CannotChange::ToolCannot }));
+    }
+
+    /// A running agent whose tool says its own settings, and never says a mode it takes only as it starts
+    /// (Antigravity's skip permissions), still shows that mode, as it was started; one the row does not list
+    /// the values of, and the tool does not say, it does not have.
+    #[test]
+    fn a_mode_taken_only_at_the_start_shows_on_a_running_agent_whose_tool_does_not_say_it() {
+        let acp = config::Launcher { name: "l".into(), harness: "some-tool".into(), held: Some(config::Held::Acp { program: vec!["acp".into()], mode: None, with_mode: Default::default(), with_mode_env: Default::default() }), ..Default::default() };
+        let mut mode = row("mode", Role::Access, &["default", "skip"], &["skip"]);
+        mode.not_live = vec!["default".into(), "skip".into()];
+        let rows = [mode, row("agent", Role::Plan, &[], &[])];
+        let of = Of { started: vec![(Role::Access, Some("skip".into()))], ..agent(true, false, Some(acp)) };
+        let got = shown(&of, &rows, Some(&[]), &[]);
+        assert_eq!(got.iter().map(|s| (s.id.as_str(), s.now.as_deref())).collect::<Vec<_>>(), [("mode", Some("skip"))]);
+        // and when its program says a mode of its own, which knows nothing of the one it was started in
+        let got = shown(&of, &rows, Some(&[held_said("mode", "default")]), &[]);
+        assert_eq!(got.iter().map(|s| (s.id.as_str(), s.now.as_deref(), s.shown.as_deref())).collect::<Vec<_>>(), [("mode", Some("skip"), Some("skip"))]);
     }
 
     #[test]

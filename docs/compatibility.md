@@ -1,6 +1,6 @@
 # Updating without breaking anyone
 
-The tower (`airband`) updates itself, about once a day. The iPhone and Mac apps update when the App Store gives
+The tower (`airband`) updates itself, within minutes of a release. The iPhone and Mac apps update when the App Store gives
 them a build, and an App Store build stays on some phones for months, or for good. The Windows client updates
 when he clicks Update. So a tower, a phone and a client meet in every pairing of versions, and none of them may
 be cut off by another updating first. From the first App Store build on, every tower airband ever releases talks
@@ -100,10 +100,11 @@ app asks for that computer to be updated for that feature alone.
 `crates/airband-core/src/update.rs` holds the rules, `crates/airband-cli/src/update.rs` and
 `crates/airband-cli/src/tower/updates.rs` the rest.
 
-1. **When it looks.** Two to ten minutes after the tower starts, then about once a day (24 hours, moved up to two
-   hours either way at random), and within a minute of `airband update now`. It also looks within a minute when
-   another of his computers asks it for something it does not know (a `/v1/peer/` route it lacks): that one is
-   newer, and what it asks works only once both run it. At most once an hour.
+1. **When it looks.** Two to ten minutes after the tower starts, then every quarter hour (moved up to two minutes
+   either way at random), and within a minute of `airband update now`, so a fix reaches every computer within
+   minutes of its release. It also looks within a minute when another of his computers asks it for something it
+   does not know (a `/v1/peer/` route it lacks): that one is newer, and what it asks works only once both run it.
+   At most once in ten minutes.
 2. **What it reads.** `https://airband.dev/releases/latest.json`, which is not signed and is only a pointer:
 
        {"version": "0.9.33", "speaks": {"radio": {"oldest": 8, "newest": 9}, "agent": {"oldest": 1, "newest": 1}},
@@ -123,11 +124,10 @@ app asks for that computer to be updated for that feature alone.
    A build whose key is `unset` never updates itself, and says so. Then the new binary is run once
    (`airband version --json`) and must say its version: one that cannot start here is never put in place.
 5. **Waiting.** It is put in place only when no agent is working or waiting on his answer, no radio is on a
-   call, and nothing he said is being worked out. Until then the log says what it waits for. A call holds it
-   back for a day at most (a phone can stay on one for days, and it picks up again once the tower is back); an
-   agent waiting on his answer, for an hour; an agent at work, for four hours. An agent keeps running while the
-   tower restarts (its holder is a process apart) and its question is still there after, so a computer whose
-   agents never rest still takes a release.
+   call, and nothing he said is being worked out. Until then the log says what it waits for. A call, an agent
+   waiting on his answer and an agent at work each hold it back for ten minutes at most: an agent keeps running
+   while the tower restarts (its holder is a process apart), its question is still there after, and a call picks
+   up again once the tower is back, while a computer left on an old version is one his fixes do not reach.
 6. **Putting it in place.** Each program in `~/.airband/bin` is copied to `<name>.previous`, and the new one is
    moved into its place (on Windows the running one is renamed aside first, and removed the next time the tower
    starts). The tower then exits with code 75, and what keeps it running starts it again from the same path:

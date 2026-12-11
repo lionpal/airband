@@ -33,6 +33,12 @@ impl Radio {
         Ok(StationAccounts::from(computer, self.link.call::<at::UseAccount>(None, &Nothing {}, &airband_core::radio::UseAccount { harness, id })?))
     }
 
+    /// Whether the chats in his terminals on this computer come back after it restarts: set it with `on`, or with
+    /// nothing only read it. Blocks: call it off the main thread.
+    pub(crate) fn resume(&self, on: Option<bool>) -> Result<bool, RadioError> {
+        Ok(self.link.call::<at::Resume>(None, &Nothing {}, &airband_core::radio::ResumeChats { on })?.on)
+    }
+
     /// Put an agent in another team: one that exists, or a new one of that name. Returns what the agent is
     /// called now and the team it is in. Blocks: call it off the main thread.
     pub(crate) fn move_agent(&self, agent: String, to: airband_core::radio::TeamPick) -> Result<airband_core::radio::Moved, RadioError> {
@@ -114,6 +120,10 @@ impl Radio {
     /// Stop following an agent, or follow it again (`POST hide`).
     pub(crate) fn hide(&self, agent: String, hidden: bool) -> Result<(), RadioError> {
         self.done::<at::Hide>(&airband_core::radio::HideAgent { agent: agent.into(), hidden })
+    }
+    /// Forget agents he put away or hid, for good (`POST remove`). Blocks.
+    pub(crate) fn remove_agents(&self, agents: Vec<String>) -> Result<(), RadioError> {
+        self.done::<at::Remove>(&airband_core::radio::RemoveAgents { agents: agents.into_iter().map(Into::into).collect() })
     }
     /// The folders the coding tools on this computer have had sessions in, newest first. Blocks.
     pub(crate) fn recent(&self) -> Result<airband_core::radio::Recent, RadioError> {

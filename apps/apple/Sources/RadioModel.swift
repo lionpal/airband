@@ -37,6 +37,9 @@ import AppKit
     @Published var newAgentAsk: NewAgentAsk?
     /// The lines he opened (true) or folded (false) himself, by id: his choice stands over how a line starts.
     @Published var chosenWhole: [String: Bool] = [:]
+    /// The chats laid out whole once, by [`FeedView.chosen`]: drawn whole from then on (not published: nothing
+    /// redraws for it).
+    var laidOut: Set<String> = []
     /// He reads everything each agent wrote, not the short form, unless he closes one.
     @Published var showWhole = UserDefaults.standard.bool(forKey: "airband.show.whole") { didSet { UserDefaults.standard.set(showWhole, forKey: "airband.show.whole") } }
     @Published var pictureFiles: [String: String] = [:] // picture id → the file it was fetched into
@@ -97,7 +100,8 @@ import AppKit
     /// The account being switched to: on which computer, and which account.
     struct Switching: Equatable { let station: String; let account: String }
     @Published var switching: Switching?
-    @Published var accountsProblem: String?
+    /// Why a switch of accounts did not happen, by computer: shown on that computer's accounts only.
+    @Published var accountsProblem: [String: String] = [:]
 
     let voice = Voice()
     /// Opened once, in `init`, before anything else can ask for it; the core's own object, safe on any thread.
@@ -399,7 +403,36 @@ import AppKit
     /// All of what it wrote once the core has it; its opening until then.
     func whole(_ m: ChatMessage) -> String { if case .here(let text) = view.whole[m.id] { text } else { m.text } }
 
+    /// While his finger pulls a chat back to everyone's, what changed on his computers is kept back and shown the
+    /// moment he lets go. Every line in the chat reads the model: drawing them all again for each change, several
+    /// times a second while agents work, held up the frames the pull moved in, and the chat stuttered under his
+    /// finger. A pull lasts a moment; nothing is lost, only shown when it ends.
+    private var pulled = false
+    private var keptBack = false
+    func holdForPull(_ on: Bool) {
+        #if DEBUG
+        // development only: `-airband.devNoHold YES` draws every change during a pull, to measure it without the hold
+        if Dev.flag("devNoHold") { return }
+        #endif
+        pulled = on
+        if !on, keptBack {
+            keptBack = false
+            refresh()
+        }
+    }
+
+    #if DEBUG
+    /// Development only: a change on his computers, as `refresh` takes one, for measuring the pull (`devSwipeBusy`).
+    func devChanged() {
+        if pulled { keptBack = true } else { objectWillChange.send() }
+    }
+    #endif
+
     func refresh() {
+        if pulled {
+            keptBack = true
+            return
+        }
         #if os(iOS)
         // A desk update can hold the widget folder's lock while it saves. Give it time to release
         // that lock before suspension, including when a call keeps refreshing with the screen off.

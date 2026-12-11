@@ -133,16 +133,16 @@ fn latest_json_as_the_workflow_writes_it_reads_and_what_is_added_later_is_passed
 }
 
 #[test]
-fn the_first_look_is_soon_after_starting_and_then_about_daily() {
+fn the_first_look_is_soon_after_starting_and_then_every_quarter_hour() {
     let start = 1_000_000;
     for random in [0, 1, 299, 12345, u64::MAX] {
         let first = next_look(None, start, start, random);
         assert!((start + FIRST_LOOK.0..start + FIRST_LOOK.1).contains(&first), "{first}");
-        let checked = start - 3600;
+        let checked = start - 60;
         let next = next_look(Some(checked), start, start, random);
         assert!((checked + LOOK_EVERY - LOOK_JITTER..checked + LOOK_EVERY + LOOK_JITTER).contains(&next), "{next}");
     }
-    // a look more than a day ago is as none
+    // a look longer ago than that is as none
     assert!(next_look(Some(start - 2 * LOOK_EVERY), start, start, 0) < start + FIRST_LOOK.1);
 }
 
@@ -154,14 +154,13 @@ fn the_tower_waits_while_an_agent_works_or_asks_or_he_is_on_a_call() {
     assert_eq!(busy(&agents(&[AgentState::Asking]), false, 0, 0), Some(Busy::Asking("shop0".into())));
     assert_eq!(busy(&[], true, 0, 0), Some(Busy::OnACall));
     assert_eq!(busy(&[], false, 1, 0), Some(Busy::Answering));
-    // a call holds it back for a day at most
+    // each holds it back for ten minutes at most: an agent keeps running through the restart and a call picks up
+    // again after it, while a computer left on an old version is one his fixes do not reach
     assert_eq!(busy(&[], true, 0, CALL_WAIT_MOST - 1), Some(Busy::OnACall));
     assert_eq!(busy(&[], true, 0, CALL_WAIT_MOST), None);
-    // an agent waiting on his answer, for an hour; one at work, for four (an agent keeps running through the
-    // restart), so a computer whose agents never rest still takes a release
     assert_eq!(busy(&agents(&[AgentState::Asking]), false, 0, ASKING_WAIT_MOST - 1), Some(Busy::Asking("shop0".into())));
     assert_eq!(busy(&agents(&[AgentState::Asking]), false, 0, ASKING_WAIT_MOST), None);
-    assert_eq!(busy(&agents(&[AgentState::Asking, AgentState::Working]), false, 0, ASKING_WAIT_MOST), Some(Busy::Working("shop1".into())));
+    assert_eq!(busy(&agents(&[AgentState::Asking, AgentState::Working]), false, 0, ASKING_WAIT_MOST - 1), Some(Busy::Working("shop1".into())));
     assert_eq!(busy(&agents(&[AgentState::Working]), false, 0, WORKING_WAIT_MOST - 1), Some(Busy::Working("shop0".into())));
     assert_eq!(busy(&agents(&[AgentState::Working]), false, 0, WORKING_WAIT_MOST), None);
 }

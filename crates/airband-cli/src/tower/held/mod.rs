@@ -399,6 +399,36 @@ pub(super) async fn archive(app: &Arc<App>, id: &str, archived: bool) -> Result<
     Ok(())
 }
 
+/// He removed agents he put away or hid, for good. One the tower runs is ended first; one at work is refused.
+pub(super) async fn remove(app: &Arc<App>, ids: &[String]) -> Result<(), String> {
+    let working: Vec<String> = {
+        let inner = app.read();
+        let open = inner.open_ids();
+        ids.iter().filter(|id| inner.find(id).is_some_and(|s| s.agent.deliver == Some(Deliver::Held) && inner.kept_held(id).is_some() && inner.state_of(s, &open) == airband_core::radio::AgentState::Working)).cloned().collect()
+    };
+    if !working.is_empty() && working.len() == ids.len() {
+        return Err("It is working. Remove it once it has finished, or stop it first.".into());
+    }
+    let ids: Vec<String> = ids.iter().filter(|id| !working.contains(id)).cloned().collect();
+    let (known, held) = {
+        let mut inner = app.change();
+        let got = inner.remove_put_away(&ids);
+        inner.tell();
+        got
+    };
+    if known == 0 {
+        return Err(Say::NotRunning.said());
+    }
+    for id in &held {
+        end(app, id).await;
+        let mut inner = app.change();
+        inner.remove(id);
+        inner.tell();
+    }
+    log(format!("{known} archived or hidden removed"));
+    Ok(())
+}
+
 /// He stopped following an agent, or followed it again. Nothing about the agent changes: it is never ended, and
 /// goes on running wherever it runs; only what reaches his radio does.
 pub(super) fn hide(app: &Arc<App>, id: &str, hidden: bool) -> Result<(), String> {
@@ -895,12 +925,44 @@ mod tests {
     /// which its tool runs, says by it which agent sends a message, or the message is refused as from nobody.
     #[test]
     fn an_agent_its_holder_reports_for_is_given_its_id_for_what_it_runs() {
-        let held = airband_core::tools::Held::Acp { program: vec!["acp".into()], mode: None };
+        let held = airband_core::tools::Held::Acp { program: vec!["acp".into()], mode: None, with_mode: Default::default(), with_mode_env: Default::default() };
         let launcher = airband_core::tools::Launcher { name: "l".into(), harness: "tool".into(), held: Some(held), ..Default::default() };
         let mut cfg: config::Config = serde_json::from_str(r#"{"token":"own","radio_token":"radio"}"#).unwrap();
         cfg.launchers = [("l".to_string(), launcher)].into();
         let (run, _) = holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/a.sock"), &kept("a", "/work/shop"), true).unwrap();
         assert!(run.set.contains(&("AIRBAND_HELD_ID".into(), "a".into())), "{:?}", run.set);
+    }
+
+    /// A mode its program takes only as it starts (Antigravity's skip-permissions) is passed on its command line,
+    /// carried on in it too, and never asked of the agent through the protocol; any other is asked of it.
+    #[test]
+    fn a_mode_taken_only_at_the_start_is_given_on_the_command_line_and_never_asked_of_the_agent() {
+        let with_mode = [("skip".to_string(), vec!["--skip-asking".to_string()])].into();
+        let held = airband_core::tools::Held::Acp { program: vec!["tool".into(), "acp".into()], mode: None, with_mode, with_mode_env: Default::default() };
+        let launcher = airband_core::tools::Launcher { name: "l".into(), harness: "tool".into(), held: Some(held), ..Default::default() };
+        let mut cfg: config::Config = serde_json::from_str(r#"{"token":"own","radio_token":"radio"}"#).unwrap();
+        cfg.launchers = [("l".to_string(), launcher)].into();
+        let mut agent = kept("a", "/work/shop");
+        agent.mode = Some("skip".into());
+        for fresh in [true, false] {
+            agent.session = Some("s1".into());
+            let (run, program) = holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/a.sock"), &agent, fresh).unwrap();
+            assert_eq!(program, ["tool", "acp", "--skip-asking"]);
+            assert!(!run.words().contains(&"--mode".to_string()), "{:?}", run.words());
+        }
+        agent.mode = Some("plan".into());
+        let (run, program) = holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/a.sock"), &agent, true).unwrap();
+        assert_eq!(program, ["tool", "acp"]);
+        assert!(run.words().windows(2).any(|w| w == ["--mode", "plan"]), "{:?}", run.words());
+        // one its program takes from its environment
+        let with_mode_env = [("allow".to_string(), [("TOOL_CONFIG".to_string(), "{\"permission\":\"allow\"}".to_string())].into())].into();
+        let held = airband_core::tools::Held::Acp { program: vec!["tool".into(), "acp".into()], mode: None, with_mode: Default::default(), with_mode_env };
+        cfg.launchers.get_mut("l").unwrap().held = Some(held);
+        agent.mode = Some("allow".into());
+        let (run, program) = holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/a.sock"), &agent, true).unwrap();
+        assert_eq!(program, ["tool", "acp"]);
+        assert!(run.set.contains(&("TOOL_CONFIG".into(), "{\"permission\":\"allow\"}".into())), "{:?}", run.set);
+        assert!(!run.words().contains(&"--mode".to_string()), "{:?}", run.words());
     }
 
     #[test]

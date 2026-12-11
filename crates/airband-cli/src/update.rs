@@ -528,7 +528,7 @@ pub(crate) async fn restart_asked() {
 
 // ---- airband update ----
 
-const USAGE: &str = "  airband update [status]   whether this computer updates airband by itself, and how the last look went\n  airband update on | off\n  airband update now        look now, and update once no agent is busy";
+const USAGE: &str = "  airband update [status]   whether this computer updates airband by itself, and how the last look went\n  airband update on | off\n  airband update now        look now, and update within ten minutes";
 
 /// Asked of the tower by `airband update now`: it looks at its next minute.
 pub(crate) fn now_asked(dir: &Path) -> PathBuf {
@@ -549,7 +549,7 @@ pub(crate) fn command(args: &[String]) -> Result<(), String> {
                 cfg.updates_off = off;
                 Ok(())
             })?;
-            println!("{}", if off { "airband no longer updates itself here. Turn it back on with  airband update on" } else { "airband updates itself here: it looks once a day, and updates once no agent is busy." });
+            println!("{}", if off { "airband no longer updates itself here. Turn it back on with  airband update on" } else { "airband updates itself here: it looks every quarter hour, and updates within ten minutes of finding a release." });
             Ok(())
         }
         Some("now") => {
@@ -560,7 +560,7 @@ pub(crate) fn command(args: &[String]) -> Result<(), String> {
                 return Err(why);
             }
             airband_io::files::write_atomic(&now_asked(&dir), "").map_err(|e| e.to_string())?;
-            println!("The tower looks within a minute, and updates once no agent is busy. Its log says what it does:  {}", dir.join("airband.log").display());
+            println!("The tower looks within a minute, and updates within ten minutes. Its log says what it does:  {}", dir.join("airband.log").display());
             Ok(())
         }
         // run by the tower, apart from it, as it starts again: see the new version come up, or put the old one back
@@ -579,7 +579,7 @@ pub(crate) fn status_text(dir: &Path, off: bool, version: &str, never: Option<&s
     out += &match (off, never) {
         (true, _) => "It does not update itself here (turned off: airband update on).\n".to_string(),
         (false, Some(why)) => format!("It does not update itself here: {why}.\n"),
-        (false, None) => "It updates itself: it looks once a day and updates once no agent is busy (airband update off to stop).\n".to_string(),
+        (false, None) => "It updates itself: it looks every quarter hour and updates within ten minutes of finding a release (airband update off to stop).\n".to_string(),
     };
     if let (Some(at), Some(found)) = (s.checked_at, s.found.as_deref()) {
         out += &format!("Last looked {}: {found}\n", airband_core::clock::rfc3339(at * 1000));

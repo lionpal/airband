@@ -38,6 +38,8 @@ final class Voice: NSObject, @unchecked Sendable {
     #endif
     private var keepAlive: AVAudioPlayer?
     private var tone: AVAudioPlayer?
+    /// His media volume, 0 to 1, as last read while only playing (`set`): the beeps are as loud as it says.
+    private var mediaVolume: Float = 1
     /// `pressed`: he opened the microphone himself. Only then is his music paused; listening for his reply after
     /// something was read to him only turns it down.
     private enum Mode { case idle, speaking, listening(handsFree: Bool, pressed: Bool) }
@@ -179,6 +181,9 @@ final class Voice: NSObject, @unchecked Sendable {
         // nothing to capture: voice processing, which turns down what plays, is let go of
         if case .listening = mode {} else if !isRecording { endProcessing() }
         #if os(iOS)
+        // how loud he keeps his media, read while it is what the buttons set: recording plays on the call volume,
+        // which stays up when he has turned his media down, so the beeps follow this instead
+        if session.category == .playback { mediaVolume = session.outputVolume }
         do {
             switch mode {
             case .idle where car:
@@ -209,16 +214,21 @@ final class Voice: NSObject, @unchecked Sendable {
                 return true
             case .idle where pausedOthers:
                 // His music was paused for him to talk: once the closing beep has sounded, the audio is let go
-                // with word to the music app, which plays again, and then taken back mixing, as idle is
-                pausedOthers = false
+                // with word to the music app, which plays again, and then taken back mixing, as idle is. Until the
+                // music app has been told, it is still paused: when something of ours is said first (what he sent
+                // being read back, the next message), or the audio could not be let go, the next idle tries again
                 audio.asyncAfter(deadline: .now() + 0.7) { [weak self] in
-                    guard let self, case .idle = self.now, !self.isRecording else { return }
-                    // nothing of ours may be playing as it is let go, the silent keep-alive included: with any
-                    // sound running iOS refuses to let it go, and the music app is never told to play again
+                    guard let self, self.pausedOthers, case .idle = self.now, !self.isRecording else { return }
+                    // nothing of ours may be playing as it is let go, the silent keep-alive and the voice's engine
+                    // included: with any sound running iOS refuses to let it go, and the music app is never told
+                    // to play again
                     self.keepAlive?.stop()
                     self.tone?.stop()
+                    if !self.playing { self.playEngine.stop() }
                     if (try? self.session.setActive(false, options: .notifyOthersOnDeactivation)) == nil {
                         NSLog("airband: the audio could not be let go for the music to play again")
+                    } else {
+                        self.pausedOthers = false
                     }
                     try? self.session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
                     try? self.session.setActive(true)
@@ -812,8 +822,10 @@ final class Voice: NSObject, @unchecked Sendable {
 
     /// On the audio queue.
     private func beep(_ frequency: Double) {
+        // his media turned all the way down: no beep at all
+        guard mediaVolume > 0.01 else { return }
         tone = try? AVAudioPlayer(data: Voice.wav(frequency: frequency, seconds: 0.12))
-        tone?.volume = 0.5
+        tone?.volume = 0.5 * mediaVolume
         tone?.play()
         Thread.sleep(forTimeInterval: 0.18)
     }

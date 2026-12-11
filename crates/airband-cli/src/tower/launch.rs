@@ -313,7 +313,29 @@ pub(super) async fn launch_showing(app: &Arc<App>, place: &Place, idea: &Idea, b
     let line = config::random_hex(8);
     if launcher.held.is_some() {
         let started_with = held::New { model: model_id.clone(), effort: effort_id.clone(), mode: new.mode.clone(), set: new.set.clone(), deny: Vec::new() };
-        return match held::start(app, &named, &cwd, started_with, task, &line).await {
+        // Its id is made here, so he can be answered while a slow tool is still opening its session (Antigravity
+        // takes twenty seconds or more): the start goes on, and the agent is listed when it is there. One that
+        // fails after he was answered is in the log.
+        let id = held::new_id();
+        let starting = {
+            let (app, id, named, cwd, task, line) = (app.clone(), id.clone(), named.to_string(), cwd.clone(), task.to_string(), line.clone());
+            tokio::spawn(async move {
+                let got = held::start_as(&app, id, &named, &cwd, started_with, &task, &line).await;
+                if let Err(why) = &got {
+                    log(format!("a launch by {named} did not start: {why}"));
+                }
+                got
+            })
+        };
+        let finished = match tokio::time::timeout(ANSWER_WITHIN, starting).await {
+            Ok(Ok(got)) => got,
+            Ok(Err(_)) => Err(held::NotStarted::Told("The start was cut short.".into())),
+            Err(_) => {
+                log(format!("starting {} by {named}{with}: answered before it was there", short_id(&id)));
+                return Ok(if task.is_empty() { launching(format!("A new chat is starting in {project}{with}."), Some(id)) } else { started(Some(id), line) });
+            }
+        };
+        return match finished {
             Ok(id) if task.is_empty() => {
                 log(format!("started {} by {named}{with}, held by the tower, with nothing to do yet", short_id(&id)));
                 Ok(launching(format!("A new chat is ready in {project}{with}."), Some(id)))
@@ -323,10 +345,7 @@ pub(super) async fn launch_showing(app: &Arc<App>, place: &Place, idea: &Idea, b
                 log(format!("started {} by {named}{with}, held by the tower, with a task of {} characters", short_id(&id), task.chars().count()));
                 Ok(started(Some(id), line))
             }
-            Err(why) => {
-                log(format!("a launch by {named} did not start: {why}"));
-                Err(not_launched(not_started_why(&why), not_started(project, &why)))
-            }
+            Err(why) => Err(not_launched(not_started_why(&why), not_started(project, &why))),
         };
     }
     let stamp = now_ms() / 1000 % STAMP_WRAPS;
@@ -359,6 +378,10 @@ pub(super) async fn launch_showing(app: &Arc<App>, place: &Place, idea: &Idea, b
         }
     }
 }
+
+/// How long a start of an agent the tower runs is waited for before he is answered that it is starting: long
+/// enough that one that fails at once (a model it does not have, a folder no team can hold) is said as such.
+const ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// No agent was started: why, and the words he is told it in.
 pub(super) fn not_launched(why: NotLaunched, said: String) -> Reply {

@@ -625,6 +625,8 @@ impl Transport for DemoTower {
             .or_else(|| on::<at::Defaults>(&asked, |_, ask| Ok(self.defaults(ask))))
             // two pretend accounts for its pretend tool, one in use: what the New chat card picks from
             .or_else(|| on::<at::Accounts>(&asked, |_, _| Ok(demo_accounts())))
+            // its terminal chats do not come back after a restart unless he says so, as a new computer's
+            .or_else(|| on::<at::Resume>(&asked, |_, ask| Ok(airband_core::radio::ResumeHere { on: ask.on.unwrap_or(false) })))
             // its agents have no settings of their own tool's to change
             .or_else(|| on::<at::Settings>(&asked, |ask, _| Ok(airband_core::settings::AgentSettings { history: false, agent: ask.agent, settings: Vec::new() })))
             // everything else is something only a real computer does

@@ -1,5 +1,5 @@
-//! The tower's side of updating itself ([`crate::update`]): it looks soon after it starts and about once a day
-//! after, or when `airband update now` asks, and puts a release it took in place only once no agent is working
+//! The tower's side of updating itself ([`crate::update`]): it looks soon after it starts and every quarter
+//! hour after, or when `airband update now` asks, and puts a release it took in place only once no agent is working
 //! or waiting on his answer and no radio is on a call. It never interrupts work: it waits.
 use super::*;
 use airband_core::update as rules;
@@ -7,8 +7,8 @@ use airband_core::update as rules;
 /// How often the job wakes: to see whether it is time to look, whether he asked, and whether the agents are done.
 const TICK: Duration = Duration::from_secs(60);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-/// How seldom another computer asking for what this airband does not know makes it look early: once an hour at most.
-const NEWER_PEER_EVERY: u64 = 60 * 60;
+/// How seldom another computer asking for what this airband does not know makes it look early: once in ten minutes at most.
+const NEWER_PEER_EVERY: u64 = 10 * 60;
 
 /// Asked by [`a_peer_is_newer`]: look at the next minute.
 static PEER_NEWER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -17,7 +17,7 @@ static PEER_NEWER_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU6
 
 /// Another of his computers asked for something this airband does not know, so that one is newer: look for an
 /// update at the next minute, rather than as much as a day later, since what it asks works only once both are
-/// on it. At most once an hour. What is found is put in place as any update is, once no agent is busy.
+/// on it. At most once in ten minutes. What is found is put in place as any update is.
 pub(in crate::tower) fn a_peer_is_newer() {
     use std::sync::atomic::Ordering::Relaxed;
     let now = now_secs();
@@ -85,7 +85,7 @@ impl Job {
             self.next = now + rules::LOOK_EVERY - rules::LOOK_JITTER + random() % (2 * rules::LOOK_JITTER);
             let facts = crate::update::Facts { version: VERSION.into(), radios: reached::spoken(&cfg).unwrap_or_default() };
             match crate::update::look(dir, &crate::update::Site::new(crate::update::SITE), key, &facts) {
-                // one found again while it waits keeps its place: the wait for a call is counted from the first
+                // one found again while it waits keeps its place: the waits are counted from the first
                 Ok(Some(staged)) => {
                     let since = self.staged.as_ref().filter(|(s, _)| s.version == staged.version).map_or(now, |(_, at)| *at);
                     self.staged = Some((staged, since));
@@ -133,10 +133,10 @@ mod tests {
     use airband_core::agent::{self, Event};
 
     #[test]
-    fn a_newer_computer_makes_it_look_early_once_an_hour_at_most() {
+    fn a_newer_computer_makes_it_look_early_once_in_ten_minutes_at_most() {
         assert!(super::look_early(0, 1_000_000), "never before");
-        assert!(!super::look_early(1_000_000, 1_000_000 + 59 * 60), "within the hour");
-        assert!(super::look_early(1_000_000, 1_000_000 + 60 * 60), "an hour on");
+        assert!(!super::look_early(1_000_000, 1_000_000 + 9 * 60), "within ten minutes");
+        assert!(super::look_early(1_000_000, 1_000_000 + 10 * 60), "ten minutes on");
         assert!(!super::look_early(1_000_000, 10), "a clock set back does not make it look");
     }
 

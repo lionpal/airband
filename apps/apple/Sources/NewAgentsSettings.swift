@@ -1,15 +1,19 @@
 import SwiftUI
 
 /// Settings, New agents: what a new agent airband starts is set to, for each coding tool, on all his computers.
-/// Each setting is a menu of the tool's choices and "the tool's own" (nothing passed). A choice that lets every new
-/// agent do anything without asking is put to him first, once. Everything on the page is the core's
-/// (`Desk.newAgents`); the page asks his computers again as it opens.
+/// Each setting is a menu of the tool's choices and "the tool's own" (nothing passed), made as he picks it, the
+/// widest too. Everything on the page is the core's (`Desk.newAgents`); the page asks his computers again as it
+/// opens.
 struct NewAgentsSettings: View {
     @EnvironmentObject var model: RadioModel
     @State private var wrong: String?
+    /// Counted up when the core's page changed: it is not part of the view the app redraws for, so a pick, or his
+    /// computers answering, is drawn by this.
+    @State private var drawn = 0
 
     var body: some View {
-        // read on each redraw: the core redraws as his computers answer
+        // read on each redraw: as he picks, and as his computers answer
+        let _ = drawn
         let page = model.desk.newAgents()
         Form {
             Section {
@@ -42,17 +46,14 @@ struct NewAgentsSettings: View {
         #endif
         .navigationTitle(page.title)
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { model.fetch.async { model.desk.loadNewAgents(); DispatchQueue.main.async { model.refresh() } } }
-        .alert(page.asking?.question.title ?? "", isPresented: Binding(get: { page.asking != nil }, set: { if !$0 { model.desk.cancelNewAgentDefault(); model.refresh() } }), presenting: page.asking) { asking in
-            Button(asking.question.yes, role: .destructive) { model.desk.confirmNewAgentDefault(); model.refresh() }
-            Button("Cancel", role: .cancel) { model.desk.cancelNewAgentDefault(); model.refresh() }
-        }
+        .onAppear { model.fetch.async { model.desk.loadNewAgents(); DispatchQueue.main.async { drawn += 1; model.refresh() } } }
     }
 
     private func set(_ harness: String, _ setting: String, _ value: String?) {
         wrong = nil
         model.ask("That did not change.", { try model.desk.setNewAgentDefault(harness: harness, setting: setting, value: value) }) { _, problem in
             wrong = problem
+            drawn += 1
             model.refresh()
         }
     }

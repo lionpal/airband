@@ -105,17 +105,54 @@ pub(crate) fn read(screen: &Screen) -> Result<Vec<String>, String> {
     Ok(String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect())
 }
 
-/// Move from the choice picked now (`from`) to the one he chose (`to`), and press Enter.
-pub(crate) fn pick(screen: &Screen, from: usize, to: usize) -> Result<(), String> {
-    let (key, times) = if to >= from { ("Down", to - from) } else { ("Up", from - to) };
+/// Where the pointer is now in the menu he was shown, when these lines still show it: the same question and the
+/// same choices in the same order, as the last menu on them. None when the screen has moved on: the menu answered
+/// at the computer, another one put up in its place, or none at all.
+pub(crate) fn still_shows(shown: &Menu, lines: &[String]) -> Option<usize> {
+    menu_in(lines).filter(|now| now.question == shown.question && now.options == shown.options).map(|now| now.at)
+}
+
+/// How long the pointer is waited for to show on his choice after the arrows are pressed, in looks a tenth of a
+/// second apart.
+const POINTER_LOOKS: usize = 30;
+
+/// His choice `to` in the menu he was shown, made on the screen if it still shows that menu: read again first, the
+/// pointer moved from where it is now, and Enter pressed only once the screen shows the pointer on his choice. False,
+/// with no Enter pressed, when the screen has moved on ([`still_shows`]); Err, with no Enter pressed, when the
+/// pointer never showed on his choice (a tool that does not take the arrows as they were pressed).
+pub(crate) fn pick_if_shown(screen: &Screen, shown: &Menu, to: usize) -> Result<bool, String> {
+    let Some(at) = still_shows(shown, &read(screen)?) else { return Ok(false) };
+    if at != to {
+        let (key, times) = if to > at { ("Down", to - at) } else { ("Up", at - to) };
+        press(screen, key, times)?;
+        let mut on = false;
+        for _ in 0..POINTER_LOOKS {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            match still_shows(shown, &read(screen)?) {
+                Some(now) if now == to => {
+                    on = true;
+                    break;
+                }
+                Some(_) => {}
+                None => return Ok(false),
+            }
+        }
+        if !on {
+            return Err("the pointer did not move to the choice picked, so Enter was not pressed".into());
+        }
+    }
+    press(screen, "Enter", 1).map(|()| true)
+}
+
+/// Press a key (`Up`, `Down` or `Enter`) so many times on a screen.
+pub(crate) fn press(screen: &Screen, key: &str, times: usize) -> Result<(), String> {
     let status = match screen {
         Screen::Tmux(pane) => {
             let mut keys = vec!["send-keys".to_string(), "-t".into(), pane.clone()];
             keys.extend(std::iter::repeat_n(key.to_string(), times));
-            keys.push("Enter".into());
             airband_io::child::command("tmux").args(&keys).status()
         }
-        Screen::Console(pid) => helper().args(["pick", &pid.to_string(), key, &times.to_string()]).status(),
+        Screen::Console(pid) => helper().args(["press", &pid.to_string(), key, &times.to_string()]).status(),
     }
     .map_err(|e| e.to_string())?;
     if status.success() { Ok(()) } else { Err(format!("pressing the keys stopped with an error ({status})")) }
@@ -128,22 +165,21 @@ fn helper() -> std::process::Command {
     cmd
 }
 
-/// `airband screen read <pid>`: print what the console of that process shows. `airband screen pick <pid>
-/// <Up|Down> <times>`: press that arrow so many times there, then Enter. Run by the tower, on Windows.
+/// `airband screen read <pid>`: print what the console of that process shows. `airband screen press <pid>
+/// <Up|Down|Enter> <times>`: press that key so many times there. Run by the tower, on Windows.
 pub(crate) fn command(args: &[String]) -> Result<(), String> {
     let pid = |s: Option<&String>| s.and_then(|p| p.parse::<u32>().ok()).ok_or("which process? airband screen read <pid>");
     match args.first().map(String::as_str) {
         Some("read") => console::read(pid(args.get(1))?).map(|lines| lines.iter().for_each(|l| println!("{l}"))),
-        Some("pick") => {
-            let down = match args.get(2).map(String::as_str) {
-                Some("Down") => true,
-                Some("Up") => false,
-                _ => return Err("Up or Down?".into()),
+        Some("press") => {
+            let key = match args.get(2).map(String::as_str) {
+                Some(k @ ("Up" | "Down" | "Enter")) => k,
+                _ => return Err("Up, Down or Enter?".into()),
             };
             let times = args.get(3).and_then(|t| t.parse::<usize>().ok()).ok_or("how many times?")?;
-            console::pick(pid(args.get(1))?, down, times)
+            console::press(pid(args.get(1))?, key, times)
         }
-        _ => Err("airband screen read <pid> | pick <pid> <Up|Down> <times>".into()),
+        _ => Err("airband screen read <pid> | press <pid> <Up|Down|Enter> <times>".into()),
     }
 }
 
@@ -152,7 +188,7 @@ mod console {
     pub(super) fn read(_: u32) -> Result<Vec<String>, String> {
         Err("a console is read only on Windows".into())
     }
-    pub(super) fn pick(_: u32, _: bool, _: usize) -> Result<(), String> {
+    pub(super) fn press(_: u32, _: &str, _: usize) -> Result<(), String> {
         Err("a console is reached only on Windows".into())
     }
 }
@@ -163,7 +199,7 @@ mod console {
 mod console {
     use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
-    use windows_sys::Win32::System::Console::{AttachConsole, CONSOLE_SCREEN_BUFFER_INFO, COORD, ENHANCED_KEY, FreeConsole, GetConsoleScreenBufferInfo, INPUT_RECORD, INPUT_RECORD_0, KEY_EVENT, KEY_EVENT_RECORD, KEY_EVENT_RECORD_0, ReadConsoleOutputCharacterW, WriteConsoleInputW};
+    use windows_sys::Win32::System::Console::{AttachConsole, CONSOLE_SCREEN_BUFFER_INFO, COORD, ENABLE_VIRTUAL_TERMINAL_INPUT, ENHANCED_KEY, FreeConsole, GetConsoleMode, GetConsoleScreenBufferInfo, INPUT_RECORD, INPUT_RECORD_0, KEY_EVENT, KEY_EVENT_RECORD, KEY_EVENT_RECORD_0, ReadConsoleOutputCharacterW, WriteConsoleInputW};
 
     /// This process attached to the console of `pid`, and one of that console's buffers opened.
     struct Opened(HANDLE);
@@ -225,11 +261,24 @@ mod console {
         [one(true), one(false)]
     }
 
-    pub(super) fn pick(pid: u32, down: bool, times: usize) -> Result<(), String> {
+    /// A key pressed so many times in the console's input. A tool that reads its console as a terminal does
+    /// (`ENABLE_VIRTUAL_TERMINAL_INPUT`, as Claude Code does) takes only the characters typed, so there an arrow
+    /// goes as the characters a terminal sends for it (ESC [ A or B); elsewhere as the arrow key itself.
+    pub(super) fn press(pid: u32, which: &str, times: usize) -> Result<(), String> {
         let input = opened(pid, "CONIN$")?;
-        let arrow = if down { key(0x28, 0x50, 0, true) } else { key(0x26, 0x48, 0, true) };
-        let mut keys: Vec<INPUT_RECORD> = std::iter::repeat_n(arrow, times).flatten().collect();
-        keys.extend(key(0x0D, 0x1C, u16::from(b'\r'), false));
+        let mut mode = 0u32;
+        // SAFETY: input is an open console input buffer, mode is this call's to fill
+        let as_terminal = unsafe { GetConsoleMode(input.0, &mut mode) } != 0 && mode & ENABLE_VIRTUAL_TERMINAL_INPUT != 0;
+        let typed = |text: &[u8]| text.iter().flat_map(|&c| key(0, 0, u16::from(c), false)).collect::<Vec<_>>();
+        let one: Vec<INPUT_RECORD> = match (which, as_terminal) {
+            ("Enter", _) => key(0x0D, 0x1C, u16::from(b'\r'), false).to_vec(),
+            ("Down", true) => typed(b"\x1b[B"),
+            ("Up", true) => typed(b"\x1b[A"),
+            ("Down", false) => key(0x28, 0x50, 0, true).to_vec(),
+            ("Up", false) => key(0x26, 0x48, 0, true).to_vec(),
+            _ => return Err(format!("no key called {which}")),
+        };
+        let keys: Vec<INPUT_RECORD> = std::iter::repeat_n(one, times).flatten().collect();
         let mut put = 0u32;
         // SAFETY: keys holds keys.len() records, which is how many are written
         if unsafe { WriteConsoleInputW(input.0, keys.as_ptr(), keys.len() as u32, &mut put) } == 0 {
@@ -284,6 +333,18 @@ mod tests {
         assert!(menu_in(&lines("nothing here")).is_none());
     }
 
+    /// His answer is made only on the menu he was shown: the pointer is found where it is now, and a screen that
+    /// has moved on (another question, other choices, or none) takes no keys.
+    #[test]
+    fn a_choice_is_made_only_on_the_menu_he_was_shown_from_where_its_pointer_is_now() {
+        let shown = menu_in(&lines("Continue?\n❯ 1. Yes\n  2. No, exit\n")).unwrap();
+        assert_eq!(still_shows(&shown, &lines("Continue?\n  1. Yes\n❯ 2. No, exit\n")), Some(1), "moved at the computer");
+        assert_eq!(still_shows(&shown, &lines("Continue?\n❯ 1. Yes\n  2. No, exit\n")), Some(0));
+        assert_eq!(still_shows(&shown, &lines("Delete the folder?\n❯ 1. Yes\n  2. No, exit\n")), None, "another question");
+        assert_eq!(still_shows(&shown, &lines("Continue?\n❯ 1. Yes\n  2. Yes, always\n  3. No\n")), None, "other choices");
+        assert_eq!(still_shows(&shown, &lines("> working on it\n")), None, "answered at the computer");
+    }
+
     /// A menu in a real tmux pane, of a server of the test's own: read off its screen, and his choice picked by
     /// moving to it and pressing Enter. Left out where tmux is not installed.
     #[cfg(unix)]
@@ -301,8 +362,31 @@ mod tests {
         }
         let menu = menu.expect("the menu on its screen");
         assert_eq!((menu.question.as_str(), menu.options.len(), menu.at), ("You have hit your limit", 3, 0));
-        pick(&screen, menu.at, 1).unwrap();
+        // an answer to a menu it no longer shows presses nothing: the pointer is still on the first choice below
+        let other = Menu { question: "Delete the folder?".into(), ..menu.clone() };
+        assert!(!pick_if_shown(&screen, &other, 2).unwrap());
+        assert!(pick_if_shown(&screen, &menu, 1).unwrap());
         assert_eq!(pane.picked().as_deref(), Some("Switch to extra usage"));
+    }
+
+    /// A menu that does not move with the arrows is never answered with Enter: the pointer is waited for on his
+    /// choice, and it never shows there. Left out where tmux is not installed.
+    #[cfg(unix)]
+    #[test]
+    fn enter_is_pressed_only_once_the_pointer_shows_on_his_choice() {
+        let Some(pane) = tmux_menu::Pane::deaf("deaf") else { return };
+        let screen = Screen::Tmux(pane.name.clone());
+        let mut menu = None;
+        for _ in 0..50 {
+            menu = read(&screen).ok().and_then(|l| menu_in(&l));
+            if menu.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let menu = menu.expect("the menu on its screen");
+        assert!(pick_if_shown(&screen, &menu, 2).is_err());
+        assert_eq!(still_shows(&menu, &read(&screen).unwrap()), Some(0), "still open, on the choice it was on");
     }
 
     /// An agent the tower runs has no screen; one in a tmux pane has that pane.
@@ -331,6 +415,15 @@ pub(crate) mod tmux_menu {
     impl Pane {
         /// Started, or nothing where tmux or python3 is not installed.
         pub(crate) fn start(name: &str) -> Option<Pane> {
+            Pane::started(name, true)
+        }
+
+        /// One whose menu does not move with the arrows, as a tool that does not take them as they were pressed.
+        pub(crate) fn deaf(name: &str) -> Option<Pane> {
+            Pane::started(name, false)
+        }
+
+        fn started(name: &str, arrows: bool) -> Option<Pane> {
             if airband_io::child::command("tmux").arg("-V").output().is_err() || airband_io::child::command("python3").arg("-V").output().is_err() {
                 return None;
             }
@@ -345,9 +438,10 @@ pub(crate) mod tmux_menu {
                 std::env::set_var("TMUX_TMPDIR", &dir);
             }
             let script = format!(
-                "import sys,tty\nopts=['Stop and wait','Switch to extra usage','Upgrade']\nat=0\n\
+                "import sys,tty\narrows={}\nopts=['Stop and wait','Switch to extra usage','Upgrade']\nat=0\n\
 def draw():\n print('\\x1b[2J\\x1b[H', end='')\n print('You have hit your limit')\n for i,o in enumerate(opts): print(('> ' if i==at else '  ')+str(i+1)+'. '+o)\n sys.stdout.flush()\n\
-tty.setraw(0)\ndraw()\nwhile True:\n c=sys.stdin.read(1)\n if c=='\\x1b':\n  sys.stdin.read(1); d=sys.stdin.read(1)\n  at=min(at+1,2) if d=='B' else max(at-1,0)\n  draw()\n elif c in '\\r\\n':\n  open({:?},'w').write(opts[at]); break\n",
+tty.setraw(0)\ndraw()\nwhile True:\n c=sys.stdin.read(1)\n if c=='\\x1b':\n  sys.stdin.read(1); d=sys.stdin.read(1)\n  if arrows: at=min(at+1,2) if d=='B' else max(at-1,0)\n  draw()\n elif c in '\\r\\n':\n  open({:?},'w').write(opts[at]); break\n",
+                if arrows { "True" } else { "False" },
                 dir.join("picked").display().to_string()
             );
             airband_io::files::write_atomic(&dir.join("menu.py"), script.as_bytes()).unwrap();

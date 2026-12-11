@@ -181,7 +181,7 @@ pub(super) fn open_in(claude: &std::path::Path, running: &Running) -> Option<cra
                 title: named_by_him(v),
                 pid: Some(pid),
                 deliver: Some(super::inbox(socket, token, claude)),
-                meta: transcript.map(|t| serde_json::Map::from_iter([("transcript".to_string(), Value::String(t))])).unwrap_or_default(),
+                meta: [("transcript", transcript), (airband_core::agent::MADE_TITLE, made_by_it(v))].into_iter().filter_map(|(k, t)| Some((k.to_string(), Value::String(t?)))).collect(),
                 id,
             },
             idle: v["status"] == "idle",

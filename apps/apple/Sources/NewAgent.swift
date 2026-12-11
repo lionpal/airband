@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The New chat card: which computer, which of its coding tools (each as the account it uses there now), the
-/// folder it works in, and its settings, each a row that slides to its choices. Agent Builder's card picks a coding tool. Opened from a team, everything starts as that team has it; nothing starts until
+/// The New chat card: which computer and which of its coding tools (each as the account it uses there now), as
+/// tiles on the card itself, two to a row, one picked from the start; then the folder it works in and its
+/// settings, rows that slide to their choices. Agent Builder's card picks a coding tool. Opened from a team, everything starts as that team has it; nothing starts until
 /// he presses Start.
 struct NewAgentSheet: View {
     /// How many recent folders are offered.
@@ -38,7 +39,6 @@ struct NewAgentSheet: View {
     /// The tool's settings for a new agent, with his defaults chosen, and what he changed of them (setting → choice).
     @State private var settings: [DeskSetting] = []
     @State private var picks: [String: String] = [:]
-    @State private var asking: (setting: String, choice: DeskSettingChoice, ask: DeskConfirm)?
     @State private var starting = false
     /// Started: the team it was started in, by room id, and every agent there was before, by id. The card
     /// stays, starting, until the new one shows up, and then opens its chat.
@@ -90,24 +90,37 @@ struct NewAgentSheet: View {
                             .listRowBackground(Palette.card)
                     }
                 }
-                if !helper || customizing {
-                Section {
-                    link(.computer, "Computer", value: model.view.stations.first { $0.id == computer }?.name, id: "new-agent-computer")
-                    if helper {
-                        if !tools.isEmpty { link(.tool, "Coding agent", value: tools.first { $0.id == tool }?.name, id: "new-agent-tool") }
-                    } else {
-                        NavigationLink(value: Step.account) {
-                            if let picked { ChatStartRow(start: picked, chosen: false) } else {
-                                HStack {
-                                    Text("Coding agent").foregroundStyle(Palette.ink)
-                                    Spacer(minLength: 12)
-                                    if startsLoading { ProgressView().controlSize(.small) } else { Text("Choose").foregroundStyle(Palette.quiet) }
+                if !helper {
+                    tiles("Computer", id: "new-agent-computers") {
+                        ForEach(model.view.stations, id: \.id) { s in
+                            PickTile(chosen: s.id == computer, id: "new-agent-computer-\(s.id)", tap: { pickComputer(s.id) }) {
+                                RadioModel.glyph(s.picture).image.frame(width: 20, height: 20).foregroundStyle(Palette.ink)
+                            } words: {
+                                Text(s.name).foregroundStyle(Palette.ink).lineLimit(2)
+                            }
+                        }
+                    }
+                    tiles("Coding agent", id: "new-agent-accounts", loading: startsLoading && starts.isEmpty) {
+                        ForEach(starts, id: \.id) { s in
+                            PickTile(chosen: s.id == startPicked, id: "new-agent-start-\(s.tool)", tap: { pickStart(s.id) }) {
+                                ToolMark(tool: s.tool, size: 20)
+                            } words: {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(s.toolName).foregroundStyle(Palette.ink).lineLimit(1)
+                                    Text(s.label.isEmpty ? "No account in use" : s.label).font(.footnote)
+                                        .foregroundStyle(s.label.isEmpty ? Palette.quiet : Palette.soft).lineLimit(1).truncationMode(.middle)
                                 }
                             }
                         }
-                        .listRowBackground(Palette.card)
-                        .accessibilityIdentifier("new-agent-account").accessibilityValue(picked.map(Self.called) ?? "")
                     }
+                    if starts.isEmpty && !startsLoading && !computer.isEmpty {
+                        Section { Text("This computer has no coding agents airband can start.").foregroundStyle(Palette.quiet).listRowBackground(Palette.card) }
+                    }
+                }
+                if !helper || customizing {
+                Section {
+                    if helper { link(.computer, "Computer", value: model.view.stations.first { $0.id == computer }?.name, id: "new-agent-computer") }
+                    if helper, !tools.isEmpty { link(.tool, "Coding agent", value: tools.first { $0.id == tool }?.name, id: "new-agent-tool") }
                     if !helper { link(.folder, "Folder", value: folderShown, id: "new-agent-folder", loading: loading && place == nil && !inTeam) }
                     if let place, !place.team {
                         HStack {
@@ -148,9 +161,6 @@ struct NewAgentSheet: View {
         .onChange(of: model.view.stations) { _, _ in if computer.isEmpty { fill() } }
         .onChange(of: model.view.rooms) { _, _ in arrived() }
         .onChange(of: model.view.tools) { _, _ in if helper && tool.isEmpty { tool = firstTool; loadSettings() } }
-        .confirmationDialog(asking?.ask.title ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), titleVisibility: .visible) {
-            if let asking { Button(asking.ask.yes) { picks[asking.setting] = asking.choice.id; path = [] } }
-        }
     }
 
     // MARK: The card's rows
@@ -212,14 +222,7 @@ struct NewAgentSheet: View {
     @ViewBuilder private func page(_ step: Step) -> some View {
         switch step {
         case .computer:
-            choices("Computer", model.view.stations.map { Choice(id: $0.id, name: $0.name, glyph: RadioModel.glyph($0.picture)) }, chosen: computer) { pick in
-                guard pick != computer else { return }
-                computer = pick
-                (recent, projects, projectsShown) = ([], "", "")
-                if helper { loadSettings() } else { loadStarts() }
-                (place, name) = (nil, "")
-                load()
-            }
+            choices("Computer", model.view.stations.map { Choice(id: $0.id, name: $0.name, glyph: RadioModel.glyph($0.picture)) }, chosen: computer, pick: pickComputer)
         case .tool:
             choices("Coding agent", tools.map { Choice(id: $0.id, name: $0.name, asset: Marks.tool($0.id)) }, chosen: tool) { pick in
                 guard pick != tool else { return }
@@ -241,8 +244,33 @@ struct NewAgentSheet: View {
             if let s = settings.first(where: { $0.id == id }) {
                 let now = picks[s.id] ?? s.choices.first(where: \.chosen)?.id ?? ""
                 choices(s.name, s.choices.map { Choice(id: $0.id, name: $0.name) }, chosen: now) { pick in
-                    if let c = s.choices.first(where: { $0.id == pick }), let ask = c.asksFirst, pick != now { asking = (s.id, c, ask) } else { picks[s.id] = pick }
+                    picks[s.id] = pick
                 }
+            }
+        }
+    }
+
+    /// Pick the computer: its tools and folders are asked for again, and the folder chosen on another is let go.
+    private func pickComputer(_ pick: String) {
+        guard pick != computer else { return }
+        computer = pick
+        (recent, projects, projectsShown) = ([], "", "")
+        if helper { loadSettings() } else { loadStarts() }
+        (place, name) = (nil, "")
+        load()
+    }
+
+    /// A few things to pick as tiles, two to a row, under their title.
+    private func tiles<Content: View>(_ title: String, id: String, loading: Bool = false, @ViewBuilder content: () -> Content) -> some View {
+        Section {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) { content() }
+                // the list rounds each section's corners: kept clear of them, so a picked tile's edge is not cut
+                .padding(6).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                .accessibilityElement(children: .contain).accessibilityIdentifier(id)
+        } header: {
+            HStack(spacing: 8) {
+                Text(title)
+                if loading { ProgressView().controlSize(.mini) }
             }
         }
     }
@@ -262,7 +290,7 @@ struct NewAgentSheet: View {
                 ForEach(all, id: \.id) { c in
                     Button {
                         pick(c.id)
-                        if asking == nil { path = [] }
+                        path = []
                     } label: {
                         HStack(spacing: 12) {
                             if let glyph = c.glyph { glyph.image.frame(width: 22) }
@@ -491,9 +519,12 @@ struct NewAgentSheet: View {
         guard let picked else { return }
         let destination = computer
         let before = Set(model.view.rooms.flatMap(\.members).map(\.id))
+        // looked for from the tap on: a computer slow to answer (Antigravity takes twenty seconds or more to open
+        // its session) lists the agent before the call returns, and its chat opens as soon as it is there
+        waiting = (room ?? "", destination, before)
         if inTeam, let room {
             model.startChat(in: room, on: destination, start: picked, settings: picks) { problem in
-                if let problem { (starting, wrong) = (false, problem) } else { wait(in: room, on: destination, before) }
+                if let problem { (starting, wrong, waiting) = (false, problem, nil) } else { wait(in: room, on: destination, before) }
             }
             return
         }
@@ -503,7 +534,7 @@ struct NewAgentSheet: View {
                 model.openMade()
                 wait(in: made, on: destination, before)
             } else {
-                (starting, wrong) = (false, problem)
+                (starting, wrong, waiting) = (false, problem, nil)
             }
         }
     }
@@ -623,6 +654,46 @@ struct FolderWalk: View {
 
 /// One coding tool a new chat can start with, as the card and its list show it: the tool's mark, its name and
 /// who makes it, and under them the account it uses on that computer now.
+/// A coding tool's mark, or a terminal for one airband has none of.
+struct ToolMark: View {
+    let tool: String
+    var size: CGFloat = 26
+
+    var body: some View {
+        Group {
+            if UIImage(named: Marks.tool(tool)) != nil { Image(Marks.tool(tool)).resizable().scaledToFit() } else { Image(systemName: "terminal").resizable().scaledToFit().padding(2) }
+        }
+        .frame(width: size, height: size).foregroundStyle(Palette.ink)
+    }
+}
+
+/// One thing to pick on the card, as a tile: its mark beside its words, edged in the signal colour when picked.
+struct PickTile<Mark: View, Words: View>: View {
+    let chosen: Bool
+    let id: String
+    let tap: () -> Void
+    @ViewBuilder let mark: () -> Mark
+    @ViewBuilder let words: () -> Words
+
+    var body: some View {
+        Button(action: tap) {
+            HStack(spacing: 10) {
+                mark()
+                words().font(.subheadline)
+            }
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .background(Palette.card, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(chosen ? Palette.signal : Color.clear, lineWidth: 2))
+            .contentShape(RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(id)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .animation(.easeOut(duration: 0.12), value: chosen)
+    }
+}
+
 struct ChatStartRow: View {
     let start: DeskChatStart
     /// Ticked: the one picked, in the list.

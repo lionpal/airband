@@ -5,7 +5,8 @@ import SwiftUI
 
 /// Who said a message, as the small line above it. Tap it to see only that agent.
 private struct Speaker: View {
-    @EnvironmentObject var model: RadioModel
+    /// Read for what a tap does and for its spoken name, never watched: the line draws again only as it changes.
+    private var model: RadioModel { RadioModel.shared }
     let m: ChatMessage
 
     var body: some View {
@@ -53,17 +54,40 @@ private struct Speaker: View {
 }
 /// Something an agent reported: who, one line, and any pictures and links that came with it. Tap it to answer
 /// that agent and to see everything it wrote.
-struct Report: View {
-    @EnvironmentObject var model: RadioModel
+struct Report: View, Equatable {
+    /// What it does when tapped, never watched: everything it shows comes in below, so a change elsewhere in the
+    /// chat does not draw it again (`FeedRows`, `RowLook`).
+    private var model: RadioModel { RadioModel.shared }
     let m: ChatMessage
+    /// It is the message he is answering.
+    let picked: Bool
     /// He opened or folded this one himself: that stands, however it would start, as long as the app runs.
-    private var chosen: Bool? { model.chosenWhole[m.id] }
-    private var picked: Bool { model.picked == m.id }
+    let chosen: Bool?
+    /// He reads everything, not the short forms.
+    let showWhole: Bool
+    /// All of what it wrote, as far as it has come.
+    let full: DeskWhole?
+    /// The computers', teams' and pictures' state its head draws from.
+    let look: RowLook
+
+    init(m: ChatMessage, picked: Bool, chosen: Bool?, showWhole: Bool, full: DeskWhole?, look: RowLook) {
+        (self.m, self.picked, self.chosen, self.showWhole, self.full, self.look) = (m, picked, chosen, showWhole, full, look)
+    }
+    /// A line drawn from the model as it is now: for the few places outside the chat that show one.
+    @MainActor init(m: ChatMessage) {
+        let model = RadioModel.shared
+        self.init(m: m, picked: model.picked == m.id, chosen: model.chosenWhole[m.id], showWhole: model.showWhole, full: model.view.whole[m.id], look: RowLook(model))
+    }
+
+    nonisolated static func == (a: Report, b: Report) -> Bool {
+        a.m == b.m && a.picked == b.picked && a.chosen == b.chosen && a.showWhole == b.showWhole && a.full == b.full && a.look == b.look
+    }
+    private var wholeText: String { if case .here(let text) = full { text } else { m.text } }
     /// Showing everything it wrote, and not the short form: his own choice for it, else how the core says it
     /// starts, else whether he reads everything.
     /// A request for leave that is over is worth a glance, however long its command, even when he reads
     /// everything: its first lines, and the button beside them for the rest.
-    private var whole: Bool { chosen ?? (m.permission ? false : m.starts == .open || model.showWhole) }
+    private var whole: Bool { chosen ?? (m.permission ? false : m.starts == .open || showWhole) }
     /// No model could shorten it, so its line is all it wrote, on one line: a long one, or one laid out in
     /// paragraphs, lists or code (`long`), is cut to a few lines all the same, unless he reads everything, and
     /// the button beside it opens all of it as it was laid out.
@@ -92,7 +116,7 @@ struct Report: View {
                         // a call it asked leave to make, answered: the call itself, never its input as JSON
                         CallCard(m: m, call: call)
                     } else {
-                        Prose(text: whole ? model.whole(m) : m.text, plain: !whole).rewritten(whole ? "" : m.text)
+                        Prose(text: whole ? wholeText : m.text, plain: !whole).rewritten(whole ? "" : m.text)
                             .lineLimit(cut ? 5 : nil)
                     }
                 }
@@ -100,15 +124,18 @@ struct Report: View {
                 .accessibilityHint(m.peer != nil ? "See the whole conversation" : picked ? "Stop answering this one" : "Answer this agent: what you say or type next goes to it")
                 if m.long || unshortened {
                     Button {
-                        model.chosenWhole[m.id] = !whole
-                        if whole { model.loadFull(m) }
+                        // `whole` is this row's as it was drawn: the tap opens it when it was closed
+                        let opening = !whole
+                        model.chosenWhole[m.id] = opening
+                        if opening { model.loadFull(m) }
                     } label: {
                         // while all of it is on its way, the button says so in its own place
                         ZStack {
-                            if whole, case .loading = model.view.whole[m.id] {
+                            if whole, case .loading = full {
                                 ProgressView().controlSize(.mini).tint(Palette.quiet)
                             } else {
-                                Image(systemName: whole ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.quiet)
+                                // the same mark as a question's way to see more: arrows out to open it whole, in to close it
+                                Image(systemName: whole ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.quiet)
                             }
                         }
                         .frame(width: 30, height: 30).background(Palette.field, in: Circle())
@@ -118,9 +145,9 @@ struct Report: View {
             }
             // when he reads everything by default, the whole of it is fetched as the line comes on screen
             .onAppear { if whole { model.loadFull(m) } }
-            .onChange(of: model.showWhole) { _, _ in if whole { model.loadFull(m) } }
+            .onChange(of: showWhole) { _, _ in if whole { model.loadFull(m) } }
             // all of it could not be had: why, and another try
-            if whole, case .failed(let why) = model.view.whole[m.id] {
+            if whole, case .failed(let why) = full {
                 HStack(spacing: 10) {
                     Text("Couldn\u{2019}t load the full reply. \(why)").font(.system(size: 13)).foregroundStyle(Palette.ask)
                     Button("Try again") { model.loadFull(m) }.font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.ink).buttonStyle(.plain)
@@ -143,7 +170,7 @@ struct Report: View {
 /// What a long press on something an agent said offers: its words to copy and, for one that was not read
 /// aloud while he was listening, why.
 private struct LineMenu: View {
-    @EnvironmentObject var model: RadioModel
+    private var model: RadioModel { RadioModel.shared }
     let m: ChatMessage
 
     var body: some View {
@@ -167,7 +194,7 @@ private struct LineMenu: View {
 }
 /// Delete a line from his chat on this phone: his computers keep it (`Desk.deleteLine`).
 struct DeleteLine: View {
-    @EnvironmentObject var model: RadioModel
+    private var model: RadioModel { RadioModel.shared }
     let m: ChatMessage
     var body: some View {
         Button(role: .destructive) { model.deleteLine(m.id) } label: { Label("Delete", systemImage: "trash") }
@@ -268,7 +295,7 @@ struct Question: View {
                 // with a gap between, so one is not hit for the other
                 HStack(spacing: 6) {
                     Button { showContext = true } label: {
-                        RoundIcon("info", side: 28, glyph: 13, weight: .bold).foregroundStyle(Palette.soft)
+                        RoundIcon("arrow.up.left.and.arrow.down.right", side: 28, glyph: 12, weight: .bold).foregroundStyle(Palette.soft)
                             .frame(width: 38, height: 44)
                     }
                     .buttonStyle(.plain).accessibilityLabel("More about this question").tip("More about this question")
@@ -294,11 +321,22 @@ struct Question: View {
     }
 }
 /// Something he said: on the right, with who it went to.
-struct Mine: View {
-    @EnvironmentObject var model: RadioModel
+struct Mine: View, Equatable {
+    /// What it does when tapped, never watched: what it shows comes in below (`FeedRows`).
+    private var model: RadioModel { RadioModel.shared }
     let m: ChatMessage
     /// It follows another of his to the same agents: drawn close under it, without saying again whom it is to.
     var follows = false
+    /// How it is getting there, when it is the newest he sent: nothing for any other.
+    var delivery: DeskLatest? = nil
+    /// All of what he said, as far as it has come back.
+    var fullText: DeskWhole? = nil
+    var look = RowLook()
+
+    nonisolated static func == (a: Mine, b: Mine) -> Bool {
+        a.m == b.m && a.follows == b.follows && a.delivery == b.delivery && a.fullText == b.fullText && a.look == b.look
+    }
+    private var wholeText: String { if case .here(let text) = fullText { text } else { m.text } }
     /// A long one shows its first lines; a tap opens it whole, in place, and another closes it.
     @State private var whole = false
     /// Its words take more than the lines shown.
@@ -308,6 +346,9 @@ struct Mine: View {
     private var long: Bool { m.long || cut }
 
     var body: some View {
+        #if DEBUG && os(iOS)
+        let _ = DevFrames.body("mine")
+        #endif
         VStack(alignment: .trailing, spacing: 3) {
             if follows {
                 EmptyView()
@@ -358,7 +399,7 @@ struct Mine: View {
             if !m.pictures.isEmpty, !beside { PictureStrip(m: m, height: 120, still: true).accessibilityIdentifier("picture") }
             if !m.files.isEmpty { SentFiles(files: m.files) }
             VStack(alignment: .trailing, spacing: 4) {
-                Text(whole ? model.whole(m) : m.text).font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.ground)
+                Text(whole ? wholeText : m.text).font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.ground)
                     .lineLimit(whole ? nil : 5).transaction { $0.animation = nil }
                     // the same words with no limit, unseen, to tell whether five lines cut them
                     .background(alignment: .top) {
@@ -380,11 +421,7 @@ struct Mine: View {
             // hold it: copy it, or send the same words to someone else
             .contextMenu {
                 Button { UIPasteboard.general.string = model.whole(m) } label: { Label("Copy", systemImage: "doc.on.doc") }
-                Menu {
-                    ForEach(model.agents, id: \.id) { agent in
-                        Button(agent.callsign) { model.resend(m, to: agent) }
-                    }
-                } label: { Label("Send to someone else", systemImage: "arrowshape.turn.up.right") }
+                ResendMenu(m: m)
                 DeleteLine(m: m)
             }
             .onTapGesture {
@@ -398,7 +435,7 @@ struct Mine: View {
             // on its way, got there, and read by the agent: nothing while it is on its way, one tick when it is
             // delivered, two and the time once the agent has taken it in (an agent busy with something else may
             // not for a long while). One line of the same height throughout, so the line above never moves
-            if let delivery = model.view.latest, delivery.message == m.id {
+            if let delivery {
                 HStack(spacing: 4) {
                     if delivery.sending {
                         Text("sending").font(.system(size: 11, weight: .medium))
@@ -418,6 +455,34 @@ struct Mine: View {
         .accessibilityAddTraits(long ? .isButton : [])
     }
 }
+/// Send the same words to someone else: the agents as they are now, the only part of his line that watches them.
+private struct ResendMenu: View {
+    @EnvironmentObject var model: RadioModel
+    let m: ChatMessage
+    var body: some View {
+        Menu {
+            ForEach(model.agents, id: \.id) { agent in
+                Button(agent.callsign) { model.resend(m, to: agent) }
+            }
+        } label: { Label("Send to someone else", systemImage: "arrowshape.turn.up.right") }
+    }
+}
+
+/// What a line's head draws from that is not in its message: his computers' names and pictures, the teams'
+/// colours and the agents' pictures. A line is drawn again when this changes, as when its message does.
+struct RowLook: Equatable {
+    var computers: [String] = []
+    var colours: [String: UInt8] = [:]
+    var pictures: [String] = []
+    init() {}
+    @MainActor init(_ model: RadioModel) {
+        computers = model.view.stations.map { "\($0.id)|\($0.name)|\($0.picture)" }
+        colours = model.view.colours
+        pictures = model.view.rooms.flatMap(\.members).map { "\($0.id)|\($0.definedAs ?? "")|\($0.avatar ?? "")" }
+            + model.view.workers.map { "\($0.id)|\($0.agentCard.definedAs ?? "")|\($0.agentCard.avatar ?? "")" }
+    }
+}
+
 /// Something he sent that is on its way or was not delivered. Once it has been trying for a while it says how
 /// the last try went, each way it was tried. One not delivered says why, in the core's line, and stays: to try
 /// again, copy or delete, and to take over the agent it did not reach when the core says that can be done.

@@ -126,7 +126,14 @@ pub(super) struct Archived {
     pub(super) harness: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) model: Option<String>,
+    /// When it was first seen ended and not to be brought back (ms): it is let go [`GONE_FOR`] after.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) gone_at: Option<u64>,
 }
+
+/// How long one he put away or hid stays listed once it has ended and cannot be brought back: long enough for
+/// a tool that signs off and comes back under the same id, and no longer, as there is nothing left of it to use.
+pub(super) const GONE_FOR: u64 = 10 * 60 * 1000;
 
 /// Words of his held for an agent the tower runs until it stops: the chat line they are, by its id, and the
 /// words. Kept as the pair `[line, words]`, the shape it has always been kept in.
@@ -257,6 +264,29 @@ impl Inner {
             }
         }
     }
+    /// The title its tool made for an agent by itself: it is called by it, when it is free, if it is called by a
+    /// number or by the title its tool made before; never in place of a name he gave it, in its tool or from his
+    /// phone. Kept as the agent's latest made title either way. True when it was renamed.
+    pub(super) fn take_made_title(&mut self, id: &str, title: &str) -> bool {
+        let Some(s) = self.find(id) else { return false };
+        if s.agent.title.is_some() || self.given.contains_key(&AgentId::new(id)) {
+            return false;
+        }
+        let Some(team_name) = self.team_name(&s.team).map(String::from) else { return false };
+        let Some(want) = titled(&team_name, &s.agent, title) else { return false };
+        let same = |a: &Callsign, b: &Callsign| a.project == b.project && a.number == b.number;
+        let before = s.agent.meta.get(airband_core::agent::MADE_TITLE).and_then(serde_json::Value::as_str).and_then(|t| titled(&team_name, &s.agent, t));
+        let renamable = !same(&s.callsign, &want) && (!s.callsign.named || before.is_some_and(|b| same(&b, &s.callsign)));
+        if let Some(s) = self.session(id) {
+            s.agent.meta.insert(airband_core::agent::MADE_TITLE.into(), title.into());
+        }
+        if renamable && self.callsign_free(&want, Some(id)) {
+            self.rename(id, want);
+            return true;
+        }
+        false
+    }
+
     /// An agent reported in. A new one is given a callsign; a known one has what it reported about itself
     /// brought up to date, and takes the name he gave its session if that is new. Returns its callsign, or
     /// nothing for one no team can be found or made for: a team is called by the name the agent was started
@@ -282,11 +312,15 @@ impl Inner {
         // the name he gave the session, when it is new to the tower or has changed, and free: an agent called that
         // already keeps it, however it came by it. One coming back to the name he gave it from a radio takes that
         let wanted = agent.title.as_deref().filter(|t| self.find(&agent.id).is_none_or(|s| s.agent.title.as_deref() != Some(*t))).filter(|_| given.is_none()).and_then(|t| titled(&team_name, agent, t));
+        // with no name of his, the title its tool made for it by itself, in place of a number: taken when it is new
+        // and free, and again when the tool makes another, unless he has named it since
+        let made_of = |a: &Agent| a.meta.get(airband_core::agent::MADE_TITLE).and_then(serde_json::Value::as_str).map(str::to_string);
+        let made = made_of(agent).filter(|_| agent.title.is_none() && given.is_none()).and_then(|t| titled(&team_name, agent, &t));
         if self.find(&agent.id).is_none() {
             // one that had a number before it went has it again, and from when it was first given, while nobody
             // has taken it; else the lowest number nobody has
             let back = self.numbers_left.get(&key).cloned().filter(|(c, _)| c.project == team_name && self.number_free(c, &agent.id));
-            let named = given.filter(|c| self.callsign_free(c, Some(&agent.id))).or_else(|| wanted.clone().filter(|c| self.callsign_free(c, Some(&agent.id))));
+            let named = given.filter(|c| self.callsign_free(c, Some(&agent.id))).or_else(|| wanted.clone().filter(|c| self.callsign_free(c, Some(&agent.id)))).or_else(|| made.clone().filter(|c| self.callsign_free(c, Some(&agent.id))));
             let (callsign, since) = match (named, back) {
                 (Some(c), _) => (c, None),
                 (None, Some((c, at))) => {
@@ -306,6 +340,8 @@ impl Inner {
                 }
         } else if let Some(want) = wanted.filter(|c| self.callsign_free(c, Some(&agent.id))) {
             self.rename(&agent.id, want);
+        } else if let Some(title) = made_of(agent).filter(|_| made.is_some()) {
+            self.take_made_title(&agent.id, &title);
         }
         // one first heard of from its tool's list of open sessions comes without the name it was started
         // under; its own first report has it, and it goes to the team of that name

@@ -69,6 +69,13 @@ struct FeedView: View {
     /// keyboard) never decides he has left the end.
     @State private var endShown = true
     @State private var scrolling = false
+    /// The chat has had nothing in it for a moment (or he has no agents): only then does the blank page take its
+    /// place. A chat that empties for an instant (a computer reconnecting, a tower updating) keeps its scroll view
+    /// and where he is in it; swapped out and back, it began again at its newest lines and jumped.
+    @State private var emptyShown = false
+    private var emptyNow: Bool { model.view.feed.isEmpty && model.view.sending.isEmpty && model.view.takes.isEmpty || noAgents }
+    /// The chat he has scrolled since it opened: its remembered place is no longer given back to it.
+    @State private var touched: String?
     @State var toEnd = 0
     /// Where he was in each chat he scrolled back in, by what he is looking at (`chosen`): the message at the
     /// top of the screen. A chat he left at its end has none, and opens at its end again.
@@ -127,6 +134,14 @@ struct FeedView: View {
         // is closed, and does not come back over the chat when it is narrow again
         .onChange(of: wide) { _, now in if now && model.view.agentsOpen { model.showAgents(false) } }
         .overlay { if !wide && model.paired { drawer } }
+        // each named agent's picture, and which session each lead runs in, asked of his computers as soon as his
+        // agents are known and again as they change: here, on the screen always shown, and not only when the side
+        // menu is open, so the badges in the chat show their pictures from the start
+        .task(id: model.view.rooms.flatMap { $0.members.map(\.id) } + model.view.workers.map(\.lead)) {
+            guard let desk = model.desk, !model.view.demo, !model.view.rooms.isEmpty else { return }
+            _ = await Task.detached { desk.definedAgents() }.value
+            model.refresh()
+        }
         .overlay { live }
         // the microphone recording: light round the edge of the whole screen
         .overlay { if glow.showsEdge { RecordingGlow(style: .edge) } }
@@ -137,7 +152,7 @@ struct FeedView: View {
         // back to everyone, from a team or an agent: a chevron in the window's toolbar, and Command-[
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                if team != nil {
+                if awayFromAll {
                     Button { goBack() } label: { Image(systemName: "chevron.left") }
                         .keyboardShortcut("[", modifiers: .command)
                         .accessibilityLabel("Back").tip("Back")
@@ -234,6 +249,14 @@ struct FeedView: View {
     /// What is under the header: pairing, or the teams, the chat and the bar, one under another.
     private var below: some View {
         VStack(spacing: 0) { belowParts }
+            .onAppear { emptyShown = emptyNow }
+            .task(id: emptyNow) {
+                guard emptyNow != emptyShown else { return }
+                // something to show: at once; nothing: only once it has stayed that way
+                if emptyNow { try? await Task.sleep(for: .seconds(1.5)) }
+                guard !Task.isCancelled, emptyNow != emptyShown else { return }
+                emptyShown = emptyNow
+            }
     }
     @ViewBuilder private var belowParts: some View {
         if !model.paired {
@@ -243,7 +266,7 @@ struct FeedView: View {
             if model.view.rooms.count > 1 || model.only != nil || model.room != nil { teams.zIndex(1) }
             // a chat with nothing in it yet; what he is sending is in it at once, so it is no longer blank
             // or no agents at all: the chat of everyone is the way to start one
-            if model.view.feed.isEmpty && model.view.sending.isEmpty && model.view.takes.isEmpty || noAgents {
+            if emptyShown {
                 VStack(spacing: 0) {
                     blank
                     foot
@@ -351,6 +374,10 @@ struct FeedView: View {
             if Dev.flag("devQuick") { showQuick = true }
             if (Dev.number("devAccounts") > 0) || Dev.text("devPage") != nil { showSetup = true }
             if Dev.flag("devAgents") { model.showAgents(true) }
+            // `-airband.devPickLine YES` picks the newest report a few seconds in, as a tap on it would
+            if Dev.flag("devPickLine") { DispatchQueue.main.asyncAfter(deadline: .now() + 6) { model.pick(model.view.feed.last { !$0.his && !($0.needsYou && $0.open) }?.id) } }
+            // `-airband.devTeam YES` opens the first team's chat, as a tap on it would
+            if Dev.flag("devTeam") { DispatchQueue.main.asyncAfter(deadline: .now() + 9) { if let first = model.view.rooms.first { model.look(room: first.id, agent: Dev.text("devTeam") == "agent" ? first.members.first?.id : nil) } } }
             // `-airband.devProse YES` opens a message with every kind of formatting in it
             if Dev.flag("devProse") { showProse = true }
             // `-airband.devNewAgent YES` opens the card that starts a new agent, for a screenshot
@@ -402,10 +429,12 @@ struct FeedView: View {
             ScrollView {
                 // At most FEED_SHOWN (80) messages: laid out whole, so every height is known and nothing is guessed
                 // and corrected on screen, which is what made the chat jump
-                FeedRows(ticker: ticker, openLive: { showLive(true) }).equatable().scrollTargetLayout().readable()
+                FeedRows(ticker: ticker, chat: chosen, wholeAtOnce: places[chosen] != nil, opened: model.chosenWhole, showWhole: model.showWhole, openLive: { showLive(true) }).equatable().scrollTargetLayout().readable()
             }
             // back in a chat he had scrolled back in: where he was, from the first frame
-            .scrollPosition(id: Binding(get: { places[chosen] }, set: { id in if scrolling || !atEnd { places[chosen] = id } }), anchor: .top)
+            // once he has touched it, only told where he is: a remembered place given back after that pulled the chat
+            // back to it whenever something on screen changed, a picture loading or a line arriving
+            .scrollPosition(id: Binding(get: { touched == chosen ? nil : places[chosen] }, set: { id in if scrolling || !atEnd { places[chosen] = id } }), anchor: .top)
             // it opens at the latest
             .defaultScrollAnchor(.bottom)
             // When the chat or the room for it changes size (a message comes in, the keyboard or text box opens):
@@ -417,6 +446,7 @@ struct FeedView: View {
             .transaction(value: chosen) { $0.animation = nil }
             // what he now looks at opens where he left it: at its end unless he had scrolled back
             .onChange(of: chosen) { _, now in
+                touched = nil
                 atEnd = places[now] == nil
                 // another chat: it is at its end at once, never glided down to
                 arriving = true
@@ -438,6 +468,7 @@ struct FeedView: View {
             #endif
             .onScrollPhaseChange { _, phase in
                 scrolling = phase != .idle
+                if phase == .interacting { touched = chosen }
                 if phase == .idle {
                     atEnd = endShown
                     if endShown { places[chosen] = nil }
@@ -463,10 +494,10 @@ struct FeedView: View {
                 backDrag = max(0, g.translation.width)
             }.onEnded { g in
                 settleEdgeSwipe(flung: g.predictedEndTranslation.width - g.translation.width)
-            }, isEnabled: team != nil)
+            }, isEnabled: awayFromAll)
             .onChange(of: edgeSwiping) { _, on in if !on { settleEdgeSwipe(flung: 0) } }
             #if os(iOS)
-            .gesture(DrawerOpeningSwipe(enabled: !wide && team == nil && !model.view.agentsOpen,
+            .gesture(DrawerOpeningSwipe(enabled: !wide && !awayFromAll && !model.view.agentsOpen,
                 changed: { drawerDrag = $0 }, ended: { settleEdgeSwipe(flung: $0) }))
             #endif
             // opened from a notification: once the chat has it, that message is brought into view
@@ -643,14 +674,14 @@ extension FeedView {
         if backDrag > 0 {
             // far enough, or flung: everyone's chat at once, top bar and all, as the half button does. Sliding
             // the rest of the way first left the top bar and the newest lines to pop in after it
-            if team != nil && (backDrag > chatWidth * Drawer.far || flung > Drawer.fling) {
+            if awayFromAll && (backDrag > chatWidth * Drawer.far || flung > Drawer.fling) {
                 goBack()
             } else {
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { backDrag = 0 }
             }
         }
         if drawerDrag > 0 {
-            let open = team == nil && Drawer.settlesOpen(moved: drawerDrag, flung: flung)
+            let open = !awayFromAll && Drawer.settlesOpen(moved: drawerDrag, flung: flung)
             withAnimation(.snappy(duration: 0.25)) {
                 drawerDrag = 0
                 if open { model.showAgents(true) }
@@ -676,6 +707,8 @@ extension FeedView {
         var now = Transaction()
         now.disablesAnimations = true
         withTransaction(now) {
+            // the pull is over: what was kept back comes with everyone's chat, in the same frame
+            model.holdForPull(false)
             model.look()
             backDrag = 0
         }
@@ -686,9 +719,11 @@ extension FeedView {
     /// it is uncovered.
     var swipeable: some View {
         GeometryReader { g in
-            SwipeBackStage(back: back, lines: team != nil ? model.view.behind : [], width: g.size.width) { feed }
+            SwipeBackStage(back: back, lines: awayFromAll ? model.view.behind : [], width: g.size.width) { feed }
             .onAppear { chatWidth = g.size.width }
             .onChange(of: g.size.width) { _, w in chatWidth = w }
+            // what changes on his computers waits while he pulls, so nothing but the pull is drawn under his finger
+            .onChange(of: back.pulling) { _, on in model.holdForPull(on) }
             #if DEBUG && os(iOS)
             // development only: `-airband.devSendTray YES` (with `-airband.devTray YES`) sends a line with the photo
             // in the tray, the keyboard down, and logs how smoothly it drew
@@ -710,6 +745,12 @@ extension FeedView {
             .task(id: team?.id) {
                 guard team != nil, Dev.flag("devSwipe") else { return }
                 try? await Task.sleep(for: .seconds(8))
+                // `-airband.devSwipeBusy YES`: the model says it changed every 100 ms all along, as it does while
+                // agents are at work, so the swipe is measured with the chat being told to draw again under it
+                let busy = Dev.flag("devSwipeBusy") ? Task { @MainActor in
+                    while !Task.isCancelled { model.devChanged(); try? await Task.sleep(for: .milliseconds(100)) }
+                } : nil
+                defer { busy?.cancel() }
                 for _ in 0..<3 {
                     DevFrames.start()
                     for i in 1...45 {
@@ -765,13 +806,19 @@ private struct SwipeBackStage<Chat: View>: View {
         let drag = back.drag
         let shown = width > 0 ? min(1, drag / width) : 0
         ZStack(alignment: .leading) {
+            // everyone's chat, laid over room of no size of its own: however many lines it has, it can never make the
+            // stage taller than the screen, which would run the chat on under the buttons with no way to scroll to
+            // its end
             if !lines.isEmpty {
-                Behind(lines: lines)
-                    .offset(x: -width * 0.3 * (1 - shown))
-                    .overlay(Color.black.opacity(0.35 * (1 - shown)))
-                    .opacity(drag > 0 ? 1 : 0)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                Color.clear.overlay(alignment: .bottom) {
+                    Behind(lines: lines)
+                        .offset(x: -width * 0.3 * (1 - shown))
+                        .overlay(Color.black.opacity(0.35 * (1 - shown)))
+                }
+                .clipped()
+                .opacity(drag > 0 ? 1 : 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
             chat
                 .background(Palette.ground)
@@ -872,9 +919,27 @@ struct ChatRoom: PreferenceKey {
 /// so the chat around it moving or being drawn again (a swipe back, the bar changing) does not go through every
 /// line; what the chat holds changing still does, through the model.
 private struct FeedRows: View, Equatable {
-    nonisolated static func == (a: FeedRows, b: FeedRows) -> Bool { a.ticker === b.ticker }
+    nonisolated static func == (a: FeedRows, b: FeedRows) -> Bool {
+        a.ticker === b.ticker && a.chat == b.chat && a.wholeAtOnce == b.wholeAtOnce && a.opened == b.opened && a.showWhole == b.showWhole
+    }
     @EnvironmentObject var model: RadioModel
     let ticker: Ticker
+    /// Which chat this is ([`FeedView.chosen`]): once it has been laid out whole it stays whole, however often this
+    /// view is made again. Made again, it began from the newest lines only, and a chat he was scrolling in shrank
+    /// under his finger and jumped.
+    let chat: String
+    /// The chat opens where he had scrolled back to, somewhere among its older lines: all of it is laid out at once.
+    let wholeAtOnce: Bool
+    /// The lines he opened or closed himself, and whether he reads every line whole: passed in, as a change to
+    /// them comes from his tap and not from his computers, so nothing else would draw the lines again.
+    let opened: [String: Bool]
+    let showWhole: Bool
+    /// A chat opening at its end lays out its newest lines first, the screenful he sees, and the rest above them
+    /// a moment later, where it is out of sight: laying out a whole chat in the frame it opens in (everyone's, as
+    /// a swipe back lands on it) held that frame up a fifth of a second. Each chat is a view of its own (`.id`),
+    /// so each opens this way.
+    @State private var whole = false
+    private static let first = 16
     /// A tap on the line of who is at work slides up the live panel.
     let openLive: () -> Void
     @Environment(\.accessibilityReduceMotion) private var still
@@ -896,20 +961,25 @@ private struct FeedRows: View, Equatable {
         let _ = DevFrames.body("rows")
         #endif
         let following = following
+        // what each line draws from besides its message, worked out once: a line is drawn again only when its
+        // own part of this changes, not for every change in the chat
+        let look = RowLook(model)
+        let latest = model.view.latest
         VStack(alignment: .leading, spacing: 14) {
             // an agent's chat opens on its card: who it is, what it does, how it is doing
-            if let only = model.only, let shown = model.card(of: only), !shown.card.name.isEmpty {
+            if whole || wholeAtOnce || model.laidOut.contains(chat), let only = model.only, let shown = model.card(of: only), !shown.card.name.isEmpty {
                 AgentIDCard(card: shown.card, colour: shown.colour, state: AgentIDCard.state(shown.state)).padding(.bottom, 4)
             }
-            ForEach(model.view.feed, id: \.id) { m in
+            ForEach(whole || wholeAtOnce || model.laidOut.contains(chat) ? model.view.feed : Array(model.view.feed.suffix(Self.first)), id: \.id) { m in
                 Group {
                     if m.his {
-                        Mine(m: m, follows: following.contains(m.id)).padding(.top, following.contains(m.id) ? -9 : 0)
+                        Mine(m: m, follows: following.contains(m.id), delivery: latest?.message == m.id ? latest : nil, fullText: model.view.whole[m.id], look: look)
+                            .equatable().padding(.top, following.contains(m.id) ? -9 : 0)
                     // a question once answered is a line like any other: no card, and a tap picks its agent
                     } else if m.needsYou && m.open {
                         Question(m: m)
                     } else {
-                        Report(m: m)
+                        Report(m: m, picked: model.picked == m.id, chosen: opened[m.id], showWhole: showWhole, full: model.view.whole[m.id], look: look).equatable()
                     }
                 }
                 .id(m.id)
@@ -932,6 +1002,15 @@ private struct FeedRows: View, Equatable {
             Color.clear.frame(height: 1).id("end")
         }
         .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 10)
+        // the older lines, once the newest are on screen: the chat holds its end where it is as they come in above
+        .task {
+            guard !whole, !wholeAtOnce, !model.laidOut.contains(chat) else { return }
+            try? await Task.sleep(for: .milliseconds(60))
+            var now = Transaction()
+            now.disablesAnimations = true
+            withTransaction(now) { whole = true }
+            model.laidOut.insert(chat)
+        }
         // what comes and goes moves into place rather than popping
         // a line that arrives: quick, and easing out; none of it with Reduce Motion on
         .animation(still ? nil : .easeOut(duration: 0.18), value: model.view.feed.map(\.id))

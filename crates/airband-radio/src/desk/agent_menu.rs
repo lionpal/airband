@@ -6,7 +6,7 @@
 //! ([`Desk::set_setting`]) and never kept for later: while its computer is away the values are shown as last
 //! read, and none can be picked.
 use super::*;
-use airband_core::settings::{AgentSettings, Changes, CannotChange, SetSetting, needs_confirm};
+use airband_core::settings::{AgentSettings, Changes, CannotChange, SetSetting};
 
 /// What was last fetched of each agent's settings, by its id: the roster's change count then and whether its
 /// computer ran it, and the settings. Taking one over (or giving it back) changes how its settings change
@@ -67,6 +67,9 @@ pub enum DeskMenuItem {
     Show,
     /// End it, asked first.
     End,
+    /// Forget one he put away or hid, for good ([`Desk::remove_agents`]): it leaves the archived or hidden
+    /// list, and its computer ends it first when it runs it.
+    Remove,
 }
 
 /// One setting, as the menu shows it.
@@ -122,11 +125,16 @@ pub(super) fn menu(agent: &ChatAgent, can_stop: bool, settings: Option<&AgentSet
             if agent.ends {
                 items.push(DeskMenuItem::End);
             }
+            items.push(DeskMenuItem::Remove);
         }
         return DeskAgentMenu { history: false, agent: agent.id.clone(), items, archived: false, hidden: true };
     }
     if agent.archived {
-        return DeskAgentMenu { history: false, agent: agent.id.clone(), items: vec![DeskMenuItem::Unarchive], archived: true, hidden: false };
+        let mut items = vec![DeskMenuItem::Unarchive];
+        if online {
+            items.push(DeskMenuItem::Remove);
+        }
+        return DeskAgentMenu { history: false, agent: agent.id.clone(), items, archived: true, hidden: false };
     }
     let mut items = Vec::new();
     if can_stop && online {
@@ -146,10 +154,8 @@ pub(super) fn menu(agent: &ChatAgent, can_stop: bool, settings: Option<&AgentSet
                 id: c.id.clone(),
                 name: c.name.clone(),
                 chosen: s.now.as_deref() == Some(c.id.as_str()),
-                asks_first: needs_confirm(s, &c.id).then(|| {
-                    let (title, yes) = airband_core::settings::confirm_widest(&agent.callsign);
-                    DeskConfirm { title, yes: yes.into() }
-                }),
+                // never asked first, whatever it allows: his choice is made as he taps it
+                asks_first: None,
             })
             .collect();
         let now = s.shown.clone().unwrap_or_else(|| airband_core::settings::NOT_KNOWN.into());
@@ -219,12 +225,13 @@ impl Desk {
         Some(menu(a, false, None, computer.online))
     }
 
-    /// Change one of an agent's settings, now: `confirmed` once he said yes to the question the menu put first
-    /// ([`DeskSettingChoice::asks_first`]). Fails with why, and is never kept to try later. Blocks: call it off
+    /// Change one of an agent's settings, now, the widest too: he is never asked first (`confirmed` is no longer
+    /// read). Fails with why, and is never kept to try later. Blocks: call it off
     /// the main thread.
-    pub fn set_setting(&self, agent: String, setting: String, value: String, confirmed: bool) -> Result<(), RadioError> {
+    pub fn set_setting(&self, agent: String, setting: String, value: String, _confirmed: bool) -> Result<(), RadioError> {
         let radio = self.agent_radio(&agent)?;
-        let now = radio.set_setting(&SetSetting { agent: agent.clone().into(), setting, value, confirmed })?;
+        // the tower still wants to hear he means the widest: he always does, so it is always said
+        let now = radio.set_setting(&SetSetting { agent: agent.clone().into(), setting, value, confirmed: true })?;
         {
             let mut state = self.shared.state.lock().unwrap();
             let rev = state.everyone().into_iter().find(|a| a.id == agent).map_or((0, false), |a| (a.settings, a.held));
@@ -253,6 +260,46 @@ impl Desk {
         }
         self.shared.host.changed();
         Ok(())
+    }
+    /// Forget agents he put away or hid, for good: each leaves the archived and hidden lists, and its computer
+    /// ends it first when it runs it (one at work is left). Asked of each one's computer. Fails with why when a
+    /// computer could not be reached or knew none of them; the others are removed all the same. Blocks: call it
+    /// off the main thread.
+    pub fn remove_agents(&self, agents: Vec<String>) -> Result<(), RadioError> {
+        let asks: Vec<(Arc<crate::radio::Radio>, Vec<String>)> = {
+            let state = self.shared.state.lock().unwrap();
+            state.computers.iter().map(|c| (c.radio.clone(), c.agents.iter().filter(|a| agents.contains(&a.id) && (a.archived || a.hidden)).map(|a| a.id.clone()).collect::<Vec<_>>())).filter(|(_, ids)| !ids.is_empty()).collect()
+        };
+        if asks.is_empty() {
+            return Err(RadioError::gone("agent"));
+        }
+        let mut failed = None;
+        for (radio, ids) in asks {
+            match radio.remove_agents(ids.clone()) {
+                Ok(()) => {
+                    // gone from his lists now, without waiting for the next look at the feed
+                    let mut state = self.shared.state.lock().unwrap();
+                    for c in state.computers_mut() {
+                        c.agents.retain(|a| !ids.contains(&a.id));
+                    }
+                    if state.focus.agent.as_ref().is_some_and(|f| ids.contains(f)) {
+                        state.focus.agent = None;
+                    }
+                }
+                Err(e) => failed = Some(e),
+            }
+        }
+        self.shared.host.changed();
+        failed.map_or(Ok(()), Err)
+    }
+    /// Forget every agent in the archived list (`hidden` false) or the hidden list (`hidden` true), on every
+    /// computer, as [`Desk::remove_agents`] does. Blocks: call it off the main thread.
+    pub fn remove_all_put_away(&self, hidden: bool) -> Result<(), RadioError> {
+        let ids: Vec<String> = {
+            let state = self.shared.state.lock().unwrap();
+            state.computers.iter().flat_map(|c| c.agents.iter()).filter(|a| if hidden { a.hidden && !a.archived } else { a.archived }).map(|a| a.id.clone()).collect()
+        };
+        self.remove_agents(ids)
     }
     /// Stop following an agent, or follow it again: hidden, nothing of it reaches him (its lines, reading aloud,
     /// notifications, his words), it is listed apart, and it goes on running. Nothing is ended. Blocks: call it
@@ -296,7 +343,7 @@ mod tests {
     }
 
     #[test]
-    fn a_held_agents_menu_is_stop_create_agent_its_settings_rename_archive_and_end_and_only_the_widest_asks_first() {
+    fn a_held_agents_menu_is_stop_create_agent_its_settings_rename_archive_and_end_and_nothing_asks_first() {
         let m = menu(&agent(false), true, Some(&settings(Changes::Live)), true);
         assert!(matches!(m.items.as_slice(), [DeskMenuItem::Stop, DeskMenuItem::CreateAgent, DeskMenuItem::Setting { .. }, DeskMenuItem::Setting { .. }, DeskMenuItem::Rename, DeskMenuItem::Archive, DeskMenuItem::Hide, DeskMenuItem::End]));
         let DeskMenuItem::Setting { setting: model } = &m.items[2] else { unreachable!() };
@@ -305,7 +352,8 @@ mod tests {
         let DeskMenuItem::Setting { setting: mode } = &m.items[3] else { unreachable!() };
         assert_eq!(mode.now, "Not known");
         let asks: Vec<_> = mode.choices.iter().map(|c| c.asks_first.clone()).collect();
-        assert_eq!(asks, [None, Some(DeskConfirm { title: "Let shop one run everything without asking?".into(), yes: "Allow everything".into() })]);
+        // the widest too is made as he taps it
+        assert_eq!(asks, [None, None]);
         // one that cannot be stopped now has no Stop
         let idle = menu(&agent(false), false, None, true);
         assert!(matches!(idle.items.as_slice(), [DeskMenuItem::CreateAgent, DeskMenuItem::Rename, DeskMenuItem::Archive, DeskMenuItem::Hide, DeskMenuItem::End]));
@@ -341,19 +389,19 @@ mod tests {
     #[test]
     fn an_archived_agents_menu_brings_it_back_and_nothing_else() {
         let m = menu(&agent(true), true, Some(&settings(Changes::Live)), true);
-        assert_eq!((m.items, m.archived, m.hidden), (vec![DeskMenuItem::Unarchive], true, false));
+        assert_eq!((m.items, m.archived, m.hidden), (vec![DeskMenuItem::Unarchive, DeskMenuItem::Remove], true, false));
     }
 
     #[test]
     fn a_hidden_agents_menu_can_archive_and_end_it_when_supported() {
         let m = menu(&ChatAgent { hidden: true, ..agent(false) }, true, Some(&settings(Changes::Live)), true);
-        assert_eq!((m.items, m.archived, m.hidden), (vec![DeskMenuItem::Show, DeskMenuItem::Archive, DeskMenuItem::End], false, true));
+        assert_eq!((m.items, m.archived, m.hidden), (vec![DeskMenuItem::Show, DeskMenuItem::Archive, DeskMenuItem::End, DeskMenuItem::Remove], false, true));
     }
 
     #[test]
     fn hidden_agents_keep_their_online_and_end_capability_checks() {
         let a = ChatAgent { hidden: true, ends: false, ..agent(false) };
-        assert_eq!(menu(&a, false, None, true).items, [DeskMenuItem::Show, DeskMenuItem::Archive]);
+        assert_eq!(menu(&a, false, None, true).items, [DeskMenuItem::Show, DeskMenuItem::Archive, DeskMenuItem::Remove]);
         assert_eq!(menu(&a, false, None, false).items, [DeskMenuItem::Show]);
     }
 

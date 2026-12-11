@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 
 /// Where one login is kept, by what kind of place it is.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(super) enum Item {
+pub(in crate::adapters::logins) enum Item {
     /// A keychain item, by its service name (a Mac).
     Keychain(String),
     /// the tool's own login file in this folder (where it keeps no keychain item).
@@ -20,7 +20,7 @@ pub(super) enum Item {
 }
 
 /// A place that keeps one secret per item and account.
-pub(super) trait Vault: Send + Sync {
+pub(in crate::adapters::logins) trait Vault: Send + Sync {
     /// The secret, or nothing when there is no such item.
     fn read(&self, item: &Item, account: &str) -> Res<Option<String>>;
     /// Keep it, and read it back to be sure it was kept.
@@ -30,8 +30,8 @@ pub(super) trait Vault: Send + Sync {
 }
 
 /// The login keychain, with airband's saved logins kept in it under `saved`.
-pub(super) struct Keychain {
-    pub(super) saved: String,
+pub(in crate::adapters::logins) struct Keychain {
+    pub(in crate::adapters::logins) saved: String,
 }
 impl Keychain {
     /// The keychain's service name for an item. A login file is no keychain item.

@@ -135,7 +135,8 @@ struct SecretSendCard: View {
 /// Under a line that tells him of a failure that is the account's: his accounts on the computer it came from, a
 /// tap away, since switching to another account is what fixes it.
 struct AccountLink: View {
-    @EnvironmentObject var model: RadioModel
+    /// Read, never watched: the line it heads draws again as its look changes (`RowLook`).
+    private var model: RadioModel { RadioModel.shared }
     let m: ChatMessage
 
     var body: some View {

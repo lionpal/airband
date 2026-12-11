@@ -282,6 +282,15 @@ pub struct HideAgent {
     pub hidden: bool,
 }
 
+/// `POST remove`: forget agents he put away or hid, for good: each leaves the archived and hidden lists, and one
+/// still on the radio leaves it too, ended first when the tower runs it (one at work is left as it is). Added
+/// within `airband.radio/9`; a tower that does not know it refuses it. `Done`, or a [`wire::Refusal`] when none
+/// was known.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoveAgents {
+    pub agents: Vec<crate::ids::AgentId>,
+}
+
 /// `POST end`: end an agent the tower runs itself. Its input is closed and it finishes and signs off; what it
 /// has done stays done. `Done`, or a [`wire::Refusal`].
 #[derive(Debug, Clone, Serialize, Deserialize)]

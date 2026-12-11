@@ -58,6 +58,45 @@ fn archiving_a_hidden_agent_keeps_one_archived_entry_even_after_it_ends() {
     }
 }
 
+/// Removing agents he put away or hid forgets them from both lists and the radio; one not put away is left.
+#[test]
+fn removing_put_away_agents_forgets_them_and_leaves_the_rest() {
+    let mut inner = Inner::default();
+    for (id, cwd) in [("a", "/work"), ("b", "/work"), ("c", "/work")] {
+        joins(&mut inner, &agent(id, cwd, None));
+    }
+    assert!(inner.archive("a", true));
+    assert!(inner.hide("b", true));
+    inner.sessions.retain(|s| s.agent.id != "b");
+    let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(inner.remove_put_away(&ids(&["a", "b", "c"])), (2, Vec::new()), "c was neither: left");
+    assert!(inner.archived.is_empty() && inner.hidden.is_empty());
+    assert!(inner.find("a").is_none(), "off the radio too");
+    assert!(inner.find("c").is_some());
+    assert_eq!(inner.remove_put_away(&ids(&["a"])), (0, Vec::new()), "known no more");
+}
+
+/// One put away or hid that has ended and cannot be brought back is let go once it has been so a while; one
+/// still on the radio stays.
+#[test]
+fn put_away_agents_that_are_gone_are_let_go_after_a_while() {
+    let mut inner = Inner::default();
+    joins(&mut inner, &agent("a", "/work", None));
+    joins(&mut inner, &agent("b", "/work", None));
+    assert!(inner.archive("a", true));
+    assert!(inner.hide("b", true));
+    // b ends; a is still running in his terminal
+    inner.sessions.retain(|s| s.agent.id != "b");
+    let gone = crate::tower::sessions::GONE_FOR;
+    assert!(inner.let_go_of_gone(1_000), "b is first seen gone");
+    assert!(!inner.let_go_of_gone(1_000 + gone - 1), "not yet");
+    assert!(inner.is_hidden(Some("b")));
+    assert!(inner.let_go_of_gone(1_000 + gone));
+    assert!(!inner.is_hidden(Some("b")), "let go");
+    assert!(inner.is_archived(Some("a")), "still running: stays");
+    assert!(!inner.let_go_of_gone(10 * gone));
+}
+
 #[test]
 fn a_new_agent_can_be_started_by_name_in_a_folder_a_coding_tool_has_worked_in() {
     let here = std::env::temp_dir().join(format!("airband-recent-{}", config::random_hex(6)));
@@ -1037,4 +1076,33 @@ fn an_agent_held_here_left_on_a_closed_request_is_stuck_and_he_is_told() {
     asks_leave(&mut inner, "b", "p2", "run `make`");
     inner.close_permit("p2", permit::Ended::Answered { allow: true, reason: String::new(), picked: Vec::new(), on: None });
     assert_eq!(state(&inner, "b"), AgentState::Working);
+}
+
+/// A chat he gave no name is called by the title its tool made for it ("japanese"), not a number, and by the
+/// next one its tool makes; once he names it, a title the tool makes never takes his name's place.
+#[test]
+fn a_chat_he_did_not_name_is_called_by_the_title_its_tool_made() {
+    let mut inner = Inner::default();
+    let made = |title: Option<&str>| {
+        let mut a = agent("a", "/x/shop", None);
+        if let Some(t) = title {
+            a.meta.insert(airband_core::agent::MADE_TITLE.into(), t.into());
+        }
+        a
+    };
+    // no title yet: a number
+    assert_eq!(joins(&mut inner, &made(None)).text(), "shop one");
+    // its tool titles it, then retitles it
+    let _ = joins(&mut inner, &made(Some("japanese")));
+    assert_eq!(names(&inner), ["shop japanese"]);
+    let _ = joins(&mut inner, &made(Some("kana drills")));
+    assert_eq!(names(&inner), ["shop kana drills"]);
+    // he names it from his phone: the tool's next title leaves his name as it is
+    inner.rename_agent("a", "tutor").unwrap();
+    let _ = joins(&mut inner, &made(Some("grammar")));
+    assert_eq!(names(&inner), ["shop tutor"]);
+    // a new chat that comes with its tool's title is called by it from the start
+    let mut b = made(Some("photo sorter"));
+    b.id = "b".into();
+    assert_eq!(joins(&mut inner, &b).text(), "shop photo sorter");
 }
