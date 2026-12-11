@@ -568,10 +568,13 @@ impl State {
     fn radio_with_agent(&self, id: &str) -> Option<Arc<Radio>> {
         self.with_agent(id).map(|s| s.radio.clone())
     }
-    /// What a computer is called wherever one is named to him, by its id: the name it last gave itself, kept
-    /// on the phone, and from the moment it was paired, the name its pairing link gave it.
+    /// What a computer is called wherever one is named to him, by its id: the name he gave it on this device,
+    /// else the name it last gave itself, kept on the phone, and from the moment it was paired, the name its
+    /// pairing link gave it.
     pub(super) fn computer_name(&self, id: &StationId) -> String {
-        self.computer(id).map(|c| c.name.clone()).unwrap_or_default()
+        // the name he gave it on this device, else its own
+        let given = self.read.marks.names.get(id.as_str()).filter(|n| !n.is_empty()).cloned();
+        given.or_else(|| self.computer(id).map(|c| c.name.clone())).unwrap_or_default()
     }
     /// A computer as the screens show it: its id, what it is called, and its shape.
     pub(super) fn shown(&self, computer: &Computer) -> DeskComputer {

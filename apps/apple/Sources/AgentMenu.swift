@@ -80,6 +80,8 @@ struct AgentMenuButton<Look: View>: View {
                 case .show:
                     Button { model.hide(menu.agent, false) } label: { Label("Show", systemImage: "eye") }
                 case .end: EmptyView()
+                case .remove:
+                    Button(role: .destructive) { model.remove([menu.agent]) } label: { Label("Remove", systemImage: "trash") }
                 }
             }
             EndSessionButton(id: menu.agent, name: callsign, choice: $ending)

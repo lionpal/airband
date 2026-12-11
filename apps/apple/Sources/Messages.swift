@@ -124,15 +124,18 @@ struct Report: View, Equatable {
                 .accessibilityHint(m.peer != nil ? "See the whole conversation" : picked ? "Stop answering this one" : "Answer this agent: what you say or type next goes to it")
                 if m.long || unshortened {
                     Button {
-                        model.chosenWhole[m.id] = !whole
-                        if whole { model.loadFull(m) }
+                        // `whole` is this row's as it was drawn: the tap opens it when it was closed
+                        let opening = !whole
+                        model.chosenWhole[m.id] = opening
+                        if opening { model.loadFull(m) }
                     } label: {
                         // while all of it is on its way, the button says so in its own place
                         ZStack {
                             if whole, case .loading = full {
                                 ProgressView().controlSize(.mini).tint(Palette.quiet)
                             } else {
-                                Image(systemName: whole ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.quiet)
+                                // the same mark as a question's way to see more: arrows out to open it whole, in to close it
+                                Image(systemName: whole ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.quiet)
                             }
                         }
                         .frame(width: 30, height: 30).background(Palette.field, in: Circle())
@@ -292,7 +295,7 @@ struct Question: View {
                 // with a gap between, so one is not hit for the other
                 HStack(spacing: 6) {
                     Button { showContext = true } label: {
-                        RoundIcon("info", side: 28, glyph: 13, weight: .bold).foregroundStyle(Palette.soft)
+                        RoundIcon("arrow.up.left.and.arrow.down.right", side: 28, glyph: 12, weight: .bold).foregroundStyle(Palette.soft)
                             .frame(width: 38, height: 44)
                     }
                     .buttonStyle(.plain).accessibilityLabel("More about this question").tip("More about this question")

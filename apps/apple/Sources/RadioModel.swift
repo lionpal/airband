@@ -97,7 +97,8 @@ import AppKit
     /// The account being switched to: on which computer, and which account.
     struct Switching: Equatable { let station: String; let account: String }
     @Published var switching: Switching?
-    @Published var accountsProblem: String?
+    /// Why a switch of accounts did not happen, by computer: shown on that computer's accounts only.
+    @Published var accountsProblem: [String: String] = [:]
 
     let voice = Voice()
     /// Opened once, in `init`, before anything else can ask for it; the core's own object, safe on any thread.

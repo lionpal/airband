@@ -105,6 +105,6 @@ fn an_agents_own_menu_has_no_pin_pinned_or_not_the_agents_list_pins() {
     desk.pin("shop two".into());
     assert!(!pins(items(&desk)));
     desk.shared.state.lock().unwrap().computers[0].agents.iter_mut().find(|a| a.id == "shop two").unwrap().archived = true;
-    assert_eq!(items(&desk), [DeskMenuItem::Unarchive]);
+    assert_eq!(items(&desk), [DeskMenuItem::Unarchive, DeskMenuItem::Remove]);
     let _ = std::fs::remove_dir_all(&dir);
 }

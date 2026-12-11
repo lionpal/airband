@@ -399,6 +399,36 @@ pub(super) async fn archive(app: &Arc<App>, id: &str, archived: bool) -> Result<
     Ok(())
 }
 
+/// He removed agents he put away or hid, for good. One the tower runs is ended first; one at work is refused.
+pub(super) async fn remove(app: &Arc<App>, ids: &[String]) -> Result<(), String> {
+    let working: Vec<String> = {
+        let inner = app.read();
+        let open = inner.open_ids();
+        ids.iter().filter(|id| inner.find(id).is_some_and(|s| s.agent.deliver == Some(Deliver::Held) && inner.kept_held(id).is_some() && inner.state_of(s, &open) == airband_core::radio::AgentState::Working)).cloned().collect()
+    };
+    if !working.is_empty() && working.len() == ids.len() {
+        return Err("It is working. Remove it once it has finished, or stop it first.".into());
+    }
+    let ids: Vec<String> = ids.iter().filter(|id| !working.contains(id)).cloned().collect();
+    let (known, held) = {
+        let mut inner = app.change();
+        let got = inner.remove_put_away(&ids);
+        inner.tell();
+        got
+    };
+    if known == 0 {
+        return Err(Say::NotRunning.said());
+    }
+    for id in &held {
+        end(app, id).await;
+        let mut inner = app.change();
+        inner.remove(id);
+        inner.tell();
+    }
+    log(format!("{known} archived or hidden removed"));
+    Ok(())
+}
+
 /// He stopped following an agent, or followed it again. Nothing about the agent changes: it is never ended, and
 /// goes on running wherever it runs; only what reaches his radio does.
 pub(super) fn hide(app: &Arc<App>, id: &str, hidden: bool) -> Result<(), String> {

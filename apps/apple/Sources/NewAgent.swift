@@ -523,9 +523,12 @@ struct NewAgentSheet: View {
         guard let picked else { return }
         let destination = computer
         let before = Set(model.view.rooms.flatMap(\.members).map(\.id))
+        // looked for from the tap on: a computer slow to answer (Antigravity takes twenty seconds or more to open
+        // its session) lists the agent before the call returns, and its chat opens as soon as it is there
+        waiting = (room ?? "", destination, before)
         if inTeam, let room {
             model.startChat(in: room, on: destination, start: picked, settings: picks) { problem in
-                if let problem { (starting, wrong) = (false, problem) } else { wait(in: room, on: destination, before) }
+                if let problem { (starting, wrong, waiting) = (false, problem, nil) } else { wait(in: room, on: destination, before) }
             }
             return
         }
@@ -535,7 +538,7 @@ struct NewAgentSheet: View {
                 model.openMade()
                 wait(in: made, on: destination, before)
             } else {
-                (starting, wrong) = (false, problem)
+                (starting, wrong, waiting) = (false, problem, nil)
             }
         }
     }
