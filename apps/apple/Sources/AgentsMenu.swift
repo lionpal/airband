@@ -5,6 +5,13 @@ import SwiftUI
 struct AgentsMenu: View {
     @EnvironmentObject var model: RadioModel
     @Environment(\.dismiss) private var dismiss
+    /// Done with the list once he picked from it: on a phone it goes away. On a Mac it is the window's own side,
+    /// and dismissing there would close the window itself.
+    private func closeList() {
+        #if os(iOS)
+        dismiss()
+        #endif
+    }
     /// Where the list was scrolled to, kept by the screen that opens it, so it opens there again.
     let place: MenuPlace
     let openSetup: () -> Void
@@ -90,7 +97,7 @@ struct AgentsMenu: View {
     private func workerRow(_ w: DeskReport, colour: UInt8?) -> some View {
         Button {
             model.look(agent: model.only == w.id ? nil : w.id)
-            dismiss()
+            closeList()
         } label: {
             AgentIDCard(card: w.agentCard, colour: colour, state: AgentIDCard.state(w.state), size: .helper)
                 .overlay(alignment: .trailing) { if model.only == w.id { Selected() } }
@@ -105,7 +112,7 @@ struct AgentsMenu: View {
     private func namedCard(_ agent: DeskMember, colour: UInt8?) -> some View {
         Button {
             model.look(agent: model.only == agent.id ? nil : agent.id)
-            dismiss()
+            closeList()
         } label: {
             AgentIDCard(member: agent, colour: colour)
                 .overlay(alignment: .trailing) { if model.only == agent.id { Selected() } }
@@ -433,7 +440,7 @@ struct AgentsMenu: View {
         Button {
             // (every pick goes through look(), which lets go of a message he had picked)
             pick()
-            dismiss()
+            closeList()
         } label: {
             HStack(spacing: 10) {
                 if let dot { StateDot(state: dot).id(dot) }
