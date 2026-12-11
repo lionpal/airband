@@ -90,13 +90,24 @@ sealed class WorkingFoot : Grid
         timer = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
         timer.Interval = TimeSpan.FromMilliseconds(18);
         timer.Tick += (_, _) => Tick();
-        Loaded += (_, _) => timer.Start();
-        Unloaded += (_, _) => timer.Stop();
+        // it ticks only while there is a step to type or one to hold on screen: an idle foot wakes nothing
+        Loaded += (_, _) => { shownNow = true; Wake(); };
+        Unloaded += (_, _) => { shownNow = false; timer.Stop(); };
+    }
+
+    /// It is on screen.
+    bool shownNow;
+
+    /// Tick again, when on screen and some agent has a step it has not shown yet.
+    void Wake()
+    {
+        if (shownNow && !timer.IsRunning && workers.Any(w => w.Doing is { } d && (!told.TryGetValue(w.Id, out var was) || was != d))) timer.Start();
     }
 
     public void Draw(DeskWorker[] now)
     {
         workers = now;
+        Wake();
         var shown = string.Join("\u0001", now.Select(w => w.Id + w.Badge + w.Colour + w.Subagents + w.Callsign));
         press.Visibility = now.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (shown == shape) return;
@@ -117,7 +128,7 @@ sealed class WorkingFoot : Grid
         foreach (var a in agents.Take(most))
         {
             var badge = Marks.Badge(a.Badge, a.Colour, size);
-            var ring = new Border { Child = badge, BorderBrush = Palette.Brush(ground), BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(corner + 1), Margin = new Thickness(-1) };
+            var ring = new Border { Child = badge, Background = Palette.Brush(ground), BorderBrush = Palette.Brush(ground), BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(corner + 1), Margin = new Thickness(-1) };
             Canvas.SetLeft(ring, x - 1);
             Canvas.SetTop(ring, -1);
             canvas.Children.Add(ring);
@@ -194,7 +205,9 @@ sealed class WorkingFoot : Grid
         }
         // only what is new: a step an agent is still on is shown once
         var busy = workers.Where(w => w.Doing is { } d && (!told.TryGetValue(w.Id, out var was) || was != d)).ToList();
-        if (busy.Count == 0 || !Settings.AnimationsEnabled) { holding = 40; return; }
+        // nothing new: it sleeps until an agent has a new step (Draw wakes it)
+        if (busy.Count == 0) { timer.Stop(); return; }
+        if (!Settings.AnimationsEnabled) { holding = 40; return; }
         var pick = busy[turn++ % busy.Count];
         var at = Array.FindIndex(workers, w => w.Id == pick.Id);
         if (at >= Most) { told[pick.Id] = pick.Doing!; return; }

@@ -343,11 +343,15 @@ sealed partial class FeedPanel
         var text = box.Text.Trim();
         box.Text = "";
         sendingWas = view.Sending.Length;
-        // nothing could take them yet: his words go back where he typed them
-        var back = radio.Send(text);
-        if (back is { } words) box.Text = words;
-        boxSend = back == null ? BoxSend.Going : BoxSend.None;
+        boxSend = BoxSend.Going;
         if (radio.View is { } now) DrawComposer(now);
+        // nothing could take them yet: his words go back where he typed them, before anything typed since
+        radio.Send(text, back =>
+        {
+            if (back is { } words) box.Text = box.Text.Length == 0 ? words : words + " " + box.Text;
+            if (back != null) boxSend = BoxSend.None;
+            if (radio.View is { } then) DrawComposer(then);
+        });
     }
 
     /// The composer as the view says.

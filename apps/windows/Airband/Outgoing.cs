@@ -69,6 +69,15 @@ sealed partial class FeedPanel
             HorizontalAlignment = HorizontalAlignment.Right,
         };
         bubble.Tapped += (_, _) => words.MaxLines = words.MaxLines == 0 ? 5 : 0;
+        // copied however far it has got: still on its way, gone, or not delivered
+        if (o.Text.Length > 0)
+        {
+            var copy = new MenuFlyoutItem { Text = Said.Copy, Icon = new FontIcon { Glyph = "\uE8C8" } };
+            copy.Click += (_, _) => Radio.Copy(o.Text);
+            var menu = new MenuFlyout();
+            menu.Items.Add(copy);
+            bubble.ContextFlyout = menu;
+        }
         if (o.Shown.Length > 0 || (o.Pictures.Length == 0 && o.Files.Length == 0)) column.Children.Add(bubble);
 
         if (o.NotDelivered is { } why)

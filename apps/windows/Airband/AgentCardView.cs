@@ -19,7 +19,7 @@ static class AgentCardView
     public static string Shape(DeskAgentCard c, byte? colour, AgentState state, ComputerPicture? picture) => string.Join("\u0001", c.Name, c.Badge, colour, state, picture, c.Purpose, c.WorkingOn, c.Lately,
         c.Tool, c.Computer, c.Team, c.Runs, c.StateLine, string.Join(",", c.Workers), string.Join(",", c.May), string.Join(",", c.Asks), string.Join(",", c.Never.Select(n => n.Says + n.Kept)));
 
-    public static FrameworkElement Build(DeskAgentCard c, byte? colour, AgentState state, ComputerPicture? picture)
+    public static FrameworkElement Build(DeskAgentCard c, byte? colour, AgentState state, ComputerPicture? picture, string? doing = null)
     {
         var all = new StackPanel { Spacing = 14 };
 
@@ -35,10 +35,11 @@ static class AgentCardView
         head.Children.Add(who);
         all.Children.Add(head);
 
-        // what it is doing, in plain words
-        if (c.WorkingOn != null || c.Lately != null)
+        // what it is doing, in plain words: what it does right now in green, as in the agents list
+        if (c.WorkingOn != null || c.Lately != null || !string.IsNullOrEmpty(doing))
         {
             var now = new StackPanel { Spacing = 4 };
+            if (!string.IsNullOrEmpty(doing)) now.Children.Add(new TextBlock { Text = doing, FontSize = 13, TextWrapping = TextWrapping.Wrap, Foreground = Palette.Brush(Palette.Signal, 0.9) });
             if (c.WorkingOn is { } working) now.Children.Add(Said(W.WorkingOn, working));
             if (c.Lately is { } lately) now.Children.Add(Said(W.Lately, lately));
             all.Children.Add(new Border { Child = now, Padding = new Thickness(12, 10, 12, 10), CornerRadius = new CornerRadius(14), Background = Palette.Brush(Palette.Raised, 0.6) });

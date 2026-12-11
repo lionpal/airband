@@ -109,12 +109,22 @@ sealed partial class FeedPanel
         keyboardButton.Background = Frost.Brush(0.6);
         // what he said so far, as the box waits for the words made out
         box.PlaceholderText = view.Composer.IntoBoxWaiting && radio.Heard.Length > 0 ? radio.Heard : view.Composer.Placeholder;
-        if (view.Composer.IntoBox is not { } words || words.Turn == tookTurn) return;
+        if (view.Composer.IntoBox is not { } words || words.Turn == tookTurn)
+        {
+            // nothing was made out of what he said: what he typed goes alone
+            if (sendBoth && !view.Composer.IntoBoxWaiting && !listening) { sendBoth = false; SendClicked(); }
+            return;
+        }
         tookTurn = words.Turn;
         var gap = box.Text.Length == 0 || char.IsWhiteSpace(box.Text[^1]) ? "" : " ";
         box.Text += gap + words.Text;
         box.SelectionStart = box.Text.Length;
         box.Focus(FocusState.Programmatic);
         radio.Desk.InBox(words.Turn);
+        // he pressed send while talking: the two go together, now
+        if (sendBoth) { sendBoth = false; SendClicked(); }
     }
+
+    /// Send was pressed while he talked with words typed: what he said is sent with them once it is in the box.
+    bool sendBoth;
 }

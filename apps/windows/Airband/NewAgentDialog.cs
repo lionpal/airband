@@ -549,11 +549,29 @@ sealed class NewAgentDialog
         var before = (radio.View?.Rooms ?? []).SelectMany(r => r.Members).Select(m => m.Id).ToHashSet();
         // as the account the tool he picked uses there, or the one he picked
         var start = starts.FirstOrDefault(s => s.Id == startPicked && s.Tool == tool);
+        // the new agent opens as soon as it is listed, on that computer, even before the computer answers the start
+        var on = computer;
+        var opened = false;
+        void Listed()
+        {
+            if (opened) return;
+            var agent = (radio.View?.Rooms ?? []).SelectMany(r => r.Members.Select(m => (room: r.Id, m))).FirstOrDefault(x => !before.Contains(x.m.Id) && (on.Length == 0 || x.m.Station == on));
+            if (agent.m == null) return;
+            opened = true;
+            radio.Changed -= Listed;
+            if (start != null) LastStart = start.Id;
+            GridShown.On = false;
+            dialog.Hide();
+            radio.Look(agent.room, agent.m.Id);
+        }
+        radio.Changed += Listed;
         radio.Ask("The chat did not start.", () => radio.Desk.NewTeamAs(computer.Length == 0 ? null : computer, Team, p.Folder, p.Make, tool.Length == 0 ? null : tool, start?.Account, chosen), (string? made, string? problem) =>
         {
             starting = false;
+            if (opened) return;
             if (made != null)
             {
+                radio.Changed -= Listed;
                 if (start != null) LastStart = start.Id;
                 radio.OpenMade();
                 GridShown.On = false;
@@ -562,6 +580,7 @@ sealed class NewAgentDialog
             }
             else
             {
+                radio.Changed -= Listed;
                 wrong = problem;
                 Draw();
             }

@@ -91,7 +91,7 @@ sealed partial class FeedPanel
         composer.Children.Add(voiceArea);
 
         micButton.Content = micGlyph;
-        micButton.Click += (_, _) => radio.Talk();
+        micButton.Click += (_, _) => TalkOrSendBoth();
         AutomationProperties.SetAutomationId(micButton, "mic");
         var mic = new Grid { Width = 48, Height = 48, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(-4) };
         mic.Children.Add(micRing);
@@ -141,9 +141,23 @@ sealed partial class FeedPanel
             e.Handled = true;
             if (radio.View is not { Paired: true } view) return;
             var listening = view.Mic is MicState.Open or MicState.Reply;
-            if (view.MicOpens || listening) radio.Talk();
+            if (view.MicOpens || listening) TalkOrSendBoth();
         };
         return key;
+    }
+
+    /// Send pressed while he talks, with words typed before: what he said goes with them, once made out, rather
+    /// than alone (sendBoth, ComposerTo.cs). Otherwise the microphone opens, or sends what he said.
+    void TalkOrSendBoth()
+    {
+        var listening = radio.View?.Mic is MicState.Open or MicState.Reply;
+        if (listening && box.Text.Trim().Length > 0)
+        {
+            sendBoth = true;
+            radio.RecordToKeyboard();
+            return;
+        }
+        radio.Talk();
     }
 
     void Joined()
