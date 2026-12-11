@@ -79,6 +79,11 @@ crate::row_keys! {
         /// Where it keeps the titles it makes for its sessions by itself, so a chat he did not name is called by
         /// its tool's title (`adapters/titles.rs` reads its shape). Read, never written.
         Titles = "titles",
+        /// How its own chat input looks in a terminal when it is open and nothing is typed in it, so airband
+        /// types his words there only then (`screen::input_open` reads its shape): the words on its last line
+        /// while it is open (`ready`), and what its empty input shows (`empty`). In the row, not the code, so a
+        /// tool that rewords its screen is followed without a new airband.
+        TerminalInput = "terminal_input",
         /// The environment airband sets for every program of this tool it starts itself (an agent it holds, a
         /// question it asks the tool): for a tool that tells such a program from his own by a variable.
         OwnEnv = "own_env",
