@@ -402,6 +402,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     </div>
     <p class="step"><b>2</b> On your iPhone or iPad</p>
     <a class="store" href="https://apps.apple.com/app/id6836560813">Get it on the App Store</a>
+    <p class="step" style="margin-top:-18px;color:var(--quiet);font-size:14px">Mac, Windows, and Android coming soon.</p>
     <p class="step"><b>3</b> Scan the code your computer shows. The agents you already run show up, and you can start new ones from your phone.</p>
     <ul class="works" aria-label="Works with">
       <li>Claude Code</li><li>Codex</li><li>OpenCode</li><li>Antigravity CLI <small>(Gemini)</small></li>
@@ -411,7 +412,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   </div>
   <ul class="points">
     <li><b>One feed across computers.</b><span>See updates from agents running under different accounts.</span></li>
-    <li><b>Short summaries.</b><span>Tap a summary to read the agent’s full message.</span></li>
+    <li><b>One sentence first.</b><span>Skip eight-paragraph replies and answer the real question. Edit the summary prompt on your phone, or tap for the full message.</span></li>
     <li><b>Use your existing plans.</b><span>Your agents use your Claude, ChatGPT, or Gemini subscription. airband adds no subscription of its own.</span></li>
   </ul>
   </div>
@@ -484,6 +485,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     <ul class="facts">
       <li><b>No airband account.</b>We keep no device directory or chat history.</li>
       <li><b>Local setup.</b>Pair directly and use on-device speech to keep your messages and audio off our servers.</li>
+      <li><b>Serverless file transfer.</b>Send photos, docs, and large videos (up to 600 MB) straight to a temporary folder on your computer, end-to-end encrypted.</li>
       <li><b>Self-hosting.</b>You can run your own relay. The app and relay are open source under Apache 2.0.</li>
     </ul>
   </section>
@@ -491,7 +493,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   <section class="more perf">
     <div class="morewords">
       <h2>Speech and voice</h2>
-      <p class="sub2">Run speech models on your phone, or bring your own key for ElevenLabs, OpenAI, Gemini, or Azure.</p>
+      <p class="sub2">Run local speech models on your phone (Core ML / Core AI, so your voice never leaves it), or bring your own key for ElevenLabs, OpenAI, Gemini, or Azure.</p>
     </div>
     <div class="shots">
       <figure><div class="frame"><img src="/shots/listening.webp" width="600" height="1304" loading="lazy" alt="The Listening page in airband's settings: Fermion Phonon 2.5, which runs on the phone, then ElevenLabs Scribe, Google Gemini, Microsoft Azure and OpenAI, each with its price per hour."></div></figure>
@@ -598,7 +600,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   <section class="more perf">
     <div class="morewords">
       <h2>Memory use</h2>
-      <p class="sub2">One process on your computer handles all your agents.</p>
+      <p class="sub2">One Rust process on your computer handles all your agents.</p>
     </div>
     <div class="mem" id="mem" role="img" aria-label="Memory in use, three bars on one scale. airband: 22 megabytes. airband with its Mac app: 71 megabytes. The Claude desktop app with Remote Control on: 1,670 megabytes.">
       <div class="us"><div class="lab"><span>airband</span><b>22 MB</b></div><div class="track"><div class="mbar" style="--w:1.3%"></div></div></div>
