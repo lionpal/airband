@@ -23,8 +23,8 @@ fn what_claude_code_reports_is_what_it_reported_before() {
     let glance = adapter.glance.unwrap();
     let transcript = s.path("home/.claude/projects/-x-shop/s1.jsonl");
     let agent = airband_core::agent::Agent { meta: serde_json::Map::from_iter([("transcript".to_string(), Value::String(transcript.display().to_string()))]), ..agent_with("s1", HARNESS) };
-    let (told, at) = (record.told)(&agent, 0);
-    let (again, at_again) = (record.told)(&agent, at);
+    let (told, at) = crate::adapters::told(&agent, 0);
+    let (again, at_again) = crate::adapters::told(&agent, at);
     let told: Vec<Value> = told.iter().map(|t| json!({ "id": t.id, "at": t.at, "text": t.text, "images": t.images, "his": t.his })).collect();
     let looked = json!({
         "glance": seen(&glance(&agent)),

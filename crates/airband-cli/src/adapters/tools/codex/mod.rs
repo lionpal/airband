@@ -134,6 +134,39 @@ fn deliver(session: &str, words: &str) -> Result<(), String> {
     if done.success() { Ok(()) } else { Err(didnt_take(&crate::adapters::called(NAME).0, program)) }
 }
 
+/// End a watched thread through its server. Other threads can share the same server process.
+fn put_away(session: &str) -> Result<(), String> {
+    archive_idle(&mut Server::connect().ok_or("The session server could not be reached.")?, session)
+}
+
+fn archive_idle(server: &mut Server, session: &str) -> Result<(), String> {
+    let params = serde_json::json!({ "threadId": session });
+    let read = server.ask("thread/read", params.clone()).ok_or("The session could not be read.")?;
+    let thread = &read["thread"];
+    if thread["id"].as_str() != Some(session) || thread["status"]["type"].as_str() != Some("idle") {
+        return Err("Only an idle session can be ended. Wait for its turn to finish.".into());
+    }
+    server.ask("thread/archive", params).map(|_| ()).ok_or_else(|| "The server did not confirm that the session was archived.".into())
+}
+
+/// Archiving unloads this thread from its clients. Restoring its saved record leaves it unloaded,
+/// ready to resume in the holder. Neither operation stops the shared server.
+fn release_session(session: &str) -> Result<crate::adapters::RestoreSession, String> {
+    let mut server = Server::connect().ok_or("The session server could not be reached.")?;
+    archive_idle(&mut server, session)?;
+    let params = serde_json::json!({ "threadId": session });
+    let restored = server.ask("thread/unarchive", params.clone()).or_else(|| Server::connect()?.ask("thread/unarchive", params));
+    let thread = restored.as_ref().and_then(|r| r.get("thread")).ok_or("The thread was archived. Its history is saved, but restoring it was not confirmed.")?;
+    if thread["id"].as_str() != Some(session) || thread["status"]["type"].as_str() != Some("notLoaded") {
+        return Err("The thread did not stay released for takeover.".into());
+    }
+    let session = session.to_owned();
+    Ok(Some(Box::new(move || {
+        let restored = Server::connect().and_then(|mut s| s.ask("thread/resume", serde_json::json!({ "threadId": session })));
+        if restored.as_ref().is_some_and(|r| r["thread"]["id"] == session) { Ok(()) } else { Err("The saved thread could not be reopened.".into()) }
+    })))
+}
+
 /// What he is told when the tool's own command would not take his words: that it failed, and where to look.
 fn didnt_take(tool: &str, program: &str) -> String {
     format!("{tool} did not take it: {program} stopped with an error. Running it in a terminal shows why.")
@@ -633,7 +666,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     history: Some(&history::HISTORY),
     watch: Some(watch),
     sessions: Some(&crate::adapters::Sessions { open: |_| open().map(crate::adapters::Listing::whole), worked: || worked_in(&home()) }),
-    reach: Some(&crate::adapters::Reach { deliver, put_away: None }),
+    reach: Some(&crate::adapters::Reach { deliver, put_away: Some(put_away), after_held_end: None, release_session: |_| Some(release_session) }),
     glance: Some(glance),
     ran: Some(ran),
     access: Some(&access::ACCESS),
