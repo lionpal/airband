@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -59,7 +60,7 @@ internal fun AgentCard(radio: Radio, card: DeskAgentCard, colour: UByte?, modifi
                 if (selected) Icon(Icons.Filled.Check, "Selected", tint = Palette.signal)
             }
             listOfNotNull(card.purpose, card.stateLine).forEach { Text(it, color = Palette.soft) }
-            if (!doing.isNullOrBlank()) Text(doing, color = Palette.signal)
+            if (!doing.isNullOrBlank()) Text(doing, color = Palette.signal, maxLines = 1, overflow = TextOverflow.Ellipsis)
             else (card.lately ?: card.workingOn)?.let { Text(it, color = Palette.soft) }
         }
     }

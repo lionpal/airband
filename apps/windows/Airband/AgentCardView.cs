@@ -39,7 +39,7 @@ static class AgentCardView
         if (c.WorkingOn != null || c.Lately != null || !string.IsNullOrEmpty(doing))
         {
             var now = new StackPanel { Spacing = 4 };
-            if (!string.IsNullOrEmpty(doing)) now.Children.Add(new TextBlock { Text = doing, FontSize = 13, TextWrapping = TextWrapping.Wrap, Foreground = Palette.Brush(Palette.Signal, 0.9) });
+            if (!string.IsNullOrEmpty(doing)) now.Children.Add(new TextBlock { Text = doing, FontSize = 13, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Palette.Brush(Palette.Signal, 0.9) });
             if (c.WorkingOn is { } working) now.Children.Add(Said(W.WorkingOn, working));
             if (c.Lately is { } lately) now.Children.Add(Said(W.Lately, lately));
             all.Children.Add(new Border { Child = now, Padding = new Thickness(12, 10, 12, 10), CornerRadius = new CornerRadius(14), Background = Palette.Brush(Palette.Raised, 0.6) });

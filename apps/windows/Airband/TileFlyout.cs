@@ -136,7 +136,7 @@ sealed class TileFlyout
         var words = new StackPanel { Spacing = 2 };
         words.Children.Add(new TextBlock { Text = callsign, FontWeight = FontWeights.SemiBold, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis });
         if (text.Length > 0)
-            words.Children.Add(ProseView.Line(text, 13, waiting ? Palette.Ink : Palette.Soft, waiting ? 3 : 2, select: false));
+            words.Children.Add(ProseView.Line(text, 13, waiting ? Palette.Ink : Palette.Soft, work != null ? 1 : waiting ? 3 : 2, select: false));
         Grid.SetColumn(words, 1);
         row.Children.Add(words);
         if (item is TileItem.Waiting { Opens: { } opens })

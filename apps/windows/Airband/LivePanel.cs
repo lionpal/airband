@@ -175,7 +175,7 @@ sealed class LivePanel : Grid
         story.Begin();
     }
 
-    /// One line: the agent's badge, its name, what it said or is doing (up to five lines), and when.
+    /// One line: the agent's badge, its name, what it said or is doing (up to eight lines), and when.
     FrameworkElement Row(LiveItem item)
     {
         var grid = new Grid { ColumnSpacing = 9, Padding = new Thickness(6, 7, 6, 7) };
@@ -192,7 +192,7 @@ sealed class LivePanel : Grid
             LiveKind.NeedsYou => Palette.Brush(Palette.Ask),
             _ => Palette.Brush(Palette.Ink),
         };
-        var text = new TextBlock { FontSize = 14, TextWrapping = TextWrapping.Wrap, MaxLines = 5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var text = new TextBlock { FontSize = 14, TextWrapping = TextWrapping.Wrap, MaxLines = 8, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         text.Inlines.Add(new Run { Text = item.Callsign, FontWeight = FontWeights.SemiBold, Foreground = Palette.Brush(Palette.Soft) });
         text.Inlines.Add(new Run { Text = "  " + item.Text, Foreground = colour });
         Grid.SetColumn(text, 1);

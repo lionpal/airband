@@ -245,14 +245,14 @@ private fun LiveRow(item: LiveItem, open: () -> Unit) {
     }
     Row(Modifier.fillMaxWidth().clickable(onClick = open).padding(horizontal = 6.dp, vertical = 7.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
         Badge(item.badge, item.colour, 22.dp)
-        // wrapped, up to five lines: enough to read what it is doing, never a wall
+        // wrapped, up to eight lines: enough to read what it is doing, never a wall
         Text(
             buildAnnotatedString {
                 withStyle(SpanStyle(color = Palette.soft, fontWeight = FontWeight.SemiBold)) { append(item.callsign) }
                 append("  ")
                 withStyle(SpanStyle(color = colour)) { append(item.text) }
             },
-            fontSize = 14.sp, lineHeight = 19.sp, maxLines = 5, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(top = 1.dp),
+            fontSize = 14.sp, lineHeight = 19.sp, maxLines = 8, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(top = 1.dp),
         )
         Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(item.at.toLong())), color = Palette.dim, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp))
     }

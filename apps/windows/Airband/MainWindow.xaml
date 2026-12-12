@@ -71,7 +71,7 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel x:Name="HeaderWords" VerticalAlignment="Center">
                         <TextBlock x:Name="HeaderTitle" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" />
-                        <TextBlock x:Name="HeaderLine" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.7" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="HeaderLine" MaxLines="1" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.7" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
                     <CommandBar x:Name="HeaderBar" Grid.Column="1" DefaultLabelPosition="Right" Background="Transparent" IsDynamicOverflowEnabled="False">
                         <AppBarButton x:Name="StopButton" Label="Stop" Click="StopClicked" Visibility="Collapsed">

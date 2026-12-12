@@ -26,7 +26,7 @@ sealed class WorkingFoot : Grid
     readonly TextBlock words = new() { FontSize = 14, FontWeight = FontWeights.Medium, Foreground = Palette.Brush(Palette.Quiet), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     /// The bubble and its tail, shown and moved together.
     readonly Grid bubble = new() { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Opacity = 0, IsHitTestVisible = false };
-    readonly TextBlock doing = new() { FontSize = 12, FontWeight = FontWeights.Medium, Foreground = Palette.Brush(Palette.Soft), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 280 };
+    readonly TextBlock doing = new() { MaxLines = 1, FontSize = 12, FontWeight = FontWeights.Medium, Foreground = Palette.Brush(Palette.Soft), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 280 };
     /// Whether he has animations on: with them off, the steps are not typed out.
     static readonly Windows.UI.ViewManagement.UISettings Settings = new();
     DeskWorker[] workers = [];

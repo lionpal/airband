@@ -96,7 +96,7 @@ sealed partial class AgentGridPanel : Grid
         // the newest at the bottom; what does not fit goes off the top, faded
         var said = new StackPanel { Spacing = 8, VerticalAlignment = VerticalAlignment.Bottom, Padding = new Thickness(12, 0, 12, 12) };
         foreach (var m in lines) said.Children.Add(Line(m));
-        if (working && agent.Doing is { Length: > 0 } doing) said.Children.Add(new TextBlock { Text = doing, FontSize = 12, Foreground = Palette.Brush(Palette.Quiet), TextTrimming = TextTrimming.CharacterEllipsis });
+        if (working && agent.Doing is { Length: > 0 } doing) said.Children.Add(new TextBlock { Text = doing, MaxLines = 1, FontSize = 12, Foreground = Palette.Brush(Palette.Quiet), TextTrimming = TextTrimming.CharacterEllipsis });
         var window = new Grid();
         window.Children.Add(said);
         window.Children.Add(new Border

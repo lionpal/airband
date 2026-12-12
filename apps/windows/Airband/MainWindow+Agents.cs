@@ -123,7 +123,7 @@ public sealed partial class MainWindow
         var lead = card.Runs == null && m.Model.Length > 0 ? m.Model + (doing != null || engine.Length > 0 ? " · " : "") : "";
         if (lead.Length > 0 || engine.Length > 0 || doing != null)
         {
-            var under = new TextBlock { FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Palette.Brush(Palette.Quiet) };
+            var under = new TextBlock { MaxLines = 1, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Palette.Brush(Palette.Quiet) };
             under.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = lead });
             under.Inlines.Add(doing != null
                 ? new Microsoft.UI.Xaml.Documents.Run { Text = doing, Foreground = Palette.Brush(Palette.Signal, 0.9) }
@@ -171,7 +171,10 @@ public sealed partial class MainWindow
         Grid.SetColumn(end, 2);
         row.Children.Add(end);
         row.Background = Palette.Clear;
-        ToolTipService.SetToolTip(words, string.IsNullOrEmpty(m.Question) ? doing ?? card.Purpose ?? AirbandRadioMethods.SpokenState(m.State) : m.Question);
+        if (string.IsNullOrEmpty(m.Question) && doing != null)
+            ToolTipService.SetToolTip(words, new TextBlock { Text = doing, MaxLines = 8, MaxWidth = 360, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis });
+        else
+            ToolTipService.SetToolTip(words, string.IsNullOrEmpty(m.Question) ? card.Purpose ?? AirbandRadioMethods.SpokenState(m.State) : m.Question);
 
         item.Content = row;
         item.ContextFlyout = Live(() => radio.Member(id) is { } now ? Actions.RowMenu(now.agent) : null);
