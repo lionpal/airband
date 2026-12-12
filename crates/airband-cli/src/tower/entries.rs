@@ -455,6 +455,7 @@ impl Inner {
             // a question put through the same door is an ordinary question to him: any answer will do
             // only while the harness is still waiting on it
             permission: e.leave.is_some() && e.permit.as_ref().is_some_and(|id| self.permits.get(id).is_some_and(|p| p.decided.is_none())),
+            always: e.leave.as_ref().and(e.permit.as_ref()).and_then(|id| self.permits.get(id)).filter(|p| p.decided.is_none()).and_then(|p| p.always.clone()),
             pictures: e.pictures.clone(),
             files: e.files.clone(),
             links: if e.his { Vec::new() } else { self.links.links(&airband_core::catalog::current().links, &e.id, &e.full) },

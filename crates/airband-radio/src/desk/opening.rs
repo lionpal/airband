@@ -123,6 +123,7 @@ pub(super) fn stand_in(state: &State, all: &[ChatMessage], o: &Opening) -> Optio
         recommended: None,
         multiple: false,
         permission: false,
+        always: None,
         pictures: Vec::new(),
         files: Vec::new(),
         links: Vec::new(),

@@ -84,6 +84,9 @@ pub(crate) fn put_each<T: Send + 'static>(asking: &std::sync::Arc<std::sync::Mut
 pub(crate) enum Answer {
     /// He answered: yes or no, and with a no the reason he gave, if any.
     Said(bool, String),
+    /// He allowed it from now on, as its tool offered ([`PermissionAsk::always`]): the adapter answers with its
+    /// tool's own answer for that.
+    Always,
     /// He picked these of the answers a question that takes several offered ([`airband_core::agent::Asked::multiple`]),
     /// in the order it offered them.
     Picked(Vec<String>),
@@ -127,14 +130,18 @@ pub(crate) fn ask_him(request: &PermissionAsk) -> Option<(bool, String)> {
 
 /// The same, waiting no later than `by`: for a hook its tool ends at a time of its own. Past `by` the question
 /// is taken back as asked at the keyboard, while the hook can still say so.
-pub(crate) fn ask_him_by(request: &PermissionAsk, by: std::time::Instant) -> Option<(bool, String)> {
-    answered(ask_him_until(request, None, Some(by)))
+pub(crate) fn ask_him_by(request: &PermissionAsk, by: std::time::Instant) -> Option<(bool, String, bool)> {
+    match ask_him_until(request, None, Some(by)) {
+        Answer::Always => Some((true, String::new(), true)),
+        came => answered(came).map(|(allow, reason)| (allow, reason, false)),
+    }
 }
 
-/// His answer to one request, as yes or no and his words: nothing when there was none.
+/// His answer to one request, as yes or no and his words: nothing when there was none. From now on is a yes here.
 fn answered(came: Answer) -> Option<(bool, String)> {
     match came {
         Answer::Said(allow, reason) => Some((allow, reason)),
+        Answer::Always => Some((true, String::new())),
         // a tool that takes words takes several picked as one line of them
         Answer::Picked(picked) => Some((false, Answered::Picked(picked).said())),
         Answer::Nobody | Answer::Unanswered | Answer::Lost => None,
@@ -271,6 +278,8 @@ fn wait_for_answer(request: &PermissionAsk, still: Option<&dyn Fn() -> Still>, b
         let Ok(Said::Took(now)) = here.call::<at::PermissionAnswer>(Some(&asked.id), &WaitQuery { wait: left }, None) else { return Answer::Unanswered };
         use airband_core::agent::Leave;
         match now.state {
+            // from now on, only when its tool offered that
+            Leave::Allow if now.always && request.always.is_some() => return Answer::Always,
             Leave::Allow => return Answer::Said(true, String::new()),
             // several he picked of a question that takes several: the typed list, not the words that say them
             Leave::Deny if !now.picked.is_empty() => return Answer::Picked(now.picked),
@@ -311,7 +320,7 @@ mod tests {
     fn several() -> (PermissionAsk, Vec<airband_core::agent::Asked>) {
         let asked = |text: &str, choices: &[&str]| airband_core::agent::Asked { text: text.into(), choices: choices.iter().map(|c| c.to_string()).collect(), multiple: false };
         let questions = vec![asked("Which disk?", &["The NAS", "The internal disk"]), asked("How often?", &["Daily", "Weekly"])];
-        let request = PermissionAsk { question_behavior: None, schema: airband_core::schema::Schema::newest(), agent: crate::adapters::agent_with("a1", "test"), what: "ask you something".into(), detail: String::new(), question: Some(asked("Which disk?\n\nHow often?", &[])), until: None, settled_in: None, call: None };
+        let request = PermissionAsk { always: None, question_behavior: None, schema: airband_core::schema::Schema::newest(), agent: crate::adapters::agent_with("a1", "test"), what: "ask you something".into(), detail: String::new(), question: Some(asked("Which disk?\n\nHow often?", &[])), until: None, settled_in: None, call: None };
         (request, questions)
     }
 

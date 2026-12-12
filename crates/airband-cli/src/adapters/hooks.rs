@@ -280,9 +280,13 @@ impl File {
 /// His answer to a request, as a tool with hooks of this shape wants it printed. A refusal carries his reason.
 /// `answered` is for a question of the agent's that he answered: the asking tool is not run (its own screen
 /// would only ask again), and his answer goes back in its place.
-pub(crate) fn decision(allow: bool, reason: &str, answered: bool) -> String {
+/// `always`: he allowed it from now on, and these are the tool's own offers of that (`permission_suggestions`),
+/// handed back as the rules it keeps.
+pub(crate) fn decision(allow: bool, reason: &str, answered: bool, always: Option<&Value>) -> String {
     let decision = if answered {
         json!({ "behavior": "deny", "message": format!("The user answered this from the phone: {reason}\nTake that as the user's answer to the question and carry on. Do not ask it again.") })
+    } else if let Some(kept) = always.filter(|k| allow && k.as_array().is_some_and(|a| !a.is_empty())) {
+        json!({ "behavior": "allow", "updatedPermissions": kept })
     } else if allow {
         json!({ "behavior": "allow" })
     } else {
@@ -458,7 +462,7 @@ mod tests {
 
     #[test]
     fn his_answer_is_printed_as_the_tool_reads_it_and_a_no_carries_his_reason() {
-        assert!(decision(false, "not now", false).contains("not now") && decision(true, "", false).contains("\"behavior\":\"allow\""));
+        assert!(decision(false, "not now", false, None).contains("not now") && decision(true, "", false, None).contains("\"behavior\":\"allow\""));
     }
 
     #[test]

@@ -954,7 +954,7 @@ mod tests {
         }
         assert_eq!(take_over_by(&app, "a", stand_in()), Ok(()));
         assert!(until(|| held_now(&app) && taking(&app).is_none()).await);
-        let said = airband_core::radio::Utterance { text: airband_core::radio::ALLOW.into(), id: "u1".into(), re: Some("q1".into()), act: Some(airband_core::radio::Act::Verdict { allow: true }), ..Default::default() };
+        let said = airband_core::radio::Utterance { text: airband_core::radio::ALLOW.into(), id: "u1".into(), re: Some("q1".into()), act: Some(airband_core::radio::Act::Verdict { allow: true, always: false }), ..Default::default() };
         let reply = crate::tower::route::on_utterance(&app, "phone", airband_core::radio::ALLOW, &said).await;
         assert!(until(|| crate::lock::held(&ways.0).iter().any(|(a, w)| a == "a" && w.contains("Yes, go ahead."))).await, "{reply:?}: {:?}", crate::lock::held(&ways.0));
     }
@@ -974,7 +974,7 @@ mod tests {
         }
         assert_eq!(take_over_by(&app, "a", stand_in()), Ok(()));
         assert!(until(|| procs.asked.load(std::sync::atomic::Ordering::SeqCst)).await);
-        let said = airband_core::radio::Utterance { text: airband_core::radio::ALLOW.into(), id: "u1".into(), re: Some("q1".into()), act: Some(airband_core::radio::Act::Verdict { allow: true }), ..Default::default() };
+        let said = airband_core::radio::Utterance { text: airband_core::radio::ALLOW.into(), id: "u1".into(), re: Some("q1".into()), act: Some(airband_core::radio::Act::Verdict { allow: true, always: false }), ..Default::default() };
         let reply = crate::tower::route::on_utterance(&app, "phone", airband_core::radio::ALLOW, &said).await;
         assert_ne!(reply.came, airband_core::radio::Came::RequestOver, "{reply:?}");
         tokio::time::sleep(Duration::from_millis(100)).await;

@@ -678,7 +678,13 @@ fn ask_leave(held: &Held, params: Value, request: Value, me: Agent) {
             adapters::AcpLeave::Protocol => leave(&params, me),
             adapters::AcpLeave::Own(ask) => ask.map(|ask| *ask),
         };
-        let outcome = ask.and_then(|ask| adapters::ask_him(&ask)).and_then(|(allow, _)| option(&params, allow));
+        // its own answer for from now on, when it gives one, is offered him too
+        let ask = ask.map(|ask| airband_core::agent::PermissionAsk { always: always(&params), ..ask });
+        let outcome = ask.and_then(|ask| match adapters::ask_him_while(&ask, None) {
+            adapters::Answer::Always => option_of(&params, "allow_always"),
+            adapters::Answer::Said(allow, _) => option(&params, allow),
+            _ => None,
+        });
         let answer = json!({ "jsonrpc": "2.0", "id": request, "result": { "outcome": match outcome {
             Some(option) => json!({ "outcome": "selected", "optionId": option }),
             // No answer chooses nothing: waiting never becomes a yes.
@@ -866,10 +872,23 @@ fn ask_form(held: &Held, params: Value, request: Value, me: Agent) {
     });
 }
 
-/// The one of the agent's own choices that is his answer: this once, never for always.
+/// The one of the agent's own choices that is his answer: this once. From now on only when he said so
+/// ([`always`]).
 fn option(params: &Value, allow: bool) -> Option<String> {
-    let kind = if allow { "allow_once" } else { "reject_once" };
+    option_of(params, if allow { "allow_once" } else { "reject_once" })
+}
+
+fn option_of(params: &Value, kind: &str) -> Option<String> {
     params["options"].as_array().and_then(|o| o.iter().find(|o| o["kind"] == kind)).and_then(|o| o["optionId"].as_str()).map(String::from)
+}
+
+/// What its choice to allow from now on (`allow_always`) would allow, in words that finish "Always allow …": what
+/// its own name for it says after "Always allow", or this from now on. Nothing when it gives no such choice.
+fn always(params: &Value) -> Option<String> {
+    let offered = params["options"].as_array()?.iter().find(|o| o["kind"] == "allow_always" && o["optionId"].is_string())?;
+    let name = offered["name"].as_str().unwrap_or_default().trim();
+    let rest = name.get(..12).filter(|start| start.eq_ignore_ascii_case("always allow")).map(|_| name[12..].trim().trim_start_matches(':').trim());
+    Some(rest.filter(|r| !r.is_empty()).map_or_else(|| "this from now on".to_string(), String::from))
 }
 
 #[cfg(test)]
@@ -1141,5 +1160,16 @@ mod tests {
     fn a_request_with_neither_a_command_nor_a_title_is_not_put_to_him_under_made_up_words() {
         let me = airband_core::agent::Agent { deliver: Some(Deliver::Held), ..crate::adapters::agent_with("a", "some-tool") };
         assert!(leave(&json!({ "toolCall": { "rawInput": {} } }), me).is_none());
+    }
+
+    #[test]
+    fn its_choice_for_from_now_on_is_offered_in_its_own_words_and_picked_only_for_that() {
+        let params = json!({ "options": [{ "optionId": "a", "kind": "allow_always", "name": "Always Allow" }, { "optionId": "y", "kind": "allow_once", "name": "Allow" }, { "optionId": "n", "kind": "reject_once", "name": "Reject" }] });
+        assert_eq!(always(&params).as_deref(), Some("this from now on"));
+        assert_eq!(option_of(&params, "allow_always").as_deref(), Some("a"));
+        assert_eq!(option(&params, true).as_deref(), Some("y"), "a plain yes is this once");
+        let named = json!({ "options": [{ "optionId": "a", "kind": "allow_always", "name": "Always allow: git commands" }] });
+        assert_eq!(always(&named).as_deref(), Some("git commands"));
+        assert_eq!(always(&json!({ "options": [{ "optionId": "y", "kind": "allow_once" }] })), None);
     }
 }

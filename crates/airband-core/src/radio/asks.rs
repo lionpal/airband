@@ -304,6 +304,9 @@ pub const ALLOW: &str = "Allow";
 
 pub const DENY: &str = "Deny";
 
+/// The third, on a request whose tool offers to allow it from now on ([`Message::always`]).
+pub const ALWAYS_ALLOW: &str = "Always allow";
+
 /// `POST team/rename`: he renamed one of his teams on this computer. Only what it is called changes: its agents,
 /// folder and colour stay with it. [`TeamRenamed`] (the name it now has), or a [`wire::Refusal`].
 #[derive(Debug, Clone, Serialize, Deserialize)]

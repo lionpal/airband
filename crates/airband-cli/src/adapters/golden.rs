@@ -157,7 +157,7 @@ pub(crate) fn reported(scratch: &Scratch, tool: &str, fixture: &[Value]) -> Valu
         let Some(hook) = scratch.step(step) else { continue };
         let events: Vec<Value> = adapter.map(|a| (a.events)(hook)).unwrap_or_default().iter().map(event).collect();
         let ask = adapter.and_then(|a| a.permission).and_then(|p| (p.ask)(hook));
-        let answer = |allow, reason| super::hooks::decision(allow, reason, ask.as_ref().is_some_and(|ask| ask.question.is_some()));
+        let answer = |allow, reason| super::hooks::decision(allow, reason, ask.as_ref().is_some_and(|ask| ask.question.is_some()), None);
         let answers = ask.as_ref().map(|_| serde_json::json!({ "allow": answer(true, ""), "deny": answer(false, "use staging"), "deny_bare": answer(false, "") }));
         made.push(serde_json::json!({ "events": events, "ask": ask, "answers": answers }));
     }

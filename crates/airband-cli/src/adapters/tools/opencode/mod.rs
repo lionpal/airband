@@ -118,7 +118,11 @@ fn leave(request: &Value, cwd: Option<&str>) -> Option<PermissionAsk> {
     };
     let what = crate::adapters::leave::what(NAME, action, request, Some(own))?;
     // one too long to put in front of him whole is not asked on the phone: it stays on OpenCode's own screen
-    crate::adapters::leave::ask(agent(session, cwd), action, what, request, crate::adapters::leave::Rest::OnScreenOf(&tool()), None, None)
+    let ask = crate::adapters::leave::ask(agent(session, cwd), action, what, request, crate::adapters::leave::Rest::OnScreenOf(&tool()), None, None)?;
+    // what its "always" answer would let through for the rest of the session, when the request says (`always`)
+    let always: Vec<&str> = request["always"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|p| !p.trim().is_empty()).collect();
+    let always = (!always.is_empty()).then(|| format!("{} for the rest of this session", always.iter().map(|p| format!("`{p}`")).collect::<Vec<_>>().join(", ")));
+    Some(PermissionAsk { always, ..ask })
 }
 
 /// A request waiting for him: its session, the request, and the session's folder.
@@ -144,6 +148,7 @@ fn put_to_him(session: String, request: Value, cwd: Option<String>, asked: Arc<M
     let answer = crate::adapters::ask_him_while(&ask, Some(&still));
     // his answer counts once OpenCode has taken it; one it did not take is put to him again
     let given = match &answer {
+        crate::adapters::Answer::Always => post(&format!("/api/session/{session}/permission/{id}/reply"), json!({ "decision": "always", "message": Value::Null })).is_some_and(|status| (200..300).contains(&status)),
         crate::adapters::Answer::Said(allow, reason) => {
             let message = if *allow { Value::Null } else { crate::adapters::leave::said_no(reason).into() };
             post(&format!("/api/session/{session}/permission/{id}/reply"), json!({ "decision": if *allow { "once" } else { "reject" }, "message": message })).is_some_and(|status| (200..300).contains(&status))

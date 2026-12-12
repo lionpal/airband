@@ -38,6 +38,8 @@ pub(super) struct Permit {
     /// For a request to start an agent here that an agent on another of his computers asked for: which computer
     /// and agent asked, as the card names them. Nothing for a request of an agent's tool here.
     pub(super) asker: Option<String>,
+    /// Its tool also offers to allow it from now on: what that would allow, in words ([`PermissionAsk::always`]).
+    pub(super) always: Option<String>,
 }
 /// His answer to a request, waiting for its harness to collect it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +49,8 @@ pub(super) struct Decided {
     pub(super) reason: String,
     /// The answers he picked of a question that takes several, in the order it offered them. Empty otherwise.
     pub(super) picked: Vec<String>,
+    /// He allowed it from now on, as its tool offered.
+    pub(super) always: bool,
 }
 
 /// A request nobody has settled is over this long after it was asked, however its tool still asks after it.
@@ -210,7 +214,7 @@ fn put(app: &Arc<App>, ask: &PermissionAsk, watch: Option<crate::adapters::Watch
         log(format!("{}: {} with what it asks", short_id(&agent_id), if pictures.len() == 1 { "1 picture".to_string() } else { format!("{} pictures", pictures.len()) }));
     }
     inner.record(Entry { pictures, files, short: Some(line), more, options, permit: Some(id.clone()), leave: ask.question.is_none().then(|| Request { harness: ask.agent.harness.clone(), call: ask.call.clone().map(airband_core::tool_call::ToolCall::bounded), ..Request::waiting(what) }), aloud: Aloud::Waiting, ..Entry::said(entry_id.clone(), &session, Some(Kind::NeedsYou), detail) });
-    inner.permits.insert(id.clone(), Permit { agent_id, entry: entry_id.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question, multiple, until: ask.until, asker: None });
+    inner.permits.insert(id.clone(), Permit { agent_id, entry: entry_id.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question, multiple, until: ask.until, asker: None, always: ask.always.clone().filter(|a| ask.question.is_none() && !a.trim().is_empty()) });
     // he had the chat open a moment ago and may have put the phone down since: it is woken if so
     push::consider(app, &mut inner, &entry_id);
     inner.tell();
@@ -241,10 +245,10 @@ pub(super) async fn state(app: &Arc<App>, id: &str, wait: u64) -> PermissionStat
             None => return PermissionState { id: id.into(), state: agent::Leave::Gone, ..PermissionState::default() },
             Some(permit) => (permit.decided.clone(), permit.until),
         };
-        if let Some(Decided { allow, reason, picked }) = decided {
+        if let Some(Decided { allow, reason, picked, always }) = decided {
             // handed over: the harness has its answer
             app.change().permits.remove(id);
-            return PermissionState { id: id.into(), state: if allow { agent::Leave::Allow } else { agent::Leave::Deny }, message: reason, wait_seconds: 0, picked };
+            return PermissionState { id: id.into(), state: if allow { agent::Leave::Allow } else { agent::Leave::Deny }, message: reason, wait_seconds: 0, picked, always: allow && always };
         }
         // woken when the state changes, and only then looked at again
         if tokio::time::timeout_at(until, changes.changed()).await.is_err() {
@@ -385,7 +389,7 @@ impl Inner {
             // his answer waits here for the harness to collect it
             permit::Ended::Answered { allow, reason, picked, .. } => {
                 let Some(permit) = self.permits.get_mut(id) else { return };
-                permit.decided = Some(permit::Decided { allow: *allow, reason: reason.clone(), picked: picked.clone() });
+                permit.decided = Some(permit::Decided { allow: *allow, reason: reason.clone(), picked: picked.clone(), always: false });
                 (permit.agent_id.clone(), permit.entry.clone(), permit.question)
             }
             _ => {

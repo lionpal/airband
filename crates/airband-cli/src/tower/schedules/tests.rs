@@ -26,7 +26,7 @@ fn agent(app: &App, id: &str) -> String {
 /// His answer to the newest card: its line, answered as the radio does.
 fn answer_card(app: &Arc<App>, words: &str, verdict: Option<bool>) {
     let entry = app.read().log.iter().rev().find(|e| e.permit.is_some()).map(|e| e.id.clone()).expect("a card");
-    permit::answer(app, words, &config::random_hex(6), Some(&entry), verdict, &[], None).expect("taken as his answer");
+    permit::answer(app, words, &config::random_hex(6), Some(&entry), verdict, false, &[], None).expect("taken as his answer");
 }
 
 async fn until<T>(mut look: impl FnMut() -> Option<T>) -> T {

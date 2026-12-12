@@ -182,6 +182,10 @@ pub struct PermissionAsk {
     /// words, and from an adapter from before this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call: Option<crate::tool_call::ToolCall>,
+    /// Its tool also offers to allow it from now on without asking again: what that would allow, in words that
+    /// finish "Always allow …". Nothing when the tool offers no such answer, and from an adapter from before this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub always: Option<String>,
 }
 
 /// A tool call as its tool writes it down: the file it is written in, and the tool and input it was made with.
@@ -240,6 +244,9 @@ pub struct PermissionState {
     /// Empty when he answered in his own words.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub picked: Vec<String>,
+    /// With `allow`: he allowed it from now on, as its tool offered ([`PermissionAsk::always`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub always: bool,
 }
 
 /// How a turn ended that ended with nothing said ([`Event::Stopped`]).

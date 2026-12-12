@@ -39,7 +39,7 @@ async fn write(app: &Arc<App>, path: &str, body: &str) {
 
 fn answer_card(app: &Arc<App>, words: &str, verdict: Option<bool>) {
     let entry = app.read().log.iter().rev().find(|e| e.permit.is_some()).map(|e| e.id.clone()).expect("a card");
-    permit::answer(app, words, &config::random_hex(6), Some(&entry), verdict, &[], None).expect("taken as his answer");
+    permit::answer(app, words, &config::random_hex(6), Some(&entry), verdict, false, &[], None).expect("taken as his answer");
 }
 
 /// Up to 20 seconds: a busy CI runner can take several to run a turn that takes milliseconds here.

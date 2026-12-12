@@ -338,6 +338,12 @@ pub struct Message {
     /// the reason. A client must not offer a "do what you think best" answer on it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub permission: bool,
+    /// With `permission`: its tool also offers to allow it from now on, without asking again, and this says what
+    /// that would allow, in words that finish "Always allow …" ("commands that start with `npm test` in this
+    /// project"). A client offers it as a third answer, sent as the verdict with `always`. Nothing when the tool
+    /// offers no such answer. Added within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub always: Option<String>,
     /// Pictures that go with it, the ones the agent meant him to see first.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::radio::tolerant::list")]
     pub pictures: Vec<Picture>,

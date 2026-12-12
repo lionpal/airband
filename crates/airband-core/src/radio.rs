@@ -261,7 +261,13 @@ impl std::fmt::Debug for Utterance {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Act {
     /// Yes or no to the request for leave that `re` names. `text` is then only what the chat shows.
-    Verdict { allow: bool },
+    Verdict {
+        allow: bool,
+        /// With `allow`: allow it from now on as its tool offered ([`Message::always`]), not only this once.
+        /// Added within `airband.radio/9`; a tower from before it takes it as allowing this once.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        always: bool,
+    },
     /// One of the controls the tower answers itself.
     Control { control: crate::routing::Control },
     /// Start a new agent.

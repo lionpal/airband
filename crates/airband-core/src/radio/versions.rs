@@ -59,7 +59,7 @@ impl InVersion for Feed {
 
 impl InVersion for Message {
     fn in_version(self, version: u32) -> Self {
-        let Message { seq, id, at, from, badge, his, group, team, to, to_agents, kind, text, long, options, recommended, multiple, read, own_session, delivery, seen, permission, pictures, files, agent, rev, links, open, not_read, news, note, peer, whole, ended, transfer, secret_send, call, account } = self;
+        let Message { seq, id, at, from, badge, his, group, team, to, to_agents, kind, text, long, options, recommended, multiple, read, own_session, delivery, seen, permission, always, pictures, files, agent, rev, links, open, not_read, news, note, peer, whole, ended, transfer, secret_send, call, account } = self;
         Message {
             seq,
             id,
@@ -83,6 +83,8 @@ impl InVersion for Message {
             delivery,
             seen,
             permission,
+            // what Always allow would allow: added within 9
+            always: if version >= 9 { always } else { None },
             // a picture's video is new in 9
             pictures: pictures.into_iter().map(|p| if version >= 9 { p } else { Picture { video: None, ..p } }).collect(),
             // a file with no picture is new within 9

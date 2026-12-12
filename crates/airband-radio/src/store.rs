@@ -363,7 +363,7 @@ mod tests {
         assert_eq!(serde_json::to_value(&kept.outbox[0]).unwrap(), serde_json::to_value(&o).unwrap());
         let back = kept.into_outgoing().remove(0);
         assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&o).unwrap());
-        for act in [Act::Verdict { allow: true }, Act::Control { control: airband_core::routing::Control::Poke }, Act::Option { index: 2 }, Act::YourCall] {
+        for act in [Act::Verdict { allow: true, always: false }, Act::Control { control: airband_core::routing::Control::Poke }, Act::Option { index: 2 }, Act::YourCall] {
             o.act = Some(act);
             assert_eq!(serde_json::to_value(&Outbox::of(std::slice::from_ref(&o)).outbox[0]).unwrap(), serde_json::to_value(&o).unwrap());
         }

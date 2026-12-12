@@ -405,8 +405,14 @@ fn leave_of(agent: Agent, request: &Value) -> Option<PermissionAsk> {
     // in its row's words for a command its shell runs
     let input = Value::Object(input);
     let what = crate::adapters::leave::what(NAME, SHELL, &input, None)?;
-    crate::adapters::leave::ask(agent, SHELL, what, &input, crate::adapters::leave::Rest::AtKeyboard, None, None)
+    let ask = crate::adapters::leave::ask(agent, SHELL, what, &input, crate::adapters::leave::Rest::AtKeyboard, None, None)?;
+    // its own "don't ask again for this command this session", when the request offers it (`availableDecisions`)
+    let for_session = params["availableDecisions"].as_array().is_some_and(|d| d.iter().any(|d| d == FOR_SESSION));
+    Some(PermissionAsk { always: for_session.then(|| "this command for the rest of this session".to_string()), ..ask })
 }
+
+/// Codex's answer that allows a command for the rest of its session.
+const FOR_SESSION: &str = "acceptForSession";
 
 /// Put a session's pending request to him, of the kinds `wanted` (leave, its agent's questions), and give Codex his
 /// answer. The server sends a request to every client that follows the thread and takes the first answer, so the
@@ -468,12 +474,17 @@ fn put_to_him((agent, wanted): (Agent, Waits), asking: std::sync::Arc<std::sync:
             return Some(answer);
         }
         let answer = crate::adapters::ask_him_while(&ask, Some(&still));
-        if let crate::adapters::Answer::Said(allow, _) = &answer
+        let decision = match &answer {
+            crate::adapters::Answer::Always => Some(FOR_SESSION),
+            crate::adapters::Answer::Said(allow, _) => Some(if *allow { "accept" } else { "decline" }),
+            _ => None,
+        };
+        if let Some(decision) = decision
             && heard.get() == Still::Waiting
         {
             // his answer counts once the server has it; one that could not be sent is put to him again
             let mut server = server.borrow_mut();
-            let reply = serde_json::json!({ "jsonrpc": "2.0", "id": request["id"], "result": { "decision": if *allow { "accept" } else { "decline" } } }).to_string();
+            let reply = serde_json::json!({ "jsonrpc": "2.0", "id": request["id"], "result": { "decision": decision } }).to_string();
             server.socket.send(tungstenite::Message::text(reply)).ok()?;
             server.socket.flush().ok()?;
         }
@@ -856,8 +867,8 @@ mod tests {
     fn a_codex_permission_request_is_put_to_him_whole() {
         let ask = permission(&json!({ "session_id": "t1", "cwd": "/x", "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": { "command": "npm run deploy" } })).unwrap();
         assert_eq!(ask.what, "run `npm run deploy`");
-        assert!(crate::adapters::hooks::decision(true, "", ask.question.is_some()).contains("\"behavior\":\"allow\""));
-        assert!(crate::adapters::hooks::decision(false, "not now", ask.question.is_some()).contains("not now"));
+        assert!(crate::adapters::hooks::decision(true, "", ask.question.is_some(), None).contains("\"behavior\":\"allow\""));
+        assert!(crate::adapters::hooks::decision(false, "not now", ask.question.is_some(), None).contains("not now"));
         assert!(permission(&json!({ "session_id": "t1", "hook_event_name": "Stop" })).is_none());
     }
 
@@ -908,6 +919,11 @@ mod tests {
         let ask = leave_of(agent.clone(), &request).unwrap();
         assert_eq!(ask.what, "run `/bin/zsh -lc 'touch made.txt'`");
         assert!(ask.detail.contains("/x/shop") && ask.detail.contains("It needs to write a file."));
+        assert_eq!(ask.always, None, "a request that does not offer it for the session");
+        // one that offers its answer for the rest of the session offers him that
+        let mut offers = request.clone();
+        offers["params"]["availableDecisions"] = json!(["accept", "acceptForSession", "decline", "cancel"]);
+        assert_eq!(leave_of(agent.clone(), &offers).unwrap().always.as_deref(), Some("this command for the rest of this session"));
         // a change to files comes as a reference to it, not as what will change: that one stays at the keyboard
         assert!(leave_of(agent.clone(), &json!({ "method": "item/fileChange/requestApproval", "id": 1, "params": { "threadId": "01a1", "itemId": "call_2" } })).is_none());
         // and a command with nothing in it is not asked

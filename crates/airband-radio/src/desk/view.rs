@@ -716,6 +716,7 @@ fn his_line(state: &State, agents: &[&ChatAgent], id: &str, at: u64, text: Strin
         recommended: None,
         multiple: false,
         permission: false,
+        always: None,
         pictures: super::uploads::looks_of(state, id, &[]).unwrap_or_default(),
         files: super::uploads::files_of(state, id).unwrap_or_default(),
         links: Vec::new(),

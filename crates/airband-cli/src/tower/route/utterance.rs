@@ -128,8 +128,8 @@ fn button_words(act: Option<&Act>) -> Option<&'static str> {
     match act {
         Some(Act::YourCall) => Some(airband_core::routing::YOUR_CALL),
         // only one that reached here: an answer to an agent taken over to be answered (`answers_its_own_session`)
-        Some(Act::Verdict { allow: true }) => Some(GO_AHEAD),
-        Some(Act::Verdict { allow: false }) => Some(DO_NOT),
+        Some(Act::Verdict { allow: true, .. }) => Some(GO_AHEAD),
+        Some(Act::Verdict { allow: false, .. }) => Some(DO_NOT),
         _ => None,
     }
 }
@@ -193,7 +193,7 @@ async fn leave(app: &Arc<App>, radio: &str, text: &str, said: &airband_core::rad
         permit::Leave::Over => return Some(over()),
         // a button's answer is what it is, and only a button gives one
         permit::Leave::Waiting if matches!(said.act, Some(Act::Verdict { .. })) => match said.act {
-            Some(Act::Verdict { allow }) => Some(allow),
+            Some(Act::Verdict { allow, .. }) => Some(allow),
             _ => None,
         },
         // The model is given his words and nothing of the request, which the asking agent wrote. Leave is his to
@@ -207,7 +207,7 @@ async fn leave(app: &Arc<App>, radio: &str, text: &str, said: &airband_core::rad
     };
     // where he answered it, so every radio's line can say so
     let on = permit::client_kind(&app.cfg(), radio);
-    if let Some(reply) = permit::answer(app, text, &said.id, re, verdict, &said.picks, on) {
+    if let Some(reply) = permit::answer(app, text, &said.id, re, verdict, matches!(said.act, Some(Act::Verdict { always: true, .. })), &said.picks, on) {
         return Some(reply);
     }
     // a yes or a no to what it asked in its own session, given once it was taken over (take over and answer):

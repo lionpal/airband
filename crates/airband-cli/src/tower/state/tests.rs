@@ -325,7 +325,7 @@ fn asks_leave(inner: &mut Inner, agent_id: &str, permit: &str, what: &str) -> St
     let request = permit::Request::waiting(what);
     let line = request.line().unwrap();
     inner.record(Entry { short: Some(line.clone()), options: vec![permit::ALLOW.into(), permit::DENY.into()], permit: Some(permit.into()), leave: Some(request), ..Entry::said(id.clone(), &s, Some(Kind::NeedsYou), line) });
-    inner.permits.insert(permit.into(), Permit { agent_id: agent_id.into(), entry: id.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: None, multiple: false, until: None, asker: None });
+    inner.permits.insert(permit.into(), Permit { always: None, agent_id: agent_id.into(), entry: id.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: None, multiple: false, until: None, asker: None });
     id
 }
 fn card(inner: &Inner, id: &str) -> airband_core::radio::Message {
@@ -364,7 +364,7 @@ fn every_way_a_request_ends_closes_its_line_and_says_whether_the_agent_waits() {
     // he answered: his answer waits to be collected, the line offers nothing more, and the agent goes on
     let line = open(&mut inner, "p1");
     inner.close_permit("p1", permit::Ended::Answered { allow: true, reason: String::new(), picked: Vec::new(), on: None });
-    assert_eq!(inner.permits["p1"].decided, Some(permit::Decided { allow: true, reason: String::new(), picked: Vec::new() }));
+    assert_eq!(inner.permits["p1"].decided, Some(permit::Decided { allow: true, reason: String::new(), picked: Vec::new(), always: false }));
     assert!(card(&inner, &line).options.is_empty() && !card(&inner, &line).permission && inner.unheard().next().is_none() && !waits(&mut inner));
     assert_eq!(card(&inner, &line).text, "Wants to run `make`. Allowed.", "and says how he answered");
     // the harness gave up waiting and asks at its keyboard: the line says so, and the agent still waits

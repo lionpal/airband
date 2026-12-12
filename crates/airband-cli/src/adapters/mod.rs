@@ -888,13 +888,15 @@ pub(crate) fn hook(name: Option<&str>) -> Result<(), String> {
         if request.question.is_some() && questions.len() > 1 {
             // a hook gives the tool one reply: his answers together
             if let Ok(answers) = ask_each_by(&request, &questions, None, Some(by)) {
-                println!("{}", hooks::decision(false, &one_reply(&questions, &answers), true));
+                println!("{}", hooks::decision(false, &one_reply(&questions, &answers), true, None));
             }
             return Ok(());
         }
         // a prompt settled at the tool meanwhile is seen by the tower, which takes the question back
-        if let Some((allow, reason)) = ask_him_by(&request, by) {
-            println!("{}", hooks::decision(allow, &reason, request.question.is_some()));
+        if let Some((allow, reason, always)) = ask_him_by(&request, by) {
+            // from now on, as the tool offered it: its own offers go back as what it keeps
+            let kept = always.then(|| &notification["permission_suggestions"]);
+            println!("{}", hooks::decision(allow, &reason, request.question.is_some(), kept));
         }
         // no answer in time, or nobody there: print nothing, and the harness asks in its own way
         return Ok(());

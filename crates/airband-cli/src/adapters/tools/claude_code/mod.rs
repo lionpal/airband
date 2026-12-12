@@ -106,7 +106,41 @@ pub(crate) fn permission(hook: &Value) -> Option<PermissionAsk> {
     let call = question.is_none().then(|| crate::adapters::leave::unworded(HARNESS, tool, call)).flatten();
     let ask = crate::adapters::leave::ask(agent_of(hook)?, tool, what, input, crate::adapters::leave::Rest::AtKeyboard, question, call)?;
     // where the prompt is seen settled at the keyboard, or by Claude Code itself
-    Some(PermissionAsk { settled_in: call_record(hook), ..ask })
+    Some(PermissionAsk { settled_in: call_record(hook), always: always(&hook["permission_suggestions"]), ..ask })
+}
+
+/// What Claude Code offers to allow from now on with this request (its `permission_suggestions`, the rules its
+/// own "don't ask again" answer would keep), in words that finish "Always allow …". Nothing when it offers none,
+/// or one these words cannot say.
+fn always(offers: &Value) -> Option<String> {
+    let said: Option<Vec<String>> = offers.as_array()?.iter().map(|o| {
+        let what = match o["type"].as_str()? {
+            "addRules" if o["behavior"] == "allow" => {
+                let rules: Option<Vec<String>> = o["rules"].as_array()?.iter().map(|r| {
+                    let tool = r["toolName"].as_str()?;
+                    Some(match r["ruleContent"].as_str().filter(|c| !c.is_empty()) {
+                        Some(content) => format!("`{tool}({content})`"),
+                        None => format!("every {tool} call"),
+                    })
+                }).collect();
+                rules.filter(|r| !r.is_empty())?.join(", ")
+            }
+            "addDirectories" => {
+                let dirs: Option<Vec<String>> = o["directories"].as_array()?.iter().map(|d| d.as_str().map(|d| format!("`{d}`"))).collect();
+                format!("access to {}", dirs.filter(|d| !d.is_empty())?.join(", "))
+            }
+            "setMode" if o["mode"] == "acceptEdits" => "edits without asking".to_string(),
+            _ => return None,
+        };
+        let place = match o["destination"].as_str()? {
+            "session" | "cliArg" => "for the rest of this session",
+            "localSettings" | "projectSettings" => "in this project",
+            "userSettings" => "in every project",
+            _ => return None,
+        };
+        Some(format!("{what} {place}"))
+    }).collect();
+    said.filter(|s| !s.is_empty()).map(|s| s.join("; "))
 }
 
 /// The questions its agent asks him in one prompt (`AskUserQuestion`), each with the answers it offered: what
@@ -693,6 +727,25 @@ fn inbound_advice(settings: &Value, here: Option<&[u32]>, path: &std::path::Path
 mod tests {
     use super::*;
 
+    /// Its own "don't ask again" offers, said in words; and his Always allow hands them back as what it keeps.
+    #[test]
+    fn its_offers_to_allow_from_now_on_are_said_and_handed_back_as_it_made_them() {
+        let offers = json!([{ "type": "addRules", "rules": [{ "toolName": "Bash", "ruleContent": "npm test:*" }], "behavior": "allow", "destination": "localSettings" }]);
+        assert_eq!(always(&offers).as_deref(), Some("`Bash(npm test:*)` in this project"));
+        let more = json!([{ "type": "addDirectories", "directories": ["/x/data"], "destination": "session" }, { "type": "setMode", "mode": "acceptEdits", "destination": "session" }]);
+        assert_eq!(always(&more).as_deref(), Some("access to `/x/data` for the rest of this session; edits without asking for the rest of this session"));
+        // one these words cannot say is not offered at all, rather than offered as something else
+        assert_eq!(always(&json!([{ "type": "addRules", "rules": [{ "toolName": "Bash" }], "behavior": "deny", "destination": "session" }])), None);
+        assert_eq!(always(&json!([])), None);
+        assert_eq!(always(&Value::Null), None);
+        let yes: Value = serde_json::from_str(&crate::adapters::hooks::decision(true, "", false, Some(&offers))).unwrap();
+        assert_eq!(yes["hookSpecificOutput"]["decision"], json!({ "behavior": "allow", "updatedPermissions": offers }));
+        // never with a no
+        let no: Value = serde_json::from_str(&crate::adapters::hooks::decision(false, "", false, Some(&offers))).unwrap();
+        assert_eq!(no["hookSpecificOutput"]["decision"]["behavior"], "deny");
+        assert!(no["hookSpecificOutput"]["decision"].get("updatedPermissions").is_none());
+    }
+
     #[test]
     fn a_session_says_its_socket_with_the_scheme_and_on_windows_its_pipe_by_name() {
         assert_eq!(inbox_path("uds:/tmp/cc-socks/1.sock").as_deref(), Some("/tmp/cc-socks/1.sock"));
@@ -1184,12 +1237,12 @@ mod tests {
         // its asking tool is a question to him, with the answers it offered, and his answer goes back in the tool's place
         let asked = permission(&json!({ "session_id": "s1", "cwd": "/x/shop", "hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion", "tool_input": { "questions": [{ "question": "Free space on which disk?", "options": [{ "label": "The NAS" }, { "label": "The internal disk" }] }] } })).unwrap();
         assert_eq!(asked.question, Some(airband_core::agent::Asked { text: "Free space on which disk?".into(), choices: vec!["The NAS".into(), "The internal disk".into()], multiple: false }));
-        let answered: Value = serde_json::from_str(&crate::adapters::hooks::decision(false, "The NAS", asked.question.is_some())).unwrap();
+        let answered: Value = serde_json::from_str(&crate::adapters::hooks::decision(false, "The NAS", asked.question.is_some(), None)).unwrap();
         assert_eq!(answered["hookSpecificOutput"]["decision"]["behavior"], "deny");
         assert!(answered["hookSpecificOutput"]["decision"]["message"].as_str().unwrap().contains("from the phone: The NAS"));
-        let yes: Value = serde_json::from_str(&crate::adapters::hooks::decision(true, "", plain.question.is_some())).unwrap();
+        let yes: Value = serde_json::from_str(&crate::adapters::hooks::decision(true, "", plain.question.is_some(), None)).unwrap();
         assert_eq!(yes["hookSpecificOutput"]["decision"], json!({ "behavior": "allow" }));
-        let no: Value = serde_json::from_str(&crate::adapters::hooks::decision(false, "use staging", plain.question.is_some())).unwrap();
+        let no: Value = serde_json::from_str(&crate::adapters::hooks::decision(false, "use staging", plain.question.is_some(), None)).unwrap();
         assert_eq!(no["hookSpecificOutput"]["decision"]["behavior"], "deny");
         assert!(no["hookSpecificOutput"]["decision"]["message"].as_str().unwrap().ends_with("use staging"));
     }
@@ -1227,7 +1280,7 @@ mod tests {
         assert!(!permission(&one).unwrap().question.unwrap().multiple);
         // all he picked go back as Claude Code's own screen gives them: comma-separated
         let picked = crate::adapters::Answered::Picked(vec!["Dark mode".into(), "Sync".into()]);
-        let answered: Value = serde_json::from_str(&crate::adapters::hooks::decision(false, &picked.said(), true)).unwrap();
+        let answered: Value = serde_json::from_str(&crate::adapters::hooks::decision(false, &picked.said(), true, None)).unwrap();
         assert!(answered["hookSpecificOutput"]["decision"]["message"].as_str().unwrap().contains("from the phone: Dark mode, Sync\n"));
         // and among several questions, each with its own
         let questions = super::questions(&hook);

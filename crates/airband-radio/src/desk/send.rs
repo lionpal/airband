@@ -63,6 +63,8 @@ impl Desk {
             state.answered_picked(&message_id);
             match &tapped {
                 Tapped::Option { index } => state.message(&message_id).and_then(|(_, m)| m.options.get(*index as usize).cloned()),
+                // Always allow goes only on a request that offers it
+                Tapped::AlwaysAllow => state.message(&message_id).filter(|(_, m)| m.always.is_some()).map(|_| tapped.words()),
                 Tapped::Allow | Tapped::Deny | Tapped::YourCall => Some(tapped.words()),
             }
         };

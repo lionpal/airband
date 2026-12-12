@@ -215,7 +215,11 @@ struct KeptOther {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum KeptAct {
-    Verdict { allow: bool },
+    Verdict {
+        allow: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        always: bool,
+    },
     Control { control: KeptControl },
     Launch(KeptLaunch),
     Option { index: u32 },
@@ -345,7 +349,7 @@ impl From<KeptOther> for airband_core::radio::Other {
 impl From<Act> for KeptAct {
     fn from(a: Act) -> Self {
         match a {
-            Act::Verdict { allow } => KeptAct::Verdict { allow },
+            Act::Verdict { allow, always } => KeptAct::Verdict { allow, always },
             Act::Control { control } => KeptAct::Control { control: control.into() },
             Act::Launch(airband_core::radio::Launch { team, tool, model, effort, task, settings, account }) => KeptAct::Launch(KeptLaunch { team: team.into_string(), tool, model, effort, task, settings, account }),
             Act::Option { index } => KeptAct::Option { index },
@@ -356,7 +360,7 @@ impl From<Act> for KeptAct {
 impl From<KeptAct> for Act {
     fn from(a: KeptAct) -> Self {
         match a {
-            KeptAct::Verdict { allow } => Act::Verdict { allow },
+            KeptAct::Verdict { allow, always } => Act::Verdict { allow, always },
             KeptAct::Control { control } => Act::Control { control: control.into() },
             KeptAct::Launch(KeptLaunch { team, tool, model, effort, task, settings, account }) => Act::Launch(airband_core::radio::Launch { team: airband_core::ids::TeamId::new(team), tool, model, effort, task, settings, account }),
             KeptAct::Option { index } => Act::Option { index },

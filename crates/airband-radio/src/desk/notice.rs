@@ -114,6 +114,8 @@ pub enum Tapped {
     Allow,
     /// No to one.
     Deny,
+    /// Yes to one, from now on: as its tool offered it ([`crate::ChatMessage::always`]).
+    AlwaysAllow,
     /// One of the answers the message offered, by its place in the list.
     Option { index: u32 },
     /// The question handed back to the agent that asked it: it decides.
@@ -122,8 +124,9 @@ pub enum Tapped {
 impl Tapped {
     pub(super) fn act(&self) -> Act {
         match self {
-            Tapped::Allow => Act::Verdict { allow: true },
-            Tapped::Deny => Act::Verdict { allow: false },
+            Tapped::Allow => Act::Verdict { allow: true, always: false },
+            Tapped::Deny => Act::Verdict { allow: false, always: false },
+            Tapped::AlwaysAllow => Act::Verdict { allow: true, always: true },
             Tapped::Option { index } => Act::Option { index: *index },
             Tapped::YourCall => Act::YourCall,
         }
@@ -134,6 +137,7 @@ impl Tapped {
         match self {
             Tapped::Allow => airband_core::radio::ALLOW.to_string(),
             Tapped::Deny => airband_core::radio::DENY.to_string(),
+            Tapped::AlwaysAllow => airband_core::radio::ALWAYS_ALLOW.to_string(),
             Tapped::YourCall => airband_core::routing::YOUR_CALL.to_string(),
             Tapped::Option { .. } => String::new(),
         }
@@ -333,9 +337,16 @@ pub struct AnswerButton {
 /// back. The one rule, for the chat and the car.
 #[uniffi::export]
 pub fn answer_buttons(permission: bool, options: Vec<String>, recommended: Option<u32>) -> Vec<AnswerButton> {
+    message_answer_buttons(permission, options, recommended, None)
+}
+/// The same, with Always allow after Allow and Deny when its tool offers it (`always`, as
+/// [`crate::ChatMessage::always`] has it): a screen reader hears what it would allow.
+#[uniffi::export]
+pub fn message_answer_buttons(permission: bool, options: Vec<String>, recommended: Option<u32>, always: Option<String>) -> Vec<AnswerButton> {
     let button = |tapped: Tapped| AnswerButton { words: tapped.label(), stacked: (tapped == Tapped::YourCall).then(|| YOUR_CALL_STACKED.into()), heard: if tapped == Tapped::YourCall { YOUR_CALL_HEARD.into() } else { tapped.label() }, tapped, recommended: false };
     if permission {
-        return [Tapped::Allow, Tapped::Deny].into_iter().map(button).collect();
+        let always = always.filter(|a| !a.trim().is_empty()).map(|a| AnswerButton { heard: format!("{} {}", airband_core::radio::ALWAYS_ALLOW, a.trim()), ..button(Tapped::AlwaysAllow) });
+        return [Tapped::Allow, Tapped::Deny].into_iter().map(button).chain(always).collect();
     }
     let offered = options.into_iter().enumerate().map(|(i, words)| AnswerButton { heard: words.clone(), words, stacked: None, tapped: Tapped::Option { index: i as u32 }, recommended: recommended == Some(i as u32) });
     offered.chain([button(Tapped::YourCall)]).collect()
@@ -346,7 +357,7 @@ pub fn answer_buttons(permission: bool, options: Vec<String>, recommended: Optio
 pub fn notice_button(action: String, options: Vec<String>) -> Option<AnswerButton> {
     let tapped = notice_tap(action)?;
     let words = match &tapped {
-        Tapped::Allow | Tapped::Deny | Tapped::YourCall => tapped.words(),
+        Tapped::Allow | Tapped::Deny | Tapped::AlwaysAllow | Tapped::YourCall => tapped.words(),
         Tapped::Option { index } => options.into_iter().nth(*index as usize)?,
     };
     Some(AnswerButton { heard: words.clone(), words, stacked: None, tapped, recommended: false })
@@ -630,6 +641,18 @@ mod tests {
         assert_eq!(answer_buttons(false, Vec::new(), None).iter().map(|b| b.tapped.clone()).collect::<Vec<_>>(), [Tapped::YourCall]);
         let leave = answer_buttons(true, vec!["ignored".into()], Some(0));
         assert_eq!(leave.iter().map(|b| (b.tapped.clone(), b.recommended)).collect::<Vec<_>>(), [(Tapped::Allow, false), (Tapped::Deny, false)]);
+    }
+
+    #[test]
+    fn always_allow_follows_allow_and_deny_only_where_its_tool_offers_it() {
+        let row = message_answer_buttons(true, Vec::new(), None, Some("`Bash(npm test:*)` in this project".into()));
+        assert_eq!(row.iter().map(|b| b.tapped.clone()).collect::<Vec<_>>(), [Tapped::Allow, Tapped::Deny, Tapped::AlwaysAllow]);
+        let always = row.last().unwrap();
+        assert_eq!((always.words.as_str(), always.heard.as_str()), ("Always allow", "Always allow `Bash(npm test:*)` in this project"));
+        assert_eq!(Tapped::AlwaysAllow.act(), Act::Verdict { allow: true, always: true });
+        // not offered, or on a question: never there
+        assert_eq!(message_answer_buttons(true, Vec::new(), None, None).len(), 2);
+        assert!(!message_answer_buttons(false, vec!["Ship it".into()], None, Some("x".into())).iter().any(|b| b.tapped == Tapped::AlwaysAllow));
     }
 
     fn message(options: &[&str]) -> NoticeCarry {
