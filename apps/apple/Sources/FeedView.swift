@@ -372,7 +372,10 @@ struct FeedView: View {
         // development only: `-airband.devQuick 1` opens the quick messages, for a screenshot
         .onAppear {
             if Dev.flag("devQuick") { showQuick = true }
-            if (Dev.number("devAccounts") > 0) || Dev.text("devPage") != nil { showSetup = true }
+            // with a pairing link it waits for the pairing, which draws the page again and would close it
+            if (Dev.number("devAccounts") > 0) || Dev.text("devPage") != nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + (Dev.text("devLink") != nil ? 10 : 0)) { showSetup = true }
+            }
             if Dev.flag("devAgents") { model.showAgents(true) }
             // `-airband.devPickLine YES` picks the newest report a few seconds in, as a tap on it would
             if Dev.flag("devPickLine") { DispatchQueue.main.asyncAfter(deadline: .now() + 6) { model.pick(model.view.feed.last { !$0.his && !($0.needsYou && $0.open) }?.id) } }
