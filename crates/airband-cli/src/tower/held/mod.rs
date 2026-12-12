@@ -667,6 +667,13 @@ mod tests {
         // under way, it says so
         app.change().taking_over.insert("a".into(), TakingOver::Taking);
         assert_eq!(roster(&app), Some(TakingOver::Taking));
+        app.change().session("a").unwrap().agent.deliver = Some(Deliver::Held);
+        let row = || app.read().roster_entries(&Holding::default()).into_iter().find(|r| r.id.as_str() == "a").unwrap();
+        let pending = row();
+        assert!(!pending.held && !pending.ends);
+        said_how_it_ended(&app, "a", &Ok(()));
+        let ready = row();
+        assert!(ready.held && ready.ends);
     }
 
     /// What a take-over reads and starts, stood in for: it ran with nothing set, and its holder is there at once,
