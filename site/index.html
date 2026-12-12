@@ -51,9 +51,10 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
 /* the turning word has a line of its own, so the headline is the same height whichever word shows; the clip reaches
    below the line (and the margin takes it back) so a g or a p is never cut off */
 .turn { display: inline-grid; vertical-align: bottom; overflow: hidden; padding: 0.06em 0 0.2em; margin: -0.06em 0 -0.2em; }
-.turn b { grid-area: 1 / 1; font-weight: inherit; white-space: nowrap; transform: translateY(130%); opacity: 0; transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.3s ease; }
+.turn b { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 0.2em; font-weight: inherit; white-space: nowrap; transform: translateY(130%); opacity: 0; transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.3s ease; }
 .turn b.in { transform: none; opacity: 1; }
 .turn b.out { transform: translateY(-130%); opacity: 0; }
+.turn .tmark { width: 0.72em; height: 0.72em; flex: none; fill: currentColor; opacity: 0.86; }
 @media (prefers-reduced-motion: reduce) { .turn b { transition: none; } }
 .words { min-width: 0; }
 .sub { margin: 16px 0 0; max-width: 34em; font-size: clamp(18px, 2vw, 22px); line-height: 1.4; color: var(--quiet); }
@@ -65,8 +66,9 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
 .get code { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 clamp(10.5px, 0.93vw, 12px) ui-monospace, SFMono-Regular, Menlo, monospace; }
 .get button { height: 38px; padding: 0 14px; border: 0; border-radius: 11px; background: var(--ground); color: var(--ink); font: 600 15px var(--sans); cursor: pointer; }
 .get button:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
-.works { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 2px 0 0; padding: 0; list-style: none; }
-.works li { font-size: 17px; font-weight: 700; letter-spacing: -0.3px; color: var(--quiet); white-space: nowrap; }
+.works { display: flex; flex-wrap: wrap; gap: 10px 20px; margin: 2px 0 0; padding: 0; list-style: none; }
+.works li { display: inline-flex; align-items: center; gap: 7px; font-size: 16px; font-weight: 600; letter-spacing: -0.02em; color: var(--quiet); white-space: nowrap; }
+.works .pmark { width: 16px; height: 16px; flex: none; fill: currentColor; opacity: 0.82; }
 .direct { margin-top: -18px; }
 .direct button { padding: 0; border: 0; background: none; color: var(--quiet); font: 500 14px var(--sans); cursor: pointer; }
 .direct button:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
@@ -129,8 +131,8 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 @keyframes blink { 50% { opacity: 0; } }
 
 /* the phone, shared via phone.css with homepage-specific live feed, overlays, and scaling */
-.phonewrap { grid-area: p; width: 100%; }
-.phone { transform-origin: top left; padding: 26px 13px 20px; display: flex; flex-direction: column; gap: 11px; }
+.phonewrap { grid-area: p; width: 100%; min-width: 0; position: relative; }
+.phone { position: absolute; left: 0; top: 0; transform-origin: top left; padding: 26px 13px 20px; display: flex; flex-direction: column; gap: 11px; }
 .feed { flex: 1; min-height: 0; position: relative; overflow: hidden; margin-bottom: -4px; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 44px, #000 calc(100% - 70px), transparent calc(100% - 8px)); mask-image: linear-gradient(to bottom, transparent 0, #000 44px, #000 calc(100% - 70px), transparent calc(100% - 8px)); }
 .feed .list { position: absolute; left: 0; right: 0; bottom: 151px; display: flex; flex-direction: column; }
 .it { flex: none; max-height: 340px; margin-top: 10px; overflow: hidden; transition: max-height 0.5s ease, margin 0.5s ease, opacity 0.35s, transform 0.35s; }
@@ -322,6 +324,120 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 .way .use { margin-top: 6px; padding: 0; border: 0; background: none; color: var(--ink); font: 600 15px var(--sans); cursor: pointer; }
 .way .use:hover { text-decoration: underline; }
 .way .use:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
+/* minimalist visual cards: two sentences first + steer before it drifts */
+.why .way svg { max-width: 100%; margin: 18px auto 16px; border-radius: 14px; background: var(--ground); border: 1px solid #1C1F20; }
+.why .cap { margin: 0; font-size: 15.5px; line-height: 1.5; color: var(--soft); }
+.why .proof { margin: 22px 0 0; max-width: 72em; font-size: 15.5px; line-height: 1.55; color: var(--quiet); }
+/* Card 1: wall of text scrolls past and buries the one amber question; airband peels it into a 1-tap card */
+.viz-scroll { animation: vscroll 7.2s cubic-bezier(0.35, 0, 0.25, 1) infinite; }
+.viz-hl { animation: vhl 7.2s ease-in-out infinite; }
+.viz-peel { stroke-dasharray: 120; stroke-dashoffset: 120; animation: vpeel 7.2s ease-in-out infinite; }
+.viz-card { opacity: 0; transform: translateY(6px); animation: vcard 7.2s ease-out infinite; }
+.viz-btn { animation: vbtn 7.2s ease-in-out infinite; }
+@keyframes vscroll {
+  0%, 10% { transform: translateY(0); }
+  58%, 74% { transform: translateY(-76px); }
+  88%, 100% { transform: translateY(0); }
+}
+@keyframes vhl {
+  0%, 18% { opacity: 0.45; }
+  26%, 46% { opacity: 1; }
+  60%, 100% { opacity: 0.35; }
+}
+@keyframes vpeel {
+  0%, 26% { stroke-dashoffset: 120; opacity: 0; }
+  32% { opacity: 1; }
+  48%, 78% { stroke-dashoffset: 0; opacity: 1; }
+  90%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes vcard {
+  0%, 34% { opacity: 0; transform: translateY(6px); }
+  46%, 82% { opacity: 1; transform: none; }
+  92%, 100% { opacity: 0; transform: translateY(4px); }
+}
+@keyframes vbtn {
+  0%, 56% { fill: var(--signal); }
+  62%, 72% { fill: var(--ink); }
+  78%, 100% { fill: var(--signal); }
+}
+/* Card 2: smooth curving drift caught and steered 3 times along the path into the target */
+.vz-s1, .vz-s2, .vz-s3, .vz-s4 { stroke-dasharray: 102; stroke-dashoffset: 102; }
+.vz-b1, .vz-b2, .vz-b3 { stroke-dasharray: 102; stroke-dashoffset: 102; }
+.vz-s1 { animation: vzs1 8.8s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.vz-b1 { animation: vzb1 8.8s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.vz-n1 { opacity: 0; transform-box: fill-box; transform-origin: center; animation: vzn1 8.8s ease-out infinite; }
+.vz-s2 { animation: vzs2 8.8s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.vz-b2 { animation: vzb2 8.8s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.vz-n2 { opacity: 0; transform-box: fill-box; transform-origin: center; animation: vzn2 8.8s ease-out infinite; }
+.vz-s3 { animation: vzs3 8.8s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.vz-b3 { animation: vzb3 8.8s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.vz-n3 { opacity: 0; transform-box: fill-box; transform-origin: center; animation: vzn3 8.8s ease-out infinite; }
+.vz-s4 { animation: vzs4 8.8s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.vz-hit { opacity: 0; animation: vzhit 8.8s ease-out infinite; }
+@keyframes vzs1 {
+  0%, 4% { stroke-dashoffset: 102; opacity: 1; }
+  16%, 89% { stroke-dashoffset: 0; opacity: 1; }
+  96%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes vzb1 {
+  0%, 13% { stroke-dashoffset: 102; opacity: 0; }
+  15% { opacity: 0.92; }
+  26% { stroke-dashoffset: 0; opacity: 0.92; }
+  34%, 89% { stroke-dashoffset: 0; opacity: 0.22; }
+  96%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes vzn1 {
+  0%, 21% { opacity: 0; transform: scale(0.92); }
+  27%, 89% { opacity: 1; transform: scale(1); }
+  96%, 100% { opacity: 0; transform: scale(0.96); }
+}
+@keyframes vzs2 {
+  0%, 27% { stroke-dashoffset: 102; opacity: 0; }
+  28% { opacity: 1; }
+  41%, 89% { stroke-dashoffset: 0; opacity: 1; }
+  96%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes vzb2 {
+  0%, 38% { stroke-dashoffset: 102; opacity: 0; }
+  40% { opacity: 0.92; }
+  50% { stroke-dashoffset: 0; opacity: 0.92; }
+  58%, 89% { stroke-dashoffset: 0; opacity: 0.22; }
+  96%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes vzn2 {
+  0%, 46% { opacity: 0; transform: scale(0.92); }
+  52%, 89% { opacity: 1; transform: scale(1); }
+  96%, 100% { opacity: 0; transform: scale(0.96); }
+}
+@keyframes vzs3 {
+  0%, 52% { stroke-dashoffset: 102; opacity: 0; }
+  53% { opacity: 1; }
+  64%, 89% { stroke-dashoffset: 0; opacity: 1; }
+  96%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes vzb3 {
+  0%, 61% { stroke-dashoffset: 102; opacity: 0; }
+  63% { opacity: 0.9; }
+  71% { stroke-dashoffset: 0; opacity: 0.9; }
+  78%, 89% { stroke-dashoffset: 0; opacity: 0.22; }
+  96%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes vzn3 {
+  0%, 68% { opacity: 0; transform: scale(0.92); }
+  74%, 89% { opacity: 1; transform: scale(1); }
+  96%, 100% { opacity: 0; transform: scale(0.96); }
+}
+@keyframes vzs4 {
+  0%, 73% { stroke-dashoffset: 102; opacity: 0; }
+  74% { opacity: 1; }
+  84%, 89% { stroke-dashoffset: 0; opacity: 1; }
+  96%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes vzhit {
+  0%, 81% { opacity: 0; }
+  85%, 90% { opacity: 1; }
+  96%, 100% { opacity: 0; }
+}
 @media (max-width: 760px) { .duo { grid-template-columns: minmax(0, 1fr); } .way { padding: 20px 18px 18px; } }
 
 /* what one working agent is doing right now: a small bubble over its badge at the foot of the chat, typed fast,
@@ -358,7 +474,11 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   .cp { left: 3%; top: 36%; width: 94%; bottom: 4%; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cursor::after, .mic.live::before, .mic.live::after, .wash::before, .me small.read, .tap.go, .eq i, .dot, .term.hit, .me p { animation: none; }
+  .cursor::after, .mic.live::before, .mic.live::after, .wash::before, .me small.read, .tap.go, .eq i, .dot, .term.hit, .me p,
+  .viz-scroll, .viz-hl, .viz-peel, .viz-card, .viz-btn, .vz-s1, .vz-s2, .vz-s3, .vz-s4, .vz-b1, .vz-b2, .vz-b3, .vz-n1, .vz-n2, .vz-n3, .vz-hit { animation: none; }
+  .viz-peel, .vz-s1, .vz-s2, .vz-s3, .vz-s4, .vz-b1, .vz-b2, .vz-b3 { stroke-dashoffset: 0; opacity: 1; }
+  .viz-card, .vz-n1, .vz-n2, .vz-n3, .vz-hit { opacity: 1; transform: none; }
+  .vz-b1, .vz-b2, .vz-b3 { opacity: 0.24; }
   .it, .quick, .look { transition: none; }
   .cpmic.live { animation: none; }
   .cl, .mem .mbar { transition: none; }
@@ -387,8 +507,8 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   <div class="pitch">
   <div class="lead">
     <div class="words">
-      <h1 aria-label="Voice-first squad comms for your Claudes, Codexes, OpenCodes, Antigravities, Geminis, Neons and GPTs.">Voice-first<br>squad comms<br>for your<br><span class="turn" id="turn" aria-hidden="true"><b class="in">Claudes.</b></span></h1>
-      <p class="sub">When an agent has a question, tap an answer on your phone or reply out loud.</p>
+      <h1 aria-label="Voice-first squad comms for your Claudes, Codexes, OpenCodes, Antigravities, Geminis, Neons and GPTs.">Voice-first<br>squad comms<br>for your<br><span class="turn" id="turn" aria-hidden="true"><b class="in"><span data-ab-mark="claude" class="tmark"></span>Claudes.</b></span></h1>
+      <p class="sub">Steer dozens of agents in seconds. Hear what matters, answer out loud.</p>
     </div>
     <div class="steps">
     <p class="step"><b>1</b> <span id="where">On your Mac or Linux computer, in a terminal</span> <a class="other" id="other" href="/setup">On Windows?</a></p>
@@ -402,16 +522,20 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     </div>
     <p class="step"><b>2</b> On your iPhone or iPad</p>
     <a class="store" href="https://apps.apple.com/app/id6836560813">Get it on the App Store</a>
+    <p class="step" style="margin-top:-18px;color:var(--quiet);font-size:14px">Mac, Windows, and Android coming soon.</p>
     <p class="step"><b>3</b> Scan the code your computer shows. The agents you already run show up, and you can start new ones from your phone.</p>
     <ul class="works" aria-label="Works with">
-      <li>Claude Code</li><li>Codex</li><li>OpenCode</li><li>Antigravity CLI <small>(Gemini)</small></li>
+      <li><span data-ab-mark="claude" class="pmark"></span>Claude Code</li>
+      <li><span data-ab-mark="openai" class="pmark"></span>Codex</li>
+      <li><span data-ab-mark="opencode" class="pmark"></span>OpenCode</li>
+      <li><span data-ab-mark="antigravity" class="pmark"></span>Antigravity CLI <small>(Gemini)</small></li>
     </ul>
     <div style="display:flex;flex-wrap:wrap;gap:10px 22px;margin-top:-8px"><a class="setup" style="margin-top:0" href="/setup">Step-by-step setup →</a><a class="setup" style="margin-top:0;color:var(--soft)" href="/guide">Using the app →</a></div>
     </div>
   </div>
   <ul class="points">
     <li><b>One feed across computers.</b><span>See updates from agents running under different accounts.</span></li>
-    <li><b>Short summaries.</b><span>Tap a summary to read the agent’s full message.</span></li>
+    <li><b>One sentence first.</b><span>Skip eight-paragraph replies and answer the real question. Edit the summary prompt on your phone, or tap for the full message.</span></li>
     <li><b>Use your existing plans.</b><span>Your agents use your Claude, ChatGPT, or Gemini subscription. airband adds no subscription of its own.</span></li>
   </ul>
   </div>
@@ -433,6 +557,151 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     </div>
   </div>
   </div>
+
+  <section class="more modes why">
+    <div class="morewords">
+      <h2>Why it stays simple</h2>
+    </div>
+    <div class="duo">
+      <figure class="way">
+        <h3>Two sentences first</h3>
+        <p class="tag">Every decision out in front</p>
+        <svg viewBox="0 0 380 216" role="img" aria-label="On the left, a terminal window scrolls rapidly through eight paragraphs of logs and diffs, burying one amber question line. A green arrow pulls that single question out to a clean phone card on the right with Send and a voice button.">
+          <defs>
+            <clipPath id="termclip"><rect x="16" y="38" width="146" height="154" rx="4"/></clipPath>
+            <marker id="v-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#3DDC97"/></marker>
+          </defs>
+          <!-- left: terminal wall of text -->
+          <rect x="14" y="16" width="150" height="184" rx="12" fill="#0F1011" stroke="#25282A"/>
+          <circle cx="27" cy="28" r="2.6" fill="#343739"/><circle cx="36" cy="28" r="2.6" fill="#343739"/><circle cx="45" cy="28" r="2.6" fill="#343739"/>
+          <text x="58" y="31" font-size="8.5" fill="#6F7378">agent log</text>
+          <line x1="14" y1="38" x2="164" y2="38" stroke="#1E2123"/>
+          <g clip-path="url(#termclip)">
+            <g class="viz-scroll">
+              <rect x="24" y="48" width="96" height="4.5" rx="2" fill="#2A2D30"/>
+              <rect x="24" y="58" width="124" height="4.5" rx="2" fill="#25282A"/>
+              <rect x="24" y="68" width="110" height="4.5" rx="2" fill="#25282A"/>
+              <rect x="24" y="78" width="84" height="4.5" rx="2" fill="#25282A"/>
+              <rect x="24" y="92" width="128" height="4.5" rx="2" fill="#2A2D30"/>
+              <rect x="24" y="102" width="118" height="4.5" rx="2" fill="#25282A"/>
+              <rect x="24" y="112" width="98" height="4.5" rx="2" fill="#25282A"/>
+              <!-- the buried amber question -->
+              <g class="viz-hl">
+                <rect x="21" y="123" width="136" height="22" rx="5" fill="rgba(245,196,81,0.13)" stroke="rgba(245,196,81,0.5)"/>
+                <circle cx="30" cy="134" r="3" fill="#F5C451"/>
+                <rect x="38" y="131.5" width="108" height="4.5" rx="2" fill="#F5C451"/>
+              </g>
+              <rect x="24" y="154" width="122" height="4.5" rx="2" fill="#25282A"/>
+              <rect x="24" y="164" width="104" height="4.5" rx="2" fill="#25282A"/>
+              <rect x="24" y="174" width="126" height="4.5" rx="2" fill="#2A2D30"/>
+              <rect x="24" y="184" width="92" height="4.5" rx="2" fill="#25282A"/>
+              <rect x="24" y="198" width="120" height="4.5" rx="2" fill="#25282A"/>
+              <rect x="24" y="208" width="112" height="4.5" rx="2" fill="#25282A"/>
+              <rect x="24" y="218" width="82" height="4.5" rx="2" fill="#25282A"/>
+              <rect x="24" y="232" width="124" height="4.5" rx="2" fill="#2A2D30"/>
+              <rect x="24" y="242" width="94" height="4.5" rx="2" fill="#25282A"/>
+            </g>
+          </g>
+          <!-- peel arrow -->
+          <path class="viz-peel" d="M164 114 C182 114 188 108 206 108" fill="none" stroke="#3DDC97" stroke-width="2" stroke-linecap="round" marker-end="url(#v-arr)"/>
+          <!-- right: clean 1-question phone card -->
+          <g class="viz-card">
+            <rect x="214" y="48" width="152" height="120" rx="18" fill="#141716" stroke="rgba(245,196,81,0.48)"/>
+            <rect x="226" y="61" width="14" height="14" rx="4" fill="#9085e9"/>
+            <text x="233" y="70.5" text-anchor="middle" font-size="7" font-weight="700" fill="#0B0B0C">OR</text>
+            <text x="246" y="71" font-size="9.5" font-weight="600" fill="#8E8E93">refunds</text>
+            <text x="226" y="94" font-size="12" font-weight="600" fill="#F4F4F0">Send 14 refunds</text>
+            <text x="226" y="110" font-size="12" font-weight="600" fill="#F4F4F0">and apology emails?</text>
+            <rect class="viz-btn" x="226" y="126" width="54" height="28" rx="9" fill="#3DDC97"/>
+            <text x="253" y="144" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0B0B0C">Send</text>
+            <rect x="285" y="126" width="42" height="28" rx="9" fill="#26292A"/>
+            <text x="306" y="144" text-anchor="middle" font-size="10" font-weight="600" fill="#F4F4F0">Show</text>
+            <rect x="332" y="126" width="24" height="28" rx="9" fill="#26292A"/>
+            <g transform="translate(338 134) scale(0.5)" fill="none" stroke="#F4F4F0" stroke-width="2.6" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3" fill="#F4F4F0"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></g>
+          </g>
+        </svg>
+        <p class="cap">Agents love to talk, so the real decision gets buried in pages of text. airband pulls it into one short card you can answer in seconds, with the full reply one tap away.</p>
+      </figure>
+
+      <figure class="way">
+        <h3>Steer every few minutes</h3>
+        <p class="tag">Catch drift along the way</p>
+        <svg viewBox="0 0 380 216" role="img" aria-label="An agent path heads toward a target ring and tries to drift into curving branches three times along the way. Three quick voice nudges from a phone guide it smoothly back onto course and straight into the center of the target.">
+          <!-- target bullseye -->
+          <g transform="translate(340 114)">
+            <circle r="22" fill="none" stroke="#25282A" stroke-width="1.3"/>
+            <circle r="12" fill="none" stroke="#2F3534" stroke-width="1.3"/>
+            <circle r="4.5" fill="#3DDC97"/>
+            <circle class="vz-hit" r="22" fill="none" stroke="#3DDC97" stroke-width="2"/>
+            <text y="36" text-anchor="middle" font-size="9.5" fill="#8E8E93">what you want</text>
+          </g>
+          <!-- start point -->
+          <circle cx="32" cy="114" r="4.5" fill="#F4F4F0"/>
+          <text x="32" y="133" text-anchor="middle" font-size="9.5" fill="#8E8E93">agent</text>
+          <!-- faint ideal baseline -->
+          <line x1="38" y1="114" x2="314" y2="114" stroke="#1E2123" stroke-width="1.2" stroke-dasharray="4 5"/>
+
+          <!-- Drift 1: smooth curving upward branches off (114, 88) -->
+          <g fill="none" stroke="#F5C451" stroke-linecap="round">
+            <path class="vz-b1" pathLength="100" d="M114 88 C142 70 170 48 214 34" stroke-width="1.7"/>
+            <path class="vz-b1" pathLength="100" d="M148 66 C166 46 184 30 212 20" stroke-width="1.2"/>
+            <path class="vz-b1" pathLength="100" d="M172 52 C194 50 214 54 236 46" stroke-width="1.1"/>
+            <path class="vz-b1" pathLength="100" d="M182 36 C198 26 216 26 234 18" stroke-width="0.9"/>
+          </g>
+
+          <!-- Drift 2: smooth curving downward branches off (204, 134) -->
+          <g fill="none" stroke="#F5C451" stroke-linecap="round">
+            <path class="vz-b2" pathLength="100" d="M204 134 C232 140 258 158 292 174" stroke-width="1.7"/>
+            <path class="vz-b2" pathLength="100" d="M238 148 C258 152 276 156 296 150" stroke-width="1.2"/>
+            <path class="vz-b2" pathLength="100" d="M252 158 C266 172 280 184 300 190" stroke-width="1.0"/>
+          </g>
+
+          <!-- Drift 3: small smooth upward curl off (274, 104) -->
+          <g fill="none" stroke="#F5C451" stroke-linecap="round">
+            <path class="vz-b3" pathLength="100" d="M274 104 C290 96 304 84 318 68" stroke-width="1.4"/>
+            <path class="vz-b3" pathLength="100" d="M294 90 C306 90 316 86 326 80" stroke-width="1.0"/>
+          </g>
+
+          <!-- Steered smooth green spine across 3 quick check-ins -->
+          <g fill="none" stroke="#3DDC97" stroke-linecap="round">
+            <path class="vz-s1" pathLength="100" d="M36 114 C64 114 86 105 114 88" stroke-width="2.4"/>
+            <path class="vz-s2" pathLength="100" d="M114 88 C144 96 170 130 204 134" stroke-width="2.4"/>
+            <path class="vz-s3" pathLength="100" d="M204 134 C232 134 250 108 274 104" stroke-width="2.4"/>
+            <path class="vz-s4" pathLength="100" d="M274 104 C294 102 312 114 335 114" stroke-width="2.6"/>
+          </g>
+
+          <!-- Nudge 1 at (114, 88) -->
+          <g class="vz-n1">
+            <circle cx="114" cy="88" r="8" fill="rgba(61,220,151,0.16)" stroke="#3DDC97" stroke-width="1.3"/>
+            <circle cx="114" cy="88" r="3" fill="#3DDC97"/>
+            <path d="M114 140 L114 100" stroke="#3DDC97" stroke-width="1.1" stroke-dasharray="2 3" opacity="0.65"/>
+            <rect x="71" y="142" width="86" height="22" rx="11" fill="#171A1B" stroke="#2B3032"/>
+            <text x="114" y="156" text-anchor="middle" font-size="9.5" font-weight="600" fill="#F4F4F0">&ldquo;keep it simple&rdquo;</text>
+          </g>
+
+          <!-- Nudge 2 at (204, 134) -->
+          <g class="vz-n2">
+            <circle cx="204" cy="134" r="8" fill="rgba(61,220,151,0.16)" stroke="#3DDC97" stroke-width="1.3"/>
+            <circle cx="204" cy="134" r="3" fill="#3DDC97"/>
+            <path d="M204 94 L204 122" stroke="#3DDC97" stroke-width="1.1" stroke-dasharray="2 3" opacity="0.65"/>
+            <rect x="162" y="72" width="84" height="22" rx="11" fill="#171A1B" stroke="#2B3032"/>
+            <text x="204" y="86" text-anchor="middle" font-size="9.5" font-weight="600" fill="#F4F4F0">&ldquo;reuse old API&rdquo;</text>
+          </g>
+
+          <!-- Nudge 3 at (274, 104) -->
+          <g class="vz-n3">
+            <circle cx="274" cy="104" r="8" fill="rgba(61,220,151,0.16)" stroke="#3DDC97" stroke-width="1.3"/>
+            <circle cx="274" cy="104" r="3" fill="#3DDC97"/>
+            <path d="M274 58 L274 92" stroke="#3DDC97" stroke-width="1.1" stroke-dasharray="2 3" opacity="0.65"/>
+            <rect x="242" y="36" width="64" height="22" rx="11" fill="#171A1B" stroke="#2B3032"/>
+            <text x="274" y="50" text-anchor="middle" font-size="9.5" font-weight="600" fill="#F4F4F0">&ldquo;ship it&rdquo;</text>
+          </g>
+        </svg>
+        <p class="cap">Before, you checked in every few hours after an agent had already wandered off. Push notifications and voice let you nudge it back on course along the way.</p>
+      </figure>
+    </div>
+    <p class="proof">We use airband every day to build games, consumer apps, airband itself, and a profitable B2B platform where a chief-of-staff agent coordinates four workers and only interrupts on the phone a few times a day.</p>
+  </section>
 
   <section class="more modes">
     <div class="morewords">
@@ -484,6 +753,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     <ul class="facts">
       <li><b>No airband account.</b>We keep no device directory or chat history.</li>
       <li><b>Local setup.</b>Pair directly and use on-device speech to keep your messages and audio off our servers.</li>
+      <li><b>Serverless file transfer.</b>Send photos, docs, and large videos (up to 600 MB) straight to a temporary folder on your computer, end-to-end encrypted.</li>
       <li><b>Self-hosting.</b>You can run your own relay. The app and relay are open source under Apache 2.0.</li>
     </ul>
   </section>
@@ -491,7 +761,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   <section class="more perf">
     <div class="morewords">
       <h2>Speech and voice</h2>
-      <p class="sub2">Run speech models on your phone, or bring your own key for ElevenLabs, OpenAI, Gemini, or Azure.</p>
+      <p class="sub2">Run local speech models on your phone (Core ML / Core AI, so your voice never leaves it), or bring your own key for ElevenLabs, OpenAI, Gemini, or Azure.</p>
     </div>
     <div class="shots">
       <figure><div class="frame"><img src="/shots/listening.webp" width="600" height="1304" loading="lazy" alt="The Listening page in airband's settings: Fermion Phonon 2.5, which runs on the phone, then ElevenLabs Scribe, Google Gemini, Microsoft Azure and OpenAI, each with its price per hour."></div></figure>
@@ -598,7 +868,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   <section class="more perf">
     <div class="morewords">
       <h2>Memory use</h2>
-      <p class="sub2">One process on your computer handles all your agents.</p>
+      <p class="sub2">One Rust process on your computer handles all your agents.</p>
     </div>
     <div class="mem" id="mem" role="img" aria-label="Memory in use, three bars on one scale. airband: 22 megabytes. airband with its Mac app: 71 megabytes. The Claude desktop app with Remote Control on: 1,670 megabytes.">
       <div class="us"><div class="lab"><span>airband</span><b>22 MB</b></div><div class="track"><div class="mbar" style="--w:1.3%"></div></div></div>
@@ -1348,19 +1618,30 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 <script>
 // The headline's last word turns over: whose agents these are.
 (() => {
+  const P = window.AirbandPhone;
+  if (P) P.hydrate(document.querySelector(".lead") || document);
   const turn = document.getElementById("turn");
   if (!turn) return;
   // the tools and the models people call their agents by, in an order of their own each time
-  const words = ["Claudes.", "Codexes.", "OpenCodes.", "Antigravities.", "Geminis.", "Neons.", "GPTs."];
+  const words = [
+    ["claude", "Claudes."],
+    ["openai", "Codexes."],
+    ["opencode", "OpenCodes."],
+    ["antigravity", "Antigravities."],
+    ["gemini", "Geminis."],
+    ["claude", "Neons."],
+    ["openai", "GPTs."],
+  ];
   // with no motion wanted it says them all, once
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { turn.innerHTML = '<b class="in" style="white-space: normal">Claudes, Codexes, OpenCodes, Antigravities, Geminis, Neons and GPTs.</b>'; return; }
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { turn.innerHTML = '<b class="in" style="display:inline;white-space:normal">Claudes, Codexes, OpenCodes, Antigravities, Geminis, Neons and GPTs.</b>'; return; }
   let at = 0;
   setInterval(() => {
     if (document.hidden) return;
     const next = document.createElement("b");
     // any word but the one showing
     at = (at + 1 + Math.floor(Math.random() * (words.length - 1))) % words.length;
-    next.textContent = words[at];
+    const [mark, label] = words[at];
+    next.innerHTML = (P ? P.providerMark(mark, "tmark") : "") + label;
     turn.appendChild(next);
     // every other word goes, not only the one showing when this began: a phone that holds back frames for a while
     // runs two turns' frames together, and a word that came in then and was not sent out stayed under the next ones
