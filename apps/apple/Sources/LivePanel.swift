@@ -153,9 +153,9 @@ private struct LiveRow: View {
         Button(action: open) {
             HStack(alignment: .firstTextBaseline, spacing: 9) {
                 Badge(text: item.badge, colour: item.colour, size: 22, agent: item.agent).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
-                // wrapped, up to five lines: enough to read what it is doing, never a wall
+                // wrapped, up to eight lines: enough to read what it is doing, never a wall
                 (Text(item.callsign).fontWeight(.semibold).foregroundColor(Palette.soft) + Text("  ") + Text(item.text).foregroundColor(colour))
-                    .font(.system(size: 14)).lineLimit(5).truncationMode(.tail).fixedSize(horizontal: false, vertical: true)
+                    .font(.system(size: 14)).lineLimit(8).truncationMode(.tail).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 Text(Self.time(item.at)).font(.system(size: 11).monospacedDigit()).foregroundStyle(Palette.dim)
             }
