@@ -277,7 +277,7 @@ class AirbandSite extends Stack {
     // What the page may do, said to the browser: run its own script and styles, load its one font, show its own
     // pictures, read files from its own site (the install commands, /install.json) and nothing else, and never be
     // shown inside another site's frame.
-    const csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
+    const csp = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
       + "connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
     const headers = new cloudfront.ResponseHeadersPolicy(this, 'Headers', {
       securityHeadersBehavior: {
@@ -291,13 +291,14 @@ class AirbandSite extends Stack {
     // Pages are files named <page>.html and are addressed without the ending: /privacy is privacy.html. The old
     // address with the ending goes to the plain one. Anything with an ending of its own (a release, the
     // catalogue, a model's file) is left as it is.
-    // The page about agents that work together is now part of the one on how it works: its old address goes there.
+    // Old /architecture and /agents addresses now live on /guide.
     const pages = new cloudfront.Function(this, 'Pages2', {
       runtime: cloudfront.FunctionRuntime.JS_2_0,
       code: cloudfront.FunctionCode.fromInline(`function handler(event) {
   var request = event.request, uri = request.uri;
   if (uri === '/admin' || uri === '/admin/') return { statusCode: 302, headers: { location: { value: 'https://${DOMAIN}/admin' } } };
-  if (uri === '/agents' || uri === '/agents/' || uri === '/agents.html') return { statusCode: 301, headers: { location: { value: '/architecture#agents' } } };
+  if (uri === '/architecture' || uri === '/architecture/' || uri === '/architecture.html') return { statusCode: 301, headers: { location: { value: '/guide#privacy' } } };
+  if (uri === '/agents' || uri === '/agents/' || uri === '/agents.html') return { statusCode: 301, headers: { location: { value: '/guide#cross-computer' } } };
   if (uri.length > 1 && uri.endsWith('/')) return { statusCode: 301, headers: { location: { value: uri.slice(0, -1) } } };
   if (uri.endsWith('.html') && uri !== '/index.html') return { statusCode: 301, headers: { location: { value: uri.slice(0, -5) } } };
   var last = uri.slice(uri.lastIndexOf('/') + 1);

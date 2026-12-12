@@ -4,7 +4,7 @@
 
 <p align="center"><b>Voice-first squad comms for your coding agents.</b><br>They reach you on your phone the moment they need you. Just answer out loud.</p>
 
-<p align="center"><a href="https://airband.dev">airband.dev</a> · <a href="https://airband.dev/architecture">How it works</a></p>
+<p align="center"><a href="https://airband.dev">airband.dev</a> · <a href="https://airband.dev/guide">Guide</a></p>
 
 <p align="center">
   <img src="docs/assets/app.gif" width="360" alt="The feed: agents with short names report one line each, two questions come in with their answers as buttons and one gets answered, and a row of tiles at the bottom shows which agents are working">
@@ -77,7 +77,7 @@ One question, start to finish:
 4. You answer. Tap a button, type, or talk. Speech becomes text on the phone.
 5. The agent gets your words as your turn, in its own session, as if you had typed them there.
 
-[How it works](https://airband.dev/architecture) on the website has the drawings and the rest.
+The [Guide](https://airband.dev/guide) on the website covers gestures, defaults, security, and troubleshooting.
 
 ## Private by design
 
@@ -108,7 +108,7 @@ small: one program on the computer, run as you, that sends sealed messages to th
 else. The strictest setup is `airband relay off`, a reading model on the computer itself (`airband setup`), and the
 speech models that run on the phone. Then the only thing that leaves your devices is what your coding agents send
 their own providers. The full list for a security review is at
-[airband.dev/architecture#work](https://airband.dev/architecture#work).
+[airband.dev/guide#privacy](https://airband.dev/guide#privacy).
 
 ## Bring your own model
 
