@@ -1349,12 +1349,15 @@ mod tests {
             let agent = airband_core::agent::Agent { cwd: Some("/work/shop".into()), ..crate::adapters::agent_with(id, "tool-one") };
             serde_json::from_value(serde_json::json!({ "schema": airband_core::agent::SCHEMA, "agent": agent, "event": { "type": "signoff" } })).unwrap()
         };
-        // its tool signs it off when a session ends (a new login): it is off the radio, and what is kept of it stays
+        // its tool signs it off when a session ends (a new login): it stays, with what waits for it, until its
+        // holder is looked at, since a replacement may check in under the same id
         for id in [&running, &gone] {
             crate::tower::intake::on_event(&app, signoff(id)).unwrap();
-            assert!(app.read().find(id).is_none() && app.read().kept_held(id).is_some(), "kept");
+            assert!(app.read().kept_held(id).is_some(), "kept");
         }
-        // a tower started meanwhile keeps the one whose holder runs on, and lets the other go
+        // a tower started meanwhile (with no one on its radio yet) keeps the one whose holder runs on, and lets the
+        // other go
+        for id in [&running, &gone] { app.change().remove(id); }
         carry_on(&app).await;
         assert!(app.read().kept_held(&running).is_some(), "its holder answers");
         assert!(app.read().kept_held(&gone).is_none(), "nothing answers for it");

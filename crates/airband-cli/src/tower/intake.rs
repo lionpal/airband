@@ -1,4 +1,4 @@
-//! Agents ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ tower. One `airband.agent/1` event at a time: who is on the radio, what they last said, and what is
+//! Agents → tower. One `airband.agent/1` event at a time: who is on the radio, what they last said, and what is
 //! now stale. Nothing here talks to a model; a message is only recorded and queued.
 use super::*;
 use airband_core::radio::Note;
