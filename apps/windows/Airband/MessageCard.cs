@@ -256,7 +256,8 @@ static class MessageCard
         var fade = new Microsoft.UI.Xaml.Shapes.Rectangle { Height = 56, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false, Visibility = Visibility.Collapsed, Fill = Fade(Palette.Card) };
         holder.Children.Add(fade);
         // a call it asks to make is drawn as the call itself (CallCard.cs), in place of its words
-        column.Children.Add(m.Call is { } call ? CallCard.Build(radio, m, call, m.Open) : holder);
+        var secret = PeerFiles.SecretCard(radio, m);
+        column.Children.Add(secret ?? (m.Call is { } call ? CallCard.Build(radio, m, call, m.Open) : holder));
         var toggle = new HyperlinkButton { Padding = new Thickness(0), Visibility = Visibility.Collapsed, FontSize = 13 };
         toggle.Content = opened ? Radio.Wording.ShowLess : Radio.Wording.ShowAll;
         toggle.Click += (_, _) => LineState.Toggle(LineState.Command, m.Id);
@@ -275,8 +276,6 @@ static class MessageCard
                 fade.Visibility = Visibility.Visible;
             };
 
-        // the card for a secret file to another agent: what it names (PeerFiles.cs)
-        PeerFiles.AddSecret(radio, m, column);
         if (m.Pictures.Length > 0) column.Children.Add(Pictures.Strip(radio, m, m.Open ? 150 : 96));
         if (m.Files.Length > 0) column.Children.Add(Pictures.AgentFiles(radio, m, view));
         if (m.Links.Length > 0) column.Children.Add(Pictures.Links(m));

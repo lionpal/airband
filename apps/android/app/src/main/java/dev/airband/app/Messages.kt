@@ -193,6 +193,7 @@ fun Question(radio: Radio, m: ChatMessage) {
     var tall by remember(m.id) { mutableStateOf(false) }
     var opened by remember(m.id) { mutableStateOf(false) }
     val call = m.call
+    val secret = if (m.open) remember(m, radio.view) { m.secretSend(radio) } else null
     val capped = m.permission && m.open && tall && !opened && call == null
     // a request for leave, or any long question, already answered is worth a glance: three lines, and a tap shows it all
     val settled = m.starts == Fold.FOLDED && (m.permission || tall)
@@ -201,7 +202,7 @@ fun Question(radio: Radio, m: ChatMessage) {
     val shape = RoundedCornerShape(24.dp)
     val tap = {
         // a long command opens and closes under his finger; Allow and Deny are buttons of their own below
-        if (m.permission && m.open && tall && call == null) opened = !opened
+        if (m.permission && m.open && tall && secret == null && call == null) opened = !opened
         else if (m.open) radio.pick(if (picked) null else m.id) else showContext = true
     }
     Box(
@@ -218,7 +219,8 @@ fun Question(radio: Radio, m: ChatMessage) {
             verticalArrangement = Arrangement.spacedBy(if (m.open) 12.dp else 6.dp),
         ) {
             Speaker(radio, m)
-            if (call != null) Box(Modifier.clickable(onClick = tap)) {
+            if (secret != null) SecretSendCard(secret)
+            else if (call != null) Box(Modifier.clickable(onClick = tap)) {
                 // a call it asks leave to make: the call itself, never its input as JSON
                 CallCard(m, call, size, if (m.open) FontWeight.SemiBold else FontWeight.Normal, if (m.open) Palette.ink else Palette.soft, if (m.open) 72.dp else 0.dp)
             } else Box(Modifier.fillMaxWidth().then(if (capped) Modifier.heightIn(max = 200.dp).clipToBounds() else Modifier).clickable(onClick = tap)) {
@@ -235,12 +237,10 @@ fun Question(radio: Radio, m: ChatMessage) {
                 // cut: it fades out at the foot, with the way to see the rest, so nothing is hidden unsaid
                 if (capped) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(56.dp).background(Brush.verticalGradient(listOf(Palette.card.copy(alpha = 0f), Palette.card))))
             }
-            if (m.permission && m.open && tall && call == null) ShowAll(opened) { opened = !opened }
+            if (m.permission && m.open && tall && secret == null && call == null) ShowAll(opened) { opened = !opened }
             if (m.pictures.isNotEmpty()) PictureStrip(radio, m, if (m.open) 150.dp else 96.dp)
             if (m.files.isNotEmpty()) AgentFiles(radio, m)
             if (m.links.isNotEmpty()) LinkRow(m)
-            // a request to send secret files: what it would send, from whom, to whom and why, above Allow and Deny
-            if (m.open) remember(m, radio.view) { m.secretSend(radio) }?.let { SecretSendCard(it) }
             AccountLink(m)
             if (m.open) Answers(radio, m)
         }

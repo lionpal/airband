@@ -1,7 +1,6 @@
 // Files between his agents: under a line between two agents, who sent what to whom, each file by name and size,
 // and of a secret transfer only how many, marked; and on the card that asks him to let one secret transfer go to
-// another agent, each file with its size and fingerprint, then who sends them, where they go and why, with when
-// the card is over. Allow and Deny are the request's own buttons (Answers.cs). The records and their words are
+// another agent, each file with its size, where it goes and why. Allow and Deny are the request's own buttons (Answers.cs). The records and their words are
 // the core's (desk/peer_files.rs); nothing here decides anything.
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -28,10 +27,7 @@ static class PeerFiles
     }
 
     /// On a request for leave that is a card for a secret transfer: what it names.
-    public static void AddSecret(Radio radio, ChatMessage m, Panel column)
-    {
-        if (SecretOf(radio, m) is { } s) column.Children.Add(Secret(s));
-    }
+    public static FrameworkElement? SecretCard(Radio radio, ChatMessage m) => SecretOf(radio, m) is { } s ? Secret(s) : null;
 
     static FrameworkElement Transfer(DeskTransfer t)
     {
@@ -94,16 +90,10 @@ static class PeerFiles
         foreach (var f in s.Files)
         {
             var file = new Grid { ColumnSpacing = 10, Padding = new Thickness(10, 6, 10, 6), CornerRadius = new CornerRadius(10), Background = Palette.Brush(Palette.Raised) };
-            file.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            file.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var named = new StackPanel { Spacing = 1 };
             named.Children.Add(new TextBlock { Text = f.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Palette.Brush(Palette.Ink), TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = true });
             named.Children.Add(new TextBlock { Text = f.Size, FontSize = 12, Foreground = Palette.Brush(Palette.Ink, 0.6) });
-            // read character by character, so set in a typeface that keeps them apart
-            var print = new TextBlock { Text = f.Fingerprint, FontSize = 12, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas"), Foreground = Palette.Brush(Palette.Soft), VerticalAlignment = VerticalAlignment.Center, IsTextSelectionEnabled = true };
-            Grid.SetColumn(print, 1);
             file.Children.Add(named);
-            file.Children.Add(print);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(file, f.Spoken);
             files.Children.Add(file);
         }
@@ -124,8 +114,6 @@ static class PeerFiles
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(value, $"{s.Rows[i].Label}: {s.Rows[i].Value}");
         }
         stack.Children.Add(rows);
-        var over = DateTimeOffset.FromUnixTimeMilliseconds((long)s.Expires).ToLocalTime().ToString("t");
-        stack.Children.Add(new TextBlock { Text = $"{s.Note} {s.OverAt} {over}.", FontSize = 13, Foreground = Palette.Brush(Palette.Soft, 0.85), TextWrapping = TextWrapping.Wrap });
         var card = new Border { Child = stack, Padding = new Thickness(14, 12, 14, 12), CornerRadius = new CornerRadius(16), Background = Palette.Brush(Palette.Ask, 0.06), BorderBrush = Palette.Brush(Palette.Ask, 0.35), BorderThickness = new Thickness(1) };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(card, s.Title);
         return card;

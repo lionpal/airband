@@ -2,8 +2,8 @@ package dev.airband.app
 
 // Files between his agents, and the way to his accounts from a failure that is the account's (PeerFiles.swift).
 // Under a line between two agents: who sent what to whom, each file by name and size, and of a secret transfer only
-// how many, marked. On a request for leave that is a card for a secret transfer: each file with its size and
-// fingerprint, then who sends them, where they go and why, with when the card is over; Allow and Deny are the
+// how many, marked. On a request for leave that is a card for a secret transfer: each file with its size, where it goes
+// and why; Allow and Deny are the
 // request's own (Answers). The records and all their words are the core's; nothing here decides anything.
 
 import androidx.compose.foundation.background
@@ -34,13 +34,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.text.DateFormat
-import java.util.Date
 import uniffi.airband_core.FileKind
 import uniffi.airband_radio.ChatMessage
 import uniffi.airband_radio.DeskSecretSend
@@ -85,8 +82,7 @@ fun TransferLine(t: DeskTransfer) {
     }
 }
 
-/// On a request for leave that would send secret files: what it sends, from whom, to whom and why, and when it is
-/// over.
+/// On a request for leave that would send secret files: what it sends, to whom and why.
 @Composable
 fun SecretSendCard(s: DeskSecretSend) {
     val shape = RoundedCornerShape(16.dp)
@@ -108,8 +104,6 @@ fun SecretSendCard(s: DeskSecretSend) {
                     Text(f.name, color = Palette.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                     Text(f.size, color = Palette.ink.copy(alpha = 0.6f), fontSize = 12.sp)
                 }
-                // read character by character, so set in a typeface that keeps them apart
-                Text(f.fingerprint, color = Palette.soft, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -120,8 +114,6 @@ fun SecretSendCard(s: DeskSecretSend) {
                 }
             }
         }
-        val over = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(s.expires.toLong()))
-        Text("${s.note} ${s.overAt} $over.", color = Palette.soft.copy(alpha = 0.85f), fontSize = 13.sp)
     }
 }
 
