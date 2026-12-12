@@ -84,8 +84,8 @@ struct TransferLine: View {
     }
 }
 
-/// On a request for leave that would send secret files: what it sends, from whom, to whom and why, and when it
-/// is over.
+/// On a request for leave that would send secret files: what it sends, to whom and why. Who asks is the line's
+/// own name above it.
 struct SecretSendCard: View {
     let s: DeskSecretSend
 
@@ -104,9 +104,7 @@ struct SecretSendCard: View {
                         Text(f.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.middle)
                         Text(f.size).font(.system(size: 12)).foregroundStyle(Palette.ink.opacity(0.6))
                     }
-                    Spacer(minLength: 8)
-                    // read character by character, so set in a typeface that keeps them apart
-                    Text(f.fingerprint).font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.soft)
+                    Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 10).padding(.vertical, 6)
                 .background(Palette.raised, in: RoundedRectangle(cornerRadius: 10))
@@ -121,8 +119,6 @@ struct SecretSendCard: View {
                     .accessibilityElement(children: .combine)
                 }
             }
-            Text("\(s.note) \(s.overAt) \(Date(timeIntervalSince1970: Double(s.expires) / 1000).formatted(date: .omitted, time: .shortened)).")
-                .font(.system(size: 13)).foregroundStyle(Palette.soft.opacity(0.85)).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)

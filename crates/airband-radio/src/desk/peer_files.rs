@@ -62,7 +62,7 @@ pub struct DeskSecretSend {
     pub title: String,
     /// The files, in order.
     pub files: Vec<DeskSecretFile>,
-    /// From, To, Reason, and Marked when the agent marked them secret itself, in that order.
+    /// To and Reason, in that order. Who sends them is the line's own name.
     pub rows: Vec<DeskRow>,
     /// What his Allow does, and nothing more: "Allow sends these files once, as they are now, to web one on pc.
     /// No agent or other computer can allow it for you."
@@ -130,10 +130,7 @@ pub fn secret_send_shown(card: SecretSend) -> DeskSecretSend {
             DeskSecretFile { name: f.name.clone(), size: size(f.bytes), spoken: format!("{}, {}, fingerprint {grouped}", f.name, size(f.bytes)), fingerprint }
         })
         .collect();
-    let mut rows = vec![DeskRow { label: "From".into(), value: party(&card.from) }, DeskRow { label: "To".into(), value: to.clone() }, DeskRow { label: "Reason".into(), value: card.reason.clone() }];
-    if card.marked {
-        rows.push(DeskRow { label: "Marked".into(), value: "Secret by the agent that sends them".into() });
-    }
+    let rows = vec![DeskRow { label: "To".into(), value: to.clone() }, DeskRow { label: "Reason".into(), value: card.reason.clone() }];
     let (title, these) = match files.len() {
         1 => ("Send a secret file?".to_string(), "this file"),
         n => (format!("Send {n} secret files?"), "these files"),
@@ -191,19 +188,19 @@ mod tests {
     }
 
     #[test]
-    fn the_card_names_each_file_who_sends_them_where_they_go_and_why() {
+    fn the_card_names_each_file_where_they_go_and_why() {
         let card = SecretSend { approval: "ap".into(), files: vec![SecretFile { name: "env".into(), bytes: 2_500_000, sha256: "0123456789abcdef".into() }], marked: false, from: at("mac", "shop one"), to: at("pc", "web one"), reason: "the deploy needs the key".into(), expires: 99 };
         let shown = secret_send_shown(card.clone());
         assert_eq!(shown.title, "Send a secret file?");
         assert_eq!((shown.files[0].name.as_str(), shown.files[0].size.as_str(), shown.files[0].fingerprint.as_str()), ("env", "2.4 MB", "0123456789ab"));
         assert_eq!(shown.files[0].spoken, "env, 2.4 MB, fingerprint 0123 4567 89ab");
         let rows: Vec<(&str, &str)> = shown.rows.iter().map(|r| (r.label.as_str(), r.value.as_str())).collect();
-        assert_eq!(rows, vec![("From", "shop one on mac"), ("To", "web one on pc"), ("Reason", "the deploy needs the key")]);
+        assert_eq!(rows, vec![("To", "web one on pc"), ("Reason", "the deploy needs the key")]);
         assert!(shown.note.contains("once") && shown.note.contains("web one on pc") && shown.note.contains("No agent or other computer"));
         assert_eq!(shown.expires, 99);
         let two = secret_send_shown(SecretSend { files: vec![card.files[0].clone(), SecretFile { name: "keys.json".into(), bytes: 10, sha256: "ff".into() }], marked: true, ..card });
         assert_eq!((two.title.as_str(), two.files.len()), ("Send 2 secret files?", 2));
-        assert_eq!(two.rows.last().map(|r| r.label.as_str()), Some("Marked"));
+        assert_eq!(two.rows.len(), 2);
         assert!(two.note.starts_with("Allow sends these files once"));
     }
 }
