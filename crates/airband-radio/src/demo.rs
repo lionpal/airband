@@ -628,7 +628,7 @@ impl Transport for DemoTower {
             // its terminal chats do not come back after a restart unless he says so, as a new computer's
             .or_else(|| on::<at::Resume>(&asked, |_, ask| Ok(airband_core::radio::ResumeHere { on: ask.on.unwrap_or(false) })))
             // its agents have no settings of their own tool's to change
-            .or_else(|| on::<at::Settings>(&asked, |ask, _| Ok(airband_core::settings::AgentSettings { history: false, agent: ask.agent, settings: Vec::new() })))
+            .or_else(|| on::<at::Settings>(&asked, |ask, _| Ok(airband_core::settings::AgentSettings { restarts: false, history: false, agent: ask.agent, settings: Vec::new() })))
             // everything else is something only a real computer does
             .unwrap_or_else(|| refused(&Refusal::told(self.script.cannot.as_str())));
         // he left while it was being answered, or before

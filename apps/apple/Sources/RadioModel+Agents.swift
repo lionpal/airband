@@ -90,6 +90,12 @@ extension RadioModel {
     func stopAgent(_ id: String) {
         tell("It did not stop.") { try self.desk.stopAgent(agent: id) }
     }
+    /// Start a chat airband runs again, with its conversation: it picks up an update of its tool and its
+    /// settings as they are now. Asked first; what it was doing is interrupted.
+    func restartAgent(_ id: String) {
+        Haptics.tap()
+        tell("It did not restart.") { try self.desk.restartAgent(agent: id) }
+    }
     /// Open or close the list of his agents.
     func showAgents(_ open: Bool) { desk.showAgents(open: open) }
 

@@ -237,6 +237,7 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::TakeOver, _, _>(r, takeover);
     let r = serve::<at::GiveBack, _, _>(r, giveback);
     let r = serve::<at::Move, _, _>(r, move_here);
+    let r = serve::<at::Restart, _, _>(r, restart_agent);
     let r = serve::<at::Stop, _, _>(r, stop_agent);
     let r = serve::<at::Unsend, _, _>(r, unsend);
     let r = serve::<at::Dismiss, _, _>(r, dismiss);

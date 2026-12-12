@@ -72,6 +72,11 @@ pub(super) async fn stop_agent(State(app): State<Arc<App>>, Sent(to): Sent<at::S
     done()
 }
 
+pub(super) async fn restart_agent(State(app): State<Arc<App>>, Sent(to): Sent<at::Restart>) -> Answer<at::Restart> {
+    held::restart(&app, &to.agent).await.map_err(no)?;
+    done()
+}
+
 /// He ended an agent ([`held::end_agent`]).
 pub(super) async fn end_agent(State(app): State<Arc<App>>, Sent(to): Sent<at::End>) -> Answer<at::End> {
     held::end_agent(&app, &to.agent).await.map_err(no)?;
