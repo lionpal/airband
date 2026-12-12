@@ -324,6 +324,99 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 .way .use { margin-top: 6px; padding: 0; border: 0; background: none; color: var(--ink); font: 600 15px var(--sans); cursor: pointer; }
 .way .use:hover { text-decoration: underline; }
 .way .use:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
+/* minimalist visual cards: two sentences first + steer before it drifts */
+.why .way svg { max-width: 100%; margin: 18px auto 16px; border-radius: 14px; background: var(--ground); border: 1px solid #1C1F20; }
+.why .cap { margin: 0; font-size: 15.5px; line-height: 1.5; color: var(--soft); }
+.why .proof { margin: 22px 0 0; max-width: 72em; font-size: 15.5px; line-height: 1.55; color: var(--quiet); }
+/* Card 1: wall of text scrolls past and buries the one amber question; airband peels it into a 1-tap card */
+.viz-scroll { animation: vscroll 7.2s cubic-bezier(0.35, 0, 0.25, 1) infinite; }
+.viz-hl { animation: vhl 7.2s ease-in-out infinite; }
+.viz-peel { stroke-dasharray: 120; stroke-dashoffset: 120; animation: vpeel 7.2s ease-in-out infinite; }
+.viz-card { opacity: 0; transform: translateY(6px); animation: vcard 7.2s ease-out infinite; }
+.viz-btn { animation: vbtn 7.2s ease-in-out infinite; }
+@keyframes vscroll {
+  0%, 10% { transform: translateY(0); }
+  58%, 74% { transform: translateY(-76px); }
+  88%, 100% { transform: translateY(0); }
+}
+@keyframes vhl {
+  0%, 18% { opacity: 0.45; }
+  26%, 46% { opacity: 1; }
+  60%, 100% { opacity: 0.35; }
+}
+@keyframes vpeel {
+  0%, 26% { stroke-dashoffset: 120; opacity: 0; }
+  32% { opacity: 1; }
+  48%, 78% { stroke-dashoffset: 0; opacity: 1; }
+  90%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes vcard {
+  0%, 34% { opacity: 0; transform: translateY(6px); }
+  46%, 82% { opacity: 1; transform: none; }
+  92%, 100% { opacity: 0; transform: translateY(4px); }
+}
+@keyframes vbtn {
+  0%, 56% { fill: var(--signal); }
+  62%, 72% { fill: var(--ink); }
+  78%, 100% { fill: var(--signal); }
+}
+/* Card 2: agent drifts off-course and branches into subagents; a phone nudge snaps it onto the target */
+.vz-drift { stroke-dasharray: 210; stroke-dashoffset: 210; animation: vzdrift 7.6s ease-in-out infinite; }
+.vz-f1 { stroke-dasharray: 90; stroke-dashoffset: 90; animation: vzf1 7.6s ease-in-out infinite; }
+.vz-f2 { stroke-dasharray: 60; stroke-dashoffset: 60; animation: vzf2 7.6s ease-in-out infinite; }
+.vz-fdot { opacity: 0; animation: vzfdot 7.6s ease-in-out infinite; }
+.vz-phone { opacity: 0; transform: translateY(6px); animation: vzphone 7.6s ease-out infinite; }
+.vz-wave { opacity: 0; animation: vzwave 7.6s ease-out infinite; }
+.vz-fix { stroke-dasharray: 220; stroke-dashoffset: 220; animation: vzfix 7.6s ease-out infinite; }
+.vz-hit { opacity: 0; animation: vzhit 7.6s ease-out infinite; }
+@keyframes vzdrift {
+  0%, 6% { stroke-dashoffset: 210; opacity: 1; }
+  28% { stroke-dashoffset: 0; opacity: 1; }
+  54% { stroke-dashoffset: 0; opacity: 0.9; }
+  68%, 88% { stroke-dashoffset: 0; opacity: 0.25; }
+  95%, 100% { stroke-dashoffset: 210; opacity: 0; }
+}
+@keyframes vzf1 {
+  0%, 22% { stroke-dashoffset: 90; opacity: 0; }
+  26% { opacity: 0.85; }
+  40%, 54% { stroke-dashoffset: 0; opacity: 0.85; }
+  68%, 88% { stroke-dashoffset: 0; opacity: 0.18; }
+  95%, 100% { stroke-dashoffset: 90; opacity: 0; }
+}
+@keyframes vzf2 {
+  0%, 34% { stroke-dashoffset: 60; opacity: 0; }
+  38% { opacity: 0.7; }
+  48%, 54% { stroke-dashoffset: 0; opacity: 0.7; }
+  68%, 88% { stroke-dashoffset: 0; opacity: 0.14; }
+  95%, 100% { stroke-dashoffset: 60; opacity: 0; }
+}
+@keyframes vzfdot {
+  0%, 36% { opacity: 0; }
+  44%, 54% { opacity: 1; }
+  68%, 88% { opacity: 0.2; }
+  95%, 100% { opacity: 0; }
+}
+@keyframes vzphone {
+  0%, 46% { opacity: 0; transform: translateY(6px); }
+  54%, 88% { opacity: 1; transform: none; }
+  95%, 100% { opacity: 0; transform: translateY(4px); }
+}
+@keyframes vzwave {
+  0%, 50% { opacity: 0; }
+  58%, 68% { opacity: 1; }
+  78%, 100% { opacity: 0; }
+}
+@keyframes vzfix {
+  0%, 56% { stroke-dashoffset: 220; opacity: 0; }
+  58% { opacity: 1; }
+  76%, 88% { stroke-dashoffset: 0; opacity: 1; }
+  95%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes vzhit {
+  0%, 68% { opacity: 0; }
+  74%, 88% { opacity: 1; }
+  95%, 100% { opacity: 0; }
+}
 @media (max-width: 760px) { .duo { grid-template-columns: minmax(0, 1fr); } .way { padding: 20px 18px 18px; } }
 
 /* what one working agent is doing right now: a small bubble over its badge at the foot of the chat, typed fast,
@@ -360,7 +453,12 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   .cp { left: 3%; top: 36%; width: 94%; bottom: 4%; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cursor::after, .mic.live::before, .mic.live::after, .wash::before, .me small.read, .tap.go, .eq i, .dot, .term.hit, .me p { animation: none; }
+  .cursor::after, .mic.live::before, .mic.live::after, .wash::before, .me small.read, .tap.go, .eq i, .dot, .term.hit, .me p,
+  .viz-scroll, .viz-hl, .viz-peel, .viz-card, .viz-btn, .vz-drift, .vz-f1, .vz-f2, .vz-fdot, .vz-phone, .vz-wave, .vz-fix, .vz-hit { animation: none; }
+  .viz-peel, .vz-drift, .vz-f1, .vz-f2, .vz-fix { stroke-dashoffset: 0; opacity: 1; }
+  .viz-card, .vz-phone, .vz-hit { opacity: 1; transform: none; }
+  .vz-wave { opacity: 0.85; }
+  .vz-drift, .vz-f1, .vz-f2, .vz-fdot { opacity: 0.25; }
   .it, .quick, .look { transition: none; }
   .cpmic.live { animation: none; }
   .cl, .mem .mbar { transition: none; }
@@ -439,6 +537,122 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     </div>
   </div>
   </div>
+
+  <section class="more modes why">
+    <div class="morewords">
+      <h2>Why it stays simple</h2>
+    </div>
+    <div class="duo">
+      <figure class="way">
+        <h3>Two sentences first</h3>
+        <p class="tag">Every decision out in front</p>
+        <svg viewBox="0 0 380 216" role="img" aria-label="On the left, a terminal window scrolls rapidly through eight paragraphs of logs and diffs, burying one amber question line. A green arrow pulls that single question out to a clean phone card on the right with Send and a voice button.">
+          <defs>
+            <clipPath id="termclip"><rect x="16" y="38" width="146" height="154" rx="4"/></clipPath>
+            <marker id="v-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#3DDC97"/></marker>
+          </defs>
+          <!-- left: terminal wall of text -->
+          <rect x="14" y="16" width="150" height="184" rx="12" fill="#0F1011" stroke="#25282A"/>
+          <circle cx="27" cy="28" r="2.6" fill="#343739"/><circle cx="36" cy="28" r="2.6" fill="#343739"/><circle cx="45" cy="28" r="2.6" fill="#343739"/>
+          <text x="58" y="31" font-size="8.5" fill="#6F7378">agent log</text>
+          <line x1="14" y1="38" x2="164" y2="38" stroke="#1E2123"/>
+          <g clip-path="url(#termclip)">
+            <g class="viz-scroll">
+              <rect x="24" y="48" width="96" height="4.5" rx="2" fill="#2A2D30"/>
+              <rect x="24" y="58" width="124" height="4.5" rx="2" fill="#25282A"/>
+              <rect x="24" y="68" width="110" height="4.5" rx="2" fill="#25282A"/>
+              <rect x="24" y="78" width="84" height="4.5" rx="2" fill="#25282A"/>
+              <rect x="24" y="92" width="128" height="4.5" rx="2" fill="#2A2D30"/>
+              <rect x="24" y="102" width="118" height="4.5" rx="2" fill="#25282A"/>
+              <rect x="24" y="112" width="98" height="4.5" rx="2" fill="#25282A"/>
+              <!-- the buried amber question -->
+              <g class="viz-hl">
+                <rect x="21" y="123" width="136" height="22" rx="5" fill="rgba(245,196,81,0.13)" stroke="rgba(245,196,81,0.5)"/>
+                <circle cx="30" cy="134" r="3" fill="#F5C451"/>
+                <rect x="38" y="131.5" width="108" height="4.5" rx="2" fill="#F5C451"/>
+              </g>
+              <rect x="24" y="154" width="122" height="4.5" rx="2" fill="#25282A"/>
+              <rect x="24" y="164" width="104" height="4.5" rx="2" fill="#25282A"/>
+              <rect x="24" y="174" width="126" height="4.5" rx="2" fill="#2A2D30"/>
+              <rect x="24" y="184" width="92" height="4.5" rx="2" fill="#25282A"/>
+              <rect x="24" y="198" width="120" height="4.5" rx="2" fill="#25282A"/>
+              <rect x="24" y="208" width="112" height="4.5" rx="2" fill="#25282A"/>
+              <rect x="24" y="218" width="82" height="4.5" rx="2" fill="#25282A"/>
+              <rect x="24" y="232" width="124" height="4.5" rx="2" fill="#2A2D30"/>
+              <rect x="24" y="242" width="94" height="4.5" rx="2" fill="#25282A"/>
+            </g>
+          </g>
+          <!-- peel arrow -->
+          <path class="viz-peel" d="M164 114 C182 114 188 108 206 108" fill="none" stroke="#3DDC97" stroke-width="2" stroke-linecap="round" marker-end="url(#v-arr)"/>
+          <!-- right: clean 1-question phone card -->
+          <g class="viz-card">
+            <rect x="214" y="48" width="152" height="120" rx="18" fill="#141716" stroke="rgba(245,196,81,0.48)"/>
+            <rect x="226" y="61" width="14" height="14" rx="4" fill="#9085e9"/>
+            <text x="233" y="70.5" text-anchor="middle" font-size="7" font-weight="700" fill="#0B0B0C">OR</text>
+            <text x="246" y="71" font-size="9.5" font-weight="600" fill="#8E8E93">refunds</text>
+            <text x="226" y="94" font-size="12" font-weight="600" fill="#F4F4F0">Send 14 refunds</text>
+            <text x="226" y="110" font-size="12" font-weight="600" fill="#F4F4F0">and apology emails?</text>
+            <rect class="viz-btn" x="226" y="126" width="54" height="28" rx="9" fill="#3DDC97"/>
+            <text x="253" y="144" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0B0B0C">Send</text>
+            <rect x="285" y="126" width="42" height="28" rx="9" fill="#26292A"/>
+            <text x="306" y="144" text-anchor="middle" font-size="10" font-weight="600" fill="#F4F4F0">Show</text>
+            <rect x="332" y="126" width="24" height="28" rx="9" fill="#26292A"/>
+            <g transform="translate(338 134) scale(0.5)" fill="none" stroke="#F4F4F0" stroke-width="2.6" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3" fill="#F4F4F0"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></g>
+          </g>
+        </svg>
+        <p class="cap">Agents bury one real decision inside eight paragraphs of diffs and tool calls. airband pulls that question to the front so you can answer in ten seconds, or tap to read the full text.</p>
+      </figure>
+
+      <figure class="way">
+        <h3>Steer before it drifts</h3>
+        <p class="tag">Your taste keeps agents on target</p>
+        <svg viewBox="0 0 380 216" role="img" aria-label="An agent path starts toward a target ring, drifts upward, and splits into subagent branches. A phone sends a spoken nudge that brings the path straight back into the center of the target.">
+          <!-- target bullseye -->
+          <g transform="translate(334 114)">
+            <circle r="24" fill="none" stroke="#25282A" stroke-width="1.3"/>
+            <circle r="14" fill="none" stroke="#2F3534" stroke-width="1.4"/>
+            <circle r="5" fill="#3DDC97"/>
+            <circle class="vz-hit" r="24" fill="none" stroke="#3DDC97" stroke-width="2"/>
+            <text y="39" text-anchor="middle" font-size="9.5" fill="#8E8E93">what you want</text>
+          </g>
+          <!-- start point -->
+          <circle cx="34" cy="114" r="4.5" fill="#F4F4F0"/>
+          <text x="34" y="133" text-anchor="middle" font-size="9.5" fill="#8E8E93">agent</text>
+          <!-- faint ideal baseline -->
+          <line x1="40" y1="114" x2="306" y2="114" stroke="#1E2123" stroke-width="1.2" stroke-dasharray="4 5"/>
+
+          <!-- wandering path + fractal subagent tree -->
+          <path class="vz-drift" d="M38 114 C86 114 102 96 138 74 C162 59 182 52 212 42" fill="none" stroke="#F5C451" stroke-width="2" stroke-linecap="round"/>
+          <!-- branch level 1 -->
+          <path class="vz-f1" d="M138 74 C156 54 176 42 204 26 M168 58 C192 58 214 66 238 56 M212 42 C232 34 252 28 274 36" fill="none" stroke="#F5C451" stroke-width="1.4" stroke-linecap="round"/>
+          <!-- branch level 2 (fractal twigs) -->
+          <path class="vz-f2" d="M174 42 L188 22 M204 26 L228 18 M204 26 L224 38 M238 56 L260 48 M238 56 L258 70 M274 36 L296 26 M274 36 L292 48" fill="none" stroke="#F5C451" stroke-width="1.1" stroke-linecap="round"/>
+          <g class="vz-fdot" fill="#F5C451">
+            <circle cx="188" cy="22" r="2.2"/><circle cx="228" cy="18" r="2.2"/><circle cx="224" cy="38" r="2.2"/>
+            <circle cx="260" cy="48" r="2.2"/><circle cx="258" cy="70" r="2.2"/><circle cx="296" cy="26" r="2.2"/><circle cx="292" cy="48" r="2.2"/>
+          </g>
+
+          <!-- phone nudge pushing it back on course -->
+          <g class="vz-phone">
+            <rect x="116" y="142" width="24" height="38" rx="6" fill="#141716" stroke="#F4F4F0" stroke-width="1.6"/>
+            <line x1="124" y1="174" x2="132" y2="174" stroke="#8E8E93" stroke-width="1.6" stroke-linecap="round"/>
+            <rect x="148" y="151" width="96" height="22" rx="11" fill="#1C1F20" stroke="#2D3233"/>
+            <text x="196" y="165" text-anchor="middle" font-size="9.5" font-weight="600" fill="#F4F4F0">&ldquo;keep it simple&rdquo;</text>
+          </g>
+          <g class="vz-wave" fill="none" stroke="#3DDC97" stroke-width="1.8" stroke-linecap="round">
+            <path d="M122 132 Q129 126 136 130"/>
+            <path d="M118 124 Q130 115 142 121"/>
+            <path d="M114 116 Q131 104 148 112"/>
+          </g>
+
+          <!-- corrected green path straight into bullseye -->
+          <path class="vz-fix" d="M138 74 C172 116 232 114 328 114" fill="none" stroke="#3DDC97" stroke-width="2.6" stroke-linecap="round"/>
+        </svg>
+        <p class="cap">Models write code fast, and they wander fast too. One spoken nudge from your phone catches a drifting agent early, before it burns an hour in the wrong direction.</p>
+      </figure>
+    </div>
+    <p class="proof">We use airband every day to build games, consumer apps, airband itself, and a profitable B2B platform where a chief-of-staff agent coordinates four workers and only interrupts on the phone a few times a day.</p>
+  </section>
 
   <section class="more modes">
     <div class="morewords">
