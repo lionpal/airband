@@ -65,7 +65,7 @@ struct Answers: View {
 
     /// The whole row: a request for leave has two of its own, Allow and Deny; any other question has the answers
     /// it offered, then the one that hands it back.
-    private var row: [AnswerButton] { answerButtons(permission: m.permission, options: m.options, recommended: m.recommended) }
+    private var row: [AnswerButton] { messageAnswerButtons(permission: m.permission, options: m.options, recommended: m.recommended, always: m.always) }
     /// The answers, drawn large.
     private var buttons: [AnswerButton] { row.filter { $0.tapped != .yourCall } }
     /// The one that hands it back, drawn small at the end.
@@ -230,7 +230,8 @@ struct Answers: View {
 
     /// A request for leave: Allow large and green, Deny small at the side. Deny is the rare answer, and a wide one
     /// was tapped by mistake; it keeps a full-size place to tap.
-    private func leave(allow: AnswerButton, deny: AnswerButton) -> some View {
+    private func leave(allow: AnswerButton, deny: AnswerButton, always: AnswerButton?) -> some View {
+        VStack(spacing: 8) {
         HStack(spacing: 10) {
             Button { model.tap(m, allow.tapped); after() } label: {
                 Text(allow.words).font(.system(size: 16, weight: .bold))
@@ -246,13 +247,28 @@ struct Answers: View {
             }
             .buttonStyle(.plain).accessibilityLabel(deny.heard)
         }
+        // when its tool offers not to ask again: a quiet row under them, saying what it would allow from now on
+        if let always {
+            Button { model.tap(m, always.tapped); after() } label: {
+                VStack(spacing: 2) {
+                    Text(always.words).font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.ink)
+                    if let what = m.always?.replacingOccurrences(of: "`", with: ""), !what.isEmpty {
+                        Text(what).font(.system(size: 12)).foregroundStyle(Palette.soft).lineLimit(2).multilineTextAlignment(.center)
+                    }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 6).frame(maxWidth: .infinity, minHeight: 44)
+                .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
+            }
+            .buttonStyle(.plain).accessibilityLabel(always.heard).accessibilityIdentifier("always-allow")
+        }
+        }
     }
 
     var body: some View {
         if let agent = apart {
             takeOver(agent)
         } else if m.permission, let allow = row.first(where: { $0.tapped == .allow }), let deny = row.first(where: { $0.tapped == .deny }) {
-            leave(allow: allow, deny: deny)
+            leave(allow: allow, deny: deny, always: row.first { $0.tapped == .alwaysAllow })
         } else if m.multiple && !buttons.isEmpty {
             several
         } else if stacked {

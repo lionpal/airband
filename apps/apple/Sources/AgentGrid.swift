@@ -183,7 +183,7 @@ private struct GridLine: View {
     /// The question's answers as the core gives them, each sent with one click as on the phone: side by side, or
     /// one under another when they do not fit.
     private var answers: some View {
-        let buttons = answerButtons(permission: m.permission, options: m.options, recommended: m.recommended).filter { $0.tapped != .yourCall }
+        let buttons = messageAnswerButtons(permission: m.permission, options: m.options, recommended: m.recommended, always: m.always).filter { $0.tapped != .yourCall }
         let row = ForEach(buttons.indices, id: \.self) { i in
             let b = buttons[i]
             Button { model.tap(m, b.tapped) } label: {
