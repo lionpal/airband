@@ -223,6 +223,8 @@ struct Question: View {
     /// A request for leave, or any long question, already answered is worth a glance, no more: three lines, and
     /// a tap shows it all. Long is told by its height, as for one still open: what he answered may come back
     /// without its mark as a request for leave.
+    /// The card of a request to send secret files, while it is open.
+    private var secret: DeskSecretSend? { m.open ? m.secretSend(model) : nil }
     private var settled: Bool { m.starts == .folded && (m.permission || tall) }
 
     /// The words' size: an open question stands out, one answered sits back.
@@ -242,54 +244,57 @@ struct Question: View {
         VStack(alignment: .leading, spacing: m.open ? 12 : 6) {
             // the name ends before the two buttons in the corner, never under them
             Speaker(m: m).padding(.trailing, m.open ? 84 : 0)
-            Button {
-                // a long command opens and closes under his finger; Allow and Deny are buttons of their own below
-                if m.permission && m.open && tall && m.shownCall == nil { withAnimation(.snappy(duration: 0.25)) { opened.toggle() } }
-                else if m.open { model.pick(picked ? nil : m.id) } else { showContext = true }
-            } label: {
-                Group {
-                    if let call = m.shownCall {
-                        // a call it asks leave to make: the call itself, never its input as JSON
-                        CallCard(m: m, call: call, size: size, weight: m.open ? .semibold : .regular, colour: m.open ? Palette.ink : Palette.soft, saidInset: m.open ? 72 : 0)
-                    } else {
-                        Text(text)
-                    }
-                }
-                    .font(.system(size: size, weight: m.open ? .semibold : .regular)).tracking(m.open ? -0.2 : 0)
-                    .foregroundStyle(m.open ? Palette.ink : Palette.soft)
-                    .lineSpacing(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.trailing, m.open && m.shownCall == nil ? 72 : 0)
-                    .lineLimit(settled ? 3 : nil)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .onGeometryChange(for: Bool.self) { $0.size.height > leaveCap + 40 } action: { long in
-                        // once answered it is measured folded, and so looks short: it stays long once seen so
-                        if long || m.open { tall = long }
-                    }
-                    .frame(maxHeight: capped ? leaveCap : nil, alignment: .top)
-                    .clipped()
-                    // cut: it fades out at the foot, with the way to see the rest, so nothing is hidden unsaid
-                    .overlay(alignment: .bottom) {
-                        if capped {
-                            LinearGradient(colors: [Palette.card.opacity(0), Palette.card], startPoint: .top, endPoint: .bottom).frame(height: 56).allowsHitTesting(false)
+            // a request to send secret files: its card says it all, so its words are not drawn above it
+            if secret == nil {
+                Button {
+                    // a long command opens and closes under his finger; Allow and Deny are buttons of their own below
+                    if m.permission && m.open && tall && m.shownCall == nil { withAnimation(.snappy(duration: 0.25)) { opened.toggle() } }
+                    else if m.open { model.pick(picked ? nil : m.id) } else { showContext = true }
+                } label: {
+                    Group {
+                        if let call = m.shownCall {
+                            // a call it asks leave to make: the call itself, never its input as JSON
+                            CallCard(m: m, call: call, size: size, weight: m.open ? .semibold : .regular, colour: m.open ? Palette.ink : Palette.soft, saidInset: m.open ? 72 : 0)
+                        } else {
+                            Text(text)
                         }
                     }
-                    .rewritten(m.text)
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint(m.permission && m.open && tall ? (opened ? "Show less" : "Show the whole command") : m.open ? (picked ? "Stop answering this one" : "Answer this one: what you say or type next goes to it") : "Show what was behind this question")
-            .accessibilityAddTraits(picked ? .isSelected : [])
-            if m.permission && m.open && tall && m.shownCall == nil {
-                Button { withAnimation(.snappy(duration: 0.25)) { opened.toggle() } } label: {
-                    Label(opened ? "Show less" : "Show all", systemImage: opened ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.soft).frame(minHeight: 32)
+                        .font(.system(size: size, weight: m.open ? .semibold : .regular)).tracking(m.open ? -0.2 : 0)
+                        .foregroundStyle(m.open ? Palette.ink : Palette.soft)
+                        .lineSpacing(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.trailing, m.open && m.shownCall == nil ? 72 : 0)
+                        .lineLimit(settled ? 3 : nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .onGeometryChange(for: Bool.self) { $0.size.height > leaveCap + 40 } action: { long in
+                            // once answered it is measured folded, and so looks short: it stays long once seen so
+                            if long || m.open { tall = long }
+                        }
+                        .frame(maxHeight: capped ? leaveCap : nil, alignment: .top)
+                        .clipped()
+                        // cut: it fades out at the foot, with the way to see the rest, so nothing is hidden unsaid
+                        .overlay(alignment: .bottom) {
+                            if capped {
+                                LinearGradient(colors: [Palette.card.opacity(0), Palette.card], startPoint: .top, endPoint: .bottom).frame(height: 56).allowsHitTesting(false)
+                            }
+                        }
+                        .rewritten(m.text)
                 }
                 .buttonStyle(.plain)
+                .accessibilityHint(m.permission && m.open && tall ? (opened ? "Show less" : "Show the whole command") : m.open ? (picked ? "Stop answering this one" : "Answer this one: what you say or type next goes to it") : "Show what was behind this question")
+                .accessibilityAddTraits(picked ? .isSelected : [])
+                if m.permission && m.open && tall && m.shownCall == nil {
+                    Button { withAnimation(.snappy(duration: 0.25)) { opened.toggle() } } label: {
+                        Label(opened ? "Show less" : "Show all", systemImage: opened ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.soft).frame(minHeight: 32)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
             if !m.pictures.isEmpty { PictureStrip(m: m, height: m.open ? 150 : 96) }
             if !m.files.isEmpty { AgentFiles(m: m) }
             if !m.links.isEmpty { LinkRow(m: m) }
-            // a request to send secret files: what it would send, from whom, to whom and why, above Allow and Deny
-            if m.open, let secret = m.secretSend(model) { SecretSendCard(s: secret) }
+            // a request to send secret files: what it would send, to whom and why, above Allow and Deny
+            if let secret { SecretSendCard(s: secret) }
             AccountLink(m: m)
             if m.open { Answers(m: m) }
         }

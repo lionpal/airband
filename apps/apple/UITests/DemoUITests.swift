@@ -1031,6 +1031,9 @@ final class PeerFilesUITests: DemoTestCase {
         XCTAssert(any("Send 2 secret files?").waitForExistence(timeout: 5), "the request to send secret files has no card")
         XCTAssert(any("stripe-keys.json, ").exists, "the card does not name its files")
         XCTAssert(any("the deploy there needs the Stripe keys").exists, "the card does not say why")
+        // the card says it all: not its line's words above it again, nor a note under it
+        XCTAssertFalse(any("Wants to send").exists, "the line repeats the card above it")
+        XCTAssertFalse(any("Allow sends").exists, "the card still has its note")
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "peer files"
         shot.lifetime = .keepAlways

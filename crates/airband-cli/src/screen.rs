@@ -186,25 +186,52 @@ pub(crate) fn input_of(tool: &str) -> Option<Input> {
 
 /// Whether these lines show the tool's chat input open with nothing typed in it: its last line one its row says
 /// it shows while open, between two rules of `─`, with the input's line between them empty or showing what the
-/// row says an empty one shows. Err says why not, with the lines it saw, so a tool that rewords its screen is
-/// noticed in the log; nothing is typed then.
+/// row says an empty one shows. Errors describe the input without including anything typed there.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn input_open(lines: &[String], input: &Input) -> Result<(), String> {
-    let saw = |why: &str, at: usize| format!("{why} (its screen ends: {:?})", lines[at.saturating_sub(3)..=at].iter().map(|l| l.trim()).collect::<Vec<_>>());
-    let footer = lines.iter().rposition(|l| !l.trim().is_empty()).ok_or("its chat input is not open")?;
+    let footer = lines.iter().rposition(|l| !l.trim().is_empty()).ok_or(INPUT_CLOSED)?;
     let rule = |line: &String| {
         let line = line.trim();
         line.chars().count() >= 9 && line.chars().all(|c| c == '\u{2500}')
     };
     let status = lines[footer].trim_start();
     if !input.ready.iter().any(|r| status.starts_with(r.as_str())) || footer < 3 || !rule(&lines[footer - 1]) || !rule(&lines[footer - 3]) {
-        return Err(saw("its chat input is not open", footer));
+        return Err(INPUT_CLOSED.into());
     }
-    let typed = lines[footer - 2].trim().strip_prefix('>').map(str::trim).ok_or_else(|| saw("its chat input is not open", footer))?;
+    let typed = lines[footer - 2].trim().strip_prefix('>').map(str::trim).ok_or(INPUT_CLOSED)?;
     if !typed.is_empty() && !input.empty.iter().any(|e| e == typed) {
-        return Err(saw("its input is occupied; the message was not typed", footer));
+        return Err(INPUT_OCCUPIED.into());
     }
     Ok(())
+}
+
+const INPUT_CLOSED: &str = "its chat input is not open";
+const INPUT_OCCUPIED: &str = "its input is occupied; the message was not typed";
+
+// The tower gets only an exit status from its helper. Keep arbitrary console
+// text and command output out of the delivery log.
+#[cfg(windows)]
+pub(crate) const SEND_ERRORS: &[(i32, &str)] = &[
+    (20, INPUT_CLOSED),
+    (21, INPUT_OCCUPIED),
+    (22, "the conversation is no longer open there"),
+    (23, "its terminal is no longer taking chat input"),
+    (24, "the whole message could not be pasted"),
+    (25, "the session ended before the message could be submitted"),
+    (26, "the message cannot be pasted into its terminal"),
+];
+
+/// A redraw can briefly leave the composer incomplete. Only retry looking at it,
+/// before any keys have been written. A visible draft ends the attempt immediately.
+#[cfg(any(windows, test))]
+fn wait_for_input(input: &Input, mut read: impl FnMut() -> Result<Vec<String>, String>, mut wait: impl FnMut()) -> Result<(), String> {
+    for attempt in 0..5 {
+        match input_open(&read()?, input) {
+            Err(e) if e == INPUT_CLOSED && attempt < 4 => wait(),
+            result => return result,
+        }
+    }
+    unreachable!()
 }
 
 /// This program, as the helper that reaches a console.
@@ -323,10 +350,10 @@ mod console {
         if !owns() { return Err("the conversation is no longer open there".into()); }
         let _one = airband_io::files::lock(&crate::config::dir().join("terminal-input").join(id)).map_err(|e| e.to_string())?;
         let input = super::input_of(crate::adapters::tools::antigravity_cli::NAME).ok_or("its row does not say how its chat input looks")?;
-        super::input_open(&read(pid)?, &input)?;
         if words.trim().is_empty() || words.chars().any(|c| c.is_control() && !matches!(c, '\r' | '\n' | '\t')) {
             return Err("the message cannot be pasted into its terminal".into());
         }
+        super::wait_for_input(&input, || read(pid), || std::thread::sleep(std::time::Duration::from_millis(100)))?;
         let input = opened(pid, "CONIN$")?;
         let mut mode = 0;
         // SAFETY: input is the open console input handle and mode is writable.
@@ -490,7 +517,7 @@ mod tests {
     }
 
     /// A tool's chat input is typed into only when it is open and empty, as its row says it looks: words it
-    /// shows while open, its empty input's words, the rules around it. Anything else is refused, with what was seen.
+    /// shows while open, its empty input's words, the rules around it. Anything else is refused without reporting the contents of the screen.
     #[test]
     fn words_are_typed_only_into_a_chat_input_that_shows_open_and_empty_as_its_row_says() {
         let input = Input { ready: vec!["? for shortcuts".into()], empty: vec!["Type a message".into()] };
@@ -499,10 +526,23 @@ mod tests {
         assert!(input_open(&screen("", "? for shortcuts"), &input).is_ok());
         assert!(input_open(&screen("Type a message", "? for shortcuts · model"), &input).is_ok());
         let occupied = input_open(&screen("half a sentence", "? for shortcuts"), &input).unwrap_err();
-        assert!(occupied.contains("occupied") && occupied.contains("half a sentence"), "{occupied}");
+        assert!(occupied.contains("occupied") && !occupied.contains("half a sentence"), "{occupied}");
         let reworded = input_open(&screen("", "Press ? for help"), &input).unwrap_err();
-        assert!(reworded.contains("not open") && reworded.contains("Press ? for help"), "says what it saw: {reworded}");
+        assert!(reworded.contains("not open") && !reworded.contains("Press ? for help"), "{reworded}");
         assert!(input_open(&lines("1. Yes\n2. No\n"), &input).is_err(), "a menu is not its input");
+    }
+
+    #[test]
+    fn a_redraw_can_finish_but_a_draft_is_never_waited_out() {
+        let input = Input { ready: vec!["esc to cancel".into()], empty: vec![] };
+        let rule = "\u{2500}".repeat(20);
+        let frame = |draft: &str| lines(&format!("{rule}\n> {draft}\n{rule}\nesc to cancel"));
+        let mut frames = [vec![], frame("")].into_iter();
+        assert!(wait_for_input(&input, || Ok(frames.next().unwrap()), || {}).is_ok());
+        assert_eq!(wait_for_input(&input, || Ok(frame("private")), || panic!("draft")), Err(INPUT_OCCUPIED.into()));
+        let mut waits = 0;
+        assert!(wait_for_input(&input, || Ok(vec![]), || waits += 1).is_err());
+        assert_eq!(waits, 4);
     }
 
     /// Antigravity's row says how its chat input looks, in a shape this reads.

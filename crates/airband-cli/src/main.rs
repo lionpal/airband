@@ -293,7 +293,18 @@ fn main() {
         // a script reads what came of it from the exit status alone (`report::Answer::code`)
         Command::Report => std::process::exit(adapters::report::exit_code(rest)),
         Command::Hold => hold::run(rest),
-        Command::Screen => screen::command(rest),
+        Command::Screen => {
+            let result = screen::command(rest);
+            #[cfg(windows)]
+            if rest.first().is_some_and(|cmd| cmd == "send-agy")
+                && let Err(reason) = &result
+                && let Some((code, _)) = screen::SEND_ERRORS.iter().find(|(_, text)| text == reason)
+            {
+                eprintln!("airband: {reason}");
+                std::process::exit(*code);
+            }
+            result
+        }
         Command::Run => cfg().and_then(tower::run),
         Command::Install => words("install", rest, &[], &install::START_FLAGS).and_then(|w| install::start_flag(&w)).and_then(install::install),
         Command::Startup => cfg().and_then(|cfg| install::startup(cfg, rest)),
