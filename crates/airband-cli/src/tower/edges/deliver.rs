@@ -88,6 +88,12 @@ async fn other_way(app: &Arc<App>, how: &Deliver, agent: &str, words: &str, line
             stdin.write_all(words.as_bytes()).await.map_err(|e| e.to_string())?;
             drop(stdin);
             let status = child.wait().await.map_err(|e| e.to_string())?;
+            #[cfg(windows)]
+            if matches!(args, [screen, send, _, _] if screen == "screen" && send == "send-agy")
+                && let Some((_, reason)) = crate::screen::SEND_ERRORS.iter().find(|(code, _)| Some(*code) == status.code())
+            {
+                return Err((*reason).into());
+            }
             if status.success() { Ok(Took::Has) } else { Err(format!("{program} exited with {status}")) }
         }
         Deliver::Keys { terminal, pane } => {
