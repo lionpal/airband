@@ -45,6 +45,8 @@ pub(super) struct Inner {
     pub(super) here: String,
     /// The agents the tower runs itself.
     pub(super) held: Vec<held::Kept>,
+    /// Words for a holder being replaced wait until the same conversation is ready.
+    pub(super) restarting: HashSet<String>,
     /// Take-overs he asked for, by the agent's id: under way, or the last one, when it failed
     /// ([`held::take_over`]).
     pub(super) taking_over: HashMap<String, airband_core::radio::TakingOver>,

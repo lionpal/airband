@@ -164,7 +164,7 @@ pub(super) async fn of(app: &Arc<App>, agent: &str) -> Result<AgentSettings, Str
             *setting = native;
         }
     }
-    Ok(AgentSettings { restarts: held::restartable(&app.read(), agent).is_some(), history: of.held, agent: agent.into(), settings })
+    Ok(AgentSettings { restarts: held::restartable(&app.read(), &app.cfg(), agent).is_some(), history: of.held, agent: agent.into(), settings })
 }
 
 /// Whether he may make this change, by the same rules the phone keeps: a setting it has, a value it lists, a
