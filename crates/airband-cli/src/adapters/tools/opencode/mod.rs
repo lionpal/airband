@@ -500,7 +500,10 @@ fn too_old(said: &str) -> Option<String> {
     ))
 }
 
+mod usage;
+
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
+    usage: Some(usage::read),
     watch: Some(watch),
     sessions: Some(&crate::adapters::Sessions { open, worked }),
     reach: Some(&crate::adapters::Reach { deliver, put_away: Some(put_away), after_held_end: Some(after_held_end), release_session: |a| (a.meta.get(tabs::HAS_TAB) == Some(&Value::Bool(true))).then_some(tabs::handoff) }),
