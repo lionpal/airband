@@ -26,6 +26,7 @@ pub(crate) fn full() -> Feed {
         delivery: crate::radio::Delivery::Queued,
         seen: Some(1),
         permission: true,
+        always: Some("`Bash(npm test:*)` in this project".into()),
         pictures: vec![Picture { id: "p1".into(), width: 1, height: 1, bytes: 1, video: Some(PictureVideo { id: "v1".into(), bytes: 1 }) }],
         files: vec![SentFile { name: "report.pdf".into(), bytes: 1, id: None }],
         agent: Some("a1".into()),
