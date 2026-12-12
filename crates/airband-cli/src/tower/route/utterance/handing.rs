@@ -50,7 +50,8 @@ pub(super) async fn send(app: &Arc<App>, to: &Addressed, wordless: bool, re: Opt
                 let words = format!("{about}{rest}{files}");
                 let busy = {
                     let mut inner = app.change();
-                    match inner.session(&t.agent.id).filter(|s| !s.waiting) {
+                    let restarting = inner.restarting.contains(&t.agent.id);
+                    match inner.session(&t.agent.id).filter(|s| restarting || !s.waiting || !s.queue.is_empty()) {
                         Some(s) => {
                             s.queue.push(Queued { line: message_id.to_string(), words: words.clone() });
                             true

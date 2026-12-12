@@ -357,6 +357,11 @@ struct Mine: View, Equatable {
     @State private var full: CGFloat = 0
     @State private var shown: CGFloat = 0
     private var long: Bool { m.long || cut }
+    /// The one agent it waits for, when that agent can be stopped from here: stopping it lets this go now.
+    private var stoppable: String? {
+        guard m.toAgents.count == 1, let member = model.member(m.toAgents[0])?.agent, member.canStop else { return nil }
+        return member.id
+    }
 
     var body: some View {
         #if DEBUG && os(iOS)
@@ -384,19 +389,32 @@ struct Mine: View, Equatable {
                     }
                     .lineLimit(1)
                     .frame(minHeight: 26).contentShape(Rectangle())
+                    // with "waiting its turn" under it, the two sit close: the line below takes the gap
+                    .padding(.bottom, m.queued ? -4 : 0)
                 }
                 .buttonStyle(.plain).accessibilityLabel("To \(m.reader.map { LineHead.spoken($0, model) } ?? m.to.joined(separator: ", ")). Show only this agent.")
             }
             if m.queued {
-                // it waits until the agent stops what it is doing: until then he can take it back
-                Button { model.unsend(m) } label: {
-                    HStack(spacing: 5) {
-                        Text("waiting its turn").foregroundStyle(Palette.quiet)
-                        Text("\u{b7} take back").foregroundStyle(Palette.soft)
+                // it waits until the agent stops what it is doing: until then he can take it back, or, when the
+                // agent can be stopped, stop it so this goes now. Drawn close to the line above; each touch area
+                // is taller than the words, reaching into the gaps around them
+                HStack(spacing: 5) {
+                    Text("waiting its turn").foregroundStyle(Palette.quiet)
+                    if let agent = stoppable {
+                        Button { Haptics.tap(); model.stopAgent(agent) } label: {
+                            Text("\u{b7} send now").foregroundStyle(Palette.soft)
+                                .padding(.horizontal, 4).frame(minHeight: 36).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).accessibilityLabel("Stop it and send this now").accessibilityIdentifier("send-now")
                     }
-                    .font(.system(size: 12, weight: .semibold)).frame(minHeight: 28)
+                    Button { model.unsend(m) } label: {
+                        Text("\u{b7} take back").foregroundStyle(Palette.soft)
+                            .padding(.horizontal, 4).frame(minHeight: 36).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("Waiting its turn. Take it back.").accessibilityIdentifier("take-back")
                 }
-                .buttonStyle(.plain).accessibilityLabel("Waiting its turn. Take it back.")
+                .font(.system(size: 12, weight: .semibold))
+                .padding(.top, -12).padding(.bottom, -6)
             }
             if m.heldThere {
                 // the agent's tool holds it on his computer until he lets it in there
