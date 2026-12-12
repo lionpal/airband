@@ -128,7 +128,20 @@ extension FeedView {
                             .padding(.trailing, 13).offset(y: -(44 + (model.view.composer.sendTo != nil ? 44 : 10)))
                         }
                     }
+                    // words in the box, with the keyboard up: a way to clear them, floating at the far left, above
+                    // the plus. Never while he talks
+                    .overlay(alignment: .topLeading) {
+                        if model.view.commands == nil, model.view.mentions == nil, !showQuick, typing, !draft.isBlank {
+                            Button { Haptics.tap(); draft = "" } label: {
+                                RoundIcon("xmark", side: 44, glyph: 15, weight: .bold)
+                            }
+                            .buttonStyle(.plain).transition(.opacity)
+                            .accessibilityLabel("Clear what you typed").accessibilityIdentifier("clear-box")
+                            .padding(.leading, 13).offset(y: -(44 + (model.view.composer.sendTo != nil ? 44 : 10)))
+                        }
+                    }
                     .animation(.easeOut(duration: 0.15), value: typing)
+                    .animation(.easeOut(duration: 0.15), value: draft.isBlank)
             } else {
                 // while the panel is open it rests on the buttons: the line above them waits until it closes
                 if !showQuick { talkingStatus }
