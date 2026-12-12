@@ -252,7 +252,8 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 .setcard p { margin: 0; font-size: 14.5px; line-height: 1.48; }
 .mini-ui { border: 1px solid #2A2E30; border-radius: 14px; background: #0E1011; padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; }
 .mini-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.mini-row b { color: var(--ink); font-weight: 600; }
+.mini-row b { display: inline-flex; align-items: center; gap: 7px; color: var(--ink); font-weight: 600; }
+.mini-row .pmark { width: 14px; height: 14px; flex: none; fill: currentColor; color: var(--quiet); }
 .mini-pill { padding: 2px 8px; border-radius: 7px; background: var(--raised); color: var(--ink); font-size: 11.5px; font-weight: 600; }
 .mini-pill.go { background: rgba(61,220,151,0.16); color: var(--signal); }
 .cmdbox { display: flex; align-items: center; gap: 8px; padding: 7px 8px 7px 11px; border-radius: 10px; background: #0B0C0D; border: 1px solid #2A2E30; }
@@ -679,8 +680,8 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
         <h3>Set your defaults</h3>
         <p>Pick the default model, effort, and mode for new agents across all your computers. Sessions you start in a terminal aren't changed.</p>
         <div class="mini-ui" aria-hidden="true">
-          <div class="mini-row"><b>Claude Code</b><span class="mini-pill go">Opus · High</span></div>
-          <div class="mini-row"><b>Codex</b><span class="mini-pill">Tool's own</span></div>
+          <div class="mini-row"><b><span data-ab-mark="claude" class="pmark"></span>Claude Code</b><span class="mini-pill go">Opus · High</span></div>
+          <div class="mini-row"><b><span data-ab-mark="openai" class="pmark"></span>Codex</b><span class="mini-pill">Tool's own</span></div>
           <div class="mini-row"><b>Default computer</b><span class="mini-pill">MacBook</span></div>
         </div>
         <p style="font-size:13px;color:var(--quiet)">With multiple computers, pick a <strong>Default computer</strong> right above <strong>New chats</strong>.</p>
@@ -986,7 +987,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const chBtns = [...document.querySelectorAll(".chbtn")];
   const phone = $("tphone"), finger = $("tfinger"), flbl = $("tflbl");
-  P.hydrate(phone);
+  P.hydrate(document);
   const tchips = $("tchips"), tfeed = $("tfeed"), theard = $("theard"), tmic = $("tmic");
   const tfocus = $("tfocus"), tfchips = $("tfchips"), tffeed = $("tffeed");
   const toverlay = $("toverlay"), tdrawer = $("tdrawer"), tpop = $("tpop"), tsheet = $("tsheet");

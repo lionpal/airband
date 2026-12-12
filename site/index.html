@@ -51,9 +51,10 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
 /* the turning word has a line of its own, so the headline is the same height whichever word shows; the clip reaches
    below the line (and the margin takes it back) so a g or a p is never cut off */
 .turn { display: inline-grid; vertical-align: bottom; overflow: hidden; padding: 0.06em 0 0.2em; margin: -0.06em 0 -0.2em; }
-.turn b { grid-area: 1 / 1; font-weight: inherit; white-space: nowrap; transform: translateY(130%); opacity: 0; transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.3s ease; }
+.turn b { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 0.2em; font-weight: inherit; white-space: nowrap; transform: translateY(130%); opacity: 0; transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.3s ease; }
 .turn b.in { transform: none; opacity: 1; }
 .turn b.out { transform: translateY(-130%); opacity: 0; }
+.turn .tmark { width: 0.72em; height: 0.72em; flex: none; fill: currentColor; opacity: 0.86; }
 @media (prefers-reduced-motion: reduce) { .turn b { transition: none; } }
 .words { min-width: 0; }
 .sub { margin: 16px 0 0; max-width: 34em; font-size: clamp(18px, 2vw, 22px); line-height: 1.4; color: var(--quiet); }
@@ -65,8 +66,9 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
 .get code { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 clamp(10.5px, 0.93vw, 12px) ui-monospace, SFMono-Regular, Menlo, monospace; }
 .get button { height: 38px; padding: 0 14px; border: 0; border-radius: 11px; background: var(--ground); color: var(--ink); font: 600 15px var(--sans); cursor: pointer; }
 .get button:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
-.works { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 2px 0 0; padding: 0; list-style: none; }
-.works li { font-size: 17px; font-weight: 700; letter-spacing: -0.3px; color: var(--quiet); white-space: nowrap; }
+.works { display: flex; flex-wrap: wrap; gap: 10px 20px; margin: 2px 0 0; padding: 0; list-style: none; }
+.works li { display: inline-flex; align-items: center; gap: 7px; font-size: 16px; font-weight: 600; letter-spacing: -0.02em; color: var(--quiet); white-space: nowrap; }
+.works .pmark { width: 16px; height: 16px; flex: none; fill: currentColor; opacity: 0.82; }
 .direct { margin-top: -18px; }
 .direct button { padding: 0; border: 0; background: none; color: var(--quiet); font: 500 14px var(--sans); cursor: pointer; }
 .direct button:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
@@ -129,8 +131,8 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 @keyframes blink { 50% { opacity: 0; } }
 
 /* the phone, shared via phone.css with homepage-specific live feed, overlays, and scaling */
-.phonewrap { grid-area: p; width: 100%; }
-.phone { transform-origin: top left; padding: 26px 13px 20px; display: flex; flex-direction: column; gap: 11px; }
+.phonewrap { grid-area: p; width: 100%; min-width: 0; position: relative; }
+.phone { position: absolute; left: 0; top: 0; transform-origin: top left; padding: 26px 13px 20px; display: flex; flex-direction: column; gap: 11px; }
 .feed { flex: 1; min-height: 0; position: relative; overflow: hidden; margin-bottom: -4px; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 44px, #000 calc(100% - 70px), transparent calc(100% - 8px)); mask-image: linear-gradient(to bottom, transparent 0, #000 44px, #000 calc(100% - 70px), transparent calc(100% - 8px)); }
 .feed .list { position: absolute; left: 0; right: 0; bottom: 151px; display: flex; flex-direction: column; }
 .it { flex: none; max-height: 340px; margin-top: 10px; overflow: hidden; transition: max-height 0.5s ease, margin 0.5s ease, opacity 0.35s, transform 0.35s; }
@@ -387,7 +389,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   <div class="pitch">
   <div class="lead">
     <div class="words">
-      <h1 aria-label="Voice-first squad comms for your Claudes, Codexes, OpenCodes, Antigravities, Geminis, Neons and GPTs.">Voice-first<br>squad comms<br>for your<br><span class="turn" id="turn" aria-hidden="true"><b class="in">Claudes.</b></span></h1>
+      <h1 aria-label="Voice-first squad comms for your Claudes, Codexes, OpenCodes, Antigravities, Geminis, Neons and GPTs.">Voice-first<br>squad comms<br>for your<br><span class="turn" id="turn" aria-hidden="true"><b class="in"><span data-ab-mark="claude" class="tmark"></span>Claudes.</b></span></h1>
       <p class="sub">When an agent has a question, tap an answer on your phone or reply out loud.</p>
     </div>
     <div class="steps">
@@ -405,7 +407,10 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     <p class="step" style="margin-top:-18px;color:var(--quiet);font-size:14px">Mac, Windows, and Android coming soon.</p>
     <p class="step"><b>3</b> Scan the code your computer shows. The agents you already run show up, and you can start new ones from your phone.</p>
     <ul class="works" aria-label="Works with">
-      <li>Claude Code</li><li>Codex</li><li>OpenCode</li><li>Antigravity CLI <small>(Gemini)</small></li>
+      <li><span data-ab-mark="claude" class="pmark"></span>Claude Code</li>
+      <li><span data-ab-mark="openai" class="pmark"></span>Codex</li>
+      <li><span data-ab-mark="opencode" class="pmark"></span>OpenCode</li>
+      <li><span data-ab-mark="antigravity" class="pmark"></span>Antigravity CLI <small>(Gemini)</small></li>
     </ul>
     <div style="display:flex;flex-wrap:wrap;gap:10px 22px;margin-top:-8px"><a class="setup" style="margin-top:0" href="/setup">Step-by-step setup →</a><a class="setup" style="margin-top:0;color:var(--soft)" href="/guide">Using the app →</a></div>
     </div>
@@ -1350,19 +1355,30 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 <script>
 // The headline's last word turns over: whose agents these are.
 (() => {
+  const P = window.AirbandPhone;
+  if (P) P.hydrate(document.querySelector(".lead") || document);
   const turn = document.getElementById("turn");
   if (!turn) return;
   // the tools and the models people call their agents by, in an order of their own each time
-  const words = ["Claudes.", "Codexes.", "OpenCodes.", "Antigravities.", "Geminis.", "Neons.", "GPTs."];
+  const words = [
+    ["claude", "Claudes."],
+    ["openai", "Codexes."],
+    ["opencode", "OpenCodes."],
+    ["antigravity", "Antigravities."],
+    ["gemini", "Geminis."],
+    ["claude", "Neons."],
+    ["openai", "GPTs."],
+  ];
   // with no motion wanted it says them all, once
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { turn.innerHTML = '<b class="in" style="white-space: normal">Claudes, Codexes, OpenCodes, Antigravities, Geminis, Neons and GPTs.</b>'; return; }
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { turn.innerHTML = '<b class="in" style="display:inline;white-space:normal">Claudes, Codexes, OpenCodes, Antigravities, Geminis, Neons and GPTs.</b>'; return; }
   let at = 0;
   setInterval(() => {
     if (document.hidden) return;
     const next = document.createElement("b");
     // any word but the one showing
     at = (at + 1 + Math.floor(Math.random() * (words.length - 1))) % words.length;
-    next.textContent = words[at];
+    const [mark, label] = words[at];
+    next.innerHTML = (P ? P.providerMark(mark, "tmark") : "") + label;
     turn.appendChild(next);
     // every other word goes, not only the one showing when this began: a phone that holds back frames for a while
     // runs two turns' frames together, and a word that came in then and was not sent out stayed under the next ones
