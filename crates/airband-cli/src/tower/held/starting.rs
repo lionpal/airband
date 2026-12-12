@@ -206,6 +206,8 @@ pub(super) async fn revive(app: &Arc<App>, kept: &Kept) -> Result<(), String> {
         k.session = started.session.or(k.session.take());
     }
     learn(app, &mut inner, &kept.launcher, started.offers);
+    if let Some(s) = inner.session(&kept.id) { s.settings_rev.next(); }
+    inner.tell();
     Ok(())
 }
 

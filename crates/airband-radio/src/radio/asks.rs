@@ -46,6 +46,10 @@ impl Radio {
     }
 
     /// Stop what an agent the tower runs is doing, now. Blocks: call it off the main thread.
+    pub(crate) fn restart_agent(&self, agent: String) -> Result<(), RadioError> {
+        self.done::<at::Restart>(&airband_core::radio::StopAgent { agent: agent.into() })
+    }
+
     pub(crate) fn stop_agent(&self, agent: String) -> Result<(), RadioError> {
         self.done::<at::Stop>(&airband_core::radio::StopAgent { agent: agent.into() })
     }

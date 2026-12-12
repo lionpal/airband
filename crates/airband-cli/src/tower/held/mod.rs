@@ -345,6 +345,27 @@ pub(super) fn a_team_can_hold(inner: &Inner, cwd: &str) -> bool {
     inner.team_at(cwd).is_some() || inner.name_for_folder(cwd).is_some()
 }
 
+/// Replace one holder and resume the saved native conversation.
+pub(super) async fn restart(app: &Arc<App>, id: &str) -> Result<(), String> {
+    let lock = app.reviving.one_at_a_time(id);
+    let _one = lock.lock().await;
+    let kept = {
+        let inner = app.read();
+        let target = inner.find(id).ok_or_else(|| Say::NotRunning.said())?;
+        inner.kept_held(id).filter(|k| k.back.is_none() && k.session.is_some()
+            && target.agent.deliver == Some(Deliver::Held) && !being_taken_over(&inner, id))
+            .ok_or("This chat cannot be resumed.")?
+    };
+    tell_holder(&kept, crate::hold::Tell::End).await?;
+    let until = Instant::now() + Duration::from_secs(15);
+    loop {
+        if matches!(edges::holder::reconnected(id).await, Err(edges::holder::Unanswered::NotThere(_))) { break; }
+        if Instant::now() >= until { return Err("The chat is still closing.".into()); }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    revive(app, &kept).await
+}
+
 /// Let a held agent go: its input is closed, and it ends by itself and signs off.
 pub(super) async fn end(app: &Arc<App>, id: &str) -> bool {
     let kept = app.read().kept_held(id);

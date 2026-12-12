@@ -242,6 +242,11 @@ impl Desk {
             None => Ok(()),
         }
     }
+    /// Restart a held chat to pick up tool updates. The caller confirms first.
+    pub fn restart_agent(&self, agent: String) -> Result<(), RadioError> {
+        self.agent_radio(&agent)?.restart_agent(agent)
+    }
+
     /// Interrupt the selected agent's turn immediately. Blocks off the UI thread.
     pub fn stop_agent(&self, agent: String) -> Result<(), RadioError> {
         let radio = {
