@@ -199,6 +199,7 @@ fn next_turn(queue: &[Queued]) -> usize {
 pub(super) async fn flush(app: &Arc<App>, id: &str) {
     let waiting: Vec<Queued> = {
         let mut inner = app.change();
+        if inner.restarting.contains(id) { return }
         let Some(s) = inner.session(id).filter(|s| s.waiting && !s.queue.is_empty()) else { return };
         s.waiting = false;
         let take = next_turn(&s.queue);
@@ -345,28 +346,77 @@ pub(super) fn a_team_can_hold(inner: &Inner, cwd: &str) -> bool {
     inner.team_at(cwd).is_some() || inner.name_for_folder(cwd).is_some()
 }
 
-pub(super) fn restartable(inner: &Inner, id: &str) -> Option<Kept> {
+pub(super) fn restartable(inner: &Inner, cfg: &config::Config, id: &str) -> Option<Kept> {
     let target = inner.find(id)?;
-    inner.kept_held(id).filter(|k| k.session.is_some()
-        && target.agent.deliver == Some(Deliver::Held) && !being_taken_over(inner, id))
+    let kept = inner.kept_held(id)?;
+    let held = cfg.launchers.get(&kept.launcher)?.held.as_ref()?;
+    let resumes = match held {
+        config::Held::Lines { fresh, resume, .. } => [fresh, resume].iter().all(|args| args.iter().any(|arg| arg.contains("{id}"))),
+        config::Held::Acp { .. } => kept.session.is_some(),
+    };
+    (resumes && target.agent.deliver == Some(Deliver::Held) && !being_taken_over(inner, id)).then_some(kept)
 }
 
 /// Replace one holder and resume the saved native conversation.
 pub(super) async fn restart(app: &Arc<App>, id: &str) -> Result<(), String> {
-    let lock = app.reviving.one_at_a_time(id);
-    let _one = lock.lock().await;
-    let kept = {
+    let app = app.clone();
+    let id = id.to_string();
+    // Once confirmed, finish replacing the holder even if the requesting radio disconnects.
+    tokio::spawn(async move {
+        {
+            let mut inner = app.change();
+            if restartable(&inner, &app.cfg(), &id).is_none() { return Err("This chat cannot be resumed.".into()); }
+            if !inner.restarting.insert(id.clone()) { return Err("The chat is already restarting.".into()); }
+        }
+        let lock = app.reviving.one_at_a_time(&id);
+        let one = lock.lock().await;
+        let kept = restartable(&app.read(), &app.cfg(), &id);
+        let result = match kept {
+            Some(kept) => replace_holder(&app, &kept).await,
+            None => Err("This chat cannot be resumed.".into()),
+        };
+        {
+            let mut inner = app.change();
+            inner.restarting.remove(&id);
+            inner.tell();
+        }
+        drop(one); // delivering queued words takes this lock too
+        flush(&app, &id).await;
+        result
+    }).await.map_err(|_| "The chat could not be restarted.".to_string())?
+}
+
+async fn replace_holder(app: &Arc<App>, kept: &Kept) -> Result<(), String> {
+    let id = &kept.id;
+    let can_stop = {
         let inner = app.read();
-        restartable(&inner, id).ok_or("This chat cannot be resumed.")?
+        inner.find(id).is_some_and(|s| stops(&inner, s, &Holding::of(&app.cfg())).is_ok())
     };
-    tell_holder(&kept, crate::hold::Tell::End).await?;
+    if can_stop { tell_holder(kept, crate::hold::Tell::Stop).await?; }
+    tell_holder(kept, crate::hold::Tell::End).await?;
     let until = Instant::now() + Duration::from_secs(15);
     loop {
         if matches!(edges::holder::reconnected(id).await, Err(edges::holder::Unanswered::NotThere(_))) { break; }
         if Instant::now() >= until { return Err("The chat is still closing.".into()); }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    revive(app, &kept).await
+    // The interrupted process cannot finish its turn or answer its outstanding requests.
+    let interrupted = {
+        let mut inner = app.change();
+        inner.close_permits_of(id);
+        inner.drop_asks(id, Dropped::AgentGone);
+        inner.session(id).and_then(|s| {
+            s.at_keyboard = None;
+            (!s.waiting).then(|| s.agent.clone())
+        })
+    };
+    if let Some(agent) = interrupted {
+        let event = Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted), failure: None, resets: None };
+        intake::take(app, AgentEvent::new(agent, event)).map_err(|_| "The interrupted turn could not be closed.")?;
+    }
+    revive(app, kept).await?;
+    if let Some(s) = app.change().session(id) { s.waiting = true; }
+    Ok(())
 }
 
 /// Let a held agent go: its input is closed, and it ends by itself and signs off.
@@ -506,11 +556,20 @@ pub(in crate::tower) async fn signed_off(app: &Arc<App>, id: &str) {
     tokio::time::sleep(HOLDER_ENDS_WITHIN).await;
     let reviving = app.reviving.one_at_a_time(id);
     let _one = reviving.lock().await;
-    if edges::holder::reconnected(id).await.is_ok() {
-        log(format!("{}: signed off, but its holder runs on, so it is held still", short_id(id)));
-        return;
+    match edges::holder::reconnected(id).await {
+        Err(edges::holder::Unanswered::NotThere(_)) => {}
+        Ok(_) => {
+            log(format!("{}: signed off, but its holder runs on, so it is held still", short_id(id)));
+            return;
+        }
+        Err(_) => return,
     }
-    app.change().held.retain(|k| k.id != id);
+    let mut inner = app.change();
+    inner.held.retain(|k| k.id != id);
+    if inner.find(id).is_some_and(|s| s.agent.deliver == Some(Deliver::Held)) {
+        inner.remove(id);
+        inner.tell();
+    }
 }
 
 #[cfg(test)]
@@ -633,6 +692,24 @@ mod tests {
         let (run, _) = holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/a.sock"), &kept("a", "/work/shop"), true).unwrap();
         assert!(run.set.contains(&("CLAUDE_CODE_ENTRYPOINT".into(), "airband".into())), "{:?}", run.set);
         assert!(run.set.contains(&("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG".into(), "1".into())), "{:?}", run.set);
+    }
+
+    #[test]
+    fn restart_requires_the_same_native_conversation() {
+        let check = |launcher: serde_json::Value, session: Option<&str>| {
+            let app = crate::tower::http::tests::app_with("restart-mode", serde_json::json!({ "launchers": {"l": {"argv": ["fixture"], "harness": "fixture", "held": launcher}} }));
+            let mut inner = app.change();
+            let agent = Agent { cwd: Some("/w/shop".into()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with("a", "fixture") };
+            inner.check_in(&agent).unwrap();
+            inner.held.push(Kept { session: session.map(String::from), ..kept("a", "/w/shop") });
+            restartable(&inner, &app.cfg(), "a").is_some()
+        };
+        let lines = |resume: &[&str]| serde_json::json!({"by":"lines","fresh":["--session-id","{id}"],"resume":resume,"line":"{text}"});
+        assert!(check(lines(&["--resume", "{id}"]), None));
+        assert!(!check(lines(&[]), None));
+        let acp = serde_json::json!({"by":"acp","program":["fixture"]});
+        assert!(!check(acp.clone(), None));
+        assert!(check(acp, Some("native")));
     }
 
     /// He ended a held agent whose process had already gone: nothing would ever sign it off, so it is taken off

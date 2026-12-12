@@ -1,4 +1,4 @@
-//! Agents → tower. One `airband.agent/1` event at a time: who is on the radio, what they last said, and what is
+//! Agents ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ tower. One `airband.agent/1` event at a time: who is on the radio, what they last said, and what is
 //! now stale. Nothing here talks to a model; a message is only recorded and queued.
 use super::*;
 use airband_core::radio::Note;
@@ -73,7 +73,10 @@ pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), Refused> {
         judge_later(app, unread);
     }
     // a held agent that signed off is let go once its holder is seen gone, and kept while it still runs
-    if signed_off && app.read().kept_held(&ev_agent).is_some() {
+    if signed_off && {
+        let inner = app.read();
+        inner.kept_held(&ev_agent).is_some() || inner.find(&ev_agent).is_some_and(|s| s.agent.deliver == Some(Deliver::Held))
+    } {
         let (app2, agent) = (app.clone(), ev_agent.clone());
         app.tasks.now("a held agent signed off", async move { held::signed_off(&app2, &agent).await });
     }
@@ -249,10 +252,9 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
         if let Some(s) = inner.find(&id) {
             log(format!("{} signed off", short_id(&s.agent.id)));
         }
-        inner.remove(&id);
-        // a held agent's record is kept until its holder is seen gone: its tool signs it off when it ends a
-        // session (on a new login, say) and goes on in the same holder, under the same id
-        // what it was asking him is over on every radio at once
+        // A holder can sign off as its replacement checks in under this same id.
+        // Keep the session and its queue until signed_off checks the holder.
+        if inner.kept_held(&id).is_none() { inner.remove(&id); }
         inner.tell();
         return Ok(());
     }

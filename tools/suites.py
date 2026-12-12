@@ -22,6 +22,7 @@ SUITES = [
     ("relay", ["e2e-relay.py"], ["unix"]),
     ("pull", ["e2e-pull.py"], ["unix"]),
     ("held", ["e2e-held.py"], ["unix"]),
+    ("restart-chat", ["e2e-restart-chat.py"], []),
     ("restart", ["e2e-restart.py"], ["unix"]),
     ("history", ["e2e-history.py"], ["unix"]),
     ("links", ["e2e-links.py"], ["unix"]),
