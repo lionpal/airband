@@ -18,8 +18,8 @@ struct AgentMenuButton<Look: View>: View {
     /// The name he is typing for a new team to move it to, while that box is open.
     @State private var founding = false
     @State private var newTeam = ""
-    /// He chose Restart chat: asked first, as it ends the chat's process and starts it again.
-    @State private var restarting = false
+    /// He chose Restart chat: the core's question, asked first, as it ends the chat's process and starts it again.
+    @State private var restarting: DeskRestartQuestion?
 
     private var callsign: String { model.member(menu.agent)?.agent.callsign ?? model.view.hidden.first { $0.id == menu.agent }?.callsign ?? menu.agent }
 
@@ -81,13 +81,12 @@ struct AgentMenuButton<Look: View>: View {
                 case .show:
                     Button { model.hide(menu.agent, false) } label: { Label("Show", systemImage: "eye") }
                 case .end: EmptyView()
+                case .restart:
+                    // started again with its conversation, to pick up an update of its tool
+                    Button { restarting = model.desk?.restartQuestion(agent: menu.agent) } label: { Label("Restart chat", systemImage: "arrow.clockwise") }
                 case .remove:
                     Button(role: .destructive) { model.remove([menu.agent]) } label: { Label("Remove", systemImage: "trash") }
                 }
-            }
-            // a chat airband runs can be started again with its conversation, to pick up an update of its tool
-            if let agent = model.member(menu.agent)?.agent, agent.held, !menu.hidden, !menu.archived {
-                Button { restarting = true } label: { Label("Restart chat", systemImage: "arrow.clockwise") }
             }
             EndSessionButton(id: menu.agent, name: callsign, choice: $ending)
         } label: {
@@ -98,11 +97,11 @@ struct AgentMenuButton<Look: View>: View {
         .accessibilityIdentifier("agent menu")
         .sheet(isPresented: $history) { ConversationHistorySheet(agent: menu.agent) }
         .confirmEnd($ending, model: model)
-        .alert("Restart this chat?", isPresented: $restarting) {
+        .alert(restarting?.title ?? "", isPresented: $restarting.isSet(), presenting: restarting) { question in
             Button("Cancel", role: .cancel) {}
-            Button("Restart", role: .destructive) { model.restartAgent(menu.agent) }
-        } message: {
-            if model.member(menu.agent)?.agent.state == .working { Text("This will interrupt the current turn.") }
+            Button(question.confirm, role: .destructive) { model.restartAgent(menu.agent) }
+        } message: { question in
+            if let note = question.note { Text(note) }
         }
         .selectsAllWhenEditing(renaming)
         .alert("Rename agent", isPresented: $renaming) {
