@@ -212,8 +212,8 @@ fn tool_with(named: Option<&str>, account: &str) -> Result<String, String> {
     let of: Vec<&str> = all.accounts.iter().filter(|a| a.id == account || a.label.eq_ignore_ascii_case(account)).map(|a| a.harness.as_str()).collect();
     match of.as_slice() {
         [one] => Ok(one.to_string()),
-        [] => which_tool(None).map_err(|_| format!("No saved account is {account}. Say which tool: airband accounts --tool <{}> …", tools_with_accounts().join("|"))),
-        _ => Err(format!("Several tools have an account {account}. Say which: airband accounts --tool <{}> …", of.join("|"))),
+        [] => which_tool(None).map_err(|_| format!("No saved account is {account}. Say which tool: airband accounts --tool <{}> â€¦", tools_with_accounts().join("|"))),
+        _ => Err(format!("Several tools have an account {account}. Say which: airband accounts --tool <{}> â€¦", of.join("|"))),
     }
 }
 
@@ -295,7 +295,15 @@ fn shown(a: &Accounts, json: bool) -> String {
     }
     let mut out = String::new();
     for acct in &a.accounts {
-        let limits: Vec<String> = acct.limits.iter().map(|l| format!("{} {:.0}%", l.name, l.used * 100.0)).collect();
+        let limits: Vec<String> = acct.limits.iter().map(|l| {
+            let mut label = format!("{} {:.0}%", l.name, l.used * 100.0);
+            if let Some(at) = l.resets_at {
+                let at = at / 1000;
+                let when = airband_core::failure::when(at, airband_core::clock::now_ms() / 1000, crate::platform::zone_offset(at));
+                label.push_str(&format!(" (resets {when})"));
+            }
+            label
+        }).collect();
         out += &format!("{:<7}{:<34} {}\n", if acct.live { "in use" } else { "" }, acct.label, acct.problem.clone().unwrap_or_else(|| limits.join(", ")));
     }
     if let Some(note) = &a.note {
@@ -332,7 +340,7 @@ pub(crate) mod tests {
         // read back as the list it was made from
         assert_eq!(serde_json::from_value::<Accounts>(v).unwrap(), a);
         let text = shown(&a, false);
-        assert!(text.contains("in use a@example.com") && text.contains("week 62%"), "{text}");
+        assert!(text.contains("in use a@example.com") && text.contains("week 62% (resets "), "{text}");
     }
 
     /// A tower that takes the connection and never answers.
