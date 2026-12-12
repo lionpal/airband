@@ -29,5 +29,12 @@ final class RestartChatUITests: DemoTestCase {
         XCTAssertFalse(app.staticTexts["It did not restart."].exists, "the restart failed")
         XCTAssert(menu.exists, "the chat's page went away")
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "after restart"; shot.lifetime = .keepAlways; add(shot)
+        // its settings are fetched again: the menu has its Model, with what it runs now
+        menu.tap()
+        let model = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Model'")).firstMatch
+        XCTAssert(model.waitForExistence(timeout: 20), "the menu has no Model after the restart")
+        print("MODEL \(model.label)")
+        model.tap(); sleep(1)
+        let choices = XCTAttachment(screenshot: app.screenshot()); choices.name = "model after restart"; choices.lifetime = .keepAlways; add(choices)
     }
 }
