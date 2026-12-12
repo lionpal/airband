@@ -43,3 +43,4 @@ with Suite("restart-chat") as suite:
         suite.check("each turn went once", prompts().count("prompt say queued reply") == 1 and prompts().count("prompt say after restart") == 1)
     finally:
         tower.http("POST", wire.path("End"), {"agent": agent})
+        suite.check("the disposable chat ends", until(lambda: all(a["id"] != agent for a in tower.roster()), 15))
