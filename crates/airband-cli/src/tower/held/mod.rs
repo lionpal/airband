@@ -68,6 +68,17 @@ pub(super) fn holds(inner: &Inner, session: &str) -> bool {
     inner.held.iter().any(|k| k.session.as_deref() == Some(session) && k.back.is_none())
 }
 
+/// Resolve a transcript-only roster entry to the unique held session that owns it.
+pub(super) fn delivery_owner<'a>(inner: &'a Inner, target: &Session) -> Option<&'a Session> {
+    if target.agent.deliver.is_some() { return None; }
+    let mut owners = inner.held.iter()
+        .filter(|k| k.back.is_none() && k.session.as_deref() == Some(target.agent.id.as_str()))
+        .filter_map(|k| inner.find(&k.id))
+        .filter(|s| s.agent.harness == target.agent.harness && s.agent.deliver == Some(Deliver::Held));
+    let owner = owners.next()?;
+    owners.next().is_none().then_some(owner)
+}
+
 /// What a new agent of this launcher can be started on. A program started with arguments takes what its row
 /// lists. One that speaks the Agent Client Protocol says for itself each time a session of its opens, and what
 /// it last said is what is offered; until the first of its agents has said, nothing is (what he names goes to
@@ -541,6 +552,23 @@ mod tests {
         assert!(inner.hide("h1", false));
         assert!(roster(&inner).is_empty());
         assert!(!inner.hide("nobody", true));
+    }
+
+    #[test]
+    fn a_native_roster_entry_routes_only_to_its_recorded_holder() {
+        let app = crate::tower::http::tests::app("native-delivery");
+        let mut inner = app.change();
+        let agent = |id, deliver| airband_core::agent::Agent {
+            cwd: Some("/w/shop".into()), deliver, ..crate::adapters::agent_with(id, "antigravity-cli")
+        };
+        inner.check_in(&agent("native", None)).unwrap();
+        inner.check_in(&agent("holder", Some(Deliver::Held))).unwrap();
+        let target = inner.find("native").unwrap().clone();
+        assert!(delivery_owner(&inner, &target).is_none());
+        inner.held.push(Kept { id: "holder".into(), session: Some("native".into()), ..Kept::default() });
+        assert_eq!(delivery_owner(&inner, &target).unwrap().agent.id, "holder");
+        inner.held.last_mut().unwrap().back = Some(back::Back::default());
+        assert!(delivery_owner(&inner, &target).is_none());
     }
 
     #[test]

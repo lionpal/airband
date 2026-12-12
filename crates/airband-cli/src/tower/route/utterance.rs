@@ -436,6 +436,17 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
             }
         }
     };
+    let targets = if control.is_some() { targets } else {
+        let inner = app.read();
+        let mut resolved: Vec<Session> = Vec::new();
+        for target in targets {
+            let target = held::delivery_owner(&inner, &target).cloned().unwrap_or(target);
+            if !resolved.iter().any(|s| s.agent.id == target.agent.id) {
+                resolved.push(target);
+            }
+        }
+        resolved
+    };
     Ok(Addressed { rest, files, named, targets, roster, names, everyone, pending, settles })
 }
 
