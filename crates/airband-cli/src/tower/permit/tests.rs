@@ -576,7 +576,7 @@ async fn always_allow_is_offered_where_its_tool_offers_it_and_given_only_there()
     // a plain Allow on the same offer is this once
     let asked = super::ask(&app, ask(Some("`Bash(npm test:*)` in this project")));
     super::answer(&app, ALLOW, "u2", Some(&card_of(&asked.id)), Some(true), false, &[], None).unwrap();
-    assert_eq!(super::state(&app, &asked.id, 0).await.always, false);
+    assert!(!super::state(&app, &asked.id, 0).await.always);
     // not offered: a radio that sends it anyway allows this once, and shows no third answer
     let asked = super::ask(&app, ask(None));
     let card = card_of(&asked.id);

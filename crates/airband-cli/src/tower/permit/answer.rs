@@ -38,6 +38,7 @@ pub(in crate::tower) fn asked_leave(app: &App, re: Option<&str>) -> Leave {
 /// id the radio sent his answer under: his line in the chat takes it. `picks` are the places of the answers he
 /// picked of a question that takes several (`Utterance::picks`). `on` is the kind of client he answered on, when
 /// it said ([`client_kind`]): every radio's line says where it was answered.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::tower) fn answer(app: &App, text: &str, said: &str, re: Option<&str>, verdict: Option<bool>, always: bool, picks: &[u32], on: Option<airband_core::join::ClientKind>) -> Option<Reply> {
     let say = |s: &str| Some(reply(s, false));
     let mut inner = app.change();
