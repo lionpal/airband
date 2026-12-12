@@ -95,7 +95,7 @@ final class RestartChatUITests: DemoTestCase {
         app.launch()
         XCTAssert(app.buttons["agent menu"].firstMatch.waitForExistence(timeout: 90), "no chat")
         sleep(2)
-        say("Run the shell command: sleep 150. Then reply with just: slept")
+        say("Run the shell command sleep 150 in the foreground and wait for it to finish, without checking on it early. Then reply with just: slept")
         sleep(15)
         let code = String(Int.random(in: 10000...99999))
         say("Reply with just the number \(code) plus one, nothing else.")
