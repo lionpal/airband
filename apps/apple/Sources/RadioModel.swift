@@ -363,6 +363,12 @@ import AppKit
         refresh()
     }
 
+    /// The team each agent was last seen in, by the agent's id: an agent being taken over or restarted is on no
+    /// roster for a few seconds, and its page stays in its team meanwhile.
+    private(set) var teamSeen: [String: String] = [:]
+    /// The team an agent is in, or was last seen in.
+    func teamOf(_ id: String) -> DeskRoom? { member(id)?.team ?? room(teamSeen[id]) }
+
     /// A team on his screen, by its room id.
     func room(_ id: String?) -> DeskRoom? { id.flatMap { id in view.rooms.first { $0.id == id } } }
 
@@ -525,6 +531,7 @@ import AppKit
                 }
             }
             #endif
+            for room in now.rooms { for m in room.members { teamSeen[m.id] = room.id } }
             view = now
             #if os(macOS)
             // what the phone is told by its notifications and its icon, a Mac says itself (Mac/Notices.swift)

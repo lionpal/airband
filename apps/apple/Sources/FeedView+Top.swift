@@ -83,7 +83,7 @@ extension FeedView {
     /// The team he is in: the one he picked, or the team of the agent he is looking at.
     var team: DeskRoom? {
         if model.room != nil { return model.room(model.room) }
-        if let only = model.only { return model.member(only)?.team }
+        if let only = model.only { return model.teamOf(only) }
         return nil
     }
     /// The agent he opened that is in no team: one he put away or hid, opened from the list. Its chip and menu

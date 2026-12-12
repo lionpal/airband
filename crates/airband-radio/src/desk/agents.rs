@@ -242,9 +242,16 @@ impl Desk {
             None => Ok(()),
         }
     }
-    /// Restart a held chat to pick up tool updates. The caller confirms first.
+    /// Restart a held chat to pick up tool updates. The caller confirms first. Its page stays open while it is
+    /// off the roster between its old process and its new one.
     pub fn restart_agent(&self, agent: String) -> Result<(), RadioError> {
-        self.agent_radio(&agent)?.restart_agent(agent)
+        let radio = self.agent_radio(&agent)?;
+        self.shared.state.lock().unwrap().restarting.insert(agent.clone(), (std::time::Instant::now(), false));
+        let done = radio.restart_agent(agent.clone());
+        if done.is_err() {
+            self.shared.state.lock().unwrap().restarting.remove(&agent);
+        }
+        done
     }
 
     /// Interrupt the selected agent's turn immediately. Blocks off the UI thread.

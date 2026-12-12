@@ -85,6 +85,7 @@ pub(crate) struct Harness {
     pub(crate) ran: Option<fn(&Agent) -> Ran>,
     pub(crate) access: Option<&'static TerminalAccess>,
     /// Reading previous conversation points and resuming at one.
+    pub(crate) usage: Option<logins::usage::ReadUsage>,
     pub(crate) history: Option<&'static History>,
     /// For a tool whose sessions can be moved to another of his computers (`airband move`): which files make
     /// one, and where they go on the computer it moves to.
@@ -125,7 +126,7 @@ pub(crate) fn terminal_access(agent: &Agent) -> Option<(&'static TerminalAccess,
 impl Harness {
     /// A tool known by its id and nothing else: every ability is added to what this returns.
     pub(crate) const fn named(name: &'static str) -> Harness {
-        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, prompts: None, record: None, acp: None, ran: None, access: None, history: None, moves: None, commands: None, mcp: None, advice: None, terminal_plugin: None, row: &[] }
+        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, prompts: None, record: None, acp: None, ran: None, access: None, usage: None, history: None, moves: None, commands: None, mcp: None, advice: None, terminal_plugin: None, row: &[] }
     }
 }
 

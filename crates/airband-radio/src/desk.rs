@@ -430,6 +430,10 @@ pub(crate) struct State {
     connection: bool,
     /// Take-overs he asked for that have not been done ([`takeover`]).
     take_overs: takeover::TakeOvers,
+    /// Agents he restarted, by id, and since when: one is on no roster between its old process signing off and
+    /// its new one checking in, and the screen stays on it meanwhile ([`RESTART_WITHIN`]).
+    /// Whether it has been off the roster yet: once it has and is back, it is done.
+    pub(crate) restarting: HashMap<String, (std::time::Instant, bool)>,
     /// The agent he asked to stop, by id, until he says yes or no ([`Desk::ask_stop`]).
     stopping: Option<String>,
     /// The poke he sent last ([`Desk::poke`]).
@@ -480,6 +484,9 @@ pub(crate) struct Focus {
     agent: Option<String>,
     made: Option<String>,
 }
+/// How long a restarted agent may be on no roster before the screen lets go of it.
+pub(crate) const RESTART_WITHIN: std::time::Duration = std::time::Duration::from_secs(60);
+
 impl State {
     /// Keep what he is looking at valid. A team he has just made stays open until its first agent shows; any
     /// other team or agent that is no longer there is let go, once a computer can be reached to say so.
@@ -504,11 +511,19 @@ impl State {
         {
             self.focus = Focus { made: self.focus.made.take(), ..Focus::default() };
         }
-        // an agent being taken over is on no roster between its terminal session ending and the one carried on
-        // here reporting in, under the same id: the screen stays on it, and does not go back to everyone
+        // an agent being taken over or restarted is on no roster between its old process ending and its new one
+        // reporting in, under the same id: the screen stays on it, and does not go back to everyone
+        let listed = |id: &str| self.computers.iter().any(|s| s.agents.iter().any(|a| a.id == id));
+        self.restarting.retain(|id, (since, gone)| {
+            let here = listed(id);
+            let back = here && *gone;
+            *gone |= !here;
+            !back && since.elapsed() < RESTART_WITHIN
+        });
         if let Some(agent) = &self.focus.agent
-            && !self.computers.iter().any(|s| s.agents.iter().any(|a| a.id == *agent))
+            && !listed(agent)
             && !self.take_overs.under_way(agent)
+            && !self.restarting.contains_key(agent)
         {
             self.focus.agent = None;
         }
