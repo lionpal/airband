@@ -334,11 +334,12 @@ impl Reader<'_> {
 
 /// The scanner for web addresses written out bare in a run of words: whole addresses that name how they are
 /// reached (`https://…`), and nothing else.
-/// Can a link to `to` be opened from another device: an address with a scheme of its own (a web page, mail),
-/// never a file on the computer its agent runs on (`notes.md`, `/Users/...`, `file://...`), which is shown as
-/// its words instead of as a link that does nothing.
+/// Can a link to `to` be opened from another device: a web page, mail, a phone number. Never a file on the
+/// computer its agent runs on (`notes.md`, `/Users/...`, `file://...`, `C:\...`, which reads as an address
+/// whose scheme is its drive letter) nor a place only an app there knows (`vscode://...`): those are shown as
+/// their words instead of as a link that does nothing.
 fn opens(to: &str) -> bool {
-    url::Url::parse(to).is_ok_and(|u| u.scheme() != "file")
+    url::Url::parse(to).is_ok_and(|u| matches!(u.scheme(), "http" | "https" | "mailto" | "tel" | "sms"))
 }
 
 fn addresses() -> linkify::LinkFinder {
@@ -596,7 +597,7 @@ mod tests {
     #[test]
     fn a_link_to_a_file_on_the_computer_is_its_words() {
         let spans = |text: &str| match &blocks(text)[0] { ProseBlock::Paragraph { spans } => spans.clone(), _ => panic!() };
-        for text in ["see [the script](demo-script.md)", "see [the script](/Users/me/demo-script.md)", "see [the script](file:///tmp/a.md)"] {
+        for text in ["see [the script](demo-script.md)", "see [the script](/Users/me/demo-script.md)", "see [the script](file:///tmp/a.md)", "see [the review](C:\\Users\\me\\review.html)", "see [the review](C:/Users/me/review.html)", "see [the review](vscode://file/a.md)"] {
             assert!(spans(text).iter().all(|s| s.link.is_none()), "{text}");
         }
         assert!(spans("see [the run](https://example.com/run)").iter().any(|s| s.link.as_deref() == Some("https://example.com/run")));
