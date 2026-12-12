@@ -83,6 +83,11 @@ struct Report: View, Equatable {
         a.m == b.m && a.picked == b.picked && a.chosen == b.chosen && a.showWhole == b.showWhole && a.full == b.full && a.look == b.look
     }
     private var wholeText: String { if case .here(let text) = full { text } else { m.text } }
+    /// Opened, with all of it still to come from its computer: from the tap on, before the core has said it asked.
+    private var fetching: Bool {
+        guard whole, m.long || m.marks.contains(.unjudged) else { return false }
+        switch full { case .here, .failed: return false; default: return true }
+    }
     /// Showing everything it wrote, and not the short form: his own choice for it, else how the core says it
     /// starts, else whether he reads everything.
     /// A request for leave that is over is worth a glance, however long its command, even when he reads
@@ -131,14 +136,15 @@ struct Report: View, Equatable {
                 .accessibilityHint(picked ? "Stop answering this one" : "Answer this agent: what you say or type next goes to it")
                 if m.long || unshortened || answeredLong {
                     Button {
-                        // `whole` is this row's as it was drawn: the tap opens it when it was closed
+                        // `whole` is this row's as it was drawn: the tap opens it when it was closed. A tap while it
+                        // loads closes it, back to the line as it was
                         let opening = !whole
                         model.chosenWhole[m.id] = opening
                         if opening { model.loadFull(m) }
                     } label: {
                         // while all of it is on its way, the button says so in its own place
                         ZStack {
-                            if whole, case .loading = full {
+                            if fetching {
                                 ProgressView().controlSize(.mini).tint(Palette.quiet)
                             } else {
                                 // the same mark as a question's way to see more: arrows out to open it whole, in to close it
@@ -147,7 +153,7 @@ struct Report: View, Equatable {
                         }
                         .frame(width: 30, height: 30).background(Palette.field, in: Circle())
                     }
-                    .buttonStyle(.plain).accessibilityLabel(whole ? "Show the short version" : "Show everything it wrote").tip(whole ? "Show the short version" : "Show everything it wrote")
+                    .buttonStyle(.plain).accessibilityLabel(fetching ? "Loading everything it wrote. Tap to stop" : whole ? "Show the short version" : "Show everything it wrote").tip(whole ? "Show the short version" : "Show everything it wrote")
                 }
             }
             // when he reads everything by default, the whole of it is fetched as the line comes on screen

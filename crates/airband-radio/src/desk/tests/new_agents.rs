@@ -276,8 +276,7 @@ fn account_of(harness: &str, id: &str, label: &str, live: bool) -> airband_core:
 }
 
 /// The New chat card lists a computer's accounts, grouped by tool in the catalogue's order with the one in use
-/// first, then each tool it can start that has no account there. A tool it cannot start and has no account for
-/// is left out.
+/// first. Installed tools without an active account are left out.
 #[test]
 fn a_new_chat_starts_with_each_tool_as_the_account_it_uses_now() {
     let tools = [tool_here("codex", true), tool_here("claude-code", true), tool_here("opencode", true), tool_here("gemini", false)];
@@ -288,7 +287,6 @@ fn a_new_chat_starts_with_each_tool_as_the_account_it_uses_now() {
     let mut want = vec![
         ("claude-code", Some("h"), "home@example.com", true),
         ("codex", Some("c"), "c@example.com", true),
-        ("opencode", None, "", false),
     ];
     want.sort_by_key(|w| order(w.0));
     assert_eq!(shown, want);
@@ -296,7 +294,7 @@ fn a_new_chat_starts_with_each_tool_as_the_account_it_uses_now() {
     // one row a tool, named, the account not in use left out
     assert!(starts.iter().all(|s| s.tool_name == format!("{} name", s.tool)));
     let none_live = super::super::new_agents::chat_starts(&tools, &[account_of("codex", "c", "c@example.com", false)]);
-    assert!(none_live.iter().any(|s| s.tool == "codex" && s.account.is_none() && s.label.is_empty()));
+    assert!(none_live.is_empty());
     // each says who makes its tool, as the catalogue does
     let maker = |h: &str| airband_core::catalog::current().tools.iter().find(|t| t.id == h).map(|t| t.maker.clone()).unwrap_or_default();
     assert!(starts.iter().all(|s| s.maker == maker(&s.tool)));
@@ -307,11 +305,11 @@ fn a_new_chat_starts_with_each_tool_as_the_account_it_uses_now() {
 }
 
 /// An account for a tool the computer did not say it can start is offered all the same: an account is enough.
-/// And a computer from before tools said whether they can start said it of none: every tool it listed is offered.
+/// An empty account list leaves the picker empty.
 #[test]
-fn an_account_is_enough_and_an_older_computer_offers_every_tool() {
+fn an_active_account_is_enough_and_empty_accounts_offer_no_tools() {
     let starts = super::super::new_agents::chat_starts(&[tool_here("codex", true)], &[account_of("gemini", "g", "g@example.com", true)]);
     assert!(starts.iter().any(|s| s.tool == "gemini" && s.account.as_deref() == Some("g")));
     let older = super::super::new_agents::chat_starts(&[tool_here("codex", false), tool_here("opencode", false)], &[]);
-    assert_eq!(older.iter().map(|s| s.tool.as_str()).collect::<HashSet<_>>(), HashSet::from(["codex", "opencode"]));
+    assert!(older.is_empty());
 }

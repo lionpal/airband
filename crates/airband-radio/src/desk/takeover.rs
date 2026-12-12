@@ -114,7 +114,8 @@ impl TakeOvers {
         let mut done = Vec::new();
         for agent in agents {
             let Some(a) = self.by_agent.get_mut(&agent.id) else { continue };
-            if agent.held {
+            // The new holder can check in before the tower finishes the handoff.
+            if agent.held && agent.taking_over.is_none() {
                 if let Some(then) = self.done(&agent.id) {
                     done.push((agent.id.clone(), then));
                 }
@@ -138,11 +139,11 @@ pub enum DeskEndMode {
 }
 
 fn end_mode(agent: &ChatAgent) -> Option<DeskEndMode> {
-    if agent.archived {
+    if agent.archived || agent.taking_over == Some(TakingOver::Taking) {
         None
     } else if agent.ends {
         Some(DeskEndMode::Direct)
-    } else if agent.take_over && !agent.held && agent.taking_over != Some(TakingOver::Taking) {
+    } else if agent.take_over && !agent.held {
         Some(DeskEndMode::TakeOver)
     } else {
         None
@@ -268,6 +269,10 @@ mod tests {
         let n = t.start("a", vec![Then::End]);
         assert_eq!(t.answered("a", n, Ok(UNDER_WAY)), None);
         assert!(t.roster(&[a]).is_empty());
+        let changing = ChatAgent { ends: true, ..agent("a", true, Some(TakingOver::Taking)) };
+        assert_eq!(end_mode(&changing), None);
+        assert!(t.roster(&[changing]).is_empty());
+        assert!(t.under_way("a"));
         assert_eq!(t.roster(&[agent("a", true, None)]), vec![("a".into(), vec![Then::End])]);
         assert!(t.roster(&[agent("a", true, None)]).is_empty());
         let n = t.start("a", vec![Then::End]);

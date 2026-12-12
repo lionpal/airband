@@ -79,7 +79,13 @@ pub(super) async fn restart_agent(State(app): State<Arc<App>>, Sent(to): Sent<at
 
 /// He ended an agent ([`held::end_agent`]).
 pub(super) async fn end_agent(State(app): State<Arc<App>>, Sent(to): Sent<at::End>) -> Answer<at::End> {
-    held::end_agent(&app, &to.agent).await.map_err(no)?;
+    let id = short_id(&to.agent);
+    log(format!("end requested for {id}"));
+    held::end_agent(&app, &to.agent).await.map_err(|why| {
+        log(format!("end failed for {id}"));
+        no(why)
+    })?;
+    log(format!("end completed for {id}"));
     done()
 }
 

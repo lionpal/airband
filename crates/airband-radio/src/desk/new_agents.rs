@@ -482,15 +482,21 @@ impl Desk {
     }
 
     /// The ways a new chat can start on a computer: each of its accounts, grouped by tool in the catalogue's
-    /// order with the one in use first, then each tool it can start that has no account there. `computer` as for
+    /// order with the one in use first, using the account in use for each tool. `computer` as for
     /// [`Desk::agent_defaults`]. Blocks: call it off the main thread.
     pub fn chat_starts(&self, computer: Option<String>) -> Result<Vec<DeskChatStart>, RadioError> {
         let here = self.here_on(computer.clone(), None)?;
         let (radio, _) = self.station_of(computer.map(StationId::new).as_ref())?;
-        // only the names: the card must not wait on each provider's allowances. A computer too old to list
-        // accounts still offers its tools
-        let accounts = radio.accounts(false, true).map(|a| a.accounts).unwrap_or_default();
-        Ok(chat_starts(&here.tools, &accounts))
+        match radio.start_accounts()? {
+            Some(accounts) => Ok(chat_starts(&here.tools, &accounts)),
+            None => {
+                // Towers predating the accounts endpoint only know their tools.
+                let found = here.tools.iter().any(|tool| tool.found);
+                Ok(here.tools.iter().filter(|tool| !found || tool.found).map(|tool| {
+                    start_row(&tool.harness, &here.tools, None)
+                }).collect())
+            }
+        }
     }
 
     /// Where a new agent of a team would work on a computer: the team's folder there, or a new folder for it in
@@ -594,33 +600,27 @@ impl Desk {
     }
 }
 
-/// The tools a new chat can start with, from what a computer said: its tools ([`ToolDefaults`]) and its accounts.
-/// One for each tool that has an account there or can start with none, in the catalogue's order, as the account
-/// it uses now. A computer from before tools said whether they can start ([`ToolDefaults::found`]) said it of
-/// none: then every tool it listed can.
+/// Each tool with an account in use on this computer, in catalogue order.
 pub(crate) fn chat_starts(tools: &[ToolDefaults], accounts: &[airband_core::radio::Account]) -> Vec<DeskChatStart> {
     let catalog = airband_core::catalog::current();
-    let name_of = |harness: &str| tools.iter().find(|t| t.harness == harness).map(|t| t.name.clone()).or_else(|| catalog.tools.iter().find(|t| t.id == harness).map(|t| t.name.clone())).unwrap_or_else(|| harness.to_string());
-    let order = |harness: &str| catalog.tools.iter().position(|t| t.id == harness).unwrap_or(usize::MAX);
-    let maker_of = |harness: &str| catalog.tools.iter().find(|t| t.id == harness).map(|t| t.maker.clone()).unwrap_or_default();
-    let says_found = tools.iter().any(|t| t.found);
-    let mut harnesses: Vec<&str> = accounts.iter().map(|a| a.harness.as_str()).chain(tools.iter().filter(|t| t.found || !says_found).map(|t| t.harness.as_str())).collect();
-    harnesses.sort_by_key(|h| (order(h), h.to_string()));
-    harnesses.dedup();
-    let mut starts = Vec::new();
-    for harness in harnesses {
-        let live = accounts.iter().find(|a| a.harness == harness && a.live);
-        starts.push(DeskChatStart {
-            id: format!("tool:{harness}"),
-            tool: harness.to_string(),
-            tool_name: name_of(harness),
-            maker: maker_of(harness),
-            account: live.map(|a| a.id.clone()),
-            label: live.map(|a| a.label.clone()).unwrap_or_default(),
-            live: live.is_some(),
-        });
+    let mut seen = HashSet::new();
+    let mut rows: Vec<_> = accounts.iter().filter(|a| a.live && seen.insert(&a.harness))
+        .map(|a| start_row(&a.harness, tools, Some(a))).collect();
+    rows.sort_by_key(|row| (catalog.tools.iter().position(|t| t.id == row.tool).unwrap_or(usize::MAX), row.tool.clone()));
+    rows
+}
+
+fn start_row(harness: &str, tools: &[ToolDefaults], account: Option<&airband_core::radio::Account>) -> DeskChatStart {
+    let catalog = airband_core::catalog::current();
+    let entry = catalog.tools.iter().find(|t| t.id == harness);
+    let name = tools.iter().find(|t| t.harness == harness).map(|t| t.name.clone())
+        .or_else(|| entry.map(|t| t.name.clone())).unwrap_or_else(|| harness.to_string());
+    DeskChatStart {
+        id: format!("tool:{harness}"), tool: harness.to_string(), tool_name: name,
+        maker: entry.map(|t| t.maker.clone()).unwrap_or_default(),
+        account: account.map(|a| a.id.clone()), label: account.map(|a| a.label.clone()).unwrap_or_default(),
+        live: account.is_some(),
     }
-    starts
 }
 
 /// What he chose on the card, as a computer takes it: an empty choice passes nothing.

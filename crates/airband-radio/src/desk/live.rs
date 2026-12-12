@@ -6,8 +6,9 @@ use std::collections::VecDeque;
 /// agents at work; few enough that it is a few kilobytes, and drawing all of it again on each change is cheap.
 /// The oldest goes as each new one comes.
 pub(crate) const LIVE_MOST: usize = 100;
-/// The most characters of one line that are kept: the panel shows each on one line, and its whole is in its chat.
-const LINE_MOST: usize = 200;
+/// The most characters of one line that are kept: the panel shows up to eight lines of each, and its whole is in its
+/// chat.
+const LINE_MOST: usize = 600;
 
 /// What a line in the live panel is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]

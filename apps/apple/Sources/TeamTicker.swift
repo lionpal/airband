@@ -23,7 +23,8 @@ import SwiftUI
             told[pick.id] = pick.doing
             shown = ""
             who = pick.id
-            for letter in pick.doing ?? "" {
+            // typed out in a small bubble: its first words, as one line holds them
+            for letter in (pick.doing ?? "").prefix(80) {
                 shown.append(letter)
                 try? await Task.sleep(for: .milliseconds(18))
             }
