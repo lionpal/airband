@@ -18,7 +18,7 @@ final class StartUITests: DemoTestCase {
         // a mode he picks for it (TEST_RUNNER_AIRBAND_MODE, as the card names it), and its menu says it once it runs
         let mode = env["AIRBAND_MODE"]
         if let mode {
-            let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@ AND (label BEGINSWITH %@ OR label == %@)", "new-agent-setting-", "Mode,", "Mode")).firstMatch
+            let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@ AND (label BEGINSWITH %@ OR label == %@ OR label BEGINSWITH %@)", "new-agent-setting-", "Mode,", "Mode", "Permissions")).firstMatch
             XCTAssert(row.waitForExistence(timeout: 10), "no Mode row")
             row.tap()
             let choice = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", mode)).firstMatch
