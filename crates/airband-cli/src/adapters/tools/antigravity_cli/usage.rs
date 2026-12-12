@@ -7,9 +7,11 @@ pub(super) fn read(_: &[Option<Vec<u8>>]) -> Result<Vec<Limit>, &'static str> {
     crate::adapters::logins::usage::native(antigravity())
 }
 
+/// Its `/usage` command run headless: answered by the tool itself, with no turn of a model and no conversation
+/// kept, and given by every version (an `agy usage` subcommand is refused by older ones, 1.5.15 among them).
 async fn antigravity() -> Option<Vec<Limit>> {
     let mut cmd = airband_io::child::command("agy");
-    cmd.args(["usage", "--json"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    cmd.args(["-p", "/usage", "--output-format", "json"]).current_dir(std::env::temp_dir()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = tokio::process::Command::from(cmd).kill_on_drop(true).spawn().ok()?;
     let mut bytes = Vec::new();
     child.stdout.take()?.take(1024 * 1024).read_to_end(&mut bytes).await.ok()?;
@@ -38,5 +40,15 @@ mod tests {
         let data = serde_json::from_str(r#"{"command":{"data":{"groups":[{"name":"Gemini","buckets":[{"name":"Weekly Limit Remaining","remaining_fraction":0.75},{"name":"missing"}]}]}}}"#).unwrap();
         let agy = gemini_windows(&data).unwrap();
         assert_eq!((agy.len(), agy[0].name.as_str(), agy[0].used, agy[0].resets_at), (1, "Gemini · Weekly", 0.25, None));
+    }
+
+    /// What `agy -p /usage --output-format json` gives (1.5.15): the windows sit under its command, beside the turn
+    /// it did not take.
+    #[test]
+    fn the_headless_usage_answer_is_read() {
+        let data = serde_json::from_str(r#"{"conversation_id":"","status":"SUCCESS","response":"","num_turns":0,"command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"w","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.93,"reset_time":"2026-12-19T01:39:26Z"},{"name":"Five Hour Limit Remaining","remaining_fraction":0.86}]},{"name":"Claude and GPT models","buckets":[{"name":"Weekly Limit Remaining","remaining_fraction":1}]}]}}}"#).unwrap();
+        let agy = gemini_windows(&data).unwrap();
+        assert_eq!(agy.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Gemini Models · Weekly", "Gemini Models · Five Hour", "Claude and GPT models · Weekly"]);
+        assert!((agy[0].used - 0.07).abs() < 1e-9 && agy[0].resets_at.is_some());
     }
 }
