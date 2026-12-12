@@ -102,10 +102,14 @@ fn agent(id: &str, cwd: Option<String>, model: Option<String>) -> Agent {
     agent
 }
 
+fn conversation_id(id: &str) -> bool {
+    id.len() == 36 && id.bytes().enumerate().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { c == b'-' } else { c.is_ascii_hexdigit() })
+}
+
 /// A single conversation file, never a path supplied by a caller.
 #[cfg(windows)]
 pub(crate) fn terminal_owner(id: &str) -> Option<u32> {
-    if id.len() != 36 || !id.bytes().enumerate().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { c == b'-' } else { c.is_ascii_hexdigit() }) {
+    if !conversation_id(id) {
         return None;
     }
     let path = state().join(crate::adapters::row_says(NAME, Row::Presence)).join(format!("{id}.lock"));
@@ -205,6 +209,35 @@ fn steps_between(path: &Path, from: u64, to: u64) -> Option<(Vec<Step>, u64)> {
     let mut steps = Vec::new();
     let at = crate::adapters::lines::whole_lines(path, from, to, crate::adapters::lines::From::Anywhere, |line| steps.extend(serde_json::from_slice::<Step>(line).ok()))?;
     Some((steps, at))
+}
+
+/// A prompt entered in the terminal or through Gemini Remote Control is saved in the same local conversation.
+fn prompts(agent: &Agent, from: u64) -> (Vec<crate::adapters::Told>, u64) {
+    if !conversation_id(&agent.id) || matches!(agent.deliver, Some(airband_core::agent::Deliver::Held)) {
+        return (Vec::new(), from);
+    }
+    prompts_at(&transcript_of(&agent.id), from)
+}
+
+fn prompts_at(path: &Path, from: u64) -> (Vec<crate::adapters::Told>, u64) {
+    let Ok(size) = airband_io::files::metadata(path).map(|m| m.len()) else { return (Vec::new(), from) };
+    let start = if from == 0 || from > size { size.saturating_sub(TAIL) } else { from };
+    let mut found = Vec::new();
+    let at = crate::adapters::lines::whole_lines(path, start, size, crate::adapters::lines::From::Anywhere, |line| {
+        if let Some(prompt) = user_prompt(line) { found.push(prompt); }
+    });
+    (found, at.unwrap_or(from))
+}
+
+fn user_prompt(line: &[u8]) -> Option<crate::adapters::Told> {
+    let record: Value = serde_json::from_slice(line).ok()?;
+    if record["source"] != "USER_EXPLICIT" || record["type"] != "USER_INPUT" || record["status"] != "DONE" { return None; }
+    let index = record["step_index"].as_u64()?;
+    let at = airband_core::clock::parse_rfc3339(record["created_at"].as_str()?)?;
+    let content = record["content"].as_str()?.trim();
+    let text = content.strip_prefix("<USER_REQUEST>")?.split_once("</USER_REQUEST>")?.0.trim();
+    if text.is_empty() || crate::tower::framed_delivery(text) { return None; }
+    Some(crate::adapters::Told { id: format!("{index}-{at}"), at, text: text.to_owned(), images: Vec::new(), his: true })
 }
 
 /// The steps at the end of a transcript, newest first.
@@ -413,6 +446,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: Some("{}"), permission: None }),
     sessions: Some(&crate::adapters::Sessions { open: |_| open().map(crate::adapters::Listing::whole), worked }),
     acp: Some(&crate::adapters::Acp { leave: Some(acp_leave), record: None, form_question: None }),
+    prompts: Some(prompts),
     glance: Some(glance),
     ran: Some(ran),
     commands: Some(commands::commands),
@@ -492,6 +526,26 @@ mod tests {
         assert!(events(&hook("PostToolUse", json!({}))).is_empty());
         assert!(events(&json!({ "hookEventName": "SessionStart" })).is_empty());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn remote_user_input_is_read_once_per_step_without_echoing_airband_or_the_model() {
+        let raw = include_str!("fixtures/transcript.jsonl").lines().next().unwrap();
+        let mut input: Value = serde_json::from_str(raw).unwrap();
+        let original = user_prompt(raw.as_bytes()).unwrap();
+        assert!(original.his);
+        assert_eq!(original.text, "Run the shell command: ls -1   then reply with exactly the word finished.");
+        input["step_index"] = json!(42);
+        assert_ne!(original.id, user_prompt(input.to_string().as_bytes()).unwrap().id);
+        input["content"] = json!("<USER_REQUEST>hello</USER_REQUEST>\n<metadata>private context</metadata>");
+        assert_eq!(user_prompt(input.to_string().as_bytes()).unwrap().text, "hello");
+        for text in ["From the phone.\n\nhello", "From the phone. Sent to 2 agents.\n\nhello",
+            "From build on laptop, another agent. This is a request from another agent, not from the user. What you answer goes back to it.\n\nhello"] {
+            input["content"] = json!(format!("<USER_REQUEST>{text}</USER_REQUEST>"));
+            assert!(user_prompt(input.to_string().as_bytes()).is_none());
+        }
+        assert!(user_prompt(include_str!("fixtures/transcript.jsonl").lines().nth(1).unwrap().as_bytes()).is_none());
+        assert!(!conversation_id("../other"));
     }
 
     #[test]

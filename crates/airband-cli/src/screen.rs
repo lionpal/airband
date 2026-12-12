@@ -309,7 +309,17 @@ mod console {
 
     /// Paste into an empty Antigravity composer. A menu or a partly typed prompt stays untouched.
     pub(super) fn send_agy(pid: u32, id: &str, words: &str) -> Result<(), String> {
-        let owns = || crate::adapters::agy_owner(id) == Some(pid);
+        // Discovery can briefly hold a second handle on the presence record. Require the
+        // same owner again before submitting, allowing that read to finish.
+        let owns = || {
+            for _ in 0..6 {
+                match crate::adapters::agy_owner(id) {
+                    Some(owner) => return owner == pid,
+                    None => std::thread::sleep(std::time::Duration::from_millis(25)),
+                }
+            }
+            false
+        };
         if !owns() { return Err("the conversation is no longer open there".into()); }
         let _one = airband_io::files::lock(&crate::config::dir().join("terminal-input").join(id)).map_err(|e| e.to_string())?;
         let input = super::input_of(crate::adapters::tools::antigravity_cli::NAME).ok_or("its row does not say how its chat input looks")?;

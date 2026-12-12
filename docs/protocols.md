@@ -164,6 +164,8 @@ is heard through its hooks once they have reported.
 
 On Windows, the Antigravity CLI adapter uses command delivery to paste a message into the empty input of the terminal that owns the conversation. Take over is a separate action. It resumes the same conversation through ACP once the terminal agent is waiting.
 
+For a session on a shared server, End and Take over apply to the selected session. Codex archives an idle thread to release it and restores its saved record for the holder. OpenCode's terminal integration closes the selected tab and confirms it has gone before the holder resumes it. A chat open in multiple OpenCode terminals must first be closed in all but one for takeover. If the new holder cannot start, the tower asks the original server or terminal to reopen the chat.
+
 ### Asking permission
 
 A harness that stops to ask before its agent does something (run a command, write outside the project) can put
