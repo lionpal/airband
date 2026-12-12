@@ -27,6 +27,15 @@ impl Radio {
         Ok(self.link.call::<at::Accounts>(None, &wire::AccountsQuery { fresh, names_only }, &Nothing {})?)
     }
 
+    /// None means this tower predates account discovery. An empty list is authoritative.
+    pub(crate) fn start_accounts(&self) -> Result<Option<Vec<airband_core::radio::Account>>, RadioError> {
+        match self.link.call::<at::Accounts>(None, &wire::AccountsQuery { fresh: false, names_only: true }, &Nothing {}) {
+            Ok(answer) => Ok(Some(answer.accounts)),
+            Err(crate::link::LinkError::Trouble(404)) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     /// Move this computer's sessions of one harness to another account. Returns how things stand afterwards.
     /// Blocks: call it off the main thread.
     pub(crate) fn use_account(&self, computer: &crate::DeskComputer, harness: String, id: String) -> Result<StationAccounts, RadioError> {
