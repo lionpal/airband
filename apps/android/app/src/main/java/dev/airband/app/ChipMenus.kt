@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.HighlightOff
 import androidx.compose.material.icons.outlined.Palette as PaletteIcon
 import androidx.compose.material.icons.outlined.PushPin
@@ -210,6 +211,10 @@ fun AgentMenu(radio: Radio, view: DeskView, menu: DeskAgentMenu, chip: @Composab
                     is DeskMenuItem.Unarchive -> MenuItem(words.unarchive, Icons.Outlined.Unarchive) { close(); radio.call("It was not unarchived.") { desk.archiveAgent(menu.agent, false) } }
                     is DeskMenuItem.Hide -> MenuItem(words.hide, Icons.Outlined.VisibilityOff) { close(); radio.call("It was not hidden.") { desk.hideAgent(menu.agent, true) } }
                     is DeskMenuItem.Show -> MenuItem(words.show, Icons.Outlined.Visibility) { close(); radio.call("It was not shown.") { desk.hideAgent(menu.agent, false) } }
+                    is DeskMenuItem.Restart -> MenuItem("Restart chat", Icons.Outlined.Refresh) {
+                        close()
+                        desk.restartQuestion(menu.agent)?.let { asking = Asking.Restart(menu.agent, it) }
+                    }
                     is DeskMenuItem.End -> MenuItem(words.end, Icons.Outlined.HighlightOff, colour = Red) { close(); asking = Asking.End(menu.agent, agent?.callsign ?: view.hidden.firstOrNull { it.id == menu.agent }?.callsign ?: menu.agent) }
                     // an archived or hidden one, forgotten for good: back to everyone, as it leaves the lists
                     is DeskMenuItem.Remove -> MenuItem("Remove", Icons.Outlined.Delete, colour = Red) {

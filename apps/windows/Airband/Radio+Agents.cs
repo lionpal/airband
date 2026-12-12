@@ -86,6 +86,8 @@ sealed partial class Radio
     /// Stop what an agent is doing, at once: one click, never asked first.
     public void Stop(string agent) => Tell("It did not stop.", () => Desk.StopAgent(agent));
 
+    public void Restart(string id) => Tell("The chat did not restart.", () => Desk.RestartAgent(id));
+
     public void End(string id) => Ask<bool>("It did not end.", () => { Desk.EndAgent(id); return true; }, (done, wrong) =>
     {
         if (wrong != null) Problem?.Invoke(wrong);
