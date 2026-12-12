@@ -390,7 +390,7 @@ mod tests {
     fn restart_requires_an_online_resumable_chat() {
         let live = agent(false);
         let settings = AgentSettings { restarts: true, ..settings(Changes::Live) };
-        let offers = |a, online| menu(a, false, Some(&settings), online).items.contains(&DeskMenuItem::Restart);
+        let offers = |a: &ChatAgent, online| menu(a, false, Some(&settings), online).items.contains(&DeskMenuItem::Restart);
         assert!(offers(&live, true));
         assert!(!offers(&live, false));
         assert!(!offers(&ChatAgent { held: false, ..live.clone() }, true));
