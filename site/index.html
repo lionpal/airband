@@ -360,62 +360,83 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   62%, 72% { fill: var(--ink); }
   78%, 100% { fill: var(--signal); }
 }
-/* Card 2: agent drifts off-course and branches into subagents; a phone nudge snaps it onto the target */
-.vz-drift { stroke-dasharray: 210; stroke-dashoffset: 210; animation: vzdrift 7.6s ease-in-out infinite; }
-.vz-f1 { stroke-dasharray: 90; stroke-dashoffset: 90; animation: vzf1 7.6s ease-in-out infinite; }
-.vz-f2 { stroke-dasharray: 60; stroke-dashoffset: 60; animation: vzf2 7.6s ease-in-out infinite; }
-.vz-fdot { opacity: 0; animation: vzfdot 7.6s ease-in-out infinite; }
-.vz-phone { opacity: 0; transform: translateY(6px); animation: vzphone 7.6s ease-out infinite; }
-.vz-wave { opacity: 0; animation: vzwave 7.6s ease-out infinite; }
-.vz-fix { stroke-dasharray: 220; stroke-dashoffset: 220; animation: vzfix 7.6s ease-out infinite; }
-.vz-hit { opacity: 0; animation: vzhit 7.6s ease-out infinite; }
-@keyframes vzdrift {
-  0%, 6% { stroke-dashoffset: 210; opacity: 1; }
-  28% { stroke-dashoffset: 0; opacity: 1; }
-  54% { stroke-dashoffset: 0; opacity: 0.9; }
-  68%, 88% { stroke-dashoffset: 0; opacity: 0.25; }
-  95%, 100% { stroke-dashoffset: 210; opacity: 0; }
+/* Card 2: smooth curving drift caught and steered 3 times along the path into the target */
+.vz-s1, .vz-s2, .vz-s3, .vz-s4 { stroke-dasharray: 102; stroke-dashoffset: 102; }
+.vz-b1, .vz-b2, .vz-b3 { stroke-dasharray: 102; stroke-dashoffset: 102; }
+.vz-s1 { animation: vzs1 8.8s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.vz-b1 { animation: vzb1 8.8s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.vz-n1 { opacity: 0; transform-box: fill-box; transform-origin: center; animation: vzn1 8.8s ease-out infinite; }
+.vz-s2 { animation: vzs2 8.8s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.vz-b2 { animation: vzb2 8.8s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.vz-n2 { opacity: 0; transform-box: fill-box; transform-origin: center; animation: vzn2 8.8s ease-out infinite; }
+.vz-s3 { animation: vzs3 8.8s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.vz-b3 { animation: vzb3 8.8s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.vz-n3 { opacity: 0; transform-box: fill-box; transform-origin: center; animation: vzn3 8.8s ease-out infinite; }
+.vz-s4 { animation: vzs4 8.8s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.vz-hit { opacity: 0; animation: vzhit 8.8s ease-out infinite; }
+@keyframes vzs1 {
+  0%, 4% { stroke-dashoffset: 102; opacity: 1; }
+  16%, 89% { stroke-dashoffset: 0; opacity: 1; }
+  96%, 100% { stroke-dashoffset: 0; opacity: 0; }
 }
-@keyframes vzf1 {
-  0%, 22% { stroke-dashoffset: 90; opacity: 0; }
-  26% { opacity: 0.85; }
-  40%, 54% { stroke-dashoffset: 0; opacity: 0.85; }
-  68%, 88% { stroke-dashoffset: 0; opacity: 0.18; }
-  95%, 100% { stroke-dashoffset: 90; opacity: 0; }
+@keyframes vzb1 {
+  0%, 13% { stroke-dashoffset: 102; opacity: 0; }
+  15% { opacity: 0.92; }
+  26% { stroke-dashoffset: 0; opacity: 0.92; }
+  34%, 89% { stroke-dashoffset: 0; opacity: 0.22; }
+  96%, 100% { stroke-dashoffset: 0; opacity: 0; }
 }
-@keyframes vzf2 {
-  0%, 34% { stroke-dashoffset: 60; opacity: 0; }
-  38% { opacity: 0.7; }
-  48%, 54% { stroke-dashoffset: 0; opacity: 0.7; }
-  68%, 88% { stroke-dashoffset: 0; opacity: 0.14; }
-  95%, 100% { stroke-dashoffset: 60; opacity: 0; }
+@keyframes vzn1 {
+  0%, 21% { opacity: 0; transform: scale(0.92); }
+  27%, 89% { opacity: 1; transform: scale(1); }
+  96%, 100% { opacity: 0; transform: scale(0.96); }
 }
-@keyframes vzfdot {
-  0%, 36% { opacity: 0; }
-  44%, 54% { opacity: 1; }
-  68%, 88% { opacity: 0.2; }
-  95%, 100% { opacity: 0; }
+@keyframes vzs2 {
+  0%, 27% { stroke-dashoffset: 102; opacity: 0; }
+  28% { opacity: 1; }
+  41%, 89% { stroke-dashoffset: 0; opacity: 1; }
+  96%, 100% { stroke-dashoffset: 0; opacity: 0; }
 }
-@keyframes vzphone {
-  0%, 46% { opacity: 0; transform: translateY(6px); }
-  54%, 88% { opacity: 1; transform: none; }
-  95%, 100% { opacity: 0; transform: translateY(4px); }
+@keyframes vzb2 {
+  0%, 38% { stroke-dashoffset: 102; opacity: 0; }
+  40% { opacity: 0.92; }
+  50% { stroke-dashoffset: 0; opacity: 0.92; }
+  58%, 89% { stroke-dashoffset: 0; opacity: 0.22; }
+  96%, 100% { stroke-dashoffset: 0; opacity: 0; }
 }
-@keyframes vzwave {
-  0%, 50% { opacity: 0; }
-  58%, 68% { opacity: 1; }
-  78%, 100% { opacity: 0; }
+@keyframes vzn2 {
+  0%, 46% { opacity: 0; transform: scale(0.92); }
+  52%, 89% { opacity: 1; transform: scale(1); }
+  96%, 100% { opacity: 0; transform: scale(0.96); }
 }
-@keyframes vzfix {
-  0%, 56% { stroke-dashoffset: 220; opacity: 0; }
-  58% { opacity: 1; }
-  76%, 88% { stroke-dashoffset: 0; opacity: 1; }
-  95%, 100% { stroke-dashoffset: 0; opacity: 0; }
+@keyframes vzs3 {
+  0%, 52% { stroke-dashoffset: 102; opacity: 0; }
+  53% { opacity: 1; }
+  64%, 89% { stroke-dashoffset: 0; opacity: 1; }
+  96%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes vzb3 {
+  0%, 61% { stroke-dashoffset: 102; opacity: 0; }
+  63% { opacity: 0.9; }
+  71% { stroke-dashoffset: 0; opacity: 0.9; }
+  78%, 89% { stroke-dashoffset: 0; opacity: 0.22; }
+  96%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes vzn3 {
+  0%, 68% { opacity: 0; transform: scale(0.92); }
+  74%, 89% { opacity: 1; transform: scale(1); }
+  96%, 100% { opacity: 0; transform: scale(0.96); }
+}
+@keyframes vzs4 {
+  0%, 73% { stroke-dashoffset: 102; opacity: 0; }
+  74% { opacity: 1; }
+  84%, 89% { stroke-dashoffset: 0; opacity: 1; }
+  96%, 100% { stroke-dashoffset: 0; opacity: 0; }
 }
 @keyframes vzhit {
-  0%, 68% { opacity: 0; }
-  74%, 88% { opacity: 1; }
-  95%, 100% { opacity: 0; }
+  0%, 81% { opacity: 0; }
+  85%, 90% { opacity: 1; }
+  96%, 100% { opacity: 0; }
 }
 @media (max-width: 760px) { .duo { grid-template-columns: minmax(0, 1fr); } .way { padding: 20px 18px 18px; } }
 
@@ -454,11 +475,10 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 }
 @media (prefers-reduced-motion: reduce) {
   .cursor::after, .mic.live::before, .mic.live::after, .wash::before, .me small.read, .tap.go, .eq i, .dot, .term.hit, .me p,
-  .viz-scroll, .viz-hl, .viz-peel, .viz-card, .viz-btn, .vz-drift, .vz-f1, .vz-f2, .vz-fdot, .vz-phone, .vz-wave, .vz-fix, .vz-hit { animation: none; }
-  .viz-peel, .vz-drift, .vz-f1, .vz-f2, .vz-fix { stroke-dashoffset: 0; opacity: 1; }
-  .viz-card, .vz-phone, .vz-hit { opacity: 1; transform: none; }
-  .vz-wave { opacity: 0.85; }
-  .vz-drift, .vz-f1, .vz-f2, .vz-fdot { opacity: 0.25; }
+  .viz-scroll, .viz-hl, .viz-peel, .viz-card, .viz-btn, .vz-s1, .vz-s2, .vz-s3, .vz-s4, .vz-b1, .vz-b2, .vz-b3, .vz-n1, .vz-n2, .vz-n3, .vz-hit { animation: none; }
+  .viz-peel, .vz-s1, .vz-s2, .vz-s3, .vz-s4, .vz-b1, .vz-b2, .vz-b3 { stroke-dashoffset: 0; opacity: 1; }
+  .viz-card, .vz-n1, .vz-n2, .vz-n3, .vz-hit { opacity: 1; transform: none; }
+  .vz-b1, .vz-b2, .vz-b3 { opacity: 0.24; }
   .it, .quick, .look { transition: none; }
   .cpmic.live { animation: none; }
   .cl, .mem .mbar { transition: none; }
@@ -600,55 +620,84 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
             <g transform="translate(338 134) scale(0.5)" fill="none" stroke="#F4F4F0" stroke-width="2.6" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3" fill="#F4F4F0"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></g>
           </g>
         </svg>
-        <p class="cap">Agents bury one real decision inside eight paragraphs of diffs and tool calls. airband pulls that question to the front so you can answer in ten seconds, or tap to read the full text.</p>
+        <p class="cap">Agents love to talk, so the real decision gets buried in pages of text. airband pulls it into one short card you can answer in seconds, with the full reply one tap away.</p>
       </figure>
 
       <figure class="way">
-        <h3>Steer before it drifts</h3>
-        <p class="tag">Your taste keeps agents on target</p>
-        <svg viewBox="0 0 380 216" role="img" aria-label="An agent path starts toward a target ring, drifts upward, and splits into subagent branches. A phone sends a spoken nudge that brings the path straight back into the center of the target.">
+        <h3>Steer every few minutes</h3>
+        <p class="tag">Catch drift along the way</p>
+        <svg viewBox="0 0 380 216" role="img" aria-label="An agent path heads toward a target ring and tries to drift into curving branches three times along the way. Three quick voice nudges from a phone guide it smoothly back onto course and straight into the center of the target.">
           <!-- target bullseye -->
-          <g transform="translate(334 114)">
-            <circle r="24" fill="none" stroke="#25282A" stroke-width="1.3"/>
-            <circle r="14" fill="none" stroke="#2F3534" stroke-width="1.4"/>
-            <circle r="5" fill="#3DDC97"/>
-            <circle class="vz-hit" r="24" fill="none" stroke="#3DDC97" stroke-width="2"/>
-            <text y="39" text-anchor="middle" font-size="9.5" fill="#8E8E93">what you want</text>
+          <g transform="translate(340 114)">
+            <circle r="22" fill="none" stroke="#25282A" stroke-width="1.3"/>
+            <circle r="12" fill="none" stroke="#2F3534" stroke-width="1.3"/>
+            <circle r="4.5" fill="#3DDC97"/>
+            <circle class="vz-hit" r="22" fill="none" stroke="#3DDC97" stroke-width="2"/>
+            <text y="36" text-anchor="middle" font-size="9.5" fill="#8E8E93">what you want</text>
           </g>
           <!-- start point -->
-          <circle cx="34" cy="114" r="4.5" fill="#F4F4F0"/>
-          <text x="34" y="133" text-anchor="middle" font-size="9.5" fill="#8E8E93">agent</text>
+          <circle cx="32" cy="114" r="4.5" fill="#F4F4F0"/>
+          <text x="32" y="133" text-anchor="middle" font-size="9.5" fill="#8E8E93">agent</text>
           <!-- faint ideal baseline -->
-          <line x1="40" y1="114" x2="306" y2="114" stroke="#1E2123" stroke-width="1.2" stroke-dasharray="4 5"/>
+          <line x1="38" y1="114" x2="314" y2="114" stroke="#1E2123" stroke-width="1.2" stroke-dasharray="4 5"/>
 
-          <!-- wandering path + fractal subagent tree -->
-          <path class="vz-drift" d="M38 114 C86 114 102 96 138 74 C162 59 182 52 212 42" fill="none" stroke="#F5C451" stroke-width="2" stroke-linecap="round"/>
-          <!-- branch level 1 -->
-          <path class="vz-f1" d="M138 74 C156 54 176 42 204 26 M168 58 C192 58 214 66 238 56 M212 42 C232 34 252 28 274 36" fill="none" stroke="#F5C451" stroke-width="1.4" stroke-linecap="round"/>
-          <!-- branch level 2 (fractal twigs) -->
-          <path class="vz-f2" d="M174 42 L188 22 M204 26 L228 18 M204 26 L224 38 M238 56 L260 48 M238 56 L258 70 M274 36 L296 26 M274 36 L292 48" fill="none" stroke="#F5C451" stroke-width="1.1" stroke-linecap="round"/>
-          <g class="vz-fdot" fill="#F5C451">
-            <circle cx="188" cy="22" r="2.2"/><circle cx="228" cy="18" r="2.2"/><circle cx="224" cy="38" r="2.2"/>
-            <circle cx="260" cy="48" r="2.2"/><circle cx="258" cy="70" r="2.2"/><circle cx="296" cy="26" r="2.2"/><circle cx="292" cy="48" r="2.2"/>
+          <!-- Drift 1: smooth curving upward branches off (114, 88) -->
+          <g fill="none" stroke="#F5C451" stroke-linecap="round">
+            <path class="vz-b1" pathLength="100" d="M114 88 C142 70 170 48 214 34" stroke-width="1.7"/>
+            <path class="vz-b1" pathLength="100" d="M148 66 C166 46 184 30 212 20" stroke-width="1.2"/>
+            <path class="vz-b1" pathLength="100" d="M172 52 C194 50 214 54 236 46" stroke-width="1.1"/>
+            <path class="vz-b1" pathLength="100" d="M182 36 C198 26 216 26 234 18" stroke-width="0.9"/>
           </g>
 
-          <!-- phone nudge pushing it back on course -->
-          <g class="vz-phone">
-            <rect x="116" y="142" width="24" height="38" rx="6" fill="#141716" stroke="#F4F4F0" stroke-width="1.6"/>
-            <line x1="124" y1="174" x2="132" y2="174" stroke="#8E8E93" stroke-width="1.6" stroke-linecap="round"/>
-            <rect x="148" y="151" width="96" height="22" rx="11" fill="#1C1F20" stroke="#2D3233"/>
-            <text x="196" y="165" text-anchor="middle" font-size="9.5" font-weight="600" fill="#F4F4F0">&ldquo;keep it simple&rdquo;</text>
-          </g>
-          <g class="vz-wave" fill="none" stroke="#3DDC97" stroke-width="1.8" stroke-linecap="round">
-            <path d="M122 132 Q129 126 136 130"/>
-            <path d="M118 124 Q130 115 142 121"/>
-            <path d="M114 116 Q131 104 148 112"/>
+          <!-- Drift 2: smooth curving downward branches off (204, 134) -->
+          <g fill="none" stroke="#F5C451" stroke-linecap="round">
+            <path class="vz-b2" pathLength="100" d="M204 134 C232 140 258 158 292 174" stroke-width="1.7"/>
+            <path class="vz-b2" pathLength="100" d="M238 148 C258 152 276 156 296 150" stroke-width="1.2"/>
+            <path class="vz-b2" pathLength="100" d="M252 158 C266 172 280 184 300 190" stroke-width="1.0"/>
           </g>
 
-          <!-- corrected green path straight into bullseye -->
-          <path class="vz-fix" d="M138 74 C172 116 232 114 328 114" fill="none" stroke="#3DDC97" stroke-width="2.6" stroke-linecap="round"/>
+          <!-- Drift 3: small smooth upward curl off (274, 104) -->
+          <g fill="none" stroke="#F5C451" stroke-linecap="round">
+            <path class="vz-b3" pathLength="100" d="M274 104 C290 96 304 84 318 68" stroke-width="1.4"/>
+            <path class="vz-b3" pathLength="100" d="M294 90 C306 90 316 86 326 80" stroke-width="1.0"/>
+          </g>
+
+          <!-- Steered smooth green spine across 3 quick check-ins -->
+          <g fill="none" stroke="#3DDC97" stroke-linecap="round">
+            <path class="vz-s1" pathLength="100" d="M36 114 C64 114 86 105 114 88" stroke-width="2.4"/>
+            <path class="vz-s2" pathLength="100" d="M114 88 C144 96 170 130 204 134" stroke-width="2.4"/>
+            <path class="vz-s3" pathLength="100" d="M204 134 C232 134 250 108 274 104" stroke-width="2.4"/>
+            <path class="vz-s4" pathLength="100" d="M274 104 C294 102 312 114 335 114" stroke-width="2.6"/>
+          </g>
+
+          <!-- Nudge 1 at (114, 88) -->
+          <g class="vz-n1">
+            <circle cx="114" cy="88" r="8" fill="rgba(61,220,151,0.16)" stroke="#3DDC97" stroke-width="1.3"/>
+            <circle cx="114" cy="88" r="3" fill="#3DDC97"/>
+            <path d="M114 140 L114 100" stroke="#3DDC97" stroke-width="1.1" stroke-dasharray="2 3" opacity="0.65"/>
+            <rect x="71" y="142" width="86" height="22" rx="11" fill="#171A1B" stroke="#2B3032"/>
+            <text x="114" y="156" text-anchor="middle" font-size="9.5" font-weight="600" fill="#F4F4F0">&ldquo;keep it simple&rdquo;</text>
+          </g>
+
+          <!-- Nudge 2 at (204, 134) -->
+          <g class="vz-n2">
+            <circle cx="204" cy="134" r="8" fill="rgba(61,220,151,0.16)" stroke="#3DDC97" stroke-width="1.3"/>
+            <circle cx="204" cy="134" r="3" fill="#3DDC97"/>
+            <path d="M204 94 L204 122" stroke="#3DDC97" stroke-width="1.1" stroke-dasharray="2 3" opacity="0.65"/>
+            <rect x="162" y="72" width="84" height="22" rx="11" fill="#171A1B" stroke="#2B3032"/>
+            <text x="204" y="86" text-anchor="middle" font-size="9.5" font-weight="600" fill="#F4F4F0">&ldquo;reuse old API&rdquo;</text>
+          </g>
+
+          <!-- Nudge 3 at (274, 104) -->
+          <g class="vz-n3">
+            <circle cx="274" cy="104" r="8" fill="rgba(61,220,151,0.16)" stroke="#3DDC97" stroke-width="1.3"/>
+            <circle cx="274" cy="104" r="3" fill="#3DDC97"/>
+            <path d="M274 58 L274 92" stroke="#3DDC97" stroke-width="1.1" stroke-dasharray="2 3" opacity="0.65"/>
+            <rect x="242" y="36" width="64" height="22" rx="11" fill="#171A1B" stroke="#2B3032"/>
+            <text x="274" y="50" text-anchor="middle" font-size="9.5" font-weight="600" fill="#F4F4F0">&ldquo;ship it&rdquo;</text>
+          </g>
         </svg>
-        <p class="cap">Models write code fast, and they wander fast too. One spoken nudge from your phone catches a drifting agent early, before it burns an hour in the wrong direction.</p>
+        <p class="cap">Before, you checked in every few hours after an agent had already wandered off. Push notifications and voice let you nudge it back on course along the way.</p>
       </figure>
     </div>
     <p class="proof">We use airband every day to build games, consumer apps, airband itself, and a profitable B2B platform where a chief-of-staff agent coordinates four workers and only interrupts on the phone a few times a day.</p>
