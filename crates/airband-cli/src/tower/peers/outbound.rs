@@ -18,6 +18,9 @@ const CALL_WITHIN: Duration = Duration::from_secs(45);
 const FIRST_PAUSE: Duration = Duration::from_secs(2);
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 
+/// What the agent that asked is told when the other computer no longer has its task.
+pub(super) const LOST: &str = "Its answer cannot come back: airband on {computer} no longer has this task, most likely because it restarted (for an update) while the agent there had it. That agent may have done some or all of what you asked. Ask again if you still need the answer.";
+
 /// Why a call did not come back answered.
 #[derive(Debug)]
 pub(in crate::tower) enum NotCalled {
@@ -308,6 +311,11 @@ impl Toward {
 
 /// An A2A call to another computer, or to this one's own agents, answered as its result type.
 async fn rpc<T: serde::de::DeserializeOwned>(app: &Arc<App>, to: &Toward, request: a2a::Call) -> Result<T, NotCalled> {
+    rpc_said(app, to, request).await?.map_err(|e| NotCalled::Unreachable(format!("error {}", e.code)))
+}
+
+/// The same, with the other computer's own error kept: it answered, and said no.
+async fn rpc_said<T: serde::de::DeserializeOwned>(app: &Arc<App>, to: &Toward, request: a2a::Call) -> Result<Result<T, a2a::RpcError>, NotCalled> {
     let body = serde_json::to_value(a2a::Request::new(airband_core::encode::random_hex(8), request)).unwrap_or_default();
     let (method, path) = (<peer::at::A2a as Endpoint>::METHOD, <peer::at::A2a as Endpoint>::PATH);
     let (status, answer) = match to {
@@ -322,7 +330,7 @@ async fn rpc<T: serde::de::DeserializeOwned>(app: &Arc<App>, to: &Toward, reques
         return Err(NotCalled::Unreachable(format!("it answered {status}")));
     }
     let answer: a2a::Response = serde_json::from_value(answer).map_err(|e| NotCalled::Unreachable(e.to_string()))?;
-    answer.read::<T>().map_err(|e| NotCalled::Unreachable(format!("error {}", e.code)))
+    Ok(answer.read::<T>())
 }
 
 /// Which agent here is asking: the id a holder gave it, the id its delivery command runs with, or a session whose
@@ -686,7 +694,7 @@ pub(super) async fn cards_of(app: &App, p: &config::Peer) -> Option<Vec<peer::Ca
 }
 
 /// Follow a task on the other computer until it ends, then bring its end back.
-async fn follow(app: &Arc<App>, id: &str) {
+pub(super) async fn follow(app: &Arc<App>, id: &str) {
     let mut pause = FIRST_PAUSE;
     loop {
         let Some(pair) = app.peers.look(|st| st.outbound.get(id).filter(|t| !t.state.ended()).map(|t| t.pair.clone())) else { return };
@@ -698,8 +706,25 @@ async fn follow(app: &Arc<App>, id: &str) {
         // a few at a time: each holds a call open through the relay, which lets a channel have only so many
         let room = app.peers.with(|st| st.following(&pair));
         let Ok(_one) = room.acquire().await else { return };
-        let followed = rpc::<a2a::StreamResponse>(app, &to, a2a::Call::SubscribeToTask(a2a::TaskIdRequest { id: id.into() })).await;
+        let followed = rpc_said::<a2a::StreamResponse>(app, &to, a2a::Call::SubscribeToTask(a2a::TaskIdRequest { id: id.into() })).await;
         drop(_one);
+        let followed = match followed {
+            Ok(Err(e)) if e.kind() == Some(a2a::ErrorCode::TaskNotFound) => {
+                // its tower no longer has it: it restarted with the task open, before it kept open tasks
+                app.peers.with(|st| {
+                    let rev = st.next_rev();
+                    if let Some(t) = st.outbound.get_mut(id) {
+                        let why = airband_core::template::filled(LOST, &[("computer", &t.to.computer)]);
+                        (t.state, t.reply, t.note.waiting, t.rev) = (TaskState::Failed, Some(why), None, rev);
+                    }
+                });
+                log(format!("{}: task {} is gone there", tag(&pair), short_id(id)));
+                finish(app, id).await;
+                return;
+            }
+            Ok(said) => said.map_err(|e| NotCalled::Unreachable(format!("error {}", e.code))),
+            Err(e) => Err(e),
+        };
         match followed {
             Ok(a2a::StreamResponse::Task(task)) => {
                 pause = FIRST_PAUSE;
@@ -892,8 +917,11 @@ pub(in crate::tower) mod in_process {
     use super::*;
     static OTHERS: std::sync::Mutex<Vec<(String, Arc<App>)>> = std::sync::Mutex::new(Vec::new());
     /// Calls to a computer of this name reach this tower.
+    /// A tower started again under the same name takes the place of the one before.
     pub(in crate::tower) fn link(name: &str, app: &Arc<App>) {
-        crate::lock::held(&OTHERS).push((name.to_string(), app.clone()));
+        let mut others = crate::lock::held(&OTHERS);
+        others.retain(|(n, _)| n != name);
+        others.push((name.to_string(), app.clone()));
     }
     pub(super) fn other(name: &str) -> Option<Arc<App>> {
         crate::lock::held(&OTHERS).iter().find(|(n, _)| n == name).map(|(_, a)| a.clone())

@@ -746,6 +746,17 @@ impl Store {
         crate::lock::held(&self.db)
     }
 
+    /// A value of a part of the tower that keeps its own (`peers::kept`), under `key` in the state table.
+    pub(super) fn kept_text(&self, key: &str) -> Option<String> {
+        let db = crate::lock::held(&self.db);
+        Self::warn("reading state", db.query_row("select value from state where key = ?1", params![key], |r| r.get::<_, String>(0)).optional()).flatten()
+    }
+
+    /// The same, written.
+    pub(super) fn keep_text(&self, key: &str, text: &str) {
+        Self::warn("writing state", crate::lock::held(&self.db).execute(KEEP_UNDER, params![key, text]));
+    }
+
     /// The database, for a part of the tower that keeps tables of its own (`schedules`): held only for one
     /// statement or two, off the runtime's threads (`App::db`).
     pub(super) fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {

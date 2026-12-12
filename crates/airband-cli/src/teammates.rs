@@ -99,8 +99,14 @@ pub(crate) fn start_agent(cfg: &Config, to: Address, text: String) -> Result<loc
 
 /// A task as it stands, or as it next changes within `wait` seconds.
 pub(crate) fn task(cfg: &Config, id: &str, wait: u64) -> Result<local::TaskView, String> {
-    read(tower(cfg, HELD_WITHIN).call::<at::Task>(Some(id), &local::TaskQuery { wait }, None))
+    match tower(cfg, HELD_WITHIN).call::<at::Task>(Some(id), &local::TaskQuery { wait }, None) {
+        Ok(Said::No(no)) if no.status() == 404 && no.reason().is_none() => Err(GONE.into()),
+        said => read(said),
+    }
 }
+
+/// A task airband here has no record of: it keeps one until it has ended and airband has restarted since.
+const GONE: &str = "airband on this computer has no task by that id: the id is wrong, or the task ended before airband here last restarted. An answer that came before then was delivered to you as a message.";
 
 /// A task once it has ended.
 pub(crate) fn wait_for(cfg: &Config, id: &str) -> Result<local::TaskView, String> {

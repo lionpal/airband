@@ -41,6 +41,7 @@ pub(crate) fn run(cfg: Config) -> Result<(), String> {
             served = serve(app, router, port) => served,
             code = stop_asked() => {
                 // what changed in the last moment is written before the tower goes
+                peers::kept::write(&writer);
                 writer.flush();
                 writer.tasks.stop();
                 writer.replies.close().await;
@@ -180,6 +181,9 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
             }
         });
     }
+    // the tasks between computers open when it last stopped, before anything asks after them
+    peers::kept::restore(app);
+    tasks.run("tasks between computers kept", peers::kept::keep_loop(on(app)));
     tasks.run("call queue", pump_loop(on(app)));
     {
         let app = on(app);

@@ -19,6 +19,7 @@ mod cards;
 pub(super) mod defaults;
 pub(super) mod files;
 pub(super) mod inbound;
+pub(super) mod kept;
 pub(super) mod moving;
 pub(super) mod outbound;
 mod thread;
@@ -718,5 +719,7 @@ pub(super) fn status(app: &App, links: &HashMap<String, status::Link>) -> (Vec<S
 mod tests;
 #[cfg(test)]
 mod tests_files;
+#[cfg(test)]
+mod tests_kept;
 #[cfg(test)]
 mod tests_reach;
