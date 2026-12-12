@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 pub(crate) mod oauth;
+pub(crate) mod usage;
 
 /// What a tool's row says under `logins`.
 #[derive(Debug, Clone, Deserialize)]
@@ -347,7 +348,7 @@ pub(crate) fn list(tool: &str, names_only: bool) -> (Vec<Account>, Option<String
     let held = read_live.then(|| shape.kept.iter().map(|place| read_place(tool, place, &home)).collect::<Result<Vec<_>, _>>()).and_then(Result::ok);
     // where the tool's item could not be read without asking him, the one airband put in use last
     let live = held.as_deref().and_then(|bytes| matching_saved(tool, &shape, bytes)).or_else(|| (!files_only && !saved.is_empty()).then(|| put_in_use(tool)).flatten());
-    let accounts = saved
+    let mut accounts = saved
         .into_iter()
         .filter_map(|id| {
             let mut a = read_about(tool, &id)?;
@@ -363,6 +364,14 @@ pub(crate) fn list(tool: &str, names_only: bool) -> (Vec<Account>, Option<String
             Some(Account { live: live.as_deref() == Some(id.as_str()), id, harness: tool.to_string(), label: a.label, identity: a.identity, limits: Vec::new(), problem: None })
         })
         .collect::<Vec<_>>();
+    if !names_only && let Some(read) = super::harness(tool).and_then(|h| h.usage)
+        && let Some(account) = accounts.iter_mut().find(|a| a.live) {
+        match read(held.as_deref().unwrap_or_default()) {
+            Ok(limits) if !limits.is_empty() => account.limits = limits,
+            Err(why) => account.problem = Some(why.into()),
+            _ => account.problem = Some("No usage windows were reported.".into()),
+        }
+    }
     let note = (accounts.is_empty() && held.is_some_and(|places| places.iter().any(Option::is_some)))
         .then(|| format!("{} is signed in to an account airband has not saved: airband accounts --tool {tool} save", called(tool).0));
     (accounts, note)
