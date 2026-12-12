@@ -26,7 +26,8 @@ fn gemini_windows(data: &Value) -> Option<Vec<Limit>> {
         for bucket in buckets {
             let (Some(name), Some(left)) = (bucket["name"].as_str(), bucket["remaining_fraction"].as_f64()) else { continue };
             let window = name.strip_suffix(" Limit Remaining").unwrap_or(name);
-            windows.push(Limit { name: format!("{model} · {window}"), used: (1.0 - left).clamp(0., 1.), resets_at: bucket["reset_time"].as_str().and_then(airband_core::clock::parse_rfc3339) });
+            // a window with nothing used gives 1970-01-01 for its reset: no reset at all
+            windows.push(Limit { name: format!("{model} · {window}"), used: (1.0 - left).clamp(0., 1.), resets_at: bucket["reset_time"].as_str().and_then(airband_core::clock::parse_rfc3339).filter(|at| *at > 0) });
         }
     }
     Some(windows)
@@ -50,5 +51,7 @@ mod tests {
         let agy = gemini_windows(&data).unwrap();
         assert_eq!(agy.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Gemini Models · Weekly", "Gemini Models · Five Hour", "Claude and GPT models · Weekly"]);
         assert!((agy[0].used - 0.07).abs() < 1e-9 && agy[0].resets_at.is_some());
+        let untouched = serde_json::from_str(r#"{"command":{"data":{"groups":[{"name":"Claude and GPT models","buckets":[{"name":"Weekly Limit Remaining","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}"#).unwrap();
+        assert_eq!(gemini_windows(&untouched).unwrap()[0].resets_at, None, "1970 is no reset");
     }
 }
