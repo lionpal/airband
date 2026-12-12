@@ -83,6 +83,7 @@ internal sealed interface Asking {
     data class RenameTeam(val room: DeskRoom) : Asking
     data class RenameAgent(val agent: DeskMember) : Asking
     data class NewTeam(val agent: DeskMember) : Asking
+    data class Restart(val id: String, val question: uniffi.airband_radio.DeskRestartQuestion) : Asking
     data class End(val id: String, val callsign: String) : Asking
     data class MoveTo(val agent: DeskMember, val to: DeskComputer) : Asking
     data class GivenBack(val given: DeskGivenBack) : Asking
@@ -405,6 +406,8 @@ internal fun Ask(radio: Radio, asking: Asking, done: () -> Unit) {
             title = { Text("Rename agent") }, text = { Column { Text("Say this name to talk to it."); field() } }, containerColor = Palette.card)
         is Asking.NewTeam -> AlertDialog(done, { button("Move", Palette.ink) { radio.call("It was not moved.") { desk.moveAgent(asking.agent.id, DeskTeamPick.New(name)) } } }, dismissButton = cancel,
             title = { Text("New team") }, text = { Column { Text("${asking.agent.callsign} moves to it."); field() } }, containerColor = Palette.card)
+        is Asking.Restart -> AlertDialog(done, { button(asking.question.confirm, Color(0xFFFF453A)) { radio.call("The chat did not restart.") { desk.restartAgent(asking.id) } } }, dismissButton = cancel,
+            title = { Text(asking.question.title) }, text = asking.question.note?.let { { Text(it) } }, containerColor = Palette.card)
         is Asking.End -> AlertDialog(done, { button("End", Color(0xFFFF453A)) { radio.call("It was not ended.") { desk.endAgent(asking.id) } } }, dismissButton = cancel,
             title = { Text("End ${asking.callsign}?") }, containerColor = Palette.card)
         is Asking.MoveTo -> {

@@ -65,6 +65,7 @@ pub enum DeskMenuItem {
     Hide,
     /// Follow one he hid again.
     Show,
+    Restart,
     /// End it, asked first.
     End,
     /// Forget one he put away or hid, for good ([`Desk::remove_agents`]): it leaves the archived or hidden
@@ -174,6 +175,9 @@ pub(super) fn menu(agent: &ChatAgent, can_stop: bool, settings: Option<&AgentSet
         items.push(DeskMenuItem::Archive);
         items.push(DeskMenuItem::Hide);
     }
+    if online && agent.held && settings.is_some_and(|s| s.restarts) {
+        items.push(DeskMenuItem::Restart);
+    }
     if agent.ends && online {
         items.push(DeskMenuItem::End);
     }
@@ -209,14 +213,33 @@ pub(super) fn due(shared: &Arc<Shared>) {
     let shared = shared.clone();
     std::thread::spawn(move || {
         // a computer that does not have them (an older airband) shows none: nothing is made up
-        let got = radio.agent_settings(id.clone()).unwrap_or_else(|_| AgentSettings { history: false, agent: id.clone().into(), settings: Vec::new() });
+        let got = radio.agent_settings(id.clone()).unwrap_or_else(|_| AgentSettings { restarts: false, history: false, agent: id.clone().into(), settings: Vec::new() });
         shared.state.lock().unwrap().fetched.0.insert(id, (rev, got));
         shared.host.changed();
     });
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskRestartQuestion {
+    pub title: String,
+    pub note: Option<String>,
+    pub confirm: String,
+}
+
+fn restart_question(agent: &ChatAgent) -> DeskRestartQuestion {
+    DeskRestartQuestion {
+        title: "Restart this chat?".into(),
+        note: (agent.state == AgentState::Working).then(|| "This will interrupt the current turn.".into()),
+        confirm: "Restart".into(),
+    }
+}
+
 #[uniffi::export]
 impl Desk {
+    pub fn restart_question(&self, agent: String) -> Option<DeskRestartQuestion> {
+        self.shared.state.lock().unwrap().everyone().into_iter().find(|a| a.id == agent).map(restart_question)
+    }
+
     /// The menu opened from a hidden row without changing which chat is on screen.
     pub fn hidden_agent_menu(&self, agent: String) -> Option<DeskAgentMenu> {
         let state = self.shared.state.lock().unwrap();
@@ -333,6 +356,7 @@ mod tests {
     fn settings(changes: Changes) -> AgentSettings {
         let choice = |id: &str, widest: bool| SettingChoice { id: id.into(), name: id.into(), widest };
         AgentSettings {
+            restarts: false,
             history: false,
             agent: "a1".into(),
             settings: vec![
@@ -360,6 +384,19 @@ mod tests {
         // one whose computer is too old to rename it has no Rename
         let old = menu(&ChatAgent { renames: false, ..agent(false) }, false, None, true);
         assert!(matches!(old.items.as_slice(), [DeskMenuItem::CreateAgent, DeskMenuItem::Archive, DeskMenuItem::Hide, DeskMenuItem::End]));
+    }
+
+    #[test]
+    fn restart_requires_an_online_resumable_chat() {
+        let live = agent(false);
+        let settings = AgentSettings { restarts: true, ..settings(Changes::Live) };
+        let offers = |a, online| menu(a, false, Some(&settings), online).items.contains(&DeskMenuItem::Restart);
+        assert!(offers(&live, true));
+        assert!(!offers(&live, false));
+        assert!(!offers(&ChatAgent { held: false, ..live.clone() }, true));
+        assert!(!offers(&agent(true), true));
+        assert!(restart_question(&live).note.is_some());
+        assert!(restart_question(&ChatAgent { state: AgentState::Idle, ..live }).note.is_none());
     }
 
     #[test]

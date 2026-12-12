@@ -121,6 +121,9 @@ pub struct SettingsQuery {
 /// `GET settings`'s answer, and `PUT settings`'s: an agent's settings, in the order of their roles.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentSettings {
+    /// Its tower can restart this chat with the same native session.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restarts: bool,
     /// Its tower can continue this session after a selected reply.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub history: bool,

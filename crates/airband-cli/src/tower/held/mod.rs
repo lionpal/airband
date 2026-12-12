@@ -345,16 +345,19 @@ pub(super) fn a_team_can_hold(inner: &Inner, cwd: &str) -> bool {
     inner.team_at(cwd).is_some() || inner.name_for_folder(cwd).is_some()
 }
 
+pub(super) fn restartable(inner: &Inner, id: &str) -> Option<Kept> {
+    let target = inner.find(id)?;
+    inner.kept_held(id).filter(|k| k.session.is_some()
+        && target.agent.deliver == Some(Deliver::Held) && !being_taken_over(inner, id))
+}
+
 /// Replace one holder and resume the saved native conversation.
 pub(super) async fn restart(app: &Arc<App>, id: &str) -> Result<(), String> {
     let lock = app.reviving.one_at_a_time(id);
     let _one = lock.lock().await;
     let kept = {
         let inner = app.read();
-        let target = inner.find(id).ok_or_else(|| Say::NotRunning.said())?;
-        inner.kept_held(id).filter(|k| k.back.is_none() && k.session.is_some()
-            && target.agent.deliver == Some(Deliver::Held) && !being_taken_over(&inner, id))
-            .ok_or("This chat cannot be resumed.")?
+        restartable(&inner, id).ok_or("This chat cannot be resumed.")?
     };
     tell_holder(&kept, crate::hold::Tell::End).await?;
     let until = Instant::now() + Duration::from_secs(15);

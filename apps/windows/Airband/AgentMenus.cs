@@ -133,6 +133,9 @@ sealed class AgentActions(Radio radio, Func<XamlRoot> root)
                 case DeskMenuItem.Remove:
                     menu.Items.Add(Item("Remove", "\uE74D", () => radio.Remove(id)));
                     break;
+                case DeskMenuItem.Restart:
+                    menu.Items.Add(Item("Restart chat", "\uE72C", () => Restart(id)));
+                    break;
                 case DeskMenuItem.End:
                     menu.Items.Add(Item(W.End, "", () => End(id, Agent()?.Callsign ?? radio.View?.Hidden.FirstOrDefault(a => a.Id == id)?.Callsign ?? id)));
                     break;
@@ -286,6 +289,14 @@ sealed class AgentActions(Radio radio, Func<XamlRoot> root)
     async void MoveToNewTeam(DeskMember agent)
     {
         if (await AskName(W.NewTeam, AirbandRadioMethods.AgentNamed(agent.Callsign).MovesToIt, "", W.MoveYes) is { } typed) radio.MoveAgent(agent.Id, new DeskTeamPick.New(typed));
+    }
+
+    async void Restart(string id)
+    {
+        if (radio.Desk.RestartQuestion(id) is not { } question) return;
+        var dialog = new ContentDialog { Title = question.Title, PrimaryButtonText = question.Confirm, CloseButtonText = W.Cancel, DefaultButton = ContentDialogButton.Close };
+        if (question.Note is { } note) dialog.Content = Line(note);
+        if (await Show(dialog) == ContentDialogResult.Primary) radio.Restart(id);
     }
 
     async void End(string id, string callsign)
