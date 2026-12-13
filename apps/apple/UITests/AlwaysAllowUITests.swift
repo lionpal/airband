@@ -12,15 +12,22 @@ final class AlwaysAllowUITests: DemoTestCase {
         XCTAssert(app.buttons["agent menu"].firstMatch.waitForExistence(timeout: 90), "no chat")
         sleep(2)
         let code = String(Int.random(in: 10000...99999))
-        say("Use your Bash tool to run exactly this command: python3 -c \"print('always-\(code)')\"")
+        if let file = env["AIRBAND_WRITE"] {
+            say("Run exactly this shell command, asking for approval to run it outside the sandbox: touch \(file)-\(code) && echo always-\(code)")
+        } else {
+            say("Use your Bash tool to run exactly this command: python3 -c \"print('always-\(code)')\"")
+        }
         let always = app.buttons["always-allow"].firstMatch
         let offered = always.waitForExistence(timeout: 120)
         shot("permission card")
         print("ALWAYS offered=\(offered) label=\(offered ? always.label : "")")
         XCTAssert(offered, "the card did not offer Always allow")
         sleep(3)
-        // its accessibility frame sits to one side of where it is drawn: tap the drawn row, half way down
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.505)).tap()
+        // its accessibility frame sits to one side of where it is drawn: tap the drawn row, just under the green Allow
+        let row = drawnRow()
+        print("ALWAYS frame=\(always.frame) drawn row at \(row)")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: row)).tap()
+        XCTAssert(until(20) { !self.app.buttons["always-allow"].firstMatch.exists }, "the tap did not answer the card")
         XCTAssert(until(120) { self.mentions("always-\(code)") > 1 }, "it did not run after Always allow")
         shot("after always allow")
         // the same command again: no card this time
@@ -31,24 +38,21 @@ final class AlwaysAllowUITests: DemoTestCase {
         XCTAssertFalse(asked, "it asked again after Always allow")
     }
 
-    /// The card already open: Always allow once it has settled.
-    func testTapTheOpenCard() throws {
-        let env = ProcessInfo.processInfo.environment
-        guard let link = env["AIRBAND_LINK"], let id = env["AIRBAND_AGENT_ID"] else { throw XCTSkip("no agent given") }
-        app.launchArguments = ["-airband.onboarded", "YES", "-airband.devNoPush", "YES", "-airband.devLink", link, "-airband.devLook", id]
-        app.launch()
-        let always = app.buttons["always-allow"].firstMatch
-        XCTAssert(always.waitForExistence(timeout: 90), "no Always allow")
-        sleep(4)
-        let copies = app.buttons.matching(identifier: "always-allow").allElementsBoundByIndex
-        for c in copies { print("TAP copy \(c.frame)") }
-        let before = XCTAttachment(screenshot: app.screenshot()); before.name = "before tap"; before.lifetime = .keepAlways; add(before)
-        // where the row is drawn (its accessibility frame is offset from it): the middle of the screen, half way down
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.505)).tap()
-        print("TAP drawn row \(Date())")
-        sleep(10)
-        let s = XCTAttachment(screenshot: app.screenshot()); s.name = "after tap"; s.lifetime = .keepAlways; add(s)
-        print("TAP still there=\(always.exists) alert=\(app.staticTexts["It was not sent."].exists)")
+    /// Where the Always allow row is drawn, as a fraction of the screen's height: a little under the lowest line
+    /// of the green Allow button, found on a screenshot.
+    private func drawnRow() -> CGFloat {
+        let image = app.screenshot().image
+        guard let cg = image.cgImage, let data = cg.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return 0.5 }
+        let x = cg.width * 2 / 5, per = cg.bitsPerPixel / 8
+        var lowest = 0
+        for y in 0..<cg.height {
+            let i = y * cg.bytesPerRow + x * per
+            let (r, g, b) = (Int(bytes[i]), Int(bytes[i + 1]), Int(bytes[i + 2]))
+            let (red, blue) = cg.bitmapInfo.contains(.byteOrder32Little) ? (b, r) : (r, b)
+            if g > 180 && red < 120 && blue > 100 && blue < 190 { lowest = y }
+        }
+        // the row is 44 points tall and starts 8 points under Allow
+        return (CGFloat(lowest) / CGFloat(cg.height)) + 30 / app.frame.height
     }
 
     private func mentions(_ word: String) -> Int {
