@@ -28,8 +28,7 @@ impl Recorded {
             let reply = e.agent.as_deref() == Some(id)
                 && e.agents_own_words()
                 && !e.background
-                && !e.answers_peer
-                && e.peer.is_none();
+                && e.exchange().is_none();
             (mine || reply).then_some((&e.id, mine, &e.full))
         });
         let mut bytes = 0;

@@ -1,6 +1,15 @@
 //! The chat log's lines: what a line holds, how one is written down and changed, and how a radio is shown it.
 use super::*;
 
+/// Why a line is part of an exchange between agents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PeerTurn {
+    /// A message to another agent, including the answer to its task.
+    Between,
+    /// The agent asked for help on its own turn and has heard back. Its next words go to no other agent.
+    AfterReply,
+}
+
 /// What the judge is given to read: one thing an agent said, as it stands in the log.
 #[derive(Clone)]
 pub(super) struct Item {
@@ -15,10 +24,7 @@ pub(super) struct Item {
     /// It is the first thing the agent said after his words reached it: its answer to them
     /// ([`Inner::answers_him`]), told from the log's order. It is never routine.
     pub(super) answers: bool,
-    /// It is a message between agents on two of his computers (`Entry::peer`): for him to follow in passing,
-    /// never to answer, so it is only ever summed up as a note (`Kind::Fyi`), and as written it is marked as
-    /// read by no model (`Kind::Unjudged`), never as the note its line was recorded as.
-    pub(super) peer: bool,
+    pub(super) peer: Option<PeerTurn>,
 }
 /// What a message of his is shown as coming from. Only a label: whether a message is his is `Entry::his`.
 pub(super) const HIM: &str = "you";
@@ -121,12 +127,9 @@ pub(super) struct Entry {
     /// It is the card that asks him to let one secret file go to another agent: what it names, typed.
     #[serde(default, skip)]
     pub(super) secret_send: Option<airband_core::peer::files::SecretSend>,
-    /// Its agent's own words that ended a turn answering an agent on another of his computers: they go back to
-    /// that agent as its answer ([`super::peers::turn_ended`]). Between agents, so a note to him, never a
-    /// question of his to answer or a line his words can be read as answering. Kept only while the tower runs,
-    /// as `peer` is; what the judge made of it (a note) is kept.
+    /// What started this turn. Like the thread, kept only while the tower runs. Its verdict is kept.
     #[serde(default, skip)]
-    pub(super) answers_peer: bool,
+    pub(super) peer_turn: Option<PeerTurn>,
 }
 /// Where a line stands, as the `waiting` column keeps it.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -144,6 +147,10 @@ pub(super) enum Held {
     TurnedAway,
 }
 impl Entry {
+    pub(super) fn exchange(&self) -> Option<PeerTurn> {
+        if self.peer.is_some() { Some(PeerTurn::Between) } else { self.peer_turn }
+    }
+
     /// Something this agent said that was worth his attention (not a passing note).
     pub(super) fn worth_from(&self, agent_id: &str) -> bool {
         self.agent.as_deref() == Some(agent_id) && self.kind != Some(Kind::Fyi)
@@ -264,7 +271,20 @@ impl Inner {
 
     /// What the judge reads of a line.
     pub(super) fn item(&self, e: &Entry) -> Item {
-        Item { asked: e.agent.as_deref().and_then(|a| self.last_instruction(a)), answers: self.answers_him(&e.id), notice: e.notice, full: e.said_whole(), kind: e.kind, say: e.short.clone(), peer: e.peer.is_some() || e.answers_peer }
+        let peer = e.exchange();
+        let asked = e.agent.as_deref().and_then(|agent| {
+            // A later instruction, or one still queued, cannot be what the agent just finished.
+            if peer == Some(PeerTurn::AfterReply) {
+                let at = self.log.iter().position(|l| l.id == e.id)?;
+                self.log[..at].iter().rev()
+                    .find(|l| l.held.is_none() && l.to_agents.iter().any(|a| a == agent))
+                    .filter(|l| l.his)
+                    .map(|l| l.full.clone())
+            } else {
+                self.last_instruction(agent)
+            }
+        });
+        Item { asked, answers: peer.is_none() && self.answers_him(&e.id), notice: e.notice, full: e.said_whole(), kind: e.kind, say: e.short.clone(), peer }
     }
     /// The agent has taken in what was delivered under `receipt`: the lines that delivery carried are marked read,
     /// and a tool that had yet to say whether it lets it in has.
@@ -373,23 +393,29 @@ impl Inner {
         // His question is never left unanswered on his screen: what the agent said back to him is at least a
         // report, whatever the model made of it (a "yes, still at it" reads as routine on its own). The chat and
         // the feed leave routine lines out.
-        // Words that answered another computer's agent are a note, whatever was made of them: even one that
-        // could not be read stays one, never a question of his.
-        let between = self.log.iter().any(|e| e.id == id && e.answers_peer);
-        let kind = if between { Kind::Fyi } else if j.kind == Kind::Fyi && self.answers_him(id) { Kind::Report } else { j.kind };
-        if let Some(e) = self.log.iter_mut().find(|e| e.id == id) {
-            e.kind = Some(kind);
-            e.short = Some(airband_core::redact::redact(&j.say));
-            e.more = j.cut;
-            e.whole = j.whole;
-            e.options = j.options.clone();
-            e.recommended = j.recommended;
-            e.read = j.read.clone();
-            e.background = j.background;
-            e.own_session = j.own_session;
-            self.touch(id);
-        }
-        // not worth his ears: it stays in the chat, dimmed, and is not read out
+        let answers = j.kind == Kind::Fyi && self.answers_him(id);
+        let Some(e) = self.log.iter_mut().find(|e| e.id == id) else { return };
+        let kind = match e.peer_turn {
+            // Once it has reported back to him, keep the result in his conversation.
+            Some(PeerTurn::AfterReply) if j.kind == Kind::Report => {
+                e.peer_turn = None;
+                Kind::Report
+            }
+            Some(_) => Kind::Fyi,
+            None if answers => Kind::Report,
+            None => j.kind,
+        };
+        e.kind = Some(kind);
+        e.short = Some(airband_core::redact::redact(&j.say));
+        e.more = j.cut;
+        e.whole = j.whole;
+        e.options = j.options.clone();
+        e.recommended = j.recommended;
+        e.read = j.read.clone();
+        e.background = j.background;
+        e.own_session = j.own_session;
+        self.touch(id);
+        // A quiet note goes in the live panel and is not read out.
         if kind == Kind::Fyi && self.log.iter().any(|e| e.id == id && e.aloud.unheard()) {
             self.set_aloud(id, Aloud::dropped(Dropped::Routine));
         }

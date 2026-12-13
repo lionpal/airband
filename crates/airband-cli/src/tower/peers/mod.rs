@@ -614,13 +614,16 @@ pub(in crate::tower) struct ToolsTold {
     said: Vec<String>,
 }
 
-/// The words that end this agent's turn now go to an agent on another computer as its answer: a message from
-/// there that it has is still being worked on, which is what [`turn_ended`] answers with them.
-pub(super) fn answering(app: &App, agent: &str) -> bool {
-    settle_replies(app);
-    // a peer's request it is working on, or a turn a peer's message started: an answer to one of its own
-    // messages among them, whose words are for that agent and never a question of his
-    app.peers.look(|st| st.turns.contains_key(agent) || st.inbound.values().any(|t| t.agent.as_deref() == Some(agent) && t.state == TaskState::Working))
+/// A task still being worked on takes the answer. At hop zero the agent got an answer to its own
+/// request instead: it may now have a result for the user. A nested exchange stays between agents.
+pub(super) fn answering(app: &App, agent: &str) -> Option<PeerTurn> {
+    settle_receipts(app);
+    app.peers.look(|st| {
+        if st.inbound.values().any(|t| t.agent.as_deref() == Some(agent) && t.state == TaskState::Working) {
+            return Some(PeerTurn::Between);
+        }
+        st.turns.get(agent).map(|turn| if turn.hop == 0 { PeerTurn::AfterReply } else { PeerTurn::Between })
+    })
 }
 
 /// The answers to agents' own messages whose tools have said by now whether they let them in: one let in starts

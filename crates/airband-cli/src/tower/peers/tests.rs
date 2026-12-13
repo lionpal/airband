@@ -250,11 +250,11 @@ async fn an_agents_answer_to_another_computers_agent_is_a_note_never_a_question_
     let (app, ways) = tower("peer-answer-note");
     agent(&app, "a2", "/w/airband");
     let t = sent_task(&app, send("airband", 1, "Can you run the Windows build?", "th1")).await;
-    until(|| !crate::lock::held(&ways.0).is_empty() && answering(&app, "a2")).await;
+    until(|| !crate::lock::held(&ways.0).is_empty() && answering(&app, "a2") == Some(PeerTurn::Between)).await;
     let a2 = app.read().find("a2").unwrap().agent.clone();
     let said = |id: &str, text: &str| AgentEvent { id: id.into(), ..AgentEvent::new(a2.clone(), Event::Said { text: text.into(), kind: Some(Attention::NeedsYou), turn: None }) };
     crate::tower::intake::take(&app, said("e1", "Build passed. Want me to publish it?")).unwrap();
-    let line = |words: &str| app.read().log.iter().find(|e| e.full == words).map(|e| (e.kind, e.answers_peer, e.id.clone())).unwrap();
+    let line = |words: &str| app.read().log.iter().find(|e| e.full == words).map(|e| (e.kind, e.peer_turn.is_some(), e.id.clone())).unwrap();
     let (kind, between, id) = line("Build passed. Want me to publish it?");
     assert_eq!((kind, between), (Some(Kind::Fyi), true));
     assert!(!app.read().open_ids().contains(&id), "not a question of his");
@@ -264,7 +264,7 @@ async fn an_agents_answer_to_another_computers_agent_is_a_note_never_a_question_
     assert_eq!(line("Build passed. Want me to publish it?").0, Some(Kind::Fyi));
     {
         let inner = app.read();
-        assert!(inner.item(inner.entry(&id).unwrap()).peer, "the judge is told it is between agents");
+        assert_eq!(inner.item(inner.entry(&id).unwrap()).peer, Some(PeerTurn::Between));
     }
     // the task is answered with them
     let (_, body) = inbound::answer(&app, &pair(), &call(Method::Post, "/v1/peer/a2a", serde_json::to_value(a2a::Request::new("r2", a2a::Call::GetTask(a2a::GetTaskRequest { id: t.id.clone(), history_length: None }))).unwrap())).await;
@@ -287,17 +287,72 @@ async fn words_after_an_answer_let_in_later_are_a_note_between_agents() {
     // the answer to its own message went to its tool, which will say later whether it lets it in
     app.change().hand("r1", "a1", "airband workflow".into(), &[]);
     app.peers.with(|st| st.replies.insert("r1".into(), ("a1".into(), Turn::back(1, "th1"))));
-    assert!(!answering(&app, "a1"), "not the peer's while its tool has not let it in");
+    assert!(answering(&app, "a1").is_none(), "not the peer's while its tool has not let it in");
     app.change().came("r1", Came::Delivered);
-    assert!(answering(&app, "a1"), "let in: the turn is the peer's");
+    assert_eq!(answering(&app, "a1"), Some(PeerTurn::AfterReply));
     let a1 = app.read().find("a1").unwrap().agent.clone();
     let said = |id: &str, text: &str| AgentEvent { id: id.into(), ..AgentEvent::new(a1.clone(), Event::Said { text: text.into(), kind: Some(Attention::NeedsYou), turn: None }) };
     crate::tower::intake::take(&app, said("e1", "When 0.9.38 is on main, tell me the field's name.")).unwrap();
-    let line = |words: &str| app.read().log.iter().find(|e| e.full == words).map(|e| (e.kind, e.answers_peer)).unwrap();
+    let line = |words: &str| app.read().log.iter().find(|e| e.full == words).map(|e| (e.kind, e.peer_turn.is_some())).unwrap();
     assert_eq!(line("When 0.9.38 is on main, tell me the field's name."), (Some(Kind::Fyi), true));
     // its next turn is its own: a line to him
     crate::tower::intake::take(&app, said("e2", "Should I tag 0.9.38?")).unwrap();
     assert_eq!(line("Should I tag 0.9.38?"), (Some(Kind::NeedsYou), false));
+}
+
+/// What the original agent did with the answer can be a result for the user. An answer it
+/// passes on, a question to its teammate and a turn spent waiting all stay quiet.
+#[tokio::test]
+async fn after_a_reply_only_a_result_for_his_task_reaches_the_chat() {
+    use airband_core::agent::{AgentEvent, Event};
+    use crate::tower::edges::models::FakeModel;
+    let (app, _ways) = tower("peer-result");
+    agent(&app, "lead", "/w/shop");
+    let s = app.read().find("lead").unwrap().clone();
+    let ask = |id: &str, text: &str| app.change().record(Entry::his(id.into(), std::slice::from_ref(&s), text.into()));
+    let say = |hop: u8, text: &str| {
+        app.peers.with(|st| st.turns.insert("lead".into(), Turn::back(hop, "thread")));
+        crate::tower::intake::take(&app, AgentEvent::new(s.agent.clone(), Event::Said { text: text.into(), kind: None, turn: None })).unwrap();
+        app.read().log.last().unwrap().id.clone()
+    };
+    let item = |id: &str| {
+        let inner = app.read();
+        inner.item(inner.entry(id).unwrap())
+    };
+    let report = r#"{"kind":"report","say":"The backup was verified and the first shop is live."}"#;
+    let result = "I took over the shops, verified the backup and published the first one.";
+    let unasked = say(1, result);
+    ask("h1", "Take over the shops and publish the first one.");
+    assert!(item(&unasked).asked.is_none(), "a later request cannot make old news a result");
+    for (id, verdict) in [
+        (unasked, Ok(report)),
+        (say(2, result), Ok(report)),
+        (say(1, "Thanks, got it."), Ok(r#"{"kind":"fyi","say":"Got it."}"#)),
+        (say(1, "Tell me when the build lands."), Ok(r#"{"kind":"needs-you","say":"Ready?","options":["Yes","No"]}"#)),
+        (say(1, "Waiting for the upload."), Ok(r#"{"kind":"report","say":"Uploading.","background":true}"#)),
+        (say(1, "Still here."), Err("no model")),
+    ] {
+        let line = item(&id);
+        let j = judge::summarize_by(&FakeModel::answers(verdict), &app.cfg(), &line).await.unwrap_or_else(|| judge::Judged::unread(&line));
+        app.change().fill(&id, &j);
+        let inner = app.read();
+        let m = inner.message(inner.entry(&id).unwrap());
+        assert_eq!(m.kind, Some(Kind::Fyi), "{}", line.full);
+        assert!(!m.news && m.options.is_empty() && !inner.open_ids().contains(&id));
+    }
+    let id = say(1, result);
+    ask("h2", "What about the next shop?");
+    let line = item(&id);
+    assert_eq!(line.peer, Some(PeerTurn::AfterReply));
+    assert_eq!(line.asked.as_deref(), Some("Take over the shops and publish the first one."));
+    let model = FakeModel::answers(Ok(report));
+    let j = judge::summarize_by(&model, &app.cfg(), &line).await.unwrap();
+    assert!(crate::lock::held(&model.heard)[0].contains("Another agent replied to this agent."));
+    app.change().fill(&id, &j);
+    let inner = app.read();
+    let e = inner.entry(&id).unwrap();
+    assert_eq!(inner.message(e).kind, Some(Kind::Report));
+    assert!(e.exchange().is_none() && !inner.open_ids().contains(&id));
 }
 
 /// Waits up to 20 s: a test that starts a real process can take seconds when every test runs at once.
@@ -611,7 +666,7 @@ async fn a_message_between_agents_is_a_quiet_note_still_to_be_summed_up() {
     let inner = app.read();
     let e = inner.entry("m-out").unwrap();
     assert_eq!((e.kind, e.short.as_deref(), e.aloud.clone(), e.agent.as_deref()), (Some(Kind::Fyi), None, Aloud::No, None), "a note, read by nobody aloud and waking nobody");
-    assert!(inner.item(e).peer, "summed up as a message between agents");
+    assert_eq!(inner.item(e).peer, Some(PeerTurn::Between));
     let m = inner.message(e);
     assert!(m.long && m.text.chars().count() < long.chars().count() && !m.news, "folded until summed up");
 }

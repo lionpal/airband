@@ -99,7 +99,7 @@ impl Judged {
     /// the words: it is marked as read by no model unless its harness said what it is.
     pub(super) fn unread(item: &Item) -> Judged {
         // a message between agents was recorded as a note, which says nothing of whether a model read it
-        let kind = if item.peer { Kind::Unjudged } else { item.kind.unwrap_or(Kind::Unjudged) };
+        let kind = if item.peer.is_some() { Kind::Unjudged } else { item.kind.unwrap_or(Kind::Unjudged) };
         Judged::as_written(item, kind)
     }
 }
@@ -244,7 +244,8 @@ fn reading(cfg: &Config, item: &Item) -> String {
          waiting on something other than the user (its own tests, a build, another agent, a service): that is not \
          \"needs-you\" however the agent words it.\n\
          - \"report\": it finished a piece of work, or found or decided something the user would want to know: a \
-         result, a choice the user might disagree with, something it left undone.\n\
+         result, a choice the user might disagree with, something it left undone. A concrete result for the user \
+         still counts when it starts with an acknowledgement or other work continues.\n\
          - \"stalled\": it has stopped part way. It says what it will do next (\"Next I will…\", \"I'll now…\"), \
          or that it is starting or carrying on, but this is where it stopped: the work is not finished and it \
          asks the user nothing. Remember that it wrote this as it stopped, so nothing it says it is about to do is being done. \
@@ -296,8 +297,12 @@ fn reading(cfg: &Config, item: &Item) -> String {
          at work. Otherwise false.\n\n\
          {REPLY_WITH} \
          {{\"kind\":{kinds},\"say\":\"...\",\"options\":[],\"recommended\":null,\"read\":null,\"background\":false,\"answer_in\":{places},\"as_written\":false}}\n\n\
-         {between}{asked}<message>\n{msg}\n</message>",
-        between = if item.peer { BETWEEN_AGENTS } else { "" },
+         {asked}{between}<message>\n{msg}\n</message>",
+        between = match item.peer {
+            Some(PeerTurn::AfterReply) => AFTER_REPLY,
+            Some(PeerTurn::Between) => BETWEEN_AGENTS,
+            None => "",
+        },
         asked = item.asked.as_deref().map(|a| asked_block(a, item.answers)).unwrap_or_default(),
         kinds = Verdict::words().iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(" or "),
         places = AnswerIn::words().iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(" or "),
@@ -310,6 +315,11 @@ fn reading(cfg: &Config, item: &Item) -> String {
 /// in passing, and \"say\" sums it up for him.
 const BETWEEN_AGENTS: &str = "The message below is not to the user: one coding agent sent it to another, on another of the \
      user's computers, and the user only follows it in passing. \"say\" tells the user in brief what it says.\n\n";
+
+/// The agent that asked for help is speaking again. It may have finished work for the user.
+const AFTER_REPLY: &str = "Another agent replied to this agent. Use \"report\" only if this agent now reports a new, \
+     concrete result of work the user asked it to do. Acknowledging or repeating the other agent's news, \
+     coordinating the next steps, or asking that agent a question is \"fyi\".\n\n";
 
 /// What the model is shown of the last thing he told the agent. When the message is the agent's first word
 /// since (`answers`, told from the log's order), it is its answer to him: the line he is given answers what he
@@ -331,10 +341,12 @@ fn judged(item: &Item, o: Answer) -> Judged {
     // here from the look of the text. Anything longer is cut down, because a card he has to read
     // through is the thing this exists to spare him.
     let say = if o.as_written { spoken(&item.full) } else { spoken(&o.say) };
-    // A message between agents is never his to answer and never reads aloud: a note, whatever the model
-    // called it, with nothing to pick and nothing more to offer than all of it, which his phone opens anyway.
-    if item.peer {
-        return Judged { kind: Kind::Fyi, say, cut: !o.as_written || !airband_core::prose::plain_is_whole(&item.full), options: Vec::new(), recommended: None, read: None, background: false, own_session: false, whole: o.as_written };
+    // Only the original asker can report a result to him after hearing back. Neither end of
+    // the exchange can put a question to him this way, whatever the model made of it.
+    if let Some(peer) = item.peer {
+        let result = peer == PeerTurn::AfterReply && item.asked.is_some() && judged == Kind::Report && !o.background;
+        let kind = if result { Kind::Report } else { Kind::Fyi };
+        return Judged { kind, say, cut: !o.as_written || !airband_core::prose::plain_is_whole(&item.full), options: Vec::new(), recommended: None, read: None, background: false, own_session: false, whole: o.as_written };
     }
     // a harness that knows its agent is blocked outranks the judge
     let kind = item.kind.unwrap_or(judged);
@@ -460,7 +472,7 @@ pub(super) async fn detail_by(app: &Arc<App>, model: &dyn Model, id: &str) -> Op
     if let Some(d) = entry.detail {
         return Some(d);
     }
-    let item = Item { notice: false, full: entry.full.clone(), kind: entry.kind, say: entry.short.clone(), asked: None, answers: false, peer: entry.peer.is_some() || entry.answers_peer };
+    let item = Item { notice: false, full: entry.full.clone(), kind: entry.kind, say: entry.short.clone(), asked: None, answers: false, peer: entry.exchange() };
     match detail(model, &item).await {
         Ok(d) => {
             let mut inner = app.change();
@@ -523,7 +535,7 @@ mod tests {
 
     #[tokio::test]
     async fn his_own_words_reach_the_model_and_the_answer_is_read_as_before() {
-        let item = Item { notice: false, full: "I fixed the bug and pushed 4f2a1c.".into(), kind: None, say: None, asked: None, answers: false, peer: false };
+        let item = Item { notice: false, full: "I fixed the bug and pushed 4f2a1c.".into(), kind: None, say: None, asked: None, answers: false, peer: None };
         let answer = r#"{"say":"Sir, the bug is fixed and pushed.","kind":"report","options":[],"recommended":null,"read":null,"background":false,"answer_in":"here","as_written":false}"#;
         let usual = crate::tower::http::tests::app("brief-usual").cfg().as_ref().clone();
         let his = Config { summary_brief: Some("Always call me sir. One sentence.".into()), ..usual.clone() };
@@ -546,7 +558,7 @@ mod tests {
     /// what is read back. "unjudged" says no model read it, so no model may answer with it.
     #[tokio::test]
     async fn a_model_that_calls_a_message_unjudged_gave_no_verdict() {
-        let item = Item { notice: false, full: "Done.".into(), kind: None, say: None, asked: None, answers: false, peer: false };
+        let item = Item { notice: false, full: "Done.".into(), kind: None, say: None, asked: None, answers: false, peer: None };
         let cfg = crate::tower::http::tests::app("unjudged").cfg().as_ref().clone();
         let answer = |kind: &str| format!(r#"{{"say":"Done.","kind":"{kind}","options":[],"recommended":null,"read":null,"background":false,"answer_in":"here","as_written":true}}"#);
         assert!(summarize_by(&FakeModel::answers(Ok(&answer("unjudged"))), &cfg, &item).await.is_none());
@@ -560,7 +572,7 @@ mod tests {
     #[tokio::test]
     async fn an_agents_reply_to_him_is_read_as_its_answer_and_is_never_routine() {
         let cfg = crate::tower::http::tests::app("answers").cfg().as_ref().clone();
-        let asked = Item { notice: false, full: "Yes, still on the importer: two of five tables done.".into(), kind: None, say: None, asked: Some("are you still working?".into()), answers: false, peer: false };
+        let asked = Item { notice: false, full: "Yes, still on the importer: two of five tables done.".into(), kind: None, say: None, asked: Some("are you still working?".into()), answers: false, peer: None };
         let reply = Item { answers: true, ..asked.clone() };
         let (before, after) = (reading(&cfg, &asked), reading(&cfg, &reply));
         assert!(after.contains("<asked>\nare you still working?\n</asked>") && after.contains("is its reply"));
@@ -580,7 +592,7 @@ mod tests {
 
     #[test]
     fn the_answer_the_model_recommended_stays_marked_when_an_answer_before_it_is_dropped() {
-        let item = Item { notice: false, full: "Which?".into(), kind: Some(Kind::NeedsYou), say: None, asked: None, answers: false, peer: false };
+        let item = Item { notice: false, full: "Which?".into(), kind: Some(Kind::NeedsYou), say: None, asked: None, answers: false, peer: None };
         let answer = Answer { kind: Verdict::NeedsYou, say: "Which one?".into(), options: vec!["".into(), "Ship it".into(), "Wait".into()], recommended: Some(2), read: None, background: false, answer_in: AnswerIn::Here, as_written: false };
         let j = judged(&item, answer);
         assert_eq!(j.options, vec!["Ship it".to_string(), "Wait".to_string()]);
@@ -603,7 +615,7 @@ mod tests {
     /// places are listed once: in the question, in the shape, and in what is read back.
     #[test]
     fn a_question_passed_on_from_another_agents_session_is_answered_here() {
-        let item = Item { notice: false, full: "The PC agent needs your yes in its own session.".into(), kind: None, say: None, asked: None, answers: false, peer: false };
+        let item = Item { notice: false, full: "The PC agent needs your yes in its own session.".into(), kind: None, say: None, asked: None, answers: false, peer: None };
         let answer = |answer_in: AnswerIn| Answer { kind: Verdict::NeedsYou, say: "The PC agent needs your yes.".into(), options: vec!["Yes".into(), "No".into()], recommended: None, read: None, background: false, answer_in, as_written: false };
         for here in [AnswerIn::Here, AnswerIn::AnotherAgent] {
             let j = judged(&item, answer(here));
@@ -627,7 +639,7 @@ mod tests {
     /// out how it was laid out: paragraphs, a list, code, a link.
     #[test]
     fn a_message_as_written_has_more_to_it_when_its_one_line_leaves_out_its_layout() {
-        let item = |full: &str| Item { notice: false, full: full.into(), kind: None, say: None, asked: None, answers: false, peer: false };
+        let item = |full: &str| Item { notice: false, full: full.into(), kind: None, say: None, asked: None, answers: false, peer: None };
         assert!(!Judged::unread(&item("The deploy is done.")).cut);
         let laid_out = Judged::unread(&item("Still waiting on you:\n\n1. Should I push feat/windows-app?\n2. Can you sign the build?"));
         assert_eq!((laid_out.kind, laid_out.cut, laid_out.say.as_str()), (Kind::Unjudged, true, "Still waiting on you: Should I push feat/windows-app? Can you sign the build?"));
@@ -639,7 +651,7 @@ mod tests {
     /// a message no model read is not either.
     #[test]
     fn a_message_is_given_whole_only_by_the_models_verdict() {
-        let item = Item { notice: false, full: "Done:\n- the importer\n- the notes".into(), kind: None, say: None, asked: None, answers: false, peer: false };
+        let item = Item { notice: false, full: "Done:\n- the importer\n- the notes".into(), kind: None, say: None, asked: None, answers: false, peer: None };
         let answer = |as_written: bool| Answer { kind: Verdict::Report, say: "The importer and the notes are done.".into(), options: Vec::new(), recommended: None, read: None, background: false, answer_in: AnswerIn::Here, as_written };
         assert!(judged(&item, answer(true)).whole);
         assert!(!judged(&item, answer(false)).whole);

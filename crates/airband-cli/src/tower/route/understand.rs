@@ -257,7 +257,7 @@ const RECENT_LINES: usize = 8;
 /// A line one agent wrote another, on two of his computers: the message itself, or an agent's own words that
 /// answered one. Never one of his to answer, so never what his words are read against.
 fn between_agents(e: &Entry) -> bool {
-    e.peer.is_some() || e.answers_peer
+    e.exchange().is_some()
 }
 
 /// This computer's last lines in the room (or everyone's), oldest first, for a radio that did not send its own:

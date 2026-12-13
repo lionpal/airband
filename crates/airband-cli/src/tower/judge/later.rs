@@ -67,7 +67,7 @@ async fn judge_one(app: &Arc<App>, model: &dyn Model, cfg: &Config, id: &str, it
     let summary = summarize_by(model, cfg, item);
     tokio::pin!(summary);
     // a message between agents wakes nobody, so nothing waits on its summary but its own line
-    let first = if app.push.any() && !item.peer { tokio::time::timeout(NOTICE_DEADLINE, summary.as_mut()).await.ok() } else { Some(summary.as_mut().await) };
+    let first = if app.push.any() && item.peer.is_none() { tokio::time::timeout(NOTICE_DEADLINE, summary.as_mut()).await.ok() } else { Some(summary.as_mut().await) };
     if let Some(j) = first {
         let mut inner = app.change();
         inner.fill(id, &j.unwrap_or_else(|| Judged::unread(item)));
@@ -321,7 +321,7 @@ mod tests {
     async fn a_message_between_agents_is_summed_up_as_a_note_that_folds_and_wakes_nobody() {
         let (app, keys) = between_agents("peer-summed");
         let item = peer_item(&app);
-        assert!(item.peer, "the judge is told it is between agents");
+        assert_eq!(item.peer, Some(PeerTurn::Between));
         // however long the summary takes, and whatever the model calls it, it is a note
         let asks = r#"{"say":"The importer is merged and its tests pass.","kind":"needs-you","options":["Yes","No"],"recommended":0,"read":"the commit list","background":false,"answer_in":"here","as_written":false}"#;
         let model = FakeModel::answers(Ok(asks)).taking(Duration::from_secs(60));

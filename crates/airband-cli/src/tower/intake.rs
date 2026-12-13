@@ -234,7 +234,7 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
     }
     // words that end a turn answering another computer's agent are its answer there: asked before the state is
     // held, as the peers' state is never taken inside it
-    let to_peer = matches!(ev.event, Event::Said { .. }) && super::peers::answering(app, &ev.agent.id);
+    let peer_turn = if matches!(ev.event, Event::Said { .. }) { peers::answering(app, &ev.agent.id) } else { None };
     let mut inner = app.change();
     let id = ev.agent.id.clone();
     if let Some((told, with, upto)) = typed {
@@ -340,13 +340,13 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
             if !with.is_empty() {
                 log(format!("{logged}: {} with what it says next", if with.len() == 1 { "1 picture".to_string() } else { format!("{} pictures", with.len()) }));
             }
-            // an answer to another agent is a note between agents from the start, never a question of his
-            let kind = if to_peer { Some(Kind::Fyi) } else { kind.map(Into::into) };
+            // Quiet from the start. After a reply, only a result for him can make it a report.
+            let kind = if peer_turn.is_some() { Some(Kind::Fyi) } else { kind.map(Into::into) };
             if let Some(line) = enqueue_with(&mut inner, &id, false, text, kind, with, sent.files, None)
-                && to_peer
+                && peer_turn.is_some()
                 && let Some(e) = inner.log.iter_mut().find(|e| e.id == line)
             {
-                e.answers_peer = true;
+                e.peer_turn = peer_turn;
             }
         }
         Event::Picture { shown, .. } => {

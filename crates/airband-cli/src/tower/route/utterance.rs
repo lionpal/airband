@@ -1245,7 +1245,7 @@ mod tests {
         let setup = |inner: &mut Inner| {
             inner.record(between("p1", "a2", false, ASKED));
             let s = inner.find("a2").unwrap().clone();
-            inner.record(Entry { answers_peer: true, ..Entry::said("p-said".into(), &s, Some(Kind::NeedsYou), ANSWERED.into()) });
+            inner.record(Entry { peer_turn: Some(PeerTurn::Between), ..Entry::said("p-said".into(), &s, Some(Kind::NeedsYou), ANSWERED.into()) });
             inner.record(between("p2", "a2", true, ANSWERED));
         };
         let airband_1 = airband_core::radio::Other { id: "a1".into(), callsign: "airband 1".into(), group: "airband".into(), team: airband_core::ids::TeamId::new("/mini/airband"), badge: "A1".into(), said: QUESTION.into(), ago: 30 };
