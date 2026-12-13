@@ -824,7 +824,9 @@ private struct SwipeBackStage<Chat: View>: View {
             // its end
             if !lines.isEmpty {
                 Color.clear.overlay(alignment: .bottom) {
-                    Behind(lines: lines)
+                    // its lines only while he pulls the chat aside: drawn unseen they were still read out, a second
+                    // copy of every answer button off to the left
+                    Behind(lines: drag > 0 ? lines : [])
                         .offset(x: -width * 0.3 * (1 - shown))
                         .overlay(Color.black.opacity(0.35 * (1 - shown)))
                 }

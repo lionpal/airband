@@ -259,7 +259,7 @@ struct Answers: View {
                 .padding(.horizontal, 12).padding(.vertical, 6).frame(maxWidth: .infinity, minHeight: 44)
                 .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
             }
-            .buttonStyle(.plain).accessibilityLabel(always.heard).accessibilityIdentifier("always-allow")
+            .buttonStyle(.plain).accessibilityLabel(always.heard)
         }
         }
     }
