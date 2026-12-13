@@ -883,11 +883,14 @@ fn option_of(params: &Value, kind: &str) -> Option<String> {
 }
 
 /// What its choice to allow from now on (`allow_always`) would allow, in words that finish "Always allow …": what
-/// its own name for it says after "Always allow", or this from now on. Nothing when it gives no such choice.
+/// its own name for it says after its opening ("Always allow …", codex-acp's "Yes, and don't ask again for
+/// commands that start with `git`"), or this from now on. The same choice [`option_of`] picks: the first. Nothing
+/// when it gives no such choice.
 fn always(params: &Value) -> Option<String> {
-    let offered = params["options"].as_array()?.iter().find(|o| o["kind"] == "allow_always" && o["optionId"].is_string())?;
+    let offered = params["options"].as_array()?.iter().find(|o| o["kind"] == "allow_always")?;
     let name = offered["name"].as_str().unwrap_or_default().trim();
-    let rest = name.get(..12).filter(|start| start.eq_ignore_ascii_case("always allow")).map(|_| name[12..].trim().trim_start_matches(':').trim());
+    const OPENINGS: [&str; 5] = ["always allow", "yes, and don't ask again for", "yes, and allow", "yes, and grant", "yes, grant"];
+    let rest = OPENINGS.iter().find_map(|o| name.get(..o.len()).filter(|start| start.eq_ignore_ascii_case(o)).map(|_| name[o.len()..].trim().trim_start_matches(':').trim()));
     Some(rest.filter(|r| !r.is_empty()).map_or_else(|| "this from now on".to_string(), String::from))
 }
 
@@ -1171,5 +1174,10 @@ mod tests {
         let named = json!({ "options": [{ "optionId": "a", "kind": "allow_always", "name": "Always allow: git commands" }] });
         assert_eq!(always(&named).as_deref(), Some("git commands"));
         assert_eq!(always(&json!({ "options": [{ "optionId": "y", "kind": "allow_once" }] })), None);
+        // codex-acp's names say what each covers: the first is the one picked, and the one said
+        let codex = json!({ "options": [{ "optionId": "approved", "kind": "allow_once", "name": "Yes, proceed" }, { "optionId": "approved-execpolicy-amendment", "kind": "allow_always", "name": "Yes, and don't ask again for commands that start with `touch /x/made`" }, { "optionId": "approved-for-session", "kind": "allow_always", "name": "Yes, and don't ask again for this command in this session" }, { "optionId": "abort", "kind": "reject_once", "name": "No, and tell Codex what to do differently" }] });
+        assert_eq!(always(&codex).as_deref(), Some("commands that start with `touch /x/made`"));
+        assert_eq!(option_of(&codex, "allow_always").as_deref(), Some("approved-execpolicy-amendment"));
+        assert_eq!(always(&json!({ "options": [{ "optionId": "s", "kind": "allow_always", "name": "Yes, and allow this host for this conversation" }] })).as_deref(), Some("this host for this conversation"));
     }
 }
