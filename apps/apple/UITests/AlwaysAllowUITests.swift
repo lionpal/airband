@@ -13,7 +13,7 @@ final class AlwaysAllowUITests: DemoTestCase {
         sleep(2)
         let code = String(Int.random(in: 10000...99999))
         if let file = env["AIRBAND_WRITE"] {
-            say("Run exactly this shell command, asking for approval to run it outside the sandbox: touch \(file)-\(code) && echo always-\(code)")
+            say("Run exactly this shell command, asking for approval to run it outside the sandbox: touch \(file)-always-\(code)")
         } else {
             say("Use your Bash tool to run exactly this command: python3 -c \"print('always-\(code)')\"")
         }
