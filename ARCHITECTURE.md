@@ -178,7 +178,7 @@ relay lends nothing.
 |---|---|---|---|
 | Outbound: text to audio | `Synth` (text in, PCM out a piece at a time), one file for each under `airband-radio/src/voices/` | `airband-radio/src/mouth.rs` makes the calls, on the phone | Any service that speaks OpenAI's `/audio/speech` (a row); services with a route of their own by the protocol's name (`generate-content`, `ssml`, `timed-stream`, `bidi`), every address and header from the row |
 | Outbound, made on the phone | a file in `catalog/models/` | `airband-radio/src/models.rs`, run by its engine (`engines/ptts.rs`) | Phonon (Gradium, open weights, no key) |
-| Inbound, on the phone | a file in `catalog/models/` | `airband-radio/src/models.rs`, run by the host's engine `phonon-coreml` (`run_model`); on Windows by the core's own `engines/phonon_onnx.rs` (ONNX Runtime), from the same numbers, its row a `form_of` the phone's | Phonon 2.5 English (Fermion Research, open weights, no key) |
+| Inbound, on the phone | a file in `catalog/models/` | `airband-radio/src/models.rs`, run by the host's engines `phonon-coreml` and `cohere-nano-coreml` (`run_model`); on Windows by the core's own `engines/phonon_onnx.rs` (ONNX Runtime), from the same numbers, its row a `form_of` the phone's | Phonon 2.5 English (Fermion Research) or Cohere Transcribe 2 Nano (Cohere Labs, Apple devices only) |
 | Inbound, live as he speaks | a dialect: a file under `airband-radio/src/ears/` and a line of `LISTENERS` | `airband-radio/src/ears.rs` | by the protocol's name (`usp`, `bidi`, `chunks`); which company speaks it is the row's to say |
 | Inbound, a finished recording | `transcribe` (a WAV in, words out), a line of `UPLOADS` | `airband-radio/src/hears.rs` | Any service that speaks OpenAI's `/audio/transcriptions` (a row) |
 
@@ -219,12 +219,15 @@ says it, `HostDevice::arch`; the compiled sets are iOS builds, so a Mac never ta
 that (an `.aimodelc` compiled ahead of time for each chip, else the portable `.aimodel`). A device's own copy of
 the row (`models::for_device`) lists only what it fetches, so the download, its size and the checks go by that;
 an older build reads past `by_arch` and fetches `files` alone. The voice (Gradium's Phonon, 65 MB) runs in the core and
-stays loaded while it is chosen. The listening model (Fermion Research's Phonon 2.5 English, 345 MB, iOS 18) runs on the Neural Engine
+stays loaded while it is chosen. On iPhone and Mac the Listening picker starts with Phonon 2.5 English and
+also offers Cohere Transcribe 2 Nano. Only the model he chooses is fetched. The app keeps the last one used in
+memory and leaves both downloads on disk if he switches. Nano uses FluidAudio with speech recognition alone,
+detects the language and splits long recordings at pauses. Both listening models run on the Neural Engine
 through the host (`run_model`): the core records, has the recording so far read again about twice a second
 to show his words as he talks (each reading starts on all he has said by then, never queued behind another),
 and has all of it read once more when he stops. `tools/phonon-live.sh` measures that on a Mac's Neural Engine
 or GPU: the app's own listening file under the core's own listening, fed a recording as fast as it was spoken.
-Getting it ready the first time (Core ML compiling each of its three encoders for the phone) takes up to 15
+Getting Phonon ready the first time (Core ML compiling its encoders for the phone) takes up to 15
 minutes, which its row says (`prepare_minutes`) and its card says before he picks it. Nothing waits for it: the
 first run closes as the downloads start. While it is on its way and getting ready, `Desk::mic_readying` says
 how far from facts alone (the download's bytes, then each encoder the host's engine says is done,

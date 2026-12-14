@@ -70,30 +70,46 @@ final class NeuralEngineListening: @unchecked Sendable {
         self.steps = steps
     }
 
+    /// The core calls from a worker thread and needs the result of the model's asynchronous work.
+    static func wait<T>(_ work: @escaping @Sendable () async throws -> T) throws -> T {
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var result: Result<T, Error>!
+        Task.detached(priority: .userInitiated) {
+            do { result = .success(try await work()) } catch { result = .failure(error) }
+            done.signal()
+        }
+        done.wait()
+        return try result.get()
+    }
+
+    typealias Loader = @Sendable (String) throws -> Hearing
+
     /// One model, run one thing at a time.
-    private final class Slot {
+    private final class Slot: @unchecked Sendable {
+        let folder: String
+        let loader: Loader?
+        init(folder: String, loader: Loader?) {
+            self.folder = folder
+            self.loader = loader
+        }
         let lock = NSLock()
         var model: Hearing?
         /// One more each time it is used: a release planned before a later use is not carried out.
         var uses = 0
     }
-    /// By the folder each model is in, each with a lock of its own.
-    private var slots: [String: Slot] = [:]
+    /// Keep only the last model in memory. A recording in progress keeps its own slot until it ends.
+    private var recent: Slot?
     private let lock = NSLock()
 
-    /// The words in `pcm`, or nothing when the model could not be loaded or run (why is logged, by its code; never
-    /// his words or his sound). The first call for a folder loads the model's 15 s encoder ([`load`]): Core ML
-    /// prepares it for this phone's Neural Engine the first time after each install or update of the app, minutes
-    /// of work, which the core has done when it gets the model ready, and never while he is talking. After that
-    /// a load is a moment.
-    func hear(folder: String, pcm: Data) -> Data? {
-        let slot = self.slot(folder)
+    /// The core calls this first with silence to get the chosen model ready, then with 16 kHz mono PCM.
+    func hear(folder: String, pcm: Data, loader: Loader? = nil) -> Data? {
+        let slot = self.slot(folder, loader: loader)
         slot.lock.lock()
         defer { slot.lock.unlock() }
         do {
-            let model = try slot.model ?? load(folder)
+            let model = try slot.model ?? load(slot)
             slot.model = model
-            defer { releaseLater(slot, folder) }
+            defer { releaseLater(slot) }
             let samples: [Float] = pcm.withUnsafeBytes { raw in raw.bindMemory(to: Int16.self).map { Float($0) / 32768 } }
             // what Core ML hands back for the run goes as the run ends: the core's thread has no pool of its own to
             // let go of it, and holds it while he goes on talking
@@ -105,30 +121,30 @@ final class NeuralEngineListening: @unchecked Sendable {
         }
     }
 
-    /// Load again, off the caller's thread, each model that was let go after a quiet while: the microphone is
-    /// opening, and his first words then wait for no load. Nothing for one that is loaded, or never was.
+    /// As the microphone opens on a Mac, warm only the most recent model.
     func warm() {
         guard keepFor != nil else { return }
         lock.lock()
-        let all = slots
+        let last = recent
         lock.unlock()
-        for (folder, slot) in all {
-            DispatchQueue.global(qos: .userInitiated).async {
-                slot.lock.lock()
-                defer { slot.lock.unlock() }
-                guard slot.model == nil else { return }
-                slot.model = try? self.load(folder)
-                self.releaseLater(slot, folder)
-            }
+        guard let last else { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak last] in
+            guard let last else { return }
+            last.lock.lock()
+            defer { last.lock.unlock() }
+            guard last.model == nil else { return }
+            last.model = try? self.load(last)
+            self.releaseLater(last)
         }
     }
 
     /// Let the model go once it has gone unused for `keepFor`. Under the slot's lock.
-    private func releaseLater(_ slot: Slot, _ folder: String) {
+    private func releaseLater(_ slot: Slot) {
         guard let keepFor else { return }
         slot.uses += 1
         let use = slot.uses
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + keepFor) {
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + keepFor) { [weak slot] in
+            guard let slot else { return }
             slot.lock.lock()
             defer { slot.lock.unlock() }
             guard slot.uses == use, slot.model != nil else { return }
@@ -139,16 +155,23 @@ final class NeuralEngineListening: @unchecked Sendable {
         }
     }
 
-    private func slot(_ folder: String) -> Slot {
+    private func slot(_ folder: String, loader: Loader?) -> Slot {
         lock.lock()
         defer { lock.unlock() }
-        if let slot = slots[folder] { return slot }
-        let slot = Slot()
-        slots[folder] = slot
+        if let recent, recent.folder == folder { return recent }
+        let slot = Slot(folder: folder, loader: loader)
+        recent = slot
         return slot
     }
 
-    private func load(_ folder: String) throws -> Hearing {
+    private func load(_ slot: Slot) throws -> Hearing {
+        let folder = slot.folder
+        if let loader = slot.loader {
+            steps(folder, 0, 1)
+            let model = try loader(folder)
+            steps(folder, 1, 1)
+            return model
+        }
         #if canImport(CoreAI)
         if #available(iOS 27, macOS 27, *), let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("manifest.json")),
            let manifest = try? JSONDecoder().decode(Manifest.self, from: data), let asset = CoreAIListening.asset(in: URL(fileURLWithPath: folder), manifest: manifest) {
@@ -194,7 +217,7 @@ final class NeuralEngineListening: @unchecked Sendable {
         if let found {
             model = found
         } else {
-            model = try CoreAIListening.wait { try await AIModel.specialize(contentsOf: asset, options: CoreAIListening.options, cachePolicy: .persistent) }
+            model = try NeuralEngineListening.wait { try await AIModel.specialize(contentsOf: asset, options: CoreAIListening.options, cachePolicy: .persistent) }
         }
         let specialized = Date().timeIntervalSince(began) - looked
         let transcriber = try CoreAITranscriber(bundle: URL(fileURLWithPath: folder), model: model, singleShotMax: options.singleShotMaxSeconds ?? 15)

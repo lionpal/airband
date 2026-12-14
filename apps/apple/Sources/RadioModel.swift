@@ -126,7 +126,7 @@ import AppKit
         _ = Hints.since
         let dir = Self.ownFolder.appendingPathComponent("radio")
         voiceDir = dir.path
-        engines = [NeuralEngineListening.name: { [ownListening] folder, job, input in job == .ears ? ownListening.hear(folder: folder, pcm: input) : nil }]
+        engines = ownListening.engines
         // the newest catalogue of services and models this phone has kept, before anything is listed from it
         loadCatalog(dir: dir.path)
         Self.protectTakes(dataDir: dir.path)
