@@ -46,7 +46,13 @@ import AppKit
     var threadFrom: String?
     /// He reads everything each agent wrote, not the short form, unless he closes one.
     @Published var showWhole = UserDefaults.standard.bool(forKey: "airband.show.whole") { didSet { UserDefaults.standard.set(showWhole, forKey: "airband.show.whole") } }
-    @Published var pictureFiles: [String: String] = [:] // picture id → the file it was fetched into
+    /// Picture downloads by id, in an observable box of their own so thumbnails in the chat do not re-render on
+    /// every `view`, `hearing`, or working-agent publish.
+    let pictureStore = PictureFiles()
+    var pictureFiles: [String: String] {
+        get { pictureStore.byId }
+        set { pictureStore.byId = newValue }
+    }
     /// The message he picked to answer, by id, as the core keeps it: what he sends or says next answers it.
     var picked: String? { view.composer.picked }
     /// Something he must be told, and how to take it. It goes by itself after a few seconds; a tap takes it away

@@ -321,9 +321,9 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 .way ul { margin: 0; padding: 0; list-style: none; }
 .way li { margin: 0 0 10px; font-size: 16px; line-height: 1.45; color: var(--soft); }
 .way li b { color: var(--ink); font-weight: 600; }
-.way .use { margin-top: 6px; padding: 0; border: 0; background: none; color: var(--ink); font: 600 15px var(--sans); cursor: pointer; }
-.way .use:hover { text-decoration: underline; }
-.way .use:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
+.use { margin-top: 6px; padding: 0; border: 0; background: none; color: var(--ink); font: 600 15px var(--sans); cursor: pointer; }
+.use:hover { text-decoration: underline; }
+.use:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
 /* minimalist visual cards: two sentences first + steer before it drifts */
 .why .way svg { max-width: 100%; margin: 18px auto 16px; border-radius: 14px; background: var(--ground); border: 1px solid #1C1F20; }
 .why .cap { margin: 0; font-size: 15.5px; line-height: 1.5; color: var(--soft); }
@@ -795,73 +795,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
         <p class="cap">Before, you checked in every few hours after an agent had already wandered off. Push notifications and voice let you nudge it back on course along the way.</p>
       </figure>
     </div>
-    <p class="proof">We use airband every day to build games, consumer apps, airband itself, and a profitable B2B platform where a chief-of-staff agent coordinates four workers and only interrupts on the phone a few times a day.</p>
-  </section>
-
-  <section class="more modes">
-    <div class="morewords">
-      <h2>How your phone connects</h2>
-    </div>
-    <div class="duo">
-      <figure class="way">
-        <h3>With the relay</h3>
-        <p class="tag">Remote access and notifications</p>
-        <svg viewBox="-2 -2 334 256" role="img" aria-label="With the relay. Your phone reaches your computer directly on your home network or over Tailscale, and otherwise through our relay. Both ways are end-to-end encrypted, and the relay can't read what it carries."><defs><marker id="m-r" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#3DDC97"/></marker><marker id="s-r" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="3.6" markerHeight="3.6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#3DDC97"/></marker></defs>
-          <rect class="box" x="0" y="0" width="130" height="56" rx="14"/><text class="name" x="65" y="25">Your phone</text><text class="what" x="65" y="43">the app</text>
-          <rect class="box" x="0" y="196" width="130" height="56" rx="14"/><text class="name" x="65" y="221">Your computer</text><text class="what" x="65" y="239">your agents</text>
-          <path class="line straight" d="M65 64 V188" marker-start="url(#s-r)" marker-end="url(#s-r)"/>
-          <text class="say go" x="77" y="112">direct first</text><text class="say" x="77" y="130">home network</text><text class="say" x="77" y="148">or Tailscale</text><text class="say" x="77" y="166">encrypted</text>
-          <rect class="box relay" x="200" y="98" width="130" height="56" rx="12"/><text class="name" x="265" y="122">Our relay</text><text class="what" x="265" y="141">can't read it</text>
-          <path class="line" d="M138 28 H265 V90" marker-start="url(#m-r)" marker-end="url(#m-r)"/>
-          <path class="line" d="M265 162 V224 H138" marker-start="url(#m-r)" marker-end="url(#m-r)"/>
-          <text class="say" x="273" y="66">encrypted</text><text class="say" x="273" y="196">encrypted</text>
-        </svg>
-        <ul>
-          <li>Your phone connects directly at home or over Tailscale. Elsewhere it uses the relay.</li>
-          <li>Messages and mobile push notifications are end-to-end encrypted.</li>
-        </ul>
-      </figure>
-      <figure class="way">
-        <h3>Without the relay</h3>
-        <p class="tag">Direct connection only</p>
-        <svg viewBox="-2 -2 334 256" role="img" aria-label="Without the relay. Your phone reaches your computer only directly, on your home network or over Tailscale. Nothing goes through our servers."><defs><marker id="m-d" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#3DDC97"/></marker><marker id="s-d" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="3.6" markerHeight="3.6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#3DDC97"/></marker></defs>
-          <rect class="box" x="0" y="0" width="130" height="56" rx="14"/><text class="name" x="65" y="25">Your phone</text><text class="what" x="65" y="43">the app</text>
-          <rect class="box" x="0" y="196" width="130" height="56" rx="14"/><text class="name" x="65" y="221">Your computer</text><text class="what" x="65" y="239">your agents</text>
-          <path class="line straight" d="M65 64 V188" marker-start="url(#s-d)" marker-end="url(#s-d)"/>
-          <text class="say go" x="77" y="112">direct only</text><text class="say" x="77" y="130">home network</text><text class="say" x="77" y="148">or Tailscale</text><text class="say" x="77" y="166">encrypted</text>
-          <rect class="box none" x="200" y="98" width="130" height="56" rx="12"/><text class="what" x="265" y="131">no relay</text>
-        </svg>
-        <ul>
-          <li>Connect on your home network or over Tailscale.</li>
-          <li>Notifications require the relay.</li>
-        </ul>
-        <button type="button" class="use" id="usedirect">Pair this way ↑</button>
-      </figure>
-    </div>
-  </section>
-
-  <section class="more perf">
-    <div class="morewords">
-      <h2>Security at work</h2>
-      <p class="sub2"><a href="/guide#privacy">Security review details →</a></p>
-    </div>
-    <ul class="facts">
-      <li><b>No airband account.</b>We keep no device directory or chat history.</li>
-      <li><b>Local setup.</b>Pair directly and use on-device speech to keep your messages and audio off our servers.</li>
-      <li><b>Serverless file transfer.</b>Send photos, docs, and large videos (up to 600 MB) straight to a temporary folder on your computer, end-to-end encrypted.</li>
-      <li><b>Self-hosting.</b>You can run your own relay. The app and relay are open source under Apache 2.0.</li>
-    </ul>
-  </section>
-
-  <section class="more perf">
-    <div class="morewords">
-      <h2>Speech and voice</h2>
-      <p class="sub2">Run local speech models on your phone (Core ML / Core AI, so your voice never leaves it), or bring your own key for ElevenLabs, OpenAI, Gemini, or Azure.</p>
-    </div>
-    <div class="shots">
-      <figure><div class="frame"><img src="/shots/listening.webp" width="600" height="1304" loading="lazy" alt="The Listening page in airband's settings: Fermion Phonon 2.5, which runs on the phone, then ElevenLabs Scribe, Google Gemini, Microsoft Azure and OpenAI, each with its price per hour."></div></figure>
-      <figure><div class="frame"><img src="/shots/voice.webp" width="600" height="1304" loading="lazy" alt="The Voice page in airband's settings: Gradium Phonon, which runs on the phone, with four voices to choose from, then ElevenLabs Flash, Google Gemini and Microsoft Azure."></div></figure>
-    </div>
+    <p class="proof">We use airband every day to build games, apps, airband itself, and an orchestrator that runs agents across all business operations.</p>
   </section>
 
   <section class="more">
@@ -956,7 +890,23 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     </div>
     <div class="morewords">
       <h2>CarPlay</h2>
-      <p class="sub2">Hear agent reports and answer questions by voice.</p>
+      <p class="sub2">Hear agent reports and answer questions by voice while you drive.</p>
+    </div>
+  </section>
+
+  <section class="more perf">
+    <div class="morewords">
+      <h2>Private and local</h2>
+      <p class="sub2">No airband account, no analytics, and Apache 2.0 open source. <a href="/guide#privacy">Security and relay details →</a></p>
+      <ul class="facts" style="margin-top:22px">
+        <li><b>On-device speech.</b>Run local listening and voice models right on your phone so your audio never leaves it, or bring your own key.</li>
+        <li><b>Direct at home, encrypted away.</b>Connects straight over local Wi-Fi or Tailscale first; elsewhere it uses our zero-knowledge relay. <button type="button" class="use" id="usedirect" style="display:inline;margin:0;font-size:inherit">Pair without the relay ↑</button></li>
+        <li><b>Serverless file transfer.</b>Send photos, docs, and videos up to 600 MB straight to your computer, end-to-end encrypted.</li>
+      </ul>
+    </div>
+    <div class="shots">
+      <figure><div class="frame"><img src="/shots/listening.webp" width="600" height="1304" loading="lazy" alt="The Listening page in airband's settings: Fermion Phonon 2.5, which runs on the phone, then ElevenLabs Scribe, Google Gemini, Microsoft Azure and OpenAI, each with its price per hour."></div></figure>
+      <figure><div class="frame"><img src="/shots/voice.webp" width="600" height="1304" loading="lazy" alt="The Voice page in airband's settings: Gradium Phonon, which runs on the phone, with four voices to choose from, then ElevenLabs Flash, Google Gemini and Microsoft Azure."></div></figure>
     </div>
   </section>
 
@@ -1014,7 +964,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
     document.querySelector(".steps").scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "center" });
   });
-  document.getElementById("usedirect").addEventListener("click", () => {
+  document.getElementById("usedirect")?.addEventListener("click", () => {
     choose(false);
     document.getElementById("cmd").closest(".get").scrollIntoView({ behavior: "smooth", block: "center" });
   });
