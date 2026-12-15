@@ -43,7 +43,7 @@ async fn within(app: &App, id: &str, until: tokio::time::Instant, reading: impl 
     app.tasks.now("reading a spoken command", async move {
         let result = reading.await;
         drop(guard);
-        let _ = send.send(result);
+        send.send(result).ok();
     });
     match tokio::time::timeout_at(until, answer).await {
         Ok(Ok(Some(command))) => {
