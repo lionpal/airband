@@ -676,6 +676,42 @@ async fn a_message_between_agents_is_a_quiet_note_still_to_be_summed_up() {
     assert!(m.long && m.text.chars().count() < long.chars().count() && !m.news, "folded until summed up");
 }
 
+#[tokio::test(start_paused = true)]
+async fn pending_deliveries_do_not_wake_their_own_subscriptions() {
+    let (app, _) = tower("peer-pending-quiet");
+    let from = Teammate { family: None, to_id: None, computer: "windows".into(), agent: "w1".into(), callsign: "shop".into(), hop: 1, to: None, start: false, start_as: None };
+    app.change().hand("r1", "a1", "socket".into(), &[]);
+    app.change().hand("r2", "a2", "socket".into(), &[]);
+    app.peers.with(|st| {
+        st.inbound.insert("t1".into(), Inbound { pair: pair(), thread: "th".into(), from, words: String::new(), message: "m1".into(), agent: Some("a1".into()), state: TaskState::Submitted, note: Note::default(), reply: None, receipt: Some("r1".into()), permit: None, answer_files: Vec::new(), rev: 0 });
+        st.replies.insert("r2".into(), ("a2".into(), Turn::back(1, "th2")));
+    });
+    let mut changes = app.peers.watch();
+    let before = app.peers.look(|st| st.rev);
+    for _ in 0..32 {
+        settle_receipts(&app);
+        assert!(!changes.has_changed().unwrap());
+    }
+    assert_eq!(app.peers.look(|st| st.rev), before);
+    let follow = call(Method::Post, "/v1/peer/a2a", serde_json::to_value(a2a::Request::new("r3", a2a::Call::SubscribeToTask(a2a::TaskIdRequest { id: "t1".into() }))).unwrap());
+    let start = tokio::time::Instant::now();
+    let (_, body) = inbound::answer(&app, &pair(), &follow).await;
+    let a2a::StreamResponse::Task(task) = serde_json::from_value::<a2a::Response>(body).unwrap().read().unwrap();
+    assert_eq!(task.status.state, TaskState::Submitted);
+    assert!(start.elapsed() >= airband_core::HOLD);
+    assert!(!changes.has_changed().unwrap());
+    app.change().unhand("r1");
+    settle_receipts(&app);
+    assert!(changes.has_changed().unwrap());
+    changes.borrow_and_update();
+    assert_eq!(inbound::task_for_test(&app, &pair(), "t1").status.state, TaskState::Working);
+    assert!(!changes.has_changed().unwrap());
+    app.change().unhand("r2");
+    settle_receipts(&app);
+    assert!(changes.has_changed().unwrap());
+    assert!(app.peers.look(|st| st.turns.contains_key("a2")));
+}
+
 /// A task that ended between two of the asking computer's follows is answered at once when it follows again,
 /// not after a whole hold: else the answer reaches the agent that asked only a hold later.
 #[tokio::test(flavor = "multi_thread")]

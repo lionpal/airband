@@ -193,6 +193,13 @@ impl Peers {
         self.changed.send_modify(|n| *n += 1);
         r
     }
+    /// A subscriber checks receipts every time it wakes. An unchanged receipt must not wake it again.
+    fn change_if(&self, f: impl FnOnce(&mut State) -> bool) {
+        let changed = f(&mut crate::lock::held(&self.state));
+        if changed {
+            self.changed.send_modify(|n| *n += 1);
+        }
+    }
     fn look<R>(&self, f: impl FnOnce(&State) -> R) -> R {
         f(&crate::lock::held(&self.state))
     }
@@ -388,11 +395,17 @@ fn settle_receipts(app: &App) {
             })
             .collect()
     };
-    app.peers.with(|st| {
+    app.peers.change_if(|st| {
+        let mut changed = false;
         for (id, state, waiting) in read {
+            let Some(t) = st.inbound.get(&id) else { continue };
+            if t.state != TaskState::Submitted || (state.is_none() && t.note.waiting == waiting) {
+                continue;
+            }
             let rev = st.next_rev();
             let Some(t) = st.inbound.get_mut(&id) else { continue };
-            let before = (t.state, t.note.waiting);
+            changed = true;
+            t.rev = rev;
             t.note.waiting = waiting;
             match state {
                 Some(TaskState::Rejected) => {
@@ -409,12 +422,8 @@ fn settle_receipts(app: &App) {
                 }
                 None => {}
             }
-            if let Some(t) = st.inbound.get_mut(&id)
-                && (t.state, t.note.waiting) != before
-            {
-                t.rev = rev;
-            }
         }
+        changed
     });
 }
 
@@ -640,14 +649,16 @@ fn settle_replies(app: &App) {
             (r, !away)
         }).collect()
     };
-    app.peers.with(|st| {
+    app.peers.change_if(|st| {
+        let mut changed = false;
         for (receipt, let_in) in settled {
-            if let Some((agent, turn)) = st.replies.remove(&receipt)
-                && let_in
-            {
+            let Some((agent, turn)) = st.replies.remove(&receipt) else { continue };
+            changed = true;
+            if let_in {
                 st.turns.insert(agent, turn);
             }
         }
+        changed
     });
 }
 
