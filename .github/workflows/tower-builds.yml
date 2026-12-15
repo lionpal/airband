@@ -30,7 +30,7 @@ jobs:
         run: target/${{ matrix.target }}/release/airband --version
       - name: Check the Intel binary
         if: matrix.target == 'x86_64-apple-darwin'
-        run: lipo -verify_arch x86_64 target/${{ matrix.target }}/release/airband
+        run: lipo target/${{ matrix.target }}/release/airband -verify_arch x86_64
       - uses: actions/upload-artifact@v4
         with:
           name: unsigned-tower-${{ matrix.target }}
