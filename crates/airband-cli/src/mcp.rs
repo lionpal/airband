@@ -128,6 +128,7 @@ struct MoveArgs {
     into: Option<String>,
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ShareArgs {
     #[serde(default)]
     files: Vec<String>,
@@ -290,7 +291,7 @@ fn peer_tools(peers_on: bool, plain: bool) -> Vec<Tool> {
     let send = Tool {
         name: "send_to_user",
         description: "",
-        input_schema: schema(r#"{"type":"object","properties":{"files":{"type":"array","items":{"type":"string"},"maxItems":8},"caption":{"type":"string"}}}"#),
+        input_schema: schema(r#"{"type":"object","properties":{"files":{"type":"array","items":{"type":"string"},"maxItems":8},"caption":{"type":"string"}},"additionalProperties":false}"#),
     };
     if !peers_on {
         return vec![send];
@@ -344,15 +345,15 @@ const SHARE_WITHIN: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// `send_to_user`: the files go to the tower here, which keeps them and sends them on.
 fn send_to_user(cfg: &Config, args: Value) -> Result<Value, String> {
-    use airband_core::agent::{Share, ShareOutcome, Shared, at};
-    let a: ShareArgs = serde_json::from_value(args).map_err(|e| format!("send_to_user takes files, a list of paths: {e}"))?;
+    use airband_core::agent::{Share, ShareGoes, Shared, at};
+    let a: ShareArgs = serde_json::from_value(args).map_err(|e| format!("send_to_user takes files and optional words in caption: {e}"))?;
     if a.files.iter().all(|f| f.trim().is_empty()) && a.caption.as_deref().is_none_or(|c| c.trim().is_empty()) {
         return Err("name at least one file to send, or give words in caption".into());
     }
     let ask = Share { from: teammates::sender(), files: a.files, caption: a.caption };
     match teammates::read(crate::adapters::TowerHere::here(cfg, SHARE_WITHIN).call::<at::Share>(None, &Default::default(), Some(&ask)))? {
         Shared::UnknownSender => Err("airband does not know this session as one of its agents, so nothing was sent.".into()),
-        Shared::Taken { files, .. } if files.iter().all(|f| matches!(f, ShareOutcome::Refused { .. })) => Err(format!("nothing was sent: {}", serde_json::to_string(&files).unwrap_or_default())),
+        Shared::Taken { files, goes: ShareGoes::Nothing } => Err(format!("nothing was sent: {}", serde_json::to_string(&files).unwrap_or_default())),
         taken => serde_json::to_value(taken).map_err(|e| e.to_string()),
     }
 }
@@ -683,6 +684,25 @@ mod tests {
         // a team not named is the agent's to fix, never a call
         let said = asked(r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"start_agent","arguments":{"computer":"mini","team":" ","text":"hi"}}}"#);
         assert_eq!(said["result"]["isError"], true);
+    }
+
+    #[test]
+    fn send_to_user_does_not_silently_drop_a_caption_under_the_wrong_key() {
+        for key in ["text", "message"] {
+            let args = serde_json::json!({"files":["board.png"], (key):"The new board."});
+            let error = serde_json::from_value::<ShareArgs>(args).err().expect("files were accepted without the words").to_string();
+            assert!(error.contains(key) && error.contains("caption"), "{error}");
+        }
+    }
+
+    #[test]
+    fn send_to_user_acknowledges_a_caption_sent_without_files() {
+        use airband_core::agent::{ShareGoes, Shared};
+        let shared = Shared::Taken { files: vec![], goes: ShareGoes::Now };
+        let (port, tower) = stand_in(serde_json::to_string(&shared).unwrap());
+        let said = asked_with(&cfg_at(port, false), r#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"send_to_user","arguments":{"caption":"The new board."}}}"#);
+        assert_eq!(tower.join().unwrap().1["caption"], "The new board.");
+        assert_eq!(said["result"]["isError"], false, "{said}");
     }
 
     /// send_to_user hands the files, as named, to the tower here with who is asking, while messages between

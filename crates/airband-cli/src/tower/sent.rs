@@ -14,6 +14,7 @@ use super::*;
 use airband_core::agent::{NotShared, SHARE_ALONE_AFTER_SECS, SHARE_MOST, Share, ShareGoes, ShareOutcome, Shared};
 use airband_core::radio::{Picture, SentFile};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// What an agent sent him that waits for the next thing it says.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -163,27 +164,25 @@ pub(super) async fn share(app: &Arc<App>, ask: Share) -> Shared {
     let bytes: u64 = taken.files.iter().map(|f| f.bytes).sum::<u64>() + taken.pictures.iter().map(|p| p.bytes as u64).sum::<u64>();
     // the log has how many and how large, never what they are called or where they are
     log(format!("{}: sent {} pictures and {} files ({} KB), {refused} refused", short_id(&agent_id), taken.pictures.len(), taken.files.len(), bytes / 1024));
-    if taken.pictures.is_empty() && taken.files.is_empty() {
-        // words alone, when it named no file: a message to him
-        if let Some(caption) = caption.filter(|_| ask.files.iter().all(|f| f.trim().is_empty())) {
-            let mut inner = app.change();
-            send_words(&mut inner, &agent_id, caption);
-            inner.tell();
-            return Shared::Taken { files: taken.outcomes, goes: ShareGoes::Now };
-        }
+    // A caption on its own is the next thing the agent says. A caption for refused files is not.
+    let words_only = caption.is_some() && ask.files.iter().all(|f| f.trim().is_empty());
+    if taken.pictures.is_empty() && taken.files.is_empty() && !words_only {
         return Shared::Taken { files: taken.outcomes, goes: ShareGoes::Nothing };
     }
     let mut inner = app.change();
     let Some(s) = inner.session(&agent_id) else { return Shared::UnknownSender };
     s.sending.pictures.extend(taken.pictures);
     s.sending.files.extend(taken.files);
-    s.sending.batch += 1;
-    let batch = s.sending.batch;
     if let Some(caption) = caption {
         send_alone(&mut inner, &agent_id, Some(caption));
         inner.tell();
         return Shared::Taken { files: taken.outcomes, goes: ShareGoes::Now };
     }
+    // Taking the pictures empties Sending, but its timer can still wake up. Never reuse that
+    // timer's number for the next share, even if this session has started again.
+    static NEXT_BATCH: AtomicU64 = AtomicU64::new(1);
+    let batch = NEXT_BATCH.fetch_add(1, Ordering::Relaxed);
+    s.sending.batch = batch;
     drop(inner);
     let (app2, wait) = (app.clone(), alone_after());
     app.tasks.now("files an agent sent, waiting for its next words", async move {
@@ -214,20 +213,40 @@ pub(super) fn take_waiting(inner: &mut Inner, agent_id: &str) -> Sending {
 /// What an agent sent him, in a line of its own: with its caption, or else by the files' names.
 pub(super) fn send_alone(inner: &mut Inner, agent_id: &str, caption: Option<String>) {
     let sending = take_waiting(inner, agent_id);
-    if sending.is_empty() {
+    if sending.is_empty() && caption.is_none() {
         return;
     }
+    let no_words = caption.is_none();
     let text = caption.unwrap_or_else(|| sending.files.iter().map(|f| f.name.clone()).collect::<Vec<_>>().join(", "));
     if let Some(id) = intake::enqueue_with(inner, agent_id, false, text, Some(Kind::Report), sending.pictures, sending.files, None) {
+        // The file names (or nothing for pictures) are already the whole caption. Never ask
+        // a model what the agent meant by them. Use the line as recorded, after redaction.
+        if no_words && let Some(e) = inner.log.iter_mut().rev().find(|e| e.id == id) {
+            e.more = e.more_to_read();
+            e.short = Some(e.line());
+        }
         crate::tower::engine::reporting::remember(&mut inner.meant, &id);
     }
 }
 
-/// Words an agent sends him on purpose, with no file: a line of their own, which reaches him whoever started its
-/// turn (`engine::reporting::on_its_own`).
-fn send_words(inner: &mut Inner, agent_id: &str, text: String) {
-    if let Some(id) = intake::enqueue_with(inner, agent_id, false, text, Some(Kind::Report), Vec::new(), Vec::new(), None) {
-        crate::tower::engine::reporting::remember(&mut inner.meant, &id);
+/// Older towers could ask for a summary of an empty picture caption. Refresh only the derived
+/// text on those reports so radios that cached it get the correction with the same attachments.
+pub(super) fn clear_empty_summaries(inner: &mut Inner) {
+    let mut changed = Vec::new();
+    for e in &mut inner.log {
+        if e.kind == Some(Kind::Report) && e.agents_own_words() && e.note.is_none() && !e.pictures.is_empty()
+            && e.full.trim().is_empty() && e.short.as_ref().is_some_and(|s| !s.is_empty())
+        {
+            e.short = Some(String::new());
+            e.more = false;
+            e.read = None;
+            e.detail = None;
+            e.background = false;
+            changed.push(e.id.clone());
+        }
+    }
+    for id in changed {
+        inner.touch(&id);
     }
 }
 
@@ -376,6 +395,63 @@ pub(super) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_caption_sent_next_goes_with_the_waiting_picture_once() {
+        let (app, id, _) = setup("share-caption-next");
+        share(&app, asked(&["chart.png"], None)).await;
+        // A refused file must not publish its caption or take the waiting picture.
+        assert!(matches!(share(&app, asked(&["gone.png"], Some("Wrong picture"))).await, Shared::Taken { goes: ShareGoes::Nothing, .. }));
+        let shared = share(&app, asked(&[], Some("The new board."))).await;
+        assert_eq!(shared, Shared::Taken { files: vec![], goes: ShareGoes::Now });
+        let agent = app.read().find(&id).unwrap().agent.clone();
+        intake::take(&app, AgentEvent::new(agent, Event::Stopped { why: None, ended: None, failure: None, resets: None })).unwrap();
+        let inner = app.read();
+        let lines: Vec<_> = inner.log.iter().filter(|e| e.agent.as_deref() == Some(&id)).collect();
+        assert_eq!(lines.len(), 1);
+        assert_eq!((lines[0].full.as_str(), lines[0].pictures.len()), ("The new board.", 1));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_finished_shares_timer_cannot_send_the_next_picture_early() {
+        let (app, id, _) = setup("share-timers");
+        share(&app, asked(&["chart.png"], None)).await;
+        let first = app.read().find(&id).unwrap().sending.batch;
+        let agent = app.read().find(&id).unwrap().agent.clone();
+        intake::take(&app, AgentEvent::new(agent, Event::Said { text: "First.".into(), kind: None, turn: None })).unwrap();
+        share(&app, asked(&["chart.png"], None)).await;
+        let inner = app.read();
+        let next = &inner.find(&id).unwrap().sending;
+        assert!(!next.is_empty());
+        assert_ne!(first, next.batch, "the first timer still matches the new picture");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_old_summary_of_an_empty_picture_caption_is_corrected_once() {
+        let (app, id, _) = setup("share-kept");
+        share(&app, asked(&["chart.png"], None)).await;
+        send_alone(&mut app.change(), &id, None);
+        share(&app, asked(&["chart.png"], Some("The second board."))).await;
+        let mut inner = app.change();
+        let mut reports = inner.log.iter_mut().filter(|e| e.agent.as_deref() == Some(&id));
+        let first = reports.next().unwrap();
+        let (line, rev, pictures) = (first.id.clone(), first.rev, first.pictures.clone());
+        first.short = Some("I have nothing new to report.".into());
+        first.more = true;
+        let second = reports.next().unwrap();
+        second.short = Some("Board two.".into());
+        let next = second.id.clone();
+        clear_empty_summaries(&mut inner);
+        let fixed = inner.entry(&line).unwrap();
+        assert!(fixed.rev > rev);
+        let updated = fixed.rev;
+        let message = inner.message(fixed);
+        assert!(message.text.is_empty() && !message.long);
+        assert_eq!(message.pictures, pictures);
+        assert_eq!(inner.entry(&next).unwrap().line(), "Board two.");
+        clear_empty_summaries(&mut inner);
+        assert_eq!(inner.entry(&line).unwrap().rev, updated);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn with_nothing_said_for_a_while_or_a_turn_ended_silent_they_go_alone() {
         let (app, id, _) = setup("share-alone");
         ALONE_AFTER.with(|d| d.set(Some(Duration::from_millis(50))));
@@ -387,6 +463,7 @@ pub(super) mod tests {
         }
         let line = app.read().log.iter().rev().find(|e| e.agent.as_deref() == Some(id.as_str())).cloned().expect("sent alone after the wait");
         assert_eq!((line.full.as_str(), line.files.len()), ("Q3-report.pdf", 1));
+        assert_eq!(line.short.as_deref(), Some("Q3-report.pdf"), "a file name needs no summary");
         // a turn that ends with nothing said sends what waits
         ALONE_AFTER.with(|d| d.set(Some(Duration::from_secs(600))));
         share(&app, asked(&["chart.png"], None)).await;
@@ -394,6 +471,7 @@ pub(super) mod tests {
         intake::take(&app, ev).unwrap();
         let line = app.read().log.iter().rev().find(|e| e.agent.as_deref() == Some(id.as_str())).cloned().unwrap();
         assert_eq!(line.pictures.len(), 1);
+        assert_eq!(line.short.as_deref(), Some(""));
         let item = app.read().item(&line);
         assert!(item.full.is_empty());
         let model = edges::models::FakeModel::answers(Ok(r#"{"kind":"report","say":"That agent stopped and sent no message."}"#));

@@ -255,6 +255,10 @@ Protocol does it by the protocol's own content blocks (`image`, `resource_link` 
 `resource`) in an `agent_message_chunk`, which its holder sends the same way. The sender is named as for
 `/v1/agent/send`. A file is named by a whole path, or one from the agent's folder.
 
+The tool takes `files` and `caption`. Unknown arguments are refused so a misspelled caption cannot be
+silently lost. A caption sent on its own goes with any files still waiting for words from that agent.
+If the wait expires, a picture or video has no words and other files are shown by name. Neither needs a summary.
+
 | Route | Body → answer | |
 |---|---|---|
 | `POST /v1/agent/share` | `{ from, files: [path], caption? }` → `{ said: "taken", files: [outcome], goes }` or `{ said: "unknown_sender" }` | Each outcome, in order: `{ as: "picture" }`, `{ as: "video" }`, `{ as: "file" }`, or `{ as: "refused", why }` with `why` one of `not_there`, `private`, `too_large`, `too_many` (8 at most), `unreadable`. `goes`: `now` (a caption was given: a line of its own with those words), `with_next_message` (with the next thing the agent says or asks; alone, by the files' names, if it says nothing for 60 seconds or ends its turn with nothing said), `nothing`. |
