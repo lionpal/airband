@@ -44,6 +44,7 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
     if text.trim().is_empty() && said.attachments.is_empty() && said.act.is_none() && said.to.is_empty() {
         return Reply::default();
     }
+    let began = std::time::Instant::now();
     if let Some(reply) = leave(app, radio, text, said).await {
         return reply;
     }
@@ -57,7 +58,9 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
         Err(why) => return Reply { undelivered: Some(Box::new(Undelivered::Files)), ..say(why) },
     };
     // starting a new agent comes next: it is addressed to the tower, not to anyone on the radio
-    let projects: Vec<Place> = app.launchable();
+    // A message addressed by id goes to the agents he picked or comes back undelivered.
+    // It never needs the folder list for a possible new agent.
+    let projects = if said.to.is_empty() || matches!(said.act, Some(Act::Launch(_))) { app.launchable() } else { Vec::new() };
     if let Some(reply) = new_agent(app, radio, text, said, &files, &projects).await {
         return reply;
     }
@@ -65,6 +68,7 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
         Some(Act::Control { control }) => Some(control),
         _ => None,
     };
+    let prepared = began.elapsed();
     let mut to = match addressed(app, radio, text, said, control, files, &projects).await {
         Ok(to) => to,
         Err(reply) => return reply,
@@ -106,12 +110,18 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
         // asked who among all of them, by id: a radio keeps his words as not delivered until he says
         return if to.names.is_empty() { nobody_running() } else { Reply { ask: to.everyone.iter().map(Into::into).collect(), ..ask(Say::WhoFor(&to.names).said()) } };
     }
+    let routed = began.elapsed();
     // words he said aloud to one agent may ask its tool to run one of its commands: given to it as the tool takes one
     if said.spoken && !wordless
         && let [one] = to.targets.as_slice()
         && let Some(command) = command::read(app, one, &to.rest).await
     {
         to.rest = command;
+    }
+    let ready = began.elapsed();
+    if ready >= std::time::Duration::from_secs(2) {
+        log(format!("slow message before delivery: preparation {} ms, routing {} ms, command check {} ms",
+            prepared.as_millis(), (routed - prepared).as_millis(), (ready - routed).as_millis()));
     }
     // his words by their length only, and who they are for by id: what he says is never written in the log.
     // What came of handing them over is logged once that is known (`send`, `kept`)

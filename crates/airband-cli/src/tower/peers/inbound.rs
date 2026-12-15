@@ -378,7 +378,7 @@ async fn subscribed(app: &App, pair: &str, id: &str) -> Result<a2a::Task, RpcErr
     let mut tower = app.watch_changes();
     loop {
         settle_receipts(app);
-        if rev(app) != Some(was) {
+        if rev(app) != Some(was) || tokio::time::Instant::now() >= until {
             break;
         }
         let woke = tokio::time::timeout_at(until, async {
