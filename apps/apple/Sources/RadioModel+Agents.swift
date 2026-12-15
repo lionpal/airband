@@ -31,16 +31,9 @@ extension RadioModel {
         ask("Couldn\u{2019}t read this computer\u{2019}s accounts.", { try self.desk.chatStarts(computer: computer) }, then: done)
     }
 
-    /// Start a chat as one of the computer's accounts (nothing: as whichever is in use): in the team that works in
-    /// the folder, or a new one of this name. Calls back with the team's room id, or with what is wrong.
-    func newTeam(_ name: String, on computer: String, folder: String, make: Bool, start: DeskChatStart, settings: [String: String] = [:], done: @escaping (String?, String?) -> Void) {
-        ask("The chat did not start.", { try self.desk.newTeamAs(computer: computer, name: name, folder: folder, make: make, tool: start.tool, account: start.account, settings: settings) }, then: done)
-    }
-
-    /// Start a chat in a team as one of the computer's accounts. Calls back with what is wrong, or nothing once it
-    /// was sent.
-    func startChat(in room: String, on computer: String, start: DeskChatStart, settings: [String: String] = [:], done: @escaping (String?) -> Void) {
-        ask("The chat did not start.", { try self.desk.newChatOn(room: room, computer: computer, tool: start.tool, account: start.account, settings: settings) }) { _, wrong in done(wrong) }
+    /// Start a chat in the folder or team he picked. The core waits for that computer to list its agent.
+    func startChat(in room: String?, folder: DeskCardFolder?, on computer: String, start: DeskChatStart, settings: [String: String], done: @escaping (String?, String?) -> Void) {
+        ask("The chat did not start.", { try self.desk.startChatAndWait(computer: computer, room: room, folder: folder, start: start, settings: settings) }) { agent, wrong in done(agent ?? nil, wrong) }
     }
 
     /// He picked a message to answer, by id, or let go of the one he picked (nil). The core keeps it through his

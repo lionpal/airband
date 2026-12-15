@@ -210,7 +210,12 @@ impl Radio {
     /// Start a new agent in a folder, as a [`airband_core::radio::NewProject`] says: in the team that works there,
     /// or a new one. Answers with the team's id there. Blocks.
     pub(crate) fn new_agent_in(&self, ask: &airband_core::radio::NewProject) -> Result<String, RadioError> {
-        Ok(self.link.call::<at::Project>(None, &Nothing {}, ask)?.id.into_string())
+        Ok(self.start_in_folder(ask)?.id.into_string())
+    }
+
+    /// The whole answer, including which agent the tower started, when it says.
+    pub(crate) fn start_in_folder(&self, ask: &airband_core::radio::NewProject) -> Result<airband_core::radio::ProjectMade, RadioError> {
+        Ok(self.link.call::<at::Project>(None, &Nothing {}, ask)?)
     }
 
     /// Tell the tower how his summaries are to be written, in his words, or with nothing to use the usual text.

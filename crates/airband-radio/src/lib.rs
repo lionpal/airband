@@ -231,6 +231,9 @@ pub trait Screen: Send + Sync {
     /// his computer said of it), and how to take it. A note with no words tells him nothing: it says only that
     /// the message did not go.
     fn outbox(&self, waiting: Vec<Outgoing>, note: Option<Note>);
+    /// The answer to a queued launch, by the id it went under. A host waiting for its chat can follow
+    /// the session the tower named even if more than one agent checked in.
+    fn launch_answer(&self, _id: &str, _reply: Result<&Reply, String>) {}
     /// The tower did not deliver this message of his. Either it is for an agent another of his computers has
     /// (`elsewhere`, its id), or the tower could not tell who it is for (`ask`: who it might be by id, likeliest
     /// first). A host with a screen offers the choice; nothing more is sent until he makes it.

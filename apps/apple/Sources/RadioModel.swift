@@ -345,11 +345,6 @@ import AppKit
         desk.showLive(open: open)
         refresh()
     }
-    /// A team he has just made: the desk already shows it, empty, until its first agent comes.
-    func openMade() {
-        desk.pick(message: nil)
-        refresh()
-    }
 
     /// He tapped a notification: its message is shown on its agent and marked, in the notification's words
     /// (`from`, `words`) until the chat has been followed up to it (`view.opening` says where it stands).
