@@ -152,7 +152,14 @@ extension RadioModel {
     }
 
     func end(_ id: String, mode: DeskEndMode) {
-        tell("It did not end.", { try self.desk.endSession(agent: id, mode: mode) }) { if mode == .direct && self.only == id { self.look(room: self.room) } }
+        guard endingAgents.insert(id).inserted else { return }
+        notice = .info(mode == .direct ? "Ending session…" : "Requesting takeover…")
+        ask("It did not end.", { try self.desk.endSession(agent: id, mode: mode) }) { _, wrong in
+            self.endingAgents.remove(id)
+            if let wrong { self.notice = .error(wrong); return }
+            self.notice = .info(mode == .direct ? "End request accepted." : "Airband will end the session after takeover.")
+            if mode == .direct && self.only == id { self.look(room: self.room) }
+        }
     }
 
     /// Open the New agent card, filled from `room` (a team's [`DeskRoom.id`]) when he is in one.

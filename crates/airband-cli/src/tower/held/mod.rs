@@ -466,11 +466,25 @@ pub(super) async fn end_agent(app: &Arc<App>, id: &str) -> Result<(), String> {
             }
             Ok(())
         }
-        Some(Some(Deliver::Harness { name, session })) => match tokio::task::spawn_blocking(move || crate::adapters::put_away(&name, &session)).await {
-            Ok(result) => result,
-            Err(_) => Err("That could not be done.".into()),
+        Some(Some(Deliver::Harness { name, session })) => {
+            let ended = tokio::task::spawn_blocking(move || {
+                crate::adapters::put_away(&name, &session)?;
+                Ok::<_, String>(Deliver::Harness { name, session })
+            }).await.map_err(|_| "That could not be done.".to_string())??;
+            native_ended(app, id, &ended);
+            Ok(())
         },
         Some(_) => Err("Only an agent airband runs can be ended from here.".into()),
+    }
+}
+
+/// The tool confirmed it put the session away. Its next list may be only a page, so absence from
+/// that list alone could never sign it off. Leave a replacement or a handoff in progress alone.
+fn native_ended(app: &App, id: &str, ended: &Deliver) {
+    let mut inner = app.change();
+    if !being_taken_over(&inner, id) && inner.find(id).and_then(|s| s.agent.deliver.as_ref()) == Some(ended) {
+        inner.remove(id);
+        inner.tell();
     }
 }
 
@@ -584,6 +598,20 @@ mod tests {
         assert_eq!(inner.held_off_the_radio(), ["off"]);
     }
     use super::*;
+
+    #[tokio::test]
+    async fn only_a_confirmed_native_end_takes_the_same_session_off_the_roster() {
+        let app = crate::tower::http::tests::app("end-native");
+        let native = |session: &str| Deliver::Harness { name: "no-such-tool".into(), session: session.into() };
+        let agent = airband_core::agent::Agent { cwd: Some("/w/shop".into()), deliver: Some(native("current")), ..crate::adapters::agent_with("a", "test") };
+        app.change().check_in(&agent).unwrap();
+        assert!(end_agent(&app, "a").await.is_err());
+        assert!(app.read().find("a").is_some());
+        native_ended(&app, "a", &native("earlier"));
+        assert!(app.read().find("a").is_some());
+        native_ended(&app, "a", &native("current"));
+        assert!(app.read().find("a").is_none());
+    }
 
     #[test]
     fn an_archived_agent_is_kept_for_him_after_it_ends_and_comes_back_when_it_asks_him_something() {
