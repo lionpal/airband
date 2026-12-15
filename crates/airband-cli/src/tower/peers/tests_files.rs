@@ -445,6 +445,39 @@ async fn files_go_both_ways_straight_over_his_network_whole_and_kept_for_their_o
     }
 }
 
+/// A task may end without a status message. Its completion reaches the asker once, with no
+/// words put in the other agent's mouth. A file attached to a silent answer still reaches it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_silent_completion_does_not_invent_an_answer() {
+    for (name, attached) in [("empty-reply", false), ("file-reply", true)] {
+        let t = two(name);
+        let task = t.send("Check the board.", &[], None).await;
+        until(|| !t.delivered("b1", &t.pc_got).is_empty()).await;
+        if attached {
+            std::fs::write(t.there.join("board.txt"), "board").unwrap();
+            let taken = files::answer_files(&t.pc, AnswerFiles { from: as_agent("b1"), files: vec!["board.txt".into()] }).await;
+            assert_eq!(taken, AnswerTaken::Taken { files: vec![ShareOutcome::File] });
+        }
+        turn_ended(&t.pc, "b1", TurnEnd::Stopped { failed: false });
+        until(|| !t.delivered("a1", &t.mac_got).is_empty()).await;
+        let deliveries = t.delivered("a1", &t.mac_got);
+        assert_eq!(deliveries.len(), 1);
+        let (header, body) = deliveries[0].split_once("\n\n").unwrap();
+        assert!(header.contains(&task.id));
+        assert!(deliver::framed_delivery(deliveries[0].trim()));
+        let done = outbound::view(&t.mac, &task.id, 0).await.unwrap();
+        assert_eq!(done.state, TaskState::Completed);
+        if attached {
+            assert_eq!(done.reply.as_deref(), Some(""));
+            assert!(body.trim_start().starts_with("Its answer came with a file"));
+            assert_eq!(std::fs::read_to_string(&done.files[0]).unwrap(), "board");
+        } else {
+            assert_eq!(done.reply, None);
+            assert!(body.is_empty(), "{body}");
+        }
+    }
+}
+
 /// No model gets to supply words for a file transfer that had none.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_send_with_no_words_stays_blank_on_both_computers() {

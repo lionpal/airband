@@ -920,6 +920,7 @@ The rules, all the receiving tower's:
 - **A reply** is the next thing the agent says after it took the message: the task is `TASK_STATE_COMPLETED`
   with it as the status message (`TASK_STATE_FAILED` when its turn failed). The asking tower follows the task
   and delivers the reply to the agent that asked, framed the same way, unless the end was read already.
+  A completed task with no answer still delivers the task header. The body stays empty unless there are files.
 - **Hops.** 1 when an agent sends on its own or for him; one more than the message that started its turn when a
   peer's did. The tower knows that from its own deliveries. Past 3 nothing is sent (`hop_limit`).
 - **Limits per pair**: 20 messages a thread and 60 an hour (`paused`), counted by both towers.

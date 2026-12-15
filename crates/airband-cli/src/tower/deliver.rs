@@ -23,11 +23,15 @@ pub(super) fn from_teammate(callsign: &str, computer: &str, words: &str) -> Stri
 /// The headers on Airband deliveries already recorded in the chat. A native transcript can contain
 /// the same delivery as a user prompt, with this header still on it.
 pub(crate) fn framed_delivery(text: &str) -> bool {
-    let Some((head, _)) = text.split_once("\n\n") else { return false };
+    // A tool may trim the empty body of a completed task, leaving just the reply header.
+    let head = text.split_once("\n\n").map_or(text, |(head, _)| head);
+    if head.starts_with("Reply from ") && head.ends_with(REPLY_FROM_TEAMMATE.split_once("{task}").unwrap().1) {
+        return true;
+    }
+    if head == text { return false }
     head == FROM_PHONE
         || head.strip_prefix(FROM_PHONE).and_then(|s| s.strip_prefix(" Sent to ")).and_then(|s| s.strip_suffix(" agents.")).is_some_and(|n| n.parse::<usize>().is_ok())
         || (head.starts_with("From ") && head.ends_with(FROM_TEAMMATE.split_once("{computer}").unwrap().1))
-        || (head.starts_with("Reply from ") && head.ends_with(REPLY_FROM_TEAMMATE.split_once("{task}").unwrap().1))
 }
 
 /// A new id for one delivery, in the form a tool's own records keep ids in.
