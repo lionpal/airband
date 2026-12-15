@@ -1,0 +1,42 @@
+name: Tower builds
+on:
+  push:
+    branches: [pc/tower-builds]
+permissions: { contents: read }
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: '${{ matrix.target }}' }
+      - run: cargo build --release --locked -p airband-cli --target ${{ matrix.target }}
+      - name: Check the tower version
+        if: matrix.target != 'x86_64-apple-darwin'
+        shell: bash
+        run: target/${{ matrix.target }}/release/airband --version
+      - name: Check the Intel binary
+        if: matrix.target == 'x86_64-apple-darwin'
+        run: lipo -verify_arch x86_64 target/${{ matrix.target }}/release/airband
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-tower-${{ matrix.target }}
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            target/${{ matrix.target }}/release/airband
+            target/${{ matrix.target }}/release/airband.exe
+            target/${{ matrix.target }}/release/airbandw.exe
