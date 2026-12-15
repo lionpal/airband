@@ -3,6 +3,25 @@ import XCTest
 @testable import Airband
 
 @MainActor final class TakeTests: XCTestCase {
+    func testSendNowGivesImmediateFeedbackAndDoesNotInterruptTwice() throws {
+        let sends = QueuedSends()
+        let first = try XCTUnwrap(sends.begin(agent: "a", line: "first"))
+        XCTAssertEqual(sends.status(agent: "a", line: "first"), "Sending…")
+        XCTAssertNil(sends.begin(agent: "a", line: "first"))
+        XCTAssertNil(sends.begin(agent: "a", line: "second"))
+        XCTAssertNotNil(sends.begin(agent: "b", line: "another"))
+        sends.waiting(first)
+        XCTAssertEqual(sends.status(agent: "a", line: "first"), "Still waiting for the computer…")
+        XCTAssertTrue(sends.finish(first))
+        XCTAssertNil(sends.status(agent: "a", line: "first"))
+        let retry = try XCTUnwrap(sends.begin(agent: "a", line: "first"))
+        sends.waiting(first)
+        XCTAssertFalse(sends.finish(first))
+        XCTAssertEqual(sends.status(agent: "a", line: "first"), "Sending…")
+        XCTAssertTrue(sends.finish(retry))
+        XCTAssertEqual(sends.status(agent: "b", line: "another"), "Sending…")
+    }
+
     func testABannerBeingHeardAgainCannotBeTriedAgain() {
         XCTAssertFalse(TakeActions(DeskTake(id: "a", line: "Listening again.", busy: true)).canAct)
         XCTAssertTrue(TakeActions(DeskTake(id: "a", line: "Not heard. No words came back.", busy: false)).canAct)

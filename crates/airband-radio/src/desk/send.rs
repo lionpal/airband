@@ -276,6 +276,22 @@ impl Desk {
         }
         gone
     }
+    /// Send now on a queued line. Recheck the line before leaving the phone, including for
+    /// older towers that only know how to stop the current turn.
+    pub fn send_queued_now(&self, message_id: String) -> Result<(), RadioError> {
+        let (radio, agent) = {
+            let state = self.shared.state.lock().unwrap();
+            let (computer, message) = state.message(&message_id).ok_or_else(|| RadioError::gone("message"))?;
+            if !message.queued { return Ok(()) }
+            let [agent] = message.to_agents.as_slice() else { return Err(RadioError::gone("agent")) };
+            if !message.his || !computer.agents.iter().any(|a| a.id == *agent && a.stops == Some(true)) {
+                return Err(RadioError::gone("agent"));
+            }
+            (computer.radio.clone(), agent.clone())
+        };
+        radio.stop_agent(agent, Some(message_id))
+    }
+
     /// Take back something he said that is still waiting its turn. Blocks: call it off the main thread.
     /// Words sent to several computers at once are taken back from each.
     pub fn unsend(&self, message_id: String) -> Result<(), RadioError> {

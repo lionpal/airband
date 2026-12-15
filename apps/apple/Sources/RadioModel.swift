@@ -22,6 +22,7 @@ import AppKit
     static var unjudgedFrom: Date?
     #endif
     static let shared = RadioModel()
+    let queuedSends = QueuedSends()
 
     /// What the screen shows, as the desk last gave it, for the room or agent he is looking at.
     /// He asked for his accounts on one computer, from a line whose failure is the account's: Settings opens there.
@@ -529,6 +530,7 @@ import AppKit
             #endif
             for room in now.rooms { for m in room.members { teamSeen[m.id] = room.id } }
             view = now
+            queuedSends.observe(now.feed)
             #if os(macOS)
             // what the phone is told by its notifications and its icon, a Mac says itself (Mac/Notices.swift)
             syncNotices()

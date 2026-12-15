@@ -122,7 +122,7 @@ pub fn run(on: &mut impl Answers) {
 
     // stopping one that is doing nothing is refused, by the rule's reason
     let idle = world.agents.iter().find(|a| !a.working).expect("one is idle");
-    assert_eq!(ask::<at::Stop>(on, None, wire::Nothing {}, &super::StopAgent { agent: idle.id.into() }).map(|_| ()), Err(Refusal::told(super::rules::CannotStop::NotWorking.said())));
+    assert_eq!(ask::<at::Stop>(on, None, wire::Nothing {}, &super::StopAgent { agent: idle.id.into(), queued: None }).map(|_| ()), Err(Refusal::told(super::rules::CannotStop::NotWorking.said())));
 
     // letting go of a line that is not there is refused: it is gone
     assert_eq!(ask::<at::Dismiss>(on, None, wire::Nothing {}, &Dismiss { message: "line-gone".into() }).map(|_| ()), Err(Refusal::told(super::rules::GONE)));

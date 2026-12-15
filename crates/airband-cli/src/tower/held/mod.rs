@@ -264,10 +264,21 @@ pub(in crate::tower) fn stops(inner: &Inner, s: &Session, holding: &Holding) -> 
 }
 
 /// Stop what a held agent is doing, now. What he said to it meanwhile is then read together as its next turn.
-pub(super) async fn stop(app: &Arc<App>, id: &str) -> Result<(), String> {
+pub(super) async fn stop(app: &Arc<App>, id: &str, queued: Option<&str>) -> Result<(), String> {
+    // Serialize the check and stop with handing the next turn to this holder. A late
+    // request for a line already sent or taken back must never stop the next turn.
+    let started = std::time::Instant::now();
+    let lock = app.reviving.one_at_a_time(id);
+    let turn = lock.lock().await;
     let (session, kept, questions) = {
         let inner = app.read();
         let s = inner.find(id).cloned().ok_or_else(|| Say::NotRunning.said())?;
+        if let Some(line) = queued {
+            let Some(position) = s.queue.iter().position(|q| q.line == line) else { return Ok(()) };
+            if position >= next_turn(&s.queue) {
+                return Err("A command ahead of this message needs its own turn.".into());
+            }
+        }
         if s.agent.deliver == Some(Deliver::Held) && inner.kept_held(id).is_none() {
             return Err(Say::NoLongerHeld.said());
         }
@@ -297,7 +308,14 @@ pub(super) async fn stop(app: &Arc<App>, id: &str) -> Result<(), String> {
     app.kick.notify_one();
     // its holder has written the stop to it (it said `taken`), and writes what comes next behind it: the program
     // reads the stop first, so what he said meanwhile can go at once
+    drop(turn);
+    let stopped = started.elapsed();
     flush(app, id).await;
+    if let Some(line) = queued {
+        let waiting = app.read().find(id).is_some_and(|s| s.queue.iter().any(|q| q.line == line));
+        log(format!("{}: send now, stop {} ms, flush {} ms, still queued {waiting}", short_id(id), stopped.as_millis(), started.elapsed().saturating_sub(stopped).as_millis()));
+        if waiting { return Err("The message is still queued. Try again.".into()) }
+    }
     Ok(())
 }
 
@@ -1082,12 +1100,21 @@ mod tests {
         let says = |app: &Arc<App>| app.read().roster_entries(&Holding::of(&app.cfg())).into_iter().map(|r| (r.id, r.stops)).collect::<Vec<_>>();
         assert_eq!(says(&app), [("a".into(), Some(true)), ("b".into(), Some(false)), ("c".into(), Some(false))]);
         use airband_core::radio::rules::CannotStop;
-        assert_eq!(stop(&app, "b").await, Err(CannotStop::NoWayToStop.said().to_string()));
-        assert_eq!(stop(&app, "c").await, Err(CannotStop::NotRunHere.said().to_string()));
+        assert_eq!(stop(&app, "b", None).await, Err(CannotStop::NoWayToStop.said().to_string()));
+        assert_eq!(stop(&app, "c", None).await, Err(CannotStop::NotRunHere.said().to_string()));
+        // A late retry of Send now must not even contact the holder for the new turn.
+        app.change().session("a").unwrap().queue = vec![
+            Queued { line: "first".into(), words: "/review".into() },
+            Queued { line: "later".into(), words: "what happened?".into() },
+        ];
+        stop(&app, "a", Some("already-sent")).await.unwrap();
+        assert!(stop(&app, "a", Some("later")).await.unwrap_err().contains("own turn"));
+        assert_eq!(app.read().find("a").unwrap().queue.len(), 2);
+        assert!(!app.read().find("a").unwrap().waiting);
         // one that has finished its turn is doing nothing to stop
         app.change().session("a").unwrap().waiting = true;
         assert_eq!(says(&app)[0], ("a".into(), Some(false)));
-        assert_eq!(stop(&app, "a").await, Err(CannotStop::NotWorking.said().to_string()));
+        assert_eq!(stop(&app, "a", None).await, Err(CannotStop::NotWorking.said().to_string()));
     }
 
     use edges::folders::FakeFolders;

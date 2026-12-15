@@ -111,6 +111,11 @@ final class RestartChatUITests: DemoTestCase {
         XCTAssert(now.isHittable, "send now is covered")
         print("SENDNOW at \(now.frame) \(Date())")
         now.tap()
+        // The local progress label replaces the button immediately. On a fast connection the
+        // line may already have left the queue by the time XCTest asks.
+        XCTAssertTrue(until(2) {
+            self.app.staticTexts["sending-now"].firstMatch.exists || !now.exists
+        }, "send now stayed tappable without feedback")
         let answered = until(120) { self.lines(want) > 0 }
         print("SENDNOW answered=\(answered) \(Date())")
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "after send now"; shot.lifetime = .keepAlways; add(shot)

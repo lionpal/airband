@@ -7,6 +7,49 @@ import SwiftUI
 import UIKit
 #endif
 
+/// A tap belongs to the queued message even if its row scrolls off screen. One stop
+/// can release several lines, so hold off another stop for the same agent.
+@MainActor final class QueuedSends: ObservableObject {
+    struct Request: Equatable {
+        let id = UUID()
+        let agent: String
+        let line: String
+    }
+    @Published private var pending: [String: Request] = [:]
+    @Published private var slow: Set<UUID> = []
+
+    func begin(agent: String, line: String) -> Request? {
+        guard pending[agent] == nil else { return nil }
+        let request = Request(agent: agent, line: line)
+        pending[agent] = request
+        return request
+    }
+
+    func status(agent: String, line: String) -> String? {
+        guard let request = pending[agent] else { return nil }
+        if request.line != line { return "Waiting for the agent…" }
+        return slow.contains(request.id) ? "Still waiting for the computer…" : "Sending…"
+    }
+
+    func waiting(_ request: Request) {
+        if pending[request.agent] == request { slow.insert(request.id) }
+    }
+
+    @discardableResult func finish(_ request: Request) -> Bool {
+        guard pending[request.agent] == request else { return false }
+        pending[request.agent] = nil
+        slow.remove(request.id)
+        return true
+    }
+
+    func observe(_ feed: [ChatMessage]) {
+        guard !pending.isEmpty else { return }
+        for request in pending.values where feed.contains(where: { $0.id == request.line && !$0.queued }) {
+            finish(request)
+        }
+    }
+}
+
 extension RadioModel {
     /// The folders inside one of his on a computer. Calls back with them, or with what is wrong.
     func folders(on computer: String, under: String, done: @escaping (DeskFolders?, String?) -> Void) {
@@ -82,6 +125,28 @@ extension RadioModel {
     /// Stop what an agent is doing, now. What he said to it meanwhile it then reads together.
     func stopAgent(_ id: String) {
         tell("It did not stop.") { try self.desk.stopAgent(agent: id) }
+    }
+
+    func sendNow(_ message: ChatMessage, agent: String) {
+        guard message.queued, message.toAgents == [agent],
+              let request = queuedSends.begin(agent: agent, line: message.id) else { return }
+        Haptics.tap()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+            self.queuedSends.waiting(request)
+        }
+        ask("Couldn’t send now.", { try self.desk.sendQueuedNow(messageId: message.id) }) { _, wrong in
+            self.refresh()
+            if let wrong {
+                if self.queuedSends.finish(request) { self.notice = .error(wrong) }
+                return
+            }
+            // The stop being accepted and the updated line can arrive in either order.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+                if self.queuedSends.finish(request), self.view.feed.contains(where: { $0.id == message.id && $0.queued }) {
+                    self.notice = .error("The computer hasn’t confirmed delivery. The message still appears queued.")
+                }
+            }
+        }
     }
     /// Start a chat airband runs again, with its conversation: it picks up an update of its tool and its
     /// settings as they are now. Asked first; what it was doing is interrupted.

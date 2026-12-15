@@ -293,7 +293,9 @@ enum Handed {
 /// turn ends. The hop is written down before they go, since what they start can send at once.
 async fn hand(app: &Arc<App>, p: Pending) -> Handed {
     let (how, busy) = match app.read().find(&p.agent) {
-        Some(s) => (s.agent.deliver.clone(), s.agent.deliver == Some(Deliver::Held) && !s.waiting),
+        // Between the end of a turn and the flush of the user's queue the agent already
+        // looks idle. Do not put a peer message into the holder ahead of that queue.
+        Some(s) => (s.agent.deliver.clone(), s.agent.deliver == Some(Deliver::Held) && (!s.waiting || !s.queue.is_empty())),
         None => (None, false),
     };
     // nor while a message from another computer (or an answer to its own) has started a turn not yet over: the
@@ -487,6 +489,11 @@ pub(super) fn turn_ended(app: &Arc<App>, agent: &str, end: TurnEnd) {
             let transfer = files::transfer(&writer, &reader, &files, true);
             line_with(&mut inner, &reply.message_id, team, &reply.words(), peer_line(&thread, Some(agent), true, writer, reader), transfer, Vec::new());
         }
+    }
+    // Intake calls us before it flushes the user's next turn. Leave the peers in order
+    // until that turn ends, even when this one was interrupted by Send now.
+    if app.read().find(agent).is_some_and(|s| s.agent.deliver == Some(Deliver::Held) && !s.queue.is_empty()) {
+        return;
     }
     let next = app.peers.with(|st| st.waiting.iter().position(|p| p.agent == agent).map(|at| st.waiting.remove(at)));
     if let Some(p) = next {

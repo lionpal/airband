@@ -262,7 +262,7 @@ impl Desk {
             state.radio_with_agent(&agent).filter(|_| can)
         };
         match radio {
-            Some(radio) => radio.stop_agent(agent),
+            Some(radio) => radio.stop_agent(agent, None),
             // it finished, or left, before the request: nothing to stop
             None => Ok(()),
         }

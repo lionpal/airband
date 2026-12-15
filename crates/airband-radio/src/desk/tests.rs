@@ -2163,6 +2163,25 @@ fn a_call_goes_on_with_the_app_away_only_hands_free() {
 }
 
 #[test]
+fn send_now_rechecks_the_waiting_line_before_it_can_stop_an_agent() {
+    let mut state = two();
+    let mut mine = msg("queued-line", 9, "you", "shop", false);
+    mine.to_agents = vec!["shop two".into()];
+    state.computers[0].messages.push(mine);
+    let desk = desk_of(state);
+    // The feed caught up before the tap did. No request to the computer is necessary.
+    desk.send_queued_now("queued-line".into()).unwrap();
+    assert!(desk.send_queued_now("missing-line".into()).is_err());
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        let line = state.changing().computers[0].messages.last_mut().unwrap();
+        line.queued = true;
+        line.to_agents.push("ff one".into());
+    }
+    assert!(desk.send_queued_now("queued-line".into()).is_err());
+}
+
+#[test]
 fn the_line_under_his_latest_message_says_delivered_or_read_and_only_for_one_that_went() {
     let mut state = two();
     let mut mine = msg("m1", 9, "you", "shop", false);
