@@ -144,6 +144,7 @@ fn without_tests(source: &str) -> String {
 const SOURCES: &[(&str, &str)] = &[
     ("tower/judge.rs", include_str!("../judge.rs")),
     ("tower/judge/asked.rs", include_str!("asked.rs")),
+    ("tower/judge/batch.rs", include_str!("batch.rs")),
     ("tower/judge/brief.rs", include_str!("brief.rs")),
     ("tower/judge/chosen.rs", include_str!("chosen.rs")),
     ("tower/judge/later.rs", include_str!("later.rs")),

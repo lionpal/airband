@@ -6,6 +6,7 @@ use crate::providers::{By, Interface, Job, Offer};
 use super::edges::models::Model;
 
 mod asked;
+pub(in crate::tower) mod batch;
 mod brief;
 #[cfg(test)]
 mod eval;
@@ -230,6 +231,10 @@ impl Shaped for Answer {
 /// The question put to the model that reads what an agent wrote when it stopped: how much it deserves his
 /// attention, what to tell him, the choices he could answer with, and what to offer him to read whole.
 fn reading(cfg: &Config, item: &Item) -> String {
+    format!("{}\n\n{REPLY_WITH} {}\n\n{}", reading_rules(cfg), answer_format(), message_for_reading(item))
+}
+
+fn reading_rules(cfg: &Config) -> String {
     format!(
         "The user runs several coding agents at once and is often away from the computer. You are the user's \
          dispatcher: you decide what reaches the user and in how few words. Below is what one agent wrote when it \
@@ -294,19 +299,28 @@ fn reading(cfg: &Config, item: &Item) -> String {
          code, no file path, no table. Then \"say\" is those words. Otherwise false.\n\
          \"background\": true when it has stopped only to wait for work of its own that is still running and \
          will bring it back by itself (a build, a test run, a background agent or task it started): it is still \
-         at work. Otherwise false.\n\n\
-         {REPLY_WITH} \
-         {{\"kind\":{kinds},\"say\":\"...\",\"options\":[],\"recommended\":null,\"read\":null,\"background\":false,\"answer_in\":{places},\"as_written\":false}}\n\n\
-         {asked}{between}<message>\n{msg}\n</message>",
+         at work. Otherwise false.",
+        how = airband_core::summary::how(cfg.summary_brief.as_deref()),
+    )
+}
+
+fn answer_format() -> String {
+    format!(
+        "{{\"kind\":{kinds},\"say\":\"...\",\"options\":[],\"recommended\":null,\"read\":null,\"background\":false,\"answer_in\":{places},\"as_written\":false}}",
+        kinds = Verdict::words().iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(" or "),
+        places = AnswerIn::words().iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(" or "),
+    )
+}
+
+fn message_for_reading(item: &Item) -> String {
+    format!(
+        "{asked}{between}<message>\n{msg}\n</message>",
         between = match item.peer {
             Some(PeerTurn::AfterReply) => AFTER_REPLY,
             Some(PeerTurn::Between) => BETWEEN_AGENTS,
             None => "",
         },
         asked = item.asked.as_deref().map(|a| asked_block(a, item.answers)).unwrap_or_default(),
-        kinds = Verdict::words().iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(" or "),
-        places = AnswerIn::words().iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(" or "),
-        how = airband_core::summary::how(cfg.summary_brief.as_deref()),
         msg = airband_core::prose::tail(&item.full, MESSAGE_READ)
     )
 }
