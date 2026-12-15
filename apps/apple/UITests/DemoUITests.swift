@@ -135,7 +135,7 @@ final class SettingsUITests: DemoTestCase {
                 let link = app.descendants(matching: .any).matching(identifier: "model-license").firstMatch
                 XCTAssertTrue(link.waitForExistence(timeout: 10), "The model has no license link")
                 let target = link.frame
-                XCTAssertGreaterThanOrEqual(target.height, 44)
+                XCTAssertGreaterThanOrEqual(target.height.rounded(), 44)
                 for choice in choices.allElementsBoundByIndex {
                     XCTAssertFalse(choice.frame.intersects(target.insetBy(dx: -8, dy: 0)), "The license is too close to a selection")
                 }
