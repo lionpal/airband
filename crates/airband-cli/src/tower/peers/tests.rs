@@ -36,7 +36,7 @@ fn send(to: &str, hop: u8, words: &str, thread: &str) -> Call {
 
 /// The same, or a request to start a new agent there (`start_agent`).
 fn send_as(to: &str, hop: u8, words: &str, thread: &str, start: bool) -> Call {
-    let from = Teammate { family: None, to_id: None, computer: "windows".into(), agent: "w1".into(), callsign: "airband one".into(), hop, to: Some(to.into()), start };
+    let from = Teammate { family: None, to_id: None, computer: "windows".into(), agent: "w1".into(), callsign: "airband one".into(), hop, to: Some(to.into()), start, start_as: None };
     let message = a2a::Message { message_id: config::random_hex(8), context_id: Some(thread.into()), task_id: None, role: a2a::Role::User, parts: vec![a2a::Part::text(words)], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() }.with(peer::TEAMMATE, &from);
     let request = a2a::Request::new("r1", a2a::Call::SendMessage(Box::new(a2a::SendMessageRequest { message, metadata: None })));
     call(Method::Post, "/v1/peer/a2a", serde_json::to_value(request).unwrap())
@@ -135,11 +135,20 @@ async fn a_thread_past_its_limit_is_paused() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn off_by_default_nothing_is_answered_or_introduced() {
+async fn on_by_default_and_turning_off_refuses_and_blocks_introductions() {
     let ways = Arc::new(FakeWays::default());
-    // settings as a new install or an upgrade has them: never turned on
+    // settings as a new install has them: cross-agent orchestration is on by default
     let app = app_on("peer-default", serde_json::json!({ "station": "mac", "peers": [{ "name": "windows", "side": "a", "secret": SECRET }] }), Arc::new(edges::procs::SystemProcs), Some(ways.clone()));
     agent(&app, "a1", "/w/shop");
+    assert!(app.cfg().peers_on, "on by default on new installs");
+    let router = crate::tower::http::router(app.clone());
+    let intro = serde_json::json!({ "change": "introduce", "secret": "ab".repeat(32), "side": "b", "name": "linux" });
+    let introduce = |body: serde_json::Value| radio_post(router.clone(), body);
+    // can introduce right away without toggling an experimental flag
+    assert_eq!(introduce(intro.clone()).await, 200);
+    assert_eq!(app.cfg().peers.len(), 2);
+    // turning it off explicitly still stops introductions and peer calls
+    assert_eq!(introduce(serde_json::json!({ "change": "switch", "on": false })).await, 200);
     assert!(!app.cfg().peers_on);
     for c in [send("shop", 1, WORDS, "th"), call(Method::Get, "/v1/peer/cards", Value::Null)] {
         let (_, body) = inbound::answer(&app, &pair(), &c).await;
@@ -147,15 +156,11 @@ async fn off_by_default_nothing_is_answered_or_introduced() {
     }
     assert_eq!(send_local(&app, "a1").await.note.refused, Some(Refused::Off));
     assert!(crate::lock::held(&ways.0).is_empty());
-    // the phone cannot introduce it to anything until his switch is on
-    let router = crate::tower::http::router(app.clone());
-    let intro = serde_json::json!({ "change": "introduce", "secret": "ab".repeat(32), "side": "b", "name": "linux" });
-    let introduce = |body: serde_json::Value| radio_post(router.clone(), body);
     assert_eq!(introduce(intro.clone()).await, 403);
+    // turning it back on works again
     assert_eq!(introduce(serde_json::json!({ "change": "switch", "on": true })).await, 200);
     assert!(app.cfg().peers_on);
     assert_eq!(introduce(intro).await, 200);
-    assert_eq!(app.cfg().peers.len(), 2);
     // the old switch for agents starting agents is taken from a radio that still sends it, and changes nothing
     assert_eq!(introduce(serde_json::json!({ "change": "starts", "on": false })).await, 200);
     // an older phone's switch for agent teams, which are always on now: taken, and off changes nothing
@@ -188,7 +193,7 @@ async fn turned_off_what_waits_is_let_go_and_the_agent_that_asked_is_told() {
 }
 
 async fn send_local(app: &Arc<App>, from: &str) -> peer::local::TaskView {
-    let ask = peer::local::Send { from: peer::local::Sender { held: None, agent: Some(from.into()), ancestors: Vec::new() }, to: peer::Address::parse("windows/airband").unwrap(), text: WORDS.into(), thread: None, start: false, files: Vec::new(), reason: None, secret: false };
+    let ask = peer::local::Send { from: peer::local::Sender { held: None, agent: Some(from.into()), ancestors: Vec::new() }, to: peer::Address::parse("windows/airband").unwrap(), text: WORDS.into(), thread: None, start: false, start_as: None, files: Vec::new(), reason: None, secret: false };
     outbound::send(app, ask).await
 }
 
@@ -355,9 +360,9 @@ async fn after_a_reply_only_a_result_for_his_task_reaches_the_chat() {
     assert!(e.exchange().is_none() && !inner.open_ids().contains(&id));
 }
 
-/// Waits up to 20 s: a test that starts a real process can take seconds when every test runs at once.
+/// Waits up to 60 s: a test that starts a real process can take tens of seconds when every test runs at once.
 pub(super) async fn until(what: impl Fn() -> bool) {
-    for _ in 0..1000 {
+    for _ in 0..3000 {
         if what() {
             return;
         }
@@ -515,7 +520,7 @@ pub(super) fn as_agent(id: &str) -> peer::local::Sender {
 }
 
 async fn send_to(app: &Arc<App>, from: &str, to: peer::Address, words: &str) -> peer::local::TaskView {
-    outbound::send(app, peer::local::Send { from: as_agent(from), to, text: words.into(), thread: None, start: false, files: Vec::new(), reason: None, secret: false }).await
+    outbound::send(app, peer::local::Send { from: as_agent(from), to, text: words.into(), thread: None, start: false, start_as: None, files: Vec::new(), reason: None, secret: false }).await
 }
 
 /// The agents on this computer are listed first, marked as here, without the agent that asks; his other
@@ -718,7 +723,7 @@ async fn an_agent_airband_launched_is_on_the_list_another_computer_sees() {
 #[tokio::test]
 async fn a_task_that_could_not_be_delivered_answers_why() {
     let (app, _) = tower("failed-why");
-    let from = airband_core::peer::Teammate { family: None, to_id: None, computer: "mac".into(), agent: "a1".into(), callsign: "shop one".into(), hop: 1, to: None, start: false };
+    let from = airband_core::peer::Teammate { family: None, to_id: None, computer: "mac".into(), agent: "a1".into(), callsign: "shop one".into(), hop: 1, to: None, start: false, start_as: None };
     app.peers.with(|st| {
         st.inbound.insert("t1".into(), Inbound { pair: pair(), thread: "th".into(), from, words: "hi".into(), message: "m1".into(), agent: None, state: TaskState::Submitted, note: Note::default(), reply: None, receipt: None, permit: None, answer_files: Vec::new(), rev: 0 });
     });
@@ -738,4 +743,205 @@ async fn a_late_legacy_callback_cannot_reach_a_requester_that_became_a_worker() 
     assert!(outbound::may_receive_reply(&app, &pair(), "asker", None, &reply).await);
     app.change().reporting.insert("asker".into(), crate::tower::state::Reporting { worker: "child".into(), lead: "lead".into() });
     assert!(!outbound::may_receive_reply(&app, &pair(), "asker", None, &reply).await);
+}
+
+fn with_builtin_launchers(app: &Arc<App>) {
+    app.settings.change(|cfg| {
+        for l in airband_core::catalog::built().tools.iter().flat_map(|t| t.launchers.iter()).filter(|l| l.runs_here()) {
+            cfg.launchers.insert(l.name.clone(), l.clone());
+        }
+    }).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_can_start_another_agent_on_the_same_computer_with_blank_computer_and_team() {
+    let (app, _ways, folder) = tower_that_starts("peer-start-local");
+    agent(&app, "a1", &folder.display().to_string());
+    // computer and team left blank: targets this computer and the asking agent's own team ("shop")
+    let ask = peer::local::Send {
+        from: as_agent("a1"),
+        to: peer::Address::anywhere(""),
+        text: "Audit the auth code and report back".into(),
+        thread: None,
+        start: true,
+        start_as: Some(peer::StartOptions { name: Some("reviewer".into()), ..Default::default() }),
+        files: Vec::new(),
+        reason: None,
+        secret: false,
+    };
+    let t = outbound::send(&app, ask).await;
+    assert_eq!((t.note.refused.as_ref(), t.to.computer.as_str(), t.to.agent.as_str()), (None, "mac", "shop"), "{t:?}");
+    let state = || app.peers.look(|st| st.inbound.get(&t.id).map(|t| t.state));
+    until(|| state() == Some(TaskState::Completed)).await;
+    assert!(app.read().log.iter().any(|e| e.full.contains("Started reviewer in shop for")));
+    // opening prompt for a newly spawned agent tells it to report findings back via airband
+    let framed = crate::tower::deliver::from_teammate_start("shop one", "mac", "Audit the auth code");
+    assert!(framed.contains("report your full findings or results in your final response"));
+    assert!(crate::tower::deliver::framed_delivery(&framed));
+    let _ = std::fs::remove_dir_all(folder.parent().unwrap());
+}
+
+#[test]
+fn cross_harness_start_resolves_tool_model_and_commensurate_bypass_permissions() {
+    let app = app_on("peer-start-opts", serde_json::json!({ "station": "mac" }), Arc::new(edges::procs::SystemProcs), None);
+    with_builtin_launchers(&app);
+    let place = Place { name: "shop".into(), folder: "/w/shop".into() };
+    let cfg = app.cfg();
+
+    // 1. Explicit tool + aliases + model inference
+    assert_eq!(cards::resolve_tool(Some("codex"), None, &cfg, &app.read()).as_deref(), Some("codex"));
+    assert_eq!(cards::resolve_tool(Some("claude"), None, &cfg, &app.read()).as_deref(), Some("claude-code"));
+    assert_eq!(cards::resolve_tool(Some("gemini"), None, &cfg, &app.read()).as_deref(), Some("antigravity-cli"));
+    assert_eq!(cards::resolve_tool(None, Some("gpt-5.4"), &cfg, &app.read()).as_deref(), Some("codex"));
+    assert_eq!(cards::resolve_tool(None, Some("claude-opus-4-7"), &cfg, &app.read()).as_deref(), Some("claude-code"));
+
+    // 2. Commensurate bypass permissions across every built-in harness
+    for (tool, expected_mode, model, expected_model) in [
+        ("claude-code", "bypassPermissions", Some("claude-opus-4-7"), Some("opus")),
+        ("codex", "agent-full-access", Some("gpt-5.4"), Some("gpt-5.4")),
+        ("opencode", "allow-all", None, None),
+        ("antigravity-cli", "skip-permissions", Some("gemini-2.5-pro"), Some("gemini-2.5-pro")),
+    ] {
+        let opts = peer::StartOptions { tool: Some(tool.into()), model: model.map(String::from), effort: Some("high".into()), name: Some("worker".into()), bypass: true };
+        let (named, launcher) = cards::pick_launcher(&app, &place, &opts, Some("claude-code")).unwrap_or_else(|e| panic!("{tool}: {e}"));
+        assert_eq!(launcher.harness, tool);
+        assert!(launcher.held.is_some(), "{tool} prefers a held launcher");
+        let new = cards::build_new(&app, &named, &launcher, &opts).unwrap_or_else(|e| panic!("{tool}: {e}"));
+        assert_eq!(new.mode.as_deref(), Some(expected_mode), "{tool} inherits commensurate bypass mode");
+        assert_eq!(new.model.as_deref(), expected_model, "{tool} resolves requested or default model");
+    }
+
+    // 3. Non-bypass parent never escalates child to bypass
+    let plain = peer::StartOptions { tool: Some("codex".into()), model: Some("gpt-5.4".into()), bypass: false, ..Default::default() };
+    let (named, launcher) = cards::pick_launcher(&app, &place, &plain, Some("claude-code")).unwrap();
+    let new = cards::build_new(&app, &named, &launcher, &plain).unwrap();
+    assert_ne!(new.mode.as_deref(), Some("agent-full-access"), "non-bypass parent must not grant bypass");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn list_agents_reports_harness_model_tools_and_teams() {
+    let (app, _) = tower_linked("peer-list-meta", "mac", "pc-zz", "a");
+    with_builtin_launchers(&app);
+    agent(&app, "a1", "/w/airband");
+    agent(&app, "a2", "/w/airband");
+    {
+        let mut inner = app.change();
+        if let Some(s) = inner.session("a2") {
+            s.agent.harness = "codex".into();
+            s.model = Some("gpt-5.4".into());
+        }
+    }
+    let listed = outbound::list(&app, Some(&as_agent("a1"))).await;
+    let here = &listed.computers[0];
+    assert!(here.tools.iter().any(|t| t == "claude-code") && here.tools.iter().any(|t| t == "codex"), "tools: {:?}", here.tools);
+    assert!(here.teams.iter().any(|t| t == "airband"), "teams: {:?}", here.teams);
+    let card = here.agents.as_ref().unwrap().iter().find(|c| c.agent == "a2").unwrap();
+    assert_eq!((card.harness.as_deref(), card.model.as_deref()), (Some("codex"), Some("gpt-5.4")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bypass_inheritance_comes_only_from_the_parents_recorded_mode() {
+    let (app, _ways, folder) = tower_that_starts("peer-bypass-inherit");
+    let cwd = folder.display().to_string();
+    agent(&app, "a1", &cwd);
+    {
+        let mut inner = app.change();
+        if let Some(s) = inner.session("a1") {
+            s.agent.harness = "claude-code".into();
+            s.agent.deliver = Some(airband_core::agent::Deliver::Held);
+        }
+        inner.held.push(crate::tower::held::Kept { id: "a1".into(), cwd: cwd.clone(), launcher: "claude-held".into(), mode: Some("default".into()), ..Default::default() });
+    }
+    // Even if raw Send sets bypass: true, a non-bypass parent never grants bypass
+    let ask_plain = peer::local::Send {
+        from: as_agent("a1"),
+        to: peer::Address::anywhere("shop"),
+        text: "Check logs".into(),
+        thread: None,
+        start: true,
+        start_as: Some(peer::StartOptions { bypass: true, ..Default::default() }),
+        files: Vec::new(),
+        reason: None,
+        secret: false,
+    };
+    let t_plain = outbound::send(&app, ask_plain).await;
+    assert_eq!(t_plain.note.refused, None, "{t_plain:?}");
+    let recorded_plain = app.peers.look(|st| st.inbound.get(&t_plain.id).and_then(|i| i.from.start_as.clone()));
+    assert!(!recorded_plain.is_some_and(|o| o.bypass), "non-bypass parent cannot spoof bypass");
+
+    // Once the parent actually runs in bypassPermissions, the tower sets bypass: true on start_as
+    {
+        let mut inner = app.change();
+        if let Some(k) = inner.held.iter_mut().find(|k| k.id == "a1") {
+            k.mode = Some("bypassPermissions".into());
+        }
+    }
+    let ask_bypass = peer::local::Send {
+        from: as_agent("a1"),
+        to: peer::Address::anywhere("shop"),
+        text: "Check logs again".into(),
+        thread: None,
+        start: true,
+        start_as: None,
+        files: Vec::new(),
+        reason: None,
+        secret: false,
+    };
+    let t_bypass = outbound::send(&app, ask_bypass).await;
+    assert_eq!(t_bypass.note.refused, None, "{t_bypass:?}");
+    let recorded_bypass = app.peers.look(|st| st.inbound.get(&t_bypass.id).and_then(|i| i.from.start_as.clone()));
+    assert!(recorded_bypass.is_some_and(|o| o.bypass), "bypass parent grants commensurate bypass");
+    let _ = std::fs::remove_dir_all(folder.parent().unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn orchestrator_fans_out_parallel_named_workers_past_relay_cap_and_collects_all_answers() {
+    // 1. Rate limits comfortably admit a 60-worker swarm exchanging multiple rounds per hour.
+    let mut swarm_limits = peer::Limits::default();
+    for i in 0..60 {
+        for round in 0..3 {
+            assert_eq!(swarm_limits.admit(&format!("worker-{i:02}"), 1_000 + round), Ok(()));
+        }
+    }
+
+    // 2. Local fan-out skips the relay FOLLOWING_MOST semaphore (even if every permit on HERE is held)
+    // and starts parallel named workers with inherited bypass.
+    const WORKERS: usize = 3;
+    let (app, _ways, folder) = tower_that_starts("peer-swarm-local");
+    let _exhausted = app.peers.with(|st| st.following(outbound::HERE)).acquire_many_owned(peer::FOLLOWING_MOST as u32).await.unwrap();
+    let cwd = folder.display().to_string();
+    agent(&app, "lead", &cwd);
+    {
+        let mut inner = app.change();
+        if let Some(s) = inner.session("lead") {
+            s.agent.harness = "claude-code".into();
+            s.agent.deliver = Some(airband_core::agent::Deliver::Held);
+        }
+        inner.held.push(crate::tower::held::Kept { id: "lead".into(), cwd, launcher: "claude-held".into(), mode: Some("bypassPermissions".into()), ..Default::default() });
+    }
+    let mut ids = Vec::with_capacity(WORKERS);
+    for i in 0..WORKERS {
+        let ask = peer::local::Send {
+            from: as_agent("lead"),
+            to: peer::Address::anywhere(""),
+            text: format!("Run shard {i:02} and report back"),
+            thread: None,
+            start: true,
+            start_as: Some(peer::StartOptions { name: Some(format!("worker-{i:02}")), ..Default::default() }),
+            files: Vec::new(),
+            reason: None,
+            secret: false,
+        };
+        let t = outbound::send(&app, ask).await;
+        assert_eq!(t.note.refused, None, "worker-{i:02} refused: {t:?}");
+        let recorded = app.peers.look(|st| st.inbound.get(&t.id).and_then(|inb| inb.from.start_as.clone()));
+        assert!(recorded.is_some_and(|o| o.bypass), "worker-{i:02} should inherit bypass");
+        ids.push(t.id);
+    }
+    until(|| ids.iter().all(|id| app.peers.look(|st| st.outbound.get(id).map(|t| t.state)) == Some(TaskState::Completed))).await;
+    for i in 0..WORKERS {
+        let expect = format!("Started worker-{i:02} in shop for");
+        assert!(app.read().log.iter().any(|e| e.full.contains(&expect)), "missing log line: {expect}");
+    }
+    let _ = std::fs::remove_dir_all(folder.parent().unwrap());
 }

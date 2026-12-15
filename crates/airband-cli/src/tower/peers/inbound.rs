@@ -78,13 +78,26 @@ pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) ->
     (200, serde_json::to_value(answer).unwrap_or_default())
 }
 
-/// One card for each agent here.
+/// One card for each agent here, plus the coding tools and teams new agents can be started on.
 fn cards(app: &App) -> peer::Cards {
+    let cfg = app.cfg();
     let tower = app.store.tower_id(&crate::vault::machine_digest()).unwrap_or_default();
     let inner = app.read();
-    let agents = inner.sessions.iter().map(|s| peer::Card { family: Some(family(&inner, &s.agent.id)), agent: s.agent.id.clone(), callsign: s.callsign.text(), team: inner.team_name(&s.team).unwrap_or_default().to_string(), working: !s.waiting }.a2a(&tower)).collect();
-    let direct = crate::lock::held(&app.listening).iter().map(|a| config::direct_url(*a, app.cfg().port)).collect();
-    peer::Cards { computer: config::station(&app.cfg()), agents, direct }
+    let agents = inner.sessions.iter().map(|s| peer::Card {
+        family: Some(family(&inner, &s.agent.id)),
+        agent: s.agent.id.clone(),
+        callsign: s.callsign.text(),
+        team: inner.team_name(&s.team).unwrap_or_default().to_string(),
+        working: !s.waiting,
+        harness: (!s.agent.harness.is_empty()).then(|| s.agent.harness.clone()),
+        model: s.model.clone().or_else(|| inner.kept_held(&s.agent.id).and_then(|k| k.model)),
+    }.a2a(&tower)).collect();
+    let direct = crate::lock::held(&app.listening).iter().map(|a| config::direct_url(*a, cfg.port)).collect();
+    let tools = held::carried_on(&cfg);
+    let mut teams: Vec<String> = inner.teams.values().filter(|t| t.live_folder(&inner.missing).is_some()).map(|t| t.name.as_str().to_string()).collect();
+    teams.sort();
+    teams.dedup();
+    peer::Cards { computer: config::station(&cfg), agents, direct, tools, teams }
 }
 
 /// Who a name finds here: the one agent it names, or the one agent of the team it names, or a team to start one
@@ -263,7 +276,11 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
         let line = PeerLine { wrote: pair == outbound::HERE, ..peer_line(&thread, line_agent, false, writer, reader) };
         line_with(&mut inner, &message.message_id, team, &words, line, transfer, pictures);
     }
-    let framed = deliver::from_teammate(&from.callsign, &from.computer, &words);
+    let framed = if start.is_some() {
+        deliver::from_teammate_start(&from.callsign, &from.computer, &words)
+    } else {
+        deliver::from_teammate(&from.callsign, &from.computer, &words)
+    };
     let (app2, id2, pair2) = (app.clone(), id.clone(), pair.to_string());
     match (agent, start) {
         (Some(agent), _) => {

@@ -460,7 +460,7 @@ pub(super) fn turn_ended(app: &Arc<App>, agent: &str, end: TurnEnd) {
         let files = std::mem::take(&mut t.answer_files);
         let words = words.or_else(|| (!files.is_empty() && state == TaskState::Completed).then(String::new));
         t.reply = words.map(|w| {
-            let source = Teammate { computer: station.clone(), agent: agent.into(), callsign: name.clone(), hop: t.from.hop, to: Some(t.from.callsign.clone()), start: false, to_id: Some(t.from.agent.clone()), family: Some(local.clone()) };
+            let source = Teammate { computer: station.clone(), agent: agent.into(), callsign: name.clone(), hop: t.from.hop, to: Some(t.from.callsign.clone()), start: false, start_as: None, to_id: Some(t.from.agent.clone()), family: Some(local.clone()) };
             let reply = a2a::Message { message_id: airband_core::encode::uuid_v4(), context_id: Some(t.thread.clone()), task_id: Some(id.clone()), role: a2a::Role::Agent, parts: vec![a2a::Part::text(w)], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() }.with(peer::TEAMMATE, &source);
             if files.is_empty() { reply } else { reply.with(airband_core::peer::files::FILES, &airband_core::peer::files::Attached { files: files.clone() }) }
         });

@@ -352,6 +352,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       <a href="#connecting">Existing agents</a>
       <a href="#gestures">Gestures</a>
       <a href="#settings">Defaults &amp; accounts</a>
+      <a href="#orchestration">Agent swarms</a>
       <a href="#power">Shortcuts</a>
       <a href="#privacy">Privacy &amp; security</a>
       <a href="#troubleshooting">Troubleshooting</a>
@@ -791,8 +792,8 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
         <p>Tap <strong>"N agents are working"</strong> at the bottom to see live progress. Press <kbd>&#8984;G</kbd> or <kbd>Ctrl+G</kbd> on Mac, Windows, or iPad for Grid view.</p>
       </div>
       <div class="pcard">
-        <h3>Scheduled and cross-computer agents</h3>
-        <p>Open <strong>Agents &#8594; New agent</strong> in the left menu for scheduled runs, or turn on cross-computer messaging under <code>Settings &#8594; Experimental</code>. <a href="#cross-computer">How it works &#8594;</a></p>
+        <h3>Agent swarms</h3>
+        <p>Put an orchestrator in charge of dozens of workers across tools and computers, or spin up named specialists on the fly. <a href="#orchestration">How it works &#8594;</a></p>
       </div>
     </div>
 
@@ -809,6 +810,33 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       </div>
       <table id="cheat-table"></table>
     </div>
+  </section>
+
+  <!-- 5B. AGENT SWARMS & TEAMS -->
+  <section id="orchestration">
+    <span id="cross-computer"></span>
+    <h2>Agent swarms and teams</h2>
+    <p class="sec-sub">Let one orchestrator coordinate dozens of agents across Claude Code, Codex, OpenCode, and Antigravity, on one computer or across all of them.</p>
+
+    <div class="flow3">
+      <div class="fstep">
+        <span class="sn">1</span>
+        <h3>Run a swarm with an orchestrator</h3>
+        <p>Open <strong>Agents &#8594; New agent</strong> in the left menu to set up a lead and its workers on a schedule with shared notes. Workers report to their lead so your phone stays quiet until it needs a call.</p>
+      </div>
+      <div class="fstep">
+        <span class="sn">2</span>
+        <h3>Spin up specialists on the fly</h3>
+        <p>Say <em>"start a Codex agent named reviewer on GPT-5.4 to check auth and report back."</em> airband starts it with the model you asked for, matches the parent's permissions, and sends the answer back when it finishes.</p>
+      </div>
+      <div class="fstep">
+        <span class="sn">3</span>
+        <h3>Talk across tools and computers</h3>
+        <p>Tell Claude to ask Codex for a second opinion, or have your laptop ask your desktop to run the tests. Every message between agents shows up in your feed so you can jump in by name anytime.</p>
+      </div>
+    </div>
+
+    <p style="margin-top:16px;font-size:14.5px;color:var(--quiet);max-width:54em">Permission prompts still go to your phone, and another agent can never approve things for you. Pause any agent in one tap under <strong>Agents</strong>, or run <code>airband peers off</code> to turn agent messaging off.</p>
   </section>
 
   <!-- 6. PRIVACY, SECURITY, AND HOW IT CONNECTS -->
@@ -835,15 +863,10 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
         <p>You can plug in your own API keys (Anthropic, OpenAI, Gemini, ElevenLabs, Groq, Azure, OpenRouter) or point summaries at a local model with Ollama, LM Studio, or llama.cpp using <code>airband model</code>. Pair with <code>airband relay off</code>, a local summary model, and on-device speech for a fully local setup where the only outbound traffic is what your coding agents send their own providers.</p>
       </div>
 
-      <div class="seccard" id="cross-computer">
-        <h3>Agents across computers (experimental)</h3>
-        <p>Turn on <strong>Agents on your computers can message each other</strong> under <code>Settings &#8594; Experimental</code> to let an agent on one computer ask another to run tests, build on Windows, or check status. Their messages show up in your feed.</p>
-        <ul>
-          <li>Only your own paired computers are linked, with a separate key per pair.</li>
-          <li>Permission prompts still come to you, and you approve new agent starts unless you turn on <strong>Agents can start agents</strong>.</li>
-          <li>Loops stop automatically (max 3 hops, 20 messages per thread, 60 per hour).</li>
-          <li>Turn on <strong>Computers can take sessions from each other</strong> to move a running agent and its git work between machines. Run <code>airband peers off</code> on any computer to disconnect it.</li>
-        </ul>
+      <div class="seccard">
+        <h3>Serverless file transfer and paired computers</h3>
+        <p>Photos, screenshots, documents, and large screen recordings (up to 600 MB per file) stream in end-to-end encrypted 120 KB chunks straight to a temporary folder on your computer with zero cloud storage.</p>
+        <p>When you pair more than one computer to your phone, your phone links them with a separate 32-byte secret per pair so agents can collaborate directly over your LAN or Tailscale. Turn on <strong>Computers can take sessions from each other</strong> in Settings to move a running agent and its git work between machines.</p>
       </div>
     </div>
   </section>

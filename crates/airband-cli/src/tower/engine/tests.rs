@@ -614,7 +614,7 @@ async fn an_agent_defined_in_memory_is_reached_by_its_name_there_whatever_its_se
     let roster = app.read().roster_entries(&Default::default());
     assert_eq!(roster.iter().find(|r| r.id.as_str() == "a1").and_then(|r| r.defined_as.clone()).as_deref(), Some("watchdog"), "the roster says which session runs it");
     assert_eq!(roster.iter().find(|r| r.id.as_str() == "a2").and_then(|r| r.defined_as.clone()), None);
-    let ask = |to: &str| airband_core::peer::local::Send { from: airband_core::peer::local::Sender { held: None, agent: Some("a2".into()), ancestors: Vec::new() }, to: airband_core::peer::Address::anywhere(to), text: "Which list goes out tonight?".into(), thread: None, start: false, files: Vec::new(), reason: None, secret: false };
+    let ask = |to: &str| airband_core::peer::local::Send { from: airband_core::peer::local::Sender { held: None, agent: Some("a2".into()), ancestors: Vec::new() }, to: airband_core::peer::Address::anywhere(to), text: "Which list goes out tonight?".into(), thread: None, start: false, start_as: None, files: Vec::new(), reason: None, secret: false };
     let sent = crate::tower::peers::outbound::send(&app, ask("watchdog")).await;
     assert_eq!(sent.note.refused, None, "{sent:?}");
     let given = until(|| ways.0.lock().unwrap().iter().find(|(id, words)| id == "a1" && words.contains("Which list goes out tonight?")).cloned()).await;
@@ -912,7 +912,7 @@ async fn named_parent_and_worker_exchange_peer_messages_only_with_each_other() {
     }
     let ask = |from: &str, computer: &str, to: &str, text: &str| Send {
         from: Sender { agent: Some(from.into()), ..Default::default() }, to: Address { computer: computer.into(), agent: to.into() }, text: text.into(),
-        start: false, thread: None, files: vec![], secret: false, reason: None,
+        start: false, start_as: None, thread: None, files: vec![], secret: false, reason: None,
     };
     let rejected = peers::send(&home, ask("other", "family-away", "assistant", "outside")).await;
     assert_eq!(rejected.state, TaskState::Rejected);
@@ -930,7 +930,7 @@ async fn named_parent_and_worker_exchange_peer_messages_only_with_each_other() {
     let claimed = airband_core::peer::Teammate {
         family: Some(airband_core::peer::Family { name: Some("manager".into()), ..Default::default() }),
         to_id: Some("worker-id".into()), computer: "family-home".into(), agent: "other".into(),
-        callsign: "manager".into(), hop: 1, to: Some("assistant".into()), start: false,
+        callsign: "manager".into(), hop: 1, to: Some("assistant".into()), start: false, start_as: None,
     };
     use airband_core::peer::{self, a2a};
     use airband_core::radio::wire::Method;

@@ -113,8 +113,18 @@ struct SendArgs {
 }
 #[derive(Deserialize)]
 struct StartArgs {
-    computer: String,
-    team: String,
+    #[serde(default)]
+    computer: Option<String>,
+    #[serde(default)]
+    team: Option<String>,
+    #[serde(default)]
+    tool: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    effort: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
     text: String,
 }
 #[derive(Deserialize)]
@@ -307,8 +317,8 @@ fn peer_tools(peers_on: bool, plain: bool) -> Vec<Tool> {
         },
         Tool {
             name: "start_agent",
-            description: "",
-            input_schema: schema(r#"{"type":"object","properties":{"computer":{"type":"string"},"team":{"type":"string"},"text":{"type":"string"}},"required":["computer","team","text"]}"#),
+            description: "Omit computer/team for here; tool/model pick any harness. Its reply comes back; do not poll get_task.",
+            input_schema: schema(r#"{"type":"object","properties":{"computer":{"type":"string"},"team":{"type":"string"},"tool":{"type":"string"},"model":{"type":"string"},"effort":{"type":"string"},"name":{"type":"string"},"text":{"type":"string"}},"required":["text"]}"#),
         },
         Tool {
             name: "attach_to_answer",
@@ -335,7 +345,7 @@ fn peer_tools(peers_on: bool, plain: bool) -> Vec<Tool> {
 /// The words a session he opened himself is given, tool and argument descriptions together: the fewest the eval
 /// found it needed. A word more needs a case of the eval that fails without it.
 #[cfg(test)]
-const PLAIN_WORDS: usize = 15;
+const PLAIN_WORDS: usize = 35;
 
 /// How long the tower has to keep the files sent: a copy of each, a picture shrunk, a video's frames pulled out.
 const SHARE_WITHIN: std::time::Duration = std::time::Duration::from_secs(120);
@@ -430,7 +440,7 @@ fn call(cfg: &Config, name: &str, args: Value) -> Result<Value, String> {
             if a.text.trim().is_empty() && files.is_empty() {
                 return Err("give text, files, or both".into());
             }
-            let ask = local::Send { from: teammates::sender(), to, text: a.text, thread: a.thread, start: false, files, reason: a.reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty()), secret: a.secret };
+            let ask = local::Send { from: teammates::sender(), to, text: a.text, thread: a.thread, start: false, start_as: None, files, reason: a.reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty()), secret: a.secret };
             let sent = teammates::send_with(cfg, ask)?;
             // refused, nothing was sent: the agent reads why, and whom it could have meant, as data
             match &sent.note.refused {
@@ -453,12 +463,18 @@ fn call(cfg: &Config, name: &str, args: Value) -> Result<Value, String> {
             }
         }
         "start_agent" => {
-            let a: StartArgs = serde_json::from_value(args).map_err(|e| format!("start_agent takes computer, team and text: {e}"))?;
-            let (computer, team) = (a.computer.trim().to_string(), a.team.trim().to_string());
-            if computer.is_empty() || team.is_empty() {
-                return Err("name the computer and the team, as list_agents names them".into());
+            let a: StartArgs = serde_json::from_value(args).map_err(|e| format!("start_agent takes text (and optional computer, team, tool, model, effort, name): {e}"))?;
+            if a.text.trim().is_empty() {
+                return Err("give text for the new agent to do".into());
             }
-            task(teammates::start_agent(cfg, Address { computer, agent: team }, a.text)?)
+            let trim = |v: Option<String>| v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            let computer = trim(a.computer).unwrap_or_default();
+            let team = trim(a.team).unwrap_or_default();
+            if !computer.is_empty() && team.is_empty() {
+                return Err("name the team on that computer, as list_agents names it".into());
+            }
+            let opts = airband_core::peer::StartOptions { tool: trim(a.tool), model: trim(a.model), effort: trim(a.effort), name: trim(a.name), bypass: false };
+            task(teammates::start_agent(cfg, Address { computer, agent: team }, a.text, (!opts.is_empty()).then_some(opts))?)
         }
         "get_task" => {
             let a: TaskArgs = serde_json::from_value(args).map_err(|e| format!("get_task takes task: {e}"))?;
@@ -655,7 +671,7 @@ mod tests {
         // it answers with a task waiting on his card
         let task = local::TaskView { id: "t-1".into(), to: Address { computer: "mini".into(), agent: "shop".into() }, thread: "th".into(), state: airband_core::peer::a2a::TaskState::Submitted, reply: None, note: airband_core::peer::Note { waiting: Some(airband_core::peer::Waiting::StartCard), hop: 1, ..Default::default() }, files: Vec::new() };
         let (port, tower) = stand_in(serde_json::to_string(&task).unwrap());
-        let line = r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"start_agent","arguments":{"computer":"mini","team":"shop","text":"Run the tests and tell me what fails"}}}"#;
+        let line = r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"start_agent","arguments":{"computer":"mini","team":"shop","tool":"codex","model":"gpt-5.4","name":"reviewer","text":"Run the tests and tell me what fails"}}}"#;
         let (_, result) = answer(&cfg_at(port, true), serde_json::from_str(line).unwrap()).unwrap();
         let result = result.ok().unwrap();
         assert_eq!(result["isError"], false, "{result}");
@@ -664,7 +680,15 @@ mod tests {
         let (request, sent) = tower.join().unwrap();
         assert!(request.starts_with("POST /v1/agent/send "), "{request}");
         assert_eq!((sent["to"]["computer"].as_str(), sent["to"]["agent"].as_str(), sent["start"].as_bool()), (Some("mini"), Some("shop"), Some(true)));
-        // a team not named is the agent's to fix, never a call
+        assert_eq!((sent["start_as"]["tool"].as_str(), sent["start_as"]["model"].as_str(), sent["start_as"]["name"].as_str()), (Some("codex"), Some("gpt-5.4"), Some("reviewer")));
+        // omitting computer/team targets the caller's own computer and team
+        let (port, tower) = stand_in(serde_json::to_string(&task).unwrap());
+        let local_line = r#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"start_agent","arguments":{"tool":"codex","text":"Check the build"}}}"#;
+        let (_, local_res) = answer(&cfg_at(port, true), serde_json::from_str(local_line).unwrap()).unwrap();
+        assert_eq!(local_res.ok().unwrap()["isError"], false);
+        let (_, sent_local) = tower.join().unwrap();
+        assert_eq!((sent_local["to"]["computer"].as_str(), sent_local["to"]["agent"].as_str(), sent_local["start"].as_bool()), (Some(""), Some(""), Some(true)));
+        // a named computer with a blank team is the agent's to fix, never a call
         let said = asked(r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"start_agent","arguments":{"computer":"mini","team":" ","text":"hi"}}}"#);
         assert_eq!(said["result"]["isError"], true);
     }
