@@ -9,7 +9,11 @@ use airband_core::commands::{Command, Commands, Listed};
 /// What was last found for each agent, by its id: each agent's held on its own while it is asked, so one tool
 /// slow to list its commands never holds up another's.
 #[derive(Default)]
-pub(super) struct Kept(super::tasks::PerAgent<Option<Found>>);
+pub(super) struct Kept {
+    lists: super::tasks::PerAgent<Option<Found>>,
+    /// Only one model at a time reads spoken words for a given agent, even after a timeout.
+    pub(super) reading: super::tasks::PerAgent<()>,
+}
 
 /// What one answer was read from: the agent as it was, what its tool had listed, and every file and folder read,
 /// each with its time on the disk then.
@@ -36,7 +40,7 @@ fn stamped(files: impl IntoIterator<Item = std::path::PathBuf>) -> Vec<(std::pat
 /// What this agent's tool takes now. Held while it is asked, so two asks at once start the tool once.
 pub(super) async fn of(app: &Arc<App>, agent: &str) -> Result<Commands, String> {
     let (me, listed) = app.read().find(agent).map(|s| (s.agent.clone(), s.tool_commands.clone())).ok_or_else(|| Say::NotRunning.said())?;
-    let lock = app.commands.0.of(agent);
+    let lock = app.commands.lists.of(agent);
     let mut kept = lock.lock().await;
     if let Some(found) = kept.as_ref() {
         let now = Read { cwd: me.cwd.clone(), deliver: me.deliver.clone(), listed: listed.clone(), files: stamped(found.from.files.iter().map(|(f, _)| f.clone())) };
