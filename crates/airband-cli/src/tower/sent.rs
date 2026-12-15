@@ -394,5 +394,11 @@ pub(super) mod tests {
         intake::take(&app, ev).unwrap();
         let line = app.read().log.iter().rev().find(|e| e.agent.as_deref() == Some(id.as_str())).cloned().unwrap();
         assert_eq!(line.pictures.len(), 1);
+        let item = app.read().item(&line);
+        assert!(item.full.is_empty());
+        let model = edges::models::FakeModel::answers(Ok(r#"{"kind":"report","say":"That agent stopped and sent no message."}"#));
+        let summary = judge::summarize_by(&model, &app.cfg(), &item).await.unwrap();
+        assert!(summary.say.is_empty());
+        assert!(crate::lock::held(&model.heard).is_empty());
     }
 }
