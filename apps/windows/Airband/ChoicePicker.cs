@@ -76,8 +76,8 @@ sealed partial class ChoicePicker : StackPanel
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.Children.Add(new FontIcon { Glyph = c.Chosen ? "\uEC61" : "\uEA3A", FontSize = 20, Foreground = c.Chosen ? Palette.Brush(Palette.Ink) : Palette.Brush(Palette.Dim), VerticalAlignment = VerticalAlignment.Center });
         var words = new StackPanel { Spacing = 2 };
-        var name = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        name.Children.Add(new TextBlock { Text = c.Title, FontSize = 16, FontWeight = FontWeights.SemiBold });
+        var name = new StackPanel { Orientation = c.Backup ? Orientation.Horizontal : Orientation.Vertical, Spacing = 6 };
+        name.Children.Add(new TextBlock { Text = c.Title, TextWrapping = TextWrapping.Wrap, FontSize = 16, FontWeight = FontWeights.SemiBold });
         if (c.Backup)
             name.Children.Add(new Border { Child = new TextBlock { Text = Radio.Said.Backup, FontSize = 11, FontWeight = FontWeights.Bold }, Background = Palette.Brush(Palette.Raised), CornerRadius = new CornerRadius(9), Padding = new Thickness(6, 1, 6, 1), VerticalAlignment = VerticalAlignment.Center });
         words.Children.Add(name);
@@ -96,7 +96,19 @@ sealed partial class ChoicePicker : StackPanel
             menu.Items.Add(item);
             button.ContextFlyout = menu;
         }
-        column.Children.Add(button);
+        if (c.LicenseUrl is { } url)
+        {
+            var row = new Grid { ColumnSpacing = 16 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(button);
+            var license = new HyperlinkButton { Content = "License \u2197", NavigateUri = new Uri(url), FontSize = 12, Padding = new Thickness(2, 4, 2, 4) };
+            AutomationProperties.SetName(license, $"Open license for {c.Title} in browser");
+            Grid.SetColumn(license, 1);
+            row.Children.Add(license);
+            column.Children.Add(row);
+        }
+        else column.Children.Add(button);
         if (c.Chosen || open == c.Id || c.State is ChoiceState.Working) Extra(c, column);
         return new Border
         {

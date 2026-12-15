@@ -44,6 +44,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -91,21 +93,31 @@ private val Choice.megabytesToFetch: UInt?
 /// being set up) whatever else it needs underneath.
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ChoiceCard(title: String, subtitle: String, chosen: Boolean, open: Boolean = false, tag: String? = null, mark: (@Composable () -> Unit)? = null, hold: (() -> Unit)? = null, tap: () -> Unit, extra: @Composable () -> Unit = {}) {
+fun ChoiceCard(title: String, subtitle: String, chosen: Boolean, open: Boolean = false, tag: String? = null, licenseUrl: String? = null, mark: (@Composable () -> Unit)? = null, hold: (() -> Unit)? = null, tap: () -> Unit, extra: @Composable () -> Unit = {}) {
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.card)
             .border(2.dp, if (chosen) Palette.ink else Palette.raised, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 13.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = hold, onClick = tap), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Icon(if (chosen) Icons.Filled.CheckCircle else Icons.Outlined.Circle, null, tint = if (chosen) Palette.ink else Palette.dim, modifier = Modifier.size(24.dp))
-            mark?.invoke()
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(title, color = Palette.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                    if (tag != null) Text(tag, color = Palette.ink, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(CircleShape).background(Palette.raised).padding(horizontal = 6.dp, vertical = 1.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(Modifier.weight(1f).combinedClickable(onLongClick = hold, onClick = tap), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(if (chosen) Icons.Filled.CheckCircle else Icons.Outlined.Circle, null, tint = if (chosen) Palette.ink else Palette.dim, modifier = Modifier.size(24.dp))
+                mark?.invoke()
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(title, color = Palette.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        if (tag != null) Text(tag, color = Palette.ink, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(CircleShape).background(Palette.raised).padding(horizontal = 6.dp, vertical = 1.dp))
+                    }
+                    if (subtitle.isNotEmpty()) Text(subtitle, color = Palette.soft, fontSize = 14.sp)
                 }
-                if (subtitle.isNotEmpty()) Text(subtitle, color = Palette.soft, fontSize = 14.sp)
+            }
+            if (licenseUrl != null) {
+                val browser = LocalUriHandler.current
+                Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = "Open license for $title in browser") {
+                    browser.openUri(licenseUrl)
+                }, contentAlignment = Alignment.Center) {
+                    Text("License \u2197", color = Palette.soft, fontSize = 13.sp)
+                }
             }
         }
         if (chosen || open) extra()
@@ -252,7 +264,7 @@ fun ChoicePicker(radio: Radio, job: ChoiceJob, mode: ChoiceMode) {
         all.filter { more || !it.more || it.chosen }.forEach { c ->
             val backs = mode == ChoiceMode.SETTINGS && (c.backup || c.canBackUp)
             Box {
-                ChoiceCard(c.title, c.line, c.chosen, open = open == c.id || c.state is ChoiceState.Working, tag = if (c.backup) "Backup" else null, hold = if (backs) ({ holding = c.id }) else null, tap = { tapped(c) }) {
+                ChoiceCard(c.title, c.line, c.chosen, open = open == c.id || c.state is ChoiceState.Working, tag = if (c.backup) "Backup" else null, licenseUrl = c.licenseUrl, hold = if (backs) ({ holding = c.id }) else null, tap = { tapped(c) }) {
                     // what leaves for whom: there before "Use it" or Continue agrees to it
                     c.sends?.let { if (open == c.id || c.chosen) Text(it, color = Palette.soft, fontSize = 13.sp) }
                     val state = c.state

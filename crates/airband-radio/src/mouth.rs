@@ -239,25 +239,32 @@ impl Mouth {
 mod tests {
     use super::*;
     use crate::engines::HostDevice;
-    use crate::models::{folder, model};
+    use crate::models::{folder, models};
 
-    /// The real thing: fetches the model (65 MB) and speaks a sentence. Run by hand with
+    /// Fetch each local voice model and speak a sentence in each voice. Run by hand with
     /// `AIRBAND_VOICE_DIR=<folder> cargo test --release -p airband-radio fetched -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn fetched_it_speaks() {
         let dir = std::env::var("AIRBAND_VOICE_DIR").expect("AIRBAND_VOICE_DIR");
         let device = HostDevice::default();
-        let m = model("phonon", &device).unwrap();
+        let voices: Vec<_> = models(&device).filter(|m| m.job == airband_core::providers::Job::Voice).collect();
+        assert!(!voices.is_empty());
+        for m in voices {
+            speak_each_voice(&dir, &m);
+        }
+    }
+
+    fn speak_each_voice(dir: &str, m: &crate::models::Model) {
         let (_one, fetching) = crate::models::one_fetching_test();
-        fetching.fetch(dir.clone(), &m, None).unwrap();
+        fetching.fetch(dir.to_owned(), m, None).unwrap();
         assert_eq!(fetching.progress().fraction(), 1.0);
         let mouth = Mouth::default();
         // every voice it offers speaks, and changing voice does not load the model again
-        let mut took = Vec::new();
+        let mut samples = std::collections::HashSet::new();
         let mut loaded: Option<Arc<Held>> = None;
         for airband_core::catalog::ModelVoice { name, .. } in m.voices.clone() {
-            let held = mouth.held(&m, folder(&dir, &m));
+            let held = mouth.held(m, folder(dir, m));
             assert!(loaded.as_ref().is_none_or(|was| Arc::ptr_eq(was, &held)));
             loaded = Some(held.clone());
             mouth.set(Some(Own::Model { held, voice: name.clone() }));
@@ -265,13 +272,12 @@ mod tests {
             let began = std::time::Instant::now();
             let sample = mouth.sample(&|_, _, _, _| None).unwrap();
             let seconds = sample.pcm.len() as f32 / 2.0 / sample.rate as f32;
-            println!("{name}: {seconds:.1} s of sound in {:.2} s", began.elapsed().as_secs_f32());
+            println!("{} {name}: {seconds:.1} s of sound in {:.2} s", m.kind, began.elapsed().as_secs_f32());
             assert!(seconds > 2.0);
-            took.push(sample.pcm.len());
+            assert!(sample.pcm.iter().any(|&b| b != 0));
+            assert!(samples.insert(sample.pcm), "{name} sounds identical to another voice");
         }
-        // different voices make different sound
-        took.dedup();
-        assert!(took.len() > 1);
+        assert!(!samples.is_empty());
     }
 }
 

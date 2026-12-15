@@ -218,8 +218,12 @@ hash. `scripts/host-model.sh` puts a model there. A row may also list files only
 says it, `HostDevice::arch`; the compiled sets are iOS builds, so a Mac never takes one), else the one for any chip; the listening model's Core AI form for iOS/macOS 27 is
 that (an `.aimodelc` compiled ahead of time for each chip, else the portable `.aimodel`). A device's own copy of
 the row (`models::for_device`) lists only what it fetches, so the download, its size and the checks go by that;
-an older build reads past `by_arch` and fetches `files` alone. The voice (Gradium's Phonon, 65 MB) runs in the core and
-stays loaded while it is chosen. The listening model (Fermion Research's Phonon 2.5 English, 345 MB, iOS 18) runs on the Neural Engine
+an older build reads past `by_arch` and fetches `files` alone. Gradium's Phonon runs in the core and stays
+loaded while it is chosen. The two English voice models offer the same four voices. Phonon 31M (66 MB)
+is under Apache 2.0. Phonon 13.3M (23 MB) is for noncommercial use under CC BY-NC 4.0. Each model's
+row gives the page for its license (`with.license_url`). The link opens in the browser without choosing
+or downloading the model. The listening model (Fermion Research's Phonon 2.5 English, 345 MB, iOS 18)
+runs on the Neural Engine
 through the host (`run_model`): the core records, has the recording so far read again about twice a second
 to show his words as he talks (each reading starts on all he has said by then, never queued behind another),
 and has all of it read once more when he stops. `tools/phonon-live.sh` measures that on a Mac's Neural Engine

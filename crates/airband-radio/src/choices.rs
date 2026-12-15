@@ -122,6 +122,8 @@ pub struct Choice {
     pub title: String,
     /// One line under that: where it runs, what it needs from him, what it costs.
     pub line: String,
+    /// A model's license, opened in the browser separately from choosing it.
+    pub license_url: Option<String>,
     /// What of his is sent to whom when this is used, said before he agrees to it. Nothing for what runs on this
     /// phone or on his computer, which sends it to no one.
     pub sends: Option<String>,
@@ -643,6 +645,18 @@ mod tests {
         // nothing kept is nothing chosen: his computer is not offered for listening or for the voice
         for job in [ChoiceJob::Ears, ChoiceJob::Voice] {
             assert!(chosen(&list(job, &Saved::default(), &facts(HERE, NO_KEYS))).is_empty());
+        }
+    }
+
+    #[test]
+    fn license_links_are_for_models_only_and_visible_before_downloading() {
+        for job in [ChoiceJob::Ears, ChoiceJob::Voice] {
+            let choices = list(job, &Saved::default(), &facts(NOT_HERE, NO_KEYS));
+            assert!(choices.iter().any(|c| c.place == ChoicePlace::Phone));
+            assert!(choices.iter().any(|c| c.place == ChoicePlace::Service));
+            for c in choices {
+                assert_eq!(c.license_url.is_some(), c.place == ChoicePlace::Phone, "{}", c.id);
+            }
         }
     }
 

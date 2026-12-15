@@ -91,6 +91,7 @@ fn of_model(m: &Model, line: String, chosen: bool, state: ChoiceState) -> Choice
     Choice {
         id: m.kind.clone(),
         place: ChoicePlace::Phone,
+        license_url: crate::models::license_url(m),
         provider: m.kind.clone(),
         offer: String::new(),
         short: if m.short.is_empty() { m.name.clone() } else { m.short.clone() },
@@ -137,6 +138,7 @@ pub(super) fn list(job: ChoiceJob, saved: &Saved, facts: &Facts) -> Vec<Choice> 
         has_key,
         key_name: s.key_name,
         keys_at: s.keys_at,
+        license_url: None,
         asks: s.asks,
         voices: s.voices,
         voice,

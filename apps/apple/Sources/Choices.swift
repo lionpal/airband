@@ -19,35 +19,52 @@ struct ChoiceCard<Extra: View>: View {
     var mark: String?
     /// A small word after its name: "Backup" on the one that hears him while the listening model gets ready.
     var tag: String?
+    var licenseUrl: String?
     let tap: () -> Void
     @ViewBuilder var extra: () -> Extra
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Button(action: tap) {
-                HStack(spacing: 12) {
-                    Image(systemName: chosen ? "checkmark.circle.fill" : "circle").font(.system(size: 22))
-                        .foregroundStyle(chosen ? Palette.ink : Palette.dim)
-                    if let mark, UIImage(named: mark) != nil {
-                        Image(mark).resizable().scaledToFit().frame(width: 24, height: 24).foregroundStyle(Palette.ink)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(title).font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.ink)
-                            if let tag {
-                                Text(tag).font(.system(size: 11, weight: .bold, design: .rounded)).foregroundStyle(Palette.ink)
-                                    .padding(.horizontal, 6).frame(minHeight: 18).background(Palette.raised, in: Capsule())
-                            }
+            HStack(spacing: 16) {
+                Button(action: tap) {
+                    HStack(spacing: 12) {
+                        Image(systemName: chosen ? "checkmark.circle.fill" : "circle").font(.system(size: 22))
+                            .foregroundStyle(chosen ? Palette.ink : Palette.dim)
+                        if let mark, UIImage(named: mark) != nil {
+                            Image(mark).resizable().scaledToFit().frame(width: 24, height: 24).foregroundStyle(Palette.ink)
                         }
-                        if !subtitle.isEmpty { Text(subtitle).font(.system(size: 14)).foregroundStyle(Palette.soft) }
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(title).font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.ink)
+                                if let tag {
+                                    Text(tag).font(.system(size: 11, weight: .bold, design: .rounded)).foregroundStyle(Palette.ink)
+                                        .padding(.horizontal, 6).frame(minHeight: 18).background(Palette.raised, in: Capsule())
+                                }
+                            }
+                            if !subtitle.isEmpty { Text(subtitle).font(.system(size: 14)).foregroundStyle(Palette.soft) }
+                        }
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain).accessibilityAddTraits(chosen ? .isSelected : [])
+                // for the UI tests (apps/apple/UITests), which check a page's choices are still there once it is shown
+                .accessibilityIdentifier("choice")
+                if let licenseUrl, let url = URL(string: licenseUrl) {
+                    Link(destination: url) {
+                        HStack(spacing: 3) {
+                            Text("License")
+                            Image(systemName: "arrow.up.right")
+                        }
+                        .font(.footnote).foregroundStyle(Palette.soft)
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).fixedSize(horizontal: true, vertical: false)
+                    .accessibilityLabel("License for \(title)")
+                    .accessibilityHint("Opens in your browser")
+                    .accessibilityIdentifier("model-license")
+                }
             }
-            .buttonStyle(.plain).accessibilityAddTraits(chosen ? .isSelected : [])
-            // for the UI tests (apps/apple/UITests), which check a page's choices are still there once it is shown
-            .accessibilityIdentifier("choice")
             if chosen || open { extra() }
         }
         .padding(.horizontal, 14).padding(.vertical, 13)
@@ -267,7 +284,7 @@ struct ChoicePicker: View {
     var body: some View {
         VStack(spacing: 10) {
             ForEach(all.filter { more || !$0.more || $0.chosen }, id: \.id) { c in
-                ChoiceCard(title: c.title, subtitle: c.line, chosen: c.chosen, open: open == c.id || c.isWorking, tag: c.backup ? "Backup" : nil) {
+                ChoiceCard(title: c.title, subtitle: c.line, chosen: c.chosen, open: open == c.id || c.isWorking, tag: c.backup ? "Backup" : nil, licenseUrl: c.licenseUrl) {
                     tapped(c)
                 } extra: {
                     extra(c)
