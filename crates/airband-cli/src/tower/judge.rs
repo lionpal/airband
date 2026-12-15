@@ -121,6 +121,10 @@ pub(super) async fn summarize_by(model: &dyn Model, cfg: &Config, item: &Item) -
     if item.notice {
         return Some(Judged::as_written(item, Kind::NeedsYou));
     }
+    // An agent can send files without words. There is nothing for a model to summarize.
+    if item.full.trim().is_empty() {
+        return Some(Judged::as_written(item, item.kind.unwrap_or(Kind::Unjudged)));
+    }
     let parsed = ask_for::<Answer>(model, reading(cfg, item)).await;
     match parsed {
         // a kind the model made up does not read, and is no verdict: he gets the message as written
@@ -469,6 +473,9 @@ pub(super) async fn detail_of(app: &Arc<App>, id: &str) -> Option<String> {
 
 pub(super) async fn detail_by(app: &Arc<App>, model: &dyn Model, id: &str) -> Option<String> {
     let entry = app.read().log.iter().find(|e| e.id == id).cloned()?;
+    if entry.full.trim().is_empty() {
+        return Some(String::new());
+    }
     if let Some(d) = entry.detail {
         return Some(d);
     }

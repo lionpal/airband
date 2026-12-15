@@ -323,22 +323,30 @@ async fn no_more_and_no_larger_than_one_message_carries() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_file_to_an_agent_on_the_same_computer_goes_the_same_way() {
+async fn a_message_and_six_files_reach_an_agent_on_the_same_computer_together() {
     let (app, ways) = tower_linked("pf-here", "mac-f6", "pc-f6", "a");
     let work = folder("here");
     agent(&app, "a1", &work.display().to_string());
     agent(&app, "a2", "/w/other");
-    std::fs::write(work.join("chart.csv"), b"a,b\n1,2\n").unwrap();
+    let files: Vec<String> = (1..=6).map(|n| format!("chart-{n}.csv")).collect();
+    for file in &files {
+        std::fs::write(work.join(file), b"a,b\n1,2\n").unwrap();
+    }
+    let caption = "Check the numbers.\nStart with chart 3.";
     let two = here_name(&app.read(), "a2").unwrap();
-    let t = outbound::send(&app, peer::local::Send { from: as_agent("a1"), to: peer::Address { computer: "mac-f6".into(), agent: two.clone() }, text: "the numbers".into(), thread: None, start: false, files: vec!["chart.csv".into()], reason: None, secret: false }).await;
+    let t = outbound::send(&app, peer::local::Send { from: as_agent("a1"), to: peer::Address { computer: "mac-f6".into(), agent: two.clone() }, text: caption.into(), thread: None, start: false, files, reason: None, secret: false }).await;
     assert_eq!(t.note.refused, None, "{t:?}");
     until(|| crate::lock::held(&ways.0).iter().any(|(to, _)| to == "a2")).await;
     let words = crate::lock::held(&ways.0).iter().find(|(to, _)| to == "a2").unwrap().1.clone();
+    assert!(words.contains(caption));
+    assert_eq!(paths_in(&words).len(), 6);
     assert_eq!(std::fs::read(&paths_in(&words)[0]).unwrap(), b"a,b\n1,2\n");
     // the one line in his chat says who sent what to whom
     let line_id = app.peers.look(|st| st.outbound.get(&t.id).and_then(|o| o.line.clone())).unwrap();
+    assert_eq!(app.read().entry(&line_id).unwrap().full, caption);
     let sent = wire_line(&app, &line_id).transfer.unwrap();
-    assert_eq!((sent.from.computer.as_str(), sent.to.agent.as_str(), sent.files[0].name.as_str()), ("mac-f6", two.as_str(), "chart.csv"));
+    assert_eq!(sent.files.len(), 6);
+    assert_eq!((sent.from.computer.as_str(), sent.to.agent.as_str(), sent.files[0].name.as_str()), ("mac-f6", two.as_str(), "chart-1.csv"));
 }
 
 /// His network, with no relay: two towers that reach each other only straight, at the address each serves the
@@ -435,6 +443,33 @@ async fn files_go_both_ways_straight_over_his_network_whole_and_kept_for_their_o
     for app in [&mac, &pc] {
         assert!(app.peers.look(|st| st.direct.get(&pair()).is_some_and(|d| d.failed.is_none())));
     }
+}
+
+/// No model gets to supply words for a file transfer that had none.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_send_with_no_words_stays_blank_on_both_computers() {
+    let model = edges::models::FakeModel::answers(Ok(r#"{"kind":"fyi","say":"The agent sent nothing."}"#));
+    for (name, text) in [("blank", ""), ("space", " \n\t")] {
+        let t = two(name);
+        std::fs::write(t.work.join("chart.csv"), b"x,y").unwrap();
+        let sent = t.send(text, &["chart.csv"], None).await;
+        let id = t.mac.peers.look(|st| st.outbound[&sent.id].line.clone().unwrap());
+        for app in [&t.mac, &t.pc] {
+            let item = {
+                let inner = app.read();
+                inner.item(inner.entry(&id).unwrap())
+            };
+            assert_eq!(item.full, text);
+            let summary = judge::summarize_by(&model, &app.cfg(), &item).await.unwrap();
+            app.change().fill(&id, &summary);
+            let line = wire_line(app, &id);
+            assert_eq!(line.text, "");
+            assert!(!line.long);
+            assert_eq!(line.transfer.unwrap().files[0].name, "chart.csv");
+            assert_eq!(judge::detail_by(app, &model, &id).await.as_deref(), Some(""));
+        }
+    }
+    assert!(crate::lock::held(&model.heard).is_empty());
 }
 
 /// A message with files and no words goes; one with neither does not. And all of a message's files together are

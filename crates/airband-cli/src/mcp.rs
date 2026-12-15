@@ -97,7 +97,9 @@ struct Call {
     #[serde(default)]
     arguments: Value,
 }
+// With files, text is optional. A misspelled field must not turn a message into a files-only send.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SendArgs {
     to: String,
     #[serde(default)]
@@ -303,7 +305,7 @@ fn peer_tools(peers_on: bool, plain: bool) -> Vec<Tool> {
         Tool {
             name: "send_to_agent",
             description: "Its reply comes back to you as a message by itself; do not poll get_task.",
-            input_schema: schema(r#"{"type":"object","properties":{"to":{"type":"string"},"text":{"type":"string"},"thread":{"type":"string"},"files":{"type":"array","items":{"type":"string"},"maxItems":8},"reason":{"type":"string"},"secret":{"type":"boolean"}},"required":["to"]}"#),
+            input_schema: schema(r#"{"type":"object","properties":{"to":{"type":"string"},"text":{"type":"string"},"thread":{"type":"string"},"files":{"type":"array","items":{"type":"string"},"maxItems":8},"reason":{"type":"string"},"secret":{"type":"boolean"}},"required":["to"],"additionalProperties":false}"#),
         },
         Tool {
             name: "start_agent",
@@ -615,6 +617,20 @@ mod tests {
             Value::Array(a) => a.iter().map(described).sum(),
             _ => 0,
         }
+    }
+
+    #[test]
+    fn a_file_send_does_not_silently_drop_words_under_the_wrong_name() {
+        for key in ["caption", "message"] {
+            let args = serde_json::json!({"to":"mini/shop", "files":["chart.png"], (key):"Check this."});
+            let error = call(&cfg(), "send_to_agent", args).unwrap_err();
+            assert!(error.contains(key) && error.contains("text"), "{error}");
+        }
+        let args = serde_json::json!({"to":"mini/shop", "files":["chart.png"]});
+        assert!(serde_json::from_value::<SendArgs>(args.clone()).unwrap().text.is_empty());
+        let mut with_words = args;
+        with_words["text"] = "Check this.".into();
+        assert_eq!(serde_json::from_value::<SendArgs>(with_words).unwrap().text, "Check this.");
     }
 
     #[test]
