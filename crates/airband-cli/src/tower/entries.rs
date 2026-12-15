@@ -272,19 +272,10 @@ impl Inner {
     /// What the judge reads of a line.
     pub(super) fn item(&self, e: &Entry) -> Item {
         let peer = e.exchange();
-        let asked = e.agent.as_deref().and_then(|agent| {
-            // A later instruction, or one still queued, cannot be what the agent just finished.
-            if peer == Some(PeerTurn::AfterReply) {
-                let at = self.log.iter().position(|l| l.id == e.id)?;
-                self.log[..at].iter().rev()
-                    .find(|l| l.held.is_none() && l.to_agents.iter().any(|a| a == agent))
-                    .filter(|l| l.his)
-                    .map(|l| l.full.clone())
-            } else {
-                self.last_instruction(agent)
-            }
-        });
-        Item { asked, answers: peer.is_none() && self.answers_him(&e.id), notice: e.notice, full: e.said_whole(), kind: e.kind, say: e.short.clone(), peer }
+        let instruction = self.instruction_before(&e.id);
+        let asked = instruction.map(|(words, _)| words.to_owned());
+        let answers = peer.is_none() && instruction.is_some_and(|(_, first)| first);
+        Item { asked, answers, notice: e.notice, full: e.said_whole(), kind: e.kind, say: e.short.clone(), peer }
     }
     /// The agent has taken in what was delivered under `receipt`: the lines that delivery carried are marked read,
     /// and a tool that had yet to say whether it lets it in has.
@@ -369,23 +360,26 @@ impl Inner {
             self.unsaved.borrow_mut().insert(id.to_string());
         }
     }
-    /// Whether this line is the first thing its agent said after his words reached it: its answer to him,
-    /// whatever it says. Told from the order of the log alone, never from the words: his words to this agent,
-    /// taken in (not held or taken back), and nothing of the agent's own between them and this line. A request
-    /// for leave or a notice from its tool that came between does not count as its answer.
-    pub(super) fn answers_him(&self, id: &str) -> bool {
-        let Some(at) = self.log.iter().position(|e| e.id == id) else { return false };
+    /// What he told the agent before this line, and whether this is its first answer. A summary can
+    /// be made later, when he has already asked something else. A scheduled run has its own instructions.
+    fn instruction_before(&self, id: &str) -> Option<(&str, bool)> {
+        let at = self.log.iter().position(|e| e.id == id)?;
         let line = &self.log[at];
-        let Some(agent) = line.agent.as_deref().filter(|_| line.agents_own_words()) else { return false };
+        let agent = line.agent.as_deref()?;
+        let mut first = line.agents_own_words();
         for e in self.log[..at].iter().rev() {
-            if e.his && e.to_agents.iter().any(|a| a == agent) {
-                return e.held.is_none();
+            if e.held.is_none() && e.to_agents.iter().any(|a| a == agent) {
+                return e.his.then_some((&e.full, first));
             }
+            // A request for leave or a notice from its tool does not count as its answer.
             if e.agent.as_deref() == Some(agent) && e.agents_own_words() {
-                return false;
+                first = false;
             }
         }
-        false
+        None
+    }
+    pub(super) fn answers_him(&self, id: &str) -> bool {
+        self.instruction_before(id).is_some_and(|(_, first)| first)
     }
     /// The short version of a message is ready: for the call queue and for the chat alike.
     pub(super) fn fill(&mut self, id: &str, j: &judge::Judged) {
@@ -557,11 +551,6 @@ impl Inner {
             .collect();
         open.extend(permits);
         open
-    }
-    /// The last thing he said to an agent: a message addressed to it by its id. The task an agent the tower
-    /// runs was started with is one (`launch::launched`).
-    pub(super) fn last_instruction(&self, agent_id: &str) -> Option<String> {
-        self.log.iter().rev().find(|e| e.his && e.to_agents.iter().any(|a| a == agent_id)).map(|e| e.full.clone())
     }
     /// The last thing an agent said that was worth his attention.
     pub(super) fn last_said(&self, agent_id: &str) -> Option<&Entry> {

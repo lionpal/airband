@@ -466,7 +466,7 @@ fn open_means_asked_and_not_yet_answered() {
     let to = vec![inner.find("a").unwrap().clone()];
     inner.record(Entry::his("r1".into(), &to, "rewrite".into()));
     assert_eq!(inner.open_ids(), HashSet::from([qb.clone()]));
-    assert_eq!(inner.last_instruction("a").as_deref(), Some("rewrite"));
+    assert!(inner.item(inner.entry(&qa).unwrap()).asked.is_none());
     // the other goes on to report something: its question is still his to answer
     says(&mut inner, "b", Kind::Report, "Also fixed the footer.");
     assert_eq!(inner.open_ids(), HashSet::from([qb.clone()]));
@@ -930,6 +930,7 @@ fn what_an_agent_says_back_to_him_is_never_left_out_as_routine() {
     // what it says after that, unasked, is judged as it is
     let later = queued(&mut inner, "a", Kind::Report, "Still going.");
     assert!(!inner.answers_him(&later));
+    assert_eq!(inner.item(inner.entry(&later).unwrap()).asked.as_deref(), Some("are you still working?"));
     inner.fill(&later, &routine("Still going."));
     assert_eq!(kind_of(&inner, &later), Some(Kind::Fyi));
 }
@@ -954,6 +955,30 @@ fn a_request_for_leave_or_airbands_own_note_between_his_words_and_the_answer_doe
 }
 
 #[test]
+fn a_delayed_summary_sees_only_what_the_agent_was_told_before_the_message() {
+    let mut inner = Inner::default();
+    joins(&mut inner, &agent("a", "/x/shop", None));
+    he_says(&mut inner, "a", "Check the totals.");
+    let line = queued(&mut inner, "a", Kind::Report, "The count is right.");
+    he_says(&mut inner, "a", "Should we send a refund?");
+    let item = inner.item(inner.entry(&line).unwrap());
+    assert_eq!(item.asked.as_deref(), Some("Check the totals."));
+    assert!(item.answers);
+}
+
+#[test]
+fn a_scheduled_run_does_not_inherit_the_previous_conversations_question() {
+    let mut inner = Inner::default();
+    joins(&mut inner, &agent("a", "/x/shop", None));
+    he_says(&mut inner, "a", "Should we send a refund?");
+    inner.record(Entry { id: "timer".into(), to_agents: vec!["a".into()], full: "Check the totals.".into(), ..Entry::default() });
+    let line = queued(&mut inner, "a", Kind::Report, "The count is right.");
+    let item = inner.item(inner.entry(&line).unwrap());
+    assert_eq!(item.asked, None);
+    assert!(!item.answers);
+}
+
+#[test]
 fn words_of_his_that_have_not_reached_the_agent_are_not_what_it_answers() {
     let mut inner = Inner::default();
     joins(&mut inner, &agent("a", "/x/shop", None));
@@ -962,6 +987,7 @@ fn words_of_his_that_have_not_reached_the_agent_are_not_what_it_answers() {
         inner.log.iter_mut().find(|e| e.id == his).unwrap().held = Some(held);
         let line = queued(&mut inner, "a", Kind::Report, "Still going.");
         assert!(!inner.answers_him(&line), "{held:?}");
+        assert_eq!(inner.item(inner.entry(&line).unwrap()).asked, None, "{held:?}");
         inner.fill(&line, &routine("Still going."));
         assert_eq!(kind_of(&inner, &line), Some(Kind::Fyi), "{held:?}");
     }
