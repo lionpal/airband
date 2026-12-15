@@ -861,7 +861,8 @@ pub(super) async fn finish(app: &Arc<App>, id: &str) {
     let with_files = format!("{}{}", files::told(&kept, true), if failed { "\n\nIts answer came with files that could not be fetched." } else { "" });
     let words = match (&reply, t_state) {
         (Some(reply), _) => format!("{head}\n\n{reply}{with_files}"),
-        (None, TaskState::Completed) => format!("{head}\n\nIt finished and said nothing."),
+        // Deliver completion with its task id, leaving the agent's answer empty.
+        (None, TaskState::Completed) => format!("{head}\n\n{with_files}"),
         (None, _) if refused == Some(Refused::Off) => format!("{head}\n\n{}", crate::teammates::OFF),
         (None, state) => format!("{head}\n\nIt did not get to it ({}).", ended_why(state, refused.as_ref())),
     };

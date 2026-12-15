@@ -22,6 +22,7 @@ import AppKit
     static var unjudgedFrom: Date?
     #endif
     static let shared = RadioModel()
+    let queueActions = QueueActions()
 
     /// What the screen shows, as the desk last gave it, for the room or agent he is looking at.
     /// He asked for his accounts on one computer, from a line whose failure is the account's: Settings opens there.

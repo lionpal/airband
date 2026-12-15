@@ -264,10 +264,14 @@ pub(in crate::tower) fn stops(inner: &Inner, s: &Session, holding: &Holding) -> 
 }
 
 /// Stop what a held agent is doing, now. What he said to it meanwhile is then read together as its next turn.
-pub(super) async fn stop(app: &Arc<App>, id: &str) -> Result<(), String> {
+pub(super) async fn stop(app: &Arc<App>, id: &str, queued: Option<&str>) -> Result<(), String> {
     let (session, kept, questions) = {
         let inner = app.read();
         let s = inner.find(id).cloned().ok_or_else(|| Say::NotRunning.said())?;
+        // A late Send now must not interrupt the turn already reading his message.
+        if queued.is_some_and(|line| !s.queue.iter().any(|q| q.line == line)) {
+            return Ok(());
+        }
         if s.agent.deliver == Some(Deliver::Held) && inner.kept_held(id).is_none() {
             return Err(Say::NoLongerHeld.said());
         }
@@ -1082,12 +1086,15 @@ mod tests {
         let says = |app: &Arc<App>| app.read().roster_entries(&Holding::of(&app.cfg())).into_iter().map(|r| (r.id, r.stops)).collect::<Vec<_>>();
         assert_eq!(says(&app), [("a".into(), Some(true)), ("b".into(), Some(false)), ("c".into(), Some(false))]);
         use airband_core::radio::rules::CannotStop;
-        assert_eq!(stop(&app, "b").await, Err(CannotStop::NoWayToStop.said().to_string()));
-        assert_eq!(stop(&app, "c").await, Err(CannotStop::NotRunHere.said().to_string()));
+        app.change().session("b").unwrap().queue.push(Queued { line: "new".into(), words: "next".into() });
+        assert_eq!(stop(&app, "b", Some("old")).await, Ok(()));
+        assert_eq!(stop(&app, "b", Some("new")).await, Err(CannotStop::NoWayToStop.said().to_string()));
+        assert_eq!(stop(&app, "b", None).await, Err(CannotStop::NoWayToStop.said().to_string()));
+        assert_eq!(stop(&app, "c", None).await, Err(CannotStop::NotRunHere.said().to_string()));
         // one that has finished its turn is doing nothing to stop
         app.change().session("a").unwrap().waiting = true;
         assert_eq!(says(&app)[0], ("a".into(), Some(false)));
-        assert_eq!(stop(&app, "a").await, Err(CannotStop::NotWorking.said().to_string()));
+        assert_eq!(stop(&app, "a", None).await, Err(CannotStop::NotWorking.said().to_string()));
     }
 
     use edges::folders::FakeFolders;

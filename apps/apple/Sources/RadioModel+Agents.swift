@@ -7,6 +7,26 @@ import SwiftUI
 import UIKit
 #endif
 
+/// A stop can release several messages together. Keep one action per queue across redraws
+/// and changes of chat. Only its own completion releases it.
+@MainActor @Observable final class QueueActions {
+    enum Action { case sendNow, takeBack }
+    private var pending: [String: (action: Action, agents: Set<String>)] = [:]
+
+    func busy(_ id: String, agents: [String]) -> Bool {
+        pending[id] != nil || pending.values.contains { !$0.agents.isDisjoint(with: agents) }
+    }
+
+    func begin(_ action: Action, id: String, agents: [String]) -> Bool {
+        guard !busy(id, agents: agents) else { return false }
+        pending[id] = (action, Set(agents))
+        return true
+    }
+
+    func finish(_ id: String) { pending[id] = nil }
+    func action(_ id: String) -> Action? { pending[id]?.action }
+}
+
 extension RadioModel {
     /// The folders inside one of his on a computer. Calls back with them, or with what is wrong.
     func folders(on computer: String, under: String, done: @escaping (DeskFolders?, String?) -> Void) {
@@ -216,13 +236,24 @@ extension RadioModel {
     /// The record of failed requests, for him to copy. Made here and sent nowhere.
     func diagnostics() -> String { desk.diagnostics(notices: Together.folder) }
 
-    /// Take back something he said that is still waiting its turn: its words go back in the box, with the
-    /// keyboard up, to change and send again.
-    func unsend(_ m: ChatMessage) {
-        let words = m.text
-        tell("It was not taken back.", { try self.desk.unsend(messageId: m.id) }) {
-            guard !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-            self.backInBox = words
+    /// Send now and Take back act on the same queue. Refresh before releasing the buttons
+    /// when the computer's feed arrived ahead of its reply.
+    func actOnQueue(_ m: ChatMessage, _ action: QueueActions.Action) {
+        guard queueActions.begin(action, id: m.id, agents: m.toAgents) else { return }
+        if action == .sendNow { Haptics.tap() }
+        ask(action == .sendNow ? "It did not stop." : "It was not taken back.", {
+            if action == .sendNow {
+                guard m.toAgents.count == 1, let agent = m.toAgents.first else { return }
+                try self.desk.sendQueuedNow(agent: agent, messageId: m.id)
+            } else {
+                try self.desk.unsend(messageId: m.id)
+            }
+        }) { _, wrong in
+            self.refresh()
+            self.queueActions.finish(m.id)
+            if let wrong { self.notice = .error(wrong); return }
+            guard action == .takeBack, !m.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            self.backInBox = m.text
             self.typeNow = true
         }
     }

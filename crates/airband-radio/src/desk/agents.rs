@@ -1,6 +1,15 @@
 //! What a host can do with an agent or a computer: start one, move it, stop it, end it, and the accounts it runs under.
 use super::*;
 
+impl State {
+    /// The queue belongs to the computer even while the screen shows another chat.
+    fn queued_for(&self, agent: &str, message: &str) -> Option<&Computer> {
+        self.with_agent(agent).filter(|c| c.messages.iter().any(|m|
+            m.id == message && m.his && m.queued && m.to_agents == [agent]
+        ))
+    }
+}
+
 #[uniffi::export]
 impl Desk {
     /// The folders inside one of his on a computer, for choosing where a new team works. `computer` is its
@@ -262,11 +271,33 @@ impl Desk {
             state.radio_with_agent(&agent).filter(|_| can)
         };
         match radio {
-            Some(radio) => radio.stop_agent(agent),
+            Some(radio) => radio.stop_agent(agent, None),
             // it finished, or left, before the request: nothing to stop
             None => Ok(()),
         }
     }
+    /// Send now stops a turn only for a message still waiting for that agent. The feed can arrive
+    /// before or after the reply. Wait off the UI thread for both, bounded in case the feed went away.
+    pub fn send_queued_now(&self, agent: String, message_id: String) -> Result<(), RadioError> {
+        let radio = {
+            let state = self.shared.state.lock().unwrap();
+            let Some(c) = state.queued_for(&agent, &message_id) else { return Ok(()) };
+            if !c.agents.iter().any(|a| a.id == agent && a.stops == Some(true)) {
+                return Ok(());
+            }
+            c.radio.clone()
+        };
+        let result = radio.stop_agent(agent.clone(), Some(message_id.clone()));
+        let state = self.shared.state.wait_for(&self.shared.moved, std::time::Duration::from_secs(8), |s| {
+            result.is_ok() && s.queued_for(&agent, &message_id).is_some()
+        });
+        if state.queued_for(&agent, &message_id).is_some() {
+            result?;
+            return Err(crate::choices::told("This message is still showing as queued."));
+        }
+        Ok(())
+    }
+
     /// The recent conversation points its computer can restore. Blocks off the UI thread.
     pub fn conversation_history(&self, agent: String) -> Result<airband_core::history::ConversationHistory, RadioError> {
         self.agent_radio(&agent)?.conversation_history(agent)

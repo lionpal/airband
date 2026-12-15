@@ -262,6 +262,9 @@ pub struct GivenBack {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StopAgent {
     pub agent: crate::ids::AgentId,
+    /// Send now applies only while this message is still waiting. Older towers ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued: Option<crate::ids::MessageId>,
 }
 
 /// `POST archive`: put an agent away, or bring it back (`archived: false`). One his computer runs is ended

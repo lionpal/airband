@@ -68,7 +68,7 @@ pub(super) async fn remove_agents(State(app): State<Arc<App>>, Sent(r): Sent<at:
 
 /// He stopped what an agent is doing.
 pub(super) async fn stop_agent(State(app): State<Arc<App>>, Sent(to): Sent<at::Stop>) -> Answer<at::Stop> {
-    held::stop(&app, &to.agent).await.map_err(no)?;
+    held::stop(&app, &to.agent, to.queued.as_deref()).await.map_err(no)?;
     done()
 }
 

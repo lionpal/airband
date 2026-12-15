@@ -318,6 +318,7 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
     let looked = Looked::now(&inner);
     inner.reap(&looked);
     inner.close_requests_from_before();
+    sent::clear_empty_summaries(&mut inner);
     // kept lines masked again by this build's rules: a credential one of them catches is masked now, and sent to
     // every radio again as it is
     let leaked: Vec<String> = inner.log.iter_mut().filter_map(|e| e.scrub().then(|| e.id.clone())).collect();
