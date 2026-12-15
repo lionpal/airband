@@ -2163,6 +2163,27 @@ fn a_call_goes_on_with_the_app_away_only_hands_free() {
 }
 
 #[test]
+fn send_now_checks_the_original_queue_even_after_a_change_of_chat() {
+    let mut state = two();
+    let mut mine = msg("mine", 9, "you", "shop", false);
+    mine.queued = true;
+    mine.to_agents = vec!["shop two".into()];
+    state.computers[0].messages.push(mine);
+    for agent in &mut state.computers[0].agents {
+        agent.stops = Some(true);
+    }
+    let desk = desk_of(state);
+    let elsewhere = looked(&desk, None, Some("ff one".into()));
+    assert!(!elsewhere.feed.iter().any(|m| m.id == "mine"));
+    let send = |agent: &str| desk.send_queued_now(agent.into(), "mine".into());
+    // A test computer refuses the request. Only the right queue should reach it.
+    assert_eq!(send("backoffice login fix"), Ok(()));
+    assert!(send("shop two").is_err());
+    desk.shared.state.lock().unwrap().changing().computers[0].messages.last_mut().unwrap().queued = false;
+    assert_eq!(send("shop two"), Ok(()));
+}
+
+#[test]
 fn the_line_under_his_latest_message_says_delivered_or_read_and_only_for_one_that_went() {
     let mut state = two();
     let mut mine = msg("m1", 9, "you", "shop", false);

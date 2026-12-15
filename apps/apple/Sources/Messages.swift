@@ -339,6 +339,53 @@ struct Question: View {
         #endif
     }
 }
+/// The dots run in their own layer and stay still with Reduce Motion.
+private struct Sending: View {
+    var body: some View {
+        HStack(spacing: 4) {
+            Text("sending")
+            LayerMotion.dots(colour: Palette.signal, size: 3, gap: 2)
+                .frame(width: 13, height: 10)
+        }
+        .foregroundStyle(Palette.signal)
+        .accessibilityElement(children: .ignore).accessibilityLabel("Sending")
+    }
+}
+
+private struct QueuedMessage: View {
+    let m: ChatMessage
+    private var model: RadioModel { RadioModel.shared }
+
+    var body: some View {
+        let actions = model.queueActions
+        HStack(spacing: 5) {
+            switch actions.action(m.id) {
+            case .sendNow:
+                Sending().frame(minHeight: 36)
+            case .takeBack:
+                Text("taking back").foregroundStyle(Palette.quiet).frame(minHeight: 36)
+            case nil:
+                Text("waiting its turn").foregroundStyle(Palette.quiet)
+                if m.toAgents.count == 1, model.member(m.toAgents[0])?.agent.canStop == true {
+                    Button { model.actOnQueue(m, .sendNow) } label: {
+                        Text("\u{b7} send now").foregroundStyle(Palette.soft)
+                            .padding(.horizontal, 4).frame(minHeight: 36).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("Stop it and send this now").accessibilityIdentifier("send-now")
+                }
+                Button { model.actOnQueue(m, .takeBack) } label: {
+                    Text("\u{b7} take back").foregroundStyle(Palette.soft)
+                        .padding(.horizontal, 4).frame(minHeight: 36).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityLabel("Waiting its turn. Take it back.").accessibilityIdentifier("take-back")
+            }
+        }
+        .disabled(actions.busy(m.id, agents: m.toAgents))
+        .font(.system(size: 12, weight: .semibold))
+        .padding(.top, -12).padding(.bottom, -6)
+    }
+}
+
 /// Something he said: on the right, with who it went to.
 struct Mine: View, Equatable {
     /// What it does when tapped, never watched: what it shows comes in below (`FeedRows`).
@@ -363,12 +410,6 @@ struct Mine: View, Equatable {
     @State private var full: CGFloat = 0
     @State private var shown: CGFloat = 0
     private var long: Bool { m.long || cut }
-    /// The one agent it waits for, when that agent can be stopped from here: stopping it lets this go now.
-    private var stoppable: String? {
-        guard m.toAgents.count == 1, let member = model.member(m.toAgents[0])?.agent, member.canStop else { return nil }
-        return member.id
-    }
-
     var body: some View {
         #if DEBUG && os(iOS)
         let _ = DevFrames.body("mine")
@@ -400,28 +441,7 @@ struct Mine: View, Equatable {
                 }
                 .buttonStyle(.plain).accessibilityLabel("To \(m.reader.map { LineHead.spoken($0, model) } ?? m.to.joined(separator: ", ")). Show only this agent.")
             }
-            if m.queued {
-                // it waits until the agent stops what it is doing: until then he can take it back, or, when the
-                // agent can be stopped, stop it so this goes now. Drawn close to the line above; each touch area
-                // is taller than the words, reaching into the gaps around them
-                HStack(spacing: 5) {
-                    Text("waiting its turn").foregroundStyle(Palette.quiet)
-                    if let agent = stoppable {
-                        Button { Haptics.tap(); model.stopAgent(agent) } label: {
-                            Text("\u{b7} send now").foregroundStyle(Palette.soft)
-                                .padding(.horizontal, 4).frame(minHeight: 36).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain).accessibilityLabel("Stop it and send this now").accessibilityIdentifier("send-now")
-                    }
-                    Button { model.unsend(m) } label: {
-                        Text("\u{b7} take back").foregroundStyle(Palette.soft)
-                            .padding(.horizontal, 4).frame(minHeight: 36).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).accessibilityLabel("Waiting its turn. Take it back.").accessibilityIdentifier("take-back")
-                }
-                .font(.system(size: 12, weight: .semibold))
-                .padding(.top, -12).padding(.bottom, -6)
-            }
+            if m.queued { QueuedMessage(m: m) }
             if m.heldThere {
                 // the agent's tool holds it on his computer until he lets it in there
                 Text("waiting on your computer").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.quiet)
@@ -475,7 +495,7 @@ struct Mine: View, Equatable {
             if let delivery {
                 HStack(spacing: 4) {
                     if delivery.sending {
-                        Text("sending").font(.system(size: 11, weight: .medium))
+                        Sending().font(.system(size: 11, weight: .medium))
                     } else {
                         Image(systemName: delivery.readAt != nil ? "checkmark.circle.fill" : "checkmark").font(.system(size: 10, weight: .bold))
                         Text(delivery.readAt.map { "read " + Date(ms: $0).formatted(date: .omitted, time: .shortened) } ?? "delivered")
