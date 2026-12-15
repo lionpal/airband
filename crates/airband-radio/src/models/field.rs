@@ -6,6 +6,7 @@ airband_core::row_keys! {
     #[allow(dead_code)]
     pub(crate) enum Field {
         Usual = airband_core::catalog::ModelKey::Usual.name(),
+        LicenseUrl = "license_url",
         Prepare = "prepare",
         PrepareMinutes = "prepare_minutes",
         DownloadPart = "download_part",
@@ -31,6 +32,8 @@ airband_core::row_keys! {
 
 /// A model row: the one to start with for its job.
 pub(crate) const USUAL: Field = Field::Usual;
+/// Where to read the license before choosing a model.
+pub(crate) const LICENSE_URL: Field = Field::LicenseUrl;
 /// A model row: what the device does once before first use, in words for him.
 pub(crate) const PREPARE: Field = Field::Prepare;
 /// A model row: the longest that work takes the first time, as measured on a phone, in minutes.

@@ -6,6 +6,7 @@ import {
   VoiceChoice
 } from '../core/airband_radio';
 import { Radio } from '../core/Radio';
+import { Platform } from '../core/Platform';
 import { Palette, Inter, Words } from '../core/Theme';
 import { Glyph } from './Marks';
 import { toolMark } from './RowMarks';
@@ -114,6 +115,8 @@ export struct ChoiceCard {
   @Param chosen: boolean = false;
   @Param open: boolean = false;
   @Param tag: string | null = null;
+  @Param licenseUrl: string | null = null;
+  @Event openLicense: (url: string) => void = () => {};
   @Param mark: string | null = null;
   @Event tapped: () => void = () => {};
   @BuilderParam extra: () => void = this.nothing;
@@ -124,29 +127,41 @@ export struct ChoiceCard {
 
   build() {
     Column({ space: 12 }) {
-      Row({ space: 12 }) {
-        Glyph(this.chosen ? $r('app.media.ic_check_circle') : $r('app.media.ic_circle'), 24,
-          this.chosen ? Palette.ink : Palette.dim)
-        if (this.mark !== null) {
-          ToolMark(this.mark, 24)
-        }
-        Column({ space: 2 }) {
-          Row({ space: 6 }) {
-            Text(this.title).fontSize(17).fontFamily(Inter.semibold).fontColor(Palette.ink)
-            if (this.tag !== null) {
-              Text(this.tag).fontSize(11).fontFamily(Inter.bold).fontColor(Palette.ink)
-                .padding({ left: 6, right: 6, top: 1, bottom: 1 }).backgroundColor(Palette.raised).borderRadius(8)
+      Row({ space: 16 }) {
+        Row({ space: 12 }) {
+          Glyph(this.chosen ? $r('app.media.ic_check_circle') : $r('app.media.ic_circle'), 24,
+            this.chosen ? Palette.ink : Palette.dim)
+          if (this.mark !== null) {
+            ToolMark(this.mark, 24)
+          }
+          Column({ space: 2 }) {
+            Row({ space: 6 }) {
+              Text(this.title).fontSize(17).fontFamily(Inter.semibold).fontColor(Palette.ink)
+              if (this.tag !== null) {
+                Text(this.tag).fontSize(11).fontFamily(Inter.bold).fontColor(Palette.ink)
+                  .padding({ left: 6, right: 6, top: 1, bottom: 1 }).backgroundColor(Palette.raised).borderRadius(8)
+              }
+            }
+            if (this.subtitle.length > 0) {
+              Text(this.subtitle).fontSize(14).fontFamily(Inter.regular).fontColor(Palette.soft)
             }
           }
-          if (this.subtitle.length > 0) {
-            Text(this.subtitle).fontSize(14).fontFamily(Inter.regular).fontColor(Palette.soft)
-          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
         }
         .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
+        .onClick(() => this.tapped())
+        if (this.licenseUrl !== null) {
+          Text('License \u2197').fontSize(13).fontFamily(Inter.regular).fontColor(Palette.soft)
+            .height(44).accessibilityText('Open license for ' + this.title + ' in browser')
+            .onClick(() => {
+              if (this.licenseUrl !== null) {
+                this.openLicense(this.licenseUrl);
+              }
+            })
+        }
       }
       .width('100%')
-      .onClick(() => this.tapped())
       if (this.chosen || this.open) {
         this.extra()
       }
@@ -478,13 +493,19 @@ export struct ChoicePicker {
           chosen: c.chosen,
           open: this.open == c.id || c.state instanceof ChoiceState_Working,
           tag: c.backup ? 'Backup' : null,
+          licenseUrl: c.licenseUrl,
+          openLicense: (url: string) => {
+            if (this.radio !== null) {
+              Platform.open(this.radio.abilityContext(), url);
+            }
+          },
           tapped: () => this.tapped(c)
         }) {
           this.extra(c)
         }
         // what is under a card is drawn from its choice as it was, so a card is drawn again when any of it changes:
         // the voice chosen on it, and the sample playing, too
-      }, (c: Choice) => c.id + (c.chosen ? '+' : '-') + stateKey(c.state) + '/' + c.voice + '/' + (this.radio?.previewing ?? ''))
+      }, (c: Choice) => c.id + '/' + (c.licenseUrl ?? '') + (c.chosen ? '+' : '-') + stateKey(c.state) + '/' + c.voice + '/' + (this.radio?.previewing ?? ''))
       if (!this.more && this.all().some((c) => c.more && !c.chosen)) {
         Text('More services').fontSize(15).fontFamily(Inter.semibold).fontColor(Palette.ink)
           .width('100%').height(36)

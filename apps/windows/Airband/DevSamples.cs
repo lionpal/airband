@@ -22,7 +22,7 @@ static class DevSamples
     static ChatMessage Line(string id, string from, string text, int minutesAgo) => new(
         Seq: 0, Id: id, At: now - (ulong)minutesAgo * 60_000, From: from, His: false, Group: "demo shop", Team: "demo-shop", Room: "", To: [], ToAgents: [],
         NeedsYou: false, Fyi: false, Stalled: false, Marks: [], Text: text, Long: false, Queued: false, HeldThere: false, Seen: null, Options: [],
-        Recommended: null, Multiple: false, Permission: false, Pictures: [], Files: [], Links: [], Agent: "dev-" + id, Station: null, ComputerName: null,
+        Recommended: null, Multiple: false, Permission: false, Always: null, Pictures: [], Files: [], Links: [], Agent: "dev-" + id, Station: null, ComputerName: null,
         Open: false, Badge: "S1", Colour: 0, Read: null, OwnSession: false, AnswerApart: false, News: false, Sending: false, Peer: null,
         Writer: new ChatWho("dev-" + id, from, null, "S1", 0, null), Reader: null, Starts: Fold.Open, Call: null, Account: null);
 

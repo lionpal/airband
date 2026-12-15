@@ -1,6 +1,6 @@
 {
   "kind": "phonon",
-  "name": "Gradium Phonon",
+  "name": "Gradium Phonon 31M",
   "job": "voice",
   "engine": "ptts",
   "version": "1",
@@ -62,5 +62,5 @@
   ],
   "usual_voice": "Zoey",
   "credit": "Phonon by Gradium, Apache 2.0.",
-  "with": {"usual": true, "rate": 24000, "lang": "en", "quant": "q80", "device": "cpu"}
+  "with": {"license_url": "https://www.apache.org/licenses/LICENSE-2.0", "usual": true, "rate": 24000, "lang": "en", "quant": "q80", "device": "cpu"}
 }

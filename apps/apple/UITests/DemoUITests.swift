@@ -131,6 +131,15 @@ final class SettingsUITests: DemoTestCase {
             XCTAssert(app.navigationBars[page].waitForExistence(timeout: 10), "the \(page) page did not open (\(time) time)")
             let choices = app.buttons.matching(identifier: "choice")
             XCTAssert(choices.firstMatch.waitForExistence(timeout: 10), "the \(page) page shows no choices (\(time) time)")
+            if time == "first" {
+                let link = app.descendants(matching: .any).matching(identifier: "model-license").firstMatch
+                XCTAssertTrue(link.waitForExistence(timeout: 10), "The model has no license link")
+                let target = link.frame
+                XCTAssertGreaterThanOrEqual(target.height, 44)
+                for choice in choices.allElementsBoundByIndex {
+                    XCTAssertFalse(choice.frame.intersects(target.insetBy(dx: -8, dy: 0)), "The license is too close to a selection")
+                }
+            }
             XCTAssert(steady(2) { choices.count > 0 }, "the \(page) page's choices went within 2 s (\(time) time)")
             XCTAssert(app.navigationBars[page].exists, "the \(page) page closed by itself (\(time) time)")
             app.navigationBars[page].buttons["Settings"].tap()

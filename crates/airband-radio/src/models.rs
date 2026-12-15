@@ -70,6 +70,13 @@ fn is_usual(m: &Model) -> bool {
 }
 
 pub(crate) mod field;
+
+/// Older catalogues have no link. Only open ordinary HTTPS pages from a model row.
+pub(crate) fn license_url(m: &Model) -> Option<String> {
+    let url = url::Url::parse(&m.told(field::LICENSE_URL)).ok()?;
+    (url.scheme() == "https" && url.has_host() && url.username().is_empty() && url.password().is_none()).then(|| url.to_string())
+}
+
 mod fetch;
 pub use fetch::Transfers;
 pub(crate) use fetch::{Fetching, megabytes};
@@ -196,6 +203,7 @@ mod tests {
         // every model in the catalogue, whoever can run it
         let models = || airband_core::catalog::current().models.clone().into_iter();
         for m in models() {
+            assert!(license_url(&m).is_some(), "missing license for {}", m.kind);
             assert!(!m.files.is_empty() && !m.credit.is_empty() && m.base.starts_with("https://"), "{}", m.kind);
             assert!(m.files.iter().all(|airband_core::catalog::ModelFile { path: to, size, sha256: sha }| !to.starts_with('/') && *size > 0 && sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit())), "{}", m.kind);
             assert_eq!(models().filter(|o| o.kind == m.kind).count(), 1, "{} is listed twice", m.kind);
@@ -203,6 +211,18 @@ mod tests {
         // nothing is here until it is fetched
         let dir = std::env::temp_dir().join(format!("airband-models-{}", random_hex(4))).display().to_string();
         assert!(models().all(|m| !fetched(&dir, &m)));
+    }
+
+    #[test]
+    fn a_model_does_not_open_a_local_file_or_an_app() {
+        let mut m = (*airband_core::catalog::current().models[0]).clone();
+        let key = field::LICENSE_URL.name();
+        m.with.remove(key);
+        assert_eq!(license_url(&m), None);
+        for bad in ["file:///model", "airband://open", "http://example.com/", "https://user@example.com/"] {
+            m.with.insert(key.into(), serde_json::json!(bad));
+            assert_eq!(license_url(&m), None);
+        }
     }
 
     #[test]
