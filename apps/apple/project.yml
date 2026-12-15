@@ -7,6 +7,8 @@ options:
     # and 15 on a Mac, for the same model
     macOS: "15.0"
 packages:
+  NanoListening:
+    path: NanoListening
   # Fermion Research's code that runs its Phonon listening model on the Neural Engine (Apache 2.0)
   PhononCoreML:
     url: https://github.com/fermionresearch/phonon-coreml
@@ -70,6 +72,8 @@ targets:
       - target: Widgets
       - package: PhononCoreML
         product: PhononCoreML
+      - package: NanoListening
+        product: NanoListening
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.airband.app
@@ -160,6 +164,8 @@ targets:
     dependencies:
       - package: PhononCoreML
         product: PhononCoreML
+      - package: NanoListening
+        product: NanoListening
     settings:
       base:
         # the iPhone app's id: one app in App Store Connect, bought once for both (universal purchase), and the

@@ -6,10 +6,18 @@ import XCTest
 @testable import Airband
 
 final class ListeningEndToEndTests: XCTestCase {
-    /// Fermion Phonon, fetched from the catalogue's address as the app fetches it and got ready as the app gets it
+    /// Each on-device model, fetched from the catalogue's address as the app fetches it and got ready as the app gets it
     /// ready, on the simulator's CPU: Settings says it is being got ready and then that it is ready; what he says
     /// shows as he says it; and what it heard is what the agent is given.
     func testTheListeningModelOnThePhoneHearsWhatHeSaysAndItIsSent() throws {
+        try checkListener("phonon-2.5-en")
+    }
+
+    func testNanoHearsWhatHeSaysAndItIsSent() throws {
+        try checkListener("cohere-transcribe-2-nano")
+    }
+
+    private func checkListener(_ id: String) throws {
         let speech = try Speech()
         let tower = try Tower()
         let pairing = try tower.pair()
@@ -19,7 +27,7 @@ final class ListeningEndToEndTests: XCTestCase {
         XCTAssertEqual(phone.desk.setLinks(links: [pairing.link]).links, [pairing.link])
         let agent = try phone.agentOnline()
 
-        let model = try XCTUnwrap(earChoices(phone.desk).first { $0.place == .phone }, "a listening model is offered on this phone")
+        let model = try XCTUnwrap(earChoices(phone.desk).first { $0.place == .phone && $0.id == id }, "the phone offers \(id)")
         // chosen: fetched, then got ready, which Settings shows while it happens
         let choosing = DispatchQueue(label: "choosing")
         var chose: Result<Void, Error>?

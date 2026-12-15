@@ -192,10 +192,10 @@ final class Speaking: TestHost, @unchecked Sendable {
     }
     override func runModel(engine: String, folder: String, job: ChoiceJob, input: Data) -> Data? {
         let began = Date()
-        let out = engine == NeuralEngineListening.name && job == .ears ? listening.hear(folder: folder, pcm: input) : nil
+        let out = listening.engines[engine]?(folder, job, input)
         lock.lock(); runs.append("\(input.count / 32000)s of sound: \(out.map { "\($0.count) bytes" } ?? "nothing") in \(Int(Date().timeIntervalSince(began) * 1000)) ms"); lock.unlock()
         return out
     }
-    override var engines: [String] { [NeuralEngineListening.name] }
+    override var engines: [String] { listening.engines.keys.sorted() }
     override func vault() -> Vault { secrets }
 }

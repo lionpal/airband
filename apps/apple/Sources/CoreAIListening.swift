@@ -94,18 +94,6 @@ enum CoreAIListening {
         NSLog("airband: Core AI's cache: hit, %d of %d listening models kept (%@; looked in %d ms)", hits, k.assets.count, update, ms)
         return k.preparedFor
     }
-
-    /// Run `work` to its end on Core AI's async calls, from a thread that may wait (the core's, never the main one).
-    static func wait<T>(_ work: @escaping @Sendable () async throws -> T) throws -> T {
-        let done = DispatchSemaphore(value: 0)
-        nonisolated(unsafe) var result: Result<T, Error>!
-        Task.detached(priority: .userInitiated) {
-            do { result = .success(try await work()) } catch { result = .failure(error) }
-            done.signal()
-        }
-        done.wait()
-        return try result.get()
-    }
 }
 
 /// One model's encoder in Core AI, with the package's mel, decoder and windows around it: a recording in, its words
@@ -209,7 +197,7 @@ final class CoreAITranscriber: @unchecked Sendable {
         arrays["kmask"] = NDArray(scalars: (0..<Ts[3]).map { Float($0 < lens[3] ? 0 : -1e4) }, shape: [1, 1, 1, Ts[3]])
         let given = arrays.filter { inputs.contains($0.key) }
         let n3 = lens[3]
-        let enc = try CoreAIListening.wait { try await CoreAITranscriber.run(fn, given, frames: n3) }
+        let enc = try NeuralEngineListening.wait { try await CoreAITranscriber.run(fn, given, frames: n3) }
         return (enc, n3)
     }
 

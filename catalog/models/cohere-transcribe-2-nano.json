@@ -1,0 +1,80 @@
+{
+  "kind": "cohere-transcribe-2-nano",
+  "name": "Cohere Transcribe 2 Nano",
+  "short": "Cohere Nano",
+  "job": "ears",
+  "engine": "cohere-nano-coreml",
+  "version": "1",
+  "base": "https://airband.dev/models/cohere-transcribe-2-nano/1",
+  "files": [
+    [
+      "LICENSE.txt",
+      11358,
+      "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    ],
+    [
+      "cohere_decoder_cache_external_v3.mlmodelc/analytics/coremldata.bin",
+      243,
+      "59e1059c7766ca10b1bb9117628781d57bbce5109e99dd43a8bef008ddcc62ad"
+    ],
+    [
+      "cohere_decoder_cache_external_v3.mlmodelc/coremldata.bin",
+      1127,
+      "4aee9019bf9be03b38543480feb7a76e01a415762bd96474f8f2f591705dd277"
+    ],
+    [
+      "cohere_decoder_cache_external_v3.mlmodelc/metadata.json",
+      8727,
+      "2b0cea92a591f7870656c67c443da500fd7fcaae1cdb9988f09d077533e8cf45"
+    ],
+    [
+      "cohere_decoder_cache_external_v3.mlmodelc/model.mil",
+      198499,
+      "664cb97f69c9385d15f3fec2d14dea3fb67bd0d69fed42cbcc83d88182a34d4f"
+    ],
+    [
+      "cohere_decoder_cache_external_v3.mlmodelc/weights/weight.bin",
+      167981120,
+      "466109cd7329c4c821a9dcd6fe100280aa07a64c7f2882a40788243d6403417f"
+    ],
+    [
+      "cohere_encoder.mlmodelc/analytics/coremldata.bin",
+      243,
+      "c150fc09c261bf8463ba41155267c03c19dbf2be7312077f32c618e26aee574d"
+    ],
+    [
+      "cohere_encoder.mlmodelc/coremldata.bin",
+      540,
+      "576fc238202d7677759121887a2fc97c904a330cafc08d40dbf77b4d83608769"
+    ],
+    [
+      "cohere_encoder.mlmodelc/metadata.json",
+      2869,
+      "f8514a5765b65fcb6851df62365d1d93b1f2399b587834039532d6e4bf3ee5de"
+    ],
+    [
+      "cohere_encoder.mlmodelc/model.mil",
+      1301280,
+      "2b6bcd7b39131ff3b87268781fdcaa14a8c13cef2fd6cb8b48500e23be20c5b8"
+    ],
+    [
+      "cohere_encoder.mlmodelc/weights/weight.bin",
+      359977728,
+      "6c7432dab450c7ada136c3b7efaceaac68cbddfba32c0cf664b07e79c8229475"
+    ],
+    [
+      "vocab.json",
+      322131,
+      "43439bf10b6818ed8df748a119abd0c8bd8d4d783baf5fa470d3a16903311076"
+    ]
+  ],
+  "credit": "Cohere Transcribe 2 Nano by Cohere Labs. Core ML conversion by FluidInference. Apache 2.0.",
+  "with": {
+    "prepare": "Getting it ready",
+    "prepare_minutes": 1,
+    "download_part": 0.8,
+    "min_os": {
+      "ios": 18
+    }
+  }
+}

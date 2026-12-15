@@ -819,6 +819,29 @@ mod tests {
     }
 
     #[test]
+    fn apple_listeners_are_alternatives_and_only_the_chosen_one_is_owed() {
+        let old = HostDevice { engines: vec!["phonon-coreml".into()], ..phone() };
+        let usual = crate::models::usual(&old, Job::Ears).unwrap();
+        let nano = crate::models::models(&phone()).find(|m| m.engine == "cohere-nano-coreml").unwrap();
+        assert!(crate::models::model(&nano.kind, &old).is_none());
+        let dir = std::env::temp_dir().join(format!("airband-choices-{}", random_hex(4)));
+        let at = dir.display().to_string();
+        for (want, next) in [(&usual, &nano), (&nano, &usual)] {
+            let desk = Desk::alone(&at, Arc::new(Host::default()));
+            let all = desk.choices(ChoiceJob::Ears);
+            assert_eq!(chosen(&all), [want.kind.as_str()]);
+            for m in [want, next] {
+                assert!(all.iter().any(|c| c.id == m.kind && c.place == ChoicePlace::Phone && !c.more && !c.key && matches!(c.state, ChoiceState::NeedsDownload { .. })));
+            }
+            desk.choose_for(ChoiceJob::Ears, next.kind.clone(), None, HashMap::new(), true).unwrap();
+            let owed = desk.shared.chooser.owed().into_iter().filter(|(job, _)| *job == ChoiceJob::Ears).map(|(_, m)| m.kind.clone()).collect::<Vec<_>>();
+            assert_eq!(owed, [next.kind.as_str()]);
+        }
+        assert_eq!(chosen(&Desk::alone(&at, Arc::new(Host::default())).choices(ChoiceJob::Ears)), [usual.kind.as_str()]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_first_run_starts_with_his_tools_sign_in_and_the_two_models_on_the_phone() {
         // listening and speaking: the rows the catalogue marks usual for each, nothing he has to give
         let saved = Saved::fresh(&phone());
