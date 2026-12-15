@@ -747,12 +747,18 @@ impl Store {
     }
 
     /// A value of a part of the tower that keeps its own (`peers::kept`), under `key` in the state table.
+    pub(super) fn kept_value<T: serde::de::DeserializeOwned + Default>(&self, key: &str) -> Result<T, String> {
+        Self::kept(&crate::lock::held(&self.db), key)
+    }
+
+    /// The exact text kept, for tests that carry it from one run to the next.
+    #[cfg(test)]
     pub(super) fn kept_text(&self, key: &str) -> Option<String> {
         let db = crate::lock::held(&self.db);
         Self::warn("reading state", db.query_row("select value from state where key = ?1", params![key], |r| r.get::<_, String>(0)).optional()).flatten()
     }
 
-    /// The same, written.
+    /// Write the serialized value under its key.
     pub(super) fn keep_text(&self, key: &str, text: &str) {
         Self::warn("writing state", crate::lock::held(&self.db).execute(KEEP_UNDER, params![key, text]));
     }

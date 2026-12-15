@@ -71,8 +71,7 @@ fn open_now(st: &State) -> Kept {
 /// What was open when the tower last stopped, back in the peers' state: each message an agent here has is its
 /// turn's again, and each one an agent here sent is followed again. Before anything is served.
 pub(in crate::tower) fn restore(app: &Arc<App>) {
-    let Some(text) = app.store.kept_text(KEY) else { return };
-    let kept: Kept = match serde_json::from_str(&text) {
+    let kept: Kept = match app.store.kept_value(KEY) {
         Ok(k) => k,
         Err(e) => {
             log(format!("tasks between computers kept from before could not be read ({e}); starting without them"));
@@ -135,4 +134,16 @@ pub(super) fn carried_for_test(from: &App, to: &App) -> String {
     let text = from.store.kept_text(KEY).unwrap_or_default();
     to.store.keep_text(KEY, &text);
     text
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn restart_sets_unreadable_tasks_aside_before_writing_new_ones() {
+    let app = crate::tower::http::tests::app("damaged-peer-tasks");
+    let damaged = r#"{"inbound":"unfinished""#;
+    app.store.keep_text(KEY, damaged);
+    restore(&app);
+    write(&app);
+    assert_eq!(app.store.kept_text("peer_tasks.unreadable").as_deref(), Some(damaged));
+    assert_eq!(app.store.kept_value::<Kept>(KEY).unwrap(), Kept::default());
 }
