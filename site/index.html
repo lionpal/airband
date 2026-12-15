@@ -93,7 +93,7 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
 .foot { margin-top: 64px; font-size: 13px; line-height: 1.6; color: var(--dim); }
 
 /* ---- the scene ---- */
-.stage { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); grid-template-areas: "ga p" "a p" "b p" "c p" "gb p" "d p" "e p" "f p"; gap: 8px 16px; align-items: start; min-width: 0; }
+.stage { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); grid-template-areas: "ga p" "a p" "b p" "c p" "gb p" "d p" "e p" "f p"; gap: 8px 16px; align-items: start; min-width: 0; contain: layout paint; }
 .wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 .wires path { fill: none; stroke: var(--dim); stroke-width: 1.5; stroke-dasharray: 2 7; stroke-linecap: round; opacity: 0.55; transition: stroke 0.25s, opacity 0.25s; }
 .wires path.live { stroke: var(--ink); opacity: 0.9; }
@@ -169,7 +169,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 .tap { position: absolute; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(244, 244, 240, 0.35); opacity: 0; pointer-events: none; z-index: 5; }
 .tap.go { animation: tap 0.55s ease-out; }
 @keyframes tap { from { transform: scale(0.3); opacity: 0.9; } to { transform: scale(1.5); opacity: 0; } }
-@keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(61, 220, 151, 0.55); } 55% { box-shadow: 0 0 0 5px rgba(61, 220, 151, 0); } }
+@keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 55% { opacity: 0.42; transform: scale(0.8); } }
 /* CarPlay equalizer and badges */
 .car .eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 11px; }
 .car .eq i { width: 2.5px; border-radius: 2px; background: var(--ask); transform-origin: bottom; animation: ab-eq 0.7s ease-in-out infinite; }
@@ -439,7 +439,10 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   96%, 100% { opacity: 0; }
 }
 /* Cross-harness / cross-model orchestration card */
-.orch { border-radius: 22px; border: 1px solid #1F2223; background: #0E0F10; padding: 14px; }
+.orch { border-radius: 22px; border: 1px solid #1F2223; background: #0E0F10; padding: 14px; contain: layout paint; }
+.why .way { contain: layout paint; }
+/* Pause offscreen CSS animations so scrolled-away sections never repaint during scroll */
+.offscreen, .offscreen *, .offscreen *::before, .offscreen *::after { animation-play-state: paused !important; }
 .orch svg { display: block; width: 100%; height: auto; border-radius: 14px; background: var(--ground); border: 1px solid #1C1F20; }
 .orch svg text { font-family: var(--sans); }
 .orch-go { stroke-dasharray: 102; stroke-dashoffset: 102; animation: orchgo 6.4s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
@@ -1031,8 +1034,15 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   P.hydrate(phone);
   const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  // while the tab is in the background, the story holds where it is
-  const beat = async (ms) => { await wait(ms); while (document.hidden) await wait(400); };
+  // pause hero loops & CSS animations whenever the tab is hidden or the stage scrolls out of view
+  let stageOn = true;
+  if ("IntersectionObserver" in window) {
+    new IntersectionObserver((seen) => {
+      stageOn = seen[0].isIntersecting;
+      stage.classList.toggle("offscreen", !stageOn);
+    }, { rootMargin: "120px 0px" }).observe(stage);
+  }
+  const beat = async (ms) => { await wait(ms); while (document.hidden || !stageOn) await wait(400); };
 
   // One company: a marketplace that sells parts. A room for each side of the business, a few Claudes in each, every
   // one named for the job it is on, and one empty place for the next idea. `work` is what scrolls past while one is busy.
@@ -1499,8 +1509,8 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     let turn = 0;
     for (;;) {
       const shown = working().slice(0, 5);
-      // never over a picture he has opened, or the quick messages
-      if (!shown.length || document.hidden || phone.querySelector(".look.open, .quick.open")) { await wait(600); continue; }
+      // never over a picture he has opened, or the quick messages, or while scrolled offscreen
+      if (!shown.length || document.hidden || !stageOn || phone.querySelector(".look.open, .quick.open")) { await wait(600); continue; }
       const at = turn++ % shown.length, a = shown[at], list = DOING[a.id];
       const text = list[(next[a.id] = ((next[a.id] === undefined ? -1 : next[a.id]) + 1) % list.length)];
       // over its own badge, its tail pointing down at it
@@ -1727,8 +1737,20 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   // with no motion wanted it says them all, once
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) { turn.innerHTML = '<b class="in" style="display:inline;white-space:normal">Claudes, Codexes, OpenCodes, Antigravities, Geminis, Neons and GPTs.</b>'; return; }
   let at = 0;
+  let turnOn = true;
+  if ("IntersectionObserver" in window) {
+    new IntersectionObserver((seen) => { turnOn = seen[0].isIntersecting; }, { rootMargin: "80px 0px" }).observe(turn);
+    // Pause the below-the-fold SVG cards whenever they are out of view
+    const svgObs = new IntersectionObserver((entries) => {
+      for (const e of entries) e.target.classList.toggle("offscreen", !e.isIntersecting);
+    }, { rootMargin: "120px 0px" });
+    for (const el of document.querySelectorAll(".orch, .why")) {
+      el.classList.add("offscreen");
+      svgObs.observe(el);
+    }
+  }
   setInterval(() => {
-    if (document.hidden) return;
+    if (document.hidden || !turnOn) return;
     const next = document.createElement("b");
     // any word but the one showing
     at = (at + 1 + Math.floor(Math.random() * (words.length - 1))) % words.length;

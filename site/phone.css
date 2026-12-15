@@ -114,6 +114,7 @@
   flex: none;
 }
 .ab-dot {
+  position: relative;
   width: 6.5px;
   height: 6.5px;
   border-radius: 50%;
@@ -121,12 +122,21 @@
   flex: none;
 }
 .ab-dot.live, .ab-chip.busy .ab-dot { background: var(--ab-signal); }
-.ab-chip.busy .ab-dot { animation: ab-pulse 1.6s ease-in-out infinite; }
-.ab-dot.ask, .ab-chip.ask .ab-dot { background: var(--ab-ask); animation: none; }
+.ab-chip.busy .ab-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: rgba(61, 220, 151, 0.55);
+  animation: ab-pulse 1.6s ease-out infinite;
+  pointer-events: none;
+}
+.ab-dot.ask, .ab-chip.ask .ab-dot { background: var(--ab-ask); }
+.ab-chip.ask .ab-dot::after { animation: none; opacity: 0; }
 .ab-chip.on .ab-dot.ask { background: #D49617; }
 @keyframes ab-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(61, 220, 151, 0.55); }
-  55% { box-shadow: 0 0 0 5px rgba(61, 220, 151, 0); }
+  0% { transform: scale(1); opacity: 0.7; }
+  60%, 100% { transform: scale(2.4); opacity: 0; }
 }
 
 .ab-pin {
@@ -434,9 +444,11 @@
   filter: blur(34px);
   opacity: 0.62;
   animation: ab-turn 9s linear infinite;
+  animation-play-state: paused;
 }
 @keyframes ab-turn { to { transform: rotate(1turn); } }
 .ab-phone.rec .ab-wash { opacity: 1; }
+.ab-phone.rec .ab-wash::before { animation-play-state: running; }
 
 .ab-heard {
   position: absolute;

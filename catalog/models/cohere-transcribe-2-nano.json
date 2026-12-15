@@ -70,6 +70,7 @@
   ],
   "credit": "Cohere Transcribe 2 Nano by Cohere Labs. Core ML conversion by FluidInference. Apache 2.0.",
   "with": {
+    "license_url": "https://www.apache.org/licenses/LICENSE-2.0",
     "prepare": "Getting it ready",
     "prepare_minutes": 1,
     "download_part": 0.8,
