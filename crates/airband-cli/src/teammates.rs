@@ -8,8 +8,8 @@ use airband_core::peer::{self, Address, Refused, a2a::TaskState, local};
 use airband_io::http::Said;
 use std::time::Duration;
 
-/// What an agent is told while messages between computers are off here (as they are until he turns them on).
-pub(crate) const OFF: &str = "Messages between computers are off. Turn them on in airband's Settings, under Experimental.";
+/// What an agent is told while messages between agents are turned off here (`airband peers off`).
+pub(crate) const OFF: &str = "Messages between agents are off. Turn them on with airband peers on or in airband's Settings.";
 
 
 /// What `airband peers move on` says: his other computers can take sessions from this one.
@@ -73,7 +73,7 @@ pub(crate) fn read<A>(said: Result<Said<A>, airband_io::http::Error>) -> Result<
 
 /// A send: answered at once with the task.
 pub(crate) fn send_message(cfg: &Config, to: Address, text: String, thread: Option<String>) -> Result<local::TaskView, String> {
-    send_with(cfg, local::Send { from: sender(), to, text, thread, start: false, files: Vec::new(), reason: None, secret: false })
+    send_with(cfg, local::Send { from: sender(), to, text, thread, start: false, start_as: None, files: Vec::new(), reason: None, secret: false })
 }
 
 /// The same, as it is asked: with files, and a reason for one from where his secrets live. The tower copies the
@@ -89,11 +89,11 @@ pub(crate) fn answer_files(cfg: &Config, files: Vec<String>) -> Result<peer::fil
     read(tower(cfg, FILES_WITHIN).call::<at::AnswerFiles>(None, &Default::default(), Some(&ask)))
 }
 
-/// A new agent started in a team or folder on another computer (`to`'s agent part names it), with `text` as its
-/// first message: answered at once with the task. Started as any start there is: after his card, or by itself
-/// when he lets agents start agents.
-pub(crate) fn start_agent(cfg: &Config, to: Address, text: String) -> Result<local::TaskView, String> {
-    let ask = local::Send { from: sender(), to, text, thread: None, start: true, files: Vec::new(), reason: None, secret: false };
+/// A new agent started in a team or folder on this computer or another (`to`'s agent part names the team, or
+/// blank for the asking agent's own team on this computer), with `text` as its first message and optional
+/// tool/model/effort/name (`start_as`): answered at once with the task.
+pub(crate) fn start_agent(cfg: &Config, to: Address, text: String, start_as: Option<peer::StartOptions>) -> Result<local::TaskView, String> {
+    let ask = local::Send { from: sender(), to, text, thread: None, start: true, start_as, files: Vec::new(), reason: None, secret: false };
     read(tower(cfg, ASK_WITHIN).call::<at::Send>(None, &Default::default(), Some(&ask)))
 }
 
@@ -231,15 +231,27 @@ fn print_task(t: &local::TaskView, json: bool) {
 }
 
 /// `airband send <computer>/<agent> "..." [--thread <id>] [--wait] [--json]`, `airband send --start
-/// <computer>/<team> "..."` (a new agent there, given that as its first message), or `airband send --wait <task>`.
+/// [<computer>/]<team> "..." [--tool <tool>] [--model <model>] [--effort <effort>] [--name <name>]`, or `airband send --wait <task>`.
 pub(crate) fn send(cfg: &Config, args: &[String]) -> Result<(), String> {
-    let w = crate::words("send", args, &["--thread"], &["--wait", "--json", "--start"])?;
+    let w = crate::words("send", args, &["--thread", "--tool", "--model", "--effort", "--name"], &["--wait", "--json", "--start"])?;
     let json = w.is_on("json");
+    let opts = peer::StartOptions {
+        tool: w.flag("tool").map(String::from),
+        model: w.flag("model").map(String::from),
+        effort: w.flag("effort").map(String::from),
+        name: w.flag("name").map(String::from),
+        bypass: false,
+    };
+    let start_as = (!opts.is_empty()).then_some(opts);
     let t = match w.rest.as_slice() {
         [task] if w.is_on("wait") => wait_for(cfg, task)?,
+        [text] if w.is_on("start") => {
+            let t = start_agent(cfg, Address::anywhere(""), text.clone(), start_as)?;
+            if w.is_on("wait") && !t.state.ended() { wait_for(cfg, &t.id)? } else { t }
+        }
         [to, text] if w.is_on("start") => {
-            let to = Address::parse(to).ok_or("name the place as <computer>/<team or folder>")?;
-            let t = start_agent(cfg, to, text.clone())?;
+            let to = if to.contains('/') { Address::parse(to).ok_or("name the place as <computer>/<team or folder>")? } else { Address::anywhere(to) };
+            let t = start_agent(cfg, to, text.clone(), start_as)?;
             if w.is_on("wait") && !t.state.ended() { wait_for(cfg, &t.id)? } else { t }
         }
         [to, text] => {
@@ -247,7 +259,7 @@ pub(crate) fn send(cfg: &Config, args: &[String]) -> Result<(), String> {
             let t = send_message(cfg, to, text.clone(), w.flag("thread").map(String::from))?;
             if w.is_on("wait") && !t.state.ended() { wait_for(cfg, &t.id)? } else { t }
         }
-        _ => return Err("airband send <computer>/<agent> \"...\" [--wait], airband send --start <computer>/<team> \"...\", or airband send --wait <task>".into()),
+        _ => return Err("airband send <computer>/<agent> \"...\" [--wait], airband send --start [<computer>/]<team> \"...\" [--tool <tool>] [--model <model>] [--name <name>], or airband send --wait <task>".into()),
     };
     print_task(&t, json);
     Ok(())

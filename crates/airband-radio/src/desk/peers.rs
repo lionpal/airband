@@ -12,9 +12,9 @@ use super::*;
 use airband_core::peer::Change;
 
 impl Desk {
-    /// Whether agents on his computers can message each other. Off until he turns it on.
+    /// Whether agents on his computers can message each other. On by default unless turned off.
     pub(crate) fn peers_on(&self) -> bool {
-        self.shared.state.lock().unwrap().intents.now.peers.as_ref().is_some_and(|i| i.wanted)
+        self.shared.state.lock().unwrap().intents.now.peers.as_ref().is_none_or(|i| i.wanted)
     }
     /// Whether an agent can have one started on another of his computers without asking him. Off until he turns
     /// it on.
@@ -77,25 +77,37 @@ pub(super) fn tell_peers(shared: &Arc<Shared>, radio: &Arc<Radio>, station: &Sta
     introduce_owed(shared, station);
 }
 
-/// Introduce this computer to each other computer of his that has messages between computers on, as this one
-/// does, and that this phone has not introduced it to since it opened.
+/// Introduce this computer to each other computer of his that has messages between computers on (or at default
+/// on), and that this phone has not introduced it to since it opened.
 fn introduce_owed(shared: &Arc<Shared>, station: &StationId) {
-    let others: Vec<(StationId, Side, Side)> = {
+    let (default_on, others): (bool, Vec<(StationId, Side, Side)>) = {
         let state = shared.state.lock().unwrap();
-        let Some(intent) = state.intents.now.peers.as_ref().filter(|i| i.wanted) else { return };
-        let has = |s: &StationId| matches!(intent.per.get(s), Some(intents::Delivery::Done));
+        let default_on = state.intents.now.peers.is_none();
+        if let Some(intent) = state.intents.now.peers.as_ref() && !intent.wanted {
+            return;
+        }
+        let has = |s: &StationId| match state.intents.now.peers.as_ref() {
+            None => true,
+            Some(intent) => matches!(intent.per.get(s), Some(intents::Delivery::Done)),
+        };
         let Some(this) = state.computers.iter().find(|c| c.id() == *station && c.online && has(station)) else { return };
-        state.computers.iter()
+        let others = state.computers.iter()
             .filter(|c| c.id() != *station && c.online && has(&c.id()))
             .filter(|c| !state.intents.now.introduced.contains(&pair_of(station, &c.id())))
             .map(|c| (c.id(), Side { radio: this.radio.clone(), name: state.computer_name(station) }, Side { radio: c.radio.clone(), name: state.computer_name(&c.id()) }))
-            .collect()
+            .collect();
+        (default_on, others)
     };
     for (other, a, b) in others {
         let pair = pair_of(station, &other);
         // marked first, so two rounds never introduce the same two at once; let go again when it did not happen
         if !mark(shared, |i| i.introduced.insert(pair.clone())) {
             continue;
+        }
+        if default_on {
+            // an older tower still defaults peers_on to false until told on
+            a.radio.peer(&Change::Switch { on: true }).ok();
+            b.radio.peer(&Change::Switch { on: true }).ok();
         }
         if introduce(&a, &b).is_err() {
             mark(shared, |i| i.introduced.remove(&pair));

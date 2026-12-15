@@ -104,10 +104,10 @@ pub(crate) struct Config {
     /// lets an agent here ask an agent there. Each pair's secret is kept as every secret is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) peers: Vec<Peer>,
-    /// Messages between his computers, an experimental feature, turned on for this one: by his switch on the
-    /// phone (Settings, under Experimental), or `airband peers on`. Off on a new install and after an upgrade;
-    /// off, it is introduced to nothing, opens no channel to another computer, and answers none.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// Messages between agents (on this computer and across paired computers): on by default so agents of any
+    /// harness or model can message and spin up other agents without toggling a flag. Turn off with
+    /// `airband peers off` or from Settings; off, it is introduced to nothing, opens no peer channel, and answers none.
+    #[serde(default = "airband_core::yes")]
     pub(crate) peers_on: bool,
     /// Giving sessions away, an experimental setting that goes with messages between computers: on, another of
     /// his computers may ask for one of this computer's agents and carry its session on there, after which it

@@ -361,6 +361,12 @@ pub(in crate::tower) async fn send(app: &Arc<App>, mut ask: Send) -> TaskView {
         return refused(Refused::Empty, &ask.to, None);
     }
     let station = config::station(&cfg);
+    // When starting a new agent on this computer without naming a team, default to the asking agent's own team.
+    if ask.start && ask.to.agent.trim().is_empty() && (ask.to.anywhere_at_all() || ask.to.computer.trim().eq_ignore_ascii_case(&station))
+        && let Some(own_team) = app.read().team_name(&team).map(String::from)
+    {
+        ask.to.agent = own_team;
+    }
     let (toward, mut to_id) = match where_to(app, &cfg, &station, &asker_id, &ask).await {
         Ok((toward, to, to_id)) => {
             ask.to = to;
@@ -419,7 +425,16 @@ pub(in crate::tower) async fn send(app: &Arc<App>, mut ask: Send) -> TaskView {
         Ok(offered) => offered,
         Err(no) => return refused(no, &ask.to, Some(&toward)),
     };
-    let going = Going { toward, to: ask.to, to_id, thread, hop, asker: asker_id, callsign, team, station, text: ask.text, start: ask.start };
+    let start_as = if ask.start {
+        let mut opts = ask.start_as.unwrap_or_default();
+        // Inherit commensurate bypass permissions strictly from the tower's own records of the asking agent,
+        // never from raw MCP input.
+        opts.bypass = parent_has_bypass(app, &asker_id).await;
+        (!opts.is_empty()).then_some(opts)
+    } else {
+        None
+    };
+    let going = Going { toward, to: ask.to, to_id, thread, hop, asker: asker_id, callsign, team, station, text: ask.text, start: ask.start, start_as };
     match reason.filter(|_| secret) {
         Some(reason) => hold(app, going, offered, reason, ask.secret),
         None => go(app, going, offered).await,
@@ -449,6 +464,29 @@ pub(super) struct Going {
     station: String,
     text: String,
     start: bool,
+    start_as: Option<peer::StartOptions>,
+}
+
+/// Whether the asking agent currently runs in its own tool's widest (bypass / skip-permissions / full-access)
+/// permission mode, checked from the tower's own live settings and held records.
+async fn parent_has_bypass(app: &Arc<App>, asker_id: &str) -> bool {
+    if let Ok(settings) = crate::tower::agent_settings::of(app, asker_id).await {
+        return settings.settings.iter().any(|row| {
+            row.role == airband_core::settings::Role::Access
+                && row.now.as_deref().is_some_and(|now| row.choices.iter().any(|c| c.id == now && c.widest))
+        });
+    }
+    // Fallback when a held agent's holder socket cannot be queried (e.g. unit tests): check its recorded mode.
+    let (harness, mode) = {
+        let inner = app.read();
+        let harness = inner.find(asker_id).map(|s| s.agent.harness.clone()).unwrap_or_default();
+        let mode = inner.kept_held(asker_id).and_then(|k| k.mode);
+        (harness, mode)
+    };
+    let Some(mode) = mode else { return false };
+    crate::tower::agent_settings::declared(&harness, None)
+        .iter()
+        .any(|r| r.role == airband_core::settings::Role::Access && r.widest.iter().any(|w| w == &mode))
 }
 
 impl Going {
@@ -461,7 +499,7 @@ impl Going {
 
 /// Send it, with the files offered for it: answered with the task the other side gave it.
 async fn go(app: &Arc<App>, g: Going, offered: Vec<airband_core::peer::files::PeerFile>) -> TaskView {
-    let Going { toward, to, to_id, thread, hop, asker, callsign, team, station, text, start } = &g;
+    let Going { toward, to, to_id, thread, hop, asker, callsign, team, station, text, start, start_as } = &g;
     let refused = |refused: Refused| {
         files::take_back(app, &offered);
         refuse(app, refused, to, Some(toward), *hop, thread, asker)
@@ -472,7 +510,7 @@ async fn go(app: &Arc<App>, g: Going, offered: Vec<airband_core::peer::files::Pe
     if identity.worker && (*start || to_id.is_none()) {
         return refused(Refused::NoSuchAgent { names: Vec::new() });
     }
-    let teammate = Teammate { family: Some(identity), to_id: to_id.clone(), computer: station.clone(), agent: asker.clone(), callsign: callsign.clone(), hop: *hop, to: Some(to.agent.clone()), start: *start };
+    let teammate = Teammate { family: Some(identity), to_id: to_id.clone(), computer: station.clone(), agent: asker.clone(), callsign: callsign.clone(), hop: *hop, to: Some(to.agent.clone()), start: *start, start_as: start_as.clone() };
     let mut message = a2a::Message { message_id: airband_core::encode::uuid_v4(), context_id: Some(thread.clone()), task_id: None, role: a2a::Role::User, parts: vec![a2a::Part::text(text.clone())], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() }.with(peer::TEAMMATE, &teammate);
     if !offered.is_empty() {
         message = message.with(airband_core::peer::files::FILES, &airband_core::peer::files::Attached { files: offered.clone() });
@@ -609,11 +647,12 @@ async fn where_to(app: &Arc<App>, cfg: &config::Config, station: &str, asker: &s
         (false, []) => Err((Refused::NoSuchComputer { names: std::iter::once(station.to_string()).chain(cfg.peers.iter().map(|p| p.name.clone())).collect() }, false)),
         // another computer, named: it finds the agent itself, or the team to start one in
         (false, [one]) if !anywhere => Ok((Toward::Peer((*one).clone()), ask.to.clone(), None)),
-        // agents here are reached here: never a start, which is his other computers' to ask for
+        // starting a new agent here: either this computer was named or computer was left blank
+        (true, _) if ask.start => Ok((Toward::Here, address(station, ask.to.agent.trim().to_string()), None)),
+        // agents here are reached here
         (true, []) if !anywhere => {
             let (found, others) = here_called(&app.read(), &agent, asker);
             match found.as_slice() {
-                _ if ask.start => Err((Refused::NoSuchComputer { names: cfg.peers.iter().map(|p| p.name.clone()).collect() }, false)),
                 [(id, one)] => Ok((Toward::Here, address(station, one.clone()), Some(id.clone()))),
                 [] => Err((Refused::NoSuchAgent { names: others.into_iter().map(|a| address(station, a).to_string()).collect() }, true)),
                 several => Err((Refused::Several { names: several.iter().map(|(_, a)| address(station, a.clone()).to_string()).collect() }, true)),
@@ -621,9 +660,6 @@ async fn where_to(app: &Arc<App>, cfg: &config::Config, station: &str, asker: &s
         }
         // no computer named, or more than one of that name: each one's agents of that name
         _ => {
-            if ask.start {
-                return Err((Refused::NoSuchComputer { names: cfg.peers.iter().map(|p| p.name.clone()).collect() }, false));
-            }
             let mut found: Vec<(Toward, Address, Option<String>)> = Vec::new();
             let mut everyone: Vec<String> = Vec::new();
             if here {
@@ -682,15 +718,19 @@ fn called(cards: &[peer::Card], named: &str) -> (Vec<(String, String)>, Vec<Stri
     (cards.iter().filter(|c| c.team.to_lowercase() == named).map(found).collect(), all)
 }
 
-/// Another computer's agents, as its cards say, or nothing when it does not answer.
-pub(super) async fn cards_of(app: &App, p: &config::Peer) -> Option<Vec<peer::Card>> {
+/// Another computer's cards document (agents, tools, teams, direct addresses), or nothing when it does not answer.
+async fn cards_doc_of(app: &App, p: &config::Peer) -> Option<peer::Cards> {
     match call(app, p, <peer::at::Cards as Endpoint>::METHOD, <peer::at::Cards as Endpoint>::PATH, Value::Null).await {
-        Ok((200, body)) => serde_json::from_value::<peer::Cards>(body).ok().map(|c| {
+        Ok((200, body)) => serde_json::from_value::<peer::Cards>(body).ok().inspect(|c| {
             learned(app, &p.pair(), c.direct.clone());
-            c.agents.iter().filter_map(peer::Card::of).collect()
         }),
         _ => None,
     }
+}
+
+/// Another computer's agents, as its cards say, or nothing when it does not answer.
+pub(super) async fn cards_of(app: &App, p: &config::Peer) -> Option<Vec<peer::Card>> {
+    cards_doc_of(app, p).await.map(|c| c.agents.iter().filter_map(peer::Card::of).collect())
 }
 
 /// Follow a task on the other computer until it ends, then bring its end back.
@@ -703,9 +743,15 @@ pub(super) async fn follow(app: &Arc<App>, id: &str) {
             tokio::time::sleep(LONGEST_PAUSE).await;
             continue;
         }
-        // a few at a time: each holds a call open through the relay, which lets a channel have only so many
-        let room = app.peers.with(|st| st.following(&pair));
-        let Ok(_one) = room.acquire().await else { return };
+        // Through the relay, follow only a few at a time so open long-polls stay under the relay channel cap.
+        // Local tasks on this computer are watched in-process and do not hold a relay connection.
+        let _one = if matches!(to, Toward::Peer(_)) {
+            let room = app.peers.with(|st| st.following(&pair));
+            let Ok(permit) = room.acquire_owned().await else { return };
+            Some(permit)
+        } else {
+            None
+        };
         let followed = rpc_said::<a2a::StreamResponse>(app, &to, a2a::Call::SubscribeToTask(a2a::TaskIdRequest { id: id.into() })).await;
         drop(_one);
         let followed = match followed {
@@ -900,13 +946,35 @@ pub(in crate::tower) async fn list(app: &App, asking: Option<&Sender>) -> PeersL
     if cfg.peers_on {
         let inner = app.read();
         let asker = asking.and_then(|s| sender(&inner, s)).map(|(id, _, _)| id);
-        let agents = inner.sessions.iter().filter(|s| asker.as_deref() != Some(s.agent.id.as_str()) && asker.as_deref().is_none_or(|a| inner.may_message(a, &s.agent.id))).map(|s| peer::Card { family: Some(family(&inner, &s.agent.id)), agent: s.agent.id.clone(), callsign: s.callsign.text(), team: inner.team_name(&s.team).unwrap_or_default().to_string(), working: !s.waiting }).collect();
-        computers.push(Computer { name: config::station(&cfg), here: true, agents: Some(agents) });
+        let agents = inner.sessions.iter().filter(|s| asker.as_deref() != Some(s.agent.id.as_str()) && asker.as_deref().is_none_or(|a| inner.may_message(a, &s.agent.id))).map(|s| peer::Card {
+            family: Some(family(&inner, &s.agent.id)),
+            agent: s.agent.id.clone(),
+            callsign: s.callsign.text(),
+            team: inner.team_name(&s.team).unwrap_or_default().to_string(),
+            working: !s.waiting,
+            harness: (!s.agent.harness.is_empty()).then(|| s.agent.harness.clone()),
+            model: s.model.clone().or_else(|| inner.kept_held(&s.agent.id).and_then(|k| k.model)),
+        }).collect();
+        let tools = held::carried_on(&cfg);
+        let mut teams: Vec<String> = inner.teams.values().filter(|t| t.live_folder(&inner.missing).is_some()).map(|t| t.name.as_str().to_string()).collect();
+        teams.sort();
+        teams.dedup();
+        computers.push(Computer { name: config::station(&cfg), here: true, agents: Some(agents), tools, teams });
     }
     let origin = asking.and_then(|s| sender(&app.read(), s)).map(|(id, _, _)| family(&app.read(), &id));
     for p in &cfg.peers {
-        let agents = if cfg.peers_on { cards_of(app, p).await.map(|cards| cards.into_iter().filter(|c| origin.as_ref().is_none_or(|local| remote_allowed(app, local, &p.name, c.family.as_ref()))).collect()) } else { None };
-        computers.push(Computer { name: p.name.clone(), here: false, agents });
+        let (agents, tools, teams) = if cfg.peers_on {
+            match cards_doc_of(app, p).await {
+                Some(doc) => {
+                    let agents = doc.agents.iter().filter_map(peer::Card::of).filter(|c| origin.as_ref().is_none_or(|local| remote_allowed(app, local, &p.name, c.family.as_ref()))).collect();
+                    (Some(agents), doc.tools, doc.teams)
+                }
+                None => (None, Vec::new(), Vec::new()),
+            }
+        } else {
+            (None, Vec::new(), Vec::new())
+        };
+        computers.push(Computer { name: p.name.clone(), here: false, agents, tools, teams });
     }
     PeersList { off: !cfg.peers_on, computers }
 }

@@ -51,9 +51,7 @@ The details, and the other ways to install, are [further down](#install).
   one tap.
 - **Use several computers.** Pair the app with each one and they show as one chat, each message marked with its
   computer. Your answer goes back to the computer that asked.
-- **Let your agents ask each other.** With airband on more than one computer, the agent on your laptop can have
-  the Mac mini run the tests and get the results back. This is experimental and off until you turn it on. Every
-  message between them shows in your chat, and a permission prompt still comes to you.
+- **Run agent swarms across tools and computers.** Put an orchestrator in charge of dozens of workers across Claude Code, Codex, OpenCode, and Gemini, or tell Claude to spin up a named Codex agent for a second opinion. Workers report to their lead so your phone only pings when it needs you, and every message stays visible in your chat.
 
 ## How it works
 

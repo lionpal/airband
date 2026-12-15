@@ -44,7 +44,7 @@ pub const THREAD_MOST: u32 = 20;
 /// has room to go.
 pub const FOLLOWING_MOST: usize = 8;
 /// The most messages one pair may carry in an hour.
-pub const HOUR_MOST: u32 = 60;
+pub const HOUR_MOST: u32 = 300;
 const HOUR_MS: u64 = 3_600_000;
 
 /// The peer protocol, for a [`crate::schema::Schema`] field.
@@ -150,6 +150,35 @@ pub fn pair_of(secret_hex: &str) -> Option<String> {
     Some(crate::encode::hex(&out))
 }
 
+/// How a new agent asked for by another agent (`start: true`) should start: which coding tool, model, effort
+/// and name to give it, and whether the asking agent ran in its own tool's widest (bypass / full-access)
+/// permission mode so the child inherits commensurate permissions. Every field is optional; older towers ignore it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartOptions {
+    /// Coding tool / harness id or name (e.g. `codex`, `claude-code`, `opencode`, `antigravity-cli`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    /// Model id or display name (e.g. `gpt-5.4`, `opus`); omitted uses the user's default or the tool's latest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Reasoning effort (e.g. `low`, `medium`, `high`, `xhigh`, `max`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// Name (callsign) to give the new agent so it is easy to identify and message again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Set by the asking agent's tower when the asking agent runs in its own tool's widest (bypass) permission
+    /// mode. Never trusted from raw MCP input; the receiving tower maps it to the target tool's widest mode.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bypass: bool,
+}
+
+impl StartOptions {
+    pub fn is_empty(&self) -> bool {
+        self.tool.is_none() && self.model.is_none() && self.effort.is_none() && self.name.is_none() && !self.bypass
+    }
+}
+
 /// Who asked, on every message between his towers ([`TEAMMATE`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Teammate {
@@ -173,6 +202,9 @@ pub struct Teammate {
     /// agents start agents. A tower that does not know it reads it as a message for that team.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub start: bool,
+    /// Optional tool, model, effort, name and inherited permission level when `start` is true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_as: Option<StartOptions>,
 }
 
 /// The hop of a message an agent sends: 1 on its own or for him, one more than the message that started its
@@ -306,6 +338,12 @@ pub struct Cards {
     /// address, and his local network's with `airband lan`): the other computer tries these before the relay.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub direct: Vec<String>,
+    /// Coding tools (harnesses) this computer can start new held agents on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<String>,
+    /// Teams (project folders) on this computer that new agents can be started in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub teams: Vec<String>,
 }
 
 /// The named agent a session runs and the lead it reports to. A harness child
@@ -329,6 +367,12 @@ pub struct Card {
     pub working: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub family: Option<Family>,
+    /// Coding tool / harness running this agent (e.g. `claude-code`, `codex`, `opencode`, `antigravity-cli`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    /// Current model, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 impl Card {
@@ -413,6 +457,9 @@ pub mod local {
         /// ([`super::Teammate::start`]).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pub start: bool,
+        /// Optional tool, model, effort and name for a newly started agent (`start: true`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub start_as: Option<StartOptions>,
         /// Files to go with it, each by its path on this computer, whole or from the agent's folder
         /// ([`super::files`]): up to [`crate::agent::SHARE_MOST`].
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -517,6 +564,12 @@ pub mod local {
         /// Its agents, when it answered.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub agents: Option<Vec<Card>>,
+        /// Coding tools (harnesses) this computer can start new agents on.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub tools: Vec<String>,
+        /// Teams on this computer that new agents can be started in.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub teams: Vec<String>,
     }
 }
 
@@ -584,12 +637,13 @@ mod tests {
 
     #[test]
     fn a_request_to_start_an_agent_rides_with_the_teammate_and_an_ordinary_message_says_nothing_of_it() {
-        let plain = Teammate { family: None, to_id: None, computer: "mac".into(), agent: "a1".into(), callsign: "airband one".into(), hop: 1, to: Some("airband".into()), start: false };
-        assert!(serde_json::to_value(&plain).unwrap().get("start").is_none(), "what an older tower reads, as before");
-        let start = Teammate { start: true, ..plain };
+        let plain = Teammate { family: None, to_id: None, computer: "mac".into(), agent: "a1".into(), callsign: "airband one".into(), hop: 1, to: Some("airband".into()), start: false, start_as: None };
+        let plain_json = serde_json::to_value(&plain).unwrap();
+        assert!(plain_json.get("start").is_none() && plain_json.get("start_as").is_none(), "what an older tower reads, as before");
+        let start = Teammate { start: true, start_as: Some(StartOptions { tool: Some("codex".into()), model: Some("gpt-5.4".into()), effort: Some("high".into()), name: Some("reviewer".into()), bypass: true }), ..plain };
         assert_eq!(serde_json::from_value::<Teammate>(serde_json::to_value(&start).unwrap()).unwrap(), start);
         let older: Teammate = serde_json::from_str(r#"{"computer":"mac","agent":"a1","callsign":"x","hop":1}"#).unwrap();
-        assert!(!older.start);
+        assert!(!older.start && older.start_as.is_none());
     }
 
     #[test]
@@ -602,7 +656,7 @@ mod tests {
 
     #[test]
     fn a_card_says_who_the_agent_is_and_is_read_back() {
-        let c = Card { family: None, agent: "a1".into(), callsign: "airband 2".into(), team: "airband".into(), working: true };
+        let c = Card { family: None, agent: "a1".into(), callsign: "airband 2".into(), team: "airband".into(), working: true, harness: Some("codex".into()), model: Some("gpt-5.4".into()) };
         let card = c.a2a("0123");
         assert_eq!(card.supported_interfaces[0].protocol_binding, BINDING);
         assert_eq!(card.supported_interfaces[0].url, "tower://0123");

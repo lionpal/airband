@@ -438,6 +438,30 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   85%, 90% { opacity: 1; }
   96%, 100% { opacity: 0; }
 }
+/* Cross-harness / cross-model orchestration card */
+.orch { border-radius: 22px; border: 1px solid #1F2223; background: #0E0F10; padding: 14px; }
+.orch svg { display: block; width: 100%; height: auto; border-radius: 14px; background: var(--ground); border: 1px solid #1C1F20; }
+.orch svg text { font-family: var(--sans); }
+.orch-go { stroke-dasharray: 102; stroke-dashoffset: 102; animation: orchgo 6.4s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.orch-back { stroke-dasharray: 102; stroke-dashoffset: 102; animation: orchback 6.4s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.orch-c { opacity: 0.35; animation: orchc 6.4s ease-out infinite; }
+@keyframes orchgo {
+  0%, 8% { stroke-dashoffset: 102; opacity: 0; }
+  12% { opacity: 1; }
+  38%, 88% { stroke-dashoffset: 0; opacity: 1; }
+  96%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes orchc {
+  0%, 28% { opacity: 0.35; }
+  38%, 88% { opacity: 1; }
+  96%, 100% { opacity: 0.35; }
+}
+@keyframes orchback {
+  0%, 48% { stroke-dashoffset: 102; opacity: 0; }
+  52% { opacity: 1; }
+  76%, 88% { stroke-dashoffset: 0; opacity: 1; }
+  96%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
 @media (max-width: 760px) { .duo { grid-template-columns: minmax(0, 1fr); } .way { padding: 20px 18px 18px; } }
 
 /* what one working agent is doing right now: a small bubble over its badge at the foot of the chat, typed fast,
@@ -475,9 +499,9 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 }
 @media (prefers-reduced-motion: reduce) {
   .cursor::after, .mic.live::before, .mic.live::after, .wash::before, .me small.read, .tap.go, .eq i, .dot, .term.hit, .me p,
-  .viz-scroll, .viz-hl, .viz-peel, .viz-card, .viz-btn, .vz-s1, .vz-s2, .vz-s3, .vz-s4, .vz-b1, .vz-b2, .vz-b3, .vz-n1, .vz-n2, .vz-n3, .vz-hit { animation: none; }
-  .viz-peel, .vz-s1, .vz-s2, .vz-s3, .vz-s4, .vz-b1, .vz-b2, .vz-b3 { stroke-dashoffset: 0; opacity: 1; }
-  .viz-card, .vz-n1, .vz-n2, .vz-n3, .vz-hit { opacity: 1; transform: none; }
+  .viz-scroll, .viz-hl, .viz-peel, .viz-card, .viz-btn, .vz-s1, .vz-s2, .vz-s3, .vz-s4, .vz-b1, .vz-b2, .vz-b3, .vz-n1, .vz-n2, .vz-n3, .vz-hit, .orch-go, .orch-back, .orch-c { animation: none; }
+  .viz-peel, .vz-s1, .vz-s2, .vz-s3, .vz-s4, .vz-b1, .vz-b2, .vz-b3, .orch-go, .orch-back { stroke-dashoffset: 0; opacity: 1; }
+  .viz-card, .vz-n1, .vz-n2, .vz-n3, .vz-hit, .orch-c { opacity: 1; transform: none; }
   .vz-b1, .vz-b2, .vz-b3 { opacity: 0.24; }
   .it, .quick, .look { transition: none; }
   .cpmic.live { animation: none; }
@@ -534,7 +558,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     </div>
   </div>
   <ul class="points">
-    <li><b>One feed across computers.</b><span>See updates from agents running under different accounts.</span></li>
+    <li><b>One feed for every agent and swarm.</b><span>Steer dozens of agents across your computers and accounts, or put an orchestrator in charge of a whole team.</span></li>
     <li><b>One sentence first.</b><span>Skip eight-paragraph replies and answer the real question. Edit the summary prompt on your phone, or tap for the full message.</span></li>
     <li><b>Use your existing plans.</b><span>Your agents use your Claude, ChatGPT, or Gemini subscription. airband adds no subscription of its own.</span></li>
   </ul>
@@ -557,6 +581,74 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     </div>
   </div>
   </div>
+
+  <section class="more">
+    <div class="morewords">
+      <h2>Run agent swarms by voice</h2>
+      <p class="sub2">Talk to one orchestrator and let it spin up and direct dozens of agents across your tools and computers.</p>
+      <ul class="facts" style="margin-top:22px">
+        <li><b>One orchestrator, quiet phone.</b>Workers report up to their lead, so your phone only pings when a decision or permission prompt comes up.</li>
+        <li><b>Mix tools, models, and computers.</b>Tell Claude to spin up a named Codex agent on GPT-5.4 for a second opinion, or have your laptop ask your PC to run the tests.</li>
+        <li><b>Built-in controls on your phone.</b>Watch every agent-to-agent message in your feed, jump into any worker by name, pause an agent in one tap, or switch accounts at a limit. <a href="/guide#orchestration">More in the guide &#8594;</a></li>
+      </ul>
+    </div>
+    <div class="orch" role="img" aria-label="An orchestrator running Claude Opus fans out work across a named Codex GPT-5.4 reviewer, a Gemini agent on a paired Mac, and a dozen other workers; they report back to the orchestrator while you stay in control from your phone.">
+      <svg viewBox="0 0 420 286">
+        <defs>
+          <marker id="o-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#3DDC97"/></marker>
+          <marker id="o-arr-w" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#F4F4F0"/></marker>
+        </defs>
+
+        <!-- Orchestrator: Claude Opus -->
+        <rect x="64" y="16" width="292" height="64" rx="14" fill="#141716" stroke="#2F3534" stroke-width="1.3"/>
+        <circle cx="83" cy="36" r="4" fill="#3DDC97"/>
+        <text x="94" y="39.5" font-size="11.5" font-weight="700" fill="#F4F4F0">Orchestrator · Claude Opus</text>
+        <text x="342" y="39.5" text-anchor="end" font-size="9.5" fill="#8E8E93">your phone</text>
+        <text x="83" y="61" font-size="10.2" fill="#C9C9C5">&ldquo;Review auth with Codex, run tests on Mac&rdquo;</text>
+
+        <!-- Outbound fan-out curves -->
+        <path class="orch-go" pathLength="100" d="M150 80 C138 114 114 126 102 158" fill="none" stroke="#3DDC97" stroke-width="2" stroke-linecap="round" marker-end="url(#o-arr)"/>
+        <path class="orch-go" pathLength="100" d="M270 80 C282 114 306 126 318 158" fill="none" stroke="#3DDC97" stroke-width="2" stroke-linecap="round" marker-end="url(#o-arr)"/>
+
+        <!-- Plain labels on outbound paths -->
+        <rect x="64" y="106" width="52" height="18" rx="9" fill="#171A1B" stroke="#262A2C"/>
+        <text x="90" y="118" text-anchor="middle" font-size="8.8" font-weight="600" fill="#3DDC97">starts</text>
+        <rect x="304" y="106" width="46" height="18" rx="9" fill="#171A1B" stroke="#262A2C"/>
+        <text x="327" y="118" text-anchor="middle" font-size="8.8" font-weight="600" fill="#3DDC97">asks</text>
+
+        <!-- Worker 1: Spawned Codex GPT-5.4 -->
+        <g class="orch-c">
+          <rect x="18" y="162" width="182" height="82" rx="14" fill="#141716" stroke="rgba(61,220,151,0.45)" stroke-width="1.3"/>
+          <circle cx="35" cy="182" r="3.5" fill="#3DDC97"/>
+          <text x="45" y="185.5" font-size="11" font-weight="700" fill="#F4F4F0">Codex · GPT-5.4</text>
+          <rect x="142" y="173" width="46" height="16" rx="8" fill="#1E2322"/>
+          <text x="165" y="184" text-anchor="middle" font-size="8.5" font-weight="600" fill="#3DDC97">reviewer</text>
+          <text x="33" y="207" font-size="10" fill="#C9C9C5">Found 2 bugs in token refresh.</text>
+          <text x="33" y="221" font-size="10" fill="#C9C9C5">Sent the notes back.</text>
+          <text x="33" y="236" font-size="8.5" fill="#8E8E93">This computer</text>
+        </g>
+
+        <!-- Worker 2: Gemini on another computer -->
+        <g class="orch-c">
+          <rect x="220" y="162" width="182" height="82" rx="14" fill="#141716" stroke="#2A2E30" stroke-width="1.3"/>
+          <circle cx="237" cy="182" r="3.5" fill="#3DDC97"/>
+          <text x="247" y="185.5" font-size="11" font-weight="700" fill="#F4F4F0">Gemini · Mac</text>
+          <text x="235" y="207" font-size="10" fill="#C9C9C5">iOS tests are green.</text>
+          <text x="235" y="221" font-size="10" fill="#C9C9C5">Build log attached.</text>
+          <text x="235" y="236" font-size="8.5" fill="#8E8E93">Your other computer</text>
+        </g>
+
+        <!-- Automatic replies flowing back to orchestrator -->
+        <path class="orch-back" pathLength="100" d="M134 162 C154 132 182 112 198 84" fill="none" stroke="#F4F4F0" stroke-width="1.5" stroke-dasharray="4 4" stroke-linecap="round" marker-end="url(#o-arr-w)"/>
+        <path class="orch-back" pathLength="100" d="M286 162 C266 132 238 112 222 84" fill="none" stroke="#F4F4F0" stroke-width="1.5" stroke-dasharray="4 4" stroke-linecap="round" marker-end="url(#o-arr-w)"/>
+
+        <!-- Swarm scale bar -->
+        <rect x="78" y="256" width="264" height="22" rx="11" fill="#121415" stroke="#242729"/>
+        <circle cx="94" cy="267" r="3" fill="#3DDC97"/>
+        <text x="104" y="270.5" font-size="9.5" fill="#C9C9C5">+ dozens more workers reporting up to the lead</text>
+      </svg>
+    </div>
+  </section>
 
   <section class="more modes why">
     <div class="morewords">

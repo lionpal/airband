@@ -116,7 +116,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_peer_with_messages_off_is_told_nothing_and_answers_nothing() {
         let mac = tower("defaults-off-mac", "mac-off", "pc-off", "a");
-        let pc = crate::tower::http::tests::app_with("defaults-off-pc", serde_json::json!({ "station": "pc-off", "peers": [{ "name": "mac-off", "side": "b", "secret": SECRET }] }));
+        let pc = crate::tower::http::tests::app_with("defaults-off-pc", serde_json::json!({ "station": "pc-off", "peers_on": false, "peers": [{ "name": "mac-off", "side": "b", "secret": SECRET }] }));
         outbound::in_process::link("pc-off", &pc);
         radio_tells(&mac, chose(Some("plan"), 100, "phone"));
         share(&mac).await;
