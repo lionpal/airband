@@ -35,6 +35,13 @@ import os
 final class Voice: NSObject, @unchecked Sendable {
     #if os(iOS)
     private let session = AVAudioSession.sharedInstance()
+    let micRoute = MicRoute()
+    private var micChoice = MicChoice.automatic
+    private var pinnedInput: String?
+
+    private func showInput() {
+        micRoute.update(car: car, input: isRecording ? session.currentRoute.inputs.first : nil)
+    }
     #endif
     private var keepAlive: AVAudioPlayer?
     private var tone: AVAudioPlayer?
@@ -67,6 +74,7 @@ final class Voice: NSObject, @unchecked Sendable {
                 if !newValue && self.session.preferredInput?.portType == .carAudio {
                     try? self.session.setPreferredInput(nil)
                 }
+                self.showInput()
                 if self.playing { self.playbackFailed("The audio destination changed.") }
                 if self.keepAlive != nil && !self.talking && !self.interruption { self.set(.idle) }
             }
@@ -291,10 +299,10 @@ final class Voice: NSObject, @unchecked Sendable {
                 pausedOthers = true
                 try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP, .defaultToSpeaker])
             case .listening(handsFree: false, _):
-                // with no Bluetooth microphone allowed, the input is the phone's own (or a wired headset's), and
-                // headphones keep playing over A2DP. Not `.voiceChat`, which turns the Bluetooth call microphone on
+                // Keep music on A2DP unless he explicitly chose the headset microphone.
                 pausedOthers = true
-                try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothA2DP, .defaultToSpeaker])
+                let bluetooth: AVAudioSession.CategoryOptions = micChoice == .bluetooth ? .allowBluetoothHFP : .allowBluetoothA2DP
+                try session.setCategory(.playAndRecord, mode: .default, options: [bluetooth, .defaultToSpeaker])
             }
             try session.setActive(true)
         } catch {
@@ -332,9 +340,37 @@ final class Voice: NSObject, @unchecked Sendable {
     private var carInputInUse: CarMicrophone?
     private var needsFreshInput = false
 
+    // Input ports only become available after the recording session is active.
+    private func selectPhoneInput() -> Bool {
+        guard micChoice != .automatic else { return true }
+        let inputs = session.availableInputs ?? []
+        guard let type = micChoice.phonePort(bluetoothOffered: inputs.contains { $0.portType == .bluetoothHFP }) else { return true }
+        guard let port = inputs.first(where: { $0.portType == type }) else {
+            failed("no \(type.rawValue) microphone available, \(route)")
+            return false
+        }
+        do {
+            try session.setPreferredInput(port)
+            pinnedInput = port.uid
+        } catch {
+            failed("could not select \(type.rawValue), \(route)")
+            return false
+        }
+        guard routeReady({ session.currentRoute.inputs.first?.uid == port.uid }) else {
+            failed("no \(type.rawValue) microphone, \(route)")
+            return false
+        }
+        return true
+    }
+
+    private var inputMatches: Bool {
+        if let mic = carInputInUse { return car && routed(mic) }
+        if let pinnedInput { return session.currentRoute.inputs.first?.uid == pinnedInput }
+        return true
+    }
+
     private func inputStillRouted() -> Bool {
-        guard let mic = carInputInUse, isRecording else { return true }
-        guard car && routed(mic) else {
+        guard !isRecording || inputMatches else {
             needsFreshInput = true
             halt()
             return false
@@ -342,7 +378,12 @@ final class Voice: NSObject, @unchecked Sendable {
         return true
     }
 
-    private func releaseCarInput() {
+    private func releaseInput() {
+        if pinnedInput != nil {
+            pinnedInput = nil
+            needsFreshInput = true
+            try? session.setPreferredInput(nil)
+        }
         guard let previous = carInputInUse else { return }
         carInputInUse = nil
         guard previous != .car else { return }
@@ -382,6 +423,7 @@ final class Voice: NSObject, @unchecked Sendable {
     @objc private func routeChanged(_ note: Notification) {
         audio.async {
             _ = self.inputStillRouted()
+            self.showInput()
             guard self.playing, self.outputs != self.playingOn else { return }
             self.playbackFailed("The audio destination changed.")
         }
@@ -842,15 +884,20 @@ final class Voice: NSObject, @unchecked Sendable {
         let epochAtStart = micEpoch
         recLock.unlock()
         let opened: Bool
+        #if os(iOS)
+        micChoice = MicChoice.saved.available(inCar: carTake != nil)
+        #endif
         if let epoch = carTake {
             #if os(iOS)
-            if his {
-                // The phone is in his hand. Recreate the engine after selecting
-                // its input, including on the one retry for a stale format.
+            if AVAudioApplication.shared.recordPermission != .granted {
+                opened = false
+            } else if let selected = micChoice.carInput(phoneTap: his) {
+                // A phone press while another dashboard app is showing always
+                // uses the handset. Only the voice screen can take the car mic.
                 opened = MicrophoneStart.onPhone(allowed: {
-                    canRecordInCar(epoch, mic: .handset) && !interruption
+                    canRecordInCar(epoch, mic: selected) && !interruption
                 }, rebuild: {}) {
-                    startCapture(handsFree: false, pressed: pressed, his: true, carInput: (.handset, epoch))
+                    startCapture(handsFree: handsFree, pressed: pressed, his: his, carInput: (selected, epoch))
                 }
             } else {
                 opened = CarMicrophone.open(allowed: {
@@ -861,7 +908,6 @@ final class Voice: NSObject, @unchecked Sendable {
                     startCapture(handsFree: handsFree, pressed: pressed, his: his, carInput: (mic, epoch)) == .opened
                 })
             }
-            if !opened { releaseCarInput() }
             #else
             opened = false
             #endif
@@ -883,6 +929,10 @@ final class Voice: NSObject, @unchecked Sendable {
         startingMic = false
         if opened || (carTake ?? epochAtStart) != micEpoch { lastFailure = nil }
         recLock.unlock()
+        #if os(iOS)
+        if !opened { releaseInput() }
+        showInput()
+        #endif
         if !opened { set(.idle) }
         return opened
     }
@@ -916,8 +966,10 @@ final class Voice: NSObject, @unchecked Sendable {
         #if os(iOS)
         if let (mic, epoch) = carInput {
             guard canRecordInCar(epoch, mic: mic), select(mic), canRecordInCar(epoch, mic: mic) else { return .failed }
+        } else {
+            guard !car, selectPhoneInput() else { return .failed }
         }
-        if carInput != nil || needsFreshInput { freshEngine() }
+        if carInput != nil || pinnedInput != nil || needsFreshInput { freshEngine() }
         #endif
         #if os(macOS)
         // a Mac has no audio session to say which microphone: pressed in front of him, its own, as the phone's in
@@ -1019,8 +1071,8 @@ final class Voice: NSObject, @unchecked Sendable {
                 recLock.unlock()
                 guard canRecordInCar(epoch, mic: mic) else { throw CaptureError.cancelled }
                 guard heard else { throw CaptureError.noInput }
-                guard routed(mic) else { throw CaptureError.routeChanged }
             }
+            guard inputMatches else { throw CaptureError.routeChanged }
             #endif
         } catch {
             switch error {
@@ -1079,9 +1131,9 @@ final class Voice: NSObject, @unchecked Sendable {
         recEngine.stop()
         endProcessing() // held only while listening: it quietens playback
         #if os(iOS)
-        let canBeep = carInputInUse.map { car && routed($0) } ?? true
-        if !interruption && canBeep { beep(660) }
-        releaseCarInput()
+        if !interruption && inputMatches { beep(660) }
+        releaseInput()
+        showInput()
         #else
         if !interruption { beep(660) }
         #endif

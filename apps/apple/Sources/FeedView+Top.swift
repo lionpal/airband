@@ -22,7 +22,10 @@ extension FeedView {
                 .frame(width: 30, height: 30).clipShape(RoundedRectangle(cornerRadius: 7))
                 .animation(.easeInOut(duration: 0.25), value: model.view.near)
                 .accessibilityLabel(model.view.near ? "On your home network" : "")
-                Text("airband").font(.system(size: 26, weight: .bold)).tracking(-0.6).lineLimit(1).fixedSize()
+                ViewThatFits(in: .horizontal) {
+                    Text("airband").font(.system(size: 26, weight: .bold)).tracking(-0.6).lineLimit(1).fixedSize()
+                    Color.clear.frame(width: 0, height: 0)
+                }
             }
             if model.paired && !wide {
                 Button { model.showAgents(true) } label: { logo }
@@ -38,6 +41,9 @@ extension FeedView {
             if case .someAway = model.view.unreachable { AwaySign() }
             Spacer(minLength: 4)
             if model.paired {
+                #if os(iOS)
+                MicrophonePicker(route: model.voice.micRoute)
+                #endif
                 // Poke: set going again whoever has stopped without finishing, with their badges in it. Faint
                 // until someone has.
                 if model.online { Button { model.poke() } label: {
