@@ -73,6 +73,14 @@ impl Session {
     pub(crate) fn take_question(&self) -> Option<String> {
         self.question.lock().unwrap().take()
     }
+    /// Forget `question` when it is still the pending one (e.g. after he tapped an agent on the "Who is that for?"
+    /// card), without disturbing any newer question asked since.
+    pub(crate) fn clear_question_if(&self, question: &str) {
+        let mut current = self.question.lock().unwrap();
+        if current.as_deref() == Some(question) {
+            *current = None;
+        }
+    }
 
     /// Something he said, under `id`, ready to go: it takes the files he attached and answers the question he
     /// was asked. One id for one thing he said, everywhere it is tried: the tower acts on it once.

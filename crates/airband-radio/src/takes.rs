@@ -50,9 +50,9 @@ pub(crate) fn could_be_a_take(bytes: u64) -> bool {
 /// How much sound is written between flushes to the disk: about a second. A piece written and not yet flushed
 /// is still the system's to write if the app is killed.
 /// How long a call waits, once his computer has his words, for it to say what came of them before he is told it
-/// has them: long enough for "Who is that for?", which comes back at once, and short enough that "Copy." still
-/// follows his words.
-const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+/// has them: long enough for routing (including "Who is that for?") to finish and be spoken aloud, while an
+/// immediate answer returns at once without waiting.
+const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(14);
 const FLUSH_EVERY: u64 = crate::ears::RATE as u64 * 2;
 
 /// The folder the sound of what he says is kept in, under the app's own folder: the host makes it its
@@ -215,8 +215,10 @@ pub(crate) struct Takes {
 /// What came of words his computer took.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Settled {
-    /// They went, or are going, where he meant them.
+    /// They went, or are going, where he meant them (no answer yet).
     Taken,
+    /// His computer settled them (delivered, or explained why not): `say` in words.
+    Answered { say: String },
     /// His computer could not tell who they are for, and asks him: `say` in words, `question` by its id,
     /// which his answer carries.
     Asked { say: String, question: Option<String> },
@@ -423,7 +425,7 @@ impl Takes {
             let how = seen.iter().find(|(t, _)| t == id).map(|(_, how)| how.clone());
             let now = std::time::Instant::now();
             match how {
-                Some(how @ Settled::Asked { .. }) => return Some(how),
+                Some(how @ (Settled::Asked { .. } | Settled::Answered { .. })) => return Some(how),
                 Some(Settled::Taken) => {
                     let by = *taken_until.get_or_insert(now + ANSWER_WAIT);
                     if now >= by || now >= until || !go_on() {

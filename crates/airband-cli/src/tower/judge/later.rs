@@ -29,8 +29,39 @@ impl Drop for Marked {
 pub(in crate::tower) async fn judge_marked(app: &Arc<App>, ids: Vec<String>, at_once: usize) {
     let marked: Vec<(Marked, Item)> = {
         let mut inner = app.change();
-        // only a line still in the log is marked: one it has let go of would stay marked for good
-        let items: Vec<(String, Item)> = ids.into_iter().filter_map(|id| inner.log.iter().find(|e| e.id == id).map(|e| (id, Item { say: None, ..inner.item(e) }))).collect();
+        // Skip duplicate summarization when a peer-to-peer reply has both a worker turn (`PeerTurn::Between`) and
+        // a peer line (`peer.is_some()`) with identical text: summarize once and let `Inner::fill` copy to the sibling.
+        let mut seen_peer_full: Vec<String> = Vec::new();
+        let mut items: Vec<(String, Item)> = Vec::new();
+        for id in ids {
+            let Some(e) = inner.log.iter().find(|e| e.id == id).cloned() else { continue };
+            if e.short.is_some() {
+                continue;
+            }
+            let is_peer_pair = e.peer.is_some() || e.peer_turn == Some(PeerTurn::Between);
+            if is_peer_pair {
+                if let Some(done) = inner.log.iter().rev().take(24).find(|s| s.id != id && s.short.is_some() && (s.peer.is_some() || s.peer_turn == Some(PeerTurn::Between)) && s.full == e.full).cloned() {
+                    if let Some(target) = inner.log.iter_mut().find(|s| s.id == id) {
+                        target.kind = Some(if target.peer_turn.is_some() { Kind::Fyi } else { done.kind.unwrap_or(Kind::Fyi) });
+                        target.short = done.short;
+                        target.more = done.more;
+                        target.whole = done.whole;
+                    }
+                    inner.touch(&id);
+                    if inner.log.iter().any(|s| s.id == id && s.peer.is_none() && s.aloud.unheard()) {
+                        inner.set_aloud(&id, Aloud::dropped(Dropped::Routine));
+                    }
+                    continue;
+                }
+                let sibling_judging = inner.log.iter().rev().take(24).any(|s| s.id != id && inner.judging.contains(&s.id) && (s.peer.is_some() || s.peer_turn == Some(PeerTurn::Between)) && s.full == e.full);
+                if sibling_judging || seen_peer_full.contains(&e.full) {
+                    continue;
+                }
+                seen_peer_full.push(e.full.clone());
+            }
+            let item = Item { say: None, ..inner.item(&e) };
+            items.push((id, item));
+        }
         items.into_iter().filter(|(id, _)| inner.judging.insert(id.clone())).map(|(id, item)| (Marked { app: app.clone(), id }, item)).collect()
     };
     let at_once = if app.cfg().summarizer.kind == "claude" { at_once.max(batch::MAX) } else { at_once };
@@ -375,6 +406,26 @@ mod tests {
         judge_one(&app, &FakeModel::answers(Ok(SUMMARY)), &app.cfg(), "l1", &item(&app)).await;
         let inner = app.read();
         assert!(!inner.message(&inner.log[0]).whole);
+    }
+
+    #[tokio::test]
+    async fn a_peer_reply_pair_with_identical_text_is_summarized_once_and_shared() {
+        let app = crate::tower::http::tests::app("peer-dedup");
+        {
+            let mut inner = app.change();
+            let _ = inner.check_in(&airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a", "test") });
+            let s = inner.sessions[0].clone();
+            let peer = airband_core::radio::PeerLine { thread: "th1".into(), agent: Some("a".into()), own_answer: false, wrote: true, writer: None, reader: None };
+            inner.record(Entry { peer_turn: Some(PeerTurn::Between), aloud: Aloud::Waiting, ..Entry::said("t1".into(), &s, None, BETWEEN.into()) });
+            inner.record(Entry { id: "p1".into(), from: "shop → build".into(), kind: Some(Kind::Fyi), full: BETWEEN.into(), peer: Some(peer), aloud: Aloud::Waiting, ..Entry::default() });
+        }
+        judge_marked(&app, vec!["t1".into(), "p1".into()], JUDGE_NOW).await;
+        let inner = app.read();
+        let t1 = inner.entry("t1").unwrap();
+        let p1 = inner.entry("p1").unwrap();
+        assert!(t1.short.is_some() && t1.short == p1.short, "both sibling entries receive the single summary");
+        assert_eq!(t1.aloud, Aloud::dropped(Dropped::Routine), "worker turn stays quiet");
+        assert_eq!(p1.aloud, Aloud::Waiting, "peer line stays queued for hands-free narration");
     }
 
     #[tokio::test]

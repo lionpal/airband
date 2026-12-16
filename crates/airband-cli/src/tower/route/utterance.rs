@@ -384,16 +384,19 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
         log(format!("← radio: an answer to question {question} it no longer holds words for ({why:?}); nothing sent"));
         return Err(Reply { stale_answer: Some(airband_core::radio::StaleAnswer { question, why }), ..say(Say::Stale(why).said()) });
     }
-    // "Who is that for?" was just asked. A tag and nothing else answers it; so do words of his that a model reads
-    // as naming someone. Either way what goes out is what he said the first time. Any answer to it settles it,
-    // except one no model could read: then what he said first is kept, and he is asked again.
+    // "Who is that for?" was just asked. A tag and nothing else answers it; so do short words of his that name
+    // someone (deterministically or via a model). A long brand-new message or a new leading spoken address with
+    // body is never swallowed as a failed disambiguation answer: it lets the old question go and routes normally.
     let mut settles = None;
-    if let Some(Asked { question, words, files: their_files, group }) = &held {
+    if let Some(Asked { question, words, files: their_files, group, offered }) = &held {
+        let callsigns = app.read().callsigns();
+        let is_new_message = rest.split_whitespace().count() > 8
+            || airband_core::routing::spoken_address(&rest, &callsigns).is_some_and(|m| !m.only_name);
         if control.is_none() && rest.is_empty() && !named.is_empty() {
             (rest, files) = (words.clone(), their_files.clone());
             settles = Some(question.clone());
-        } else if control.is_none() && named.is_empty() && !rest.is_empty() {
-            match named_agents(app, words, &rest, said.scope.as_deref(), group).await {
+        } else if control.is_none() && named.is_empty() && !rest.is_empty() && !is_new_message {
+            match named_agents(app, words, &rest, said.scope.as_deref(), group, offered).await {
                 Ok(Some(meant)) => {
                     named = meant;
                     (rest, files) = (words.clone(), their_files.clone());
@@ -402,7 +405,8 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
                 Ok(None) => {}
                 Err(why) => {
                     log(format!("who he meant could not be read: {why}"));
-                    return Err(Reply { say: Say::Unread(Waiting::FirstWords).said(), listen: true, question: Some(question.clone()), ..Reply::default() });
+                    let ask_ids: Vec<airband_core::ids::AgentId> = if !offered.is_empty() { offered.clone() } else { everyone.iter().take(super::understand::ASKED_AMONG).map(Into::into).collect() };
+                    return Err(Reply { ask: ask_ids, say: Say::Unread(Waiting::FirstWords).said(), listen: true, question: Some(question.clone()), ..Reply::default() });
                 }
             }
         }
@@ -437,12 +441,14 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
             Routed::Ask(options) => {
                 // held with its files, so they go along when he says who it was for
                 let question = new_question();
-                app.change().call(radio).ask(Asked { question: question.clone(), words: rest.clone(), files: files.clone(), group: Vec::new() });
+                let offered: Vec<airband_core::ids::AgentId> = options.iter().map(|s| s.agent.id.as_str().into()).collect();
+                app.change().call(radio).ask(Asked { question: question.clone(), words: rest.clone(), files: files.clone(), group: Vec::new(), offered: offered.clone() });
                 let names: Vec<String> = { let inner = app.read(); options.iter().map(|s| inner.called(s).said).collect() };
+                let more = everyone.len() > options.len();
                 log(format!("← radio: {} characters → unsure; asking between {}", text.chars().count(), options.iter().map(|s| short_id(&s.agent.id)).collect::<Vec<_>>().join(", ")));
                 // he is asked on his phone as well, when he is not in front of the answer
                 crate::tower::push::who_for(app, radio, said.id.as_str(), &question, &rest, &options);
-                return Err(Reply { ask: options.iter().map(|s| s.agent.id.as_str().into()).collect(), question: Some(question.clone()), ..ask(Say::WhoFor(&names).said()) });
+                return Err(Reply { ask: offered, question: Some(question.clone()), ..ask(airband_core::radio::rules::who_for_about(&rest, &names, more)) });
             }
         }
     };
@@ -465,7 +471,7 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
 fn held_for_group(app: &Arc<App>, radio: &str, text: &str, said: &airband_core::radio::Utterance, rest: &str, files: &str, group: &[Session]) -> Reply {
     let question = new_question();
     let ids: Vec<airband_core::ids::AgentId> = group.iter().map(|s| s.agent.id.as_str().into()).collect();
-    app.change().call(radio).ask(Asked { question: question.clone(), words: rest.to_string(), files: files.to_string(), group: ids.clone() });
+    app.change().call(radio).ask(Asked { question: question.clone(), words: rest.to_string(), files: files.to_string(), group: ids.clone(), offered: ids.clone() });
     log(format!("← radio: {} characters → read as for {} agents, not called on together; held, asking", text.chars().count(), group.len()));
     crate::tower::push::who_for(app, radio, said.id.as_str(), &question, rest, group);
     Reply { ask: ids, ask_all: true, question: Some(question), ..ask(Say::WhoForAll(group.len()).said()) }
@@ -1437,7 +1443,7 @@ mod tests {
     }
 
     fn asked(question: &str) -> Asked {
-        Asked { question: QuestionId::new(question), words: "ship it".into(), files: "\n[file]".into(), group: Vec::new() }
+        Asked { question: QuestionId::new(question), words: "ship it".into(), files: "\n[file]".into(), group: Vec::new(), offered: Vec::new() }
     }
 
     #[test]
@@ -1472,5 +1478,66 @@ mod tests {
         // a control that comes with the answer settles it
         let _ = addressed(&app, "radio", "", &answering("", "q1"), Some(Control::Skip), String::new(), &[]).await;
         assert_eq!(app.change().call("radio").asked_for(Some("q1")), None);
+    }
+
+    #[tokio::test]
+    async fn spoken_leading_address_routes_without_a_model_and_never_loses_new_message_on_stale_question() {
+        let app = crate::tower::http::tests::app("spoken-no-loss");
+        let add = |id: &str, cwd: &str, team: &str, name: &str| {
+            let mut inner = app.change();
+            let a = airband_core::agent::Agent { cwd: Some(cwd.into()), ..crate::adapters::agent_with(id, "test") };
+            let _ = inner.check_in(&a);
+            inner.rename(id, airband_core::routing::Callsign { project: team.into(), number: name.into(), named: true, with_team: false });
+        };
+        add("m1", "/x/shop", "shop", "video maker");
+        add("g1", "/x/garden", "garden", "greeting");
+        add("p1", "/x/garden", "garden", "planter");
+        add("q1", "/x/catalog", "catalog", "interactive quick start guide");
+
+        // Stale "Who is that for?" still open on the tower, and phone accidentally sends its id on a brand-new message.
+        app.change().call("radio").ask(Asked {
+            question: QuestionId::new("q-stale"),
+            words: "old message".into(),
+            files: String::new(),
+            group: Vec::new(),
+            offered: vec!["m1".into(), "g1".into(), "p1".into()],
+        });
+        let fresh = "Okay, to the to interactive quick start guide. Even worse, my message disappeared.";
+        let got = addressed(&app, "radio", fresh, &answering(fresh, "q-stale"), None, String::new(), &[]).await;
+        let to = got.expect("brand-new spoken message must route cleanly and never be swallowed by stale question");
+        assert_eq!(to.targets.iter().map(|s| s.agent.id.as_str()).collect::<Vec<_>>(), vec!["q1"]);
+        assert_eq!(to.rest, fresh, "new message text must be preserved intact");
+        assert_eq!(to.settles, None);
+    }
+
+    #[tokio::test]
+    async fn fallback_who_for_ranks_matching_agents_first_and_quotes_the_message() {
+        let app = crate::tower::http::tests::app("who-for-ranked");
+        let add = |id: &str, cwd: &str, team: &str, name: &str| {
+            let mut inner = app.change();
+            let a = airband_core::agent::Agent { cwd: Some(cwd.into()), ..crate::adapters::agent_with(id, "test") };
+            let _ = inner.check_in(&a);
+            inner.rename(id, airband_core::routing::Callsign { project: team.into(), number: name.into(), named: true, with_team: false });
+        };
+        add("m1", "/x/shop", "shop", "video maker");
+        add("g1", "/x/garden", "garden", "greeting");
+        add("p1", "/x/garden", "garden", "planter");
+        add("a1", "/x/catalog", "catalog", "interactive quick start guide");
+        add("a2", "/x/catalog", "catalog", "voice model size");
+
+        let words = "To Catalog. Speaker is not narrating anything.";
+        let reply = addressed(&app, "radio", words, &airband_core::radio::Utterance { text: words.into(), ..Default::default() }, None, String::new(), &[]).await.err().expect("two catalog agents ask who for");
+        let ask_ids: Vec<&str> = reply.ask.iter().map(|id| id.as_str()).collect();
+        assert!(ask_ids.iter().take(2).all(|id| *id == "a1" || *id == "a2"), "matching catalog agents must come first, got {ask_ids:?}");
+        assert!(reply.say.contains("To Catalog. Speaker is not narrating"), "prompt must quote opening words: {}", reply.say);
+        assert!(reply.say.contains("or someone else"), "prompt must mention other agents: {}", reply.say);
+        assert!(reply.listen);
+
+        // Answering with an ordinal or spoken name resolves deterministically without a model.
+        let qid = reply.question.unwrap();
+        let picked = addressed(&app, "radio", "the second one", &answering("the second one", qid.as_str()), None, String::new(), &[]).await.expect("ordinal resolves without model");
+        assert_eq!(picked.targets.len(), 1);
+        assert_eq!(picked.targets[0].agent.id.as_str(), ask_ids[1]);
+        assert_eq!(picked.rest, words);
     }
 }

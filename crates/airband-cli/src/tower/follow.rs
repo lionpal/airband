@@ -81,8 +81,10 @@ pub(super) async fn page(app: &Arc<App>, radio: &str, q: wire::FeedQuery) -> Fee
         if hits.is_empty() && roster_same && !settled && tokio::time::timeout_at(until, changes.changed()).await.is_ok() {
             continue;
         }
-        // Someone is reading, so the short versions are worth making. This request waits for the ones that
-        // matter most (each agent's latest, then the newest); the rest are made behind it.
+        // Someone is reading, so the short versions are worth making. When this radio has settled answers waiting
+        // (e.g. "Sending..." on the phone), never hold the feed behind slow summarization: judge in the background
+        // so his send settles at once. Otherwise wait briefly before returning and streaming summaries as they finish.
+        const FEED_JUDGE_WITHIN: Duration = Duration::from_secs(2);
         let mut unjudged: Vec<Entry> = hits.iter().filter(|e| e.short.is_none() && !e.his).cloned().collect();
         if !unjudged.is_empty() {
             let latest: HashSet<String> = {
@@ -93,10 +95,25 @@ pub(super) async fn page(app: &Arc<App>, radio: &str, q: wire::FeedQuery) -> Fee
                 by_agent.into_values().collect()
             };
             unjudged.sort_by_key(|e| (!latest.contains(&e.id), std::cmp::Reverse(e.seq)));
-            let later = unjudged.split_off(unjudged.len().min(JUDGE_NOW));
-            judge_later(app, later);
-            // marked as being judged, like every other judging: two readers of the feed pay for a line once
-            judge_for_request(app, unjudged.into_iter().map(|e| e.id).collect()).await;
+            if settled {
+                judge_later(app, unjudged);
+            } else {
+                let later = unjudged.split_off(unjudged.len().min(JUDGE_NOW));
+                judge_later(app, later);
+                // marked as being judged, like every other judging: two readers of the feed pay for a line once;
+                // break out immediately if a settled send arrives for this radio while judging runs in the background.
+                let wait_settled = async {
+                    while app.read().settled_for(radio, since).is_empty() {
+                        if changes.changed().await.is_err() {
+                            std::future::pending::<()>().await;
+                        }
+                    }
+                };
+                tokio::select! {
+                    _ = tokio::time::timeout(FEED_JUDGE_WITHIN, judge_for_request(app, unjudged.into_iter().map(|e| e.id).collect())) => {}
+                    _ = wait_settled => {}
+                }
+            }
         }
         let inner = app.read();
         // if the only changes since this answer was started are to the lines in it (their short versions were

@@ -466,6 +466,10 @@ pub(super) fn place(shared: &Arc<Shared>, from: &StationId, message: Outgoing, a
     let Some((radio, origin)) = found else { return };
     let kept = origin.as_ref().map(|(_, r, _)| r.clone());
     let (kept_id, sent_from) = (message.id.clone(), message.sent_from.clone());
+    let answered_question = match &message.undelivered {
+        Some(crate::NotDelivered::WhoFor { question: Some(q), .. }) => Some(q.clone()),
+        _ => None,
+    };
     // the files go with the words when they are on that computer; the words still answer what they answered
     let mut attachments = Vec::new();
     if !message.attachments.is_empty() {
@@ -481,6 +485,9 @@ pub(super) fn place(shared: &Arc<Shared>, from: &StationId, message: Outgoing, a
     radio.queue_as(Outgoing { label: message.label, to: vec![agent], answers: message.answers, attachments, sent_from, ..Outgoing::of(message.text) }, Carry::Nothing);
     // on its way now under an id of its own: the copy kept as not delivered has done its job
     if let Some(kept) = kept {
+        if let Some(q) = &answered_question {
+            kept.session.clear_question_if(q);
+        }
         let _words = kept.discard(&kept_id);
     }
 }
@@ -494,6 +501,9 @@ fn place_all(shared: &Arc<Shared>, from: &StationId, message: Outgoing, agents: 
     };
     let Some((radio, to)) = found.filter(|(_, to)| !to.is_empty()) else { return };
     let (kept_id, sent_from) = (message.id.clone(), message.sent_from.clone());
+    if let Some(crate::NotDelivered::WhoFor { question: Some(q), .. }) = &message.undelivered {
+        radio.session.clear_question_if(q);
+    }
     radio.queue_as(Outgoing { label: message.label, to, answers: message.answers, attachments: message.attachments, sent_from, ..Outgoing::of(message.text) }, Carry::Nothing);
     let _words = radio.discard(&kept_id);
 }
@@ -569,6 +579,20 @@ pub(super) fn pick_station(state: &State, text: &str, re: Option<&str>, room: Op
     }
     if let Some(s) = agent.and_then(|id| state.with_agent(id)) {
         return Some(s.id());
+    }
+    // spoken leading address ("to interactive quick start guide...") across every paired computer: when it
+    // uniquely matches an active agent on one computer, send straight there without bouncing through another
+    let spoken_computers: Vec<StationId> = state
+        .computers
+        .iter()
+        .filter(|s| {
+            let live: Vec<Callsign> = s.agents.iter().filter(|a| !a.archived && !a.hidden && a.reports_to.is_none()).map(|a| a.parts()).collect();
+            airband_core::routing::spoken_address(text, &live).is_some_and(|m| m.to.len() == 1)
+        })
+        .map(Computer::id)
+        .collect();
+    if let [only] = spoken_computers.as_slice() {
+        return Some(only.clone());
     }
     // the room he is looking at: a computer that has agents in it, for its tower to choose among them. With the
     // room on several, his main computer when it is one of them, else the first of them in his list; with none

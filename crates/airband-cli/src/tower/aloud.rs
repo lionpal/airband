@@ -161,7 +161,7 @@ impl Inner {
     /// not read out now, hours late.
     pub(super) fn leave_old_news(&mut self) {
         let now = now_ms();
-        let old: Vec<String> = self.unheard().filter(|e| !airband_core::radio::rules::still_news(e.at, now)).map(|e| e.id.clone()).collect();
+        let old: Vec<String> = self.unheard().filter(|e| e.at > 0 && !airband_core::radio::rules::still_news(e.at, now)).map(|e| e.id.clone()).collect();
         for id in old {
             self.set_aloud(&id, Aloud::dropped(Dropped::Stale));
         }
@@ -175,7 +175,7 @@ impl Inner {
             .unheard()
             .map(|e| {
                 let live = e.agent.as_ref().is_some_and(|a| live.contains(a));
-                let report = matches!(e.kind, Some(Kind::Report | Kind::Unjudged));
+                let report = matches!(e.kind, Some(Kind::Report | Kind::Unjudged)) || e.peer.is_some();
                 let to = match (live, report, airband_core::radio::rules::still_news(e.at, now)) {
                     (true, _, _) | (false, true, true) => Aloud::Waiting,
                     (false, true, false) => Aloud::dropped(Dropped::Stale),

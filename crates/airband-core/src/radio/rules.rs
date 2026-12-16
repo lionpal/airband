@@ -26,6 +26,18 @@ pub fn who_for<S: AsRef<str>>(names: &[S]) -> String {
     format!("Who is that for? {}.", either(names))
 }
 
+/// Eyes-free "Who is that for?": quotes the opening of the message that is waiting so a listener who cannot see
+/// the screen knows which message is held, names the top choices, and notes when other agents are available too.
+pub fn who_for_about<S: AsRef<str>>(words: &str, names: &[S], more: bool) -> String {
+    let snippet: String = words.split_whitespace().take(6).collect::<Vec<_>>().join(" ");
+    let choices = if more { format!("{}, or someone else", either(names)) } else { either(names) };
+    if snippet.is_empty() {
+        format!("Who is that for? {choices}?")
+    } else {
+        format!("Your message starting with \"{snippet}\" — who is that for? {choices}?")
+    }
+}
+
 /// What he is asked when his words read as for several agents he did not call on together: all of them, or one.
 pub fn who_for_all(count: usize) -> String {
     format!("Send to all {count}, or which one?")

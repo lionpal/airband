@@ -413,10 +413,36 @@ impl Inner {
         e.read = j.read.clone();
         e.background = j.background;
         e.own_session = j.own_session;
+        let (is_peer_pair, full_copy, short_copy, more_copy, whole_copy) = (e.peer.is_some() || e.peer_turn == Some(PeerTurn::Between), e.full.clone(), e.short.clone(), e.more, e.whole);
         self.touch(id);
-        // A quiet note goes in the live panel and is not read out.
-        if kind == Kind::Fyi && self.log.iter().any(|e| e.id == id && e.aloud.unheard()) {
+        // A quiet note goes in the live panel and is not read out; agent-to-agent lines (`e.peer.is_some()`) stay
+        // in the call queue so he hears summarized teammate exchanges while listening hands-free.
+        if kind == Kind::Fyi && self.log.iter().any(|e| e.id == id && e.peer.is_none() && e.aloud.unheard()) {
             self.set_aloud(id, Aloud::dropped(Dropped::Routine));
+        }
+        // A peer reply creates both the worker's own turn (`peer_turn == Between`) and the peer line (`peer.is_some()`)
+        // with identical text: reuse the single summary on any unjudged sibling so we never pay the summarizer twice.
+        if is_peer_pair && short_copy.is_some() {
+            let siblings: Vec<String> = self
+                .log
+                .iter()
+                .rev()
+                .take(24)
+                .filter(|s| s.id != id && s.short.is_none() && (s.peer.is_some() || s.peer_turn == Some(PeerTurn::Between)) && s.full == full_copy)
+                .map(|s| s.id.clone())
+                .collect();
+            for sib in siblings {
+                if let Some(s) = self.log.iter_mut().find(|s| s.id == sib) {
+                    s.kind = Some(if s.peer_turn.is_some() { Kind::Fyi } else { kind });
+                    s.short = short_copy.clone();
+                    s.more = more_copy;
+                    s.whole = whole_copy;
+                }
+                self.touch(&sib);
+                if self.log.iter().any(|s| s.id == sib && s.peer.is_none() && s.aloud.unheard()) {
+                    self.set_aloud(&sib, Aloud::dropped(Dropped::Routine));
+                }
+            }
         }
     }
     /// The team a line belongs to now, by id: its sender's, or for something he said, the team of the agents it

@@ -12,6 +12,8 @@ pub(super) struct Asked {
     /// The agents his words were read as for, by id, when that was several he did not call on together: "all
     /// of them" in his answer means these. Empty when he was asked because nobody could tell.
     pub(super) group: Vec<airband_core::ids::AgentId>,
+    /// The agents offered to him in the question, in the exact order they were spoken ("first", "second", ...).
+    pub(super) offered: Vec<airband_core::ids::AgentId>,
 }
 
 /// His words and his files' names are never in a Debug form: their lengths only.
@@ -242,6 +244,9 @@ impl Inner {
     pub(super) fn radio_says(&mut self, radio: &str, said: airband_core::radio::Presence) {
         if self.call(radio).presence.says(said) {
             log(format!("{} is on a call", radio_tag(radio)));
+            // Drop stale news before marking this radio ready, so pump never hands out an hours-old report
+            // only for next_line(joined=true) to drop it stale a moment later.
+            self.leave_old_news();
             let call = self.call(radio);
             (call.began, call.ready, call.outbox) = (now_ms(), true, None);
             self.give_back(radio);
@@ -389,7 +394,7 @@ mod tests {
 
     #[test]
     fn his_words_and_tasks_and_keyboard_lines_are_never_in_a_debug_form() {
-        let asked = Asked { question: airband_core::ids::QuestionId::new("q"), words: "buy the umbrella".into(), files: "holiday.mov".into(), group: Vec::new() };
+        let asked = Asked { question: airband_core::ids::QuestionId::new("q"), words: "buy the umbrella".into(), files: "holiday.mov".into(), group: Vec::new(), offered: Vec::new() };
         let idea = Idea { task: "buy the umbrella".into(), ..Idea::default() };
         let told = crate::adapters::Told { id: "t".into(), at: 0, text: "buy the umbrella".into(), images: Vec::new(), his: true };
         for shown in [format!("{asked:?}"), format!("{idea:?}"), format!("{told:?}")] {
@@ -408,8 +413,8 @@ mod tests {
         call.resolve_unplaced(&QuestionId::new("q1"));
         assert!(call.unplaced_for(Some("q1")).is_none());
         assert_eq!(call.unplaced_for(Some("q2")).unwrap().idea.task, "write docs");
-        call.ask(Asked { question: QuestionId::new("a1"), words: "ship it".into(), files: String::new(), group: Vec::new() });
-        call.ask(Asked { question: QuestionId::new("a2"), words: "hold on".into(), files: String::new(), group: Vec::new() });
+        call.ask(Asked { question: QuestionId::new("a1"), words: "ship it".into(), files: String::new(), group: Vec::new(), offered: Vec::new() });
+        call.ask(Asked { question: QuestionId::new("a2"), words: "hold on".into(), files: String::new(), group: Vec::new(), offered: Vec::new() });
         assert_eq!(call.asked_for(Some("a1")).unwrap().words, "ship it");
         assert!(call.asked_for(None).is_none(), "words that answer no question take nothing");
     }

@@ -374,7 +374,7 @@ impl DemoTower {
             let could: Vec<&Agent> = agents.iter().filter(|a| u.scope.as_ref().is_none_or(|team| a.team.as_str() == team)).collect();
             match could.as_slice() {
                 [_] => could,
-                _ => return Reply { say: rules::who_for(&could.iter().map(|a| a.callsign().text()).collect::<Vec<_>>()), listen: true, ask: could.iter().map(|a| a.id.to_string().into()).collect(), ..Reply::default() },
+                _ => return Reply { say: rules::who_for_about(&u.text, &could.iter().map(|a| a.callsign().text()).collect::<Vec<_>>(), false), listen: true, ask: could.iter().map(|a| a.id.to_string().into()).collect(), ..Reply::default() },
             }
         };
         // his own words answer what he picked to answer, and any question of the agents they are for

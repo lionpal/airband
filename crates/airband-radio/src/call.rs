@@ -26,8 +26,8 @@ pub(crate) struct Dictate {
 
 /// What is said to him in the car once his computer has what he said: someone has his words.
 pub(crate) const COPY: &str = "Copy.";
-/// How long the car waits for his computer to take what he said before it stops waiting to tell him so.
-const COPY_WAIT: Duration = Duration::from_secs(10);
+/// How long a call waits for his computer to take and answer what he said before falling back to "Copy.".
+const COPY_WAIT: Duration = Duration::from_secs(16);
 
 /// His turn on this radio: from the moment he opens the microphone until what he said has settled. Nothing is
 /// read to him while it lasts, so a message never talks over him, and the next one comes after he is told his
@@ -80,11 +80,10 @@ pub(crate) fn dictation(asked: Receiver<Dictate>, with: Dictating) {
             _ => None,
         };
         done(heard);
-        // In the car he cannot look: once his computer has his words, he hears so, before anything else is
-        // read to him; and when it cannot tell who they are for, it asks him, and his answer is heard at once.
-        // On the phone the chat shows both.
+        // Whenever Speaker (call mode) is on — in CarPlay or eyes-free on the phone — narrate what became of his
+        // words ("Sent to ...", or "Who is that for? ...") and automatically open the mic when awaiting his choice.
         let on = || calling.load(Ordering::SeqCst) && !stop.load(Ordering::SeqCst);
-        if let Some(take) = take.filter(|_| senses.car.load(Ordering::SeqCst) && on()) {
+        if let Some(take) = take.filter(|_| on()) {
             let line = CallLine { link: &link, session: &session, store: &store, wake: &wake };
             in_the_car(&line, &*host, &ears, &senses.mouth, &take, scope, &on);
         }
@@ -92,15 +91,19 @@ pub(crate) fn dictation(asked: Receiver<Dictate>, with: Dictating) {
     }
 }
 
-/// What he said in the car, under `take`, has gone to his computer: once it has his words he hears so, before
-/// anything else is read to him; and when it cannot tell who they are for, it asks him, and his answer is
-/// heard at once and takes his words with it. On the phone the chat shows both. Only while `on`.
+/// What he said while Speaker is on, under `take`, has gone to his computer: once it answers he hears who got it
+/// (or "Copy." if still in flight); and when it cannot tell who they are for, it narrates the question and choices
+/// and opens the microphone at once for his spoken answer. Only while `on`.
 pub(crate) fn in_the_car(line: &CallLine, host: &dyn RadioHost, ears: &ears::Ears, mouth: &mouth::Mouth, take: &str, scope: Option<String>, on: &dyn Fn() -> bool) {
     host.status(RadioStatus::Sending);
     let speaking = || host.status(RadioStatus::Speaking { agent: None, callsign: None });
     match ears.takes().wait_settled(take, COPY_WAIT, on) {
         Some(crate::takes::Settled::Taken) => {
             voice::say_until(host, mouth, COPY, &|| !on(), &speaking);
+        }
+        Some(crate::takes::Settled::Answered { say }) => {
+            let words = if say.trim().is_empty() { COPY } else { say.as_str() };
+            voice::say_until(host, mouth, words, &|| !on(), &speaking);
         }
         Some(crate::takes::Settled::Asked { say, question }) => {
             voice::say_until(host, mouth, &say, &|| !on(), &speaking);
@@ -249,7 +252,7 @@ pub(crate) fn work(with: Working) {
             }
             Job::Talk(re, scope) => {
                 let _here = still_here(&link, &calling);
-                converse(&CallLine { link: &link, session: &session, store: &store, wake: &wake }, &*host, &ears, &senses.mouth, re, scope, senses.car.load(Ordering::SeqCst))
+                converse(&CallLine { link: &link, session: &session, store: &store, wake: &wake }, &*host, &ears, &senses.mouth, re, scope, calling.load(Ordering::SeqCst))
             }
         }
         busy.store(false, Ordering::SeqCst);

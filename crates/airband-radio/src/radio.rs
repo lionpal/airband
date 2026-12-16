@@ -424,6 +424,11 @@ impl Radio {
         let (now, waiting) = self.store.change(|s| {
             let now = s.outbox.iter().position(|o| o.id == id && o.undelivered.is_some()).map(|i| {
                 let was = s.outbox.remove(i);
+                if to.is_some()
+                    && let Some(NotDelivered::WhoFor { question: Some(q), .. }) = &was.undelivered
+                {
+                    self.session.clear_question_if(q);
+                }
                 let under = if was.undelivered.as_ref().is_some_and(NotDelivered::answered) { fresh.to_string() } else { was.id.clone() };
                 let again = was.again(under);
                 let again = match &to {

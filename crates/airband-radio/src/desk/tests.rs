@@ -966,6 +966,22 @@ fn unplaced_words_he_places_still_answer_what_they_answered() {
 }
 
 #[test]
+fn choosing_an_agent_for_who_for_clears_that_question_so_the_next_message_does_not_carry_it() {
+    let mut state = two();
+    let message = Outgoing {
+        undelivered: Some(crate::NotDelivered::WhoFor { guesses: Vec::new(), all: false, question: Some("q-who".into()) }),
+        ..Outgoing::new("u1".into(), "To Airband.".into(), None, None, None, Vec::new(), Vec::new())
+    };
+    state.asking = Some(Asking { message, guesses: Vec::new(), all: false, at: state.computers[0].id() });
+    let agent = state.computers[0].agents[0].id.clone();
+    let radio = state.computers[0].radio.clone();
+    let desk = desk_of(state);
+    radio.session.asked(&Reply { question: Some(airband_core::ids::QuestionId::new("q-who")), ..Reply::default() });
+    desk.choose(agent);
+    assert_eq!(radio.session.take_question(), None, "answering q-who via choose must clear q-who");
+}
+
+#[test]
 fn a_question_he_opens_the_microphone_for_still_waits_until_his_words_go() {
     let desk = desk_of(two());
     desk.talk(Some("q1".into()), None, None);

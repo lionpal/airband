@@ -236,7 +236,8 @@ pub(crate) fn settle(store: &Store, host: &dyn RadioHost, takes: &crate::takes::
         Outcome::Answered { reply } => {
             takes.came_of(id, match kept_for(reply) {
                 Some(NotDelivered::WhoFor { question, .. }) => crate::takes::Settled::Asked { say: reply.say.clone(), question },
-                _ => crate::takes::Settled::Taken,
+                _ if reply.listen && reply.question.is_some() => crate::takes::Settled::Asked { say: reply.say.clone(), question: reply.question.as_ref().map(|q| q.as_str().to_string()) },
+                _ => crate::takes::Settled::Answered { say: reply.say.clone() },
             });
             let_settled_go(store, host, reply);
         }

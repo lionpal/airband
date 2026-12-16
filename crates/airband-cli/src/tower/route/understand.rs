@@ -160,7 +160,7 @@ impl Shaped for Out {
 }
 
 /// How long routing may wait for a model before falling back to asking who it is for.
-const ROUTE_WITHIN: std::time::Duration = std::time::Duration::from_secs(6);
+const ROUTE_WITHIN: std::time::Duration = std::time::Duration::from_secs(12);
 
 /// Ask the routing model with a strict time limit so a slow summarizer never holds a message send.
 async fn ask_within<T: Shaped>(model: &dyn crate::tower::edges::models::Model, prompt: String, within: std::time::Duration) -> Result<T, String> {
@@ -199,6 +199,16 @@ pub(in crate::tower) async fn route(app: &Arc<App>, radio: &str, rest: &str, re:
     if let Some(settled) = settled_without_a_model(&scene.all, room.is_some(), more_than_these) {
         return settled;
     }
+    // Spoken leading address ("to interactive quick start guide...", "okay to the to interactive quick start guide..."):
+    // when it uniquely names one live agent here (and no agent on another computer shares that exact spoken match),
+    // deliver in 0 ms without waiting on a routing model.
+    let callsigns: Vec<airband_core::routing::Callsign> = scene.all.iter().map(|s| s.callsign.clone()).collect();
+    if let Some(spoken) = airband_core::routing::spoken_address(rest, &callsigns)
+        && spoken.to.len() == 1
+        && !others.iter().any(|o| airband_core::routing::word_overlap_score(rest, &airband_core::routing::Callsign { project: o.group.clone(), number: o.callsign.clone(), named: true, with_team: false }) >= 2)
+    {
+        return Routed::Sure(vec![scene.all[spoken.to[0]].clone()]);
+    }
     // More than one agent could be meant. His words decide, read against what each has been saying: "ship the
     // login fix" goes to whoever is working on the login fix, whoever spoke last.
     let now = now_ms();
@@ -209,7 +219,7 @@ pub(in crate::tower) async fn route(app: &Arc<App>, radio: &str, rest: &str, re:
     let latest = latest(&scene.recent, &listed, &scene.names);
     let prompt = prompt(&lines, &latest, &last_said(&scene.focus, &scene.names, now), rest, &starting, can_start, marked.is_some());
     let Ok(judged) = ask_within::<Out>(&app.settings, prompt, ROUTE_WITHIN).await else {
-        return no_answer(app, &scene.all, scene.began.as_ref().map(|(s, _)| s), can_start, !others.is_empty());
+        return no_answer(app, rest, &scene, can_start, !others.is_empty());
     };
     answered(judged, &scene, &listed, marked, &menus, projects, can_start)
 }
@@ -336,7 +346,7 @@ const LISTED_WITH_WORDS_IN_ALL: usize = 12;
 /// How many of the agents another of his computers has are listed.
 const LISTED_ELSEWHERE: usize = 8;
 /// How many of the likeliest agents he is offered when he is asked who his words are for.
-const ASKED_AMONG: usize = 3;
+pub(super) const ASKED_AMONG: usize = 3;
 
 /// What an agent's line says of the one he began his words after.
 const MARK: &str = "wrote to the user last before the user began this message";
@@ -597,14 +607,25 @@ fn settled_without_a_model(all: &[Session], in_group: bool, more_than_these: boo
 /// No model answered. Nothing is read into his words. With one agent here there is only one thing they can be
 /// for, unless they could also be for an agent on another of his computers (`elsewhere`), or could have started
 /// a new one: that takes a model to read them, so it is so only where one is set up to read and did not answer.
-/// Then he is asked, offered first the agent he began his words after (`began`), when there is one: nothing is
-/// sent on that alone.
-fn no_answer(app: &App, all: &[Session], began: Option<&Session>, can_start: bool, elsewhere: bool) -> Routed {
+/// Then he is asked, ranked by word match to what he said, then the agent he began his words after, then the
+/// most recently active agents (never stale roster order).
+fn no_answer(app: &App, rest: &str, scene: &Scene, can_start: bool, elsewhere: bool) -> Routed {
     let could_be_new = can_start && !app.settings.reader().is_none();
-    match all {
+    match scene.all.as_slice() {
         [] => Routed::Ask(Vec::new()),
         [only] if !could_be_new && !elsewhere => Routed::Sure(vec![only.clone()]),
-        several => Routed::Ask(began.into_iter().chain(several.iter().filter(|s| began.is_none_or(|b| b.agent.id != s.agent.id))).take(ASKED_AMONG).cloned().collect()),
+        several => {
+            let began_id = scene.began.as_ref().map(|(s, _)| s.agent.id.as_str());
+            let mut ranked: Vec<Session> = several.to_vec();
+            ranked.sort_by_key(|s| {
+                let overlap = airband_core::routing::word_overlap_score(rest, &s.callsign);
+                let is_began = began_id == Some(s.agent.id.as_str());
+                let recent = scene.active.get(&s.agent.id).copied().unwrap_or(0).max(s.active_at);
+                (std::cmp::Reverse(overlap), std::cmp::Reverse(is_began), std::cmp::Reverse(recent))
+            });
+            ranked.truncate(ASKED_AMONG);
+            Routed::Ask(ranked)
+        }
     }
 }
 
@@ -702,11 +723,26 @@ fn likeliest_first(mut to: Vec<Session>, scene: &Scene) -> Vec<Session> {
 /// could say.
 /// `group`: the agents his first words were read as for, when he was asked whether they go to all of them: "all
 /// of them" then means these, not everyone in the room.
-pub(super) async fn named_agents(app: &Arc<App>, first: &str, said: &str, scope: Option<&str>, group: &[airband_core::ids::AgentId]) -> Result<Option<Vec<Session>>, String> {
+pub(super) async fn named_agents(app: &Arc<App>, first: &str, said: &str, scope: Option<&str>, group: &[airband_core::ids::AgentId], offered_ids: &[airband_core::ids::AgentId]) -> Result<Option<Vec<Session>>, String> {
     let (all, names) = {
         let inner = app.read();
         (inner.sessions.iter().filter(|s| s.in_room(scope)).cloned().collect::<Vec<Session>>(), inner.names())
     };
+    // Try deterministic spoken name / ordinal matching first (0 ms, no model call needed).
+    let callsigns: Vec<airband_core::routing::Callsign> = all.iter().map(|s| s.callsign.clone()).collect();
+    let offered: Vec<usize> = if !offered_ids.is_empty() {
+        offered_ids.iter().filter_map(|id| all.iter().position(|s| s.agent.id.as_str() == id.as_str())).collect()
+    } else if !group.is_empty() {
+        group.iter().filter_map(|id| all.iter().position(|s| s.agent.id.as_str() == id.as_str())).collect()
+    } else {
+        (0..all.len()).collect()
+    };
+    if let Some(picks) = airband_core::routing::spoken_pick(said, &callsigns, &offered) {
+        let meant: Vec<Session> = picks.into_iter().filter_map(|i| all.get(i).cloned()).collect();
+        if !meant.is_empty() {
+            return Ok(Some(meant));
+        }
+    }
     let prompt = Followup {
         before: format!("The user said this to the coding agents: \"{first}\"\nIt was not clear who it was for, and the user was asked. The agents:"),
         choices: all.iter().map(|s| { let called = names.called(&s.callsign); format!("{} ({})", called.said, known_by(&s.callsign, &called)) }).collect(),
