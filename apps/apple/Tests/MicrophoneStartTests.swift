@@ -3,6 +3,18 @@ import XCTest
 @testable import Airband
 
 final class MicrophoneStartTests: XCTestCase {
+    func testQuietBuffersKeepTheTakeAliveUntilTheStreamStops() {
+        var frames = MicrophoneFrames()
+        let start = DispatchTime.now()
+        frames.received(at: start)
+        XCTAssertEqual(frames.nextCheck(at: start), start + .seconds(3))
+        for second in 1...10 {
+            frames.received(at: start + .seconds(second))
+        }
+        XCTAssertEqual(frames.nextCheck(at: start + .seconds(12)), start + .seconds(13))
+        XCTAssertNil(frames.nextCheck(at: start + .seconds(13)))
+    }
+
     func testFormatRejectionRebuildsBeforeTheSecondAttempt() {
         var steps: [String] = []
         let error = NSError(domain: NSOSStatusErrorDomain, code: -10868)
