@@ -2,56 +2,72 @@
 
 <h1 align="center">airband</h1>
 
-<p align="center"><b>Voice-first squad comms for your coding agents.</b><br>They reach you on your phone the moment they need you. Just answer out loud.</p>
+<p align="center"><b>Voice-first squad comms for your coding agents.</b><br>Steer dozens of agents in seconds. Hear what matters, answer out loud.</p>
 
-<p align="center"><a href="https://airband.dev">airband.dev</a> · <a href="https://airband.dev/guide">Guide</a></p>
+<p align="center"><a href="https://airband.dev">airband.dev</a> · <a href="https://airband.dev/guide">Guide</a> · <a href="https://airband.dev/setup">Setup</a> · <a href="https://apps.apple.com/app/id6836560813">App Store</a> · <a href="https://wa.me/12245320039">Message Charles on WhatsApp</a></p>
 
 <p align="center">
   <img src="docs/assets/app.gif" width="360" alt="The feed: agents with short names report one line each, two questions come in with their answers as buttons and one gets answered, and a row of tiles at the bottom shows which agents are working">
 </p>
 
 Coding agents work for a while and then stop: with a question, a permission prompt, or a report. Until you look
-at that terminal, nothing moves. Run several and you spend the day checking windows.
+at that terminal, nothing moves. Most agent apps pile on more dashboards and tool-call trees, while the one real
+decision stays buried in eight paragraphs of text.
 
-airband turns that around. Think of air traffic control radio: every agent is on one channel, speaks up when it
-needs you, and you talk back. Its question reaches your phone as one sentence. You answer with a tap or out loud,
-and it carries on. You can be on a walk, in the car, or at your desk with twelve of them going.
+airband keeps it simple. Think of air traffic control radio: every agent is on one channel, speaks up when it
+needs you, and you talk back. Its question reaches you as one sentence. You answer with a tap or out loud, and
+steer it along the way instead of checking in hours later after it has already wandered off. You can be on a walk,
+in the car, or at your desk with dozens of them going.
 
-- **Never keep an agent waiting.** Its question reaches your phone the moment it asks.
-- **Skip the wall of text.** airband shows you the one thing it needs from you. The whole message is a tap away.
-- **Just say your answer.** It goes to the right agent, without you naming it.
-- **Runs on the plans you already pay for.** Your Claude, ChatGPT or Gemini subscription does the work. airband
-  has no subscription of its own, and no accounts.
-- **Every account and every computer, one chat.** No switching logins, no reconnecting each session.
+- **One feed for every agent and swarm.** Steer dozens of agents across your computers and accounts, or put an
+  orchestrator in charge of a whole team.
+- **One sentence first.** Skip eight-paragraph replies and answer the real question. Edit the summary prompt on your
+  phone, or tap for the full message.
+- **Just talk back.** Name an agent from the home screen, tap a message to reply to it, or let airband figure out
+  who you mean.
+- **Use your existing plans.** Your Claude, ChatGPT, or Gemini subscription does the work. airband adds no
+  subscription of its own, no accounts, and no analytics.
+- **Private and local.** On-device listening and voice models keep your audio on your phone or Mac. Connects straight
+  over local Wi-Fi or Tailscale first, or through our zero-knowledge relay. Apache 2.0 open source.
+- **Serverless file transfer.** Send photos, screenshots, docs, and videos up to 600 MB straight to your computer,
+  end-to-end encrypted.
 
-It works with Claude Code, Codex, OpenCode and Antigravity CLI (Gemini). You start them the way you always do, in
+It works with Claude Code, Codex, OpenCode, and Antigravity CLI (Gemini). You start them the way you always do, in
 your own terminal. The ones you already have running show up.
 
 ## Try it
 
-1. On your Mac or Linux computer, in a terminal: `curl -fsSL https://airband.dev/install.sh | sh`
-   (on Windows, in PowerShell: `irm https://airband.dev/install.ps1 | iex`)
-2. On your iPhone or iPad, get [the app](https://apps.apple.com/app/id6836560813).
-3. Scan the code your computer shows.
+1. **Start the tower** on each computer your agents run on:
+   - Mac or Linux: `curl -fsSL https://airband.dev/install.sh | sh`
+   - Windows (PowerShell): `irm https://airband.dev/install.ps1 | iex`
+2. **Get the app** to talk from:
+   - **iPhone, iPad, or Mac:** [App Store](https://apps.apple.com/app/id6836560813)
+   - **Windows:** `irm https://airband.dev/install-client.ps1 | iex` (Android coming soon)
+3. Scan the code your tower prints. Your running agents show up, and you can start new ones from the app.
 
 The details, and the other ways to install, are [further down](#install).
 
 ## What you can do with it
 
-- **Answer a question.** It arrives as one sentence with its answers as buttons. Tap one, or say it.
-- **Approve a command.** "May I run this?" reaches you with Allow and Deny.
-- **Talk to one agent, or to all of them.** Tap a message and what you say next goes to the agent that wrote it.
-  With nothing picked, airband works out who you mean, and asks when it can't tell.
-- **Start a new agent.** Say what you want done and in which project: "with Fable high, find out why checkout is
-  slow".
-- **Poke.** One tap tells every agent that stopped halfway to keep going.
+- **Run agent swarms across tools and computers.** Talk to one orchestrator and let it spin up and direct dozens of
+  workers across Claude Code, Codex, OpenCode, and Gemini, or tell Claude to spin up a named Codex agent for a
+  second opinion. Workers report to their lead so your phone only pings when it needs you, and every agent-to-agent
+  message stays visible in your feed.
+- **Answer a question or approve a command.** Questions arrive as one sentence with choices as buttons; permission
+  prompts arrive with Allow, Always Allow, and Deny. Tap one, or answer out loud.
+- **Talk to one agent, or to all of them.** Name an agent from the home screen, tap a message to reply to its agent,
+  or tap an agent's name to stay in its chat. With nothing picked, airband works out who you mean and asks when it
+  can't tell.
+- **Start a new agent.** Say what you want done and in which project, or start one from the menu with your tool,
+  model, and account defaults.
+- **Send screenshots, markup, and large files.** Attach photos, draw on a screenshot, or send docs and videos up to
+  600 MB straight to the agent's computer, end-to-end encrypted.
 - **Listen instead of looking.** Turn on the speaker and it works like a call with your agents: each speaks up
-  when it needs something. With CarPlay it is on the car's screen, hands-free.
-- **Use several Claude accounts.** See how much of each is used, and move every running session to another with
-  one tap.
+  when it needs something. Works with your screen locked, on headphones, and hands-free in CarPlay.
+- **Poke, pause, and switch accounts.** One tap tells stalled agents to keep going, stops a turn or sends a queued
+  message now, or moves running sessions to another account when you hit a limit.
 - **Use several computers.** Pair the app with each one and they show as one chat, each message marked with its
-  computer. Your answer goes back to the computer that asked.
-- **Run agent swarms across tools and computers.** Put an orchestrator in charge of dozens of workers across Claude Code, Codex, OpenCode, and Gemini, or tell Claude to spin up a named Codex agent for a second opinion. Workers report to their lead so your phone only pings when it needs you, and every message stays visible in your chat.
+  computer. Your answer goes back to the computer that asked, and agents can pass work between computers.
 
 ## How it works
 
@@ -123,7 +139,7 @@ cheap model, through the Claude login you already have.
 
 ## Install
 
-You need a Mac, Linux or Windows computer with Claude Code, Codex, OpenCode or Antigravity CLI, and an iPhone or iPad. On macOS or Linux:
+You need a Mac, Linux, or Windows computer with Claude Code, Codex, OpenCode, or Antigravity CLI, and the app on iPhone, iPad, Mac, or Windows. On macOS or Linux:
 
 ```sh
 curl -fsSL https://airband.dev/install.sh | sh
@@ -228,7 +244,7 @@ cargo build --release -p airband-cli
 `airband start` does not change your PATH (the install script does): add `%USERPROFILE%\.airband\bin` to it
 yourself to run `airband` by name.
 
-The iPhone and iPad app is [on the App Store](https://apps.apple.com/app/id6836560813). You can also build it
+The iPhone, iPad, and Mac app is [on the App Store](https://apps.apple.com/app/id6836560813). You can also build it
 yourself with `scripts/build-apple.sh` and Xcode.
 
 ## Keys
