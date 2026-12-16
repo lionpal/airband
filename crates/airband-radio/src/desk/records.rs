@@ -528,6 +528,8 @@ pub struct DeskAsk {
     pub text: String,
     /// Who it could be for: the tower's guesses first, then everyone else he can see.
     pub choices: Vec<DeskChoice>,
+    /// Agents he messaged or heard from in the last five minutes that are not already at the front of `choices`.
+    pub recent: Vec<DeskChoice>,
     /// How many agents "Send to all" sends it to ([`Desk::choose_all`]): every one his computer read it as for.
     /// 0 when it offered no such choice.
     pub all: u32,

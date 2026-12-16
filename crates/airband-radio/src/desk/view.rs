@@ -828,26 +828,60 @@ fn to_update(state: &State) -> Vec<DeskUpdate> {
 /// How many messages before a question are shown with it, as what led to it.
 const THREAD_BEFORE: usize = 5;
 
+/// How recent an exchange must be (milliseconds) to show in the "Recent" row when not at the front of `choices`.
+const RECENT_ASK_MS: u64 = 5 * 60 * 1000;
+/// How many leading items in `choices` count as already at the front of the auto list.
+const FRONT_ASK_CHOICES: usize = 3;
+
 /// Who his words that reached no agent may be for. Said in a team's room, its agents alone: the tower's guesses
 /// among them first, in its order, then the rest of them (a tag reaches anyone else). Said anywhere else, every
 /// agent he has, so the one he meant is always there: the tower's guesses first, then the agents of the team he
-/// is in, then everyone else. Within each, whoever spoke last first.
+/// is in, then everyone else. Within each, whoever he last exchanged messages with first. Anyone exchanged with
+/// in the last five minutes who is not already at the front of `choices` also appears in `recent`.
 fn asked(state: &State, agents: &[&ChatAgent], asking: &Asking) -> DeskAsk {
+    asked_at(state, agents, asking, now_ms())
+}
+
+fn asked_at(state: &State, agents: &[&ChatAgent], asking: &Asking, now: u64) -> DeskAsk {
     // the room his words were said in, as it is now, when any agent is in it
     let said_in = asking.message.sent_from.room.as_deref().and_then(|r| state.room_now(r)).filter(|r| agents.iter().any(|a| a.room == *r));
     let agents: Vec<&ChatAgent> = agents.iter().copied().filter(|a| said_in.as_ref().is_none_or(|r| a.room == *r)).collect();
     let mut rest: Vec<&ChatAgent> = agents.iter().copied().filter(|a| !asking.guesses.contains(&a.id)).collect();
-    let spoke = |a: &ChatAgent| state.computers.iter().flat_map(|s| s.messages.iter()).filter(|m| m.agent.as_deref() == Some(a.id.as_str())).map(|m| m.at).max().unwrap_or(0);
+    let exchanged = |a: &ChatAgent| {
+        state
+            .computers
+            .iter()
+            .flat_map(|s| s.messages.iter())
+            .filter(|m| (!m.fyi && m.agent.as_deref() == Some(a.id.as_str())) || (m.his && m.to_agents.iter().any(|id| id == &a.id)))
+            .map(|m| m.at)
+            .max()
+            .unwrap_or(0)
+    };
     // the team he is in: the one he picked, or the one of the agent he is looking at
     let here = state.focus.room.clone().or_else(|| state.focus.agent.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)).map(|a| a.room.clone()));
-    rest.sort_by_key(|a| (here.as_ref() != Some(&a.room), std::cmp::Reverse(spoke(a))));
+    rest.sort_by_key(|a| (here.as_ref() != Some(&a.room), std::cmp::Reverse(exchanged(a))));
     let guessed = asking.guesses.iter().filter_map(|id| agents.iter().copied().find(|a| a.id == *id));
+    let choice_of = |a: &ChatAgent| DeskChoice { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone(), colour: state.colour(&a.room) };
+    let choices: Vec<DeskChoice> = guessed.chain(rest).map(choice_of).collect();
+    let front: HashSet<&str> = choices.iter().take(FRONT_ASK_CHOICES).map(|c| c.id.as_str()).collect();
+    let mut recent_agents: Vec<(&ChatAgent, u64)> = agents
+        .iter()
+        .copied()
+        .filter(|a| !front.contains(a.id.as_str()))
+        .filter_map(|a| {
+            let at = exchanged(a);
+            (at > 0 && now.saturating_sub(at) <= RECENT_ASK_MS).then_some((a, at))
+        })
+        .collect();
+    recent_agents.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
+    let recent: Vec<DeskChoice> = recent_agents.into_iter().map(|(a, _)| choice_of(a)).collect();
     // everyone his computer read it as for that it still has: sent to all of them together
     let all = if asking.all { asking.guesses.iter().filter(|id| state.computer(&asking.at).is_some_and(|c| c.agents.iter().any(|a| a.id == **id))).count() } else { 0 };
     DeskAsk {
         all: if all > 1 { u32::try_from(all).unwrap_or(u32::MAX) } else { 0 },
         text: asking.message.shown(),
-        choices: guessed.chain(rest).map(|a| DeskChoice { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone(), colour: state.colour(&a.room) }).collect(),
+        choices,
+        recent,
     }
 }
 
@@ -956,4 +990,50 @@ pub(super) fn peer_line(l: &airband_core::radio::PeerLink) -> DeskPeerLine {
         }, true),
     };
     DeskPeerLine { to: l.computer.clone(), line, down }
+}
+
+#[cfg(test)]
+mod ask_recent_tests {
+    use super::*;
+    use crate::desk::tests::{msg, station};
+
+    #[test]
+    fn recent_row_shows_agents_exchanged_within_five_minutes_not_in_front_of_auto_list() {
+        let now: u64 = 1_000_000_000;
+        let mut m1 = msg("m1", 1, "garden one", "garden", false);
+        m1.at = now - 120_000; // replied 2 min ago
+        let mut m2 = msg("m2", 2, "you", "catalog", false);
+        m2.at = now - 60_000; // he sent 1 min ago (most recent!)
+        m2.agent = None;
+        m2.to_agents = vec!["catalog one".into()];
+        let mut m3 = msg("m3", 3, "old one", "old", false);
+        m3.at = now - 600_000; // replied 10 min ago (outside 5-min window)
+        let mut m4 = msg("m4", 4, "shop one", "shop", false);
+        m4.at = now - 30_000; // replied 30s ago (already in front 3 guesses)
+        let comp = station(
+            "desk",
+            1,
+            &[
+                ("shop one", "shop"),
+                ("shop two", "shop"),
+                ("shop three", "shop"),
+                ("garden one", "garden"),
+                ("catalog one", "catalog"),
+                ("old one", "old"),
+            ],
+            vec![m1, m2, m3, m4],
+        );
+        let at = comp.id();
+        let state = State { computers: vec![comp], ..State::default() };
+        let agents: Vec<&ChatAgent> = state.computers[0].agents.iter().collect();
+        let asking = Asking {
+            message: Outgoing::of("check that again".into()),
+            guesses: vec!["shop one".into(), "shop two".into(), "shop three".into()],
+            all: false,
+            at,
+        };
+        let ask = asked_at(&state, &agents, &asking, now);
+        assert_eq!(ask.choices.iter().take(3).map(|c| c.id.as_str()).collect::<Vec<_>>(), vec!["shop one", "shop two", "shop three"]);
+        assert_eq!(ask.recent.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec!["catalog one", "garden one"]);
+    }
 }

@@ -574,5 +574,18 @@ fun AskCard(radio: Radio, ask: DeskAsk) {
                 }
             }
         }
+        if (ask.recent.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Recent", color = Palette.quiet, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ask.recent.forEach { c ->
+                        Row(Modifier.heightIn(min = 44.dp).background(Palette.raised, CircleShape).clickable { radio.choose(c.id) }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Badge(c.badge, c.colour, 20.dp)
+                            Text(c.callsign, color = Palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
     }
 }

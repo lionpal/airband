@@ -32,14 +32,19 @@ struct AskCard: View {
                         .buttonStyle(.plain)
                     }
                     ForEach(ask.choices, id: \.id) { choice in
-                        Button { model.choose(choice) } label: {
-                            HStack(spacing: 7) {
-                                Badge(text: choice.badge, colour: choice.colour, size: 20)
-                                Text(choice.callsign).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                        choiceChip(choice)
+                    }
+                }
+            }
+            if !ask.recent.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Recent").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.quiet)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(ask.recent, id: \.id) { choice in
+                                choiceChip(choice)
                             }
-                            .padding(.horizontal, 12).frame(minHeight: 44).background(Palette.raised, in: Capsule())
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -49,6 +54,17 @@ struct AskCard: View {
         .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(Palette.ask.opacity(0.5), lineWidth: 1))
         .padding(.horizontal, 8)
         .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    private func choiceChip(_ choice: DeskChoice) -> some View {
+        Button { model.choose(choice) } label: {
+            HStack(spacing: 7) {
+                Badge(text: choice.badge, colour: choice.colour, size: 20)
+                Text(choice.callsign).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+            }
+            .padding(.horizontal, 12).frame(minHeight: 44).background(Palette.raised, in: Capsule())
+        }
+        .buttonStyle(.plain)
     }
 }
 extension AnswerButton {

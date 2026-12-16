@@ -497,6 +497,23 @@ sealed partial class FeedPanel
             choices.Children.Add(pick);
         }
         card.Children.Add(new ScrollViewer { Content = choices, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollMode = ScrollMode.Disabled });
+        if (ask.Recent.Length > 0)
+        {
+            card.Children.Add(new TextBlock { Text = "Recent", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Palette.Brush(Palette.Quiet) });
+            var recent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            foreach (var choice in ask.Recent)
+            {
+                var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+                label.Children.Add(Marks.Badge(choice.Badge, choice.Colour, 20));
+                label.Children.Add(new TextBlock { Text = choice.Callsign, FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+                var pick = new Button { Content = label, MinHeight = 40, Padding = new Thickness(12, 4, 14, 4), CornerRadius = new CornerRadius(20) };
+                AutomationName(pick, AirbandRadioMethods.MentionLabel(choice.Callsign));
+                var chosen = choice;
+                pick.Click += (_, _) => radio.Choose(chosen);
+                recent.Children.Add(pick);
+            }
+            card.Children.Add(new ScrollViewer { Content = recent, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollMode = ScrollMode.Disabled });
+        }
         return new Border { Child = card, Padding = new Thickness(14), CornerRadius = new CornerRadius(16), Background = Palette.Brush(Palette.Card), BorderBrush = Palette.Brush(Palette.Ask, 0.5), BorderThickness = new Thickness(1) };
     }
 

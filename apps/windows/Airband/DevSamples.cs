@@ -89,7 +89,7 @@ static class DevSamples
         };
         var working = view.Working.Length > 0 ? view.Working : [new DeskWorker("demo-site-2", "demo site two", "S2", 2, "shrinking the photos", 2), new DeskWorker("demo-shop-1", "demo shop one", "S1", 0, "running the payment tests", 0)];
         // words read as for two agents he did not call on together: held, and he is asked, with "Send to all 2"
-        var asking = view.Asking ?? new DeskAsk("Ship it and tell me when it is live", [new DeskChoice("demo-shop-1", "demo shop one", "S1", 0), new DeskChoice("demo-site-1", "demo site one", "S1", 1)], 2);
+        var asking = view.Asking ?? new DeskAsk("Ship it and tell me when it is live", [new DeskChoice("demo-shop-1", "demo shop one", "S1", 0), new DeskChoice("demo-site-1", "demo site one", "S1", 1)], [], 2);
         return view with { Feed = lines.ToArray(), Whole = whole, Files = files, Sending = sending.ToArray(), Working = working, Asking = asking };
     }
 
