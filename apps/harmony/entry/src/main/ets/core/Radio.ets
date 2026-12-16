@@ -67,7 +67,9 @@ class Host implements DeskHost {
     this.radio = radio;
   }
 
-  play(rate: number, pcm: Uint8Array, last: boolean): void {}
+  play(rate: number, pcm: Uint8Array, last: boolean): string | null {
+    return null;
+  }
   recordStart(rate: number): boolean {
     return false;
   }

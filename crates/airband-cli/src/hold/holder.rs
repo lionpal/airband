@@ -226,15 +226,26 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     // holder ends (on unix the holder leads a group of its own, ended at the end: `end_group`)
     #[cfg(windows)]
     crate::win::end_with_me()?;
-    let mut command = airband_io::child::command(program);
-    command.args(rest).current_dir(&cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    // A program whose holder reports for it stays quiet itself, hooks and all: two reports of the same thing
-    // would be read to him twice.
-    if by == By::Acp {
-        command.env(crate::vars::INTERNAL, "1");
-    }
+    // When launching a pinned npm package via `npx -y pkg@ver`, run its already-cached bin directly via `node`
+    // so we skip the extra `npx`/`cmd`/`node` wrapper chain (~160 MB RAM on Windows) once cached.
+    let (launch_program, launch_args): (String, Vec<String>) = resolve_cached_npx(program, rest, &npx_cache_roots()).unwrap_or_else(|| (program.clone(), rest.to_vec()));
+    let spawn_with = |prog: &str, args: &[String]| {
+        let mut command = airband_io::child::command(prog);
+        command.args(args).current_dir(&cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        // A program whose holder reports for it stays quiet itself, hooks and all: two reports of the same thing
+        // would be read to him twice.
+        if by == By::Acp {
+            command.env(crate::vars::INTERNAL, "1");
+        }
+        command.spawn()
+    };
     let errors = Arc::new(Mutex::new(String::new()));
-    let outcome = match command.spawn() {
+    let spawned = match spawn_with(&launch_program, &launch_args) {
+        Ok(child) => Ok(child),
+        Err(_) if launch_program != *program => spawn_with(program, rest),
+        Err(e) => Err(e),
+    };
+    let outcome = match spawned {
         Err(e) => Err(NotStarted::Failed(format!("{program} did not start: {e}"))),
         Ok(mut child) => {
             pass_output(&mut child, tx.clone(), by == By::Acp || !settings.is_empty());
@@ -270,6 +281,116 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     outcome.map_err(|e| e.to_string())
 }
 
+
+/// Where npm caches packages fetched by `npx` on this system.
+fn npx_cache_roots() -> Vec<std::path::PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(cache) = std::env::var_os("npm_config_cache").filter(|v| !v.is_empty()) {
+        roots.push(std::path::PathBuf::from(cache).join("_npx"));
+    }
+    #[cfg(windows)]
+    {
+        for var in ["LOCALAPPDATA", "APPDATA"] {
+            if let Some(base) = std::env::var_os(var).filter(|v| !v.is_empty()) {
+                roots.push(std::path::PathBuf::from(base).join("npm-cache").join("_npx"));
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        roots.push(std::path::PathBuf::from(home).join(".npm").join("_npx"));
+    }
+    roots
+}
+
+/// Split a pinned npm spec (`@scope/pkg@1.2.3` or `pkg@1.2.3`) into `(name, version)`.
+fn split_pinned_npm_spec(spec: &str) -> Option<(&str, &str)> {
+    if spec.is_empty() || spec.starts_with('-') {
+        return None;
+    }
+    let at = spec.rfind('@')?;
+    if at == 0 {
+        return None;
+    }
+    let (name, version) = (&spec[..at], &spec[at + 1..]);
+    if name.is_empty() || version.is_empty() || !version.bytes().next().is_some_and(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((name, version))
+}
+
+#[derive(serde::Deserialize)]
+struct NpmPackageJson {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    bin: Option<NpmBin>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum NpmBin {
+    One(String),
+    Map(std::collections::BTreeMap<String, String>),
+}
+
+/// If `program` is `npx` launching a pinned `pkg@version` that is already present in npm's `_npx` cache, return
+/// `("node", [cached_entry_js, extra_args...])` so the holder runs Node directly without `npx`/`cmd` wrappers.
+fn resolve_cached_npx(program: &str, rest: &[String], roots: &[std::path::PathBuf]) -> Option<(String, Vec<String>)> {
+    if !program.eq_ignore_ascii_case("npx") && !program.eq_ignore_ascii_case("npx.cmd") {
+        return None;
+    }
+    let mut idx = 0usize;
+    while let Some(arg) = rest.get(idx) {
+        if matches!(arg.as_str(), "-y" | "--yes") {
+            idx += 1;
+        } else {
+            break;
+        }
+    }
+    let spec = rest.get(idx)?;
+    let (pkg_name, pkg_version) = split_pinned_npm_spec(spec)?;
+    let unscoped = pkg_name.rsplit('/').next().unwrap_or(pkg_name);
+    let tail = &rest[idx + 1..];
+    for root in roots {
+        let Ok(dirs) = airband_io::files::entries(root) else { continue };
+        for dir in dirs {
+            let mut pkg_dir = dir.join("node_modules");
+            for part in pkg_name.split('/') {
+                pkg_dir.push(part);
+            }
+            let manifest = pkg_dir.join("package.json");
+            let Ok(Some(bytes)) = airband_io::files::read_bytes(&manifest) else { continue };
+            let Ok(pkg) = serde_json::from_slice::<NpmPackageJson>(&bytes) else { continue };
+            if pkg.name != pkg_name || pkg.version != pkg_version {
+                continue;
+            }
+            let rel = match pkg.bin {
+                Some(NpmBin::One(p)) => p,
+                Some(NpmBin::Map(map)) => map.get(unscoped).or_else(|| map.values().next())?.clone(),
+                None => continue,
+            };
+            let mut entry = pkg_dir;
+            let mut safe = true;
+            for part in rel.split(['/', '\\']).filter(|p| !p.is_empty() && *p != ".") {
+                if part == ".." {
+                    safe = false;
+                    break;
+                }
+                entry.push(part);
+            }
+            if safe && entry.is_file() {
+                let mut args = Vec::with_capacity(1 + tail.len());
+                args.push(entry.to_string_lossy().into_owned());
+                args.extend_from_slice(tail);
+                return Some(("node".to_string(), args));
+            }
+        }
+    }
+    None
+}
 
 /// The socket the tower talks to it through, open to this user only: asked how it stands, it says; told
 /// something for the agent, it passes it on. One line a connection, and one line back.
@@ -648,5 +769,28 @@ mod version_tests {
             Starting,
         }
         assert!(matches!(serde_json::from_str::<StateBefore>(&Line::written(State::Starting)), Ok(StateBefore::Starting)));
+    }
+
+    #[test]
+    fn a_cached_pinned_npx_package_resolves_directly_to_node_and_unpinned_falls_back() {
+        let root = std::env::temp_dir().join(format!("airband-npx-test-{}", std::process::id()));
+        let pkg = root.join("hash123").join("node_modules").join("@scope").join("tool-acp");
+        let dist = pkg.join("dist");
+        airband_io::files::make_folder(&dist).unwrap();
+        let entry = dist.join("index.js");
+        airband_io::files::write_atomic(&entry, b"console.log('ok');").unwrap();
+        let manifest = br#"{"name":"@scope/tool-acp","version":"2.14.0","bin":{"tool-acp":"dist/index.js"}}"#;
+        airband_io::files::write_atomic(&pkg.join("package.json"), manifest).unwrap();
+
+        let args = vec!["-y".into(), "@scope/tool-acp@2.14.0".into(), "--flag".into()];
+        let resolved = resolve_cached_npx("npx", &args, std::slice::from_ref(&root)).expect("resolves cached pinned spec");
+        assert_eq!(resolved.0, "node");
+        assert_eq!(resolved.1, vec![entry.to_string_lossy().into_owned(), "--flag".into()]);
+        // Different version or unpinned spec falls back to npx
+        assert!(resolve_cached_npx("npx", &["-y".into(), "@scope/tool-acp@2.15.0".into()], std::slice::from_ref(&root)).is_none());
+        assert!(resolve_cached_npx("npx", &["-y".into(), "@scope/tool-acp@latest".into()], std::slice::from_ref(&root)).is_none());
+        assert!(resolve_cached_npx("codex", &args, std::slice::from_ref(&root)).is_none());
+
+        airband_io::files::remove_folder(&root).ok();
     }
 }

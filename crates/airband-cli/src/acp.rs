@@ -339,7 +339,7 @@ fn set(held: &Held, session: &str, settings: &Settings, category: &str, value: &
 fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut settings: Settings) {
     // changes asked and not yet answered: the request, the kind and value, and where the answer goes
     let mut changing: Vec<(u64, String, String, std::sync::mpsc::Sender<crate::hold::Answer>)> = Vec::new();
-    let (mut waiting, mut running, mut said, mut next_id) = (VecDeque::<(String, String)>::new(), None::<u64>, Words::default(), 10u64);
+    let (mut waiting, mut running, mut said, mut subagents, mut next_id) = (VecDeque::<(String, String)>::new(), None::<u64>, Words::default(), Subagents::default(), 10u64);
     let mut early: VecDeque<Msg> = early.into_iter().map(Msg::Tell).collect();
     let record = Record::of(held, me, session);
     // where the record stood as the running turn began, and a turn ended by the protocol and not yet by the record
@@ -370,6 +370,7 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
             Msg::Tell(Tell::End) => {
                 // ended in the middle of a turn: what it had said of it so far is what it said, and with
                 // nothing said it stopped; neither is lost
+                subagents.clear();
                 if running.is_some() {
                     post(me, cut_short(&mut said));
                 } else if let Some(ending) = ending.take() {
@@ -384,7 +385,16 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
                     // it lists its settings anew, or says its mode moved
                     (Some("session/update"), _) if v["params"]["update"]["sessionUpdate"] == "config_option_update" => settings.moved(held, me, Some(&v["params"]["update"]["configOptions"]), None),
                     (Some("session/update"), _) if v["params"]["update"]["sessionUpdate"] == "current_mode_update" => settings.moved(held, me, None, v["params"]["update"]["currentModeId"].as_str()),
-                    (Some("session/update"), _) => on_update(&v["params"]["update"], &mut said, me),
+                    (Some("session/update"), _) => {
+                        let update_session = v["params"]["sessionId"].as_str();
+                        let update = &v["params"]["update"];
+                        for ev in subagents.apply(session, update_session, update) {
+                            post(me, ev);
+                        }
+                        if update_session.is_none_or(|sid| sid == session) {
+                            on_update(update, &mut said, me);
+                        }
+                    }
                     // the answer to a change: taken, with its settings as they now are, or refused (its own words
                     // for why are not kept)
                     (None, done) if changing.iter().any(|c| Some(c.0) == done.as_u64()) => {
@@ -423,6 +433,7 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
                     // failed never got going there, and is over now.
                     (None, done) if done.as_u64().is_some() && done.as_u64() == running => {
                         running = None;
+                        subagents.clear();
                         let text = said.take();
                         let by_protocol = match (text.trim(), v.get("error")) {
                             ("", Some(e)) => Event::Stopped { why: Some(e["message"].as_str().unwrap_or("the agent gave no reason").to_string()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None, resets: None },
@@ -439,6 +450,7 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
             }
             // the program went in the middle of a turn: what it had said of it so far is what it said, as on End
             Msg::Gone => {
+                subagents.clear();
                 if running.is_some() {
                     post(me, cut_short(&mut said));
                 } else if let Some(ending) = ending.take() {
@@ -519,6 +531,117 @@ fn cut_short(said: &mut Words) -> Event {
     match said.take().trim() {
         "" => Event::Stopped { why: None, ended: None, failure: None, resets: None },
         text => Event::Said { text: text.to_string(), kind: None, turn: None },
+    }
+}
+
+/// Subagents currently running under this ACP session (tracked by child session/thread id or tool-call id)
+/// so the tower can include Codex, Antigravity, and other ACP subagents in its working counts.
+#[derive(Default)]
+struct Subagents {
+    active: std::collections::BTreeSet<String>,
+}
+
+impl Subagents {
+    fn clear(&mut self) {
+        self.active.clear();
+    }
+    fn start(&mut self, id: &str, what: &str, out: &mut Vec<Event>) {
+        if !id.is_empty() && self.active.insert(id.to_string()) {
+            out.push(Event::Subagent { done: false, what: airband_core::prose::clip(what.trim(), crate::tower::DOING_LONGEST) });
+        }
+    }
+    fn finish(&mut self, id: &str, out: &mut Vec<Event>) {
+        if self.active.remove(id) {
+            out.push(Event::Subagent { done: true, what: String::new() });
+        }
+    }
+    fn state_running(state: &str) -> Option<bool> {
+        match state.to_ascii_lowercase().as_str() {
+            "running" | "working" | "pending" | "in_progress" | "active" | "pendinginit" | "starting" => Some(true),
+            "completed" | "idle" | "failed" | "errored" | "stopped" | "shutdown" | "cancelled" | "canceled" | "interrupted" | "closed" | "notfound" | "unknown" => Some(false),
+            _ => None,
+        }
+    }
+    fn is_subagent_tool(update: &Value) -> bool {
+        if update["subagent"].as_bool() == Some(true) {
+            return true;
+        }
+        let name = update["name"].as_str().or_else(|| update["title"].as_str()).unwrap_or("").trim();
+        matches!(name, "invoke_subagent" | "spawnAgent" | "spawn_agent" | "Agent" | "Task")
+    }
+    /// Extract subagent start/finish transitions from an ACP `session/update` payload.
+    fn apply(&mut self, session: &str, update_session: Option<&str>, update: &Value) -> Vec<Event> {
+        let mut out = Vec::new();
+        let kind = update["sessionUpdate"].as_str().unwrap_or("");
+        match kind {
+            "subagent_update" => {
+                if let Some(child_id) = update["sessionId"].as_str()
+                    && let Some(state) = update["state"]["state"].as_str().or_else(|| update["state"]["status"].as_str())
+                    && let Some(running) = Self::state_running(state)
+                {
+                    if running { self.start(child_id, "", &mut out); } else { self.finish(child_id, &mut out); }
+                }
+            }
+            "state_update" => {
+                if let Some(child_id) = update_session.filter(|sid| *sid != session)
+                    && let Some(state) = update["state"].as_str().or_else(|| update["status"].as_str())
+                    && let Some(running) = Self::state_running(state)
+                {
+                    if running { self.start(child_id, "", &mut out); } else { self.finish(child_id, &mut out); }
+                }
+            }
+            "tool_call" | "tool_call_update" => {
+                let input = update.get("rawInput").filter(|v| v.is_object()).or_else(|| update.get("input").filter(|v| v.is_object()));
+                let mut structured = false;
+                if let Some(states) = input.and_then(|i| i["agentsStates"].as_object()) {
+                    structured = true;
+                    let prompt = input.and_then(|i| i["prompt"].as_str()).unwrap_or("");
+                    for (child_id, st) in states {
+                        if let Some(status) = st["status"].as_str()
+                            && let Some(running) = Self::state_running(status)
+                        {
+                            if running { self.start(child_id, prompt, &mut out); } else { self.finish(child_id, &mut out); }
+                        }
+                    }
+                }
+                if update["title"].as_str() == Some("spawnAgent")
+                    && let Some(ids) = input.and_then(|i| i["receiverThreadIds"].as_array())
+                {
+                    structured = true;
+                    let status = update["status"].as_str().unwrap_or("");
+                    let prompt = input.and_then(|i| i["prompt"].as_str()).unwrap_or("");
+                    for child_id in ids.iter().filter_map(Value::as_str) {
+                        if matches!(status, "failed" | "cancelled" | "canceled") {
+                            self.finish(child_id, &mut out);
+                        } else if !self.active.contains(child_id) && !matches!(status, "completed") {
+                            self.start(child_id, prompt, &mut out);
+                        }
+                    }
+                }
+                if let Some(child_id) = input.and_then(|i| i["agentThreadId"].as_str())
+                    && let Some(act) = input.and_then(|i| i["activityKind"].as_str())
+                {
+                    structured = true;
+                    match act {
+                        "started" => self.start(child_id, update["title"].as_str().unwrap_or(""), &mut out),
+                        "completed" | "interrupted" => self.finish(child_id, &mut out),
+                        _ => {}
+                    }
+                }
+                if !structured && let Some(call_id) = update["toolCallId"].as_str() {
+                    let key = format!("call:{call_id}");
+                    let status = update["status"].as_str().unwrap_or("");
+                    if matches!(status, "completed" | "failed" | "cancelled" | "canceled") {
+                        self.finish(&key, &mut out);
+                    } else if kind == "tool_call" && Self::is_subagent_tool(update) {
+                        let what = input.and_then(|i| i["Role"].as_str().or_else(|| i["role"].as_str()).or_else(|| i["description"].as_str())).or_else(|| update["title"].as_str()).unwrap_or("");
+                        self.start(&key, what, &mut out);
+                    }
+                }
+            }
+            _ => {}
+        }
+        out
     }
 }
 
@@ -1179,5 +1302,39 @@ mod tests {
         assert_eq!(always(&codex).as_deref(), Some("commands that start with `touch /x/made`"));
         assert_eq!(option_of(&codex, "allow_always").as_deref(), Some("approved-execpolicy-amendment"));
         assert_eq!(always(&json!({ "options": [{ "optionId": "s", "kind": "allow_always", "name": "Yes, and allow this host for this conversation" }] })).as_deref(), Some("this host for this conversation"));
+    }
+
+    #[test]
+    fn acp_subagents_are_tracked_across_codex_and_generic_updates() {
+        let mut sub = Subagents::default();
+        // Codex CollabAgentReporter agentsStates: spawn two, finish one
+        let start = json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "tc1",
+            "title": "spawnAgent",
+            "status": "in_progress",
+            "rawInput": {
+                "prompt": "Check build logs",
+                "receiverThreadIds": ["th1", "th2"],
+                "agentsStates": { "th1": { "status": "running" }, "th2": { "status": "pendingInit" } }
+            }
+        });
+        let evs = sub.apply("root", Some("root"), &start);
+        assert_eq!(evs.len(), 2);
+        assert!(evs.iter().all(|e| matches!(e, Event::Subagent { done: false, .. })));
+        // Duplicate running state does not double-count
+        assert!(sub.apply("root", Some("root"), &start).is_empty());
+        // Codex subagent_update completes th1
+        let done_th1 = json!({ "sessionUpdate": "subagent_update", "sessionId": "th1", "state": { "state": "completed" } });
+        assert_eq!(sub.apply("root", Some("root"), &done_th1), vec![Event::Subagent { done: true, what: String::new() }]);
+        // Codex SubagentActivityReporter finishes th2
+        let done_th2 = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "tc2", "rawInput": { "agentThreadId": "th2", "activityKind": "completed" } });
+        assert_eq!(sub.apply("root", Some("root"), &done_th2), vec![Event::Subagent { done: true, what: String::new() }]);
+        // Antigravity / generic invoke_subagent tool_call + tool_call_update
+        let agy_start = json!({ "sessionUpdate": "tool_call", "toolCallId": "call-9", "name": "invoke_subagent", "status": "in_progress", "rawInput": { "Role": "Code Reviewer" } });
+        assert_eq!(sub.apply("root", Some("root"), &agy_start), vec![Event::Subagent { done: false, what: "Code Reviewer".into() }]);
+        let agy_done = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call-9", "status": "completed" });
+        assert_eq!(sub.apply("root", Some("root"), &agy_done), vec![Event::Subagent { done: true, what: String::new() }]);
+        assert!(sub.active.is_empty());
     }
 }

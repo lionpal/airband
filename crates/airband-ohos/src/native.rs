@@ -386,9 +386,14 @@ pub(crate) extern "C" fn desk_host_play(
     rate: u32,
     pcm: RustBuffer,
     last: i8,
-    _out: *mut c_void,
+    out: *mut RustBuffer,
     _status: *mut RustCallStatus,
 ) {
+    let why = play_ohos(rate, pcm, last);
+    unsafe { *out = <Option<String> as uniffi::Lower<airband_radio::UniFfiTag>>::lower(why) };
+}
+
+fn play_ohos(rate: u32, pcm: RustBuffer, last: i8) -> Option<String> {
     let pcm = bytes_of(pcm);
     let mut speaker = SPEAKER.lock().unwrap_or_else(|e| e.into_inner());
     if speaker.stream.is_none() || speaker.rate != rate {
@@ -416,11 +421,11 @@ pub(crate) extern "C" fn desk_host_play(
         }
     }
     if speaker.stream.is_none() {
-        return;
+        return Some("The speaker could not be opened.".into());
     }
     speaker.queued.extend(pcm);
     if last == 0 {
-        return;
+        return None;
     }
     // the last of it: wait until everything queued has been handed to the system, then for it to be heard
     while !speaker.queued.is_empty() {
@@ -429,7 +434,7 @@ pub(crate) extern "C" fn desk_host_play(
             .unwrap_or_else(|e| e.into_inner());
         speaker = s;
         if speaker.stream.is_none() {
-            return;
+            return None;
         }
     }
     drop(speaker);
@@ -440,6 +445,7 @@ pub(crate) extern "C" fn desk_host_play(
         drop(speaker);
         release_renderer(old);
     }
+    None
 }
 
 /// He stopped the reading, or put the phone away: what is queued is dropped.

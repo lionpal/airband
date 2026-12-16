@@ -58,9 +58,9 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
         Err(why) => return Reply { undelivered: Some(Box::new(Undelivered::Files)), ..say(why) },
     };
     // starting a new agent comes next: it is addressed to the tower, not to anyone on the radio
-    // A message addressed by id goes to the agents he picked or comes back undelivered.
-    // It never needs the folder list for a possible new agent.
-    let projects = if said.to.is_empty() || matches!(said.act, Some(Act::Launch(_))) { app.launchable() } else { Vec::new() };
+    // A message addressed by id (or directly replying to an agent's message) goes to that agent or comes back
+    // undelivered. It never needs the folder list for a possible new agent.
+    let projects = if (said.to.is_empty() && said.re.is_none()) || matches!(said.act, Some(Act::Launch(_))) { app.launchable() } else { Vec::new() };
     if let Some(reply) = new_agent(app, radio, text, said, &files, &projects).await {
         return reply;
     }
@@ -112,7 +112,9 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
     }
     let routed = began.elapsed();
     // words he said aloud to one agent may ask its tool to run one of its commands: given to it as the tool takes one
+    // (skip when answering a question card directly unless he explicitly started with `/`)
     if said.spoken && !wordless
+        && (said.re.is_none() || to.rest.trim().starts_with('/'))
         && let [one] = to.targets.as_slice()
         && let Some(command) = command::read(app, one, &to.rest).await
     {
@@ -197,27 +199,33 @@ async fn screen_menu(app: &Arc<App>, text: &str, said: &airband_core::radio::Utt
 async fn leave(app: &Arc<App>, radio: &str, text: &str, said: &airband_core::radio::Utterance) -> Option<Reply> {
     let re = said.re.as_deref();
     let over = || Reply { came: airband_core::radio::Came::RequestOver, ..say(airband_core::radio::rules::REQUEST_OVER.into()) };
-    let verdict = match permit::asked_leave(app, re) {
-        permit::Leave::No => None,
+    let (verdict, spoken_always) = match permit::asked_leave(app, re) {
+        permit::Leave::No => (None, false),
         // an answer to a request that is over answers nothing, and is not passed to the agent as if it did
         permit::Leave::Over => return Some(over()),
         // a button's answer is what it is, and only a button gives one
         permit::Leave::Waiting if matches!(said.act, Some(Act::Verdict { .. })) => match said.act {
-            Some(Act::Verdict { allow, .. }) => Some(allow),
-            _ => None,
+            Some(Act::Verdict { allow, always }) => (Some(allow), always),
+            _ => (None, false),
         },
-        // The model is given his words and nothing of the request, which the asking agent wrote. Leave is his to
-        // give: handed back to the agent that asked for it, it is neither.
-        permit::Leave::Waiting => match if matches!(said.act, Some(Act::YourCall)) { None } else { judge::consent(&app.settings, text).await } {
-            Some(true) => Some(true),
+        // Plain unambiguous spoken yes/no/always-allow settles in 0 ms without a model call; anything conditional
+        // or nuanced goes to the model (given his words alone, never what the asking agent wrote).
+        permit::Leave::Waiting => match if matches!(said.act, Some(Act::YourCall)) {
+            None
+        } else if let Some((allow, always)) = spoken_consent(text) {
+            Some((allow, always))
+        } else {
+            judge::consent(&app.settings, text).await.map(|allow| (allow, false))
+        } {
+            Some((true, always)) => (Some(true), always),
             // his own words, which are not a yes: they refuse it and go back to the agent as the reason
-            Some(false) => None,
+            Some((false, _)) => (None, false),
             None => return Some(Reply { effect: Some(Box::new(Effect::NeedsYesOrNo)), ..say("That one needs a yes or a no from you.".into()) }),
         },
     };
     // where he answered it, so every radio's line can say so
     let on = permit::client_kind(&app.cfg(), radio);
-    if let Some(reply) = permit::answer(app, text, &said.id, re, verdict, matches!(said.act, Some(Act::Verdict { always: true, .. })), &said.picks, on) {
+    if let Some(reply) = permit::answer(app, text, &said.id, re, verdict, spoken_always || matches!(said.act, Some(Act::Verdict { always: true, .. })), &said.picks, on) {
         return Some(reply);
     }
     // a yes or a no to what it asked in its own session, given once it was taken over (take over and answer):
@@ -227,6 +235,23 @@ async fn leave(app: &Arc<App>, radio: &str, text: &str, said: &airband_core::rad
     }
     // a yes or a no that answers no request for leave answers nothing
     matches!(said.act, Some(Act::Verdict { .. })).then(over)
+}
+
+/// Clear, unconditional spoken yes/no/always-allow to a permission card, handled in 0 ms without calling a model.
+fn spoken_consent(text: &str) -> Option<(bool, bool)> {
+    let norm: String = text
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '\''))
+        .filter(|w| !w.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect::<Vec<_>>()
+        .join(" ");
+    match norm.as_str() {
+        "always allow" | "allow always" | "yes always" | "always" => Some((true, true)),
+        "yes" | "yeah" | "yep" | "yup" | "allow" | "approve" | "approved" | "go ahead" | "ok" | "okay" | "sure" | "do it" => Some((true, false)),
+        "no" | "nope" | "deny" | "denied" | "reject" | "cancel" | "stop" | "don't" | "do not" => Some((false, false)),
+        _ => None,
+    }
 }
 
 /// Whether `re` is a line an agent asked in its own session or at its keyboard (its terminal's prompt, which only
@@ -352,7 +377,18 @@ async fn addressed(app: &Arc<App>, radio: &str, text: &str, said: &airband_core:
         // reaches it
         let tagged: Vec<Session> = parsed.to.iter().map(|&i| inner.sessions[i].clone()).collect();
         let tagged = if tagged.len() > 1 { tagged.into_iter().filter(|s| !inner.has_lead(s)).collect() } else { tagged };
-        let named: Vec<Session> = if said.to.is_empty() { tagged } else { said.to.iter().filter_map(|id| inner.find(id).cloned()).collect() };
+        let named: Vec<Session> = if !said.to.is_empty() {
+            said.to.iter().filter_map(|id| inner.find(id).cloned()).collect()
+        } else if !tagged.is_empty() {
+            tagged
+        } else if let Some(re) = said.re.as_deref()
+            && let Some(owner) = inner.log.iter().find(|e| e.id == re).and_then(|e| e.agent.as_deref())
+            && let Some(s) = inner.find(owner)
+        {
+            vec![s.clone()]
+        } else {
+            Vec::new()
+        };
         // the agents he picked are none of them here: his words are kept for him, as not delivered to them
         if !said.to.is_empty() && named.is_empty() {
             let missed = said.to.iter().map(|id| Missed { agent: id.clone(), why: NotReachable::Gone }).collect();
@@ -1547,5 +1583,16 @@ mod tests {
         assert_eq!(picked.targets.len(), 1);
         assert_eq!(picked.targets[0].agent.id.as_str(), ask_ids[1]);
         assert_eq!(picked.rest, words);
+    }
+
+    #[test]
+    fn spoken_consent_fast_paths_plain_verdicts_and_leaves_conditions_to_model() {
+        assert_eq!(spoken_consent("Yes."), Some((true, false)));
+        assert_eq!(spoken_consent("Go ahead!"), Some((true, false)));
+        assert_eq!(spoken_consent("always allow"), Some((true, true)));
+        assert_eq!(spoken_consent("No"), Some((false, false)));
+        assert_eq!(spoken_consent("deny"), Some((false, false)));
+        assert_eq!(spoken_consent("yes, but skip the migration"), None);
+        assert_eq!(spoken_consent("whatever you think"), None);
     }
 }

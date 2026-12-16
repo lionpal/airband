@@ -119,6 +119,9 @@ fn lane(radio: &str, u: &Utterance) -> String {
         ids.dedup();
         return format!("{radio}\0to:{}", ids.join(","));
     }
+    if u.answers.is_none() && u.re.is_some() && !matches!(u.act, Some(Act::Launch(_))) {
+        return format!("{radio}\0re:{}", u.re.as_deref().unwrap_or(""));
+    }
     if matches!(u.act, Some(Act::Verdict { .. })) {
         return format!("{radio}\0verdict:{}", u.re.as_deref().unwrap_or(""));
     }
