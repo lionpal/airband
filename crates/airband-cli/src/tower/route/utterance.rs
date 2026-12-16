@@ -959,6 +959,20 @@ mod tests {
         }
     }
 
+    // Check-ins and reports can land in the same millisecond. Give the reports
+    // distinct times so the order of recent activity is always c, b, a.
+    #[cfg(unix)]
+    fn recent_reports(inner: &mut Inner) {
+        let now = airband_core::clock::now_ms();
+        for session in &mut inner.sessions {
+            session.active_at = now - 2000;
+        }
+        for (id, by, said, at) in [("m-b", "b", "The refund page is ready. Ship it?", now - 1000), ("m-c", "c", "Biking route imported.", now)] {
+            let s = inner.find(by).unwrap();
+            inner.record_at(Entry::said(id.into(), s, Some(Kind::Report), said.into()), at);
+        }
+    }
+
     /// Agents a, b and c with ways in, in that order. Before he began, b wrote him; c wrote while he was writing.
     /// A routing model that answers `answer` (its typed output; none: no model at all). What he was answered
     /// when his words came with `began` (the message he began after, by id, and its agent), what reached whom, and
@@ -978,10 +992,7 @@ mod tests {
                 let a = airband_core::agent::Agent { cwd: Some("/x/shop".into()), deliver: Some(airband_core::agent::Deliver::Command { argv: vec!["never-run".into()] }), ..crate::adapters::agent_with(id, "test") };
                 inner.check_in(&a).unwrap();
             }
-            for (id, by, said) in [("m-b", "b", "The refund page is ready. Ship it?"), ("m-c", "c", "Biking route imported.")] {
-                let s = inner.find(by).unwrap().clone();
-                inner.record(Entry::said(id.into(), &s, Some(Kind::Report), said.into()));
-            }
+            recent_reports(&mut inner);
         }
         let began_after = began.map(|(message, agent)| airband_core::radio::BeganAfter { message: message.into(), agent: agent.into() });
         let said = airband_core::radio::Utterance { text: "yes go ahead".into(), id: "u1".into(), began_after, ..Default::default() };
@@ -1059,14 +1070,14 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn with_no_model_he_is_asked_and_offered_first_the_agent_he_began_after() {
         let ids = |of: &[&str]| of.iter().map(|&id| airband_core::ids::AgentId::from(id)).collect::<Vec<_>>();
-        let (reply, reached, _) = began_after("began-no-model", None, Some(("m-c", "c"))).await;
+        let (reply, reached, _) = began_after("began-no-model", None, Some(("m-b", "b"))).await;
         assert!(reached.is_empty() && reply.question.is_some(), "{}", reply.say);
-        assert_eq!(reply.ask, ids(&["c", "a", "b"]));
+        assert_eq!(reply.ask, ids(&["b", "c", "a"]));
         let (reply, _, _) = began_after("began-no-model-none", None, None).await;
-        assert_eq!(reply.ask, ids(&["a", "b", "c"]));
+        assert_eq!(reply.ask, ids(&["c", "b", "a"]));
         // an agent this computer does not have is no one to lean to
         let (reply, _, _) = began_after("began-no-model-gone", None, Some(("m-x", "x"))).await;
-        assert_eq!(reply.ask, ids(&["a", "b", "c"]));
+        assert_eq!(reply.ask, ids(&["c", "b", "a"]));
     }
 
     /// The model's question, and what he was answered, for words he typed in the chat of everyone with a routing
@@ -1341,10 +1352,7 @@ mod tests {
                 let a = airband_core::agent::Agent { cwd: Some(folder.into()), deliver: Some(airband_core::agent::Deliver::Command { argv: vec!["never-run".into()] }), ..crate::adapters::agent_with(id, "test") };
                 inner.check_in(&a).unwrap();
             }
-            for (id, by, said) in [("m-b", "b", "The refund page is ready. Ship it?"), ("m-c", "c", "Biking route imported.")] {
-                let s = inner.find(by).unwrap().clone();
-                inner.record(Entry::said(id.into(), &s, Some(Kind::Report), said.into()));
-            }
+            recent_reports(&mut inner);
             inner.find("a").unwrap().team.clone()
         };
         assert_ne!(Some(&shop), app.read().find("c").map(|s| &s.team), "two teams");
@@ -1383,7 +1391,7 @@ mod tests {
         // no model: he is asked, among the shop's agents
         let (reply, reached, _) = in_the_shops_room("scope-no-model", None).await;
         assert!(reached.is_empty() && reply.question.is_some(), "{}", reply.say);
-        assert_eq!(reply.ask, ids(&["a", "b"]));
+        assert_eq!(reply.ask, ids(&["b", "a"]));
         // unsure, pointing nowhere: nothing leans to the garden agent he began after; he is asked among the shop's
         let unsure = r#"{"to":[],"all":false,"sure":false,"outright":false,"not_for_marked":false,"new":null}"#;
         let (reply, reached, _) = in_the_shops_room("scope-unsure", Some(unsure)).await;
