@@ -174,7 +174,8 @@ pub trait Speaker: Send + Sync {
     /// Play 16-bit little-endian mono PCM at `rate` samples a second, queued after anything already playing.
     /// Returns at once, except with `last`: then it returns when everything queued has been heard. May be
     /// called with no audio and `last` to wait for what is already queued.
-    fn play(&self, _rate: u32, _pcm: Vec<u8>, _last: bool) {}
+    /// Return a reason if playback failed, or None on success or when stopped by the listener.
+    fn play(&self, _rate: u32, _pcm: Vec<u8>, _last: bool) -> Option<String> { None }
     /// What the voice is saying in the clip now starting to play, and when each word of it is said: where each
     /// word starts in `text` (in characters) and how many milliseconds into the clip. Called again, with empty
     /// `text`, as more of a long clip's timings arrive. For showing the words as they are spoken; a clip with no
@@ -295,8 +296,8 @@ impl Microphone for Over<'_> {
     }
 }
 impl Speaker for Over<'_> {
-    fn play(&self, rate: u32, pcm: Vec<u8>, last: bool) {
-        self.host.play(rate, pcm, last);
+    fn play(&self, rate: u32, pcm: Vec<u8>, last: bool) -> Option<String> {
+        self.host.play(rate, pcm, last)
     }
     fn words(&self, text: String, starts: Vec<u32>, at_ms: Vec<u32>) {
         self.host.words(text, starts, at_ms);

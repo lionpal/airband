@@ -186,6 +186,7 @@ impl Mouth {
             Err(why) => return fail(why),
         };
         let hand = rate as usize / HANDS_A_SECOND * 2;
+        let mut playback = None;
         let made = self.speak(
             &|engine, folder, job, input| host.run_model(engine.into(), folder.into(), job, input),
             text,
@@ -202,7 +203,11 @@ impl Mouth {
                     if !s.1 {
                         begun();
                     }
-                    host.play(rate, std::mem::take(&mut s.0), false);
+                    if playback.is_none() {
+                        playback = host.play(rate, std::mem::take(&mut s.0), false);
+                    } else {
+                        s.0.clear();
+                    }
                     s.1 = true;
                 }
             },
@@ -219,7 +224,10 @@ impl Mouth {
         }
         if started {
             // the rest, and wait until it has all been heard
-            host.play(rate, held, true);
+            let ended = host.play(rate, held, true);
+            if let Some(why) = playback.or(ended) {
+                return fail(Unsaid::Playback(why));
+            }
             // a voice that broke off partway was not heard whole: it is not counted as heard
             if let Err(why) = made {
                 return fail(Unsaid::Partway(Box::new(why)));
@@ -292,11 +300,13 @@ mod breaking_off {
     struct Heard {
         told: Mutex<Vec<String>>,
         played: Mutex<usize>,
+        reject: bool,
     }
     impl Microphone for Heard {}
     impl Speaker for Heard {
-        fn play(&self, _: u32, pcm: Vec<u8>, _: bool) {
+        fn play(&self, _: u32, pcm: Vec<u8>, last: bool) -> Option<String> {
             *self.played.lock().unwrap() += pcm.len();
+            (last && self.reject).then(|| "Output interrupted.".into())
         }
     }
     impl Screen for Heard {
@@ -313,7 +323,16 @@ mod breaking_off {
 
     #[test]
     fn a_voice_that_breaks_off_partway_is_not_counted_as_heard() {
-        // a voice server that promises a second of sound, sends half of it, and hangs up
+        check_delivery(false);
+    }
+
+    #[test]
+    fn failed_final_playback_does_not_mark_a_complete_stream_heard() {
+        check_delivery(true);
+    }
+
+    fn check_delivery(reject: bool) {
+        // Either synthesis stops short, or it completes and the player fails.
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let at = format!("http://{}/v1", listener.local_addr().unwrap());
         let server = std::thread::spawn(move || {
@@ -322,6 +341,7 @@ mod breaking_off {
             let _ = s.read(&mut asked).unwrap();
             s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: audio/pcm\r\nContent-Length: 48000\r\n\r\n").unwrap();
             s.write_all(&[0u8; 24000]).unwrap();
+            if reject { s.write_all(&[0u8; 24000]).unwrap(); }
             // hung up cleanly, and kept until it lets go: a socket closed with what was sent to it unread is
             // reset, and on Windows a reset throws away what the other end had not read yet
             s.shutdown(std::net::Shutdown::Write).unwrap();
@@ -332,13 +352,17 @@ mod breaking_off {
         with.set.insert(crate::models::field::RATE.name().into(), serde_json::json!("24000"));
         let mouth = Mouth::default();
         mouth.set(Some(Own::Service(with)));
-        let host = Heard::default();
+        let host = Heard { reject, ..Heard::default() };
         let said = crate::voice::say_until(&host, &mouth, "Shop two is waiting.", &|| false, &|| {});
         server.join().unwrap();
         // what came out was played, but it was not heard whole: it counts as not heard, and he is told
         assert!(*host.played.lock().unwrap() > 0);
         assert!(matches!(said, crate::voice::Said::Nothing(_)));
-        assert!(matches!(mouth.failure(), Some(Unsaid::Partway(_))), "{:?}", mouth.failure());
+        if reject {
+            assert_eq!(mouth.failure(), Some(Unsaid::Playback("Output interrupted.".into())));
+        } else {
+            assert!(matches!(mouth.failure(), Some(Unsaid::Partway(_))), "{:?}", mouth.failure());
+        }
         assert_eq!(host.told.lock().unwrap().len(), 1);
     }
 }

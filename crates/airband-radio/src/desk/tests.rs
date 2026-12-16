@@ -98,7 +98,7 @@ impl DeskHost for Watching {
     fn vault(&self) -> Arc<dyn crate::Vault> {
         Arc::new(crate::vault::Memory::default())
     }
-    fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
+    fn play(&self, _: u32, _: Vec<u8>, _: bool) -> Option<String> { None }
     fn record_start(&self, _: u32) -> bool {
         false
     }
@@ -129,7 +129,7 @@ fn a_computer_is_never_picked_for_him() {
         fn vault(&self) -> Arc<dyn crate::Vault> {
             Arc::new(crate::vault::Memory::default())
         }
-        fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
+        fn play(&self, _: u32, _: Vec<u8>, _: bool) -> Option<String> { None }
         fn record_start(&self, _: u32) -> bool {
             false
         }
@@ -1153,7 +1153,7 @@ fn a_main_computer_the_phone_could_not_keep_is_told_once() {
         fn vault(&self) -> Arc<dyn crate::Vault> {
             Arc::new(crate::vault::Memory::default())
         }
-        fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
+        fn play(&self, _: u32, _: Vec<u8>, _: bool) -> Option<String> { None }
         fn record_start(&self, _: u32) -> bool {
             false
         }
@@ -1900,7 +1900,7 @@ fn a_letter_typed_into_a_message_draws_nothing_again_and_only_a_change_to_the_li
         fn vault(&self) -> Arc<dyn crate::Vault> {
             Arc::new(crate::vault::Memory::default())
         }
-        fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
+        fn play(&self, _: u32, _: Vec<u8>, _: bool) -> Option<String> { None }
         fn record_start(&self, _: u32) -> bool {
             false
         }
@@ -1957,7 +1957,7 @@ impl DeskHost for Readied {
     fn vault(&self) -> Arc<dyn crate::Vault> {
         Arc::new(crate::vault::Memory::default())
     }
-    fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
+    fn play(&self, _: u32, _: Vec<u8>, _: bool) -> Option<String> { None }
     fn record_start(&self, _: u32) -> bool {
         false
     }
@@ -2252,7 +2252,7 @@ fn a_host_that_looks_at_the_desk_while_asked_whether_he_is_watching_does_not_han
         fn vault(&self) -> Arc<dyn crate::Vault> {
             Arc::new(crate::vault::Memory::default())
         }
-        fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
+        fn play(&self, _: u32, _: Vec<u8>, _: bool) -> Option<String> { None }
         fn record_start(&self, _: u32) -> bool {
             false
         }

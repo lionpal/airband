@@ -7,7 +7,7 @@ impl DeskHost for Noted {
     fn vault(&self) -> Arc<dyn crate::Vault> {
         Arc::new(crate::vault::Memory::default())
     }
-    fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
+    fn play(&self, _: u32, _: Vec<u8>, _: bool) -> Option<String> { None }
     fn record_start(&self, _: u32) -> bool {
         false
     }

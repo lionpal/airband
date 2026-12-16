@@ -83,7 +83,7 @@ pub(crate) fn not_held(what: &str) {
 pub(crate) struct Unlocked(pub(crate) Arc<dyn DeskHost>);
 
 impl DeskHost for Unlocked {
-    fn play(&self, rate: u32, pcm: Vec<u8>, last: bool) {
+    fn play(&self, rate: u32, pcm: Vec<u8>, last: bool) -> Option<String> {
         not_held("the host's play");
         self.0.play(rate, pcm, last)
     }

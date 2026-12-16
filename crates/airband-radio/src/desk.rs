@@ -157,7 +157,8 @@ use view::*;
 pub trait DeskHost: Send + Sync {
     /// Play 16-bit little-endian mono PCM at `rate`, queued after anything already playing. Returns at once,
     /// except with `last`: then it returns when everything queued has been heard.
-    fn play(&self, rate: u32, pcm: Vec<u8>, last: bool);
+    /// Return a reason if playback failed, or None on success or when stopped by the listener.
+    fn play(&self, rate: u32, pcm: Vec<u8>, last: bool) -> Option<String>;
     /// Start capturing the microphone as 16-bit little-endian mono PCM at `rate`. False if this host cannot.
     fn record_start(&self, rate: u32) -> bool;
     /// The next captured audio. Blocks until there is some; empty once the microphone has been stopped.

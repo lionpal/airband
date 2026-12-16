@@ -40,7 +40,7 @@ impl DeskHost for Phone {
     fn vault(&self) -> Arc<dyn crate::Vault> {
         Arc::new(crate::vault::Memory::default())
     }
-    fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
+    fn play(&self, _: u32, _: Vec<u8>, _: bool) -> Option<String> { None }
     fn record_start(&self, _: u32) -> bool {
         *self.starts.lock().unwrap() += 1;
         *self.fresh.lock().unwrap() = true;
@@ -330,7 +330,7 @@ impl Watch {
 }
 
 #[test]
-fn answering_hands_free_reads_the_question_then_opens_the_microphone_for_that_agent() {
+fn answering_hands_free_keeps_the_mic_closed_for_an_unread_question() {
     // the phone once did this itself: looked, read, waited, and opened the microphone if nothing had changed
     let phone = Arc::new(Phone::default());
     let desk = Desk::through("", phone.clone(), |_| Arc::new(FakeTower::default()));
@@ -339,8 +339,11 @@ fn answering_hands_free_reads_the_question_then_opens_the_microphone_for_that_ag
     // nobody of that name: he is told, and nothing opens
     assert_eq!(desk.answer_aloud("nobody".into()), MicTap::Nothing);
     assert_eq!(phone.notes.lock().unwrap().len(), 1);
-    // no voice is chosen there, so nothing is read (he is told so by that computer's radio), and the microphone
-    // opens for his answer, looking at that agent
+    // No voice is chosen. He cannot answer a question he did not hear.
+    assert_eq!(desk.answer_aloud("shop two".into()), MicTap::Nothing);
+    assert_eq!(desk.view().focus.agent.as_deref(), Some("shop two"));
+    // Once there is no question, he can still start talking to that agent.
+    desk.shared.state.lock().unwrap().computers[0].open.clear();
     assert_eq!(desk.answer_aloud("shop two".into()), MicTap::Opened);
     assert_eq!(desk.view().focus.agent.as_deref(), Some("shop two"));
     // while he is talking, it is not opened again
@@ -383,7 +386,7 @@ impl DeskHost for Timed {
     fn vault(&self) -> Arc<dyn crate::Vault> {
         Arc::new(crate::vault::Memory::default())
     }
-    fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
+    fn play(&self, _: u32, _: Vec<u8>, _: bool) -> Option<String> { None }
     fn record_start(&self, rate: u32) -> bool {
         self.opened.lock().unwrap().get_or_insert(self.ms());
         self.phone.record_start(rate)

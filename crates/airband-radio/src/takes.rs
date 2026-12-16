@@ -855,8 +855,8 @@ impl Microphone for Replay<'_> {
     }
 }
 impl Speaker for Replay<'_> {
-    fn play(&self, rate: u32, pcm: Vec<u8>, last: bool) {
-        self.host.play(rate, pcm, last);
+    fn play(&self, rate: u32, pcm: Vec<u8>, last: bool) -> Option<String> {
+        self.host.play(rate, pcm, last)
     }
     fn words(&self, text: String, starts: Vec<u32>, at_ms: Vec<u32>) {
         self.host.words(text, starts, at_ms);

@@ -393,7 +393,7 @@ fn agent_screen(view: &DeskView, said: &[ChatMessage], id: &str) -> Option<CarAg
     let mut sections = Vec::new();
     // an answer from here does not count for an agent that takes it only in its own session
     if let Some(q) = question.filter(|q| !q.answer_apart) {
-        let rows: Vec<CarRow> = answer_buttons(q.permission, q.options.clone(), q.recommended).into_iter().map(|b| CarRow { text: b.words, detail: None, picture: None, act: Some(CarAct::Tap { message: q.id.clone(), tapped: b.tapped }) }).collect();
+        let rows: Vec<CarRow> = message_answer_buttons(q.permission, q.options.clone(), q.recommended, q.always.clone()).into_iter().map(|b| CarRow { text: b.words, detail: None, picture: None, act: Some(CarAct::Tap { message: q.id.clone(), tapped: b.tapped }) }).collect();
         if !rows.is_empty() {
             sections.push(CarSection { header: Some("Answer".into()), rows });
         }

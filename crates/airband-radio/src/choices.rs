@@ -968,7 +968,7 @@ mod tests {
         pub(super) os_build: Mutex<String>,
     }
     impl DeskHost for Host {
-        fn play(&self, _: u32, _: Vec<u8>, _: bool) {}
+        fn play(&self, _: u32, _: Vec<u8>, _: bool) -> Option<String> { None }
         fn record_start(&self, _: u32) -> bool {
             false
         }

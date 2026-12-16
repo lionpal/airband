@@ -371,7 +371,7 @@ impl Radio {
                 return false;
             }
         };
-        matches!(voice::say_until(&*self.host, &self.senses.mouth, &words.text, &|| self.reading.load(Ordering::SeqCst) != mine, &|| {}), voice::Said::Aloud)
+        !words.text.trim().is_empty() && matches!(voice::say_until(&*self.host, &self.senses.mouth, &words.text, &|| self.reading.load(Ordering::SeqCst) != mine, &|| {}), voice::Said::Aloud)
     }
     /// Leave off reading aloud: a reading under way stops.
     pub(crate) fn hush(&self) {

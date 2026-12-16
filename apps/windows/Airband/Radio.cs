@@ -201,7 +201,7 @@ sealed partial class Radio : DeskHost
     public bool Watching() => front;
 
     // Sound: the computer's own speaker and microphone (Sound.cs, RadioVoice.cs)
-    public void Play(uint rate, byte[] pcm, bool last) => Sound.Play(rate, pcm, last);
+    public string? Play(uint rate, byte[] pcm, bool last) { Sound.Play(rate, pcm, last); return null; }
     public bool RecordStart(uint rate) => Sound.RecordStart(rate);
     public byte[] RecordRead() => Sound.RecordRead();
     public void RecordStop() => Sound.RecordStop();

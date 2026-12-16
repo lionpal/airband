@@ -56,6 +56,8 @@ pub(crate) enum Unsaid {
     Model { why: String },
     /// It ran and nothing came of it.
     NoSound,
+    /// The device could not play the sound to the end.
+    Playback(String),
     /// Some of it was heard, and then it stopped, and why.
     Partway(Box<Unsaid>),
 }
@@ -74,6 +76,7 @@ impl Unsaid {
             Unsaid::Stopped { service, said: None } => format!("{service}: it stopped with an error."),
             Unsaid::Unreadable { service } => format!("{service} sent something this version of airband cannot read."),
             Unsaid::Broke { service } => format!("The line to {service} broke."),
+            Unsaid::Playback(why) => why.clone(),
             Unsaid::NoSound => "The voice you chose made no sound.".into(),
             Unsaid::Partway(why) => format!("The voice you chose stopped partway. {}", why.said()),
         }

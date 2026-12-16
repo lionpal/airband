@@ -467,12 +467,11 @@ impl Desk {
             return MicTap::Nothing;
         };
         self.look(Some(room.clone()), Some(agent.clone()));
-        if let Some(question) = &question
-            && let Some(radio) = self.radio_of(question)
-        {
+        if let Some(question) = &question {
+            let Some(radio) = self.radio_of(question) else { return MicTap::Nothing };
             let read = radio.read_asked(question);
-            let still = self.shared.state.lock().unwrap().focus.agent.as_deref() == Some(agent.as_str());
-            if read == crate::radio::ReadOut::Stopped || !still {
+            let state = self.shared.state.lock().unwrap();
+            if read != crate::radio::ReadOut::Heard || !state.is_open(question) || state.focus.agent.as_deref() != Some(agent.as_str()) {
                 return MicTap::Nothing;
             }
         }

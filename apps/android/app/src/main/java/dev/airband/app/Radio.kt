@@ -373,9 +373,10 @@ class Radio private constructor(context: Context) : DeskHost {
     }
     override fun watching(): Boolean = front
 
-    override fun play(rate: UInt, pcm: ByteArray, last: Boolean) {
+    override fun play(rate: UInt, pcm: ByteArray, last: Boolean): String? {
         if (Dev.on) Dev.spoken(rate, pcm, last)
         sound.play(rate.toInt(), pcm, last)
+        return null
     }
     override fun recordStart(rate: UInt): Boolean {
         if (Dev.on) Dev.started()

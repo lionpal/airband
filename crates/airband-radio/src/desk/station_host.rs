@@ -70,9 +70,9 @@ impl Microphone for ComputerHost {
     }
 }
 impl Speaker for ComputerHost {
-    fn play(&self, rate: u32, pcm: Vec<u8>, last: bool) {
+    fn play(&self, rate: u32, pcm: Vec<u8>, last: bool) -> Option<String> {
         self.shared.floor.take(&self.station);
-        self.shared.host.play(rate, pcm, last);
+        self.shared.host.play(rate, pcm, last)
     }
     fn words(&self, text: String, starts: Vec<u32>, at_ms: Vec<u32>) {
         // only the computer whose turn it is to speak says what is being said: another one's words wait with

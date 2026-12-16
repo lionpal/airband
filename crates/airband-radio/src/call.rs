@@ -106,13 +106,13 @@ pub(crate) fn in_the_car(line: &CallLine, host: &dyn RadioHost, ears: &ears::Ear
             voice::say_until(host, mouth, words, &|| !on(), &speaking);
         }
         Some(crate::takes::Settled::Asked { say, question }) => {
-            voice::say_until(host, mouth, &say, &|| !on(), &speaking);
-            if on() {
+            let heard = voice::say_until(host, mouth, &say, &|| !on(), &speaking);
+            if on() && !say.trim().is_empty() && matches!(heard, voice::Said::Aloud) {
                 // what he says next answers it
                 if let Some(question) = question {
                     line.session.answering(question);
                 }
-                converse(line, host, ears, mouth, None, scope, true);
+                converse(line, host, ears, mouth, None, scope, Some(on));
             }
         }
         None => {}
@@ -234,25 +234,34 @@ pub(crate) fn work(with: Working) {
                 turn.wait(&|| stop.load(Ordering::SeqCst) || !calling.load(Ordering::SeqCst));
                 // speaking from its first sound, not while its voice is being made
                 let speaking = RadioStatus::Speaking { agent: Some(t.agent.to_string()).filter(|a| !a.is_empty()), callsign: Some(t.callsign.clone()) };
-                let heard = voice::say_until(&*host, &senses.mouth, &t.say, &|| !calling.load(Ordering::SeqCst), &|| host.status(speaking.clone()));
+                let on = || calling.load(Ordering::SeqCst) && !stop.load(Ordering::SeqCst);
+                let heard = voice::say_until(&*host, &senses.mouth, &t.say, &|| !on(), &|| host.status(speaking.clone()));
                 // "heard" is what takes it off the tower's list: if this is lost, he hears it once more, never zero
                 // times. What made no sound was not heard: the tower is told why and keeps it.
                 match heard {
                     voice::Said::Aloud => {
                         link.tell::<airband_core::radio::wire::at::Heard>(&Heard { id: t.id.clone() });
+                        // The feed can arrive before or after the question. Never reopen one
+                        // that was already answered while it was being read.
+                        if t.kind == Kind::NeedsYou && !t.say.trim().is_empty() && on() {
+                            let open = store.saved.lock().unwrap().history.iter().find(|m| m.id == t.id).is_none_or(|m| m.open);
+                            if open && *turn.his.lock().unwrap_or_else(|e| e.into_inner()) == 0 {
+                                let _here = still_here(&link, &calling);
+                                let line = CallLine { link: &link, session: &session, store: &store, wake: &wake };
+                                converse(&line, &*host, &ears, &senses.mouth, Some(t.id.to_string()), None, Some(&on));
+                            }
+                        }
                     }
                     voice::Said::Nothing(why) => {
                         link.tell::<airband_core::radio::wire::at::Unheard>(&airband_core::radio::Unheard { id: t.id.clone(), why });
                     }
                 }
-                // A question is read to him and then waits in the chat, where he answers it when he chooses, by
-                // its own buttons or its microphone. The microphone never opens by itself: he may be in the
-                // middle of saying something to someone else.
                 link.tell::<airband_core::radio::wire::at::Ready>(&airband_core::radio::wire::Nothing {});
             }
             Job::Talk(re, scope) => {
                 let _here = still_here(&link, &calling);
-                converse(&CallLine { link: &link, session: &session, store: &store, wake: &wake }, &*host, &ears, &senses.mouth, re, scope, calling.load(Ordering::SeqCst))
+                let on = || calling.load(Ordering::SeqCst) && !stop.load(Ordering::SeqCst);
+                converse(&CallLine { link: &link, session: &session, store: &store, wake: &wake }, &*host, &ears, &senses.mouth, re, scope, on().then_some(&on))
             }
         }
         busy.store(false, Ordering::SeqCst);
@@ -296,14 +305,16 @@ pub(crate) struct CallLine<'a> {
 }
 
 /// Open the microphone; send what he says; speak the tower's answer; listen again if the tower asks. With
-/// `copy` (in the car, where he cannot look) he is told when his computer has his words and says nothing more. What he
+/// Speaker on, he is told when his computer has his words and says nothing more. What he
 /// says goes under the id of its recording, now and every time it is tried again, so his computer acts on it
 /// once. The recording is kept until his computer has the words: what the relay keeps for it, and what could
 /// not be sent now, goes into the outbox under that id, which sends it on and lets the recording go only when
 /// his computer takes it.
-pub(crate) fn converse(line: &CallLine, host: &dyn RadioHost, ears: &ears::Ears, mouth: &mouth::Mouth, mut re: Option<String>, scope: Option<String>, copy: bool) {
+pub(crate) fn converse(line: &CallLine, host: &dyn RadioHost, ears: &ears::Ears, mouth: &mouth::Mouth, mut re: Option<String>, scope: Option<String>, on: Option<&dyn Fn() -> bool>) {
     let speak = |text: &str| voice::say(host, mouth, text, &|| host.status(RadioStatus::Speaking { agent: None, callsign: None }));
+    let off = || on.is_some_and(|active| !active());
     for _ in 0..MAX_ROUNDS {
+        if off() { return; }
         host.status(RadioStatus::Listening);
         let (text, take) = match ears.hear(host, false, crate::takes::Aim { re: re.clone(), ..Default::default() }) {
             Listened::Said { text, take } => (text, take),
@@ -318,15 +329,16 @@ pub(crate) fn converse(line: &CallLine, host: &dyn RadioHost, ears: &ears::Ears,
         host.status(RadioStatus::Sending);
         match send_said(line, host, ears.takes(), &text, take, re.take(), scope.clone()) {
             Went::Answered(reply) => {
-                if !reply.say.is_empty() {
-                    speak(&reply.say);
-                }
-                if !reply.listen {
+                let said = !reply.say.trim().is_empty() && matches!(
+                    voice::say_until(host, mouth, &reply.say, &off, &|| host.status(RadioStatus::Speaking { agent: None, callsign: None })),
+                    voice::Said::Aloud
+                );
+                if !reply.listen || !said {
                     return;
                 }
             }
             Went::Say(text) => return speak(&text),
-            Went::Quiet if copy => return speak(COPY),
+            Went::Quiet if on.is_some() => return speak(COPY),
             Went::Quiet => return,
         }
     }
@@ -494,6 +506,7 @@ mod tests {
     /// A car: it says what it is given, and he answers with the next of `answers`.
     #[derive(Default)]
     struct Car {
+        listened: Mutex<usize>,
         said: Mutex<Vec<String>>,
         answers: Mutex<Vec<String>>,
     }
@@ -512,8 +525,37 @@ mod tests {
             self.said.lock().unwrap().push(text);
         }
         fn listen(&self) -> Option<String> {
+            *self.listened.lock().unwrap() += 1;
             let mut answers = self.answers.lock().unwrap();
             (!answers.is_empty()).then(|| answers.remove(0))
+        }
+    }
+
+    #[test]
+    fn speaker_listens_once_after_a_spoken_question_and_never_for_silence_or_a_report() {
+        for (kind, say, voice, listens) in [
+            ("needs-you", "Allow?", true, 1),
+            ("needs-you", "Allow?", false, 0),
+            ("needs-you", " ", true, 0),
+            ("report", "Done.", true, 0),
+        ] {
+            let host = Arc::new(Car::default());
+            let senses = Arc::new(Senses::default());
+            if voice { senses.mouth.set(Some(crate::mouth::Own::Host)); }
+            senses.ears.set(Some(ears::Own::Host));
+            let (link, session, store, wake) = line_to(Tower(Ok((200, serde_json::json!({})))));
+            let (tx, jobs) = std::sync::mpsc::channel();
+            let t = serde_json::from_value(serde_json::json!({ "id": "q1", "callsign": "shop", "kind": kind, "say": say })).unwrap();
+            tx.send(Job::Transmission(t)).unwrap();
+            drop(tx);
+            let store = Arc::new(store);
+            work(Working {
+                jobs, turn: Arc::default(), link: Arc::new(link), session: Arc::new(session), store: store.clone(),
+                wake: Arc::new(wake), host: host.clone(), stop: Arc::default(), busy: Arc::default(),
+                calling: Arc::new(AtomicBool::new(true)), senses,
+            });
+            assert_eq!(*host.listened.lock().unwrap(), listens, "{kind} {say} voice={voice}");
+            assert!(store.saved.lock().unwrap().outbox.is_empty());
         }
     }
 
