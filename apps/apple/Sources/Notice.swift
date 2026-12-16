@@ -15,6 +15,8 @@ struct Notice: Equatable, Identifiable {
     let text: String
     let level: NoteLevel
     var action: Action = .none
+    /// Local diagnostics (including the audio route) stay on the screen.
+    var detail = ""
 
     static func info(_ text: String) -> Notice { Notice(text: text, level: .info) }
     static func done(_ text: String) -> Notice { Notice(text: text, level: .done) }
@@ -48,7 +50,7 @@ struct NoticeText: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
             if notice.level == .done { Image(systemName: "checkmark").font(font.weight(.semibold)).foregroundStyle(Palette.signal) }
-            Text(notice.text).font(font).foregroundStyle(notice.color)
+            Text(notice.text + notice.detail).font(font).foregroundStyle(notice.color)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(notice.spoken)

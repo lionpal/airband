@@ -61,8 +61,23 @@ import AppKit
     @Published var notice: Notice? {
         didSet {
             guard let shown = notice, shown != oldValue else { return }
-            // a failure is said to be one to VoiceOver as it comes, wherever he is on the screen
-            if shown.level == .error { AccessibilityNotification.Announcement(shown.spoken).post() }
+            if shown.level == .error || shown.level == .warning {
+                #if os(iOS)
+                let reader = UIAccessibility.isVoiceOverRunning
+                #else
+                let reader = NSWorkspace.shared.isVoiceOverEnabled
+                #endif
+                if calling && !reader, let desk {
+                    let voice = self.voice
+                    warnings.async {
+                        if !desk.announce(text: shown.spoken) {
+                            DispatchQueue.main.async { if self.calling { voice.uhOh() } }
+                        }
+                    }
+                } else if reader || shown.level == .error {
+                    AccessibilityNotification.Announcement(shown.spoken).post()
+                }
+            }
             // one he must act on in Settings stays until he taps it, which takes him there
             if shown.action != .none { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in if self?.notice == shown { self?.notice = nil } }
@@ -115,6 +130,7 @@ import AppKit
     @Published var accountsProblem: [String: String] = [:]
 
     let voice = Voice()
+    private let warnings = DispatchQueue(label: "dev.airband.warnings", qos: .userInitiated)
     /// Opened once, in `init`, before anything else can ask for it; the core's own object, safe on any thread.
     nonisolated(unsafe) private(set) var desk: Desk!
     var fetching: Set<String> = []

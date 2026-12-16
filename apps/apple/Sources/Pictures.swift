@@ -406,11 +406,13 @@ struct ViewerReplyBar: View {
             HStack(spacing: 22) {
                 // as wide as the keyboard, so the microphone is in the middle
                 Color.clear.frame(width: 56, height: 56)
-                Button { reply.start(.talk, nil) } label: {
+                Button {
+                    if waiting { model.explainMicWait() } else { reply.start(.talk, nil) }
+                } label: {
                     Image(systemName: "mic.fill").font(.system(size: 28, weight: .semibold)).foregroundStyle(waiting ? Palette.soft : Palette.ground)
                         .frame(width: 76, height: 76).background(waiting ? Palette.raised : Palette.ink, in: Circle())
                 }
-                .buttonStyle(.plain).disabled(waiting).accessibilityIdentifier("viewer-mic")
+                .buttonStyle(.plain).accessibilityIdentifier("viewer-mic")
                 .accessibilityLabel(reply.to.his ? labelWords(label: .talk) : "Talk to \(reply.to.from) about this picture")
                 .tip(reply.to.his ? labelWords(label: .talk) : "Talk to \(reply.to.from) about this picture")
                 Button { reply.start(.type, nil) } label: {

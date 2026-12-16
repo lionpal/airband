@@ -54,15 +54,18 @@ final class Voice: NSObject, @unchecked Sendable {
         get { car }
         set {
             recLock.lock()
+            guard carConnected != newValue else { recLock.unlock(); return }
             carConnected = newValue
+            carVoiceVisible = false
+            recLock.broadcast()
             recLock.unlock()
             #if os(iOS)
-            if !newValue {
-                audio.async {
-                    if !self.car && self.session.preferredInput?.portType == .carAudio {
-                        try? self.session.setPreferredInput(nil)
-                    }
+            audio.async {
+                if !self.car && self.session.preferredInput?.portType == .carAudio {
+                    try? self.session.setPreferredInput(nil)
                 }
+                if self.playing { self.playbackFailed("The audio destination changed.") }
+                if self.keepAlive != nil && !self.talking && !self.interruption { self.set(.idle) }
             }
             #endif
         }
@@ -70,6 +73,14 @@ final class Voice: NSObject, @unchecked Sendable {
     // The scene can disconnect during a slow route switch. Looking up the scene must
     // never block the main thread on that switch.
     private var carConnected = false
+    private var carVoiceVisible = false
+    func carVoiceShown(_ shown: Bool) {
+        recLock.lock()
+        carVoiceVisible = shown
+        recLock.broadcast()
+        recLock.unlock()
+    }
+    private var interruption = false
     private var car: Bool {
         recLock.lock()
         defer { recLock.unlock() }
@@ -83,10 +94,12 @@ final class Voice: NSObject, @unchecked Sendable {
         super.init()
         #if os(iOS)
         NotificationCenter.default.addObserver(self, selector: #selector(interrupted(_:)), name: AVAudioSession.interruptionNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(routeChanged(_:)), name: AVAudioSession.routeChangeNotification, object: session)
         // from the start, anything of ours that sounds mixes with his music: the system's own way, until
         // something is set, stops other apps' sound the moment we play or record anything
         try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
         #endif
+        NotificationCenter.default.addObserver(self, selector: #selector(outputChanged(_:)), name: .AVAudioEngineConfigurationChange, object: playEngine)
         NotificationCenter.default.addObserver(self, selector: #selector(reconfigured(_:)), name: .AVAudioEngineConfigurationChange, object: recEngine)
     }
 
@@ -126,6 +139,8 @@ final class Voice: NSObject, @unchecked Sendable {
     func goOnDuty() {
         audio.async {
             #if os(iOS)
+            // An explicit new call can recover even if the system never sent an end event.
+            self.interruption = false
             // A short tone in the car confirms the voice screen has the speaker, even if
             // there are no new transmissions to read. Release the route as the tone ends.
             if self.car && !self.talking && !self.playing && self.set(.speaking) { self.beep(740) }
@@ -144,10 +159,19 @@ final class Voice: NSObject, @unchecked Sendable {
     }
 
     /// Stop whatever is playing.
-    func hush() { audio.async { self.stopPlayback() } }
+    func hush(abandon: Bool = false) {
+        audio.async {
+            self.narration?.end()
+            if abandon { self.narration = nil }
+            self.stopPlayback()
+            if !self.talking && !self.interruption { self.set(.idle) }
+        }
+    }
 
     func goOffDuty() {
         audio.async {
+            self.narration?.end()
+            self.narration = nil
             self.stopPlayback()
             self.forget()
             self.keepAlive?.stop()
@@ -265,6 +289,16 @@ final class Voice: NSObject, @unchecked Sendable {
     }
 
     #if os(iOS)
+    private var outputs: [String] { session.currentRoute.outputs.map(\.uid) }
+    private var playingOn: [String] = []
+
+    @objc private func routeChanged(_ note: Notification) {
+        audio.async {
+            guard self.playing, self.outputs != self.playingOn else { return }
+            self.playbackFailed("The audio destination changed.")
+        }
+    }
+
     @objc private func interrupted(_ note: Notification) {
         guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt, let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         switch type {
@@ -272,19 +306,41 @@ final class Voice: NSObject, @unchecked Sendable {
             // a phone call or Siri took the audio: the microphone stops capturing, and what it caught stays for
             // the core to read, so his words up to here are kept; what was playing stops
             audio.async {
+                self.interruption = true
+                self.playbackFailed("Audio was interrupted.")
                 self.halt()
-                self.stopPlayback()
             }
         case .ended:
             // when it ends, take our place back
-            audio.async { if self.keepAlive != nil { self.set(.idle) } }
+            audio.async {
+                self.interruption = false
+                if self.keepAlive != nil && !self.talking && !self.playing { self.set(.idle) }
+            }
         @unknown default:
             break
         }
     }
     #endif
 
+    @objc private func outputChanged(_ note: Notification) {
+        audio.async {
+            guard self.playing, !self.playEngine.isRunning else { return }
+            self.playbackFailed("The audio output stopped.")
+        }
+    }
+
     // MARK: playing what the chosen voice made, as it arrives
+
+    private var narration: Playback?
+    /// Lose no part of a sentence silently. The tower can offer it again in full.
+    private func playbackFailed(_ why: String) {
+        guard let narration, !narration.ended else { return }
+        narration.end(why)
+        stopPlayback()
+        playEngine.stop()
+        playFormat = nil
+        if !talking && !interruption { set(.idle) }
+    }
 
     private let playEngine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
@@ -313,21 +369,37 @@ final class Voice: NSObject, @unchecked Sendable {
 
     /// Queue a part of a clip. Returns once it is queued, except on the last part, when it returns as the clip
     /// ends. Called from the core's threads.
-    func play(rate: UInt32, pcm: Data, last: Bool) {
-        // his turn: nothing is read over him while the microphone is open, and setting the audio for speaking
-        // would take the microphone from under him. The line waits, on the core's own thread, until he is done
+    func play(rate: UInt32, pcm: Data, last: Bool) -> String? {
         holdWhileHeTalks()
-        let ends = audio.sync { queue(rate: rate, pcm: pcm) }
-        #if DEBUG
-        keepSpoken(rate: rate, pcm: pcm, last: last)
-        #endif
-        guard last else { return }
-        // wait for what is queued to be heard, off the audio queue, then give the music back
-        let wait = ends.timeIntervalSinceNow
-        if wait > 0 { Thread.sleep(forTimeInterval: min(wait + 0.12, 60)) }
-        audio.sync {
-            stopPlayback()
-            if !talking { set(.idle) }
+        let (line, tail, timeout) = audio.sync { () -> (Playback, DispatchSemaphore?, TimeInterval) in
+            let line = narration ?? Playback()
+            narration = line
+            #if DEBUG
+            keepSpoken(rate: rate, pcm: pcm, last: last)
+            #endif
+            if !line.ended && !pcm.isEmpty, let why = queue(rate: rate, pcm: pcm, line: line) {
+                playbackFailed(why)
+            }
+            if last && line.tail == nil { playbackFailed("The voice produced no audio.") }
+            // The clock only bounds a missing callback. It never establishes success.
+            return (line, line.tail, max(0, queuedUntil.timeIntervalSinceNow) + 5)
+        }
+        // Retain a failed part through the end, so later parts cannot start mid-sentence.
+        guard last else { return nil }
+        let timedOut = tail?.wait(timeout: .now() + timeout) == .timedOut
+        return audio.sync {
+            guard narration === line else { return line.failure }
+            if timedOut { playbackFailed("Playback did not finish.") }
+            if playing && !playEngine.isRunning { playbackFailed("The audio output stopped.") }
+            #if os(iOS)
+            if playing && outputs != playingOn { playbackFailed("The audio destination changed.") }
+            #endif
+            narration = nil
+            if playing {
+                stopPlayback()
+                if !talking && !interruption { set(.idle) }
+            }
+            return line.failure
         }
     }
 
@@ -346,27 +418,30 @@ final class Voice: NSObject, @unchecked Sendable {
         return opening || recording
     }
 
-    /// Hand a part of a clip to the speaker. When what is queued so far will have been heard. On the audio queue.
-    private func queue(rate: UInt32, pcm: Data) -> Date {
+    /// Queue one nonempty part on the audio queue.
+    private func queue(rate: UInt32, pcm: Data, line: Playback) -> String? {
         playLock.lock()
         defer { playLock.unlock() }
-        if playing && !playEngine.isRunning {
-            player.stop()
-            playing = false
-        }
-        if !playing {
-            // a rate the system can make no format for (nought) has nothing to play: said, and nothing queued
-            guard rate > 0, let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(rate), channels: 1, interleaved: false) else {
-                NSLog("airband: a clip at \(rate) Hz cannot be played")
-                return queuedUntil
+        guard !interruption else { return "Audio was interrupted." }
+        guard !talking else { return "The microphone is still open." }
+        guard rate > 0, pcm.count.isMultiple(of: 2) else { return "Invalid voice audio." }
+        if playing {
+            guard playEngine.isRunning, playFormat?.sampleRate == Double(rate) else { return "The audio output changed." }
+        } else {
+            guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(rate), channels: 1, interleaved: false) else {
+                return "The voice format is unavailable."
             }
-            // never while he talks: speaking's audio cannot record
-            guard !talking, set(.speaking) else { return Date() }
-            guard routeReady({ Self.hasHardware(playEngine.outputNode.outputFormat(forBus: 0)) }) else {
-                NSLog("airband: no speaker output")
-                set(.idle)
-                return Date()
-            }
+            guard set(.speaking) else { return "Audio could not be activated." }
+            guard routeReady({
+                #if os(iOS)
+                let ports = session.currentRoute.outputs
+                guard !ports.isEmpty, !car || ports.contains(where: { $0.portType == .carAudio }) else { return false }
+                #endif
+                return Self.hasHardware(playEngine.outputNode.outputFormat(forBus: 0))
+            }) else { return car ? "CarPlay audio is unavailable." : "No audio output is available." }
+            #if os(iOS)
+            playingOn = outputs
+            #endif
             if playFormat != format || !playEngine.isRunning {
                 playEngine.stop()
                 if player.engine == nil {
@@ -378,8 +453,7 @@ final class Voice: NSObject, @unchecked Sendable {
                 playFormat = format
                 do { try playEngine.start() } catch {
                     NSLog("airband: playback did not start: \(error.localizedDescription)")
-                    set(.idle)
-                    return Date()
+                    return "The audio player could not start."
                 }
             }
             pace.rate = 1
@@ -410,9 +484,10 @@ final class Voice: NSObject, @unchecked Sendable {
             stretches.append((wall: queuedUntil, clip: clipQueued, rate: Double(pace.rate)))
             clipQueued += Double(samples) / Double(rate)
             queuedUntil = queuedUntil.addingTimeInterval(Double(samples) / Double(rate) / Double(pace.rate))
-            player.scheduleBuffer(buffer, completionHandler: nil)
-        }
-        return queuedUntil
+            let done = line.nextBuffer()
+            player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in done.signal() }
+        } else { return "The audio buffer could not be made." }
+        return nil
     }
 
     /// Each piece of the clip handed to the speaker: when it starts to sound, where in the clip that is (seconds),
@@ -607,8 +682,20 @@ final class Voice: NSObject, @unchecked Sendable {
             NSLog("airband: the core asked for the microphone at \(rate) Hz, and this app records at \(Voice.micRate)")
             return false
         }
+        // A phone can enable Speaker while the car is still presenting its voice screen.
+        // Wait off the audio queue. A disconnect must not open a different microphone.
+        recLock.lock()
+        let fromCar = carConnected
+        let until = Date().addingTimeInterval(2)
+        while carConnected && !carVoiceVisible {
+            if !recLock.wait(until: until) { break }
+        }
+        let ready = !fromCar || (carConnected && carVoiceVisible)
+        recLock.unlock()
+        guard ready else { failed("the CarPlay voice screen is unavailable"); return false }
         return audio.sync {
             recLock.lock()
+            guard !interruption, carConnected == fromCar, !carConnected || carVoiceVisible else { recLock.unlock(); return false }
             let mine = held
             held = false
             recLock.unlock()
@@ -654,7 +741,7 @@ final class Voice: NSObject, @unchecked Sendable {
 
     private func startCapture(handsFree: Bool, pressed: DispatchTime, his: Bool) -> Bool {
         halt()
-        // what was being read stops as he starts to talk; the rest of it waits until he is done (play)
+        narration?.end()
         stopPlayback()
         recLock.lock()
         capture += 1
@@ -788,6 +875,7 @@ final class Voice: NSObject, @unchecked Sendable {
         recEngine.inputNode.removeTap(onBus: 0)
         recEngine.stop()
         endProcessing() // held only while listening: it quietens playback
+        guard !interruption else { return }
         beep(660) // "got it"
         set(.idle)
     }

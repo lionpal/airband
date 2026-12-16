@@ -1,5 +1,6 @@
 // The car's screens are made only of the templates Apple lets this kind of app use, and never more than three
 // are up at once.
+import AVFoundation
 import CarPlay
 import XCTest
 @testable import Airband
@@ -155,5 +156,76 @@ final class CarPlayTests: XCTestCase {
         var tabs = CarStack()
         tabs.push(.voice)
         XCTAssertFalse(tabs.fits(.agent))
+    }
+}
+
+extension CarPlayTests {
+    func testOnlyTheLastScheduledBufferCompletesTheLine() {
+        let line = Playback()
+        let first = line.nextBuffer()
+        let last = line.nextBuffer()
+        first.signal()
+        XCTAssertEqual(line.tail?.wait(timeout: .now()), .timedOut)
+        last.signal()
+        XCTAssertEqual(line.tail?.wait(timeout: .now()), .success)
+        XCTAssertNil(line.failure)
+    }
+
+    func testInterruptionWakesTheWaiterAndLateCompletionDoesNotChangeTheResult() {
+        let line = Playback()
+        let old = line.nextBuffer()
+        line.end("Interrupted")
+        XCTAssertEqual(old.wait(timeout: .now()), .success)
+        let next = Playback()
+        let new = next.nextBuffer()
+        old.signal()
+        line.end()
+        XCTAssertEqual(line.failure, "Interrupted")
+        XCTAssertEqual(new.wait(timeout: .now()), .timedOut)
+        next.end()
+        XCTAssertEqual(new.wait(timeout: .now()), .success)
+        XCTAssertNil(next.failure)
+    }
+
+    func testPlaybackKeepsAnEarlierFailureThroughAnEmptyFinalPart() {
+        let voice = Voice()
+        XCTAssertNil(voice.play(rate: 0, pcm: Data([0, 0]), last: false))
+        XCTAssertNotNil(voice.play(rate: 16000, pcm: Data(), last: true))
+        XCTAssertNotNil(voice.play(rate: 16000, pcm: Data([0]), last: true))
+        XCTAssertNotNil(voice.play(rate: 16000, pcm: Data(), last: true))
+    }
+
+    func testOneRetryKeepsOnlyTheLatestVoiceAction() {
+        var screen = CarVoicePresentation()
+        var taps = [Int]()
+        XCTAssertNil(screen.request { taps.append(1) })
+        XCTAssertTrue(screen.retry())
+        XCTAssertNil(screen.request { taps.append(2) })
+        XCTAssertFalse(screen.retry())
+        let action = screen.finish(true)
+        action?()
+        XCTAssertEqual(taps, [2])
+        XCTAssertFalse(screen.retry())
+    }
+
+    func testAWarningLeavesTheAudioRouteOutOfSpeech() {
+        let warning = Notice(text: "No microphone.", level: .warning, detail: " (route details)")
+        XCTAssertTrue(warning.spoken.contains("No microphone."))
+        XCTAssertFalse(warning.spoken.contains("route details"))
+    }
+}
+
+extension CarPlayTests {
+    func testPlaybackRecoversForTheNextLineAfterInterruption() {
+        let voice = Voice()
+        let quiet = Data(repeating: 0, count: 3200)
+        // Same empty final flush as a streamed voice. No permissions or audible samples needed.
+        XCTAssertNil(voice.play(rate: 16000, pcm: quiet, last: false))
+        let name = AVAudioSession.interruptionNotification
+        NotificationCenter.default.post(name: name, object: nil, userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue])
+        XCTAssertNotNil(voice.play(rate: 16000, pcm: Data(), last: true))
+        NotificationCenter.default.post(name: name, object: nil, userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.ended.rawValue])
+        XCTAssertNil(voice.play(rate: 16000, pcm: quiet, last: false))
+        XCTAssertNil(voice.play(rate: 16000, pcm: Data(), last: true))
     }
 }

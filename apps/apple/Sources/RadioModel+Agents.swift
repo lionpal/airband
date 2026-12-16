@@ -479,7 +479,7 @@ extension RadioModel {
         guard reading != nil else { return }
         reading = nil
         desk.stopReading()
-        voice.hush()
+        voice.hush(abandon: true)
     }
 
     /// The paired computers are known before a request leaves the phone.
@@ -631,16 +631,18 @@ extension RadioModel {
         }
     }
 
-    /// Turn the call on or off. Turning it on needs the microphone: when it is not allowed the call stays off,
-    /// and he is told on the phone unless `tell` is false (the car tells him itself).
-    @MainActor func setCalling(_ on: Bool, tell: Bool = true) async {
-        if on {
-            if let missing = await voice.authorize() {
-                if tell { notice = Notice(text: missing, level: .warning, action: .openMicrophoneSettings) }
-                return
-            }
-            voice.goOnDuty()
+    @MainActor func setCalling(_ on: Bool) async {
+        if on, let missing = await voice.authorize() {
+            notice = Notice(text: missing, level: .warning, action: .openMicrophoneSettings)
+            return
         }
+        applyCalling(on)
+    }
+
+    /// After microphone permission, change the call before the scene can disconnect.
+    @MainActor func applyCalling(_ on: Bool) {
+        guard calling != on else { return }
+        if on { voice.goOnDuty() }
         // off: the core is told first, so it hands over no more sound, and then what is playing is cut
         desk.setCallMode(on: on)
         if !on { voice.goOffDuty() }
@@ -659,11 +661,15 @@ extension RadioModel {
     @MainActor func talk(re message: String?) async {
         // Not while the core says it stays shut: the listening model he chose is getting ready and no backup can
         // hear him meanwhile. Closing it is always let through.
-        if view.mic == .shut, !micOpens { return }
+        if view.mic == .shut, !micOpens { explainMicWait(); return }
         if view.mic == .shut, !(await micAllowed()) { return }
         // `message`: he is looking at something of one agent's (a picture, say) and this is about that
         // the message he picked, when he names none: the core's
         follow(desk.talk(re: message, room: room, agent: only))
+    }
+
+    func explainMicWait() {
+        notice = .warning(micReadying?.line ?? "The listening model is getting ready. Try the microphone again shortly.")
     }
 
     /// The phone's own leave to use the microphone, which only the system gives: asked for before the first

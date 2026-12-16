@@ -111,7 +111,7 @@ extension FeedView {
                                     Button(action: backToTalking) {
                                         RoundIcon("mic.fill", side: 44, glyph: 17, weight: .semibold)
                                     }
-                                    .buttonStyle(.plain).disabled(waitingForEars).transition(.opacity)
+                                    .buttonStyle(.plain).transition(.opacity)
                                     .accessibilityLabel("Talk, and add it to what you typed").accessibilityIdentifier("back-to-talking")
                                 }
                                 // a Mac has no keyboard on screen to put down
@@ -250,7 +250,7 @@ extension FeedView {
     /// From the box back to talking: the keyboard goes down and the microphone opens. What he typed stays in the
     /// box (`draft` is not touched), and what he says is added after it when he comes back to it.
     private func backToTalking() {
-        guard !waitingForEars else { return }
+        guard !waitingForEars else { model.explainMicWait(); return }
         typing = false
         withAnimation(.snappy(duration: 0.2)) { typingOpen = false }
         Task { await model.talk() }
@@ -537,9 +537,12 @@ extension FeedView {
             } else {
                 Button {
                     let on = !model.calling
-                    Task { await model.setCalling(on) }
-                    joinedNote += 1
-                    withAnimation(.easeOut(duration: 0.2)) { joined = on }
+                    Task {
+                        await model.setCalling(on)
+                        guard model.calling == on else { return }
+                        joinedNote += 1
+                        withAnimation(.easeOut(duration: 0.2)) { joined = on }
+                    }
                 } label: {
                     ZStack {
                         if model.calling { Circle().fill(Palette.signal).frame(width: 88, height: 88) } else { Circle().fill(.clear).frame(width: 88, height: 88).frosted(Circle()) }
@@ -575,7 +578,7 @@ extension FeedView {
                 .frame(width: 96, height: 112)
             }
             // not ready yet: it shows how far, and opens nothing
-            .buttonStyle(.plain).disabled(waitingForEars).accessibilityIdentifier("mic").accessibilityLabel(model.listening ? (draft.isBlank ? "Send what you said" : "Send it with what you typed") : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk)).tip(model.listening ? "Send what you said" : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk))
+            .buttonStyle(.plain).accessibilityIdentifier("mic").accessibilityLabel(model.listening ? (draft.isBlank ? "Send what you said" : "Send it with what you typed") : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk)).tip(model.listening ? "Send what you said" : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk))
             // while it is getting ready the core says again each time it has got further: nothing is asked here
             Spacer(minLength: 0)
             // the keyboard; while he talks, what he said so far goes into the box to carry on typing

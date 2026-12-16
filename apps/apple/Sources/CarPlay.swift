@@ -19,6 +19,14 @@ struct CarVoiceLaunch {
 struct CarVoicePresentation {
     private(set) var visible = false
     private var pending: (() -> Void)?
+    private var retried = false
+
+    /// Allow one more presentation on the same connection. Keep only its latest action.
+    mutating func retry() -> Bool {
+        guard !visible, !retried else { return false }
+        retried = true
+        return true
+    }
 
     mutating func request(_ action: (() -> Void)?) -> (() -> Void)? {
         if visible { return action }
@@ -28,6 +36,7 @@ struct CarVoicePresentation {
 
     mutating func finish(_ success: Bool) -> (() -> Void)? {
         visible = success
+        retried = false
         defer { pending = nil }
         return success ? pending : nil
     }
@@ -104,13 +113,18 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             .sink { [weak self] _ in self?.redraw() }.store(in: &watching)
         model.$view.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.redraw() }.store(in: &watching)
         model.$status.combineLatest(model.$view.map(\.mic).removeDuplicates()).receive(on: DispatchQueue.main).sink { [weak self] _ in self?.show() }.store(in: &watching)
-        model.$view.map(\.calling).removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] on in if !on { self?.close() } }.store(in: &watching)
+        model.$view.map(\.calling).removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self, weak controller] on in
+            guard let self, let controller, self.car === controller else { return }
+            if !on { self.close() }
+            else if self.launch.rootPresented && self.voiceScreen == nil { self.open() }
+        }.store(in: &watching)
 
     }
 
     func templateApplicationScene(_ scene: CPTemplateApplicationScene, didDisconnectInterfaceController controller: CPInterfaceController) {
+        guard car === controller else { return }
         watching.removeAll()
-        if started && model.calling { Task { @MainActor in await self.model.setCalling(false) } }
+        if started { model.applyCalling(false) }
         started = false
         presentation = CarVoicePresentation()
         permissionAlert = nil
@@ -121,8 +135,13 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         stack = CarStack()
     }
 
+    func templateDidAppear(_ template: CPTemplate, animated: Bool) {
+        if template === voiceScreen && presentation.visible { model.voice.carVoiceShown(true) }
+    }
+
     /// He went back from an agent's screen.
     func templateDidDisappear(_ template: CPTemplate, animated: Bool) {
+        if template === voiceScreen { model.voice.carVoiceShown(false) }
         // gone from the navigation, not only covered by the voice screen
         guard let open = agentScreen, template === open.list, !(car?.templates.contains { $0 === open.list } ?? false) else { return }
         agentScreen = nil
@@ -286,13 +305,12 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             // CarPlay grants recording in conjunction with the visible voice template. Even a
             // dashboard shortcut must wait for presentation before starting any audio.
             self.open {
-                Task { @MainActor in
-                    guard self.car === controller, self.presentation.visible else { return }
-                    if !self.model.calling { await self.model.setCalling(true, tell: false) }
-                    guard self.car === controller, self.presentation.visible, self.model.calling else { return }
+                guard self.car === controller, self.presentation.visible else { return }
+                if !self.model.calling {
                     self.started = true
-                    then()
+                    self.model.applyCalling(true)
                 }
+                then()
             }
         }
     }
@@ -300,6 +318,17 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private func presented(_ screen: CPVoiceControlTemplate, _ up: Bool, _ error: Error?) {
         Self.completed(up, error)
         guard voiceScreen === screen else { return }
+        model.voice.carVoiceShown(up)
+        if !up && presentation.retry() {
+            // Disconnection, closing the call or a replacement invalidates this attempt.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                guard let self, self.voiceScreen === screen else { return }
+                self.voiceScreen = nil
+                self.stack.gone(.voice)
+                self.open()
+            }
+            return
+        }
         let action = presentation.finish(up)
         if up {
             show()
@@ -307,6 +336,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         } else {
             (voiceScreen, voiceFor) = (nil, nil)
             stack.gone(.voice)
+            model.notice = .warning("CarPlay could not open the voice screen. Try Talk again.")
         }
     }
 
@@ -371,6 +401,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         #if compiler(>=6.4)
         guard #available(iOS 27, *) else { return }
         presentation = CarVoicePresentation()
+        model.voice.carVoiceShown(false)
         car.hideOverlayTemplate(animated: false) { [weak self] hidden, error in
             guard let self, self.voiceScreen === old else { return }
             guard hidden else {
@@ -388,12 +419,13 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     }
 
     private func close() {
+        started = false
+        model.voice.carVoiceShown(false)
         guard voiceScreen != nil else { return }
         voiceScreen = nil
         voiceFor = nil
         presentation = CarVoicePresentation()
         stack.gone(.voice)
-        started = false
         var hidden = false
         #if compiler(>=6.4)
         if overlaid, #available(iOS 27, *) {
@@ -411,7 +443,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         switch action {
         case .talk: Task { @MainActor in await self.model.talk() }
         case .cancel: model.cancelTalk()
-        case .quiet: model.voice.hush()
+        case .quiet:
+            if model.reading != nil { model.stopReading() } else { model.voice.hush() }
         }
     }
 

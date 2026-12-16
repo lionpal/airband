@@ -84,7 +84,7 @@ class TestHost: DeskHost, @unchecked Sendable {
         while changes == seen && lock.wait(until: until) {}
     }
 
-    func play(rate: UInt32, pcm: Data, last: Bool) {}
+    func play(rate: UInt32, pcm: Data, last: Bool) -> String? { nil }
     func recordStart(rate: UInt32) -> Bool { false }
     func recordRead() -> Data { Data() }
     func recordStop() {}

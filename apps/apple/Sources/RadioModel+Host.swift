@@ -67,7 +67,7 @@ extension RadioModel {
 
     // MARK: DeskHost: called by the core, on its own threads
 
-    nonisolated func play(rate: UInt32, pcm: Data, last: Bool) { voice.play(rate: rate, pcm: pcm, last: last) }
+    nonisolated func play(rate: UInt32, pcm: Data, last: Bool) -> String? { voice.play(rate: rate, pcm: pcm, last: last) }
     nonisolated func recordStart(rate: UInt32) -> Bool {
         #if os(macOS)
         // a call listening for his reply opens the microphone without his press: the model loads as he starts
@@ -94,11 +94,12 @@ extension RadioModel {
         }
     }
     nonisolated func note(text: String, level: NoteLevel) {
-        // he may not be looking at the screen: what went wrong, or wants him, is heard as well as shown
-        if level == .error || level == .warning { voice.uhOh() }
         // the core says only that the microphone did not start: which step failed, and on what route, is the app's
         let why = voice.whyNotStarted().map { " (\($0))" } ?? ""
-        DispatchQueue.main.async { self.notice = Notice(text: text + why, level: level) }
+        DispatchQueue.main.async {
+            if !self.calling && (level == .error || level == .warning) { self.voice.uhOh() }
+            self.notice = Notice(text: text, level: level, detail: why)
+        }
     }
     nonisolated func watching() -> Bool {
         frontLock.lock()

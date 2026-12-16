@@ -80,7 +80,7 @@ extension RadioModel {
     func sampleVoice(done: @escaping (String?) -> Void) {
         ask("The voice did not speak.", {
             let sample = try self.desk.ownVoiceSample()
-            self.voice.play(rate: sample.rate, pcm: sample.pcm, last: true)
-        }) { _, wrong in done(wrong) }
+            return self.voice.play(rate: sample.rate, pcm: sample.pcm, last: true)
+        }) { playback, wrong in done(wrong ?? playback ?? nil) }
     }
 }
