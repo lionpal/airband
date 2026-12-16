@@ -285,13 +285,29 @@ fn current(sessions: &[Value]) -> Vec<&Value> {
     sessions.iter().filter(|s| s["id"].is_string() && !put_away_already(s)).collect()
 }
 
+/// Sessions he ended while OpenCode was not running, and when (ms since 1970): if OpenCode starts again
+/// during this tower run and still lists them unarchived with an older update time, they stay off the radio
+/// until worked in again.
+static ENDED_OFFLINE: std::sync::OnceLock<Mutex<HashMap<String, u64>>> = std::sync::OnceLock::new();
+fn ended_offline() -> &'static Mutex<HashMap<String, u64>> {
+    ENDED_OFFLINE.get_or_init(Default::default)
+}
+
 /// The sessions on the radio. OpenCode's server does not say which sessions have a window open (it runs a
 /// session's turns itself, window or no window), so what is known is what goes: one is on the radio once it has
 /// been worked in while airband watched (its own clock says it changed at or after `since`, when airband first
 /// looked) or is on the radio already, and until it is put away or the server no longer lists it. One worked in
 /// only before airband looked, and not on the radio, stays off it.
 fn on_radio<'a>(sessions: &'a [Value], already: &[String], since: u64) -> Vec<&'a Value> {
-    current(sessions).into_iter().filter(|s| s["id"].as_str().is_some_and(|id| already.iter().any(|a| a == id)) || s["time"]["updated"].as_u64().is_some_and(|at| at >= since)).collect()
+    on_radio_excluding(sessions, already, since, &HashMap::new())
+}
+fn on_radio_excluding<'a>(sessions: &'a [Value], already: &[String], since: u64, ended: &HashMap<String, u64>) -> Vec<&'a Value> {
+    current(sessions).into_iter().filter(|s| {
+        let Some(id) = s["id"].as_str() else { return false };
+        if already.iter().any(|a| a == id) { return true; }
+        let floor = ended.get(id).copied().map_or(since, |at| since.max(at.saturating_add(1)));
+        s["time"]["updated"].as_u64().is_some_and(|at| at >= floor)
+    }).collect()
 }
 /// When airband first looked at OpenCode's sessions, in milliseconds since 1970.
 static SINCE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
@@ -316,7 +332,8 @@ fn open(already: &[String]) -> Option<crate::adapters::Listing> {
         for id in sessions { *tabs.entry(id).or_insert(0usize) += 1; }
     }
     let known: Vec<_> = already.iter().chain(tabs.keys()).cloned().collect();
-    let open = on_radio(sessions, &known, since).into_iter().filter_map(|s| Some(crate::adapters::Open { agent: agent_with_tab(s["id"].as_str()?, s["location"]["directory"].as_str(), tabs.get(s["id"].as_str()?) == Some(&1)), // idle only when its own clocks say so: one with no idle time is not taken to be idle
+    let ended = crate::lock::held(ended_offline()).clone();
+    let open = on_radio_excluding(sessions, &known, since, &ended).into_iter().filter_map(|s| Some(crate::adapters::Open { agent: agent_with_tab(s["id"].as_str()?, s["location"]["directory"].as_str(), tabs.get(s["id"].as_str()?) == Some(&1)), // idle only when its own clocks say so: one with no idle time is not taken to be idle
         idle: idle(s) })).collect();
     Some(crate::adapters::Listing { open, whole: sessions.len() < PAGE })
 }
@@ -333,10 +350,10 @@ fn worked_of(list: &Value) -> Vec<crate::adapters::Worked> {
 
 /// What a session is marked as told when it is first seen, by its own clocks: on the first look, everything (it was
 /// said before the tower started); later, its work if that was just said. One new since the first look whose turn
-/// is already over (it began and ended between two looks) is marked as never having been idle, so the next look
-/// says what it answered.
-fn first_seen(first: bool, working: bool, busy: Option<u64>, idle: Option<u64>) -> Clocks {
-    if first {
+/// is already over (it began and ended between two looks, at or after `since`) is marked as never having been idle,
+/// so the next look says what it answered; an older session whose turn ended before `since` is never replayed.
+fn first_seen(first: bool, working: bool, busy: Option<u64>, idle: Option<u64>, since: u64) -> Clocks {
+    if first || (busy.is_some() && idle >= busy && idle.is_some_and(|at| at < since)) {
         return (busy, idle);
     }
     let over = busy.is_some() && idle >= busy;
@@ -349,6 +366,7 @@ fn first_seen(first: bool, working: bool, busy: Option<u64>, idle: Option<u64>) 
 fn watch(tower: Tower) {
     // each session seen: when it was last busy and last idle, by OpenCode's own clock, as far as the tower has
     // been told. Something the tower did not take is not marked, and is told again on the next look.
+    let since = *SINCE.get_or_init(airband_core::clock::now_ms);
     let mut seen: HashMap<String, Clocks> = HashMap::new();
     let asked: Arc<Mutex<crate::adapters::Asking>> = Default::default();
     crate::adapters::watching(|| service().is_some(), |first| {
@@ -365,10 +383,11 @@ fn watch(tower: Tower) {
             let cwd = s["location"]["directory"].as_str();
             match seen.get(id).copied() {
                 None => {
-                    // what was already there when the tower started has been said already: nothing of it is
-                    // said again
+                    // what was already there when the tower started (or finished before airband watched / was
+                    // ended offline) has been said already: nothing of it is said again
+                    let floor = crate::lock::held(ended_offline()).get(id).copied().map_or(since, |at| since.max(at.saturating_add(1)));
                     let working = !first && busy > idle && send(id, cwd, Event::Working);
-                    seen.insert(id.to_string(), first_seen(first, working, busy, idle));
+                    seen.insert(id.to_string(), first_seen(first, working, busy, idle, floor));
                 }
                 Some((was_busy, was_idle)) => {
                     let (mut told_busy, mut told_idle) = (was_busy, was_idle);
@@ -419,23 +438,69 @@ fn deliver(session: &str, words: &str) -> Result<(), String> {
     }
 }
 
-/// Put a session away in OpenCode (its own "archive"): it keeps what was done and stops listing it as current.
-fn put_away(session: &str) -> Result<(), String> {
-    let data = get(&format!("/api/session/{session}")).ok_or_else(|| if service().is_none() { format!("{} is not running on this computer.", tool()) } else { "The session could not be read.".into() })?;
-    let s = &data["data"];
-    if s["id"] != session { return Err("This session is no longer open.".into()); }
-    if put_away_already(s) { return Ok(()); }
-    if s["time"]["busy"].as_u64().is_some() && !idle(s) {
-        return Err("It is working. End it once its turn has finished.".into());
+/// What OpenCode's server says about one session when asked for it.
+#[derive(Debug, PartialEq)]
+enum SessionLookup {
+    /// OpenCode is not running (no `service.json`, or a stale `service.json` whose port refuses connections).
+    NotRunning,
+    /// OpenCode is running and says this session does not exist anymore (404/410 or mismatched id).
+    Gone,
+    /// OpenCode is running and returned the session record.
+    Found(Value),
+    /// OpenCode answered with an unexpected error or unreadable body, or timed out.
+    Unreadable,
+}
+
+fn fetch_session(svc: Option<(String, String)>, session: &str) -> SessionLookup {
+    let Some((url, password)) = svc else { return SessionLookup::NotRunning };
+    match client().send(Ask::get(format!("{url}/api/session/{session}")).header("authorization", auth(&password))) {
+        Err(airband_io::http::Error::NotThere) => SessionLookup::NotRunning,
+        Err(_) => SessionLookup::Unreadable,
+        Ok(mut res) => match res.status().as_u16() {
+            404 | 410 => SessionLookup::Gone,
+            200..=299 => match res.body_mut().read_json::<Value>() {
+                Ok(data) if data["data"]["id"] == session => SessionLookup::Found(data["data"].clone()),
+                Ok(_) => SessionLookup::Gone,
+                Err(_) => SessionLookup::Unreadable,
+            },
+            _ => SessionLookup::Unreadable,
+        },
     }
-    let restore = match tabs::owners(session).as_slice() {
-        [] => None,
-        [owner] => tabs::close(session, owner)?,
-        _ => return Err("This session is open in more than one terminal.".into()),
-    };
-    let result = archive(session);
-    if result.is_err() && let Some(restore) = restore { restore()?; }
-    result
+}
+
+/// Put a session away in OpenCode (its own "archive"): it keeps what was done and stops listing it as current.
+/// When OpenCode is not running (including a stale `service.json`) or the session is already gone from it, and
+/// no terminal tab holds it, ending succeeds so the tower drops the dead entry from his phone.
+fn put_away(session: &str) -> Result<(), String> {
+    put_away_at(service(), session)
+}
+
+fn put_away_at(svc: Option<(String, String)>, session: &str) -> Result<(), String> {
+    match fetch_session(svc, session) {
+        SessionLookup::NotRunning => {
+            if !tabs::owners(session).is_empty() {
+                return Err(format!("{} is not running on this computer, but the session is still open in a terminal.", tool()));
+            }
+            crate::lock::held(ended_offline()).insert(session.to_string(), airband_core::clock::now_ms());
+            Ok(())
+        }
+        SessionLookup::Gone => Ok(()),
+        SessionLookup::Unreadable => Err("The session could not be read.".into()),
+        SessionLookup::Found(s) => {
+            if put_away_already(&s) { return Ok(()); }
+            if s["time"]["busy"].as_u64().is_some() && !idle(&s) {
+                return Err("It is working. End it once its turn has finished.".into());
+            }
+            let restore = match tabs::owners(session).as_slice() {
+                [] => None,
+                [owner] => tabs::close(session, owner)?,
+                _ => return Err("This session is open in more than one terminal.".into()),
+            };
+            let result = archive(session);
+            if result.is_err() && let Some(restore) = restore { restore()?; }
+            result
+        }
+    }
 }
 
 fn after_held_end(session: &str) -> Result<(), String> {
@@ -613,17 +678,66 @@ mod tests {
     #[test]
     fn a_session_that_began_and_ended_between_two_looks_has_its_answer_said() {
         // on the first look, nothing already there is said again
-        assert_eq!(first_seen(true, false, Some(5), Some(9)), (Some(5), Some(9)));
-        // later, one already over is marked so the next look finds its turn newly ended
-        let (told_busy, told_idle) = first_seen(false, false, Some(5), Some(9));
+        assert_eq!(first_seen(true, false, Some(5), Some(9), 1), (Some(5), Some(9)));
+        // later, one already over at or after `since` is marked so the next look finds its turn newly ended
+        let (told_busy, told_idle) = first_seen(false, false, Some(5), Some(9), 8);
         assert!(Some(9) > told_idle && told_busy == Some(5));
+        // an older historical session whose turn ended before `since` is never replayed when OpenCode restarts
+        assert_eq!(first_seen(false, false, Some(5), Some(9), 10), (Some(5), Some(9)));
         // one that is working was just said to be
-        assert_eq!(first_seen(false, true, Some(9), Some(5)), (Some(9), Some(5)));
+        assert_eq!(first_seen(false, true, Some(9), Some(5), 1), (Some(9), Some(5)));
         // one that has never worked (its clock does not say) is not said to have answered
-        assert_eq!(first_seen(false, false, None, Some(3)), (None, Some(3)));
+        assert_eq!(first_seen(false, false, None, Some(3), 1), (None, Some(3)));
         // a session that does not say when it was last worked in is not taken to have been worked in lately
         let listed = [json!({"id":"a","time":{}}), json!({"id":"b","time":{"updated":10}})];
         assert_eq!(on_radio(&listed, &[], 10).iter().map(|s| s["id"].as_str()).collect::<Vec<_>>(), [Some("b")]);
+        // one ended while OpenCode was not running stays off the radio if OpenCode restarts with the same old timestamp,
+        // and returns only if worked in again strictly after it was ended
+        let ended = HashMap::from([("b".into(), 10)]);
+        assert!(on_radio_excluding(&listed, &[], 5, &ended).is_empty());
+        let newer = [json!({"id":"b","time":{"updated":11}})];
+        assert_eq!(on_radio_excluding(&newer, &[], 5, &ended).iter().map(|s| s["id"].as_str()).collect::<Vec<_>>(), [Some("b")]);
+    }
+
+    #[test]
+    fn ending_a_stale_or_missing_opencode_session_succeeds_without_locking_it_on_the_phone() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let serve_once = |status: &str, body: &str| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let resp = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            std::thread::spawn(move || {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let mut buf = [0u8; 1024];
+                    let _ = stream.read(&mut buf);
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+            });
+            (format!("http://127.0.0.1:{port}"), "pw".to_string())
+        };
+
+        // 1. OpenCode not running at all (no service.json) -> drops cleanly
+        assert_eq!(put_away_at(None, "ses_offline_1"), Ok(()));
+        assert!(crate::lock::held(ended_offline()).remove("ses_offline_1").is_some());
+
+        // 2. Stale service.json pointing at a dead localhost port (connection refused) -> drops cleanly
+        let dead = TcpListener::bind("127.0.0.1:0").unwrap();
+        let dead_port = dead.local_addr().unwrap().port();
+        drop(dead);
+        assert_eq!(put_away_at(Some((format!("http://127.0.0.1:{dead_port}"), "pw".into())), "ses_stale_1"), Ok(()));
+        assert!(crate::lock::held(ended_offline()).remove("ses_stale_1").is_some());
+
+        // 3. OpenCode running, session deleted (404) -> drops cleanly
+        assert_eq!(put_away_at(Some(serve_once("404 Not Found", r#"{"error":"not found"}"#)), "ses_gone_1"), Ok(()));
+
+        // 4. OpenCode running, server returns 500 -> stays honest error
+        assert_eq!(put_away_at(Some(serve_once("500 Internal Server Error", "{}")), "ses_err_1"), Err("The session could not be read.".into()));
+
+        // 5. OpenCode running, session is busy -> still refuses to end while working
+        let busy = r#"{"data":{"id":"ses_busy_1","time":{"busy":20,"idle":10}}}"#;
+        assert_eq!(put_away_at(Some(serve_once("200 OK", busy)), "ses_busy_1"), Err("It is working. End it once its turn has finished.".into()));
     }
 
     #[test]

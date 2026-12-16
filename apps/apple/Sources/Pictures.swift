@@ -61,9 +61,14 @@ extension RadioModel {
     }
 }
 
+/// Picture download paths by id, observed only by picture views so thumbnails do not redraw on every chat tick.
+@MainActor final class PictureFiles: ObservableObject {
+    @Published var byId: [String: String] = [:]
+}
+
 /// One picture at a given size: grey until it has been fetched and decoded.
 struct PictureImage: View {
-    @EnvironmentObject var model: RadioModel
+    @ObservedObject private var pictures = RadioModel.shared.pictureStore
     let m: ChatMessage
     let p: ChatPicture
     /// The long side to decode at, in pixels.
@@ -84,9 +89,9 @@ struct PictureImage: View {
         }
         // one of his own: the phone's picture of it, from the first frame; otherwise fetched from his computer.
         // Full screen, his computer's copy is fetched too, and the sharper of the two shown
-        .onAppear { if p.onPhone == nil || full { model.loadPicture(m, p) } }
-        .task(id: [p.onPhone, model.pictureFiles[p.id]]) {
-            let (here, fetched, side, full) = (p.onPhone, model.pictureFiles[p.id], side, full)
+        .onAppear { if p.onPhone == nil || full { RadioModel.shared.loadPicture(m, p) } }
+        .task(id: [p.onPhone, pictures.byId[p.id]]) {
+            let (here, fetched, side, full) = (p.onPhone, pictures.byId[p.id], side, full)
             guard here != nil || fetched != nil else { return }
             image = await Task.detached(priority: .userInitiated) {
                 (full ? PictureLoader.sharper(here, fetched) : here ?? fetched).flatMap { PictureLoader.image($0, side: side) }
@@ -97,7 +102,6 @@ struct PictureImage: View {
 
 /// The pictures of one message in a row. Tap one to see it full screen.
 struct PictureStrip: View {
-    @EnvironmentObject var model: RadioModel
     let m: ChatMessage
     let height: CGFloat
     /// Laid out as wide as its pictures and no wider, without scrolling: for a few pictures that must line up
@@ -154,7 +158,7 @@ struct PictureStrip: View {
         Group {
             if still { row } else { ScrollView(.horizontal, showsIndicators: false) { row } }
         }
-        .fullScreenCover(item: $viewing) { v in PictureViewer(m: m, start: v.id).environmentObject(model) }
+        .fullScreenCover(item: $viewing) { v in PictureViewer(m: m, start: v.id).environmentObject(RadioModel.shared) }
     }
 }
 

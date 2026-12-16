@@ -2392,9 +2392,11 @@ fn an_agent_he_put_away_is_listed_apart_and_left_out_of_everything_but_its_own_c
 }
 
 /// Words whose tries have gone on a while: his line stays where it is in the chat, and how the tries go is
-/// shown with what is being sent, as before his line was in the chat at all.
+/// Words tried for a while move from the feed into `sending` with how the tries go, so the chat never draws two
+/// bubbles (one white "sending" and one grey "Trying since ...") for the same message. Once handed off to
+/// `landing`, the line returns cleanly to `feed` until the tower's own copy arrives.
 #[test]
-fn words_still_being_tried_say_how_the_tries_go_and_their_line_stays_in_the_chat() {
+fn words_still_being_tried_move_to_sending_without_duplicating_in_the_chat() {
     let mut state = State::default();
     state.computers.push(station("mini", 1, &[("shop two", "shop")], Vec::new()));
     let desk = desk_of(state);
@@ -2405,12 +2407,24 @@ fn words_still_being_tried_say_how_the_tries_go_and_their_line_stays_in_the_chat
         let state = desk.shared.state.lock().unwrap();
         let radio = &state.computers[0].radio;
         radio.queue_as(fresh, crate::radio::Carry::Nothing);
-        radio.queue_as(long, crate::radio::Carry::Nothing);
+        radio.queue_as(long.clone(), crate::radio::Carry::Nothing);
     }
     let v = desk.view();
     assert_eq!(v.sending.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), ["long"], "only the one tried a while is with what is being sent");
     assert!(v.sending[0].trying.is_some());
-    assert!(["fresh", "long"].iter().all(|id| v.feed.iter().any(|m| m.id == *id && m.his && m.sending)), "both are his lines in the chat");
+    assert!(v.feed.iter().any(|m| m.id == "fresh" && m.his && m.sending), "fresh send stays in the feed");
+    assert!(!v.feed.iter().any(|m| m.id == "long"), "long-retrying send must not duplicate in feed while shown in sending");
+
+    // Connectivity returns: `long` leaves the outbox and enters `landing` while the tower feed catches up.
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        state.changed();
+        state.computers[0].radio.store.change(|s| s.outbox.retain(|x| x.id != "long"));
+        state.computers[0].landing.push((long, std::time::Instant::now()));
+    }
+    let v = desk.view();
+    assert!(v.sending.is_empty(), "once handed off, `long` leaves sending");
+    assert_eq!(v.feed.iter().filter(|m| m.id == "long" && m.his && m.sending).count(), 1, "landing keeps `long` visible once in feed");
 }
 
 /// The list of his agents: teams by name, and each team's agents by name, case left aside; whoever speaks, nothing

@@ -64,22 +64,16 @@ struct FeedView: View {
     @State var typingOpen = false
     /// Is the end of the chat on screen, and a count that goes up each time he asks to be taken there.
     @State var atEnd = true
-    /// Whether the end is on screen this moment, and whether he is scrolling (or the chat is gliding) now. Where
-    /// he is, `atEnd`, is settled only when a scroll comes to rest: the chat changing size under him (a card, the
-    /// keyboard) never decides he has left the end.
-    @State private var endShown = true
-    @State private var scrolling = false
+    /// Whether the end is on screen, whether he is scrolling, whether he has touched the current chat, and where
+    /// he scrolled back to in each chat. Held in a plain reference box (like `MenuPlace`) so updating them while
+    /// scrolling never invalidates `FeedView.body` mid-scroll.
+    @State private var scroll = ScrollMemory()
     /// The chat has had nothing in it for a moment (or he has no agents): only then does the blank page take its
     /// place. A chat that empties for an instant (a computer reconnecting, a tower updating) keeps its scroll view
     /// and where he is in it; swapped out and back, it began again at its newest lines and jumped.
     @State private var emptyShown = false
     private var emptyNow: Bool { model.view.feed.isEmpty && model.view.sending.isEmpty && model.view.takes.isEmpty || noAgents }
-    /// The chat he has scrolled since it opened: its remembered place is no longer given back to it.
-    @State private var touched: String?
     @State var toEnd = 0
-    /// Where he was in each chat he scrolled back in, by what he is looking at (`chosen`): the message at the
-    /// top of the screen. A chat he left at its end has none, and opens at its end again.
-    @State private var places: [String: String] = [:]
     /// The messages on screen now, by id: what is not among them is scrolled away. Watched by the bubble alone, so
     /// the chat is not drawn again each time a line scrolls in or out.
     @State private var onScreen = OnScreen()
@@ -432,12 +426,12 @@ struct FeedView: View {
             ScrollView {
                 // At most FEED_SHOWN (80) messages: laid out whole, so every height is known and nothing is guessed
                 // and corrected on screen, which is what made the chat jump
-                FeedRows(ticker: ticker, chat: chosen, wholeAtOnce: places[chosen] != nil, opened: model.chosenWhole, showWhole: model.showWhole, openLive: { showLive(true) }).equatable().scrollTargetLayout().readable()
+                FeedRows(ticker: ticker, chat: chosen, wholeAtOnce: scroll.places[chosen] != nil, opened: model.chosenWhole, showWhole: model.showWhole, openLive: { showLive(true) }).equatable().scrollTargetLayout().readable()
             }
             // back in a chat he had scrolled back in: where he was, from the first frame
             // once he has touched it, only told where he is: a remembered place given back after that pulled the chat
             // back to it whenever something on screen changed, a picture loading or a line arriving
-            .scrollPosition(id: Binding(get: { touched == chosen ? nil : places[chosen] }, set: { id in if scrolling || !atEnd { places[chosen] = id } }), anchor: .top)
+            .scrollPosition(id: Binding(get: { scroll.touched == chosen ? nil : scroll.places[chosen] }, set: { id in if scroll.scrolling || !atEnd { scroll.places[chosen] = id } }), anchor: .top)
             // it opens at the latest
             .defaultScrollAnchor(.bottom)
             // When the chat or the room for it changes size (a message comes in, the keyboard or text box opens):
@@ -449,8 +443,8 @@ struct FeedView: View {
             .transaction(value: chosen) { $0.animation = nil }
             // what he now looks at opens where he left it: at its end unless he had scrolled back
             .onChange(of: chosen) { _, now in
-                touched = nil
-                atEnd = places[now] == nil
+                scroll.touched = nil
+                atEnd = scroll.places[now] == nil
                 // another chat: it is at its end at once, never glided down to
                 arriving = true
                 if atEnd { proxy.scrollTo("end", anchor: .bottom) }
@@ -460,9 +454,9 @@ struct FeedView: View {
             .onScrollGeometryChange(for: Bool.self) { g in
                 g.visibleRect.maxY >= g.contentSize.height + g.contentInsets.bottom - 11
             } action: { _, end in
-                endShown = end
+                scroll.endShown = end
                 // he is at the end and something below grew over it: back to it, in a glide
-                if !end, atEnd, !scrolling {
+                if !end, atEnd, !scroll.scrolling {
                     if arriving { proxy.scrollTo("end", anchor: .bottom) } else { withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) } }
                 }
             }
@@ -470,11 +464,11 @@ struct FeedView: View {
             .onScrollGeometryChange(for: CGFloat.self) { g in g.contentSize.height - g.contentOffset.y } action: { _, y in DevFrames.end(y) }
             #endif
             .onScrollPhaseChange { _, phase in
-                scrolling = phase != .idle
-                if phase == .interacting { touched = chosen }
+                scroll.scrolling = phase != .idle
+                if phase == .interacting { scroll.touched = chosen }
                 if phase == .idle {
-                    atEnd = endShown
-                    if endShown { places[chosen] = nil }
+                    atEnd = scroll.endShown
+                    if scroll.endShown { scroll.places[chosen] = nil }
                 }
             }
             .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.3) { ids in
@@ -522,11 +516,11 @@ struct FeedView: View {
             // in view itself as the line comes in (`defaultScrollAnchor` for size changes): a scroll of its own as
             // well pulled against that, and the chat bobbed up and down as the line landed
             .onChange(of: model.view.latest?.message) { _, now in
-                guard now != nil, model.view.latest?.sending == true, !endShown else { return }
+                guard now != nil, model.view.latest?.sending == true, !scroll.endShown else { return }
                 withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo("end", anchor: .bottom) }
             }
             .onChange(of: model.view.takes.count) { was, now in
-                if now > was, !endShown { withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo("end", anchor: .bottom) } }
+                if now > was, !scroll.endShown { withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo("end", anchor: .bottom) } }
             }
             .onChange(of: toEnd) { _, _ in withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo("end", anchor: .bottom) } }
             // the keyboard opening, or the box he types in growing a line: at the end, the end stays just above it.
@@ -534,7 +528,7 @@ struct FeedView: View {
             // into a chat it may not have been marked yet
             #if os(iOS)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-                if endShown { atEnd = true }
+                if scroll.endShown { atEnd = true }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
                 if atEnd {
@@ -845,6 +839,14 @@ private struct SwipeBackStage<Chat: View>: View {
                 .offset(x: drag)
         }
     }
+}
+
+/// Non-observed scroll tracking for `FeedView`: updated during scroll frames without re-rendering the view tree.
+@MainActor private final class ScrollMemory {
+    var endShown = true
+    var scrolling = false
+    var touched: String?
+    var places: [String: String] = [:]
 }
 
 /// Which messages are on screen, by id, as the chat last said.
