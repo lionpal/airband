@@ -459,7 +459,10 @@ fn pictures_of(ev: &AgentEvent) -> Vec<airband_core::radio::Picture> {
 /// What he typed to it at its own keyboard since last read, with the pictures he pasted in, read before anything
 /// is locked. It goes in ahead of this event, so his words come before the answer to them.
 fn typed_at_keyboard(app: &App, ev: &AgentEvent) -> Option<(Vec<crate::adapters::Told>, Vec<Vec<airband_core::radio::Picture>>, u64)> {
-    let known = app.read().find(&ev.agent.id).map(|s| (s.agent.clone(), s.told_upto));
+    let known = {
+        let inner = app.read();
+        (!held::holds(&inner, &ev.agent.id)).then(|| inner.find(&ev.agent.id).map(|s| (s.agent.clone(), s.told_upto))).flatten()
+    };
     known.filter(|_| matches!(ev.event, Event::Working | Event::Said { .. })).map(|(agent, upto)| typed_since(&agent, upto))
 }
 

@@ -14,7 +14,10 @@ pub(super) async fn activity_loop(app: Arc<App>) {
             if !inner.following() {
                 continue;
             }
-            (inner.sessions.iter().filter(|s| !s.waiting || s.model.is_none()).map(|s| s.agent.clone()).collect(), inner.sessions.iter().map(|s| (s.agent.clone(), s.told_upto)).collect())
+            (
+                inner.sessions.iter().filter(|s| (!s.waiting || s.model.is_none()) && !held::holds(&inner, &s.agent.id)).map(|s| s.agent.clone()).collect(),
+                inner.sessions.iter().filter(|s| !held::holds(&inner, &s.agent.id)).map(|s| (s.agent.clone(), s.told_upto)).collect(),
+            )
         };
         if everyone.is_empty() {
             continue;

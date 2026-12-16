@@ -292,6 +292,11 @@ impl Inner {
     /// it, each once, at the time he said it. `upto` is how far the harness's record has now been read.
     /// `pictures` are the ones that came with each thing told, already kept, in the same order.
     pub(super) fn told(&mut self, agent_id: &str, told: Vec<crate::adapters::Told>, pictures: Vec<Vec<airband_core::radio::Picture>>, upto: u64) {
+        // a transcript-only session whose native conversation is held by the tower gets all input through its held
+        // owner; scraping its transcript would echo the owner's flushed messages onto the old roster entry
+        if super::held::holds(self, agent_id) {
+            return;
+        }
         let Some(to) = self.find(agent_id).cloned() else { return };
         // nothing from before the chat he has; with no chat yet, the last day
         let oldest = self.log.first().map(|e| e.at).unwrap_or_else(|| now_ms().saturating_sub(TYPED_SINCE_MS));
@@ -571,5 +576,31 @@ mod typed_tests {
         assert_ne!(typed_line_id("a1", "m1"), typed_line_id("a2", "m1"), "two agents' records are their own");
         assert_eq!(typed_line_id("a1", "m1"), typed_line_id("a1", "m1"), "the same one read again is the same line");
         assert_eq!(typed_line_id("a1", ""), None);
+    }
+
+    #[test]
+    fn held_native_session_does_not_echo_flushed_words_onto_shadow_entry() {
+        let mut inner = super::Inner::default();
+        let now = super::now_ms();
+        let shadow = airband_core::agent::Agent { cwd: Some("/tmp/proj".into()), ..crate::adapters::agent_with("native-1", "antigravity") };
+        inner.check_in(&shadow).expect("shadow checked in");
+        inner.held.push(crate::tower::held::Kept {
+            id: "held-1".into(),
+            launcher: "antigravity".into(),
+            cwd: "/tmp/proj".into(),
+            session: Some("native-1".into()),
+            model: None,
+            effort: None,
+            mode: None,
+            back: None,
+            deny: Vec::new(),
+        });
+        inner.told(
+            "native-1",
+            vec![crate::adapters::Told { id: "u1".into(), at: now, text: "keep working\n\nsecond queued message".into(), his: true, images: Vec::new() }],
+            Vec::new(),
+            now,
+        );
+        assert!(inner.log.is_empty(), "a held native conversation must not echo flushed turns onto its shadow session");
     }
 }
