@@ -60,7 +60,8 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
 .sub { margin: 16px 0 0; max-width: 34em; font-size: clamp(18px, 2vw, 22px); line-height: 1.4; color: var(--quiet); }
 p.step { margin: 0; font-size: 15px; line-height: 1.4; color: var(--soft); }
 /* a step's line sits close to what it is about */
-p.step:has(+ .get), p.step:has(+ .store) { margin-bottom: -16px; }
+p.step:has(+ .get), p.step:has(+ .store), p.step:has(+ .apps) { margin-bottom: -16px; }
+p.step strong { color: var(--ink); font-weight: 600; }
 p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-right: 8px; border-radius: 50%; background: var(--raised); color: var(--ink); font-size: 12px; font-weight: 700; }
 .get { display: flex; align-items: center; gap: 10px; max-width: 100%; height: 54px; padding: 0 8px 0 18px; border-radius: 16px; background: var(--ink); color: var(--ground); }
 .get code { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 clamp(10.5px, 0.93vw, 12px) ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -83,7 +84,12 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
 .wa:hover { border-color: var(--signal); }
 .wa:focus-visible { outline: 3px solid var(--signal); outline-offset: 3px; }
 .wa svg { color: var(--signal); flex: none; }
-.store { display: inline-flex; align-items: center; height: 54px; padding: 0 24px; border: 1px solid #2A2C2D; border-radius: 16px; background: var(--field); color: var(--ink); font: 600 17px var(--sans); text-decoration: none; white-space: nowrap; }
+.apps { display: flex; flex-wrap: wrap; gap: 10px; }
+.store { display: inline-flex; align-items: center; gap: 9px; height: 50px; padding: 0 20px; border: 1px solid #2A2C2D; border-radius: 15px; background: var(--field); color: var(--ink); font: 600 16px var(--sans); text-decoration: none; white-space: nowrap; }
+.store span { font-size: 13px; font-weight: 500; color: var(--quiet); }
+.store:hover { border-color: #4A4D50; }
+.store.alt { background: transparent; color: var(--soft); }
+.store.alt:hover { color: var(--ink); }
 .works li small { font-size: 14px; font-weight: 600; }
 .step .other { margin-left: 8px; color: var(--quiet); font-size: 14px; font-weight: 500; white-space: nowrap; }
 .setup { margin-top: -8px; color: var(--ink); font-size: 17px; font-weight: 600; text-decoration: none; }
@@ -538,7 +544,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
       <p class="sub">Steer dozens of agents in seconds. Hear what matters, answer out loud.</p>
     </div>
     <div class="steps">
-    <p class="step"><b>1</b> <span id="where">On your Mac or Linux computer, in a terminal</span> <a class="other" id="other" href="/setup">On Windows?</a></p>
+    <p class="step"><b>1</b> <strong>Start the tower</strong> <span id="where">on your Mac or Linux computer</span> <a class="other" id="other" href="/setup">On Windows?</a></p>
     <div class="get">
       <code id="cmd">curl -fsSL https://airband.dev/install.sh | sh</code>
       <button type="button" id="copy">Copy</button>
@@ -547,10 +553,13 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
       <button type="button" id="direct" aria-expanded="false">Pair without the relay</button>
       <p id="directnote" hidden>Your phone connects straight to your computer. You get no notifications this way.</p>
     </div>
-    <p class="step"><b>2</b> On your iPhone or iPad</p>
-    <a class="store" href="https://apps.apple.com/app/id6836560813">Get it on the App Store</a>
-    <p class="step" style="margin-top:-18px;color:var(--quiet);font-size:14px">Mac, Windows, and Android coming soon.</p>
-    <p class="step"><b>3</b> Scan the code your computer shows. The agents you already run show up, and you can start new ones from your phone.</p>
+    <p class="step"><b>2</b> <strong>Get the app</strong> to talk from iPhone, iPad, Mac, or Windows</p>
+    <div class="apps">
+      <a class="store" href="https://apps.apple.com/app/id6836560813">App Store <span>iOS · iPad · Mac</span></a>
+      <a class="store alt" href="/setup#windows-client">Windows</a>
+    </div>
+    <p class="step" style="margin-top:-18px;color:var(--quiet);font-size:14px">Android coming soon.</p>
+    <p class="step"><b>3</b> Scan the code your tower prints. Your running agents show up, and you can start new ones from the app.</p>
     <ul class="works" aria-label="Works with">
       <li><span data-ab-mark="claude" class="pmark"></span>Claude Code</li>
       <li><span data-ab-mark="openai" class="pmark"></span>Codex</li>
@@ -943,7 +952,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   const show = () => {
     if (!commands) return;
     document.getElementById("cmd").textContent = windows ? (relay ? commands.windows : commands.windows_without_relay) : (relay ? commands.start : commands.start_without_relay);
-    if (windows) { document.getElementById("where").textContent = "On your Windows computer, in PowerShell"; document.getElementById("other").textContent = "On Mac or Linux?"; }
+    if (windows) { document.getElementById("where").textContent = "on your Windows PC (PowerShell)"; document.getElementById("other").textContent = "On Mac or Linux?"; }
     document.getElementById("direct").parentElement.hidden = false;
   };
   fetch("/install.json")
