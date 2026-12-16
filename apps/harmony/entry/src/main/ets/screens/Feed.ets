@@ -90,8 +90,15 @@ struct Header {
         .accessibilityText('Agents')
         .onClick(() => this.radio!.showAgents(true))
       }
-      HeaderMark({ near: this.view !== null && this.view.near })
-      Text('airband').fontSize(26).fontFamily(Inter.bold).fontColor(Palette.ink).letterSpacing(-0.6).maxLines(1)
+      Row({ space: 10 }) {
+        HeaderMark({ near: this.view !== null && this.view.near })
+        Text('airband').fontSize(26).fontFamily(Inter.bold).fontColor(Palette.ink).letterSpacing(-0.6).maxLines(1)
+      }
+      .onClick(() => {
+        if (this.paired && !this.wide) {
+          this.radio!.showAgents(true);
+        }
+      })
       if (this.view !== null && this.view.unreachable instanceof DeskUnreachable_SomeAway) {
         AwaySign({ radio: this.radio, view: this.view })
       }

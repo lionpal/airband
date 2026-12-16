@@ -15,7 +15,7 @@ class DemoTestCase: XCTestCase {
     func launch(_ extra: [String] = []) {
         app.launchArguments = ["-airband.onboarded", "YES", "-airband.devDemo", "YES", "-airband.devNoPush", "YES", "-airband.edgeSide", "left"] + extra
         app.launch()
-        XCTAssert(app.buttons["airband. Pairing."].waitForExistence(timeout: 30), "the app did not open")
+        XCTAssert(app.buttons["airband"].waitForExistence(timeout: 30), "the app did not open")
     }
 
     /// The chip of everyone's chat, which is there only on that chat.
@@ -110,7 +110,10 @@ final class SettingsUITests: DemoTestCase {
     }
 
     private func openSettings() {
-        app.buttons["airband. Pairing."].tap()
+        app.buttons["airband"].tap()
+        let settings = app.buttons["Settings"]
+        XCTAssert(settings.waitForExistence(timeout: 10), "tapping the airband logo did not open the menu")
+        settings.tap()
         XCTAssert(app.navigationBars["Settings"].waitForExistence(timeout: 10), "Settings did not open")
     }
 
@@ -1098,7 +1101,10 @@ final class CommandPileUITests: DemoTestCase {
 final class NewAgentDefaultsUITests: DemoTestCase {
     func testNewAgentsListsEachToolsSettings() {
         launch()
-        app.buttons["airband. Pairing."].tap()
+        app.buttons["airband"].tap()
+        let settings = app.buttons["Settings"]
+        XCTAssert(settings.waitForExistence(timeout: 10), "tapping the airband logo did not open the menu")
+        settings.tap()
         let row = app.buttons["settings-new-agents"]
         XCTAssert(row.waitForExistence(timeout: 10), "Settings has no New chats row")
         row.tap()

@@ -1,4 +1,4 @@
-// The window's title bar, as the top of the Mac's window (FeedView+Top.swift): the logo opens Settings, and becomes a
+// The window's title bar, as the top of the Mac's window (FeedView+Top.swift): the logo opens the agents menu, and becomes a
 // house while he talks straight to his computer on the same network; the sign by it, while some of his computers
 // cannot be reached and another can, opens a flyout that says which and tries again. Windows drags the window by
 // its title bar, so those two are marked as the parts of it that take clicks. And the window's keys that go with
@@ -34,7 +34,7 @@ public sealed partial class MainWindow
             Passthrough();
             Root.XamlRoot.Changed += (_, _) => Passthrough();
         };
-        ToolTipService.SetToolTip(LogoButton, Radio.Said.Settings + " (Ctrl+,)");
+        ToolTipService.SetToolTip(LogoButton, Nav.IsPaneOpen ? "Hide the list" : "Show the list");
         ToolTipService.SetToolTip(PaneToggle, Nav.IsPaneOpen ? "Hide the list" : "Show the list");
         AutomationProperties.SetName(PaneToggle, "Show or hide the list");
         HomeMarkHost.Child = HomeMark();
@@ -70,7 +70,7 @@ public sealed partial class MainWindow
             nearWas = near;
             LogoMark.Visibility = near ? Visibility.Collapsed : Visibility.Visible;
             HomeMarkHost.Visibility = near ? Visibility.Visible : Visibility.Collapsed;
-            AutomationProperties.SetName(LogoButton, near ? $"airband, {HomeWords}. {Radio.Said.Settings}." : $"airband. {Radio.Said.Settings}.");
+            AutomationProperties.SetName(LogoButton, near ? $"airband, {HomeWords}. Show or hide the list." : "airband. Show or hide the list.");
         }
         var some = view.Paired && (view.Unreachable is DeskUnreachable.SomeAway || devTitle.Contains("away"));
         AwaySign.Visibility = some ? Visibility.Visible : Visibility.Collapsed;
@@ -82,7 +82,11 @@ public sealed partial class MainWindow
         if (!some) AwayFlyout.Hide();
     }
 
-    void LogoClicked(object sender, RoutedEventArgs e) => OpenSettings();
+    void LogoClicked(object sender, RoutedEventArgs e)
+    {
+        if (radio.View?.Paired == false) OpenSettings();
+        else PaneToggleClicked(sender, e);
+    }
 
     void AwayTryAgainClicked(object sender, RoutedEventArgs e)
     {
@@ -161,5 +165,6 @@ public sealed partial class MainWindow
         Nav.IsPaneOpen = !Nav.IsPaneOpen;
         ShowPluses(Nav.IsPaneOpen);
         ToolTipService.SetToolTip(PaneToggle, Nav.IsPaneOpen ? "Hide the list" : "Show the list");
+        ToolTipService.SetToolTip(LogoButton, Nav.IsPaneOpen ? "Hide the list" : "Show the list");
     }
 }

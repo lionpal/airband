@@ -170,8 +170,17 @@ fun Modifier.frosted(shape: Shape, strength: Float = 0.5f): Modifier =
 private fun Header(radio: Radio, view: DeskView?, paired: Boolean, wide: Boolean = false, openSettings: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 2.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (paired && !wide) Box(Modifier.clip(CircleShape).clickable { radio.showAgents(true) }) { RoundIcon(Icons.Filled.Menu, 40.dp, 20.dp, description = "Agents") }
-        // the mark and the name open Settings; at home, talking straight to the computer, the mark has a house
-        Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = openSettings), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        // the mark and the name open the agents drawer when paired (pairing when not); at home, the mark has a house
+        val logoClick: (() -> Unit)? = when {
+            !paired -> openSettings
+            !wide -> ({ radio.showAgents(true) })
+            else -> null
+        }
+        Row(
+            Modifier.clip(RoundedCornerShape(10.dp)).then(if (logoClick != null) Modifier.clickable(onClick = logoClick) else Modifier),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             HeaderMark(view?.near == true)
             Text("airband", color = Palette.ink, fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp, maxLines = 1)
         }

@@ -13,20 +13,26 @@ extension FeedView {
                 }
                 .buttonStyle(.plain).accessibilityLabel("Agents").tip("Agents")
             }
-            Button { showSetup = true } label: {
-                HStack(spacing: 10) {
-                    // at home, talking straight to the computer: the plane under the waves gives way to a house
-                    ZStack {
-                        Image("Mark").resizable().opacity(model.view.near ? 0 : 1)
-                        if model.view.near { HomeMark() }
-                    }
-                    .frame(width: 30, height: 30).clipShape(RoundedRectangle(cornerRadius: 7))
-                    .animation(.easeInOut(duration: 0.25), value: model.view.near)
-                    .accessibilityLabel(model.view.near ? "On your home network" : "")
-                    Text("airband").font(.system(size: 26, weight: .bold)).tracking(-0.6).lineLimit(1).fixedSize()
+            let logo = HStack(spacing: 10) {
+                // at home, talking straight to the computer: the plane under the waves gives way to a house
+                ZStack {
+                    Image("Mark").resizable().opacity(model.view.near ? 0 : 1)
+                    if model.view.near { HomeMark() }
                 }
+                .frame(width: 30, height: 30).clipShape(RoundedRectangle(cornerRadius: 7))
+                .animation(.easeInOut(duration: 0.25), value: model.view.near)
+                .accessibilityLabel(model.view.near ? "On your home network" : "")
+                Text("airband").font(.system(size: 26, weight: .bold)).tracking(-0.6).lineLimit(1).fixedSize()
             }
-            .buttonStyle(.plain).accessibilityLabel("airband. Pairing.")
+            if model.paired && !wide {
+                Button { model.showAgents(true) } label: { logo }
+                    .buttonStyle(.plain).accessibilityLabel("airband")
+            } else if !model.paired {
+                Button { showSetup = true } label: { logo }
+                    .buttonStyle(.plain).accessibilityLabel("airband. Pairing.")
+            } else {
+                logo.accessibilityElement(children: .combine).accessibilityLabel("airband")
+            }
             // some of his computers cannot be reached and another can: the rest works as usual, so a small sign
             // rather than the banner, which is kept for when none can
             if case .someAway = model.view.unreachable { AwaySign() }
