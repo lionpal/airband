@@ -298,6 +298,7 @@ fn ended_offline() -> &'static Mutex<HashMap<String, u64>> {
 /// been worked in while airband watched (its own clock says it changed at or after `since`, when airband first
 /// looked) or is on the radio already, and until it is put away or the server no longer lists it. One worked in
 /// only before airband looked, and not on the radio, stays off it.
+#[cfg(test)]
 fn on_radio<'a>(sessions: &'a [Value], already: &[String], since: u64) -> Vec<&'a Value> {
     on_radio_excluding(sessions, already, since, &HashMap::new())
 }
