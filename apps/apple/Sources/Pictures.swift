@@ -169,6 +169,7 @@ struct PictureStrip: View {
 struct PictureViewer: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var model: RadioModel
+    @ObservedObject private var pictures = RadioModel.shared.pictureStore
     let m: ChatMessage
     @State var start: String
     /// How far he has dragged the picture away, up or down. The chat comes through behind as it goes.
@@ -184,7 +185,7 @@ struct PictureViewer: View {
     private var away: Double { min(abs(pull) / 260, 1) }
     /// The picture shown, when it is a picture (not a video) the phone has a file of.
     private var drawable: ChatPicture? {
-        guard let p = m.pictures.first(where: { $0.id == start }), p.video == nil, p.onPhone != nil || model.pictureFiles[p.id] != nil else { return nil }
+        guard let p = m.pictures.first(where: { $0.id == start }), p.video == nil, p.onPhone != nil || pictures.byId[p.id] != nil else { return nil }
         return p
     }
 
@@ -195,7 +196,7 @@ struct PictureViewer: View {
             if case .here(let path) = model.view.videos[video.id] { return path }
             return nil
         }
-        return model.pictureFile(p)
+        return PictureLoader.sharper(p.onPhone, pictures.byId[p.id])
     }
     /// Which of the message's pictures is shown, for VoiceOver and the UI test: "2 of 4".
     private var place: String {
