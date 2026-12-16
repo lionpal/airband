@@ -615,7 +615,7 @@ import AppKit
     /// Answer an agent that is waiting on him, hands free: its question is read out again, with the answers
     /// it offers, and then the microphone opens. What he says is the answer to that question, in whatever
     /// words he uses.
-    func answer(_ id: String) {
+    func answer(_ id: String, fromCar: Bool = false) {
         Task { @MainActor in
             guard await self.micAllowed() else { return }
             self.stopReading()
@@ -626,7 +626,7 @@ import AppKit
                 let tap = self.desk.answerAloud(agent: id)
                 DispatchQueue.main.async {
                     if self.reading == question { self.reading = nil }
-                    self.follow(tap)
+                    self.follow(tap, fromCar: fromCar)
                 }
             }
         }

@@ -658,14 +658,14 @@ extension RadioModel {
     }
     /// The same, about a message known by its id: what he says answers it. The core says whether the
     /// microphone opens or closes; the phone's audio follows it.
-    @MainActor func talk(re message: String?) async {
+    @MainActor func talk(re message: String?, fromCar: Bool = false) async {
         // Not while the core says it stays shut: the listening model he chose is getting ready and no backup can
         // hear him meanwhile. Closing it is always let through.
         if view.mic == .shut, !micOpens { explainMicWait(); return }
         if view.mic == .shut, !(await micAllowed()) { return }
         // `message`: he is looking at something of one agent's (a picture, say) and this is about that
         // the message he picked, when he names none: the core's
-        follow(desk.talk(re: message, room: room, agent: only))
+        follow(desk.talk(re: message, room: room, agent: only), fromCar: fromCar)
     }
 
     func explainMicWait() {
@@ -681,14 +681,14 @@ extension RadioModel {
     }
 
     /// The phone's audio follows what the core said of the microphone.
-    @MainActor func follow(_ tap: MicTap) {
+    @MainActor func follow(_ tap: MicTap, fromCar: Bool = false) {
         switch tap {
         case .opened:
             // capturing at once, on its own queue: the screen does not wait for it. With the app in front of him
             // the phone is in his hand, and its own microphone is the one used
             hearing = ""
             #if os(iOS)
-            voice.openMic(onScreen: UIApplication.shared.applicationState == .active)
+            voice.openMic(onScreen: !fromCar && UIApplication.shared.applicationState == .active)
             #else
             // he pressed it at the Mac (the window, the menu bar or Option-Space from another app): he is at it,
             // so its own microphone, as the phone in his hand

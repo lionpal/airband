@@ -156,7 +156,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         guard let url = contexts.first?.url, let route = OpenWith.route(url), model.view.paired else { return }
         if case .answer(let agent?) = route {
             // its question is read out, then the microphone opens for the answer
-            converse(agent: agent) { self.model.answer(agent) }
+            converse(agent: agent) { self.model.answer(agent, fromCar: true) }
         } else {
             // the Talk tile, or a banner about no one in particular: everyone, and no message picked
             act(.talk(agent: nil, re: nil, listen: true))
@@ -262,7 +262,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             }
         case .talk(let agent, let re, let listen):
             converse(agent: agent, re: re) {
-                if listen && self.model.view.mic == .shut { Task { @MainActor in await self.model.talk(re: re) } }
+                if listen && self.model.view.mic == .shut { Task { @MainActor in await self.model.talk(re: re, fromCar: true) } }
             }
         case .read(let agent, let message):
             converse(agent: agent) { self.model.readAloud(message) }
@@ -441,7 +441,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     /// A button on the voice screen.
     private func press(_ action: CarVoiceAction) {
         switch action {
-        case .talk: Task { @MainActor in await self.model.talk() }
+        case .talk: Task { @MainActor in await self.model.talk(re: nil, fromCar: true) }
         case .cancel: model.cancelTalk()
         case .quiet:
             if model.reading != nil { model.stopReading() } else { model.voice.hush() }
