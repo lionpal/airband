@@ -231,8 +231,7 @@ struct AgentFiles: View {
     /// The file he tapped, while it is fetched: opened once the core has it on the phone.
     @State private var opening: String?
     @State private var shown: URL?
-    /// A Markdown file he opened: QuickLook on a phone cannot draw one, so it is drawn here as the chat draws words.
-    @State private var markdown: (url: URL, name: String)?
+    @State private var page: AttachmentPage?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -287,19 +286,21 @@ struct AgentFiles: View {
             show(URL(fileURLWithPath: path), name: m.files.first { $0.id == id }?.name ?? "")
         }
         .quickLookPreview($shown)
-        .sheet(isPresented: Binding(get: { markdown != nil }, set: { if !$0 { markdown = nil } })) {
-            if let markdown { MarkdownFile(url: markdown.url, name: markdown.name) }
+        .sheet(item: $page) { page in
+            switch page.kind {
+            case .markdown: MarkdownFile(url: page.url, name: page.name)
+            case .html: HtmlFile(url: page.url, name: page.name)
+            }
         }
     }
 
-    /// Markdown in its own page; anything else (a PDF, a picture, a document) as QuickLook draws it.
     /// A PDF from his computer that is fetched for its first page without his tap: one of 20 MB at most.
     static func previews(_ file: ChatFile) -> Bool {
         file.id != nil && file.name.lowercased().hasSuffix(".pdf") && file.bytes <= 20_000_000
     }
 
     private func show(_ url: URL, name: String) {
-        if ["md", "markdown", "mdown"].contains(url.pathExtension.lowercased()) { markdown = (url, name) } else { shown = url }
+        if let preview = AttachmentPage(url: url, name: name) { page = preview } else { shown = url }
     }
 
     private func open(_ file: ChatFile) {
@@ -310,6 +311,28 @@ struct AgentFiles: View {
         }
         opening = id
         model.openFile(m, file)
+    }
+}
+
+/// The cache may know a file only by its hash. Use the name on the message for the
+/// title and file type, falling back to the cached extension when the name has none.
+struct AttachmentPage: Identifiable {
+    enum Kind { case markdown, html }
+    let url: URL
+    let name: String
+    let kind: Kind
+    var id: URL { url }
+
+    init?(url: URL, name: String) {
+        self.url = url
+        let leaf = (name.replacingOccurrences(of: "\\", with: "/") as NSString).lastPathComponent
+        self.name = leaf.isEmpty || [".", "..", "/"].contains(leaf) ? url.lastPathComponent : leaf
+        let ext = (self.name as NSString).pathExtension
+        switch (ext.isEmpty ? url.pathExtension : ext).lowercased() {
+        case "md", "markdown", "mdown": kind = .markdown
+        case "html", "htm": kind = .html
+        default: return nil
+        }
     }
 }
 
