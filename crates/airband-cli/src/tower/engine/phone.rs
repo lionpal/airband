@@ -86,19 +86,24 @@ const BUILDER: &str = include_str!("builder.md");
 
 /// He tapped New agent: a chat starts in the folder he picked (or the memory folder when he picked none), a new
 /// session of his usual coding tool on his defaults (or the tool and settings he changed them to), with an agent
-/// told how to help him hand off one piece of ongoing work, and what he said, if anything. Nothing else of his
+/// told how to help him hand off one piece of ongoing work, and what he said, if anything. When started from an
+/// existing open agent (`ask.from`), it matches that agent's coding tool, folder and settings. Nothing else of his
 /// coding tool is touched.
 pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engine::NewAgent) -> airband_core::radio::Reply {
     let memory = app.engine.dir();
     if let Err(e) = airband_io::files::make_folder(&memory) {
         return airband_core::radio::Reply { say: format!("The memory folder could not be made: {}", airband_core::prose::clip(&e.to_string(), 80)), ..Default::default() };
     }
+    let inherited = match ask.from.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(id) => from_agent(app, id, &memory, &ask).await,
+        None => SourceAgent::default(),
+    };
     let chosen = match ask.folder.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(f) => match super::agents::folder_of(app, Some(f)) {
             Ok(path) => Some(path),
             Err(say) => return airband_core::radio::Reply { say, ..Default::default() },
         },
-        None => None,
+        None => inherited.folder,
     };
     let said = ask.said.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let changing = match ask.change.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -131,7 +136,12 @@ pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engin
         }
         None => crate::tower::teams::Place { name: AGENTS_TEAM.into(), folder: memory.to_string_lossy().into_owned() },
     };
-    let idea = crate::tower::launch::Idea { tool: ask.tool.clone(), settings: ask.settings.clone(), project: Some(place.clone()), task, ..Default::default() };
+    let tool = ask.tool.clone().or(inherited.tool);
+    let mut settings = inherited.settings;
+    for (k, v) in &ask.settings {
+        settings.insert(k.clone(), v.clone());
+    }
+    let idea = crate::tower::launch::Idea { tool, settings, project: Some(place.clone()), task, ..Default::default() };
     let shown = said.unwrap_or(if ask.change.is_some() {
         "Change an agent"
     } else if ask.from.is_some() {
@@ -139,7 +149,7 @@ pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engin
     } else {
         "New agent"
     });
-    match crate::tower::launch::launch_showing(app, &place, &idea, None, crate::tower::launch::LaunchSource::User, shown).await {
+    match crate::tower::launch::launch_showing(app, &place, &idea, inherited.launcher.as_ref(), crate::tower::launch::LaunchSource::User, shown).await {
         Ok(reply) => {
             // a chat that can become the agent it makes (see `agents::becomes`): one airband holds, by its id
             if let Some(airband_core::radio::Effect::Launching(l)) = reply.effect.as_deref()
@@ -151,6 +161,128 @@ pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engin
         }
         Err(reply) => reply,
     }
+}
+
+/// The open agent's own coding tool, launcher, folder and settings, matched when he taps Create agent from its chat.
+#[derive(Default)]
+pub(super) struct SourceAgent {
+    pub(super) tool: Option<String>,
+    pub(super) launcher: Option<crate::tower::LauncherId>,
+    pub(super) folder: Option<String>,
+    pub(super) settings: std::collections::BTreeMap<String, Option<String>>,
+}
+
+pub(super) async fn from_agent(app: &Arc<App>, source_id: &str, memory: &std::path::Path, ask: &airband_core::engine::NewAgent) -> SourceAgent {
+    let (harness, kept, cwd, model, effort) = {
+        let inner = app.read();
+        let Some(s) = inner.find(source_id) else { return SourceAgent::default() };
+        let harness = (!s.agent.harness.is_empty()).then(|| s.agent.harness.clone());
+        let kept = inner.kept_held(source_id);
+        let cwd = s.agent.cwd.clone().or_else(|| kept.as_ref().map(|k| k.cwd.clone()));
+        (harness, kept, cwd, s.model.clone(), s.effort.clone())
+    };
+    let cfg = app.cfg();
+    let mut out = SourceAgent::default();
+    if ask.tool.is_none()
+        && let Some(h) = harness.as_ref()
+        && cfg.launchers.values().any(|l| l.harness == *h)
+    {
+        out.tool = Some(h.clone());
+        if let Some(k) = kept.as_ref()
+            && cfg.launchers.get(&k.launcher).is_some_and(|l| l.harness == *h)
+        {
+            out.launcher = Some(crate::tower::LauncherId::new(k.launcher.as_str()));
+        }
+    }
+    if ask.folder.is_none()
+        && let Some(dir) = cwd.as_deref().map(str::trim).filter(|d| !d.is_empty())
+        && let Ok(path) = super::agents::folder_of(app, Some(dir))
+        && !same_dir(std::path::Path::new(&path), memory)
+    {
+        out.folder = Some(path);
+    }
+    let effective_tool = ask.tool.as_deref().or(out.tool.as_deref());
+    if effective_tool.is_none() || effective_tool != harness.as_deref() {
+        return out;
+    }
+    let probe = crate::tower::launch::Idea { tool: effective_tool.map(str::to_string), ..Default::default() };
+    let Ok((launcher_name, target_launcher)) = crate::tower::launch::starter(app, &probe, out.launcher.as_ref()) else {
+        return out;
+    };
+    let rows = crate::tower::agent_settings::declared(&target_launcher.harness, Some(&target_launcher));
+    let mut raw: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    if let Ok(live) = crate::tower::agent_settings::of(app, source_id).await {
+        for s in live.settings {
+            if let Some(val) = s.now.filter(|v| !v.trim().is_empty()) {
+                raw.insert(s.id, val);
+            }
+        }
+    }
+    use airband_core::settings::Role;
+    for row in &rows {
+        if raw.contains_key(&row.id) {
+            continue;
+        }
+        let fallback = match row.role {
+            Role::Model => kept.as_ref().and_then(|k| k.model.clone()).or_else(|| model.clone()),
+            Role::Effort => kept.as_ref().and_then(|k| k.effort.clone()).or_else(|| effort.clone()),
+            Role::Access => kept.as_ref().and_then(|k| k.mode.clone()),
+            _ => None,
+        };
+        if let Some(val) = fallback.filter(|v| !v.trim().is_empty()) {
+            raw.insert(row.id.clone(), val);
+        }
+    }
+    let menu = crate::tower::held::offers(&app.read(), &launcher_name, &target_launcher);
+    for row in &rows {
+        if ask.settings.contains_key(&row.id) {
+            continue;
+        }
+        let Some(val) = raw.get(&row.id) else { continue };
+        let resolved = match row.role {
+            Role::Model => {
+                if target_launcher.says_its_settings() {
+                    Some(val.clone())
+                } else {
+                    match_choice(val, &menu.models)
+                }
+            }
+            Role::Effort => {
+                if target_launcher.says_its_settings() {
+                    Some(val.clone())
+                } else {
+                    match_choice(val, &menu.efforts)
+                }
+            }
+            Role::Access => (target_launcher.says_its_settings() || target_launcher.in_mode(val).is_ok()).then(|| val.clone()),
+            _ => (target_launcher.held.is_some() && crate::tower::agent_settings::tool_takes(row, Some(&target_launcher))).then(|| val.clone()),
+        };
+        if let Some(val) = resolved {
+            out.settings.insert(row.id.clone(), Some(val));
+        }
+    }
+    out
+}
+
+/// Match a reported setting value against the launcher's offered choices: exact id, case-insensitive id/name,
+/// or a unique word token (so a model id like `claude-opus-4-6` maps to `opus`).
+fn match_choice(val: &str, choices: &[airband_core::tools::Choice]) -> Option<String> {
+    if let Some(c) = choices.iter().find(|c| c.id == val) {
+        return Some(c.id.clone());
+    }
+    let low = val.trim().to_ascii_lowercase();
+    if let Some(c) = choices.iter().find(|c| c.id.eq_ignore_ascii_case(&low) || c.name.eq_ignore_ascii_case(&low)) {
+        return Some(c.id.clone());
+    }
+    let tokens: Vec<&str> = low.split(|ch: char| !ch.is_ascii_alphanumeric()).filter(|t| !t.is_empty()).collect();
+    let mut hits = choices.iter().filter(|c| tokens.iter().any(|t| c.id.eq_ignore_ascii_case(t)));
+    let first = hits.next()?;
+    hits.next().is_none().then(|| first.id.clone())
+}
+
+fn same_dir(a: &std::path::Path, b: &std::path::Path) -> bool {
+    airband_io::files::real_path(a).ok().zip(airband_io::files::real_path(b).ok()).is_some_and(|(x, y)| x == y)
+        || a.to_string_lossy().trim_end_matches(['/', '\\']) == b.to_string_lossy().trim_end_matches(['/', '\\'])
 }
 
 /// What Agent Builder is told when he tapped New agent and said nothing yet.

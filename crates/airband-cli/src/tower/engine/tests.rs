@@ -807,6 +807,60 @@ async fn create_agent_from_a_chat_gives_agent_builder_that_conversation() {
     assert!(app.read().log.iter().all(|line| !line.full.contains("tapped Create agent")));
 }
 
+/// Create agent from an open agent matches that agent's coding tool, launcher, folder, model, effort and
+/// permissions — even when multiple tools are configured with no default launcher and the chat has no messages yet.
+#[tokio::test(flavor = "multi_thread")]
+async fn create_agent_from_matches_open_agents_tool_folder_and_settings() {
+    let (app, _) = tower("create-from-match", serde_json::json!({
+        "launchers": {
+            "claude-held": {
+                "harness": "claude-code",
+                "models": { "opus": "opus", "sonnet": "sonnet" },
+                "efforts": ["low", "medium", "high"],
+                "with_mode": { "bypassPermissions": ["--permission-mode", "bypassPermissions"] },
+                "held": { "by": "lines", "fresh": ["claude"], "resume": ["claude"], "line": "{text}" }
+            },
+            "codex-held": {
+                "harness": "codex",
+                "held": { "by": "acp", "program": ["codex"] }
+            }
+        }
+    }));
+    let project = std::env::temp_dir().join(format!("airband-from-open-{}", config::random_hex(4)));
+    airband_io::files::make_folder(&project).unwrap();
+    let cwd = project.to_string_lossy().into_owned();
+    {
+        let mut inner = app.change();
+        inner.check_in(&airband_core::agent::Agent {
+            cwd: Some(cwd.clone()),
+            deliver: Some(Deliver::Held),
+            ..crate::adapters::agent_with("open-1", "claude-code")
+        }).unwrap();
+        let s = inner.session("open-1").unwrap();
+        s.model = Some("claude-opus-4-6".into());
+        s.effort = Some("high".into());
+        inner.held.push(crate::tower::held::Kept {
+            id: "open-1".into(),
+            cwd: cwd.clone(),
+            launcher: "claude-held".into(),
+            model: None,
+            effort: Some("high".into()),
+            mode: Some("bypassPermissions".into()),
+            session: None,
+            back: None,
+            deny: Vec::new(),
+        });
+    }
+    let ask = airband_core::engine::NewAgent { from: Some("open-1".into()), ..Default::default() };
+    let matched = phone::from_agent(&app, "open-1", &app.engine.dir(), &ask).await;
+    assert_eq!(matched.tool.as_deref(), Some("claude-code"));
+    assert_eq!(matched.launcher.as_ref().map(|l| l.as_str()), Some("claude-held"));
+    assert_eq!(matched.folder.as_deref(), Some(cwd.as_str()));
+    assert_eq!(matched.settings.get("model").and_then(|v| v.as_deref()), Some("opus"));
+    assert_eq!(matched.settings.get("effort").and_then(|v| v.as_deref()), Some("high"));
+    assert_eq!(matched.settings.get("mode").and_then(|v| v.as_deref()), Some("bypassPermissions"));
+}
+
 /// His picture for an agent: a JPEG, kept in its folder in memory, listed by version, given back whole, and passed
 /// to another computer byte for byte with the rest of memory. Anything else is refused, and none takes it away.
 #[tokio::test(flavor = "multi_thread")]
