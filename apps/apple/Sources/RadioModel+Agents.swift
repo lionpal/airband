@@ -51,16 +51,9 @@ extension RadioModel {
         ask("Couldn\u{2019}t read this computer\u{2019}s accounts.", { try self.desk.chatStarts(computer: computer) }, then: done)
     }
 
-    /// Start a chat as one of the computer's accounts (nothing: as whichever is in use): in the team that works in
-    /// the folder, or a new one of this name. Calls back with the team's room id, or with what is wrong.
-    func newTeam(_ name: String, on computer: String, folder: String, make: Bool, start: DeskChatStart, settings: [String: String] = [:], done: @escaping (String?, String?) -> Void) {
-        ask("The chat did not start.", { try self.desk.newTeamAs(computer: computer, name: name, folder: folder, make: make, tool: start.tool, account: start.account, settings: settings) }, then: done)
-    }
-
-    /// Start a chat in a team as one of the computer's accounts. Calls back with what is wrong, or nothing once it
-    /// was sent.
-    func startChat(in room: String, on computer: String, start: DeskChatStart, settings: [String: String] = [:], done: @escaping (String?) -> Void) {
-        ask("The chat did not start.", { try self.desk.newChatOn(room: room, computer: computer, tool: start.tool, account: start.account, settings: settings) }) { _, wrong in done(wrong) }
+    /// Start a chat in the folder or team he picked. The core waits for that computer to list its agent.
+    func startChat(in room: String?, folder: DeskCardFolder?, on computer: String, start: DeskChatStart, settings: [String: String], done: @escaping (String?, String?) -> Void) {
+        ask("The chat did not start.", { try self.desk.startChatAndWait(computer: computer, room: room, folder: folder, start: start, settings: settings) }) { agent, wrong in done(agent ?? nil, wrong) }
     }
 
     /// He picked a message to answer, by id, or let go of the one he picked (nil). The core keeps it through his
@@ -110,6 +103,7 @@ extension RadioModel {
     func stopAgent(_ id: String) {
         tell("It did not stop.") { try self.desk.stopAgent(agent: id) }
     }
+
     /// Start a chat airband runs again, with its conversation: it picks up an update of its tool and its
     /// settings as they are now. Asked first; what it was doing is interrupted.
     func restartAgent(_ id: String) {
@@ -179,7 +173,14 @@ extension RadioModel {
     }
 
     func end(_ id: String, mode: DeskEndMode) {
-        tell("It did not end.", { try self.desk.endSession(agent: id, mode: mode) }) { if mode == .direct && self.only == id { self.look(room: self.room) } }
+        guard endingAgents.insert(id).inserted else { return }
+        notice = .info(mode == .direct ? "Ending session…" : "Requesting takeover…")
+        ask("It did not end.", { try self.desk.endSession(agent: id, mode: mode) }) { _, wrong in
+            self.endingAgents.remove(id)
+            if let wrong { self.notice = .error(wrong); return }
+            self.notice = .info(mode == .direct ? "End request accepted." : "Airband will end the session after takeover.")
+            if mode == .direct && self.only == id { self.look(room: self.room) }
+        }
     }
 
     /// Open the New agent card, filled from `room` (a team's [`DeskRoom.id`]) when he is in one.

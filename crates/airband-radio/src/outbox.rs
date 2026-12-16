@@ -219,6 +219,9 @@ fn fail(store: &Store, host: &dyn RadioHost, id: &str, why: NotDelivered) {
         (text, s.outbox.clone())
     });
     if let Some(text) = text {
+        if let Some(why) = waiting.iter().find(|o| o.id == id && matches!(o.act, Some(Act::Launch(_)))).and_then(Outgoing::why_not_delivered) {
+            host.launch_answer(id, Err(why));
+        }
         host.outbox(waiting, Some(Note::error(format!("Not delivered: “{}”.", opening(&text)))));
     }
 }
@@ -251,6 +254,9 @@ pub(crate) fn settle(store: &Store, host: &dyn RadioHost, takes: &crate::takes::
         Outcome::Rejected { why } => return fail(store, host, id, NotDelivered::Refused { why: LinkError::Rejected(why).said() }),
         Outcome::Answered { reply } => reply,
     };
+    if matches!(was.act, Some(Act::Launch(_))) {
+        host.launch_answer(id, Ok(&reply));
+    }
     // he answered a "Who is that for?" whose words his computer no longer holds: nothing was sent, and he is
     // told why. Words that went, or were let go, are no longer his to send: they leave with it. Ones it no
     // longer knows of stay, for him to send again if they did not go.

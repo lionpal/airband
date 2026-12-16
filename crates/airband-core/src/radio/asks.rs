@@ -262,9 +262,21 @@ pub struct GivenBack {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StopAgent {
     pub agent: crate::ids::AgentId,
-    /// Send now applies only while this message is still waiting. Older towers ignore it.
+    /// Send now only: interrupt the turn only while this message is still waiting for it.
+    /// Older towers ignore it. Stop and restart leave it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queued: Option<crate::ids::MessageId>,
+}
+
+#[cfg(test)]
+#[test]
+fn only_send_now_names_the_queued_message() {
+    let old = r#"{"agent":"a"}"#;
+    let mut stop: StopAgent = serde_json::from_str(old).unwrap();
+    assert_eq!(serde_json::to_string(&stop).unwrap(), old);
+    stop.queued = Some("line".into());
+    let body = serde_json::to_string(&stop).unwrap();
+    assert_eq!(serde_json::from_str::<StopAgent>(&body).unwrap().queued.unwrap().as_str(), "line");
 }
 
 /// `POST archive`: put an agent away, or bring it back (`archived: false`). One his computer runs is ended

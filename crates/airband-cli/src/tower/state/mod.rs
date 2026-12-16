@@ -112,6 +112,8 @@ pub(super) struct Inner {
     pub(super) written: HashMap<&'static str, u64>,
     /// Ids of messages whose short version is being made right now, so none is made twice.
     pub(super) judging: HashSet<String>,
+    /// Incoming messages waiting to share a call to Claude.
+    pub(super) summaries: std::sync::OnceLock<judge::batch::Queue>,
     /// Requests for permission that are waiting for his answer, or have just had it, by id.
     pub(super) permits: HashMap<String, Permit>,
     /// Ids of the lines a notification has been decided for, so each is decided once.

@@ -49,6 +49,7 @@ import AppKit
     @Published var pictureFiles: [String: String] = [:] // picture id → the file it was fetched into
     /// The message he picked to answer, by id, as the core keeps it: what he sends or says next answers it.
     var picked: String? { view.composer.picked }
+    @Published var endingAgents = Set<String>()
     /// Something he must be told, and how to take it. It goes by itself after a few seconds; a tap takes it away
     /// sooner, and does its action.
     @Published var notice: Notice? {
@@ -344,11 +345,6 @@ import AppKit
     /// Open or close the live panel: the core keeps what it shows only while it is open.
     func showLive(_ open: Bool) {
         desk.showLive(open: open)
-        refresh()
-    }
-    /// A team he has just made: the desk already shows it, empty, until its first agent comes.
-    func openMade() {
-        desk.pick(message: nil)
         refresh()
     }
 

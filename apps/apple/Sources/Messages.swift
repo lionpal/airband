@@ -361,7 +361,7 @@ private struct QueuedMessage: View {
         HStack(spacing: 5) {
             switch actions.action(m.id) {
             case .sendNow:
-                Sending().frame(minHeight: 36)
+                Sending().frame(minHeight: 36).accessibilityIdentifier("sending-now")
             case .takeBack:
                 Text("taking back").foregroundStyle(Palette.quiet).frame(minHeight: 36)
             case nil:
@@ -436,8 +436,6 @@ struct Mine: View, Equatable {
                     }
                     .lineLimit(1)
                     .frame(minHeight: 26).contentShape(Rectangle())
-                    // with "waiting its turn" under it, the two sit close: the line below takes the gap
-                    .padding(.bottom, m.queued ? -4 : 0)
                 }
                 .buttonStyle(.plain).accessibilityLabel("To \(m.reader.map { LineHead.spoken($0, model) } ?? m.to.joined(separator: ", ")). Show only this agent.")
             }

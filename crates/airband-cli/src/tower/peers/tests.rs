@@ -712,6 +712,34 @@ async fn pending_deliveries_do_not_wake_their_own_subscriptions() {
     assert!(app.peers.look(|st| st.turns.contains_key("a2")));
 }
 
+#[tokio::test]
+async fn a_queued_phone_message_goes_before_peer_replies_when_a_turn_is_stopped() {
+    let (app, ways) = tower("peer-after-phone");
+    agent(&app, "a1", "/w/shop");
+    {
+        let mut inner = app.change();
+        let s = inner.session("a1").unwrap();
+        s.agent.deliver = Some(Deliver::Held);
+        s.waiting = true;
+        s.queue.push(crate::tower::Queued { line: "phone".into(), words: "please check".into() });
+    }
+    let reply = Pending {
+        agent: "a1".into(), words: "reply".into(), line: "peer".into(),
+        turn: Turn::back(1, "thread"), task: None, reply_from: None,
+    };
+    assert!(matches!(hand(&app, reply).await, Handed::Queued));
+    turn_ended(&app, "a1", TurnEnd::Stopped { failed: false });
+    assert_eq!(app.peers.look(|st| st.waiting.len()), 1);
+    assert!(crate::lock::held(&ways.0).is_empty());
+    crate::tower::held::flush(&app, "a1").await;
+    assert_eq!(*crate::lock::held(&ways.0), [("a1".to_string(), "please check".to_string())]);
+    app.change().session("a1").unwrap().waiting = true;
+    turn_ended(&app, "a1", TurnEnd::Said("checked".into()));
+    until(|| crate::lock::held(&ways.0).len() == 2).await;
+    assert_eq!(crate::lock::held(&ways.0)[1].1, "reply");
+    assert!(app.peers.look(|st| st.waiting.is_empty()));
+}
+
 /// A task that ended between two of the asking computer's follows is answered at once when it follows again,
 /// not after a whole hold: else the answer reaches the agent that asked only a hold later.
 #[tokio::test(flavor = "multi_thread")]

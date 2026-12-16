@@ -42,9 +42,8 @@ struct NewAgentSheet: View {
     /// What he changed is kept as his default for new chats of this tool, as he starts it: on until he unticks it.
     @State private var keepAsDefault = true
     @State private var starting = false
-    /// Started: the team it was started in, by room id, and every agent there was before, by id. The card
-    /// stays, starting, until the new one shows up, and then opens its chat.
-    @State private var waiting: (room: String, computer: String, before: Set<String>)?
+    @State private var attempt: UUID?
+    @State private var checking = false
     @State private var wrong: String?
 
     /// Where the agent is to work.
@@ -147,10 +146,11 @@ struct NewAgentSheet: View {
                     Section { Text(wrong).foregroundStyle(.red).listRowBackground(Palette.card) }
                 }
             }
+            .disabled(starting)
             .formStyle(.grouped).scrollContentBackground(.hidden).background(Palette.ground.ignoresSafeArea())
             .safeAreaInset(edge: .bottom, spacing: 0) { startButton }
             .navigationTitle(helper ? "New agent" : "New chat").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.foregroundStyle(Palette.soft) } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(starting ? "Close" : "Cancel") { attempt = nil; dismiss() }.foregroundStyle(Palette.soft) } }
             #if os(iOS)
             .toolbarBackground(Palette.ground, for: .navigationBar)
             #endif
@@ -161,7 +161,18 @@ struct NewAgentSheet: View {
         .onAppear(perform: fill)
         // the computers and tools can become known after the card opens: filled then, as on opening
         .onChange(of: model.view.stations) { _, _ in if computer.isEmpty { fill() } }
-        .onChange(of: model.view.rooms) { _, _ in arrived() }
+        .onDisappear { attempt = nil }
+        .task(id: attempt) {
+            // Count from the tap, even when the computer has yet to answer the folder request.
+            guard let id = attempt else { return }
+            do {
+                try await Task.sleep(for: .seconds(5))
+                guard attempt == id else { return }
+                checking = true
+                try await Task.sleep(for: .seconds(10))
+            } catch { return }
+            finish(id, agent: nil, problem: nil)
+        }
         .onChange(of: model.view.tools) { _, _ in if helper && tool.isEmpty { tool = firstTool; loadSettings() } }
     }
 
@@ -202,7 +213,12 @@ struct NewAgentSheet: View {
                     .animation(.easeOut(duration: 0.15), value: ready)
             }
             .buttonStyle(.plain).disabled(!ready).accessibilityIdentifier("new-agent-start")
-            keepRow
+            if checking {
+                Text("Waiting for the chat to appear. You can close this screen without stopping the agent.")
+                    .font(.footnote).foregroundStyle(Palette.soft).multilineTextAlignment(.center)
+            } else {
+                keepRow.disabled(starting)
+            }
             // Agent Builder is a new session of his own coding tool: said under the button, and changed from there
             if helper && !customizing && !runsOn.isEmpty {
                 HStack(spacing: 6) {
@@ -534,9 +550,14 @@ struct NewAgentSheet: View {
                 model.ask("That was not saved as your default.", { try self.model.desk.setNewAgentDefault(harness: harness, setting: setting, value: value) }) { _, problem in if let problem { model.notice = .warning(problem) } }
             }
         }
+        let id = UUID()
+        attempt = id
         if helper {
             let (station, harness, settings) = (computer, tool, picks)
             model.ask("Agent Builder did not start.", { try self.model.desk.startNamedAgentChat(computer: station, tool: harness, settings: settings) }) { result, failed in
+                guard attempt == id else { return }
+                attempt = nil
+                checking = false
                 if let failed { (starting, wrong) = (false, failed); return }
                 let chat = result ?? nil
                 dismiss()
@@ -547,52 +568,26 @@ struct NewAgentSheet: View {
             return
         }
         guard let picked else { return }
-        let destination = computer
-        let before = Set(model.view.rooms.flatMap(\.members).map(\.id))
-        // looked for from the tap on: a computer slow to answer (Antigravity takes twenty seconds or more to open
-        // its session) lists the agent before the call returns, and its chat opens as soon as it is there
-        waiting = (room ?? "", destination, before)
-        if inTeam, let room {
-            model.startChat(in: room, on: destination, start: picked, settings: picks) { problem in
-                if let problem { (starting, wrong, waiting) = (false, problem, nil) } else { wait(in: room, on: destination, before) }
-            }
+        let folder = place.map { DeskCardFolder(path: $0.folder, shown: $0.shown, make: $0.make, name: teamCalled) }
+        model.startChat(in: room, folder: folder, on: computer, start: picked, settings: picks) { agent, problem in
+            finish(id, agent: agent, problem: problem)
+        }
+    }
+
+    /// Only the card that started this chat can open it. A late answer must leave his next chat alone.
+    private func finish(_ id: UUID, agent: String?, problem: String?) {
+        guard attempt == id else { return }
+        attempt = nil
+        checking = false
+        if let problem {
+            (starting, wrong) = (false, problem)
             return
         }
-        guard let place else { return }
-        model.newTeam(teamCalled, on: destination, folder: place.folder, make: place.make, start: picked, settings: picks) { made, problem in
-            if let made {
-                model.openMade()
-                wait(in: made, on: destination, before)
-            } else {
-                (starting, wrong, waiting) = (false, problem, nil)
-            }
+        if let agent {
+            model.look(agent: agent)
+        } else {
+            model.notice = .warning("The new chat isn’t confirmed yet. Check the agent list before starting another.")
         }
-    }
-
-    private func wait(in room: String, on computer: String, _ before: Set<String>) {
-        waiting = (room, computer, before)
-        arrived()
-        // started, but not shown here in time (another computer slow to list it): the card closes rather than
-        // spin; the agent is in the list when it comes
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(45))
-            guard let waiting, waiting.room == room else { return }
-            self.waiting = nil
-            dismiss()
-        }
-    }
-
-    /// The agent it started has shown up: its chat opens, and the card closes. Looked for in the team it was
-    /// started in, and else as any new agent on the computer it was started on: another computer can list it in
-    /// a team it already had for that folder, by another id.
-    private func arrived() {
-        guard let waiting else { return }
-        let new = { (m: DeskMember) in !waiting.before.contains(m.id) && (m.station ?? model.onlyComputer) == waiting.computer }
-        let inTeam = model.view.rooms.first(where: { $0.id == waiting.room })?.members.first(where: new)
-        let onComputer = model.view.rooms.flatMap(\.members).first(where: new)
-        guard let agent = inTeam ?? onComputer else { return }
-        self.waiting = nil
-        model.look(agent: agent.id)
         dismiss()
     }
 }

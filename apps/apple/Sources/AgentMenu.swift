@@ -168,10 +168,14 @@ struct EndSessionButton: View {
     @Binding var choice: EndSessionChoice?
 
     var body: some View {
-        if let mode = model.desk?.endMode(agent: id) {
+        if model.endingAgents.contains(id) {
+            Button {} label: { Label("Ending…", systemImage: "hourglass") }.disabled(true)
+        } else if let mode = model.desk?.endMode(agent: id) {
             Button(role: .destructive) {
                 choice = EndSessionChoice(id: id, name: name, mode: mode)
             } label: { Label("End", systemImage: "xmark.circle") }
+        } else if let why = model.desk?.endUnavailable(agent: id) {
+            Button { model.notice = .warning(why) } label: { Label("Why can’t I end this?", systemImage: "questionmark.circle") }
         }
     }
 }

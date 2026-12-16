@@ -150,8 +150,30 @@ fn end_mode(agent: &ChatAgent) -> Option<DeskEndMode> {
     }
 }
 
+fn end_unavailable(agent: &ChatAgent, online: bool) -> Option<String> {
+    if agent.archived {
+        None
+    } else if !online {
+        Some("Reconnect to this computer to check whether you can end this session.".into())
+    } else if agent.taking_over == Some(TakingOver::Taking) {
+        Some("Wait for Airband to finish taking over this session.".into())
+    } else if end_mode(agent).is_some() {
+        None
+    } else if agent.held {
+        Some("This computer isn’t offering End for this session.".into())
+    } else {
+        Some("Airband can’t end this session remotely. Close it in its original app or terminal. Archiving it here leaves it running.".into())
+    }
+}
+
 #[uniffi::export]
 impl Desk {
+    pub fn end_unavailable(&self, agent: String) -> Option<String> {
+        let state = self.shared.state.lock().unwrap();
+        let computer = state.with_agent(&agent)?;
+        end_unavailable(computer.agents.iter().find(|a| a.id == agent)?, computer.online)
+    }
+
     pub fn end_mode(&self, agent: String) -> Option<DeskEndMode> {
         let state = self.shared.state.lock().unwrap();
         let computer = state.with_agent(&agent).filter(|c| c.online)?;
@@ -257,6 +279,19 @@ mod tests {
     fn agent(id: &str, held: bool, taking_over: Option<TakingOver>) -> ChatAgent {
         ChatAgent { renames: false, settings: 0, archived: false, hidden: false, reports_to: None, defined_as: None, gives_back: false, id: id.into(), callsign: id.into(), badge: String::new(), group: String::new(), team: String::new(), room: String::new(), number: String::new(), named: false, with_team: false, number_kept: String::new(), harness: "h".into(), waiting: true, state: AgentState::Idle, subagents: 0, doing: None, held, terminal: true, ends: false, stops: None, model: None, effort: None, reaches: held, take_over: !held, commands: 0, tasks: Vec::new(), taking_over, team_key: None, folder_key: None, team_colour: None, active_at: None, numbered_at: None }
     }
+    #[test]
+    fn why_end_is_unavailable_depends_on_the_session_and_connection() {
+        let mut a = agent("a", false, None);
+        assert_eq!(end_unavailable(&a, true), None);
+        assert!(end_unavailable(&a, false).unwrap().contains("Reconnect"));
+        a.take_over = false;
+        assert!(end_unavailable(&a, true).unwrap().contains("leaves it running"));
+        a.taking_over = Some(TakingOver::Taking);
+        assert!(end_unavailable(&a, true).unwrap().contains("Wait"));
+        a.archived = true;
+        assert_eq!(end_unavailable(&a, false), None);
+    }
+
     #[test]
     fn ending_requires_a_supported_session_and_a_successful_takeover() {
         let mut a = agent("a", false, None);

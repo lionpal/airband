@@ -33,6 +33,7 @@ pub(in crate::tower) async fn judge_marked(app: &Arc<App>, ids: Vec<String>, at_
         let items: Vec<(String, Item)> = ids.into_iter().filter_map(|id| inner.log.iter().find(|e| e.id == id).map(|e| (id, Item { say: None, ..inner.item(e) }))).collect();
         items.into_iter().filter(|(id, _)| inner.judging.insert(id.clone())).map(|(id, item)| (Marked { app: app.clone(), id }, item)).collect()
     };
+    let at_once = if app.cfg().summarizer.kind == "claude" { at_once.max(batch::MAX) } else { at_once };
     let limit = Arc::new(tokio::sync::Semaphore::new(at_once.clamp(1, tokio::sync::Semaphore::MAX_PERMITS)));
     let mut tasks = tokio::task::JoinSet::new();
     for (mark, item) in marked {
@@ -64,7 +65,13 @@ pub(in crate::tower) const NOTICE_DEADLINE: Duration = Duration::from_secs(8);
 /// considered for a notification at once; the summary, when it comes, becomes the line's in all three, its
 /// notification replaced in place and quietly (`push::replace`). No summary at all leaves it as written.
 async fn judge_one(app: &Arc<App>, model: &dyn Model, cfg: &Config, id: &str, item: &Item) {
-    let summary = summarize_by(model, cfg, item);
+    let summary = async {
+        if !item.notice && cfg.summarizer.kind == "claude" {
+            batch::summarize(app, item).await
+        } else {
+            summarize_by(model, cfg, item).await
+        }
+    };
     tokio::pin!(summary);
     // a message between agents wakes nobody, so nothing waits on its summary but its own line
     let first = if app.push.any() && item.peer.is_none() { tokio::time::timeout(NOTICE_DEADLINE, summary.as_mut()).await.ok() } else { Some(summary.as_mut().await) };

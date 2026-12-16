@@ -276,6 +276,7 @@ impl Desk {
         }
         gone
     }
+
     /// Take back something he said that is still waiting its turn. Blocks: call it off the main thread.
     /// Words sent to several computers at once are taken back from each.
     pub fn unsend(&self, message_id: String) -> Result<(), RadioError> {

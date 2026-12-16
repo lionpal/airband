@@ -141,6 +141,10 @@ impl Screen for ComputerHost {
         self.shared.state.lock().unwrap().behind = seconds;
         self.shared.host.changed();
     }
+    fn launch_answer(&self, id: &str, reply: Result<&Reply, String>) {
+        self.shared.state.lock().unwrap().new_agents.answered(id, reply);
+        self.shared.moved.notify_all();
+    }
     fn outbox(&self, waiting: Vec<Outgoing>, note: Option<crate::Note>) {
         {
             let mut state = self.shared.state.lock().unwrap();

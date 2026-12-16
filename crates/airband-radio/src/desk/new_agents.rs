@@ -26,6 +26,51 @@ pub(crate) struct Held {
     asking_now: Vec<StationId>,
     /// The default he is being asked about before it is made.
     question: Option<Pending>,
+    /// Only while a New chat card waits for a launch sent through the outbox, by utterance id.
+    launches: HashMap<String, LaunchAnswer>,
+}
+
+enum LaunchAnswer {
+    Waiting,
+    Started(Option<String>),
+    Refused(String),
+}
+
+impl LaunchAnswer {
+    fn from_tower(effect: Option<&airband_core::radio::Effect>, say: &str) -> Self {
+        use airband_core::radio::Effect;
+        match effect {
+            Some(Effect::NotLaunched { .. }) => Self::Refused(say.to_string()),
+            Some(Effect::Launching(start)) => Self::Started(start.agent.clone()),
+            _ => Self::Started(None),
+        }
+    }
+
+    /// An id can arrive before the session is ready. Older towers give no id: only a single new
+    /// member of the requested team on this computer identifies its chat.
+    fn listed<'a>(&self, computer: &'a Computer, team: &str, before: &HashSet<String>) -> Option<&'a str> {
+        match self {
+            Self::Started(Some(id)) => computer.agents.iter().find(|a| a.id == *id).map(|a| a.id.as_str()),
+            Self::Started(None) => {
+                let mut new = computer.agents.iter().filter(|a| a.team == team && !before.contains(&a.id) && !a.archived && !a.hidden && a.reports_to.is_none());
+                let first = new.next()?;
+                new.next().is_none().then_some(first.id.as_str())
+            }
+            _ => None,
+        }
+    }
+}
+
+impl Held {
+    pub(super) fn answered(&mut self, id: &str, reply: Result<&Reply, String>) {
+        if let Some(answer) = self.launches.get_mut(id) {
+            *answer = match reply {
+                Err(why) => LaunchAnswer::Refused(why),
+                Ok(reply) if reply.undelivered.is_some() => LaunchAnswer::Refused(reply.say.clone()),
+                Ok(reply) => LaunchAnswer::from_tower(reply.effect.as_deref(), &reply.say),
+            };
+        }
+    }
 }
 
 /// A default waiting on his yes.
@@ -569,6 +614,54 @@ impl Desk {
     /// is its id from [`Desk::chat_starts`], and its computer switches that tool to it first when it is not the
     /// one in use. Nothing starts it as whichever is in use. Blocks: call it off the main thread.
     pub fn new_chat_on(&self, room: String, computer: Option<String>, tool: Option<String>, account: Option<String>, settings: HashMap<String, String>) -> Result<(), RadioError> {
+        let (radio, _, out) = self.chat_request(room, computer, tool, account, settings)?;
+        radio.queue_as(out, Carry::Nothing);
+        Ok(())
+    }
+
+    /// Start a chat from the card and return the agent once its computer lists it. Either the reply
+    /// or the roster can arrive first. The caller chooses whether to open it, since the card might
+    /// already have closed. Nothing means it could not be confirmed in time. Blocks.
+    pub fn start_chat_and_wait(&self, computer: String, room: Option<String>, folder: Option<DeskCardFolder>, start: DeskChatStart, settings: HashMap<String, String>) -> Result<Option<String>, RadioError> {
+        let began = std::time::Instant::now();
+        let station = StationId::new(computer.clone());
+        let before: HashSet<String> = {
+            let state = self.shared.state.lock().unwrap();
+            let here = state.computer(&station).ok_or_else(|| RadioError::gone("computer"))?;
+            here.agents.iter().map(|a| a.id.clone()).collect()
+        };
+        let (team, request, answer) = if let Some(folder) = folder {
+            let (radio, _) = self.station_of(Some(&station))?;
+            let ask = airband_core::radio::NewProject { name: folder.name, folder: folder.path, make: folder.make, tool: Some(start.tool), settings: picked(settings), account: start.account };
+            let made = match radio.start_in_folder(&ask) {
+                // With no reply the agent may still have started. Do not offer to start a second one.
+                Err(RadioError::Offline) => return Ok(None),
+                result => result?,
+            };
+            (made.id.into_string(), None, LaunchAnswer::from_tower(made.effect.as_deref(), &made.say))
+        } else {
+            let room = room.ok_or_else(|| RadioError::gone("team"))?;
+            let (radio, team, out) = self.chat_request(room, Some(computer), Some(start.tool), start.account, settings)?;
+            // Register before queuing: a reply can come back before queue_as returns.
+            self.shared.state.lock().unwrap().new_agents.launches.insert(out.id.clone(), LaunchAnswer::Waiting);
+            (team, Some(radio.queue_as(out, Carry::Nothing)), LaunchAnswer::Waiting)
+        };
+        let left = Duration::from_secs(15).saturating_sub(began.elapsed());
+        let mut state = self.shared.state.wait_for(&self.shared.moved, left, |s| {
+            let Some(here) = s.computer(&station) else { return false };
+            let got = request.as_ref().and_then(|id| s.new_agents.launches.get(id)).unwrap_or(&answer);
+            !matches!(got, LaunchAnswer::Refused(_)) && got.listed(here, &team, &before).is_none()
+        });
+        let got = request.and_then(|id| state.new_agents.launches.remove(&id)).unwrap_or(answer);
+        if let LaunchAnswer::Refused(reason) = got {
+            return Err(RadioError::Told { reason });
+        }
+        Ok(state.computer(&station).and_then(|here| got.listed(here, &team, &before)).map(str::to_owned))
+    }
+}
+
+impl Desk {
+    fn chat_request(&self, room: String, computer: Option<String>, tool: Option<String>, account: Option<String>, settings: HashMap<String, String>) -> Result<(Arc<Radio>, String, Outgoing), RadioError> {
         let state = self.shared.state.lock().unwrap();
         let destination = match computer {
             Some(id) => {
@@ -585,11 +678,13 @@ impl Desk {
             Some(tool) => format!("New {tool} chat in {name}"),
             None => format!("New chat in {name}"),
         };
-        let launch = airband_core::radio::Launch { team: airband_core::ids::TeamId::new(team), tool, model: None, effort: None, task: String::new(), settings: picked(settings), account: account.filter(|a| !a.is_empty()) };
-        radio.queue_as(Outgoing::of(shown).with_act(Some(&Act::Launch(launch))), Carry::Nothing);
-        Ok(())
+        let launch = airband_core::radio::Launch { team: airband_core::ids::TeamId::new(team.as_str()), tool, model: None, effort: None, task: String::new(), settings: picked(settings), account: account.filter(|a| !a.is_empty()) };
+        Ok((radio, team, Outgoing::of(shown).with_act(Some(&Act::Launch(launch)))))
     }
+}
 
+#[uniffi::export]
+impl Desk {
     /// Make a new team, or start another chat in one, as [`Desk::new_team_set`] does, as one of the computer's
     /// accounts (`account` as for [`Desk::new_chat_on`]). The computer starts its first agent as that account,
     /// switching its tool to it first when it is not the one in use; an older one starts it as the one in use.

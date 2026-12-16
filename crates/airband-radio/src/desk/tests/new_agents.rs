@@ -275,6 +275,117 @@ fn account_of(harness: &str, id: &str, label: &str, live: bool) -> airband_core:
     serde_json::from_value(serde_json::json!({ "id": id, "harness": harness, "label": label, "live": live })).unwrap()
 }
 
+fn chat_pick() -> super::super::new_agents::DeskChatStart {
+    super::super::new_agents::chat_starts(&tools(), &[account_of("tool", "work", "work", true)]).remove(0)
+}
+
+fn launched(agent: &str) -> Option<Box<airband_core::radio::Effect>> {
+    use airband_core::radio::{Effect, Launching};
+    Some(Box::new(Effect::Launching(Launching { agent: Some(agent.into()), team: "shop".into(), model: None, effort: None, task: false })))
+}
+
+fn shop_folder() -> super::super::new_agents::DeskCardFolder {
+    super::super::new_agents::DeskCardFolder { path: "/w/shop".into(), shown: "~/shop".into(), name: "shop".into(), make: false }
+}
+
+#[test]
+fn the_folder_reply_names_the_chat_even_when_two_agents_arrive_and_does_not_move_focus() {
+    let dir = temp("folder-chat");
+    let (computer, _) = tower("laptop");
+    let updated = Arc::downgrade(&computer);
+    computer.makes::<at::Project>(move |ask| {
+        assert_eq!(ask.account.as_deref(), Some("work"));
+        updated.upgrade().unwrap().answers::<at::Feed>(&Feed { station: "laptop".into(), roster: vec![entry("laptop-a1", "/w/shop"), entry("other", "/w/shop"), entry("mine", "/w/shop")], seq: 2, ..Feed::default() });
+        Ok(ProjectMade { say: String::new(), team: "shop".into(), id: airband_core::ids::TeamId::new("/w/shop"), effect: launched("mine") })
+    });
+    let desk = desk_with(&dir, vec![(link(1), computer.clone())]);
+    desk.set_links(vec![link(1)]);
+    page(&desk);
+    desk.look(None, Some("laptop-a1".into()));
+    let id = desk.start_chat_and_wait(station_id(&link(1)).to_string(), None, Some(shop_folder()), chat_pick(), HashMap::new()).unwrap();
+    assert_eq!(id.as_deref(), Some("mine"));
+    assert_eq!(desk.view().focus.agent.as_deref(), Some("laptop-a1"));
+    assert_eq!(computer.asked_on::<at::Project>(), 1);
+    desk.stop();
+}
+
+#[test]
+fn a_queued_chat_waits_for_the_agent_named_in_its_answer() {
+    use airband_core::radio::Outcome;
+    let dir = temp("queued-chat");
+    let (computer, _) = tower("laptop");
+    computer.answers::<at::Utterance>(&Outcome::Answered { reply: Reply { effect: launched("mine"), ..Reply::default() } });
+    let desk = desk_with(&dir, vec![(link(1), computer.clone())]);
+    desk.set_links(vec![link(1)]);
+    page(&desk);
+    let room = desk.view().rooms[0].id.clone();
+    thread::scope(|scope| {
+        let waiting = scope.spawn(|| desk.start_chat_and_wait(station_id(&link(1)).to_string(), Some(room), None, chat_pick(), HashMap::new()));
+        assert!(until(|| computer.asked_on::<at::Utterance>() == 1 && desk.shared.state.lock().unwrap().computers[0].radio.unsent().is_empty()));
+        computer.answers::<at::Feed>(&Feed { station: "laptop".into(), roster: vec![entry("other", "/w/shop")], seq: 2, ..Feed::default() });
+        assert!(until(|| desk.view().rooms[0].members[0].id == "other"));
+        assert!(!waiting.is_finished());
+        computer.answers::<at::Feed>(&Feed { station: "laptop".into(), roster: vec![entry("other", "/w/shop"), entry("mine", "/w/shop")], seq: 3, ..Feed::default() });
+        assert_eq!(waiting.join().unwrap().unwrap().as_deref(), Some("mine"));
+    });
+    assert_eq!(computer.asked_on::<at::Utterance>(), 1);
+    desk.stop();
+}
+
+#[test]
+fn the_feed_can_confirm_a_chat_already_visible_through_another_pairing() {
+    use airband_core::radio::{Outcome, Settled};
+    let dir = temp("chat-two-links");
+    let (first, _) = tower("first");
+    let (second, _) = tower("second");
+    second.answers::<at::Utterance>(&Outcome::Taken);
+    let desk = desk_with(&dir, vec![(link(1), first.clone()), (link(2), second.clone())]);
+    desk.set_links(vec![link(1), link(2)]);
+    let station = station_id(&link(2));
+    assert!(until(|| desk.view().rooms.len() == 2));
+    let room = room_id(&station, "/w/shop");
+    thread::scope(|scope| {
+        let waiting = scope.spawn(|| desk.start_chat_and_wait(station.to_string(), Some(room), None, chat_pick(), HashMap::new()));
+        assert!(until(|| second.asked_on::<at::Utterance>() > 0));
+        let radio = desk.shared.state.lock().unwrap().computer(&station).unwrap().radio.clone();
+        let id = radio.unsent()[0].id.clone();
+        let feed = Feed { roster: vec![entry("mine", "/w/shop")], seq: 2, ..Feed::default() };
+        first.answers::<at::Feed>(&feed);
+        second.answers::<at::Feed>(&feed);
+        assert!(until(|| desk.shared.state.lock().unwrap().computers.iter().all(|c| c.agents.iter().any(|a| a.id == "mine"))));
+        // The screen lists an agent only once. The answer on the other connection changes no room.
+        assert_eq!(desk.view().rooms.len(), 1);
+        let outcome = Outcome::Answered { reply: Reply { effect: launched("mine"), ..Reply::default() } };
+        second.answers::<at::Feed>(&Feed { answers: vec![Settled { id: id.as_str().into(), outcome }], ..feed });
+        assert_eq!(waiting.join().unwrap().unwrap().as_deref(), Some("mine"));
+    });
+    desk.stop();
+}
+
+#[test]
+fn a_refused_launch_returns_its_reason_and_an_old_tower_can_still_open_a_chat() {
+    use airband_core::radio::{Effect, NotLaunched};
+    let dir = temp("old-chat");
+    let (computer, _) = tower("laptop");
+    computer.first::<at::Project>(&ProjectMade { say: "Could not start.".into(), team: "shop".into(), id: airband_core::ids::TeamId::new("/w/shop"), effect: Some(Box::new(Effect::NotLaunched { why: NotLaunched::DidNotStart })) });
+    let desk = desk_with(&dir, vec![(link(1), computer.clone())]);
+    desk.set_links(vec![link(1)]);
+    page(&desk);
+    let start = || desk.start_chat_and_wait(station_id(&link(1)).to_string(), None, Some(shop_folder()), chat_pick(), HashMap::new());
+    assert!(matches!(start(), Err(RadioError::Told { reason }) if reason == "Could not start."));
+    computer.refuses::<at::Utterance>(409, &airband_core::radio::wire::Refusal::Told { reason: "No such team.".into() });
+    let room = desk.view().rooms[0].id.clone();
+    let answer = desk.start_chat_and_wait(station_id(&link(1)).to_string(), Some(room), None, chat_pick(), HashMap::new());
+    assert!(matches!(answer, Err(RadioError::Told { reason }) if reason.contains("No such team.")));
+    thread::scope(|scope| {
+        let waiting = scope.spawn(start);
+        assert!(until(|| computer.asked_on::<at::Project>() == 2));
+        computer.answers::<at::Feed>(&Feed { station: "laptop".into(), roster: vec![entry("other", "/w/other"), entry("mine", "/w/shop")], seq: 2, ..Feed::default() });
+        assert_eq!(waiting.join().unwrap().unwrap().as_deref(), Some("mine"));
+    });
+    desk.stop();
+}
+
 /// The New chat card lists a computer's accounts, grouped by tool in the catalogue's order with the one in use
 /// first. Installed tools without an active account are left out.
 #[test]
