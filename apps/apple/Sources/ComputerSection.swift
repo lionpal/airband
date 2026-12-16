@@ -87,6 +87,7 @@ private struct NameRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Icon")
+            .accessibilityValue(RadioModel.pictures.first { $0.picture == computer.picture }?.name ?? "")
             .accessibilityIdentifier("picture \(computer.id)")
             .popover(isPresented: $open) {
                 PictureGrid(chosen: computer.picture) { picture in

@@ -46,7 +46,9 @@ if [ "$1" = "--device" ]; then
   # by SDK, not by destination: this works on a Mac that has the iOS SDK but not the device platform download
   (cd apps/apple && xcodebuild -project Airband.xcodeproj -target Airband -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" AIRBAND_RUST_TARGET="$rust" $(coreai iphoneos) build)
 elif [ "$1" = "--mac" ]; then
-  (cd apps/apple && xcodebuild -project Airband.xcodeproj -target AirbandMac -configuration "${AIRBAND_MAC_CONFIGURATION:-Debug}" -sdk macosx ARCHS=arm64 CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" AIRBAND_RUST_TARGET="$rust" $(coreai macosx) build)
+  # no index store: with the listening package's C targets in a Debug build, Xcode 27.2 gives clang an index folder
+  # named "-I<path>" and the build stops; nothing here reads the index
+  (cd apps/apple && xcodebuild -project Airband.xcodeproj -target AirbandMac -configuration "${AIRBAND_MAC_CONFIGURATION:-Debug}" -sdk macosx ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO SYMROOT="$PWD/build" AIRBAND_RUST_TARGET="$rust" $(coreai macosx) build)
 elif [ "$1" = "--simulator" ]; then
   (cd apps/apple && xcodebuild -project Airband.xcodeproj -target Airband -configuration Debug -sdk iphonesimulator ARCHS=arm64 CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" AIRBAND_RUST_TARGET="$rust" build)
 fi
