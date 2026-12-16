@@ -166,7 +166,6 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
     }
 
     fun load() {
-        if (helper) return
         // with no computer picked there is nowhere to list folders from yet
         if (computer.isEmpty()) { recent = emptyList(); projects = ""; projectsShown = ""; loading = false; return }
         loading = true
@@ -178,7 +177,7 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
             recent = found?.folders ?: emptyList(); projects = found?.projects ?: ""; projectsShown = found?.projectsShown ?: ""
             // nowhere he has worked yet, and no team to join: a new folder in the projects folder, which he names
             val stillInTeam = team != null && place == null && computer == teamComputer
-            if (found != null && found.folders.isEmpty() && found.projects.isNotEmpty() && place == null && !stillInTeam) {
+            if (!helper && found != null && found.folders.isEmpty() && found.projects.isNotEmpty() && place == null && !stillInTeam) {
                 place = Place(found.projects, found.projectsShown, make = true); name = ""
             }
         }
@@ -196,7 +195,7 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
     }
     /// From where he opened it: the team's computer, else his only one; the tool he used last.
     fun fill() {
-        computer = teamComputer ?: (if (helper) view.mainComputer else null) ?: view.newAgent.computer ?: ""
+        computer = teamComputer ?: (if (helper) view.mainComputer ?: view.stations.firstOrNull()?.id else null) ?: view.newAgent.computer ?: ""
         tool = firstTool()
         load()
         loadSettings()
@@ -272,7 +271,8 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
         if (helper) {
             val on = computer
             val harness = tool
-            radio.fetch({ radio.desk.startNamedAgentChat(on, harness, chosen) }) { chat, problem ->
+            val folder = place?.folder
+            radio.fetch({ radio.desk.startNamedAgentChat(on, harness, folder, chosen) }) { chat, problem ->
                 if (problem != null) { starting = false; wrong = problem }
                 else {
                     close()
@@ -325,7 +325,12 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
         when (step) {
             null -> {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                    if (helper) Text("Agent Builder helps you hand off work that keeps going: a new session of your coding tool, with its permissions, on the computer below. Tell it what you'd like done; it suggests, checks it can work, and puts the new agent on a card for you to allow.", color = Palette.soft)
+                    if (helper) {
+                        Text("Agent Builder helps you hand off work that keeps going: a new session of your coding tool, with its permissions, on the computer below. Tell it what you'd like done; it suggests, checks it can work, and puts the new agent on a card for you to allow.", color = Palette.soft)
+                        FormGroup {
+                            CardRow("Folder", place?.shown, placeholder = "None (general)", loading = loading && place == null) { path.add(Step.Folder) }
+                        }
+                    }
                     // the computer and the coding tool are picked here, a tap each: cards two to a row, one chosen
                     Heading("Computer")
                     Tiles(view.stations.map { Choice(it.id, it.name, picture = it.picture) }, computer) { pick ->
@@ -393,10 +398,14 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
                 FormGroup {
                     var first = true
                     fun line() { first = false }
+                    if (helper) {
+                        FolderRow("None (general)", place == null) { place = null; name = ""; path.clear() }; line()
+                    }
                     if (team != null && computer == teamComputer) {
+                        if (!first) FormLine()
                         FolderRow(team.name, inTeam) { place = null; name = ""; path.clear() }; line()
                     }
-                    if (projects.isNotEmpty()) {
+                    if (!helper && projects.isNotEmpty()) {
                         if (!first) FormLine()
                         FolderRow("New folder in $projectsShown", place?.let(::inProjects) ?: false) { place = newInProjects; name = ""; path.clear() }; line()
                     }
@@ -413,7 +422,7 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
                 }
             }
             Step.Walk -> androidx.compose.runtime.key(computer) {
-                FolderWalk(radio, computer) { chosen ->
+                FolderWalk(radio, computer, allowNew = !helper) { chosen ->
                     place = chosen
                     // a folder that is there gives the team its name; a new one is named by him
                     name = chosen.name
@@ -467,13 +476,13 @@ private fun ColumnScope.Choices(all: List<Choice>, chosen: String, pick: (String
 
 /// A row that slides to its choices: what it is, and what is chosen.
 @Composable
-private fun CardRow(title: String, value: String?, loading: Boolean = false, tap: () -> Unit) {
+private fun CardRow(title: String, value: String?, placeholder: String = "Choose", loading: Boolean = false, tap: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = tap).padding(start = 18.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, color = Palette.ink, fontSize = 17.sp, maxLines = 1)
         Spacer(Modifier.width(12.dp))
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
             if (loading) CircularProgressIndicator(Modifier.size(16.dp), color = Palette.quiet, strokeWidth = 2.dp)
-            else Text(value ?: "Choose", color = if (value == null) Palette.quiet else Palette.soft, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.StartEllipsis)
+            else Text(value ?: placeholder, color = if (value == null) Palette.quiet else Palette.soft, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.StartEllipsis)
         }
         Icon(Icons.Filled.ChevronRight, null, tint = Palette.dim, modifier = Modifier.padding(start = 6.dp).size(20.dp))
     }
@@ -534,7 +543,7 @@ private fun FormLine() = HorizontalDivider(Modifier.padding(start = 18.dp), thic
 /// Walk a computer's folders to the one an agent should work in (NewAgent.swift `FolderWalk`). It starts at his home
 /// folder and goes up from there to the top of the disk, and into other disks.
 @Composable
-private fun ColumnScope.FolderWalk(radio: Radio, computer: String, use: (Place) -> Unit) {
+private fun ColumnScope.FolderWalk(radio: Radio, computer: String, allowNew: Boolean = true, use: (Place) -> Unit) {
     var here by remember { mutableStateOf<DeskFolders?>(null) }
     /// Each folder's own name by its path, as the listings it was inside gave it.
     val named = remember { mutableStateMapOf<String, String>() }
@@ -567,9 +576,11 @@ private fun ColumnScope.FolderWalk(radio: Radio, computer: String, use: (Place) 
                 }
             } else if (loading) Box(Modifier.fillMaxWidth().heightIn(min = 96.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(22.dp), color = Palette.quiet, strokeWidth = 2.dp) }
         }
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(14.dp)).background(Palette.card).clickable { makeNew = !makeNew }.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Make a new folder here", color = Palette.ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
-            Switch(makeNew, { makeNew = it }, colors = SwitchDefaults.colors(checkedTrackColor = Palette.signal, checkedThumbColor = Color.White, uncheckedTrackColor = Palette.raised, uncheckedThumbColor = Color.White, uncheckedBorderColor = Color.Transparent))
+        if (allowNew) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(14.dp)).background(Palette.card).clickable { makeNew = !makeNew }.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Make a new folder here", color = Palette.ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                Switch(makeNew, { makeNew = it }, colors = SwitchDefaults.colors(checkedTrackColor = Palette.signal, checkedThumbColor = Color.White, uncheckedTrackColor = Palette.raised, uncheckedThumbColor = Color.White, uncheckedBorderColor = Color.Transparent))
+            }
         }
         wrong?.let { Text(it, color = Red, fontSize = 14.sp) }
     }

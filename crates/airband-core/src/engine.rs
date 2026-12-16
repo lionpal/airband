@@ -499,6 +499,10 @@ pub struct NewAgent {
     /// for their usual. A new session of that tool on that computer, like any other agent airband starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool: Option<String>,
+    /// The folder the agent works in (and where Agent Builder runs), when the user picked one; nothing to run in
+    /// the memory folder as before. A tower from before it starts in the memory folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     /// The settings the user changed for it (model, effort, permissions), by id; nothing for their defaults. A
     /// tower from before these two starts the chat on the user's usual tool and defaults.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]

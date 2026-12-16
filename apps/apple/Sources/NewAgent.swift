@@ -90,6 +90,13 @@ struct NewAgentSheet: View {
                         Text("Agent Builder helps you hand off work that keeps going. Tell it what you'd like done; it suggests, checks it can work, and puts the new agent on a card for you to allow.")
                             .listRowBackground(Palette.card)
                     }
+                    Section {
+                        link(.folder, "Folder", value: place?.shown, placeholder: "None (general)", id: "new-agent-folder", loading: loading && place == nil)
+                    } header: {
+                        if model.view.stations.count > 1, let host = model.view.stations.first(where: { $0.id == computer })?.name {
+                            Text("On \(host)")
+                        }
+                    }
                 }
                 if !helper {
                     tiles("Computer", id: "new-agent-computers") {
@@ -123,7 +130,7 @@ struct NewAgentSheet: View {
                     if helper { link(.computer, "Computer", value: model.view.stations.first { $0.id == computer }?.name, id: "new-agent-computer") }
                     if helper, !tools.isEmpty { link(.tool, "Coding agent", value: tools.first { $0.id == tool }?.name, id: "new-agent-tool") }
                     if !helper { link(.folder, "Folder", value: folderShown, id: "new-agent-folder", loading: loading && place == nil && !inTeam) }
-                    if let place, !place.team {
+                    if !helper, let place, !place.team {
                         HStack {
                             Text("Team")
                             TextField("Name", text: $name).multilineTextAlignment(.trailing).foregroundStyle(Palette.soft)
@@ -184,12 +191,12 @@ struct NewAgentSheet: View {
     }
 
     /// A row that slides to its choices: what it is, and what is chosen.
-    private func link(_ step: Step, _ title: String, value: String?, id: String, loading: Bool = false) -> some View {
+    private func link(_ step: Step, _ title: String, value: String?, placeholder: String = "Choose", id: String, loading: Bool = false) -> some View {
         NavigationLink(value: step) {
             HStack {
                 Text(title).foregroundStyle(Palette.ink)
                 Spacer(minLength: 12)
-                if loading { ProgressView().controlSize(.small) } else { Text(value ?? "Choose").foregroundStyle(value == nil ? Palette.quiet : Palette.soft).lineLimit(1).truncationMode(.head) }
+                if loading { ProgressView().controlSize(.small) } else { Text(value ?? placeholder).foregroundStyle(value == nil ? Palette.quiet : Palette.soft).lineLimit(1).truncationMode(.head) }
             }
         }
         .listRowBackground(Palette.card)
@@ -274,7 +281,7 @@ struct NewAgentSheet: View {
         case .folder:
             folders
         case .walk:
-            FolderWalk(computer: computer) { chosen in
+            FolderWalk(computer: computer, allowNew: !helper) { chosen in
                 place = chosen
                 // a folder that is there gives the team its name; a new one is named by him
                 name = chosen.name
@@ -417,10 +424,13 @@ struct NewAgentSheet: View {
     private var folders: some View {
         Form {
             Section {
+                if helper {
+                    folderRow("None (general)", chosen: place == nil) { (place, name) = (nil, "") }
+                }
                 if let team, teamOnComputer {
                     folderRow(team.name, chosen: inTeam) { (place, name) = (nil, "") }
                 }
-                if !projects.isEmpty {
+                if !helper, !projects.isEmpty {
                     folderRow("New folder in \(projectsShown)", chosen: place.map(inProjects) ?? false) { (place, name) = (newInProjects, "") }
                 }
                 ForEach(recent.prefix(Self.recentShown), id: \.folder) { r in
@@ -465,7 +475,7 @@ struct NewAgentSheet: View {
 
     /// From where he opened it: the team's computer, else his only one; the tool he used last.
     private func fill() {
-        if computer.isEmpty { computer = teamComputer ?? (helper ? model.view.mainComputer : nil) ?? model.onlyComputer ?? "" }
+        if computer.isEmpty { computer = teamComputer ?? (helper ? (model.view.mainComputer ?? model.view.stations.first?.id) : nil) ?? model.onlyComputer ?? "" }
         if helper {
             if tool.isEmpty { tool = firstTool }
             loadSettings()
@@ -481,16 +491,16 @@ struct NewAgentSheet: View {
             tool = ""
             settings = []
             settingsReady = false
-            guard !computer.isEmpty else { return }
-            let asked = computer
-            model.ask("Could not load coding agents.", { try self.model.desk.computerTools(computer: asked) }) { found, failed in
-                guard computer == asked else { return }
-                available = found ?? []
-                wrong = failed ?? (available.isEmpty ? "This computer has no coding agents available." : nil)
-                tool = [lastTool, model.onlyTool?.id].compactMap { $0 }.first { id in available.contains { $0.id == id } } ?? available.first?.id ?? ""
-                loadSettings()
+            if !computer.isEmpty {
+                let asked = computer
+                model.ask("Could not load coding agents.", { try self.model.desk.computerTools(computer: asked) }) { found, failed in
+                    guard computer == asked else { return }
+                    available = found ?? []
+                    wrong = failed ?? (available.isEmpty ? "This computer has no coding agents available." : nil)
+                    tool = [lastTool, model.onlyTool?.id].compactMap { $0 }.first { id in available.contains { $0.id == id } } ?? available.first?.id ?? ""
+                    loadSettings()
+                }
             }
-            return
         }
         // with no computer picked there is nowhere to list folders from yet
         guard !computer.isEmpty else { (recent, projects, projectsShown, loading) = ([], "", "", false); return }
@@ -502,7 +512,7 @@ struct NewAgentSheet: View {
             // folders that cannot be read leave only the team's own and walking to one
             (recent, projects, projectsShown) = found.map { ($0.folders, $0.projects, $0.projectsShown) } ?? ([], "", "")
             // nowhere he has worked yet, and no team to join: a new folder in the projects folder, which he names
-            if let found, found.folders.isEmpty, !found.projects.isEmpty, place == nil, !inTeam { (place, name) = (newInProjects, "") }
+            if !helper, let found, found.folders.isEmpty, !found.projects.isEmpty, place == nil, !inTeam { (place, name) = (newInProjects, "") }
             #if DEBUG
             // development only: `-airband.devNewAgent pick` chooses the first folder, `walk` opens the walk to
             // another, `start` chooses the first and starts an agent there. For a screenshot.
@@ -553,8 +563,8 @@ struct NewAgentSheet: View {
         let id = UUID()
         attempt = id
         if helper {
-            let (station, harness, settings) = (computer, tool, picks)
-            model.ask("Agent Builder did not start.", { try self.model.desk.startNamedAgentChat(computer: station, tool: harness, settings: settings) }) { result, failed in
+            let (station, harness, folder, settings) = (computer, tool, place?.folder, picks)
+            model.ask("Agent Builder did not start.", { try self.model.desk.startNamedAgentChat(computer: station, tool: harness, folder: folder, settings: settings) }) { result, failed in
                 guard attempt == id else { return }
                 attempt = nil
                 checking = false
@@ -597,6 +607,7 @@ struct NewAgentSheet: View {
 struct FolderWalk: View {
     @EnvironmentObject var model: RadioModel
     let computer: String
+    var allowNew = true
     let use: (NewAgentSheet.Place) -> Void
     @State private var here: DeskFolders?
     /// Each folder's own name by its path, as the listings it was inside gave it.
@@ -627,8 +638,10 @@ struct FolderWalk: View {
                     }
                 }
                 .background(Palette.card, in: RoundedRectangle(cornerRadius: 14)).clipShape(RoundedRectangle(cornerRadius: 14))
-                Toggle("Make a new folder here", isOn: $makeNew).font(.system(size: 16)).foregroundStyle(Palette.ink).tint(Palette.signal)
-                    .padding(.horizontal, 14).frame(minHeight: 52).background(Palette.card, in: RoundedRectangle(cornerRadius: 14))
+                if allowNew {
+                    Toggle("Make a new folder here", isOn: $makeNew).font(.system(size: 16)).foregroundStyle(Palette.ink).tint(Palette.signal)
+                        .padding(.horizontal, 14).frame(minHeight: 52).background(Palette.card, in: RoundedRectangle(cornerRadius: 14))
+                }
                 if let wrong { Text(wrong).font(.system(size: 14)).foregroundStyle(.red) }
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 20)

@@ -298,12 +298,14 @@ impl Desk {
     }
 
     /// New agent on his Agents page: a new session of the coding tool shown (his usual, unless he changed it, with
-    /// the settings he changed), called Agent Builder, that helps him set up an agent. Its session, to open, once
-    /// the computer has it on its roster; nothing from a computer that does not say which it is. Blocks.
-    pub fn start_named_agent_chat(&self, computer: Option<String>, tool: String, settings: HashMap<String, String>) -> Result<Option<String>, RadioError> {
+    /// the settings he changed), in the folder he picked (or the memory folder when he picked none), called Agent
+    /// Builder, that helps him set up an agent. Its session, to open, once the computer has it on its roster; nothing
+    /// from a computer that does not say which it is. Blocks.
+    pub fn start_named_agent_chat(&self, computer: Option<String>, tool: String, folder: Option<String>, settings: HashMap<String, String>) -> Result<Option<String>, RadioError> {
         let (radio, station) = self.station_of(computer.map(StationId::new).as_ref())?;
         let settings = settings.into_iter().map(|(id, value)| (id, Some(value).filter(|v| !v.is_empty()))).collect();
-        let ask = airband_core::engine::NewAgent { tool: Some(tool).filter(|t| !t.is_empty()), settings, ..Default::default() };
+        let folder = folder.map(|f| f.trim().to_string()).filter(|f| !f.is_empty());
+        let ask = airband_core::engine::NewAgent { tool: Some(tool).filter(|t| !t.is_empty()), folder, settings, ..Default::default() };
         self.builder_chat(radio, station, ask)
     }
 

@@ -84,14 +84,22 @@ pub(in crate::tower) fn paused_as(body: &str, paused: bool) -> Result<String, St
 /// What the agent that helps the user hand off work is told first: airband's own, the same everywhere.
 const BUILDER: &str = include_str!("builder.md");
 
-/// He tapped New agent: a chat starts in the memory folder, a new session of his usual coding tool on his defaults
-/// (or the tool and settings he changed them to), with an agent told how to help him hand off one piece of
-/// ongoing work, and what he said, if anything. Nothing else of his coding tool is touched.
+/// He tapped New agent: a chat starts in the folder he picked (or the memory folder when he picked none), a new
+/// session of his usual coding tool on his defaults (or the tool and settings he changed them to), with an agent
+/// told how to help him hand off one piece of ongoing work, and what he said, if anything. Nothing else of his
+/// coding tool is touched.
 pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engine::NewAgent) -> airband_core::radio::Reply {
-    let folder = app.engine.dir();
-    if let Err(e) = airband_io::files::make_folder(&folder) {
+    let memory = app.engine.dir();
+    if let Err(e) = airband_io::files::make_folder(&memory) {
         return airband_core::radio::Reply { say: format!("The memory folder could not be made: {}", airband_core::prose::clip(&e.to_string(), 80)), ..Default::default() };
     }
+    let chosen = match ask.folder.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(f) => match super::agents::folder_of(app, Some(f)) {
+            Ok(path) => Some(path),
+            Err(say) => return airband_core::radio::Reply { say, ..Default::default() },
+        },
+        None => None,
+    };
     let said = ask.said.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let changing = match ask.change.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(name) => {
@@ -104,15 +112,25 @@ pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engin
     };
     let from = ask.from.as_deref().and_then(|id| conversation(app, id));
     tick(app).await;
-    let known = what_they_have(app, &folder);
+    let known = match chosen.as_deref() {
+        Some(cwd) => in_folder_context(app, &memory, cwd),
+        None => what_they_have(app, &memory),
+    };
+    let opening = if chosen.is_some() { OPENING_IN_FOLDER } else { OPENING };
     let task = match (changing, from, said) {
         (Some(change), _, Some(said)) => format!("{BUILDER}{change}\nThe user said: {said}"),
         (Some(change), _, None) => format!("{BUILDER}{change}"),
         (None, Some((name, project, lines)), _) => format!("{BUILDER}{known}{FROM_CHAT}\n\nThe project: {project}.\n\nThe conversation with {name}, its latest part:\n\n{lines}"),
         (None, None, Some(said)) => format!("{BUILDER}{known}\nThe user said: {said}"),
-        (None, None, None) => format!("{BUILDER}{known}{OPENING}"),
+        (None, None, None) => format!("{BUILDER}{known}{opening}"),
     };
-    let place = crate::tower::teams::Place { name: AGENTS_TEAM.into(), folder: folder.to_string_lossy().into_owned() };
+    let place = match chosen {
+        Some(cwd) => {
+            let team = app.read().folder_called(&cwd).0.unwrap_or_else(|| AGENTS_TEAM.into());
+            crate::tower::teams::Place { name: team, folder: cwd }
+        }
+        None => crate::tower::teams::Place { name: AGENTS_TEAM.into(), folder: memory.to_string_lossy().into_owned() },
+    };
     let idea = crate::tower::launch::Idea { tool: ask.tool.clone(), settings: ask.settings.clone(), project: Some(place.clone()), task, ..Default::default() };
     let shown = said.unwrap_or(if ask.change.is_some() {
         "Change an agent"
@@ -140,6 +158,25 @@ const OPENING: &str = "\nThe user has not said anything yet. Look briefly at wha
 like taken off their hands, as three or four choices of a few words each (ask_user, with a choice of their own words): ongoing work \
 in their projects where an agent would help, and things outside code that their tools can reach, such as their email, calendar or \
 an account they run. Not every agent is for a project. Nothing else in that message.";
+
+/// What Agent Builder is told when he tapped New agent with a folder already picked and said nothing yet.
+const OPENING_IN_FOLDER: &str = "\nThe user has not said anything yet and chose this folder for the new agent. Look briefly at this folder \
+and what you can reach, then open by asking what ongoing work here they'd like taken off their hands, as three or four choices of a few \
+words each (ask_user, with a choice of their own words). Nothing else in that message.";
+
+/// The folder he picked for Agent Builder to run in, the memory folder where its agent file goes, and the agents he
+/// already has.
+fn in_folder_context(app: &Arc<App>, memory: &std::path::Path, cwd: &str) -> String {
+    let shown = app.read().disk.shown(std::path::Path::new(cwd));
+    let agents: Vec<String> = app.engine.with(|k| k.listed.iter().map(|a| {
+        let under = a.reports_to.as_deref().map(|lead| format!(", works for {lead}")).unwrap_or_default();
+        format!("- {}{under}: {}", a.name, a.purpose.as_deref().unwrap_or("no purpose written"))
+    }).collect());
+    let agents = if agents.is_empty() { "- none yet".to_string() } else { agents.join("\n") };
+    format!("\nThe user chose the folder {shown} ({cwd}) for this agent to operate in. Set `folder = {cwd:?}` in the agent's file \
+under airband's memory folder ({}).\n\
+Agents they already have (don't make one that does the same work; offer to give it to that one instead):\n{agents}\n", memory.display())
+}
 
 /// The user's projects (the folders their coding tools have worked in, newest first) and the agents they already
 /// have, for Agent Builder: it asks what the agent is for rather than guessing from where it runs, and gives work

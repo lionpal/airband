@@ -703,6 +703,24 @@ async fn new_agent_starts_a_chat_that_helps_him_hand_off_work_or_says_why_not() 
     // Change on a card that names an agent no longer there says so
     let reply = phone::new_agent(&app, airband_core::engine::NewAgent { said: None, change: Some("gone".into()), ..Default::default() }).await;
     assert!(reply.say.contains("no agent called gone"), "{}", reply.say);
+    // A chosen folder that does not exist on this computer is refused before launching
+    let missing = app.engine.dir().join("missing-builder-folder").to_string_lossy().into_owned();
+    let reply = phone::new_agent(&app, airband_core::engine::NewAgent { folder: Some(missing), ..Default::default() }).await;
+    assert!(reply.say.contains("not on this computer"), "{}", reply.say);
+}
+
+/// New agent with a folder picked runs Agent Builder in that folder and tells it where to put the agent's file.
+#[cfg(unix)]
+#[tokio::test]
+async fn new_agent_with_chosen_folder_runs_there_and_names_it() {
+    let (app, _) = tower("builder-folder", serde_json::json!({
+        "launcher": "helper",
+        "launchers": { "helper": { "harness": "test", "argv": ["sh", "-c", "case \"$1\" in *'chose the folder'*'picked-project'*'chose this folder for the new agent'*) exit 0;; *) exit 1;; esac", "sh", "{task}"] } }
+    }));
+    let project = std::env::temp_dir().join(format!("airband-picked-project-{}", config::random_hex(4)));
+    airband_io::files::make_folder(&project).unwrap();
+    let reply = phone::new_agent(&app, airband_core::engine::NewAgent { folder: Some(project.to_string_lossy().into_owned()), ..Default::default() }).await;
+    assert!(matches!(reply.effect.as_deref(), Some(airband_core::radio::Effect::Launching(_))), "{}", reply.say);
 }
 
 /// The launcher gets the creation instructions. The user's feed keeps only their brief.

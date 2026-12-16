@@ -237,6 +237,7 @@ fn starting_airband_uses_the_reviewed_settings_and_names_the_new_chat() {
     computer.makes::<at::NewAgent>(move |ask| {
         updated.upgrade().unwrap().answers::<at::Feed>(&Feed { station: "laptop".into(), roster: vec![entry("builder", "agents")], seq: 2, ..Feed::default() });
         assert_eq!(ask.tool.as_deref(), Some("tool"));
+        assert_eq!(ask.folder.as_deref(), Some("/w/shop"));
         assert_eq!(ask.settings["mode"].as_deref(), Some("ask"));
         Ok(Reply {
             effect: Some(Box::new(Effect::Launching(Launching { agent: Some("builder".into()), team: "agents".into(), model: None, effort: None, task: true }))),
@@ -246,7 +247,7 @@ fn starting_airband_uses_the_reviewed_settings_and_names_the_new_chat() {
     let desk = desk_with(&dir, vec![(link(1), computer)]);
     desk.set_links(vec![link(1)]);
     page(&desk);
-    assert_eq!(desk.start_named_agent_chat(None, "tool".into(), HashMap::from([("mode".into(), "ask".into())])).unwrap().as_deref(), Some("builder"));
+    assert_eq!(desk.start_named_agent_chat(None, "tool".into(), Some("/w/shop".into()), HashMap::from([("mode".into(), "ask".into())])).unwrap().as_deref(), Some("builder"));
     desk.stop();
 }
 
