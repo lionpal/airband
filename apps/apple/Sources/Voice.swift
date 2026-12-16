@@ -55,7 +55,7 @@ final class Voice: NSObject, @unchecked Sendable {
         set {
             recLock.lock()
             guard carConnected != newValue else { recLock.unlock(); return }
-            carEpoch &+= 1
+            micEpoch &+= 1
             carConnected = newValue
             carVoiceVisible = false
             recLock.broadcast()
@@ -76,18 +76,17 @@ final class Voice: NSObject, @unchecked Sendable {
     // never block the main thread on that switch.
     private var carConnected = false
     private var carVoiceVisible = false
-    // The audio queue may be waiting for the first buffer when he ends the take.
-    // A later screen, even on the same car, cannot authorize that old retry.
-    private var carEpoch = 0
-    private func cancelCarStart() {
+    // A stop, interruption or CarPlay transition cancels any pending microphone retry.
+    private var micEpoch = 0
+    private func cancelMicStart() {
         recLock.lock()
-        carEpoch &+= 1
+        micEpoch &+= 1
         recLock.broadcast()
         recLock.unlock()
     }
     func carVoiceShown(_ shown: Bool) {
         recLock.lock()
-        if carVoiceVisible && !shown { carEpoch &+= 1 }
+        if carVoiceVisible && !shown { micEpoch &+= 1 }
         carVoiceVisible = shown
         recLock.broadcast()
         recLock.unlock()
@@ -182,7 +181,7 @@ final class Voice: NSObject, @unchecked Sendable {
     }
 
     func goOffDuty() {
-        cancelCarStart()
+        cancelMicStart()
         audio.async {
             self.narration?.end()
             self.narration = nil
@@ -367,7 +366,7 @@ final class Voice: NSObject, @unchecked Sendable {
         guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt, let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         switch type {
         case .began:
-            cancelCarStart()
+            cancelMicStart()
             // a phone call or Siri took the audio: the microphone stops capturing, and what it caught stays for
             // the core to read, so his words up to here are kept; what was playing stops
             audio.async {
@@ -740,7 +739,7 @@ final class Voice: NSObject, @unchecked Sendable {
 
     /// He tapped again: stop capturing. What was captured stays until the core has read it all.
     func closeMic() {
-        cancelCarStart()
+        cancelMicStart()
         audio.async { self.halt() }
     }
 
@@ -757,17 +756,17 @@ final class Voice: NSObject, @unchecked Sendable {
         // Wait off the audio queue. A disconnect must not open a different microphone.
         recLock.lock()
         let fromCar = carConnected
-        let epoch = carEpoch
+        let epoch = micEpoch
         let until = Date().addingTimeInterval(2)
-        while carConnected && carEpoch == epoch && !carVoiceVisible {
+        while carConnected && micEpoch == epoch && !carVoiceVisible {
             if !recLock.wait(until: until) { break }
         }
-        let ready = !fromCar || (carConnected && carEpoch == epoch && carVoiceVisible)
+        let ready = !fromCar || (carConnected && micEpoch == epoch && carVoiceVisible)
         recLock.unlock()
         guard ready else { failed("the CarPlay voice screen is unavailable"); return false }
         return audio.sync {
             recLock.lock()
-            guard !interruption, carConnected == fromCar, !carConnected || (carEpoch == epoch && carVoiceVisible) else { recLock.unlock(); return false }
+            guard !interruption, carConnected == fromCar, !carConnected || (micEpoch == epoch && carVoiceVisible) else { recLock.unlock(); return false }
             let mine = held
             held = false
             recLock.unlock()
@@ -784,11 +783,15 @@ final class Voice: NSObject, @unchecked Sendable {
     private func canRecordInCar(_ epoch: Int) -> Bool {
         recLock.lock()
         defer { recLock.unlock() }
-        return carConnected && carVoiceVisible && carEpoch == epoch
+        return carConnected && carVoiceVisible && micEpoch == epoch
     }
 
     private func start(handsFree: Bool, pressed: DispatchTime, his: Bool, carTake: Int? = nil) -> Bool {
-        recLock.lock(); startingMic = true; lastFailure = nil; recLock.unlock()
+        recLock.lock()
+        startingMic = true
+        lastFailure = nil
+        let epochAtStart = micEpoch
+        recLock.unlock()
         let opened: Bool
         if let epoch = carTake {
             #if os(iOS)
@@ -797,19 +800,29 @@ final class Voice: NSObject, @unchecked Sendable {
             }, phoneOffered: {
                 session.availableInputs?.contains(where: { $0.portType == .builtInMic }) == true
             }, capture: { mic in
-                startCapture(handsFree: handsFree, pressed: pressed, his: his, carInput: (mic, epoch))
+                startCapture(handsFree: handsFree, pressed: pressed, his: his, carInput: (mic, epoch)) == .opened
             })
             if !opened { releasePhoneInput() }
             #else
             opened = false
             #endif
         } else {
-            opened = startCapture(handsFree: handsFree, pressed: pressed, his: his)
+            #if os(iOS)
+            opened = MicrophoneStart.onPhone(allowed: {
+                recLock.lock()
+                defer { recLock.unlock() }
+                return micEpoch == epochAtStart && !carConnected && !interruption
+            }, rebuild: freshEngine) {
+                startCapture(handsFree: handsFree, pressed: pressed, his: his)
+            }
+            #else
+            opened = startCapture(handsFree: handsFree, pressed: pressed, his: his) == .opened
+            #endif
         }
         // Only a final failure of this take belongs on a microphone warning.
         recLock.lock()
         startingMic = false
-        if opened || (carTake != nil && carTake != carEpoch) { lastFailure = nil }
+        if opened || (carTake ?? epochAtStart) != micEpoch { lastFailure = nil }
         recLock.unlock()
         if !opened { set(.idle) }
         return opened
@@ -831,7 +844,7 @@ final class Voice: NSObject, @unchecked Sendable {
 
     private enum CaptureError: Error { case noInput, cancelled, routeChanged }
 
-    private func startCapture(handsFree: Bool, pressed: DispatchTime, his: Bool, carInput: (mic: CarMicrophone, epoch: Int)? = nil) -> Bool {
+    private func startCapture(handsFree: Bool, pressed: DispatchTime, his: Bool, carInput: (mic: CarMicrophone, epoch: Int)? = nil) -> MicrophoneStart {
         halt()
         narration?.end()
         stopPlayback()
@@ -840,10 +853,10 @@ final class Voice: NSObject, @unchecked Sendable {
         let take = capture
         captured.removeAll()
         recLock.unlock()
-        guard set(.listening(handsFree: handsFree, pressed: his)) else { return false }
+        guard set(.listening(handsFree: handsFree, pressed: his)) else { return .failed }
         #if os(iOS)
         if let (mic, epoch) = carInput {
-            guard canRecordInCar(epoch), select(mic), canRecordInCar(epoch) else { return false }
+            guard canRecordInCar(epoch), select(mic), canRecordInCar(epoch) else { return .failed }
             freshEngine()
         }
         #endif
@@ -872,13 +885,13 @@ final class Voice: NSObject, @unchecked Sendable {
             #endif
             recEngine.stop()
             recEngine.reset()
-            guard set(.listening(handsFree: handsFree, pressed: his)) else { return false }
+            guard set(.listening(handsFree: handsFree, pressed: his)) else { return .failed }
         }
         guard routeReady({ Self.hasHardware(input.inputFormat(forBus: 0)) && Self.hasHardware(input.outputFormat(forBus: 0)) }),
               let to = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Voice.micRate, channels: 1, interleaved: true) else {
             let format = input.inputFormat(forBus: 0)
             failed("no input came, \(Int(format.sampleRate)) Hz \(format.channelCount) ch, \(route)")
-            return false
+            return .failed
         }
         recLock.lock(); recording = true; recLock.unlock()
         // Use the tap's actual format: a route change can precede the first buffer.
@@ -939,7 +952,7 @@ final class Voice: NSObject, @unchecked Sendable {
                 // capture as open only after converted samples are available for the core.
                 let until = Date().addingTimeInterval(3)
                 recLock.lock()
-                while captured.isEmpty && carEpoch == epoch && recLock.wait(until: until) {}
+                while captured.isEmpty && micEpoch == epoch && recLock.wait(until: until) {}
                 let heard = !captured.isEmpty
                 recLock.unlock()
                 guard canRecordInCar(epoch) else { throw CaptureError.cancelled }
@@ -958,10 +971,10 @@ final class Voice: NSObject, @unchecked Sendable {
             recEngine.stop()
             endProcessing()
             recLock.lock(); recording = false; recLock.broadcast(); recLock.unlock()
-            return false
+            return MicrophoneStart(error: error)
         }
         micLog.debug("microphone running \(Voice.ms(since: pressed), privacy: .public) ms after the press")
-        return true
+        return .opened
     }
 
     /// Stop capturing, keeping what was captured for whoever is reading it.
