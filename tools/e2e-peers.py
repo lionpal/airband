@@ -172,14 +172,17 @@ with Suite("peers-e2e") as s:
     m1 = agent(mac, "m1", shop)
     w1 = agent(win, "w1", site)
 
-    with s.section("Off until he turns it on"):
-        s.check("a fresh tower has messages between computers off", (mac.status() or {}).get("peers_on") is False and (win.status() or {}).get("peers_on") is False)
+    with s.section("On by default, and quiet when he turns it off"):
+        s.check("a fresh tower has messages between agents on", (mac.status() or {}).get("peers_on") is True and (win.status() or {}).get("peers_on") is True)
+        for tower in (mac, win):
+            code, body = tower.http("POST", wire.path("Peer"), {"change": "switch", "on": False})
+            s.must(f"{tower.name} takes his switch off", code == 200 and tower.status().get("peers_on") is False, (code, body))
         code, body = mac.http("POST", wire.path("Peer"), {"change": "introduce", "secret": SECRET, "side": "a", "name": "win", "relay": relay.base})
         s.check("the phone cannot introduce a computer that has it off", wire.refusal(body) == "not_allowed" and not mac.status().get("peers"), (code, body))
         t = send(mac, "m1", "win/site", WORDS)
         s.check("an agent is told plainly that it is off", refused(t) == {"refused": "off"}, t)
         r = mac.run("send", "win/site", WORDS, env={"AIRBAND_AGENT_ID": "m1"})
-        s.check("in the words he chose for it", r.stdout.strip().splitlines()[-1] == "Messages between computers are off. Turn them on in airband's Settings, under Experimental.", r.stdout)
+        s.check("in the words he chose for it", r.stdout.strip().splitlines()[-1] == "Messages between agents are off. Turn them on with airband peers on or in airband's Settings.", r.stdout)
         s.check("and nothing was delivered", not given(w1))
         time.sleep(1)
         # its server is there for sending him files whatever this says; nothing else of his is changed
