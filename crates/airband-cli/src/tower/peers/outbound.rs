@@ -957,7 +957,7 @@ pub(in crate::tower) async fn list(app: &App, asking: Option<&Sender>) -> PeersL
             model: s.model.clone().or_else(|| inner.kept_held(&s.agent.id).and_then(|k| k.model)),
         }).collect();
         let tools = held::carried_on(&cfg);
-        let mut teams: Vec<String> = inner.teams.values().filter(|t| t.live_folder(&inner.missing).is_some()).map(|t| t.name.as_str().to_string()).collect();
+        let mut teams: Vec<String> = inner.teams.keys().filter_map(|id| inner.team_place(id)).map(|p| p.name).collect();
         teams.sort();
         teams.dedup();
         computers.push(Computer { name: config::station(&cfg), here: true, agents: Some(agents), tools, teams });

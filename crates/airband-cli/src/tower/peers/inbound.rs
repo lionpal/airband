@@ -94,7 +94,7 @@ fn cards(app: &App) -> peer::Cards {
     }.a2a(&tower)).collect();
     let direct = crate::lock::held(&app.listening).iter().map(|a| config::direct_url(*a, cfg.port)).collect();
     let tools = held::carried_on(&cfg);
-    let mut teams: Vec<String> = inner.teams.values().filter(|t| t.live_folder(&inner.missing).is_some()).map(|t| t.name.as_str().to_string()).collect();
+    let mut teams: Vec<String> = inner.teams.keys().filter_map(|id| inner.team_place(id)).map(|p| p.name).collect();
     teams.sort();
     teams.dedup();
     peer::Cards { computer: config::station(&cfg), agents, direct, tools, teams }
@@ -132,7 +132,7 @@ pub(super) fn find(inner: &Inner, named: &str) -> Found {
     let in_team: Vec<&Listed> = listed.iter().filter(|l| l.team == team.as_str()).collect();
     match in_team.as_slice() {
         [one] => Found::Agent(one.id.clone()),
-        [] => match inner.teams.get(&team).and_then(|t| Some(Place { name: t.name.as_str().to_string(), folder: t.live_folder(&inner.missing)? })) {
+        [] => match inner.team_place(&team) {
             Some(place) => Found::Start(place, team),
             None => Found::Refused(Refused::NoSuchAgent { names: names(&listed.iter().collect::<Vec<_>>()) }),
         },
@@ -145,7 +145,7 @@ pub(super) fn find(inner: &Inner, named: &str) -> Found {
 /// guessed.
 pub(super) fn find_start(inner: &Inner, named: &str) -> Found {
     let named = named.trim().to_lowercase();
-    let place = |team: &TeamId| inner.teams.get(team).and_then(|t| Some(Place { name: t.name.as_str().to_string(), folder: t.live_folder(&inner.missing)? }));
+    let place = |team: &TeamId| inner.team_place(team);
     let folder_name = |p: &Place| std::path::Path::new(&p.folder).file_name().map(|n| n.to_string_lossy().to_lowercase());
     let by_name: Vec<(TeamId, Place)> = inner.teams.keys().filter_map(|id| Some((id.clone(), place(id)?))).filter(|(_, p)| p.name.to_lowercase() == named).collect();
     let found = if by_name.is_empty() {

@@ -1009,3 +1009,40 @@ async fn orchestrator_fans_out_parallel_named_workers_past_relay_cap_and_collect
     }
     let _ = std::fs::remove_dir_all(folder.parent().unwrap());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn start_agent_finds_a_keyed_team_whose_folder_lives_on_its_local_session() {
+    let (app, _) = tower("keyed-team-start");
+    let folder = std::env::temp_dir().join(format!("airband-keyed-team-{}", std::process::id())).join("arcady");
+    std::fs::create_dir_all(&folder).unwrap();
+    let cwd = folder.to_string_lossy().to_string();
+    let key = app.read().disk.project_key(&cwd).expect("project key for local folder");
+    let team_id = airband_core::ids::TeamId::new("team-remote-arcady");
+    {
+        let mut inner = app.change();
+        inner.teams.insert(team_id.clone(), crate::tower::Team {
+            name: crate::tower::TeamName::new("arcady").unwrap(),
+            folder: None,
+            named: false,
+            key: Some(key),
+            colour: None,
+        });
+        let a = airband_core::agent::Agent { cwd: Some(cwd.clone()), ..crate::adapters::agent_with("a1", "test") };
+        inner.check_in(&a).unwrap();
+        if let Some(s) = inner.session("a1") {
+            s.team = team_id.clone();
+        }
+    }
+    let inner = app.read();
+    match inbound::find_start(&inner, "arcady") {
+        inbound::Found::Start(place, team) => {
+            assert_eq!(team, team_id);
+            assert_eq!(place.name, "arcady");
+            assert_eq!(place.folder, inner.disk.real(&cwd));
+        }
+        inbound::Found::Refused(why) => panic!("expected keyed team arcady to be launchable, got refused: {why:?}"),
+        inbound::Found::Agent(id) => panic!("expected Start, got Agent({id})"),
+    }
+    drop(inner);
+    let _ = std::fs::remove_dir_all(folder.parent().unwrap());
+}

@@ -438,7 +438,7 @@ impl Inner {
         all
     }
     /// The place of one of his teams, by its id, when it has a folder that is there.
-    pub(super) fn team_place(&self, id: &TeamId) -> Option<Place> {
+    pub(in crate::tower) fn team_place(&self, id: &TeamId) -> Option<Place> {
         let team = self.teams.get(id)?;
         let folder = team.live_folder(&self.missing).or_else(|| {
             // A team learned from another computer may only have a project key, even
