@@ -56,4 +56,44 @@ final class CarMicrophoneTests: XCTestCase {
             return true
         })
     }
+
+    func testPhonePressBeforeTheCoreDoesNotWaitForCarPlay() {
+        var request = CarMicRequest()
+        request.opened(onPhone: true, voiceVisible: false)
+        XCTAssertTrue(request.ready(voiceVisible: false))
+        XCTAssertTrue(request.takePhoneTap())
+        XCTAssertFalse(request.ready(voiceVisible: false))
+        XCTAssertFalse(request.takePhoneTap())
+    }
+
+    func testPhonePressCanWakeTheCoreWhileMapsIsShowing() {
+        var request = CarMicRequest()
+        XCTAssertFalse(request.ready(voiceVisible: false))
+        request.opened(onPhone: true, voiceVisible: false)
+        XCTAssertTrue(request.ready(voiceVisible: false))
+        XCTAssertTrue(request.takePhoneTap())
+        XCTAssertTrue(CarMicrophone.handset.matches(input: .phone, carOutput: false))
+        XCTAssertTrue(CarMicrophone.handset.matches(input: .phone, carOutput: true))
+        XCTAssertFalse(CarMicrophone.handset.matches(input: .car, carOutput: true))
+        XCTAssertFalse(CarMicrophone.handset.matches(input: nil, carOutput: true))
+    }
+
+    func testCarAndHandsFreeStartsStillRequireTheVoiceScreen() {
+        var request = CarMicRequest()
+        request.opened(onPhone: false, voiceVisible: false)
+        XCTAssertFalse(request.ready(voiceVisible: false))
+        XCTAssertTrue(request.ready(voiceVisible: true))
+        XCTAssertFalse(request.takePhoneTap())
+        request.opened(onPhone: true, voiceVisible: true)
+        XCTAssertFalse(request.takePhoneTap())
+        XCTAssertFalse(CarMicrophone.phone.matches(input: .phone, carOutput: false))
+    }
+
+    func testCancelledPhonePressCannotAuthorizeTheNextCarTake() {
+        var request = CarMicRequest()
+        request.opened(onPhone: true, voiceVisible: false)
+        request.cancel()
+        XCTAssertFalse(request.ready(voiceVisible: false))
+        XCTAssertFalse(request.takePhoneTap())
+    }
 }
