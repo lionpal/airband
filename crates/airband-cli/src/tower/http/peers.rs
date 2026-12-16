@@ -123,6 +123,30 @@ pub(super) async fn agent_manage(State(app): State<Arc<App>>, Sent(ask): Sent<ag
     Ok(Json(super::super::peers::manage(&app, ask).await))
 }
 
+/// MCP `tools/list` served by the running tower so long-lived sessions pick up new tools after updates.
+pub(super) async fn agent_mcp_tools(State(app): State<Arc<App>>, Sent(caller): Sent<agent::at::McpTools>) -> Answer<agent::at::McpTools> {
+    let managed = {
+        let inner = app.read();
+        caller.held.is_some()
+            || super::super::peers::sender(&inner, &caller).is_some_and(|(id, ..)| {
+                inner.defined_as.contains_key(id.as_str()) || inner.find(&id).is_some_and(|s| s.agent.deliver == Some(airband_core::agent::Deliver::Held))
+            })
+    };
+    Ok(Json(crate::mcp::tools_json(&app.cfg(), managed)))
+}
+
+/// MCP `tools/call` executed by the running tower on behalf of the calling session.
+pub(super) async fn agent_mcp_call(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::McpCall>) -> Answer<agent::at::McpCall> {
+    let cfg = app.cfg();
+    let called = tokio::task::spawn_blocking(move || match crate::mcp::call_as(&cfg, &ask.from, &ask.name, ask.arguments) {
+        Ok(v) => airband_core::peer::local::McpCalled { text: v.to_string(), is_error: false },
+        Err(e) => airband_core::peer::local::McpCalled { text: e, is_error: true },
+    })
+    .await
+    .unwrap_or_else(|e| airband_core::peer::local::McpCalled { text: format!("mcp call failed: {e}"), is_error: true });
+    Ok(Json(called))
+}
+
 /// A conversation between agents on his computers, whole, for his phone: gone when this computer has none of it.
 pub(super) async fn peer_thread(State(app): State<Arc<App>>, Path(id): Path<String>) -> Answer<at::Thread> {
     super::super::peers::thread(&app, &id).filter(|t| !t.turns.is_empty()).map(Json).ok_or(No(Refusal::Gone))

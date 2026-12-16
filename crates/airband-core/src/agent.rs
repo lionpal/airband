@@ -534,6 +534,10 @@ pub mod at {
         Cancel: Delete "/v1/agent/task/{id}", Nothing, Nothing => crate::peer::local::TaskView;
         /// Manage an agent on this computer or another linked computer.
         Manage: Post "/v1/agent/manage", Nothing, crate::peer::local::Manage => crate::peer::Managed;
+        /// MCP `tools/list` served by the running tower so long-lived sessions pick up new tools after updates.
+        McpTools: Post "/v1/agent/mcp/tools", Nothing, crate::peer::local::Sender => serde_json::Value;
+        /// MCP `tools/call` executed by the running tower on behalf of the calling session.
+        McpCall: Post "/v1/agent/mcp/call", Nothing, crate::peer::local::McpCall => crate::peer::local::McpCalled;
         /// Bring a session here from another of his computers ([`crate::peer::moving`]).
         Move: Post "/v1/agent/move", Nothing, crate::peer::local::Move => crate::peer::local::Moved;
         /// Files an agent sends him on purpose ([`Share`]).

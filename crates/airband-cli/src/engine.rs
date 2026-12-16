@@ -22,22 +22,30 @@ pub(crate) fn list(cfg: &Config) -> Result<EngineListed, String> {
 
 /// `by_agent`: asked by an agent; else his own command line.
 pub(crate) fn run(cfg: &Config, name: &str, prompt: Option<String>, by_agent: bool) -> Result<Ran, String> {
-    let ask = RunNow { name: name.to_string(), prompt, from: if by_agent { Some(sender()) } else { crate::teammates::command_sender(cfg)? } };
+    let from = if by_agent { Some(sender()) } else { crate::teammates::command_sender(cfg)? };
+    run_as(cfg, from, name, prompt)
+}
+pub(crate) fn run_as(cfg: &Config, from: Option<airband_core::peer::local::Sender>, name: &str, prompt: Option<String>) -> Result<Ran, String> {
+    let ask = RunNow { name: name.to_string(), prompt, from };
     read(tower(cfg).call::<at::RunAgent>(None, &Default::default(), Some(&ask)))
 }
 
-pub(crate) fn set_worker(cfg: &Config, name: &str, file: Option<String>) -> Result<airband_core::engine::WorkerSet, String> {
-    let ask = airband_core::engine::SetWorker { name: name.to_string(), file, from: Some(sender()) };
+pub(crate) fn set_worker_as(cfg: &Config, from: airband_core::peer::local::Sender, name: &str, file: Option<String>) -> Result<airband_core::engine::WorkerSet, String> {
+    let ask = airband_core::engine::SetWorker { name: name.to_string(), file, from: Some(from) };
     read(tower(cfg).call::<at::SetWorker>(None, &Default::default(), Some(&ask)))
 }
 
-pub(crate) fn finish(cfg: &Config, name: &str, why: &str) -> Result<airband_core::engine::WorkerSet, String> {
-    let ask = airband_core::engine::Finish { name: name.to_string(), why: why.to_string(), from: Some(sender()) };
+pub(crate) fn finish_as(cfg: &Config, from: airband_core::peer::local::Sender, name: &str, why: &str) -> Result<airband_core::engine::WorkerSet, String> {
+    let ask = airband_core::engine::Finish { name: name.to_string(), why: why.to_string(), from: Some(from) };
     read(tower(cfg).call::<at::Finish>(None, &Default::default(), Some(&ask)))
 }
 
 pub(crate) fn publish(cfg: &Config, topic: &str, text: &str, by_agent: bool) -> Result<Published, String> {
-    let ask = Publish { topic: topic.to_string(), text: text.to_string(), from: if by_agent { Some(sender()) } else { crate::teammates::command_sender(cfg)? } };
+    let from = if by_agent { Some(sender()) } else { crate::teammates::command_sender(cfg)? };
+    publish_as(cfg, from, topic, text)
+}
+pub(crate) fn publish_as(cfg: &Config, from: Option<airband_core::peer::local::Sender>, topic: &str, text: &str) -> Result<Published, String> {
+    let ask = Publish { topic: topic.to_string(), text: text.to_string(), from };
     read(tower(cfg).call::<at::PublishEvent>(None, &Default::default(), Some(&ask)))
 }
 
@@ -46,8 +54,8 @@ pub(crate) fn recall(cfg: &Config, query: &str, most: Option<u32>) -> Result<Rec
     read(tower(cfg).call::<at::Recall>(None, &Default::default(), Some(&ask)))
 }
 
-pub(crate) fn ask(cfg: &Config, mut ask: Ask) -> Result<Question, String> {
-    ask.from = sender();
+pub(crate) fn ask_as(cfg: &Config, from: airband_core::peer::local::Sender, mut ask: Ask) -> Result<Question, String> {
+    ask.from = from;
     read(tower(cfg).call::<at::Ask>(None, &Default::default(), Some(&ask)))
 }
 

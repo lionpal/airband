@@ -58,9 +58,39 @@ async fn within(app: &App, id: &str, until: tokio::time::Instant, reading: impl 
     }
 }
 
+/// Whether spoken words might be asking to run one of the agent's commands or skills.
+/// Skips the model call completely for ordinary conversational replies.
+fn looks_like_command(words: &str, items: &[airband_core::commands::Command]) -> bool {
+    let trimmed = words.trim();
+    if trimmed.starts_with('/') {
+        return true;
+    }
+    let spoken: Vec<String> = trimmed
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    if spoken.iter().any(|w| matches!(w.as_str(), "slash" | "command" | "commands" | "skill" | "skills")) {
+        return true;
+    }
+    items.iter().any(|c| {
+        let raw = c.name.trim().trim_start_matches('/');
+        let parts: Vec<String> = raw
+            .split(|ch: char| !ch.is_ascii_alphanumeric())
+            .filter(|p| !p.is_empty())
+            .map(str::to_lowercase)
+            .collect();
+        if parts.is_empty() {
+            return false;
+        }
+        let joined = parts.concat();
+        parts.iter().all(|p| spoken.iter().any(|w| w == p)) || spoken.iter().any(|w| w == &joined)
+    })
+}
+
 async fn recognize(app: &Arc<App>, id: &str, words: &str, until: tokio::time::Instant) -> Option<String> {
     let items: Vec<airband_core::commands::Command> = commands::of(app, id).await.ok()?.items.into_iter().filter(|c| c.runs == airband_core::commands::Runs::Here).collect();
-    if items.is_empty() || tokio::time::Instant::now() >= until {
+    if items.is_empty() || !looks_like_command(words, &items) || tokio::time::Instant::now() >= until {
         return None;
     }
     let listed = judge::numbered_lines(items.iter().map(|c| format!("/{}: {}", c.name, airband_core::prose::clip(&c.about, ABOUT_READ))));
@@ -96,5 +126,26 @@ mod tests {
         let lock = app.commands.reading.one_at_a_time("a");
         drop(lock.lock().await);
         assert_eq!(within(&app, "a", until, async { Some("/next".into()) }).await.as_deref(), Some("/next"));
+    }
+
+    #[test]
+    fn ordinary_spoken_messages_skip_command_check_while_command_cues_pass() {
+        use airband_core::commands::{Command, CommandKind, Runs, Source};
+        let cmd = |name: &str| Command { name: name.into(), about: String::new(), kind: Some(CommandKind::Command), source: Some(Source::Tool), runs: Runs::Here, hint: None };
+        let items = vec![cmd("compact"), cmd("grill-me"), cmd("review")];
+        for skip in ["keep going", "try harder on the town title glow", "looks good ship it", "fix the airband logo tap"] {
+            assert!(!looks_like_command(skip, &items), "should skip: {skip}");
+        }
+        for check in [
+            "/compact",
+            "slash compact",
+            "run the review command",
+            "use the grill me skill",
+            "please compact this thread",
+            "grill me on the plan",
+            "can you review main",
+        ] {
+            assert!(looks_like_command(check, &items), "should check: {check}");
+        }
     }
 }

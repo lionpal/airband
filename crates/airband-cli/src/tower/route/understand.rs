@@ -159,6 +159,24 @@ impl Shaped for Out {
     }
 }
 
+/// How long routing may wait for a model before falling back to asking who it is for.
+const ROUTE_WITHIN: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// Ask the routing model with a strict time limit so a slow summarizer never holds a message send.
+async fn ask_within<T: Shaped>(model: &dyn crate::tower::edges::models::Model, prompt: String, within: std::time::Duration) -> Result<T, String> {
+    with_deadline(within, judge::ask_for::<T>(model, prompt)).await
+}
+
+async fn with_deadline<T>(within: std::time::Duration, ask: impl std::future::Future<Output = Result<T, String>>) -> Result<T, String> {
+    match tokio::time::timeout(within, ask).await {
+        Ok(result) => result,
+        Err(_) => {
+            log(format!("routing timed out after {} s; falling back", within.as_secs()));
+            Err("routing timed out".into())
+        }
+    }
+}
+
 /// `projects` are the places a new agent can be started in, listed once for what he said. `began`: the agent
 /// whose message to him was the newest when he began these words, as his radio said: they lean towards it.
 /// `recent`: the last lines in front of him, as his radio said; none from a radio that does not say.
@@ -190,7 +208,7 @@ pub(in crate::tower) async fn route(app: &Arc<App>, radio: &str, rest: &str, re:
     let starting = if can_start { starting(app, &menus, projects, room.as_deref()) } else { String::new() };
     let latest = latest(&scene.recent, &listed, &scene.names);
     let prompt = prompt(&lines, &latest, &last_said(&scene.focus, &scene.names, now), rest, &starting, can_start, marked.is_some());
-    let Ok(judged) = judge::ask_for::<Out>(&app.settings, prompt).await else {
+    let Ok(judged) = ask_within::<Out>(&app.settings, prompt, ROUTE_WITHIN).await else {
         return no_answer(app, &scene.all, scene.began.as_ref().map(|(s, _)| s), can_start, !others.is_empty());
     };
     answered(judged, &scene, &listed, marked, &menus, projects, can_start)
@@ -714,7 +732,7 @@ pub(super) async fn named_agents(app: &Arc<App>, first: &str, said: &str, scope:
             object(&[("to", numbers()), ("all", flag())])
         }
     }
-    let judged: Out = judge::ask_for(&app.settings, prompt).await?;
+    let judged: Out = ask_within(&app.settings, prompt, ROUTE_WITHIN).await?;
     let meant: Vec<Session> = if judged.all && !group.is_empty() {
         group.iter().filter_map(|id| all.iter().find(|s| s.agent.id.as_str() == id.as_str()).cloned()).collect()
     } else if judged.all { all } else { judged.to.iter().filter_map(|n| judge::listed(Some(*n), &all).cloned()).collect() };
@@ -887,5 +905,13 @@ mod tests {
         let older = r#"{"to":[],"all":false,"sure":true,"new":{"tool":null,"tool_said":null,"project":null,"project_said":null,"model":[],"model_said":null,"effort":[],"effort_said":null,"task":"tidy"}}"#;
         let Routed::New(idea) = answered(serde_json::from_str(older).unwrap(), &scene, &[], None, &menus, &one, true) else { panic!("a new agent") };
         assert_eq!((idea.repo, idea.name, idea.project), (None, None, Some(one[0].clone())));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn slow_routing_times_out_at_deadline_instead_of_hanging() {
+        let began = tokio::time::Instant::now();
+        let res: Result<Out, String> = with_deadline(ROUTE_WITHIN, std::future::pending()).await;
+        assert!(res.is_err());
+        assert_eq!(began.elapsed(), ROUTE_WITHIN);
     }
 }

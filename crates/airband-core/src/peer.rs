@@ -561,6 +561,24 @@ pub mod local {
         pub name: Option<String>,
     }
 
+    /// `POST /v1/agent/mcp/call`: `airband mcp` proxies a tool call to the running tower so long-lived coding
+    /// sessions automatically pick up new tools and fields after a tower update without restarting.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct McpCall {
+        pub from: Sender,
+        pub name: String,
+        #[serde(default)]
+        pub arguments: serde_json::Value,
+    }
+
+    /// The tower's answer to a proxied MCP tool call.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct McpCalled {
+        pub text: String,
+        #[serde(default)]
+        pub is_error: bool,
+    }
+
     /// `POST /v1/agent/move`: bring a session here from another of his computers ([`super::moving`]).
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
     pub struct Move {

@@ -84,8 +84,8 @@ pub(crate) fn send_with(cfg: &Config, ask: local::Send) -> Result<local::TaskVie
 }
 
 /// Files to go back with the answer this agent is writing to another agent's task.
-pub(crate) fn answer_files(cfg: &Config, files: Vec<String>) -> Result<peer::files::AnswerTaken, String> {
-    let ask = peer::files::AnswerFiles { from: sender(), files };
+pub(crate) fn answer_files_as(cfg: &Config, from: local::Sender, files: Vec<String>) -> Result<peer::files::AnswerTaken, String> {
+    let ask = peer::files::AnswerFiles { from, files };
     read(tower(cfg, FILES_WITHIN).call::<at::AnswerFiles>(None, &Default::default(), Some(&ask)))
 }
 
@@ -93,7 +93,10 @@ pub(crate) fn answer_files(cfg: &Config, files: Vec<String>) -> Result<peer::fil
 /// blank for the asking agent's own team on this computer), with `text` as its first message and optional
 /// tool/model/effort/name (`start_as`): answered at once with the task.
 pub(crate) fn start_agent(cfg: &Config, to: Address, text: String, start_as: Option<peer::StartOptions>) -> Result<local::TaskView, String> {
-    let ask = local::Send { from: sender(), to, text, thread: None, start: true, start_as, files: Vec::new(), reason: None, secret: false };
+    start_agent_as(cfg, sender(), to, text, start_as)
+}
+pub(crate) fn start_agent_as(cfg: &Config, from: local::Sender, to: Address, text: String, start_as: Option<peer::StartOptions>) -> Result<local::TaskView, String> {
+    let ask = local::Send { from, to, text, thread: None, start: true, start_as, files: Vec::new(), reason: None, secret: false };
     read(tower(cfg, ASK_WITHIN).call::<at::Send>(None, &Default::default(), Some(&ask)))
 }
 
@@ -123,8 +126,8 @@ pub(crate) fn cancel_task(cfg: &Config, id: &str) -> Result<local::TaskView, Str
 }
 
 /// Manage another agent on this computer or a linked computer (stop, end, archive, hide, remove, rename, restart).
-pub(crate) fn manage_agent(cfg: &Config, to: Address, action: peer::ManageAction, name: Option<String>) -> Result<peer::Managed, String> {
-    let ask = local::Manage { from: sender(), to, action, name };
+pub(crate) fn manage_agent_as(cfg: &Config, from: local::Sender, to: Address, action: peer::ManageAction, name: Option<String>) -> Result<peer::Managed, String> {
+    let ask = local::Manage { from, to, action, name };
     read(tower(cfg, ASK_WITHIN).call::<at::Manage>(None, &Default::default(), Some(&ask)))
 }
 
@@ -163,7 +166,10 @@ pub(crate) fn move_command(cfg: &Config, args: &[String]) -> Result<(), String> 
 /// This computer and his other computers, and their agents, as the agent asking sees them: not itself among this
 /// computer's. A tower older than this command lists them without leaving it out.
 pub(crate) fn peers_list(cfg: &Config) -> Result<local::Peers, String> {
-    match tower(cfg, ASK_WITHIN).call::<at::Agents>(None, &Default::default(), Some(&sender())) {
+    peers_list_as(cfg, &sender())
+}
+pub(crate) fn peers_list_as(cfg: &Config, from: &local::Sender) -> Result<local::Peers, String> {
+    match tower(cfg, ASK_WITHIN).call::<at::Agents>(None, &Default::default(), Some(from)) {
         Ok(Said::Trouble(404 | 405)) => read(tower(cfg, ASK_WITHIN).call::<at::Peers>(None, &Default::default(), None)),
         said => read(said),
     }

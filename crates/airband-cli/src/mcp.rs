@@ -130,7 +130,6 @@ struct StartArgs {
     text: String,
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct ManageArgs {
     to: String,
     action: airband_core::peer::ManageAction,
@@ -358,6 +357,11 @@ fn peer_tools(peers_on: bool, plain: bool) -> Vec<Tool> {
     all
 }
 
+/// `tools/list` result serialized by the running tower for `/v1/agent/mcp/tools`.
+pub(crate) fn tools_json(cfg: &Config, managed: bool) -> Value {
+    serde_json::to_value(Tools { tools: tools(cfg, managed) }).unwrap_or_default()
+}
+
 /// The words a session he opened himself is given, tool and argument descriptions together: the fewest the eval
 /// found it needed. A word more needs a case of the eval that fails without it.
 #[cfg(test)]
@@ -367,13 +371,13 @@ const PLAIN_WORDS: usize = 35;
 const SHARE_WITHIN: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// `send_to_user`: the files go to the tower here, which keeps them and sends them on.
-fn send_to_user(cfg: &Config, args: Value) -> Result<Value, String> {
+fn send_to_user(cfg: &Config, from: &local::Sender, args: Value) -> Result<Value, String> {
     use airband_core::agent::{Share, ShareGoes, Shared, at};
     let a: ShareArgs = serde_json::from_value(args).map_err(|e| format!("send_to_user takes files and optional words in caption: {e}"))?;
     if a.files.iter().all(|f| f.trim().is_empty()) && a.caption.as_deref().is_none_or(|c| c.trim().is_empty()) {
         return Err("name at least one file to send, or give words in caption".into());
     }
-    let ask = Share { from: teammates::sender(), files: a.files, caption: a.caption };
+    let ask = Share { from: from.clone(), files: a.files, caption: a.caption };
     match teammates::read(crate::adapters::TowerHere::here(cfg, SHARE_WITHIN).call::<at::Share>(None, &Default::default(), Some(&ask)))? {
         Shared::UnknownSender => Err("airband does not know this session as one of its agents, so nothing was sent.".into()),
         Shared::Taken { files, goes: ShareGoes::Nothing } => Err(format!("nothing was sent: {}", serde_json::to_string(&files).unwrap_or_default())),
@@ -383,6 +387,11 @@ fn send_to_user(cfg: &Config, args: Value) -> Result<Value, String> {
 
 /// What a tool's call does: its answer as data, or why not.
 fn call(cfg: &Config, name: &str, args: Value) -> Result<Value, String> {
+    call_as(cfg, &teammates::sender(), name, args)
+}
+
+/// Execute one MCP tool call on behalf of `from` (used both locally and by the tower's `/v1/agent/mcp/call`).
+pub(crate) fn call_as(cfg: &Config, from: &local::Sender, name: &str, args: Value) -> Result<Value, String> {
     let task = |t: local::TaskView| serde_json::to_value(t).map_err(|e| e.to_string());
     const ENGINE_TOOLS: [&str; 8] = ["engine", "run_agent", "set_worker", "finish", "publish_event", "recall", "ask_user", "get_answer"];
     // the tools that reach other computers are not there while those are off, whatever the agent remembers
@@ -398,28 +407,28 @@ fn call(cfg: &Config, name: &str, args: Value) -> Result<Value, String> {
         }
         "run_agent" => {
             let a: RunAgentArgs = serde_json::from_value(args).map_err(|e| format!("run_agent takes name: {e}"))?;
-            match crate::engine::run(cfg, &a.name, a.prompt, true)? {
+            match crate::engine::run_as(cfg, Some(from.clone()), &a.name, a.prompt)? {
                 airband_core::engine::Ran::Refused { why } => Err(why),
                 ran => serde_json::to_value(ran).map_err(|e| e.to_string()),
             }
         }
         "set_worker" => {
             let a: SetWorkerArgs = serde_json::from_value(args).map_err(|e| format!("set_worker takes name, and file: {e}"))?;
-            match crate::engine::set_worker(cfg, &a.name, a.file)? {
+            match crate::engine::set_worker_as(cfg, from.clone(), &a.name, a.file)? {
                 airband_core::engine::WorkerSet::Refused { why } => Err(why),
                 set => serde_json::to_value(set).map_err(|e| e.to_string()),
             }
         }
         "finish" => {
             let a: FinishArgs = serde_json::from_value(args).map_err(|e| format!("finish takes name and why: {e}"))?;
-            match crate::engine::finish(cfg, &a.name, &a.why)? {
+            match crate::engine::finish_as(cfg, from.clone(), &a.name, &a.why)? {
                 airband_core::engine::WorkerSet::Refused { why } => Err(why),
                 done => serde_json::to_value(done).map_err(|e| e.to_string()),
             }
         }
         "publish_event" => {
             let a: PublishArgs = serde_json::from_value(args).map_err(|e| format!("publish_event takes topic: {e}"))?;
-            match crate::engine::publish(cfg, &a.topic, &a.text, true)? {
+            match crate::engine::publish_as(cfg, Some(from.clone()), &a.topic, &a.text)? {
                 airband_core::engine::Published::Refused { why } => Err(why),
                 done => serde_json::to_value(done).map_err(|e| e.to_string()),
             }
@@ -430,7 +439,7 @@ fn call(cfg: &Config, name: &str, args: Value) -> Result<Value, String> {
         }
         "ask_user" => {
             let a: AskArgs = serde_json::from_value(args).map_err(|e| format!("ask_user takes question: {e}"))?;
-            let asked = crate::engine::ask(cfg, airband_core::schedule::Ask { from: Default::default(), question: a.question, detail: a.detail, options: a.options, hours: a.hours })?;
+            let asked = crate::engine::ask_as(cfg, from.clone(), airband_core::schedule::Ask { from: Default::default(), question: a.question, detail: a.detail, options: a.options, hours: a.hours })?;
             match asked.state {
                 airband_core::schedule::Asked::NotAsked => Err(asked.why.unwrap_or_else(|| "it could not be asked".into())),
                 _ => serde_json::to_value(asked).map_err(|e| e.to_string()),
@@ -440,9 +449,9 @@ fn call(cfg: &Config, name: &str, args: Value) -> Result<Value, String> {
             let a: GetAnswerArgs = serde_json::from_value(args).map_err(|e| format!("get_answer takes id: {e}"))?;
             serde_json::to_value(crate::engine::asked(cfg, &a.id)?).map_err(|e| e.to_string())
         }
-        "send_to_user" => send_to_user(cfg, args),
+        "send_to_user" => send_to_user(cfg, from, args),
         "list_agents" => {
-            let list = teammates::peers_list(cfg)?;
+            let list = teammates::peers_list_as(cfg, from)?;
             if list.off {
                 return Err(teammates::OFF.into());
             }
@@ -456,7 +465,7 @@ fn call(cfg: &Config, name: &str, args: Value) -> Result<Value, String> {
             if a.text.trim().is_empty() && files.is_empty() {
                 return Err("give text, files, or both".into());
             }
-            let ask = local::Send { from: teammates::sender(), to, text: a.text, thread: a.thread, start: false, start_as: None, files, reason: a.reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty()), secret: a.secret };
+            let ask = local::Send { from: from.clone(), to, text: a.text, thread: a.thread, start: false, start_as: None, files, reason: a.reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty()), secret: a.secret };
             let sent = teammates::send_with(cfg, ask)?;
             // refused, nothing was sent: the agent reads why, and whom it could have meant, as data
             match &sent.note.refused {
@@ -471,7 +480,7 @@ fn call(cfg: &Config, name: &str, args: Value) -> Result<Value, String> {
             if files.is_empty() {
                 return Err("name at least one file to send".into());
             }
-            match teammates::answer_files(cfg, files)? {
+            match teammates::answer_files_as(cfg, from.clone(), files)? {
                 AnswerTaken::UnknownSender => Err("airband does not know this session as one of its agents, so nothing was sent.".into()),
                 AnswerTaken::NoTask => Err("you are not answering another agent's task now: send files to an agent with send_to_agent.".into()),
                 AnswerTaken::Taken { files } if files.iter().all(|f| matches!(f, airband_core::agent::ShareOutcome::Refused { .. })) => Err(format!("nothing will be sent: {}", serde_json::to_string(&files).unwrap_or_default())),
@@ -490,7 +499,7 @@ fn call(cfg: &Config, name: &str, args: Value) -> Result<Value, String> {
                 return Err("name the team on that computer, as list_agents names it".into());
             }
             let opts = airband_core::peer::StartOptions { tool: trim(a.tool), model: trim(a.model), effort: trim(a.effort), name: trim(a.name), bypass: false };
-            task(teammates::start_agent(cfg, Address { computer, agent: team }, a.text, (!opts.is_empty()).then_some(opts))?)
+            task(teammates::start_agent_as(cfg, from.clone(), Address { computer, agent: team }, a.text, (!opts.is_empty()).then_some(opts))?)
         }
         "manage_agent" => {
             let a: ManageArgs = serde_json::from_value(args).map_err(|e| format!("manage_agent takes to and action (stop, end, archive, unarchive, hide, unhide, remove, rename, restart) and optional name: {e}"))?;
@@ -500,7 +509,7 @@ fn call(cfg: &Config, name: &str, args: Value) -> Result<Value, String> {
             if a.action == airband_core::peer::ManageAction::Rename && name.is_none() {
                 return Err("rename requires a non-empty name".into());
             }
-            match teammates::manage_agent(cfg, to, a.action, name)? {
+            match teammates::manage_agent_as(cfg, from.clone(), to, a.action, name)? {
                 airband_core::peer::Managed::Refused { why } => Err(why),
                 done => serde_json::to_value(done).map_err(|e| e.to_string()),
             }
@@ -522,6 +531,65 @@ fn call(cfg: &Config, name: &str, args: Value) -> Result<Value, String> {
             task(teammates::cancel_task(cfg, &a.task)?)
         }
         other => Err(format!("there is no tool {other}")),
+    }
+}
+
+/// Ask the running tower for `tools/list`, falling back (`None`) if the tower is older or stopped.
+fn proxy_tools(cfg: &Config) -> Option<Value> {
+    use airband_core::agent::at;
+    use airband_io::http::Said;
+    let ask = teammates::sender();
+    match crate::adapters::TowerHere::here(cfg, std::time::Duration::from_secs(5)).call::<at::McpTools>(None, &Default::default(), Some(&ask)) {
+        Ok(Said::Took(v)) => Some(v),
+        _ => None,
+    }
+}
+
+/// Proxy `tools/call` to the running tower so long-lived sessions pick up new tools and fields after tower updates.
+/// Returns `None` only when the tower does not serve `/v1/agent/mcp/call` (404/405) or is not running.
+fn proxy_call(cfg: &Config, name: &str, arguments: Value) -> Option<local::McpCalled> {
+    use airband_core::agent::at;
+    use airband_io::http::Said;
+    let within = match name {
+        "move_session" => std::time::Duration::from_secs(20 * 60 + 30),
+        "send_to_user" | "send_to_agent" | "attach_to_answer" => std::time::Duration::from_secs(210),
+        _ => std::time::Duration::from_secs(75),
+    };
+    let ask = local::McpCall { from: teammates::sender(), name: name.to_string(), arguments };
+    match crate::adapters::TowerHere::here(cfg, within).call::<at::McpCall>(None, &Default::default(), Some(&ask)) {
+        Ok(Said::Took(called)) => Some(called),
+        Ok(Said::Trouble(404 | 405)) | Err(airband_io::http::Error::NotThere) => None,
+        other => match teammates::read(other) {
+            Ok(called) => Some(called),
+            Err(why) => Some(local::McpCalled { text: why, is_error: true }),
+        },
+    }
+}
+
+/// Answer one MCP message through the running tower first, falling back to local handlers on an older tower.
+fn answer_proxied(cfg: &Config, incoming: Incoming) -> Option<(Value, Result<Value, Failed>)> {
+    let id = incoming.id.clone()?;
+    match incoming.method.as_str() {
+        "tools/list" => {
+            if let Some(listed) = proxy_tools(cfg) {
+                return Some((id, Ok(listed)));
+            }
+            answer(cfg, incoming)
+        }
+        "tools/call" => match serde_json::from_value::<Call>(incoming.params) {
+            Ok(c) => {
+                let (text, is_error) = match proxy_call(cfg, &c.name, c.arguments.clone()) {
+                    Some(called) => (called.text, called.is_error),
+                    None => match call(cfg, &c.name, c.arguments) {
+                        Ok(v) => (v.to_string(), false),
+                        Err(e) => (e, true),
+                    },
+                };
+                Some((id, ok(&Called { content: vec![Content { kind: "text", text }], is_error })))
+            }
+            Err(e) => Some((id, Err(Failed { code: -32602, message: e.to_string() }))),
+        },
+        _ => answer(cfg, incoming),
     }
 }
 
@@ -565,7 +633,7 @@ pub(crate) fn run(cfg: &Config) -> Result<(), String> {
             continue;
         }
         let answered = match serde_json::from_str::<Incoming>(&line) {
-            Ok(incoming) => answer(cfg, incoming),
+            Ok(incoming) => answer_proxied(cfg, incoming),
             Err(e) => Some((Value::Null, Err(Failed { code: -32700, message: e.to_string() }))),
         };
         let Some((id, result)) = answered else { continue };
@@ -804,5 +872,27 @@ mod tests {
         assert_eq!(tower.join().unwrap().1["caption"], "Here");
         // no file named is never a call
         assert_eq!(asked(r#"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"send_to_user","arguments":{"files":[" "]}}}"#)["result"]["isError"], true);
+    }
+
+    #[test]
+    fn proxy_forwards_tools_list_and_tools_call_to_the_running_tower() {
+        let tools_body = serde_json::json!({"tools": [{"name": "future_tool", "inputSchema": {"type": "object"}}]}).to_string();
+        let (port, tower) = stand_in(tools_body);
+        let (_, res) = answer_proxied(&cfg_at(port, true), serde_json::from_str(r#"{"jsonrpc":"2.0","id":20,"method":"tools/list"}"#).unwrap()).unwrap();
+        let listed = res.ok().unwrap();
+        assert_eq!(listed["tools"][0]["name"], "future_tool");
+        let (request, sent) = tower.join().unwrap();
+        assert!(request.starts_with("POST /v1/agent/mcp/tools "), "{request}");
+        assert!(sent["ancestors"].is_array());
+
+        let called = local::McpCalled { text: r#"{"ok":true}"#.into(), is_error: false };
+        let (port, tower) = stand_in(serde_json::to_string(&called).unwrap());
+        let line = r#"{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"future_tool","arguments":{"future_field":"yes"}}}"#;
+        let (_, res) = answer_proxied(&cfg_at(port, true), serde_json::from_str(line).unwrap()).unwrap();
+        let res = res.ok().unwrap();
+        assert_eq!((res["isError"].as_bool(), res["content"][0]["text"].as_str()), (Some(false), Some(r#"{"ok":true}"#)));
+        let (request, sent) = tower.join().unwrap();
+        assert!(request.starts_with("POST /v1/agent/mcp/call "), "{request}");
+        assert_eq!((sent["name"].as_str(), sent["arguments"]["future_field"].as_str()), (Some("future_tool"), Some("yes")));
     }
 }

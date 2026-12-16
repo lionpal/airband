@@ -279,6 +279,8 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<agent::at::Task, _, _>(r, agent_task);
     let r = serve::<agent::at::Cancel, _, _>(r, agent_cancel);
     let r = serve::<agent::at::Manage, _, _>(r, agent_manage);
+    let r = serve::<agent::at::McpTools, _, _>(r, agent_mcp_tools);
+    let r = serve::<agent::at::McpCall, _, _>(r, agent_mcp_call);
     let r = serve::<agent::at::Share, _, _>(r, agent_share);
     let r = serve::<agent::at::AnswerFiles, _, _>(r, agent_answer_files);
     let r = serve::<agent::at::PublishEvent, _, _>(r, event_publish);
