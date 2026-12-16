@@ -343,8 +343,10 @@ final class Voice: NSObject, @unchecked Sendable {
     }
 
     private let playEngine = AVAudioEngine()
-    private let player = AVAudioPlayerNode()
-    private let pace = AVAudioUnitTimePitch()
+    // Creating these nodes can wait for the system's audio component scan. Do it
+    // on the audio queue at first playback, keeping the app's launch independent.
+    private lazy var player = AVAudioPlayerNode()
+    private lazy var pace = AVAudioUnitTimePitch()
     private var playFormat: AVAudioFormat?
     private var playing = false
     /// When the audio queued so far will have finished playing, by the clock.
