@@ -619,7 +619,7 @@ fn sending(state: &State, takes: &crate::takes::Takes, room: Option<&str>, agent
     // one handed over is in the chat already, as his line, and shown there as held or not
     // one on its way is in the feed already, as it will be in the chat ([`on_its_way`]): here is only one that
     // was not delivered, with what he can do about it, and one whose tries have gone on a while, with how they
-    // go (its line stays where it is in the chat)
+    // go (which leaves `on_its_way` while shown here so it is never drawn twice)
     for o in waiting.filter(|o| (o.undelivered.is_some() || super::records::still_trying(o)) && here(o)) {
         let why = o.undelivered.is_some().then(|| crate::outbox::not_delivered_why(&o, &named));
         match shown.iter_mut().find(|(have, _)| have.id == o.id) {
@@ -654,22 +654,28 @@ fn sending(state: &State, takes: &crate::takes::Takes, room: Option<&str>, agent
 
 /// What he sent that is on its way and his computers' chats do not have yet, each as his line in the chat will
 /// be, under the same id: the chat's own line takes its place when it comes, and nothing moves. One not
-/// delivered is not here: it is in [`DeskView::sending`], with what he can do about it.
+/// delivered, or still being tried long enough to show in [`DeskView::sending`], is not here so the chat never
+/// draws two bubbles for the same message.
 fn on_its_way(state: &State, agents: &[&ChatAgent]) -> Vec<ChatMessage> {
     let in_chat = |id: &str| state.computers.iter().any(|s| s.messages.iter().any(|m| m.id == id));
     let mut seen: Vec<String> = Vec::new();
-    let waiting = state.computers.iter().flat_map(|s| s.radio.unsent().into_iter().chain(s.landing.iter().filter(|(_, at)| at.elapsed() < super::LANDING).map(|(o, _)| o.clone())));
+    let waiting = state.computers.iter().flat_map(|s| {
+        s.radio.unsent().into_iter().map(|o| (o, true)).chain(
+            s.landing.iter().filter(|(_, at)| at.elapsed() < super::LANDING).map(|(o, _)| (o.clone(), false)),
+        )
+    });
     let mut out: Vec<ChatMessage> = Vec::new();
-    for o in waiting {
+    for (o, in_outbox) in waiting {
+        let in_sending = o.undelivered.is_some() || (in_outbox && super::records::still_trying(&o));
         if seen.contains(&o.id) {
-            // a copy of it for another computer: the one not delivered decides, and it is not shown here
-            if o.undelivered.is_some() {
+            // a copy of it for another computer: one shown in `sending` wins, so it is not also drawn in the feed
+            if in_sending {
                 out.retain(|m| m.id != o.id);
             }
             continue;
         }
         seen.push(o.id.clone());
-        if o.undelivered.is_some() || in_chat(&o.id) {
+        if in_sending || in_chat(&o.id) {
             continue;
         }
         // to the agents he picked, or the one he was looking at; with neither, his computer decides

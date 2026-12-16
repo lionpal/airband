@@ -26,7 +26,7 @@
   "accounts": true,
   "puts_away": true,
   "put_away": {
-    "Err": "OpenCode is not running on this computer."
+    "Ok": null
   },
   "deliver": {
     "Err": "OpenCode is not running on this computer."
