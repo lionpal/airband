@@ -17,3 +17,16 @@ enum MicrophoneStart {
         return allowed() && start() == .opened
     }
 }
+
+// Even complete silence produces buffers. Only a missing stream times out.
+struct MicrophoneFrames {
+    private var deadline = DispatchTime.now()
+
+    func nextCheck(at now: DispatchTime = .now()) -> DispatchTime? {
+        deadline > now ? deadline : nil
+    }
+
+    mutating func received(at now: DispatchTime = .now()) {
+        deadline = now + .seconds(3)
+    }
+}

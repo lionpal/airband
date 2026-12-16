@@ -59,18 +59,20 @@ final class Voice: NSObject, @unchecked Sendable {
             carRequest.cancel()
             carConnected = newValue
             carVoiceVisible = false
-            recLock.broadcast()
-            recLock.unlock()
+            // Queue cleanup before a new start can observe the new connection.
             #if os(iOS)
             audio.async {
-                if !self.car && self.phoneInput != nil { self.halt() }
-                if !self.car && self.session.preferredInput?.portType == .carAudio {
+                self.needsFreshInput = true
+                if !newValue && self.carInputInUse != nil { self.halt() }
+                if !newValue && self.session.preferredInput?.portType == .carAudio {
                     try? self.session.setPreferredInput(nil)
                 }
                 if self.playing { self.playbackFailed("The audio destination changed.") }
                 if self.keepAlive != nil && !self.talking && !self.interruption { self.set(.idle) }
             }
             #endif
+            recLock.broadcast()
+            recLock.unlock()
         }
     }
     // The scene can disconnect during a slow route switch. Looking up the scene must
@@ -127,6 +129,9 @@ final class Voice: NSObject, @unchecked Sendable {
         guard let engine = note.object as? AVAudioEngine else { return }
         audio.async {
             guard engine === self.recEngine, self.isRecording, !engine.isRunning else { return }
+            #if os(iOS)
+            guard self.inputStillRouted() else { return }
+            #endif
             guard Self.hasHardware(self.recEngine.inputNode.inputFormat(forBus: 0)) else {
                 self.halt()
                 return
@@ -322,11 +327,25 @@ final class Voice: NSObject, @unchecked Sendable {
         return mic.matches(input: input, carOutput: current.outputs.contains { $0.portType == .carAudio })
     }
 
-    // Only a take that selected the built-in input owns the preference.
-    private var phoneInput: CarMicrophone?
-    private func releasePhoneInput() {
-        guard let previous = phoneInput else { return }
-        phoneInput = nil
+    // Remember the car's own mic too. Losing it ends the take even when the
+    // engine still reports a valid format and says it is running.
+    private var carInputInUse: CarMicrophone?
+    private var needsFreshInput = false
+
+    private func inputStillRouted() -> Bool {
+        guard let mic = carInputInUse, isRecording else { return true }
+        guard car && routed(mic) else {
+            needsFreshInput = true
+            halt()
+            return false
+        }
+        return true
+    }
+
+    private func releaseCarInput() {
+        guard let previous = carInputInUse else { return }
+        carInputInUse = nil
+        guard previous != .car else { return }
         try? session.setPreferredInput(nil)
         if previous == .phone && car && !interruption { preferCar() }
     }
@@ -342,12 +361,12 @@ final class Voice: NSObject, @unchecked Sendable {
             }
             do {
                 try session.setPreferredInput(phone)
-                phoneInput = mic
             } catch {
                 failed("the phone microphone was unavailable (\((error as NSError).code)), \(route)")
                 return false
             }
         }
+        carInputInUse = mic
         // setPreferredInput requests a change. The old input may still be present.
         guard routeReady({ routed(mic) }) else {
             let output = mic == .handset ? "" : " with car output"
@@ -362,12 +381,23 @@ final class Voice: NSObject, @unchecked Sendable {
 
     @objc private func routeChanged(_ note: Notification) {
         audio.async {
-            if let mic = self.phoneInput, self.isRecording, !self.routed(mic) {
-                // Keep the audio caught so far, but never follow a lost car route onto the phone speaker.
-                self.halt()
-            }
+            _ = self.inputStillRouted()
             guard self.playing, self.outputs != self.playingOn else { return }
             self.playbackFailed("The audio destination changed.")
+        }
+    }
+
+    // iOS may never send the matching interruption end. Only an explicit
+    // request retries activation. A call that still owns audio can refuse it.
+    func prepareForMicTap() {
+        audio.async {
+            guard self.interruption else { return }
+            do {
+                try self.session.setActive(true)
+                self.interruption = false
+            } catch {
+                self.failed("audio is still interrupted (\((error as NSError).code))")
+            }
         }
     }
 
@@ -380,6 +410,7 @@ final class Voice: NSObject, @unchecked Sendable {
             // the core to read, so his words up to here are kept; what was playing stops
             audio.async {
                 self.interruption = true
+                self.needsFreshInput = true
                 self.playbackFailed("Audio was interrupted.")
                 self.halt()
             }
@@ -664,6 +695,9 @@ final class Voice: NSObject, @unchecked Sendable {
         recEngine.stop()
         endProcessing()
         recEngine = AVAudioEngine()
+        #if os(iOS)
+        needsFreshInput = false
+        #endif
         NotificationCenter.default.addObserver(self, selector: #selector(reconfigured(_:)), name: .AVAudioEngineConfigurationChange, object: recEngine)
     }
     /// The microphone is being captured.
@@ -740,7 +774,7 @@ final class Voice: NSObject, @unchecked Sendable {
             self.recLock.lock()
             let capturing = self.recording
             self.recLock.unlock()
-            let started = (capturing || self.car) ? false : self.start(handsFree: !onScreen, pressed: pressed, his: true)
+            let started = (capturing || self.car || self.interruption) ? false : self.start(handsFree: !onScreen, pressed: pressed, his: true)
             self.recLock.lock(); self.held = started; self.opening = false; self.recLock.unlock()
         }
     }
@@ -827,7 +861,7 @@ final class Voice: NSObject, @unchecked Sendable {
                     startCapture(handsFree: handsFree, pressed: pressed, his: his, carInput: (mic, epoch)) == .opened
                 })
             }
-            if !opened { releasePhoneInput() }
+            if !opened { releaseCarInput() }
             #else
             opened = false
             #endif
@@ -882,8 +916,8 @@ final class Voice: NSObject, @unchecked Sendable {
         #if os(iOS)
         if let (mic, epoch) = carInput {
             guard canRecordInCar(epoch, mic: mic), select(mic), canRecordInCar(epoch, mic: mic) else { return .failed }
-            freshEngine()
         }
+        if carInput != nil || needsFreshInput { freshEngine() }
         #endif
         #if os(macOS)
         // a Mac has no audio session to say which microphone: pressed in front of him, its own, as the phone's in
@@ -945,6 +979,9 @@ final class Voice: NSObject, @unchecked Sendable {
             // say, so everything captured is held here until it is read
             if self.recording && self.capture == take {
                 self.captured.append(bytes)
+                #if os(iOS)
+                self.micFrames.received()
+                #endif
                 self.recLock.signal()
                 if first {
                     first = false
@@ -998,9 +1035,37 @@ final class Voice: NSObject, @unchecked Sendable {
             recLock.lock(); recording = false; recLock.broadcast(); recLock.unlock()
             return MicrophoneStart(error: error)
         }
+        #if os(iOS)
+        recLock.lock()
+        micFrames.received()
+        recLock.unlock()
+        checkFrames(take)
+        #endif
         micLog.debug("microphone running \(Voice.ms(since: pressed), privacy: .public) ms after the press")
         return .opened
     }
+
+    #if os(iOS)
+    private var micFrames = MicrophoneFrames() // under recLock
+
+    // An engine can keep running without delivering any more buffers. Stop
+    // that take so the next tap can start over, keeping the words we got.
+    private func checkFrames(_ take: Int, at deadline: DispatchTime = .now() + .seconds(3)) {
+        audio.asyncAfter(deadline: deadline) { [weak self] in
+            guard let self, self.capture == take, self.isRecording else { return }
+            self.recLock.lock()
+            let next = self.micFrames.nextCheck()
+            self.recLock.unlock()
+            if let next {
+                self.checkFrames(take, at: next)
+            } else {
+                self.micLog.error("The microphone stopped delivering audio")
+                self.needsFreshInput = true
+                self.halt()
+            }
+        }
+    }
+    #endif
 
     /// Stop capturing, keeping what was captured for whoever is reading it.
     private func halt() {
@@ -1014,9 +1079,9 @@ final class Voice: NSObject, @unchecked Sendable {
         recEngine.stop()
         endProcessing() // held only while listening: it quietens playback
         #if os(iOS)
-        let canBeep = phoneInput.map { car && routed($0) } ?? true
+        let canBeep = carInputInUse.map { car && routed($0) } ?? true
         if !interruption && canBeep { beep(660) }
-        releasePhoneInput()
+        releaseCarInput()
         #else
         if !interruption { beep(660) }
         #endif

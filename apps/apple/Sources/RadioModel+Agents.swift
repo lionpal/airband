@@ -663,6 +663,10 @@ extension RadioModel {
         // hear him meanwhile. Closing it is always let through.
         if view.mic == .shut, !micOpens { explainMicWait(); return }
         if view.mic == .shut, !(await micAllowed()) { return }
+        #if os(iOS)
+        // The core can start recording before talk returns.
+        if view.mic == .shut { voice.prepareForMicTap() }
+        #endif
         // `message`: he is looking at something of one agent's (a picture, say) and this is about that
         // the message he picked, when he names none: the core's
         follow(desk.talk(re: message, room: room, agent: only), fromCar: fromCar)

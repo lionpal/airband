@@ -216,6 +216,22 @@ extension CarPlayTests {
 }
 
 extension CarPlayTests {
+    func testMicTapAfterDisconnectRecoversWithoutAnInterruptionEnd() {
+        let voice = Voice()
+        let quiet = Data(repeating: 0, count: 3200)
+        voice.inCar = true
+        voice.openMic(onScreen: true)
+        XCTAssertTrue(voice.micBusy)
+        NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: nil,
+                                        userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue])
+        voice.inCar = false
+        XCTAssertFalse(voice.micBusy)
+        XCTAssertNotNil(voice.play(rate: 16000, pcm: quiet, last: true))
+        voice.prepareForMicTap()
+        XCTAssertNil(voice.play(rate: 16000, pcm: quiet, last: true))
+        XCTAssertFalse(voice.micBusy)
+    }
+
     func testPlaybackRecoversForTheNextLineAfterInterruption() {
         let voice = Voice()
         let quiet = Data(repeating: 0, count: 3200)
