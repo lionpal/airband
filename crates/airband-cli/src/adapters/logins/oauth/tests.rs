@@ -258,9 +258,7 @@ fn before_signing_in_again_only_the_expired_account_needs_attention() {
 fn a_saved_login_can_replace_the_empty_record_left_after_sign_out() {
     let b = bench(Service { tokens: HashMap::from([("new".into(), "a@x".into())]), ..Default::default() });
     put_live(&b, json!({"loginEnded":"signed_out", "accessToken":"", "refreshToken":"", "expiresAt":0, "accountUuid":"u-a@x"}));
-    if cfg!(target_os = "macos") {
-        live::set_record(&b.here.account_file, &b.here.o.account_record, &json!({"emailAddress":"a@x","accountUuid":"u-a@x"})).unwrap();
-    }
+    live::set_record(&b.here.account_file, &b.here.o.account_record, &json!({"emailAddress":"a@x","accountUuid":"u-a@x"})).unwrap();
     put_saved(&b, "a@x", login("new", "fresh", true));
     assert!(!local_accounts(&b.here).0[0].live, "a stale account name disabled the switch");
     let (accounts, _) = list_in(&b.here);

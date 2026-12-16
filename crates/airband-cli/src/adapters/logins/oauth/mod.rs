@@ -407,10 +407,15 @@ fn switch_in(here: &Here, id: &str) -> Res<std::thread::JoinHandle<()>> {
             Live::Known(e) if e == target => return Ok(std::thread::spawn(|| {})),
             Live::Unknown => return Err(Trouble::Said(format!("{} did not say which account {} is using just now, and switching without knowing could sign it out. Try again in a moment.", here.maker(), here.tool())).not_switched()),
             Live::Known(e) => Some(e),
-            // Off the Mac, an account named in the account file with no login file beside it is one whose login
+            // Off the Mac, an account named in the account file with no login beside it is one whose login
             // is kept where airband does not reach (Windows' credential store): writing a login file there would
-            // leave the account file naming one account and the login another
-            Live::Out if !cfg!(target_os = "macos") && live::oauth_account(here, &here.account_file).is_some_and(|a| !a.is_null()) => {
+            // leave the account file naming one account and the login another. An explicit ended login in the
+            // login file proves the login lives there and has signed out.
+            Live::Out
+                if !cfg!(target_os = "macos")
+                    && live::blob(here).map_err(Trouble::not_switched)?.as_ref().and_then(|b| b.get(&here.o.login_key)).is_none()
+                    && live::oauth_account(here, &here.account_file).is_some_and(|a| !a.is_null()) =>
+            {
                 return Err(Trouble::Said(format!("{} keeps its login somewhere airband cannot reach on this computer.", here.tool())).not_switched());
             }
             Live::Out => None,
