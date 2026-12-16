@@ -68,7 +68,7 @@ def accounts(e):
             keychain("add-generic-password", "-U", "-a", user, "-s", e.live_item, "-w", json.dumps(blob))
             with open(os.path.join(e.home, ".claude.json"), "w") as f:
                 json.dump({"oauthAccount": {"emailAddress": email, "accountUuid": "id-" + email[0]}, "somethingElse": "kept"}, f)
-        cli = lambda *args: e.tower.run("accounts", *args)
+        cli = lambda *args: e.tower.run("accounts", "--tool", "claude-code", *args)
         live_now = lambda: json.loads(keychain("find-generic-password", "-a", user, "-s", e.live_item, "-w").stdout)
         listed = lambda: e.http("GET", f"{wire.path('Accounts')}?fresh=true")
         # a@ is signed in with a login that has already run out (its saved copy will need refreshing), then b@
@@ -102,3 +102,16 @@ def accounts(e):
         s.check("an account that is not saved is refused in words, and nothing is switched", code == 409 and wire.refusal(refused) and wire.reason(refused) and live_now()["claudeAiOauth"]["accessToken"] == "t-b-1", refused)
         code, refused = e.http("POST", wire.path("UseAccount"), {"harness": "codex", "id": "x"})
         s.check("the tower's own token is not needed, and an agent's harness that has no accounts says so", wire.refusal(refused) and wire.reason(refused), (code, refused))
+        # The tool can leave its account name and other logins in place after signing out.
+        # Reproduce that twice so each way of choosing the renewed account starts signed out.
+        for via in ("phone", "command line"):
+            ended = live_now()
+            ended["claudeAiOauth"] = {"loginEnded": "expired", "accessToken": "", "refreshToken": "", "expiresAt": 0}
+            s.must("the live login ended", keychain("add-generic-password", "-U", "-a", user, "-s", e.live_item, "-w", json.dumps(ended)).returncode == 0)
+            if via == "phone":
+                status, result = e.http("POST", wire.path("UseAccount"), {"harness": "claude-code", "id": "b@example.com"})
+                ok = status == 200 and any(a["label"] == "b@example.com" and a["live"] for a in (result or {}).get("accounts", []))
+            else:
+                ok = cli("use", "b@example.com").returncode == 0
+            current = live_now()
+            s.check(f"the {via} restores the renewed account and preserves other logins", ok and current["claudeAiOauth"]["accessToken"] == "t-b-1" and current.get("mcpOAuth") == others)
