@@ -28,10 +28,21 @@ fn ask(here: &Here, path: &str, token: &str) -> Result<(u16, String), String> {
 /// Whose token this is: its email, and the account record the tool keeps for that account. Nothing when the
 /// server cannot say (expired, offline), or says it in a shape that lacks the account's own fields.
 pub(super) fn profile(here: &Here, token: &str) -> Option<(String, Value)> {
-    match ask(here, &here.o.profile.path, token).ok()? {
-        (200, text) => account_record(&here.o.profile, &serde_json::from_str(&text).ok()?),
-        _ => None,
+    checked_profile(here, token).ok()
+}
+
+/// A switch needs to tell a rejected saved token apart from a service that cannot answer.
+pub(super) fn checked_profile(here: &Here, token: &str) -> Res<(String, Value)> {
+    match ask(here, &here.o.profile.path, token)? {
+        (401, _) => return Err(Trouble::Expired),
+        (200, text) => {
+            if let Some(record) = serde_json::from_str(&text).ok().and_then(|answer| account_record(&here.o.profile, &answer)) {
+                return Ok(record);
+            }
+        }
+        _ => {}
     }
+    Err(format!("{} would not say whose login that is just now. Try again in a moment.", here.maker()).into())
 }
 
 /// The account record for a profile answer, field by field as the row has it. A field the profile does not

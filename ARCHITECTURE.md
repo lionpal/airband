@@ -465,6 +465,12 @@ swaps the one Claude Code reads; running sessions pick it up within 30 seconds. 
 folder; where Claude Code on Windows keeps it in the system's credential store, a switch is refused. A login's
 refresh token changes each time it is used, so airband has to be the only keeper of saved logins on a computer.
 
+Claude Code can leave the account name behind when a login ends. The first list in Settings keeps saved
+accounts selectable while the tower checks which login is in use. A login marked ended with both tokens
+cleared lets him choose another saved account or sign in again with `airband accounts add` and choose the
+same one. When a login could still be in use and the tower cannot tell whose it is, the tower leaves it
+alone and refreshes no saved login.
+
 ## The homepage
 
 `site/index.html` is the whole of airband.dev: one static page (`AirbandSite` in `infra/cdk.mjs`), deployed by

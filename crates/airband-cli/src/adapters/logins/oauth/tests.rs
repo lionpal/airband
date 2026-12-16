@@ -236,6 +236,104 @@ fn listing_when_nothing_says_which_account_is_in_use_refreshes_nothing_and_says_
 }
 
 #[test]
+fn before_signing_in_again_only_the_expired_account_needs_attention() {
+    let b = bench(Service { tokens: HashMap::from([("other".into(), "b@x".into())]), ..Default::default() });
+    put_live(&b, json!({"loginEnded":"expired", "accessToken":"", "refreshToken":"", "expiresAt":0}));
+    // The saved copy still looks fresh by its clock, but the provider has ended the login.
+    put_saved(&b, "a@x", login("rejected", "old", true));
+    put_saved(&b, "b@x", login("other", "fresh", true));
+    let (accounts, note) = list_in(&b.here);
+    assert!(note.is_none());
+    assert!(accounts[0].problem.as_deref().unwrap().contains("accounts add"));
+    assert!(accounts[1].problem.is_none());
+    let why = switch_in(&b.here, "a@x").unwrap_err();
+    assert_eq!(why, Trouble::Expired.not_switched());
+    assert_eq!(live::who(&b.here, &[]).unwrap(), Live::Out);
+    switch_in(&b.here, "b@x").unwrap();
+    assert_eq!(live::who(&b.here, &[]).unwrap(), Live::Known("b@x".into()));
+    assert_eq!(saved::refresh_token_of(&b.here, "a@x").as_deref(), Some("old"));
+}
+
+#[test]
+fn a_saved_login_can_replace_the_empty_record_left_after_sign_out() {
+    let b = bench(Service { tokens: HashMap::from([("new".into(), "a@x".into())]), ..Default::default() });
+    put_live(&b, json!({"loginEnded":"signed_out", "accessToken":"", "refreshToken":"", "expiresAt":0, "accountUuid":"u-a@x"}));
+    if cfg!(target_os = "macos") {
+        live::set_record(&b.here.account_file, &b.here.o.account_record, &json!({"emailAddress":"a@x","accountUuid":"u-a@x"})).unwrap();
+    }
+    put_saved(&b, "a@x", login("new", "fresh", true));
+    assert!(!local_accounts(&b.here).0[0].live, "a stale account name disabled the switch");
+    let (accounts, _) = list_in(&b.here);
+    assert_eq!(accounts.len(), 1);
+    assert!(!accounts[0].live && accounts[0].problem.is_none());
+    assert_eq!(live::who(&b.here, &[]).unwrap(), Live::Out);
+    switch_in(&b.here, "a@x").unwrap();
+    let after = live::blob(&b.here).unwrap().unwrap();
+    assert_eq!(after["claudeAiOauth"]["accessToken"], "new");
+    assert!(after["claudeAiOauth"].get("loginEnded").is_none());
+    assert_eq!(after["mcpOAuth"]["kept"], "beside it");
+    assert_eq!(saved::refresh_token_of(&b.here, "a@x").as_deref(), Some("fresh"));
+    assert_eq!(live::who(&b.here, &[]).unwrap(), Live::Known("a@x".into()));
+    assert_eq!(refreshes(&b), 0);
+}
+
+#[test]
+fn an_ambiguous_login_is_never_taken_for_a_sign_out() {
+    let b = bench(Service::default());
+    put_saved(&b, "a@x", login("old", "old-refresh", false));
+    for login in [
+        json!({"accessToken":"", "refreshToken":""}),
+        json!({"loginEnded":"", "accessToken":"", "refreshToken":""}),
+        json!({"loginEnded":"signed_out", "accessToken":""}),
+        json!({"loginEnded":"signed_out", "accessToken":null, "refreshToken":""}),
+        json!({"loginEnded":"signed_out", "accessToken":"", "refreshToken":"still-here"}),
+        json!({"loginEnded":"signed_out", "accessToken":"still-here", "refreshToken":""}),
+    ] {
+        put_live(&b, login.clone());
+        assert_eq!(live::who(&b.here, &[]).unwrap(), Live::Unknown);
+        assert!(matches!(switch_in(&b.here, "a@x"), Err(Trouble::NotSwitched(_))));
+        assert_eq!(live::blob(&b.here).unwrap().unwrap()["claudeAiOauth"], login);
+    }
+    assert_eq!(refreshes(&b), 0);
+}
+
+#[test]
+fn a_sign_in_during_recovery_is_never_overwritten() {
+    // The tool signs in just as airband opens the saved login.
+    struct SignedIn(vault::Memory);
+    impl vault::Vault for SignedIn {
+        fn read(&self, item: &Item, account: &str) -> vault::Res<Option<String>> {
+            if *item == Item::Saved {
+                self.0.write(&live(), "me", &json!({"claudeAiOauth":login("other","other-refresh",true)}).to_string())?;
+            }
+            self.0.read(item, account)
+        }
+        fn write(&self, item: &Item, account: &str, data: &str) -> vault::Res<()> {
+            self.0.write(item, account, data)
+        }
+        fn delete(&self, item: &Item, account: &str) -> vault::Res<()> {
+            self.0.delete(item, account)
+        }
+    }
+    let mut b = bench(Service { tokens: HashMap::from([("new".into(), "a@x".into())]), ..Default::default() });
+    b.here.vault = Box::new(SignedIn(vault::Memory::default()));
+    put_saved(&b, "a@x", login("new", "fresh", true));
+    put_live(&b, json!({"loginEnded":"signed_out","accessToken":"","refreshToken":""}));
+    assert!(matches!(switch_in(&b.here, "a@x"), Err(Trouble::NotSwitched(_))));
+    assert_eq!(live::token(&b.here).as_deref(), Some("other"));
+    assert!(live::oauth_account(&b.here, &b.here.account_file).is_none());
+}
+
+#[test]
+fn a_switch_checks_that_the_saved_login_is_for_the_chosen_account() {
+    let b = bench(Service { tokens: HashMap::from([("another".into(), "b@x".into())]), ..Default::default() });
+    put_saved(&b, "a@x", login("another", "fresh", true));
+    assert!(matches!(switch_in(&b.here, "a@x"), Err(Trouble::NotSwitched(_))));
+    assert!(live::blob(&b.here).unwrap().is_none());
+    assert!(live::oauth_account(&b.here, &b.here.account_file).is_none());
+}
+
+#[test]
 fn a_live_login_that_cannot_be_read_is_never_replaced() {
     let b = bench(Service { tokens: HashMap::from([("b-access".into(), "b@x".into())]), ..Default::default() });
     b.here.vault.write(&live(), "me", "not json, and the MCP logins are in here").unwrap();

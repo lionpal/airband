@@ -269,7 +269,7 @@
           "resets": "resets_at"
         },
         "login_key": "claudeAiOauth",
-        "login": { "access": "accessToken", "refresh": "refreshToken", "expires": "expiresAt", "refresh_expires": "refreshTokenExpiresAt", "scopes": "scopes", "client": "clientId" },
+        "login": { "access": "accessToken", "refresh": "refreshToken", "expires": "expiresAt", "refresh_expires": "refreshTokenExpiresAt", "scopes": "scopes", "client": "clientId", "ended": "loginEnded" },
         "keychain_service": "Claude Code-credentials",
         "credentials_file": ".credentials.json",
         "credentials_env": "CLAUDE_SECURESTORAGE_CONFIG_DIR",
