@@ -130,6 +130,14 @@ struct StartArgs {
     text: String,
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ManageArgs {
+    to: String,
+    action: airband_core::peer::ManageAction,
+    #[serde(default)]
+    name: Option<String>,
+}
+#[derive(Deserialize)]
 struct MoveArgs {
     from: String,
     #[serde(default)]
@@ -324,6 +332,11 @@ fn peer_tools(peers_on: bool, plain: bool) -> Vec<Tool> {
             input_schema: schema(r#"{"type":"object","properties":{"computer":{"type":"string"},"team":{"type":"string"},"tool":{"type":"string"},"model":{"type":"string"},"effort":{"type":"string"},"name":{"type":"string"},"text":{"type":"string"}},"required":["text"]}"#),
         },
         Tool {
+            name: "manage_agent",
+            description: "",
+            input_schema: schema(r#"{"type":"object","properties":{"to":{"type":"string"},"action":{"type":"string","enum":["stop","end","archive","unarchive","hide","unhide","remove","rename","restart"]},"name":{"type":"string"}},"required":["to","action"],"additionalProperties":false}"#),
+        },
+        Tool {
             name: "attach_to_answer",
             description: "",
             input_schema: schema(r#"{"type":"object","properties":{"files":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":8}},"required":["files"]}"#),
@@ -479,6 +492,19 @@ fn call(cfg: &Config, name: &str, args: Value) -> Result<Value, String> {
             let opts = airband_core::peer::StartOptions { tool: trim(a.tool), model: trim(a.model), effort: trim(a.effort), name: trim(a.name), bypass: false };
             task(teammates::start_agent(cfg, Address { computer, agent: team }, a.text, (!opts.is_empty()).then_some(opts))?)
         }
+        "manage_agent" => {
+            let a: ManageArgs = serde_json::from_value(args).map_err(|e| format!("manage_agent takes to and action (stop, end, archive, unarchive, hide, unhide, remove, rename, restart) and optional name: {e}"))?;
+            let to = if a.to.contains('/') { Address::parse(&a.to) } else { Some(Address::anywhere(&a.to)).filter(|t| !t.agent.is_empty()) };
+            let to = to.ok_or("name the agent as <computer>/<agent> or <agent>, as list_agents names it")?;
+            let name = a.name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+            if a.action == airband_core::peer::ManageAction::Rename && name.is_none() {
+                return Err("rename requires a non-empty name".into());
+            }
+            match teammates::manage_agent(cfg, to, a.action, name)? {
+                airband_core::peer::Managed::Refused { why } => Err(why),
+                done => serde_json::to_value(done).map_err(|e| e.to_string()),
+            }
+        }
         "get_task" => {
             let a: TaskArgs = serde_json::from_value(args).map_err(|e| format!("get_task takes task: {e}"))?;
             task(teammates::task(cfg, &a.task, a.wait.unwrap_or(0).min(25))?)
@@ -582,7 +608,7 @@ mod tests {
         assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
         assert_eq!(init["result"]["serverInfo"]["name"], "airband");
         let listed = asked(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
-        assert_eq!(names(&listed), ["send_to_user", "list_agents", "send_to_agent", "start_agent", "attach_to_answer", "get_task", "cancel_task", "move_session", "engine", "run_agent", "set_worker", "finish", "publish_event", "recall", "ask_user", "get_answer"]);
+        assert_eq!(names(&listed), ["send_to_user", "list_agents", "send_to_agent", "start_agent", "manage_agent", "attach_to_answer", "get_task", "cancel_task", "move_session", "engine", "run_agent", "set_worker", "finish", "publish_event", "recall", "ask_user", "get_answer"]);
         // no tool changes a setting or answers a card; a start goes through the same path as any (his card, unless
         // he lets agents start agents)
         assert!(answer(&cfg(), serde_json::from_str(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).unwrap()).is_none());
@@ -611,7 +637,7 @@ mod tests {
         let line = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
         let (port, tower) = stand_in("false".into());
         let plain = names(&asked_with(&cfg_at(port, true), line));
-        assert_eq!(plain, ["send_to_user", "list_agents", "send_to_agent", "start_agent", "attach_to_answer", "get_task"]);
+        assert_eq!(plain, ["send_to_user", "list_agents", "send_to_agent", "start_agent", "manage_agent", "attach_to_answer", "get_task"]);
         assert!(tower.join().unwrap().0.starts_with("POST /v1/agent/managed "));
         let (port, tower) = stand_in("true".into());
         assert!(names(&asked_with(&cfg_at(port, true), line)).iter().any(|n| n == "set_worker"));
@@ -707,6 +733,27 @@ mod tests {
         assert_eq!((sent_local["to"]["computer"].as_str(), sent_local["to"]["agent"].as_str(), sent_local["start"].as_bool()), (Some(""), Some(""), Some(true)));
         // a named computer with a blank team is the agent's to fix, never a call
         let said = asked(r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"start_agent","arguments":{"computer":"mini","team":" ","text":"hi"}}}"#);
+        assert_eq!(said["result"]["isError"], true);
+    }
+
+    #[test]
+    fn manage_agent_asks_the_tower_here_and_returns_done_or_refusal() {
+        use airband_core::peer::{ManageAction, Managed};
+        let done = Managed::Done { agent: "a2".into(), callsign: "shop two".into(), action: ManageAction::End };
+        let (port, tower) = stand_in(serde_json::to_string(&done).unwrap());
+        let line = r#"{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"manage_agent","arguments":{"to":"mini/shop two","action":"end"}}}"#;
+        let said = asked_with(&cfg_at(port, true), line);
+        assert_eq!(said["result"]["isError"], false, "{said}");
+        let (request, sent) = tower.join().unwrap();
+        assert!(request.starts_with("POST /v1/agent/manage "), "{request}");
+        assert_eq!((sent["to"]["computer"].as_str(), sent["to"]["agent"].as_str(), sent["action"].as_str()), (Some("mini"), Some("shop two"), Some("end")));
+        let refused = Managed::Refused { why: "not allowed".into() };
+        let (port, tower) = stand_in(serde_json::to_string(&refused).unwrap());
+        let said = asked_with(&cfg_at(port, true), r#"{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"manage_agent","arguments":{"to":"shop two","action":"archive"}}}"#);
+        assert_eq!(said["result"]["isError"], true);
+        tower.join().unwrap();
+        // rename without a name is refused before calling the tower
+        let said = asked(r#"{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"manage_agent","arguments":{"to":"shop two","action":"rename"}}}"#);
         assert_eq!(said["result"]["isError"], true);
     }
 

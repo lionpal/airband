@@ -122,6 +122,12 @@ pub(crate) fn cancel_task(cfg: &Config, id: &str) -> Result<local::TaskView, Str
     read(tower(cfg, ASK_WITHIN).call::<at::Cancel>(Some(id), &Default::default(), None))
 }
 
+/// Manage another agent on this computer or a linked computer (stop, end, archive, hide, remove, rename, restart).
+pub(crate) fn manage_agent(cfg: &Config, to: Address, action: peer::ManageAction, name: Option<String>) -> Result<peer::Managed, String> {
+    let ask = local::Manage { from: sender(), to, action, name };
+    read(tower(cfg, ASK_WITHIN).call::<at::Manage>(None, &Default::default(), Some(&ask)))
+}
+
 /// How long a move may take: its files pulled through the relay a part at a time, and a clone when it needs one.
 const MOVE_WITHIN: Duration = Duration::from_secs(20 * 60);
 

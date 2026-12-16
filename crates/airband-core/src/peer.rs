@@ -54,6 +54,45 @@ impl crate::schema::Versioned for Protocol {
     const SPEAKS: Speaks = SPEAKS;
 }
 
+/// One lifecycle action an agent may ask a tower to take on another agent (`manage_agent`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ManageAction {
+    Stop,
+    End,
+    Archive,
+    Unarchive,
+    Hide,
+    Unhide,
+    Remove,
+    Rename,
+    Restart,
+}
+
+/// `POST /v1/peer/manage`: an agent on one computer asks another computer's tower to manage an agent there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerManage {
+    pub from: Teammate,
+    pub agent: String,
+    pub action: ManageAction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// What came of a [`PeerManage`] or [`local::Manage`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "managed", rename_all = "snake_case")]
+pub enum Managed {
+    Done {
+        agent: String,
+        callsign: String,
+        action: ManageAction,
+    },
+    Refused {
+        why: String,
+    },
+}
+
 /// The routes a peer key opens, one type each.
 pub mod at {
     use crate::wire::Nothing;
@@ -64,6 +103,8 @@ pub mod at {
         Cards: Get "/v1/peer/cards", Nothing, Nothing => super::Cards;
         /// One part of a file this computer offered the one asking, with a message or an answer ([`super::files`]).
         File: Post "/v1/peer/file", Nothing, super::files::FilePartAsk => crate::radio::PicturePart;
+        /// Manage an agent on this computer (stop, end, archive, hide, remove, rename, restart).
+        Manage: Post "/v1/peer/manage", Nothing, super::PeerManage => super::Managed;
     }
 }
 
@@ -508,6 +549,16 @@ pub mod local {
     pub struct TaskQuery {
         #[serde(default)]
         pub wait: u64,
+    }
+
+    /// `POST /v1/agent/manage`: an agent here asks to stop, end, archive, hide, remove, rename, or restart another agent.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct Manage {
+        pub from: Sender,
+        pub to: Address,
+        pub action: super::ManageAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub name: Option<String>,
     }
 
     /// `POST /v1/agent/move`: bring a session here from another of his computers ([`super::moving`]).

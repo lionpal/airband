@@ -23,7 +23,7 @@ pub(super) mod kept;
 pub(super) mod moving;
 pub(super) mod outbound;
 mod thread;
-pub(super) use outbound::{cancel, list, send, sender, view};
+pub(super) use outbound::{cancel, list, manage, send, sender, view};
 pub(super) use thread::thread;
 
 /// What the log calls another computer: the start of the pair's name, never the computer's.

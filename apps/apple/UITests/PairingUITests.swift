@@ -24,9 +24,12 @@ final class PairingUITests: DemoTestCase {
     private var code: XCUIElement { app.staticTexts["join-code"] }
 
     private func openSettings() {
-        let open = app.buttons["airband. Pairing."]
+        let open = app.buttons["airband"]
         XCTAssert(open.waitForExistence(timeout: 30), "the app did not open")
         open.tap()
+        let settings = app.buttons["Settings"]
+        XCTAssert(settings.waitForExistence(timeout: 10), "tapping the airband logo did not open the menu")
+        settings.tap()
         XCTAssert(app.navigationBars["Settings"].waitForExistence(timeout: 10), "Settings did not open")
     }
 

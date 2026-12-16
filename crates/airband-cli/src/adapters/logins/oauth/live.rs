@@ -13,9 +13,15 @@ pub(super) fn blob(here: &Here) -> Res<Option<Map<String, Value>>> {
         _ => Err(format!("{}'s login is not in the form expected, so nothing was changed.", here.tool()).into()),
     }
 }
-/// The maker's own login in the live item, when there is one.
-fn oauth<'a>(here: &Here, blob: &'a Map<String, Value>) -> Option<&'a Value> {
-    blob.get(&here.o.login_key)
+/// Some tools leave the account in place after signing out. Only an explicit end with both
+/// tokens cleared is a sign-out. A missing field or an expired token could still hide a login.
+pub(super) fn oauth<'a>(here: &Here, blob: &'a Map<String, Value>) -> Option<&'a Value> {
+    let login = blob.get(&here.o.login_key)?;
+    let fields = &here.o.login;
+    let ended = fields.ended.as_ref().and_then(|key| here.field(login, key)).is_some()
+        && login[&fields.access] == ""
+        && login[&fields.refresh] == "";
+    (!ended).then_some(login)
 }
 /// The live login's access token.
 pub(super) fn token(here: &Here) -> Option<String> {

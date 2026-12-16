@@ -74,6 +74,8 @@ pub(crate) struct Service {
 pub(crate) struct LoginFields {
     pub(crate) access: String,
     pub(crate) refresh: String,
+    /// The reason the tool signed out, when it leaves a record with both tokens cleared.
+    pub(crate) ended: Option<String>,
     pub(crate) expires: String,
     pub(crate) refresh_expires: String,
     pub(crate) scopes: String,
@@ -139,8 +141,8 @@ impl Trouble {
     /// What he reads.
     pub(super) fn said(&self) -> String {
         match self {
-            Trouble::SignInAgain => "Sign in to it again on the computer: airband accounts add".into(),
-            Trouble::Expired => "Its login has run out.".into(),
+            Trouble::SignInAgain => "Sign in again with airband accounts add on the computer, then select the account.".into(),
+            Trouble::Expired => "This login was refused. Sign in again with airband accounts add or choose another account.".into(),
             Trouble::MayBeInUse(maker) => format!("Not checked: {maker} did not say which account is in use, so this login was not refreshed in case it is that one."),
             Trouble::NotSwitched(why) => format!("Did not switch: {}", why.said()),
             Trouble::Said(said) => said.clone(),
@@ -273,7 +275,7 @@ fn locked<T>(here: &Here, work: impl FnOnce() -> T) -> Res<T> {
 /// Keep the newest login of the account a switch moves away from, known to be `email`: found by the server
 /// or by the refresh token a saved copy shares. Its record is the saved one, or the server's when there is none.
 fn keep_outgoing(here: &Here, email: &str, blob: &serde_json::Map<String, Value>) -> Res<()> {
-    let oauth = blob.get(&here.o.login_key).ok_or_else(|| format!("{} is signed in with an API key or a setup token, which cannot be switched.", here.tool()))?;
+    let oauth = live::oauth(here, blob).ok_or_else(|| format!("{}'s login changed while switching. Try again.", here.tool()))?;
     let acct = match saved::entry(here, email).ok().and_then(|e| e.get(saved::RECORD).filter(|a| a[&here.o.profile.id].is_string()).cloned()) {
         Some(acct) => acct,
         None => service::profile(here, access_token(here, oauth)?).filter(|(e, _)| e == email).map(|(_, a)| a).ok_or_else(|| format!("Could not tell which account {} is signed in to: {} did not say.", here.tool(), here.maker()))?,
@@ -405,10 +407,15 @@ fn switch_in(here: &Here, id: &str) -> Res<std::thread::JoinHandle<()>> {
             Live::Known(e) if e == target => return Ok(std::thread::spawn(|| {})),
             Live::Unknown => return Err(Trouble::Said(format!("{} did not say which account {} is using just now, and switching without knowing could sign it out. Try again in a moment.", here.maker(), here.tool())).not_switched()),
             Live::Known(e) => Some(e),
-            // Off the Mac, an account named in the account file with no login file beside it is one whose login
+            // Off the Mac, an account named in the account file with no login beside it is one whose login
             // is kept where airband does not reach (Windows' credential store): writing a login file there would
-            // leave the account file naming one account and the login another
-            Live::Out if !cfg!(target_os = "macos") && live::oauth_account(here, &here.account_file).is_some_and(|a| !a.is_null()) => {
+            // leave the account file naming one account and the login another. An explicit ended login in the
+            // login file proves the login lives there and has signed out.
+            Live::Out
+                if !cfg!(target_os = "macos")
+                    && live::blob(here).map_err(Trouble::not_switched)?.as_ref().and_then(|b| b.get(&here.o.login_key)).is_none()
+                    && live::oauth_account(here, &here.account_file).is_some_and(|a| !a.is_null()) =>
+            {
                 return Err(Trouble::Said(format!("{} keeps its login somewhere airband cannot reach on this computer.", here.tool())).not_switched());
             }
             Live::Out => None,
@@ -416,7 +423,10 @@ fn switch_in(here: &Here, id: &str) -> Res<std::thread::JoinHandle<()>> {
         // the account record the tool is given is the real one, asked for with that account's own token;
         // without it there is no switch, rather than a record made up from the email
         let token = saved_token(here, &target, true)?;
-        let acct = service::profile(here, &token).map(|(_, a)| a).ok_or_else(|| Trouble::Said(format!("{} would not say whose login that is just now. Try again in a moment.", here.maker())).not_switched())?;
+        let (email, acct) = service::checked_profile(here, &token).map_err(Trouble::not_switched)?;
+        if email != target {
+            return Err(Trouble::Said("The saved login belongs to a different account. Sign in again with airband accounts add.".into()).not_switched());
+        }
         let incoming = saved::entry(here, &target)?.get(&here.o.login_key).cloned().ok_or(Trouble::SignInAgain)?;
         // the account file must take the new record, or the login is not swapped at all
         let record = live::with_oauth_account(here, &here.account_file, &acct).map_err(Trouble::not_switched)?;
@@ -425,6 +435,9 @@ fn switch_in(here: &Here, id: &str) -> Res<std::thread::JoinHandle<()>> {
         // the one it uses. What it holds when it is written over is what was kept.
         let mut blob = live::blob(here).map_err(Trouble::not_switched)?;
         loop {
+            if outgoing.is_none() && blob.as_ref().and_then(|b| live::oauth(here, b)).is_some() {
+                return Err(Trouble::Said(format!("{} signed in while switching. Check the account and try again.", here.tool())).not_switched());
+            }
             if let (Some(email), Some(blob)) = (&outgoing, &blob) {
                 keep_outgoing(here, email, blob).map_err(|e| Trouble::Said(format!("the current login could not be saved first. {e}")).not_switched())?;
             }
@@ -502,12 +515,14 @@ fn local_accounts(here: &Here) -> (Vec<Account>, Option<String>) {
         Err(why) => (Vec::new(), Some(why.said())),
     };
     let record = live::oauth_account(here, &here.account_file);
-    let live = record.as_ref().and_then(|r| here.field(r, &here.o.account_email));
-    if let Some(email) = live && !emails.iter().any(|e| e == email) {
+    // The account file can outlive a sign-out. Keep saved accounts selectable until the full
+    // check confirms the one in use. An unsaved name can only be shown, never switched to.
+    let unsaved = record.as_ref().and_then(|r| here.field(r, &here.o.account_email)).filter(|email| !emails.iter().any(|e| e == email));
+    if let Some(email) = unsaved {
         emails.insert(0, email.to_owned());
     }
     let accounts = emails.into_iter().map(|email| {
-        let in_use = Some(email.as_str()) == live;
+        let in_use = Some(email.as_str()) == unsaved;
         Account { label: email.clone(), id: email, harness: here.tool.clone(), live: in_use, ..Account::default() }
     }).collect();
     (accounts, note)
