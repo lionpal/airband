@@ -63,19 +63,12 @@ pub(in crate::tower) async fn take(app: &Arc<App>, radio: String, came: Option<s
             return Err(Refusal::NotNow { reason: Say::RecordsUnchecked.said() });
         }
     }
-    // answered in the order it came from this radio: several can arrive in one moment (what the relay kept
-    // while the tower was away), and each is finished before the next is begun
-    let line = crate::lock::held(&app.said).entry(radio.clone()).or_insert_with(|| {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>>();
-        app.tasks.now("a radio's words, in order", async move {
-            while let Some(next) = rx.recv().await {
-                next.await;
-            }
-        });
-        tx
-    }).clone();
+    // answered in the order it came on its lane: unaddressed messages (which may call the routing model) stay in
+    // one FIFO lane per radio, while direct messages addressed by agent id (and verdicts or launches) run in their
+    // own lane so they never wait behind slow routing while still keeping messages to the same target in order
+    let key = lane(&radio, &u);
     let (app_, id) = (app.clone(), u.id.clone());
-    let queued = line.send(Box::pin(async move {
+    let queued = enqueue(app, key, Box::pin(async move {
         let app = app_;
         let began = Instant::now();
         // what "nothing said" means (no words, no files, no button, nobody picked) is the router's to say
@@ -106,12 +99,76 @@ pub(in crate::tower) async fn take(app: &Arc<App>, radio: String, came: Option<s
         inner.settle(&radio, &u.id, Outcome::Answered { reply });
     }));
     // a line whose worker has gone takes nothing: he is told to send it again, never told it was taken
-    if queued.is_err() {
+    if !queued {
         // nothing will answer it, so the same words sent again are answered then
         app.change().answering.done(id.as_str());
         return Err(Refusal::NotNow { reason: "This computer could not take that. It tries again in a moment.".into() });
     }
     Ok(Outcome::Taken)
+}
+
+type Job = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+
+/// Which FIFO lane an utterance runs on for `radio`. Unaddressed messages and answers to a pending "Who is that
+/// for?" question share the radio's routing lane; direct messages addressed by agent id, permission verdicts, and
+/// explicit launches get their own lane so they never wait behind a slow routing call.
+fn lane(radio: &str, u: &Utterance) -> String {
+    if u.answers.is_none() && !u.to.is_empty() && !matches!(u.act, Some(Act::Launch(_))) {
+        let mut ids: Vec<&str> = u.to.iter().map(airband_core::ids::AgentId::as_str).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        return format!("{radio}\0to:{}", ids.join(","));
+    }
+    if matches!(u.act, Some(Act::Verdict { .. })) {
+        return format!("{radio}\0verdict:{}", u.re.as_deref().unwrap_or(""));
+    }
+    if matches!(u.act, Some(Act::Launch(_))) {
+        return format!("{radio}\0launch");
+    }
+    radio.to_string()
+}
+
+/// Queue `job` on `key`'s FIFO lane, starting a worker when idle and removing the lane under the lock once drained
+/// so per-agent lanes never accumulate idle tasks or map entries.
+fn enqueue(app: &Arc<App>, key: String, job: Job) -> bool {
+    let mut lines = crate::lock::held(&app.said);
+    let mut pending = Some(job);
+    if let Some(tx) = lines.get(&key) {
+        match tx.send(pending.take().unwrap()) {
+            Ok(()) => return true,
+            Err(err) => {
+                pending = Some(err.0);
+                lines.remove(&key);
+            }
+        }
+    }
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    if tx.send(pending.take().unwrap()).is_err() {
+        return false;
+    }
+    lines.insert(key.clone(), tx);
+    let worker_app = app.clone();
+    app.tasks.now("a radio's words, in order", async move {
+        let Some(mut next) = rx.recv().await else { return };
+        loop {
+            next.await;
+            let more = {
+                let mut lines = crate::lock::held(&worker_app.said);
+                match rx.try_recv() {
+                    Ok(more) => Some(more),
+                    Err(_) => {
+                        lines.remove(&key);
+                        None
+                    }
+                }
+            };
+            match more {
+                Some(job) => next = job,
+                None => return,
+            }
+        }
+    });
+    true
 }
 
 /// What he is told of words the tower had handed over part way when it stopped (`store::Handed`): the agents
@@ -162,5 +219,63 @@ mod tests {
         answering.done("u1");
         assert_eq!(answering.take("u1"), Taking::First);
         assert_eq!(answering.take("u1"), Taking::Again { first_time: true });
+    }
+
+    #[tokio::test]
+    async fn direct_messages_do_not_wait_behind_a_blocked_routing_lane_and_keep_per_target_order() {
+        let app = super::super::super::http::tests::app("receipt-lanes");
+        let direct = Utterance { id: "d1".into(), to: vec!["a1".into()], ..Default::default() };
+        let other = Utterance { id: "d2".into(), to: vec!["a2".into()], ..Default::default() };
+        let unaddressed = Utterance { id: "r1".into(), ..Default::default() };
+        let disambig = Utterance { id: "q1".into(), to: vec!["a1".into()], answers: Some("question-1".into()), ..Default::default() };
+        assert_eq!(lane("phone", &unaddressed), "phone");
+        assert_eq!(lane("phone", &disambig), "phone", "answers to a routing question stay on the routing lane");
+        assert_ne!(lane("phone", &direct), "phone");
+        assert_ne!(lane("phone", &direct), lane("phone", &other));
+
+        // Hold the radio's routing lane open as if a slow model call is in flight.
+        let (release_route, route_gate) = tokio::sync::oneshot::channel::<()>();
+        let (route_started, route_running) = tokio::sync::oneshot::channel::<()>();
+        assert!(enqueue(&app, lane("phone", &unaddressed), Box::pin(async move {
+            let _ = route_started.send(());
+            let _ = route_gate.await;
+        })));
+        route_running.await.unwrap();
+
+        // Two direct jobs for the same agent run in strict FIFO order without waiting for the routing lane.
+        let order = Arc::new(std::sync::Mutex::new(Vec::<&'static str>::new()));
+        let (allow_first, first_gate) = tokio::sync::oneshot::channel::<()>();
+        let (second_done, second_finished) = tokio::sync::oneshot::channel::<()>();
+        let o1 = order.clone();
+        assert!(enqueue(&app, lane("phone", &direct), Box::pin(async move {
+            let _ = first_gate.await;
+            o1.lock().unwrap().push("first");
+        })));
+        let o2 = order.clone();
+        assert!(enqueue(&app, lane("phone", &direct), Box::pin(async move {
+            o2.lock().unwrap().push("second");
+            let _ = second_done.send(());
+        })));
+
+        // Meanwhile a direct job for another agent finishes even while a1's lane is held.
+        let (other_done, other_finished) = tokio::sync::oneshot::channel::<()>();
+        assert!(enqueue(&app, lane("phone", &other), Box::pin(async move {
+            let _ = other_done.send(());
+        })));
+        tokio::time::timeout(Duration::from_secs(2), other_finished).await.expect("a2 must not wait on a1 or routing").unwrap();
+
+        let _ = allow_first.send(());
+        tokio::time::timeout(Duration::from_secs(2), second_finished).await.expect("a1 must not wait on routing").unwrap();
+        assert_eq!(*order.lock().unwrap(), vec!["first", "second"]);
+
+        // Release routing lane and confirm all drained lanes are cleaned from app.said.
+        let _ = release_route.send(());
+        for _ in 0..50 {
+            if crate::lock::held(&app.said).is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(crate::lock::held(&app.said).is_empty(), "drained lanes must be removed so idle tasks do not pile up");
     }
 }
