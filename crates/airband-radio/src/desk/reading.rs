@@ -19,6 +19,26 @@ impl Desk {
         }
         radios.iter().for_each(|r| r.set_call_mode(on));
     }
+    /// Speak a short warning shown by the app on a call. Wait for the current exchange to
+    /// finish. A voice failure here must not make another warning about the same failure.
+    /// Blocks while speaking. The caller serializes its notices.
+    pub fn announce(&self, text: String) -> bool {
+        let here = &self.shared;
+        let stop = || !here.state.lock().unwrap().calling;
+        if text.trim().is_empty() || stop() || !here.senses.mouth.ready() {
+            return false;
+        }
+        // The empty id stands for this device. It never goes to a tower.
+        let local = ComputerHost { shared: here.clone(), station: StationId::new("") };
+        here.floor.take(&local.station);
+        let heard = !stop() && here.senses.mouth.say(&local, &text, &stop, &|| {
+            here.host.status(RadioStatus::Speaking { agent: None, callsign: None });
+        }).is_ok();
+        if here.floor.release(&local.station, true) {
+            here.host.status(RadioStatus::Idle);
+        }
+        heard
+    }
     /// The app was put away, its sound going out hands free (headphones, a car) or not (the phone's own
     /// speaker). A call goes on with the screen off only hands free: from the phone's speaker it ends. Whether it
     /// ended: the host then lets its audio go.

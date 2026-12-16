@@ -164,3 +164,20 @@ fn a_computer_is_called_what_it_last_said_from_the_moment_the_app_opens() {
     // the one that never said a name is called what its link calls it
     assert_eq!(names, ["computer 1", "Studio"]);
 }
+
+#[test]
+fn a_spoken_notice_needs_a_call_and_gives_up_the_floor_even_if_the_voice_fails() {
+    let dir = temp_dir("spoken-notice");
+    let desk = opened(&dir);
+    let mouth = &desk.shared.senses.mouth;
+    mouth.set(Some(crate::mouth::Own::Host));
+    assert!(!desk.announce("Offline.".into()));
+    desk.set_call_mode(true);
+    assert!(!desk.announce(" ".into()));
+    assert!(desk.announce("Offline.".into()));
+    mouth.set(Some(crate::mouth::Own::Cannot(crate::senses::Cannot::UnknownService(crate::senses::Sense::Voice))));
+    assert!(!desk.announce("Offline.".into()));
+    assert!(desk.shared.floor.holder.lock().unwrap().is_none());
+    desk.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
