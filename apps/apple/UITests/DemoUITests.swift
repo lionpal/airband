@@ -1141,9 +1141,11 @@ final class NewAgentCardUITests: DemoTestCase {
 
     func testTheTeamsPlusOpensTheCardFilledIn() {
         let team = openFromTeam()
-        let computer = app.buttons["new-agent-computer"]
-        XCTAssert(computer.waitForExistence(timeout: 5), "the card has no Computer row")
-        XCTAssert(until(10) { computer.value as? String == "Demo computer" }, "the computer is not the team's: \(String(describing: computer.value))")
+        // the computer is a tile on the card, the team's one picked
+        let computers = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'new-agent-computer-'"))
+        XCTAssert(computers.firstMatch.waitForExistence(timeout: 10), "the card has no computer tiles")
+        let picked = computers.matching(NSPredicate(format: "isSelected == true")).firstMatch
+        XCTAssert(until(10) { picked.exists && picked.label.contains("Demo computer") }, "the computer picked is not the team's: \(picked.exists ? picked.label : "none")")
         let folder = app.buttons["new-agent-folder"]
         XCTAssert(until(10) { folder.value as? String == team }, "the folder is not the team's: \(String(describing: folder.value))")
         XCTAssert(start.isEnabled, "Start is off with everything filled in")
