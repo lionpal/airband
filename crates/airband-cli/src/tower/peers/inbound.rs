@@ -24,6 +24,7 @@ pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) ->
     let a2a_route = (<peer::at::A2a as Endpoint>::METHOD, <peer::at::A2a as Endpoint>::PATH);
     let cards_route = (<peer::at::Cards as Endpoint>::METHOD, <peer::at::Cards as Endpoint>::PATH);
     let file_route = (<peer::at::File as Endpoint>::METHOD, <peer::at::File as Endpoint>::PATH);
+    let manage_route = (<peer::at::Manage as Endpoint>::METHOD, <peer::at::Manage as Endpoint>::PATH);
     // a session moving to the computer that asks: answered only while he lets this one give them away
     if let Some(answer) = moving::answer(app, pair, call).await {
         return (200, answer);
@@ -36,7 +37,7 @@ pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) ->
     if let Some(answer) = defaults::answer(app, pair, call) {
         return (200, answer);
     }
-    if route != a2a_route && route != cards_route && route != file_route {
+    if route != a2a_route && route != cards_route && route != file_route && route != manage_route {
         // a route of another computer's that this one does not know: that one is newer, so look for it
         if call.path.starts_with("/v1/peer/") {
             crate::tower::updates::a_peer_is_newer();
@@ -48,6 +49,10 @@ pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) ->
     }
     if route == cards_route {
         return (200, serde_json::to_value(cards(app)).unwrap_or_default());
+    }
+    if route == manage_route {
+        let Ok(ask) = serde_json::from_value::<peer::PeerManage>(call.body.clone()) else { return refused(Refusal::Gone) };
+        return (200, serde_json::to_value(manage(app, pair, ask).await).unwrap_or_default());
     }
     // a part of a file this computer offered the one asking, and nothing else
     if route == file_route {
@@ -410,4 +415,107 @@ async fn subscribed(app: &App, pair: &str, id: &str) -> Result<a2a::Task, RpcErr
         }
     }
     checked_result(app, pair, task(app, pair, id)).await
+}
+
+/// Find an agent here for `manage_agent`: exact session id first, then active callsign/team lookup, and for
+/// unarchive/unhide/remove also archived and hidden agents by id or callsign.
+fn find_managed(inner: &Inner, named: &str, action: peer::ManageAction) -> Result<(String, String), String> {
+    let trimmed = named.trim();
+    if let Some(s) = inner.find(trimmed) {
+        return Ok((s.agent.id.clone(), s.callsign.text()));
+    }
+    match find(inner, trimmed) {
+        Found::Agent(id) => {
+            let callsign = inner.find(&id).map(|s| s.callsign.text()).unwrap_or_else(|| trimmed.to_string());
+            return Ok((id, callsign));
+        }
+        Found::Refused(Refused::Several { names }) => {
+            return Err(format!("several agents have that name: {}", names.join(", ")));
+        }
+        Found::Start(_, _) | Found::Refused(_) => {}
+    }
+    let search_put_away = matches!(action, peer::ManageAction::Unarchive | peer::ManageAction::Unhide | peer::ManageAction::Remove);
+    if search_put_away {
+        let lower = trimmed.to_lowercase();
+        let put_away = inner.archived.iter().chain(inner.hidden.iter());
+        if let Some(a) = put_away.clone().find(|a| a.id == trimmed) {
+            return Ok((a.id.clone(), a.callsign.text()));
+        }
+        let matches: Vec<_> = put_away.filter(|a| a.callsign.text().to_lowercase() == lower).collect();
+        if let [one] = matches.as_slice() {
+            return Ok((one.id.clone(), one.callsign.text()));
+        }
+        if matches.len() > 1 {
+            return Err(format!("several put-away agents have that name: {}", matches.iter().map(|a| a.callsign.text()).collect::<Vec<_>>().join(", ")));
+        }
+    }
+    let names: Vec<String> = inner.sessions.iter().map(|s| s.callsign.text()).collect();
+    Err(if names.is_empty() { "no agent is running here".into() } else { format!("no agent here has that name (here: {})", names.join(", ")) })
+}
+
+/// Execute a lifecycle management action (`manage_agent`) on one agent here.
+pub(super) async fn manage(app: &Arc<App>, pair: &str, ask: peer::PeerManage) -> peer::Managed {
+    use peer::{ManageAction, Managed};
+    if !app.cfg().peers_on {
+        return Managed::Refused { why: crate::teammates::OFF.into() };
+    }
+    let (id, mut callsign) = match find_managed(&app.read(), &ask.agent, ask.action) {
+        Ok(found) => found,
+        Err(why) => return Managed::Refused { why },
+    };
+    if pair == outbound::HERE && id == ask.from.agent && ask.action != ManageAction::Rename {
+        return Managed::Refused { why: "an agent cannot stop, end, archive, hide, remove, or restart itself".into() };
+    }
+    if !allowed(app, pair, &ask.from, Some(&id)).await {
+        return Managed::Refused { why: "not allowed to manage that agent".into() };
+    }
+    let outcome = match ask.action {
+        ManageAction::Stop => held::stop(app, &id, None).await,
+        ManageAction::End => held::end_agent(app, &id).await,
+        ManageAction::Archive => held::archive(app, &id, true).await,
+        ManageAction::Unarchive => held::archive(app, &id, false).await,
+        ManageAction::Hide => held::hide(app, &id, true),
+        ManageAction::Unhide => held::hide(app, &id, false),
+        ManageAction::Remove => {
+            let (put_away, working_held) = {
+                let inner = app.read();
+                let put_away = inner.is_archived(Some(&id)) || inner.is_hidden(Some(&id)) || inner.find(&id).is_some_and(|s| s.archived);
+                let working_held = inner.find(&id).is_some_and(|s| {
+                    s.agent.deliver == Some(Deliver::Held)
+                        && inner.kept_held(&id).is_some()
+                        && inner.state_of(s, &inner.open_ids()) == airband_core::radio::AgentState::Working
+                });
+                (put_away, working_held)
+            };
+            if put_away {
+                held::remove(app, std::slice::from_ref(&id)).await
+            } else if working_held {
+                Err("It is working. Stop it first, or end it explicitly.".into())
+            } else {
+                held::end_agent(app, &id).await
+            }
+        }
+        ManageAction::Rename => {
+            let Some(name) = ask.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) else {
+                return Managed::Refused { why: "rename requires a non-empty name".into() };
+            };
+            let mut inner = app.change();
+            match inner.rename_agent(&id, name) {
+                Ok(renamed) => {
+                    callsign = renamed.text();
+                    inner.tell();
+                    Ok(())
+                }
+                Err(why) => Err(why),
+            }
+        }
+        ManageAction::Restart => held::restart(app, &id).await,
+    };
+    match outcome {
+        Ok(()) => {
+            log(format!("{}: agent {} managed {} ({:?})", tag(pair), short_id(&ask.from.agent), short_id(&id), ask.action));
+            Managed::Done { agent: id, callsign, action: ask.action }
+        }
+        Err(why) => Managed::Refused { why },
+    }
 }

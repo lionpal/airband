@@ -53,6 +53,8 @@ pub enum Ours {
     MoveSession { from: String, workspace: bool, into: Option<String> },
     /// A task it sent, taken back.
     CancelTask { task: String },
+    /// One lifecycle action taken on another agent.
+    ManageAgent { to: String, action: String, name: Option<String> },
 }
 
 /// One of a call's arguments, as a row: its name and its value.
@@ -94,6 +96,7 @@ impl ToolCall {
             "list_agents" => Ours::ListAgents,
             "move_session" => Ours::MoveSession { from: text("from")?, workspace: self.input["workspace"].as_bool() == Some(true), into: text("into") },
             "cancel_task" => Ours::CancelTask { task: text("task")? },
+            "manage_agent" => Ours::ManageAgent { to: text("to")?, action: text("action")?, name: text("name") },
             _ => return None,
         })
     }
@@ -128,6 +131,10 @@ impl ToolCall {
                 }
             }
             Some(Ours::CancelTask { task }) => format!("take back task {task}"),
+            Some(Ours::ManageAgent { to, action, name }) => match name {
+                Some(name) => format!("{action} {to} to {name}"),
+                None => format!("{action} {to}"),
+            },
             None => match self.given() {
                 Some(given) => format!("use {} with {given}", self.title()),
                 None => format!("use {}", self.title()),

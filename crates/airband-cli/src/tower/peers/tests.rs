@@ -1046,3 +1046,78 @@ async fn start_agent_finds_a_keyed_team_whose_folder_lives_on_its_local_session(
     drop(inner);
     let _ = std::fs::remove_dir_all(folder.parent().unwrap());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn manage_agent_ends_archives_renames_and_guards_self_and_peers() {
+    use airband_core::peer::{ManageAction, Managed};
+    let (local, _) = tower("manage-local");
+    let (remote, _) = tower("manage-remote");
+    let secret = airband_core::relay::new_secret();
+    local.settings.change(|c| {
+        c.station = Some("pc".into());
+        c.peers_on = true;
+        c.peers.push(config::Peer { name: "mac".into(), side: peer::Side::A, secret: secret.clone().into(), relay: None });
+    }).unwrap();
+    remote.settings.change(|c| {
+        c.station = Some("mac".into());
+        c.peers_on = true;
+        c.peers.push(config::Peer { name: "pc".into(), side: peer::Side::B, secret: secret.into(), relay: None });
+    }).unwrap();
+    outbound::in_process::link("mac", &remote);
+    outbound::in_process::link("pc", &local);
+
+    let add_held = |app: &Arc<App>, id: &str, name: &str| {
+        let mut inner = app.change();
+        let a = airband_core::agent::Agent {
+            id: id.into(),
+            harness: "test".into(),
+            cwd: Some("/tmp/shop".into()),
+            name: Some("shop".into()),
+            title: Some(name.into()),
+            pid: None,
+            deliver: Some(Deliver::Held),
+            meta: Default::default(),
+        };
+        inner.check_in(&a).unwrap();
+    };
+    add_held(&local, "lead", "lead");
+    add_held(&local, "w1", "worker one");
+    add_held(&local, "w2", "worker two");
+    add_held(&remote, "r1", "remote worker");
+
+    let caller = peer::local::Sender { held: Some("lead".into()), agent: None, ancestors: Vec::new() };
+    let ask = |to: peer::Address, action: ManageAction, name: Option<&str>| peer::local::Manage {
+        from: caller.clone(),
+        to,
+        action,
+        name: name.map(String::from),
+    };
+
+    // Self-guard: an agent cannot end itself
+    let self_end = outbound::manage(&local, ask(peer::Address::parse("pc/lead").unwrap(), ManageAction::End, None)).await;
+    assert!(matches!(self_end, Managed::Refused { .. }), "{self_end:?}");
+
+    // Rename, hide, unhide, archive, unarchive, then remove local worker w1
+    let renamed = outbound::manage(&local, ask(peer::Address::anywhere("w1"), ManageAction::Rename, Some("alpha"))).await;
+    assert!(matches!(&renamed, Managed::Done { agent, callsign, action: ManageAction::Rename } if agent == "w1" && callsign.contains("alpha")), "{renamed:?}");
+    assert!(matches!(outbound::manage(&local, ask(peer::Address::anywhere("w1"), ManageAction::Hide, None)).await, Managed::Done { action: ManageAction::Hide, .. }));
+    assert!(local.read().is_hidden(Some("w1")));
+    assert!(matches!(outbound::manage(&local, ask(peer::Address::anywhere("w1"), ManageAction::Unhide, None)).await, Managed::Done { action: ManageAction::Unhide, .. }));
+    assert!(!local.read().is_hidden(Some("w1")));
+    assert!(matches!(outbound::manage(&local, ask(peer::Address::anywhere("w1"), ManageAction::Archive, None)).await, Managed::Done { action: ManageAction::Archive, .. }));
+    assert!(local.read().is_archived(Some("w1")));
+    assert!(matches!(outbound::manage(&local, ask(peer::Address::anywhere("w1"), ManageAction::Unarchive, None)).await, Managed::Done { action: ManageAction::Unarchive, .. }));
+    assert!(!local.read().is_archived(Some("w1")));
+    // Removing an active idle held agent ends it cleanly and takes it off the roster
+    assert!(matches!(outbound::manage(&local, ask(peer::Address::anywhere("w1"), ManageAction::Remove, None)).await, Managed::Done { action: ManageAction::Remove, .. }));
+    assert!(local.read().find("w1").is_none());
+
+    // Ending local worker w2 by callsign removes it from active sessions
+    assert!(matches!(outbound::manage(&local, ask(peer::Address::anywhere("shop worker two"), ManageAction::End, None)).await, Managed::Done { agent, action: ManageAction::End, .. } if agent == "w2"));
+    assert!(local.read().find("w2").is_none());
+
+    // Cross-computer manage: end remote worker r1 on mac
+    let remote_end = outbound::manage(&local, ask(peer::Address::parse("mac/r1").unwrap(), ManageAction::End, None)).await;
+    assert!(matches!(&remote_end, Managed::Done { agent, action: ManageAction::End, .. } if agent == "r1"), "{remote_end:?}");
+    assert!(remote.read().find("r1").is_none());
+}

@@ -980,6 +980,101 @@ pub(in crate::tower) async fn list(app: &App, asking: Option<&Sender>) -> PeersL
     PeersList { off: !cfg.peers_on, computers }
 }
 
+/// `POST /v1/agent/manage`: an agent here asks to stop, end, archive, hide, remove, rename, or restart another agent
+/// on this computer or a linked computer.
+pub(in crate::tower) async fn manage(app: &Arc<App>, ask: peer::local::Manage) -> peer::Managed {
+    use peer::{ManageAction, Managed};
+    let cfg = app.cfg();
+    let Some((asker_id, callsign, _)) = sender(&app.read(), &ask.from) else {
+        return Managed::Refused { why: "airband here does not know which of its agents is asking".into() };
+    };
+    if !cfg.peers_on {
+        return Managed::Refused { why: crate::teammates::OFF.into() };
+    }
+    let target = ask.to.agent.trim();
+    if target.is_empty() {
+        return Managed::Refused { why: "name the agent to manage".into() };
+    }
+    let station = config::station(&cfg);
+    let origin = family(&app.read(), &asker_id);
+    let from = Teammate { family: Some(origin.clone()), to_id: None, computer: station.clone(), agent: asker_id.clone(), callsign, hop: 1, to: Some(target.to_string()), start: false, start_as: None };
+    let (toward, agent_ref) = if !ask.to.anywhere_at_all() {
+        let computer = ask.to.computer.trim();
+        if computer.eq_ignore_ascii_case(&station) {
+            (Toward::Here, target.to_string())
+        } else if let Some(peer) = cfg.peers.iter().find(|p| p.name.eq_ignore_ascii_case(computer)).cloned() {
+            (Toward::Peer(peer), target.to_string())
+        } else {
+            let mut names = vec![station];
+            names.extend(cfg.peers.iter().map(|p| p.name.clone()));
+            return Managed::Refused { why: format!("no computer of that name is linked (linked: {})", names.join(", ")) };
+        }
+    } else {
+        // Bare agent name or id: check this computer first, then linked computers.
+        let lower = target.to_lowercase();
+        let search_put_away = matches!(ask.action, ManageAction::Unarchive | ManageAction::Unhide | ManageAction::Remove);
+        let mut found: Vec<(Toward, String, String)> = Vec::new();
+        {
+            let inner = app.read();
+            if let Some(s) = inner.find(target) {
+                if s.agent.id != asker_id || ask.action == ManageAction::Rename {
+                    found.push((Toward::Here, s.agent.id.clone(), format!("{station}/{}", s.callsign.text())));
+                }
+            } else {
+                let (here, _) = here_called(&inner, &lower, &asker_id);
+                for (id, name) in here {
+                    found.push((Toward::Here, id, format!("{station}/{name}")));
+                }
+                if found.is_empty() && search_put_away {
+                    for a in inner.archived.iter().chain(inner.hidden.iter()) {
+                        if a.id == target || a.callsign.text().to_lowercase() == lower {
+                            found.push((Toward::Here, a.id.clone(), format!("{station}/{}", a.callsign.text())));
+                        }
+                    }
+                }
+            }
+        }
+        if found.is_empty() {
+            for p in &cfg.peers {
+                let Some(cards) = cards_of(app, p).await else { continue };
+                if let Some(c) = cards.iter().find(|c| c.agent == target && remote_allowed(app, &origin, &p.name, c.family.as_ref())) {
+                    found.push((Toward::Peer(p.clone()), c.agent.clone(), format!("{}/{}", p.name, c.callsign)));
+                    continue;
+                }
+                let (matches, _) = called(&cards, &lower);
+                for (id, name) in matches {
+                    if cards.iter().find(|c| c.agent == id).is_some_and(|c| remote_allowed(app, &origin, &p.name, c.family.as_ref())) {
+                        found.push((Toward::Peer(p.clone()), id, format!("{}/{}", p.name, name)));
+                    }
+                }
+            }
+        }
+        match found.len() {
+            1 => {
+                let (toward, id, _) = found.remove(0);
+                (toward, id)
+            }
+            0 => return Managed::Refused { why: format!("no agent has that name: {target}") },
+            _ => return Managed::Refused { why: format!("several agents have that name: {}", found.iter().map(|(_, _, n)| n.as_str()).collect::<Vec<_>>().join(", ")) },
+        }
+    };
+    let req = peer::PeerManage { from, agent: agent_ref, action: ask.action, name: ask.name };
+    match toward {
+        Toward::Here => inbound::manage(app, HERE, req).await,
+        Toward::Peer(peer) => {
+            let (method, path) = (<peer::at::Manage as Endpoint>::METHOD, <peer::at::Manage as Endpoint>::PATH);
+            let body = serde_json::to_value(&req).unwrap_or_default();
+            match call(app, &peer, method, path, body).await {
+                Ok((200, answer)) => serde_json::from_value(answer).unwrap_or_else(|e| Managed::Refused { why: format!("could not read {}'s answer: {e}", peer.name) }),
+                Ok((403 | 404, _)) => Managed::Refused { why: format!("{}'s airband is older and cannot manage agents remotely yet — update it.", peer.name) },
+                Ok((status, _)) => Managed::Refused { why: format!("{} answered {status}", peer.name) },
+                Err(NotCalled::OtherVersion) => Managed::Refused { why: format!("{}'s airband does not speak this protocol version", peer.name) },
+                Err(NotCalled::Unreachable(why)) => Managed::Refused { why: format!("{} could not be reached ({why})", peer.name) },
+            }
+        }
+    }
+}
+
 /// Another tower in the same test, reached by its name in place of through a relay.
 #[cfg(test)]
 pub(in crate::tower) mod in_process {
