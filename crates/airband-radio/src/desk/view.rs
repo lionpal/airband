@@ -626,8 +626,14 @@ fn sending(state: &State, takes: &crate::takes::Takes, room: Option<&str>, agent
     let agents = state.everyone();
     let room_of = |id: &str| agents.iter().find(|a| a.id == id).map(|a| a.room.clone());
     let named = |id: &str| agents.iter().find(|a| a.id == id).map(|a| a.callsign.clone()).unwrap_or_else(|| "an agent that has gone".into());
-    // the agents it is about: the ones it was for, and the ones it did not reach
-    let about = |o: &Outgoing| -> Vec<String> { o.to.iter().cloned().chain(o.sent_from.agent.clone()).chain(o.undelivered.iter().flat_map(|u| u.missed().into_iter().map(|m| m.agent.to_string()))).collect() };
+    // the agents it is about: the ones it was for, the question it replies to, and the ones it did not reach
+    let about = |o: &Outgoing| -> Vec<String> {
+        o.to.iter().cloned()
+            .chain(o.sent_from.agent.clone())
+            .chain(o.re.as_deref().and_then(|id| state.message(id)).and_then(|(_, m)| m.agent.clone()))
+            .chain(o.undelivered.iter().flat_map(|u| u.missed().into_iter().map(|m| m.agent.to_string())))
+            .collect()
+    };
     let here = |o: &Outgoing| match (room, agent) {
         (None, None) => true,
         (_, Some(a)) => about(o).iter().any(|x| x == a),
@@ -699,15 +705,27 @@ fn on_its_way(state: &State, agents: &[&ChatAgent]) -> Vec<ChatMessage> {
         if in_sending || in_chat(&o.id) {
             continue;
         }
-        // to the agents he picked, or the one he was looking at; with neither, his computer decides
-        let to_agents: Vec<String> = if o.to.is_empty() { o.sent_from.agent.iter().cloned().collect() } else { o.to.clone() };
+        // to the agents he picked, the one he was looking at, or the agent whose question he is answering
+        let to_agents: Vec<String> = if o.to.is_empty() {
+            o.sent_from.agent.clone()
+                .or_else(|| o.re.as_deref().and_then(|id| state.message(id)).and_then(|(_, m)| m.agent.clone()))
+                .into_iter().collect()
+        } else {
+            o.to.clone()
+        };
         out.push(his_line(state, agents, &o.id, o.at, o.shown(), to_agents, o.sent_from.room.clone()));
     }
     // words waiting for his files to get there: his line all the same, with the files as they look on the phone.
     // One whose file did not get there is not delivered, in [`DeskView::sending`]
     for w in state.after_files.iter().filter(|w| super::uploads::why_held(state, &w.id).is_none()) {
         let o = &w.out;
-        let to_agents: Vec<String> = if o.to.is_empty() { o.sent_from.agent.iter().filter(|_| o.re.is_none()).cloned().collect() } else { o.to.clone() };
+        let to_agents: Vec<String> = if o.to.is_empty() {
+            o.sent_from.agent.iter().filter(|_| o.re.is_none()).cloned()
+                .chain(o.re.as_deref().and_then(|id| state.message(id)).and_then(|(_, m)| m.agent.clone()))
+                .collect()
+        } else {
+            o.to.clone()
+        };
         out.push(his_line(state, agents, &o.id, o.at, o.shown(), to_agents, o.sent_from.room.clone()));
     }
     out.sort_by_key(|m| m.at);

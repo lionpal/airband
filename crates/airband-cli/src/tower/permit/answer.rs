@@ -59,8 +59,16 @@ pub(in crate::tower) fn answer(app: &App, text: &str, said: &str, re: Option<&st
     if let Some(Some(d)) = inner.permits.get_mut(&id).map(|p| p.decided.as_mut()) {
         d.always = always;
     }
-    // a request to start an agent for another computer's has no agent here yet: his answer is to the request
-    let session = inner.find(&agent_id).cloned();
+    // a request to start an agent for another computer's has no agent here yet: his answer is to the request.
+    // An `ask_user` question leaves `agent_id` empty on the permit so it survives turn/session transitions,
+    // while its log entry carries the asking agent (matching `entries.rs`); resolve it here so the reply stays
+    // attached to that agent's chat.
+    let target_agent = if agent_id.is_empty() {
+        inner.log.iter().rev().find(|e| e.id == entry).and_then(|e| e.agent.clone())
+    } else {
+        Some(agent_id.clone())
+    };
+    let session = target_agent.as_deref().and_then(|a| inner.find(a)).cloned();
     if session.is_none() && asker.is_none() {
         return say("That agent has gone.");
     }
