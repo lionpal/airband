@@ -87,7 +87,7 @@ struct NewAgentSheet: View {
             Form {
                 if helper {
                     Section {
-                        Text("Agent Builder helps you hand off work that keeps going. Tell it what you'd like done; it suggests, checks it can work, and puts the new agent on a card for you to allow.")
+                        Text("Tell Agent Builder what to automate. It drafts the agent for you to approve.")
                             .listRowBackground(Palette.card)
                     }
                     Section {
@@ -209,33 +209,34 @@ struct NewAgentSheet: View {
     private var runsOn: String {
         let place = [tools.first { $0.id == tool }?.name, model.view.stations.first { $0.id == computer }?.name].compactMap { $0 }
         let head = place.count == 2 ? "\(place[0]) on \(place[1])" : place.joined()
-        let values = settings.compactMap { chosen(in: $0) }.filter { !$0.isEmpty }
+        let values = settings.map { chosen(in: $0) }.filter { v in
+            !v.isEmpty && v.caseInsensitiveCompare("Tool's default") != .orderedSame && v.caseInsensitiveCompare("Tool\u{2019}s default") != .orderedSame && v.caseInsensitiveCompare("Default") != .orderedSame
+        }
         return ([head] + values).filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
     }
 
     private var startButton: some View {
         VStack(spacing: 8) {
             Button(action: start) {
-                Text(starting ? (helper ? "Setting up Agent Builder\u{2026}" : "Starting\u{2026}") : (helper ? "Start Agent Builder" : "Start")).font(.system(size: 18, weight: .semibold))
+                Text(starting ? "Starting\u{2026}" : "Start").font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(Palette.goWords(ready || starting)).frame(maxWidth: 520, minHeight: 56).frame(maxWidth: .infinity)
                     .background(Palette.goFill(ready || starting), in: RoundedRectangle(cornerRadius: 18))
                     .animation(.easeOut(duration: 0.15), value: ready)
             }
             .buttonStyle(.plain).disabled(!ready).accessibilityIdentifier("new-agent-start")
             if helper && starting {
-                Text("Setting up Agent Builder and passing your context over. This can take a minute. You can close this screen and it will still open when ready.")
+                Text("This can take a minute. You can close this and it\u{2019}ll open when ready.")
                     .font(.footnote).foregroundStyle(Palette.soft).multilineTextAlignment(.center)
             } else if checking {
-                Text("Waiting for the chat to appear. This can take a minute. You can close this screen without stopping the agent.")
+                Text("This can take a minute. You can close this without stopping it.")
                     .font(.footnote).foregroundStyle(Palette.soft).multilineTextAlignment(.center)
             } else {
                 keepRow.disabled(starting)
             }
-            // Agent Builder is a new session of his own coding tool: said under the button, and changed from there
             if helper && !customizing && !runsOn.isEmpty {
                 HStack(spacing: 6) {
-                    Text("A new session of \(runsOn)").font(.footnote).foregroundStyle(Palette.soft).lineLimit(2)
-                    Button("Change") { customizing = true }.font(.footnote.weight(.medium)).accessibilityIdentifier("new-agent-change")
+                    Text(runsOn).font(.footnote).foregroundStyle(Palette.soft).lineLimit(2)
+                    if !starting { Button("Change") { customizing = true }.font(.footnote.weight(.medium)).accessibilityIdentifier("new-agent-change") }
                 }
             }
         }
