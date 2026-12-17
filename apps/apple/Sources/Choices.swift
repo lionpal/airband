@@ -286,11 +286,15 @@ struct ChoicePicker: View {
         VStack(spacing: 10) {
             if job == .reads && all.contains(where: { $0.key }) {
                 Picker("Show models", selection: $keysOnly) {
-                    Text("All").tag(false)
+                    Text("Models").tag(false)
                     Text("API key").tag(true)
                 }
                 .pickerStyle(.segmented)
                 .onChange(of: keysOnly) { _, _ in open = nil; wrong = nil }
+                Text("Have monthly API credits? Using an API key can speed up summaries and routing.")
+                    .font(.footnote).foregroundStyle(Palette.soft)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             ForEach(all.filter { keysOnly ? $0.key : more || !$0.more || $0.chosen }, id: \.id) { c in
                 ChoiceCard(title: c.title, subtitle: c.line, chosen: c.chosen, open: open == c.id || c.isWorking, tag: c.backup ? "Backup" : nil, licenseUrl: c.licenseUrl) {
