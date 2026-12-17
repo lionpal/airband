@@ -6,6 +6,15 @@ import XCTest
 @testable import Airband
 
 final class CarPlayTests: XCTestCase {
+    func testPlaybackWaitsForTheInitialBufferButNeverHoldsTheEndOfAShortLine() {
+        XCTAssertFalse(Voice.readyToPlay(seconds: 0.29, inCar: false, last: false))
+        XCTAssertTrue(Voice.readyToPlay(seconds: 0.30, inCar: false, last: false))
+        XCTAssertFalse(Voice.readyToPlay(seconds: 0.54, inCar: true, last: false))
+        XCTAssertTrue(Voice.readyToPlay(seconds: 0.55, inCar: true, last: false))
+        XCTAssertTrue(Voice.readyToPlay(seconds: 0.10, inCar: true, last: true))
+        XCTAssertTrue(Voice.readyToPlay(seconds: 0.10, inCar: false, last: true))
+    }
+
     private func row(_ text: String, _ act: CarAct?) -> CarRow { CarRow(text: text, detail: nil, picture: .symbol(name: "mic.fill"), act: act) }
     private var sample: CarView {
         let agents = CarTab(kind: .agents, title: "Agents", symbol: "person.2.fill", needsYou: true, sections: [

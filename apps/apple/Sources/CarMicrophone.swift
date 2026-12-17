@@ -4,11 +4,10 @@
 // separately when switching back to `.playback`.
 enum CarMicrophone: String {
     case car, phone
-    // A phone press with Maps or another app on the dashboard. The car
-    // fallback above requires car output, an independent phone press does not.
+    // A phone press with another app on the dashboard, or an explicit choice of the built-in mic.
     case handset = "built-in"
 
-    func matches(input: CarMicrophone?, carOutput: Bool) -> Bool {
+    func matches(input: CarMicrophone?, carOutput _: Bool) -> Bool {
         switch self {
         case .car: return input == .car
         case .phone, .handset: return input == .phone

@@ -665,7 +665,9 @@ extension RadioModel {
         // Not while the core says it stays shut: the listening model he chose is getting ready and no backup can
         // hear him meanwhile. Closing it is always let through.
         if view.mic == .shut, !micOpens { explainMicWait(); return }
-        if view.mic == .shut, !(await micAllowed()) { return }
+        if view.mic == .shut {
+            guard await micAllowed(), !Task.isCancelled, view.mic == .shut else { return }
+        }
         #if os(iOS)
         // The core can start recording before talk returns.
         if view.mic == .shut { voice.prepareForMicTap() }

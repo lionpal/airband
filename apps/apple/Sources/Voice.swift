@@ -21,7 +21,7 @@
 // second or more, which is the start of what he says; nothing is playing while he talks there, so there is no
 // echo to cancel and voice processing is left off, which also saves the moment it takes to turn on. Hands free
 // (the screen off, a call listening for his reply) the headphones' microphone is used, with voice processing,
-// since the phone may be in a pocket and an agent may be speaking. On the car voice screen try the car, then the phone with car output. A phone tap with no voice screen uses the built-in mic.
+// since the phone may be in a pocket and an agent may be speaking. On the car voice screen try the car microphone, then the phone microphone. A phone tap with no voice screen uses the built-in mic.
 // Capture starts before the "your turn" tone: the tone sounds once the first sound has been caught, so nothing he
 // says from the moment he pressed is lost to the session, the route or the engine getting ready.
 //
@@ -53,10 +53,8 @@ final class Voice: NSObject, @unchecked Sendable {
     /// How long the microphone takes to open, from his press to the first sound caught: debug level, never
     /// what he said.
     private let micLog = Logger(subsystem: "dev.airband", category: "mic")
-    /// The conversation is on a car's screen. Apple asks that the audio be held there only while voice is in
-    /// use, and held one way: play and record, the default mode, mixing with nothing. So it is taken when an
-    /// agent speaks or he does, which mutes the car's own music, and given back as soon as that is over, which
-    /// brings the music back. Nothing is held while he waits. The car does its own echo cancelling.
+    /// CarPlay uses a voice prompt for narration and activates the microphone only to listen.
+    /// Keep the session briefly between prompts, then give the car its music back.
     var inCar: Bool {
         get { car }
         set {
@@ -534,9 +532,10 @@ final class Voice: NSObject, @unchecked Sendable {
             #if DEBUG
             keepSpoken(rate: rate, pcm: pcm, last: last)
             #endif
-            if !line.ended && !pcm.isEmpty, let why = queue(rate: rate, pcm: pcm, line: line, last: last) {
+            if !line.ended && !pcm.isEmpty, let why = queue(rate: rate, pcm: pcm, line: line) {
                 playbackFailed(why)
-            } else if !line.ended && last && buffering {
+            }
+            if !line.ended && buffering && Self.readyToPlay(seconds: clipQueued, inCar: car, last: last) {
                 flushBuffer()
             }
             if last && line.tail == nil { playbackFailed("The voice produced no audio.") }
@@ -577,7 +576,12 @@ final class Voice: NSObject, @unchecked Sendable {
         return opening || recording
     }
 
-    /// Start the player once the initial jitter buffer is full (or the final chunk arrives).
+    /// The last part may be an empty marker after a short sentence.
+    static func readyToPlay(seconds: Double, inCar: Bool, last: Bool) -> Bool {
+        last || seconds >= (inCar ? 0.55 : 0.30)
+    }
+
+    /// Start the player and the caption clock together.
     private func flushBuffer() {
         playLock.lock()
         defer { playLock.unlock() }
@@ -590,7 +594,7 @@ final class Voice: NSObject, @unchecked Sendable {
     }
 
     /// Queue one nonempty part on the audio queue.
-    private func queue(rate: UInt32, pcm: Data, line: Playback, last: Bool) -> String? {
+    private func queue(rate: UInt32, pcm: Data, line: Playback) -> String? {
         playLock.lock()
         defer { playLock.unlock() }
         guard !interruption else { return "Audio was interrupted." }
@@ -646,19 +650,8 @@ final class Voice: NSObject, @unchecked Sendable {
             clipQueued += chunkSeconds
             let done = line.nextBuffer()
             player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in done.signal() }
-            if buffering {
-                // Pre-buffer slightly longer in CarPlay to absorb cellular jitter and wireless head-unit wake-up.
-                let target = car ? 0.55 : 0.30
-                if clipQueued >= target || last {
-                    let now = Date()
-                    stretches = [(wall: now, clip: 0, rate: 1)]
-                    queuedUntil = now.addingTimeInterval(clipQueued)
-                    buffering = false
-                    player.play()
-                }
-            } else {
-                // If an earlier chunk ran out on a slow connection, hold steady at 1x rather than speeding up
-                // into another underrun.
+            if !buffering {
+                // After a gap, resume at normal speed.
                 let now = Date()
                 if queuedUntil < now.addingTimeInterval(-0.05) {
                     queuedUntil = now

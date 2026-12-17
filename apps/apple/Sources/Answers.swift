@@ -401,22 +401,18 @@ struct ContextView: View {
         .darkPage()
         .onAppear { model.loadFull(m); model.desk.contextOpen(message: m.id); model.refresh() }
         .onDisappear {
-            if reply == .talking, !sendingVoice, model.talkCancellable { model.cancelTalk() }
-            if reply != .none, !sendingVoice, model.picked == m.id { model.pick(nil) }
+            if reply != .none, !sendingVoice { cancelReply() }
             model.desk.contextOpen(message: nil)
             model.refresh()
         }
         .onChange(of: model.listening) { was, now in
-            if was, !now, reply == .talking, !sendingVoice {
-                withAnimation(.snappy(duration: 0.2)) { reply = .none }
-            }
+            if was, !now, reply == .talking, !sendingVoice { resetReply() }
         }
         .onChange(of: model.view.composer.intoBox) { _, words in
-            guard let words else { return }
+            guard reply == .typing, let words else { return }
             let gap = draft.isEmpty || draft.last?.isWhitespace == true ? "" : " "
             draft += gap + words.text
             model.inBox(words)
-            reply = .typing
             focused = true
         }
     }
@@ -463,6 +459,12 @@ struct ContextView: View {
             }
             .padding(.horizontal, 12)
         }
+        .task {
+            // Closing the sheet or switching to text cancels a pending permission request's start.
+            guard reply == .talking, !model.listening else { return }
+            await model.talk(re: m.id)
+            if !Task.isCancelled, !model.listening, reply == .talking { resetReply() }
+        }
     }
 
     private var typingBar: some View {
@@ -494,6 +496,7 @@ struct ContextView: View {
                     .foregroundStyle(empty ? Palette.ink : Palette.ground)
             }
             .buttonStyle(.plain)
+            .disabled(model.view.composer.intoBoxWaiting)
             .accessibilityIdentifier(empty ? "" : "Send")
             .accessibilityLabel(empty ? "Answer by voice" : "Send")
             .tip(empty ? "Answer by voice" : "Send")
@@ -508,18 +511,17 @@ struct ContextView: View {
         model.pick(m.id)
         sendingVoice = false
         withAnimation(.snappy(duration: 0.2)) { reply = .talking }
-        Task {
-            await model.talk(re: m.id)
-            if !model.listening && reply == .talking {
-                withAnimation(.snappy(duration: 0.2)) { reply = .none }
-            }
-        }
     }
 
     private func finishTalking() {
-        guard model.listening else { return }
+        guard model.listening, !sendingVoice else { return }
         sendingVoice = true
         Task {
+            guard model.listening else {
+                sendingVoice = false
+                resetReply()
+                return
+            }
             await model.talk(re: m.id)
             dismiss()
         }
@@ -538,6 +540,7 @@ struct ContextView: View {
     }
 
     private func sendTyped() {
+        guard !model.view.composer.intoBoxWaiting else { return }
         guard !draft.isBlank else {
             cancelReply()
             return
@@ -556,7 +559,13 @@ struct ContextView: View {
     }
 
     private func cancelReply() {
-        if model.talkCancellable { model.cancelTalk() }
+        if (reply == .talking || model.view.composer.intoBoxWaiting) && model.talkCancellable {
+            model.cancelTalk()
+        }
+        resetReply()
+    }
+
+    private func resetReply() {
         focused = false
         draft = ""
         if model.picked == m.id { model.pick(nil) }
