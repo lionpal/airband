@@ -268,13 +268,17 @@ fn tree(mut all: Vec<DefinedAgent>) -> Vec<DefinedAgent> {
 
 /// What the chat that helps him set up an agent is called.
 const BUILDER: &str = "Agent Builder";
-/// How long to wait for a newly started Agent Builder to appear on the roster (slow tools like Antigravity can
-/// take over 60 seconds to open a session).
-const BUILDER_WAIT: std::time::Duration = std::time::Duration::from_secs(90);
+/// How long to wait for a newly started Agent Builder to appear on the roster (just past the tower's
+/// 120-second ACP startup timeout so a slow Antigravity cold start can finish before we clear the spinner).
+const BUILDER_WAIT: std::time::Duration = std::time::Duration::from_secs(130);
 
 impl Desk {
     /// Ask a computer for Agent Builder, wait for its chat, and name it if its computer hasn't already.
     fn builder_chat(&self, radio: std::sync::Arc<crate::Radio>, station: StationId, ask: airband_core::engine::NewAgent, source: Option<&str>) -> Result<Option<String>, RadioError> {
+        self.builder_chat_within(radio, station, ask, source, BUILDER_WAIT)
+    }
+
+    pub(super) fn builder_chat_within(&self, radio: std::sync::Arc<crate::Radio>, station: StationId, ask: airband_core::engine::NewAgent, source: Option<&str>, wait: std::time::Duration) -> Result<Option<String>, RadioError> {
         let asked = radio.new_agent_chat(ask);
         let agent = match asked {
             Ok(Some(id)) => {
@@ -305,10 +309,18 @@ impl Desk {
         };
         // A launch reply can beat the feed. Opening an absent session would clear the chat selection.
         let roster = &self.shared.state;
-        let state = roster.wait_for(&self.shared.moved, BUILDER_WAIT, |s| {
+        let state = roster.wait_for(&self.shared.moved, wait, |s| {
             s.computer(&station).is_some_and(|c| c.online && !c.agents.iter().any(|a| a.id == agent))
         });
-        let Some(computer) = state.computer(&station).filter(|c| c.agents.iter().any(|a| a.id == agent)) else { return Ok(None) };
+        let Some(computer) = state.computer(&station).filter(|c| c.agents.iter().any(|a| a.id == agent)) else {
+            drop(state);
+            if let Some(src) = source {
+                self.shared.state.lock().unwrap().builders_from.remove(src);
+                self.shared.host.changed();
+            }
+            self.shared.host.note(format!("{BUILDER} did not start in time. Try again."), NoteLevel::Warning);
+            return Ok(None);
+        };
         let entry = computer.agents.iter().find(|a| a.id == agent);
         let already_named = entry.is_some_and(|a| a.callsign.to_ascii_lowercase().contains("agent builder"));
         let tower_tracked = entry.is_some_and(|a| a.builder_for.is_some());

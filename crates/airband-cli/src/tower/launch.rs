@@ -322,9 +322,20 @@ pub(super) async fn launch_showing(app: &Arc<App>, place: &Place, idea: &Idea, b
         let starting = {
             let (app, id, named, cwd, task, line) = (app.clone(), id.clone(), named.to_string(), cwd.clone(), task.to_string(), line.clone());
             tokio::spawn(async move {
-                let got = held::start_as(&app, id, &named, &cwd, started_with, &task, &line).await;
+                let got = held::start_as(&app, id.clone(), &named, &cwd, started_with, &task, &line).await;
                 if let Err(why) = &got {
                     log(format!("a launch by {named} did not start: {why}"));
+                    // Clear any pending Agent Builder claim so the user can retry without waiting out the guard.
+                    let removed = {
+                        let mut inner = app.change();
+                        let had = inner.builder_for.remove(&id).is_some();
+                        inner.given.remove(&AgentId::new(id.as_str()));
+                        if had { inner.tell(); }
+                        had
+                    };
+                    if removed {
+                        app.db(move |store| drop(store.conn().execute("delete from builders where agent = ?1", [id]))).await;
+                    }
                 }
                 got
             })

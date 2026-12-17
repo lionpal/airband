@@ -293,6 +293,34 @@ fn create_agent_from_is_idempotent_and_links_the_open_builder_on_the_source_chat
 }
 
 #[test]
+fn builder_timeout_clears_starting_state_so_user_can_retry() {
+    use airband_core::radio::{Effect, Launching, Reply};
+    use std::time::Duration;
+
+    let dir = temp("builder-timeout-clears");
+    let (computer, _) = tower("laptop");
+    let source = entry("src-1", "shop");
+    computer.answers::<at::Feed>(&Feed { station: "laptop".into(), roster: vec![source.clone()], seq: 1, ..Feed::default() });
+    computer.makes::<at::NewAgent>(move |_| {
+        Ok(Reply {
+            effect: Some(Box::new(Effect::Launching(Launching { agent: Some("ghost-1".into()), team: "shop".into(), model: None, effort: None, task: true }))),
+            ..Reply::default()
+        })
+    });
+    let desk = desk_with(&dir, vec![(link(1), computer)]);
+    desk.set_links(vec![link(1)]);
+    page(&desk);
+    desk.look(None, Some("src-1".into()));
+    let (radio, station) = desk.station_of(None).unwrap();
+    desk.shared.state.lock().unwrap().builders_from.insert("src-1".into(), StartingBuilder { agent: None });
+    let ask = airband_core::engine::NewAgent { from: Some("src-1".into()), ..Default::default() };
+    assert_eq!(desk.builder_chat_within(radio, station, ask, Some("src-1"), Duration::from_millis(20)).unwrap(), None);
+    assert!(desk.view().builder.is_none(), "timed-out builder must not leave the spinner stuck");
+    assert!(!desk.shared.state.lock().unwrap().builders_from.contains_key("src-1"));
+    desk.stop();
+}
+
+#[test]
 fn starting_in_a_shared_room_uses_the_selected_computers_local_team_id() {
     let desk = desk_of(two());
     let (room, selected, local_team) = {
