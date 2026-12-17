@@ -233,14 +233,14 @@ extension ChoiceJob {
     /// Its page in Settings.
     var title: String {
         switch self {
-        case .reads: return "Summaries"
+        case .reads: return "Summaries & routing"
         case .ears: return "Listening"
         case .voice: return "Voice"
         }
     }
     var headline: String {
         switch self {
-        case .reads: return "Long messages, cut down to what you need to read."
+        case .reads: return "This model summarizes messages and picks the recipient when you leave it on Auto."
         case .ears: return "Talk to your agents."
         case .voice: return "Your agents talk back."
         }
@@ -248,7 +248,7 @@ extension ChoiceJob {
     /// What the list is a list of.
     var label: String {
         switch self {
-        case .reads: return "Model that writes the summaries"
+        case .reads: return "Model for summaries and Auto"
         case .ears: return "Model that writes down what you say"
         case .voice: return "Model that speaks"
         }
@@ -257,7 +257,7 @@ extension ChoiceJob {
     func asks(_ name: String, download megabytes: UInt32?) -> String {
         let fetch = megabytes.map { "Download \(name) (\($0) MB) and " }
         switch self {
-        case .reads: return "Have \(name) write your summaries?"
+        case .reads: return "Have \(name) summarize messages and pick recipients on Auto?"
         case .ears: return fetch.map { $0 + "listen with it?" } ?? "Listen with \(name) on this \(DeviceKind.here.word)?"
         case .voice: return fetch.map { $0 + "speak with it?" } ?? "Speak with \(name) on this \(DeviceKind.here.word)?"
         }
@@ -274,6 +274,7 @@ struct ChoicePicker: View {
     let mode: ChoiceMode
     @State private var open: String?
     @State private var asking: Choice?
+    @State private var keysOnly = false
     @State private var more = false
     @State private var wrong: String?
 
@@ -283,7 +284,15 @@ struct ChoicePicker: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            ForEach(all.filter { more || !$0.more || $0.chosen }, id: \.id) { c in
+            if job == .reads && all.contains(where: { $0.key }) {
+                Picker("Show models", selection: $keysOnly) {
+                    Text("All").tag(false)
+                    Text("API key").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: keysOnly) { _, _ in open = nil; wrong = nil }
+            }
+            ForEach(all.filter { keysOnly ? $0.key : more || !$0.more || $0.chosen }, id: \.id) { c in
                 ChoiceCard(title: c.title, subtitle: c.line, chosen: c.chosen, open: open == c.id || c.isWorking, tag: c.backup ? "Backup" : nil, licenseUrl: c.licenseUrl) {
                     tapped(c)
                 } extra: {
@@ -296,7 +305,7 @@ struct ChoicePicker: View {
                 })
                 .id(c.id)
             }
-            MoreServices(shown: $more)
+            if !keysOnly { MoreServices(shown: $more) }
             ContactRow(note: model.jobs.first { $0.job == job }?.contact)
             if let wrong { Text(wrong).font(.system(size: 13)).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading) }
         }
@@ -320,7 +329,7 @@ struct ChoicePicker: View {
         // one this phone cannot run says why on its card, and is not chosen
         if case .cannotRun = c.state { return }
         // the one chosen is got ready by the button on its card
-        if c.chosen { return }
+        if c.chosen && !(c.key && !c.hasKey) { return }
         if c.place == .service && (c.key || !c.asks.isEmpty) {
             open = open == c.id ? nil : c.id
         } else if mode == .onboarding {
@@ -376,6 +385,9 @@ struct ChoicePicker: View {
                 Button(action) { choose(c) }.font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.ink).buttonStyle(.plain)
             }
             if job == .reads {
+                if c.key && !c.hasKey {
+                    Button("Enter API key") { open = c.id }.buttonStyle(.plain)
+                }
                 ForEach(refused, id: \.computer) { line in
                     if case .refused(let reason) = line.state { Text("\(line.name): \(reason)").font(.system(size: 13)).foregroundStyle(.red) }
                 }
