@@ -324,6 +324,18 @@ pub struct DeskView {
     /// The conversation between agents on his computers he opened from one of its messages, while it is open
     /// ([`Desk::open_thread`]).
     pub thread: Option<DeskThread>,
+    /// An Agent Builder chat started from the chat he is looking at now: starting, or ready to open with a tap.
+    pub builder: Option<DeskBuilderLink>,
+}
+/// An Agent Builder chat started from the chat he is looking at: either still starting, or ready to open.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskBuilderLink {
+    /// The Agent Builder's agent id, once its computer has assigned it.
+    pub agent: Option<String>,
+    /// Ready on the roster to tap and open now; false while its coding tool is still starting.
+    pub ready: bool,
+    /// Its callsign once ready (e.g. "shop Agent Builder").
+    pub name: Option<String>,
 }
 /// A conversation between agents on two of his computers, open on his screen ([`Desk::open_thread`]).
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]

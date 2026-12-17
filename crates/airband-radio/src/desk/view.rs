@@ -453,12 +453,33 @@ impl Desk {
             context: None,
             reach: None,
             thread: state.thread.clone(),
+            builder: agent.as_deref().and_then(|source| builder_link(&state, &agents, source)),
         };
         if keep.is_some() {
             state.listed_as = keep;
         }
         view
     }
+}
+
+/// An Agent Builder chat started from `source`: ready to open if live on the roster, else starting while its
+/// coding tool boots.
+fn builder_link(state: &State, agents: &[&ChatAgent], source: &str) -> Option<DeskBuilderLink> {
+    if let Some(live) = agents.iter().find(|a| !a.archived && a.builder_for.as_deref() == Some(source)) {
+        return Some(DeskBuilderLink { agent: Some(live.id.clone()), ready: true, name: Some(live.callsign.clone()) });
+    }
+    if let Some(starting) = state.builders_from.get(source) {
+        if let Some(id) = starting.agent.as_deref() {
+            if let Some(live) = agents.iter().find(|a| !a.archived && a.id == id) {
+                return Some(DeskBuilderLink { agent: Some(live.id.clone()), ready: true, name: Some(live.callsign.clone()) });
+            }
+            if state.computers.iter().flat_map(|c| c.agents.iter()).any(|a| a.id == id && a.archived) {
+                return None;
+            }
+        }
+        return Some(DeskBuilderLink { agent: starting.agent.clone(), ready: false, name: None });
+    }
+    None
 }
 
 #[uniffi::export]

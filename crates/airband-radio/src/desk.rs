@@ -467,6 +467,9 @@ pub(crate) struct State {
     avatars_asked: (HashSet<String>, bool),
     /// The agents defined in memory, as the Agents page last found them: what their cards are made from.
     defined: Vec<defined::DefinedAgent>,
+    /// Agent Builder chats started from a specific chat (`source_id -> StartingBuilder`), while starting or until
+    /// replaced by the roster's `builder_for`.
+    builders_from: HashMap<String, StartingBuilder>,
     /// What his computers last said of the settings a new agent can be started with, and the question put
     /// before a default lets new agents do everything ([`new_agents`]).
     new_agents: new_agents::Held,
@@ -484,6 +487,12 @@ pub(crate) struct Focus {
     room: Option<String>,
     agent: Option<String>,
     made: Option<String>,
+}
+/// An Agent Builder launch initiated from a specific chat, tracked locally while starting (and as a fallback for
+/// towers older than `RosterEntry::builder_for`).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct StartingBuilder {
+    pub(crate) agent: Option<String>,
 }
 /// How long a restarted agent may be on no roster before the screen lets go of it.
 pub(crate) const RESTART_WITHIN: std::time::Duration = std::time::Duration::from_secs(60);

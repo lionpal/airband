@@ -268,21 +268,60 @@ fn tree(mut all: Vec<DefinedAgent>) -> Vec<DefinedAgent> {
 
 /// What the chat that helps him set up an agent is called.
 const BUILDER: &str = "Agent Builder";
+/// How long to wait for a newly started Agent Builder to appear on the roster (slow tools like Antigravity can
+/// take over 60 seconds to open a session).
+const BUILDER_WAIT: std::time::Duration = std::time::Duration::from_secs(90);
 
 impl Desk {
-    /// Ask a computer for Agent Builder, wait for its chat, and name it.
-    fn builder_chat(&self, radio: std::sync::Arc<crate::Radio>, station: StationId, ask: airband_core::engine::NewAgent) -> Result<Option<String>, RadioError> {
-        let Some(agent) = radio.new_agent_chat(ask)? else { return Ok(None) };
+    /// Ask a computer for Agent Builder, wait for its chat, and name it if its computer hasn't already.
+    fn builder_chat(&self, radio: std::sync::Arc<crate::Radio>, station: StationId, ask: airband_core::engine::NewAgent, source: Option<&str>) -> Result<Option<String>, RadioError> {
+        let asked = radio.new_agent_chat(ask);
+        let agent = match asked {
+            Ok(Some(id)) => {
+                if let Some(src) = source {
+                    let mut state = self.shared.state.lock().unwrap();
+                    if let Some(entry) = state.builders_from.get_mut(src) {
+                        entry.agent = Some(id.clone());
+                    }
+                    drop(state);
+                    self.shared.host.changed();
+                }
+                id
+            }
+            Ok(None) => {
+                if let Some(src) = source {
+                    self.shared.state.lock().unwrap().builders_from.remove(src);
+                    self.shared.host.changed();
+                }
+                return Ok(None);
+            }
+            Err(e) => {
+                if let Some(src) = source {
+                    self.shared.state.lock().unwrap().builders_from.remove(src);
+                    self.shared.host.changed();
+                }
+                return Err(e);
+            }
+        };
         // A launch reply can beat the feed. Opening an absent session would clear the chat selection.
         let roster = &self.shared.state;
-        let state = roster.wait_for(&self.shared.moved, std::time::Duration::from_secs(8), |s| {
+        let state = roster.wait_for(&self.shared.moved, BUILDER_WAIT, |s| {
             s.computer(&station).is_some_and(|c| c.online && !c.agents.iter().any(|a| a.id == agent))
         });
         let Some(computer) = state.computer(&station).filter(|c| c.agents.iter().any(|a| a.id == agent)) else { return Ok(None) };
+        let entry = computer.agents.iter().find(|a| a.id == agent);
+        let already_named = entry.is_some_and(|a| a.callsign.to_ascii_lowercase().contains("agent builder"));
+        let tower_tracked = entry.is_some_and(|a| a.builder_for.is_some());
         let name = (1..).map(|n| if n == 1 { BUILDER.into() } else { format!("{BUILDER} {n}") })
             .find(|name| computer.agents.iter().all(|a| !a.callsign.eq_ignore_ascii_case(name))).unwrap();
         drop(state);
-        if self.rename_agent(agent.clone(), name).is_err() {
+        if tower_tracked
+            && let Some(src) = source
+        {
+            self.shared.state.lock().unwrap().builders_from.remove(src);
+            self.shared.host.changed();
+        }
+        if !already_named && self.rename_agent(agent.clone(), name).is_err() {
             self.shared.host.note(format!("{BUILDER} started. Its chat still has the name its coding tool gave it."), NoteLevel::Warning);
         }
         Ok(Some(agent))
@@ -306,16 +345,44 @@ impl Desk {
         let settings = settings.into_iter().map(|(id, value)| (id, Some(value).filter(|v| !v.is_empty()))).collect();
         let folder = folder.map(|f| f.trim().to_string()).filter(|f| !f.is_empty());
         let ask = airband_core::engine::NewAgent { tool: Some(tool).filter(|t| !t.is_empty()), folder, settings, ..Default::default() };
-        self.builder_chat(radio, station, ask)
+        self.builder_chat(radio, station, ask, None)
     }
 
-    /// Start Agent Builder from one agent's chat, on that agent's computer, with that computer's usual coding tool:
-    /// it is given the conversation and suggests agents that would keep doing what the user does there. Its new
-    /// chat's id, as [`Desk::start_named_agent_chat`]. Blocks.
+    /// Start Agent Builder from one agent's chat, on that agent's computer, matching that agent's tool, folder and
+    /// settings: it is given the conversation and suggests agents that would keep doing what the user does there.
+    /// Idempotent: if an open or starting Agent Builder already exists for this chat, returns it (or waits on it)
+    /// without starting a second one. Blocks.
     pub fn create_agent_from(&self, agent: String) -> Result<Option<String>, RadioError> {
-        let station = self.shared.state.lock().unwrap().computers.iter().find(|c| c.agents.iter().any(|a| a.id == agent)).map(|c| c.id());
-        let (radio, station) = self.station_of(Some(&station.ok_or_else(|| RadioError::gone("agent"))?))?;
-        self.builder_chat(radio, station, airband_core::engine::NewAgent { from: Some(agent), ..Default::default() })
+        let station = {
+            let mut state = self.shared.state.lock().unwrap();
+            // Already open on any computer's roster? Jump straight to it.
+            if let Some(existing) = state.computers.iter().flat_map(|c| c.agents.iter())
+                .find(|a| !a.archived && (a.builder_for.as_deref() == Some(agent.as_str()) || state.builders_from.get(&agent).and_then(|b| b.agent.as_deref()) == Some(a.id.as_str())))
+                .map(|a| a.id.clone())
+            {
+                return Ok(Some(existing));
+            }
+            // Already starting from this chat? Don't launch a duplicate.
+            if state.builders_from.contains_key(&agent) {
+                return Ok(None);
+            }
+            let station = state.computers.iter().find(|c| c.agents.iter().any(|a| a.id == agent)).map(|c| c.id());
+            if station.is_some() {
+                state.builders_from.insert(agent.clone(), StartingBuilder { agent: None });
+            }
+            station
+        };
+        let Some(station) = station else { return Err(RadioError::gone("agent")) };
+        self.shared.host.changed();
+        let (radio, station) = match self.station_of(Some(&station)) {
+            Ok(pair) => pair,
+            Err(e) => {
+                self.shared.state.lock().unwrap().builders_from.remove(&agent);
+                self.shared.host.changed();
+                return Err(e);
+            }
+        };
+        self.builder_chat(radio, station, airband_core::engine::NewAgent { from: Some(agent.clone()), ..Default::default() }, Some(&agent))
     }
 
     /// One agent's file, whole, and its notes, from the first computer that has it. Blocks.

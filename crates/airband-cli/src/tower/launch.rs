@@ -24,6 +24,8 @@ pub(super) struct Idea {
     /// What he chose for this one agent in place of his defaults, by the setting's id in its tool's row: a
     /// value, or nothing to pass nothing (`defaults::for_new`).
     pub(super) settings: std::collections::BTreeMap<String, Option<String>>,
+    /// Optional pre-allocated session id for held launches (so Agent Builder can be told its exact session id).
+    pub(super) id: Option<String>,
 }
 
 /// The task, a repo's address and a project's name are his: never in a Debug form, their lengths only.
@@ -316,7 +318,7 @@ pub(super) async fn launch_showing(app: &Arc<App>, place: &Place, idea: &Idea, b
         // Its id is made here, so he can be answered while a slow tool is still opening its session (Antigravity
         // takes twenty seconds or more): the start goes on, and the agent is listed when it is there. One that
         // fails after he was answered is in the log.
-        let id = held::new_id();
+        let id = idea.id.clone().unwrap_or_else(held::new_id);
         let starting = {
             let (app, id, named, cwd, task, line) = (app.clone(), id.clone(), named.to_string(), cwd.clone(), task.to_string(), line.clone());
             tokio::spawn(async move {

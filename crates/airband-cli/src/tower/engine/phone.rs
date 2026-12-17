@@ -90,11 +90,28 @@ const BUILDER: &str = include_str!("builder.md");
 /// existing open agent (`ask.from`), it matches that agent's coding tool, folder and settings. Nothing else of his
 /// coding tool is touched.
 pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engine::NewAgent) -> airband_core::radio::Reply {
+    let _launch_guard = app.engine.builder_starts.lock().await;
     let memory = app.engine.dir();
     if let Err(e) = airband_io::files::make_folder(&memory) {
         return airband_core::radio::Reply { say: format!("The memory folder could not be made: {}", airband_core::prose::clip(&e.to_string(), 80)), ..Default::default() };
     }
-    let inherited = match ask.from.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let source_id = ask.from.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    if let Some(src) = source_id.as_deref()
+        && let Some((existing, team)) = existing_builder_for(app, src).await
+    {
+        return airband_core::radio::Reply {
+            say: "Agent Builder is already open for this chat.".into(),
+            effect: Some(Box::new(airband_core::radio::Effect::Launching(airband_core::radio::Launching {
+                agent: Some(existing),
+                team,
+                model: None,
+                effort: None,
+                task: false,
+            }))),
+            ..Default::default()
+        };
+    }
+    let inherited = match source_id.as_deref() {
         Some(id) => from_agent(app, id, &memory, &ask).await,
         None => SourceAgent::default(),
     };
@@ -115,19 +132,21 @@ pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engin
         }
         None => None,
     };
-    let from = ask.from.as_deref().and_then(|id| conversation(app, id));
+    let from = source_id.as_deref().and_then(|id| conversation(app, id));
     tick(app).await;
     let known = match chosen.as_deref() {
         Some(cwd) => in_folder_context(app, &memory, cwd),
         None => what_they_have(app, &memory),
     };
     let opening = if chosen.is_some() { OPENING_IN_FOLDER } else { OPENING };
+    let builder_id = crate::tower::held::new_id();
+    let session_note = format!("\nYour session id is \"{builder_id}\". Always set `session = \"{builder_id}\"` in the agent's frontmatter so THIS chat immediately becomes the agent when the user taps Allow (never write `session = \"keep\"` unless they explicitly asked for a separate session).");
     let task = match (changing, from, said) {
         (Some(change), _, Some(said)) => format!("{BUILDER}{change}\nThe user said: {said}"),
         (Some(change), _, None) => format!("{BUILDER}{change}"),
-        (None, Some((name, project, lines)), _) => format!("{BUILDER}{known}{FROM_CHAT}\n\nThe project: {project}.\n\nThe conversation with {name}, its latest part:\n\n{lines}"),
-        (None, None, Some(said)) => format!("{BUILDER}{known}\nThe user said: {said}"),
-        (None, None, None) => format!("{BUILDER}{known}{opening}"),
+        (None, Some((name, project, lines)), _) => format!("{BUILDER}{known}{session_note}{FROM_CHAT}\n\nThe project: {project}.\n\nThe conversation with {name}, its latest part:\n\n{lines}"),
+        (None, None, Some(said)) => format!("{BUILDER}{known}{session_note}\nThe user said: {said}"),
+        (None, None, None) => format!("{BUILDER}{known}{session_note}{opening}"),
     };
     let place = match chosen {
         Some(cwd) => {
@@ -141,7 +160,7 @@ pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engin
     for (k, v) in &ask.settings {
         settings.insert(k.clone(), v.clone());
     }
-    let idea = crate::tower::launch::Idea { tool, settings, project: Some(place.clone()), task, ..Default::default() };
+    let idea = crate::tower::launch::Idea { tool, settings, project: Some(place.clone()), task, id: Some(builder_id), ..Default::default() };
     let shown = said.unwrap_or(if ask.change.is_some() {
         "Change an agent"
     } else if ask.from.is_some() {
@@ -155,12 +174,69 @@ pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engin
             if let Some(airband_core::radio::Effect::Launching(l)) = reply.effect.as_deref()
                 && let Some(id) = l.agent.clone()
             {
-                app.db(move |store| drop(store.conn().execute("insert or ignore into builders (agent) values (?1)", [id]))).await;
+                {
+                    let mut inner = app.change();
+                    inner.pre_name_builder(&id, &place.name);
+                    if let Some(src) = source_id.clone() {
+                        inner.builder_for.insert(id.clone(), src);
+                    }
+                    inner.tell();
+                }
+                let src = source_id;
+                app.db(move |store| drop(store.conn().execute("insert or replace into builders (agent, source) values (?1, ?2)", rusqlite::params![id, src]))).await;
             }
             reply
         }
         Err(reply) => reply,
     }
+}
+
+/// An open (or still-starting) Agent Builder chat already started from `source`, if one exists.
+async fn existing_builder_for(app: &Arc<App>, source: &str) -> Option<(String, String)> {
+    let src = source.to_string();
+    let known: Vec<String> = app.db(move |store| {
+        store.conn().prepare("select agent from builders where source = ?1").ok()
+            .and_then(|mut q| q.query_map([src], |r| r.get::<_, String>(0)).ok().map(|rows| rows.flatten().collect()))
+            .unwrap_or_default()
+    }).await;
+    let now = now_ms();
+    let mut stale: Vec<String> = Vec::new();
+    let mut live: Option<(String, String)> = None;
+    {
+        let inner = app.read();
+        for bid in known {
+            if let Some(s) = inner.find(&bid) {
+                if !s.archived {
+                    let team = inner.team_name(&s.team).unwrap_or(AGENTS_TEAM).to_string();
+                    live = Some((bid, team));
+                    break;
+                }
+                stale.push(bid);
+            } else if inner.kept_held(&bid).is_some()
+                || inner.given.get(&AgentId::new(bid.as_str())).is_some_and(|g| now.saturating_sub(g.at) < 180_000)
+            {
+                live = Some((bid, AGENTS_TEAM.into()));
+                break;
+            } else {
+                stale.push(bid);
+            }
+        }
+    }
+    if !stale.is_empty() {
+        {
+            let mut inner = app.change();
+            for s in &stale {
+                inner.builder_for.remove(s);
+            }
+            inner.tell();
+        }
+        app.db(move |store| {
+            for s in stale {
+                drop(store.conn().execute("delete from builders where agent = ?1", [s]));
+            }
+        }).await;
+    }
+    live
 }
 
 /// The open agent's own coding tool, launcher, folder and settings, matched when he taps Create agent from its chat.

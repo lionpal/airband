@@ -149,13 +149,16 @@ extension RadioModel {
 
     /// End an agent its computer runs: it finishes and leaves the radio.
     /// Give an agent its computer runs back to a terminal of his: with what carries it on there, to copy.
-    /// Start Agent Builder from this agent's chat, and open it.
+    /// Start Agent Builder from this agent's chat, and open it. Idempotent: if one is already open or starting for
+    /// this chat, opens it (or keeps waiting) without starting a second one.
     func createAgent(from agent: String) {
+        if let existing = view.builder {
+            if existing.ready, let id = existing.agent { look(agent: id) }
+            return
+        }
         ask("Agent Builder did not start.", { try self.desk.createAgentFrom(agent: agent) }) { chat, wrong in
             if let wrong { self.notice = .error(wrong); return }
-            let open = chat ?? nil
-            self.look(agent: open)
-            if open == nil { self.notice = .warning("Open Agent Builder’s first message to continue.") }
+            if let open = chat ?? nil { self.look(agent: open) }
         }
     }
 

@@ -106,6 +106,8 @@ struct Read {
     bound: HashMap<String, String>,
     /// The Agent Builder chats that have not yet become the agent they made ([`becomes`]).
     builders: HashSet<String>,
+    /// Open Agent Builder chats started from another chat: builder agent id -> source chat id.
+    builders_from: HashMap<String, String>,
     /// The body of the version of each agent's file allowed last, by path: (digest, body).
     last_allowed: HashMap<String, (String, String)>,
     /// Each agent's picture in memory (`<name>/avatar.jpg`), and its version.
@@ -148,7 +150,9 @@ fn read_all(store: &Store) -> Read {
         .and_then(|mut q| q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).ok().map(|rows| rows.flatten().collect())).unwrap_or_default();
     let builders = store.conn().prepare("select agent from builders").ok()
         .and_then(|mut q| q.query_map([], |r| r.get(0)).ok().map(|rows| rows.flatten().collect())).unwrap_or_default();
-    Read { purposes, docs: memory::under(store, AGENTS_FOLDER), allowed, refused, bound, builders, avatars, last_allowed }
+    let builders_from = store.conn().prepare("select agent, source from builders where source is not null and source != ''").ok()
+        .and_then(|mut q| q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).ok().map(|rows| rows.flatten().collect())).unwrap_or_default();
+    Read { purposes, docs: memory::under(store, AGENTS_FOLDER), allowed, refused, bound, builders, builders_from, avatars, last_allowed }
 }
 
 /// The version of an agent's file allowed last, kept here: what runs while a change to it waits on his Allow.
@@ -168,6 +172,12 @@ async fn becomes(app: &Arc<App>, chat: &str, name: &str, key: &str, folder: Opti
     let folder = folder.map(String::from);
     // off the list first, so the next look does not start this again
     let done = chat.clone();
+    {
+        let mut inner = app.change();
+        if inner.builder_for.remove(&done).is_some() {
+            inner.tell();
+        }
+    }
     app.db(move |store| drop(store.conn().execute("delete from builders where agent = ?1", [done]))).await;
     app.tasks.now("an Agent Builder chat becomes its agent", async move {
         let app = app2;
@@ -402,7 +412,7 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
             listed.push(entry);
             continue;
         }
-        match triggers(app, doc, &head, &seen.bound, allowed_at) {
+        match triggers(app, doc, &head, &seen.bound, &seen.builders, allowed_at) {
             Ok((triggers, agent)) => {
                 // the session it runs in is kept, so it is carried on once it has ended
                 if let Some(id) = &agent
@@ -429,7 +439,14 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
         listed.push(entry);
     }
     let engine_names: HashMap<String, String> = listed.iter().filter(|a| a.state == AgentState::Here).filter_map(|a| Some((a.name.to_lowercase(), a.agent.clone()?))).collect();
-    app.change().engine_names = engine_names;
+    {
+        let mut inner = app.change();
+        inner.engine_names = engine_names;
+        for (builder, source) in seen.builders_from {
+            inner.builder_for.entry(builder).or_insert(source);
+        }
+        inner.builder_for.retain(|builder, _| seen.builders.contains(builder));
+    }
     app.engine.with(|k| {
         // a lease of an agent no longer held here (removed, refused, paused, broken) is given up
         for (name, lease) in k.mine.iter_mut() {
@@ -455,14 +472,14 @@ pub(super) fn triggers_of(head: &AgentHead) -> Vec<Trigger> {
     head.when.iter().cloned().chain([asked, needs, reports]).collect()
 }
 
-fn triggers(app: &App, doc: &airband_core::engine::Doc, head: &AgentHead, bound: &HashMap<String, String>, allowed_at: u64) -> Result<(Vec<Schedule>, Option<String>), String> {
+fn triggers(app: &App, doc: &airband_core::engine::Doc, head: &AgentHead, bound: &HashMap<String, String>, builders: &HashSet<String>, allowed_at: u64) -> Result<(Vec<Schedule>, Option<String>), String> {
     let cwd = folder_of(app, head.folder.as_deref())?;
     let name = head.name.trim().to_string();
     let session = head.session.as_deref().map(str::trim).unwrap_or("keep");
     let fresh = session == "fresh";
     let agent = match session {
         "fresh" => None,
-        "keep" | "" => bound.get(&name).cloned(),
+        "keep" | "" => bound.get(&name).cloned().or_else(|| matching_builder(app, builders, &cwd)),
         callsign => {
             // the session it already runs in under this name while that is on the radio (renamed since, as an Agent
             // Builder chat that became it is), else the session the file names, or, once that has ended, the same
@@ -507,6 +524,28 @@ fn triggers(app: &App, doc: &airband_core::engine::Doc, head: &AgentHead, bound:
         });
     }
     Ok((out, agent))
+}
+
+/// If a newly allowed agent file wrote `session = "keep"` (or omitted `session`) with no session bound yet,
+/// adopt an open Agent Builder chat on this computer — preferring one running in the same folder, or the sole
+/// open Agent Builder — so the builder chat still becomes the agent instead of leaving a detached chatless agent.
+fn matching_builder(app: &App, builders: &HashSet<String>, cwd: &str) -> Option<String> {
+    if builders.is_empty() {
+        return None;
+    }
+    let inner = app.read();
+    let same = |a: &str, b: &str| airband_io::files::real_path(Path::new(a)).ok() == airband_io::files::real_path(Path::new(b)).ok() || a.trim_end_matches(['/', '\\']) == b.trim_end_matches(['/', '\\']);
+    let live: Vec<&crate::tower::sessions::Session> = inner.sessions.iter()
+        .filter(|s| !s.archived && builders.contains(s.agent.id.as_str()))
+        .collect();
+    let in_folder: Vec<String> = live.iter()
+        .filter(|s| s.agent.cwd.as_deref().is_some_and(|dir| same(dir, cwd)))
+        .map(|s| s.agent.id.clone())
+        .collect();
+    if in_folder.len() == 1 {
+        return in_folder.into_iter().next();
+    }
+    (live.len() == 1).then(|| live[0].agent.id.clone())
 }
 
 /// Put a version he has not allowed to him on a card, once (again only after one went unanswered a while).

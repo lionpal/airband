@@ -34,6 +34,8 @@ pub(super) struct Engine {
     kept: Mutex<Kept>,
     /// Two leads editing workers on this tower see each other's approved changes.
     worker_edits: tokio::sync::Mutex<()>,
+    /// Serialize Agent Builder launches so overlapping taps from the same chat are idempotent.
+    builder_starts: tokio::sync::Mutex<()>,
     /// Serialize saving a session’s approved role and publishing it to callers.
     ownership: tokio::sync::Mutex<HashMap<String, (String, String)>>,
     /// The memory folder, worked out once: every part of the tower, on whatever thread, uses the same one.

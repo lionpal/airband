@@ -252,7 +252,7 @@ fun NewAgentCard(radio: Radio, room: String?, helper: Boolean = false) {
 
     LaunchedEffect(waiting) {
         if (waiting != null) {
-            kotlinx.coroutines.delay(45_000)
+            kotlinx.coroutines.delay(90_000)
             waiting = null
             close()
         }

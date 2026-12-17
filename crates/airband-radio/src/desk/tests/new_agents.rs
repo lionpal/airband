@@ -252,6 +252,47 @@ fn starting_airband_uses_the_reviewed_settings_and_names_the_new_chat() {
 }
 
 #[test]
+fn create_agent_from_is_idempotent_and_links_the_open_builder_on_the_source_chat() {
+    use airband_core::radio::{Effect, Launching, Reply};
+
+    let dir = temp("create-from-idempotent");
+    let (computer, _) = tower("laptop");
+    let mut source = entry("src-1", "shop");
+    source.callsign = airband_core::routing::Callsign { project: "shop".into(), number: "promo".into(), named: true, with_team: false };
+    let mut builder = entry("builder-1", "shop");
+    builder.callsign = airband_core::routing::Callsign { project: "shop".into(), number: "Agent Builder".into(), named: true, with_team: false };
+    builder.builder_for = Some("src-1".into());
+    computer.answers::<at::Feed>(&Feed { station: "laptop".into(), roster: vec![source.clone()], seq: 1, ..Feed::default() });
+    let updated = Arc::downgrade(&computer);
+    let source_after = source.clone();
+    let builder_after = builder.clone();
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls_seen = calls.clone();
+    computer.makes::<at::NewAgent>(move |ask| {
+        calls_seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(ask.from.as_deref(), Some("src-1"));
+        updated.upgrade().unwrap().answers::<at::Feed>(&Feed { station: "laptop".into(), roster: vec![source_after.clone(), builder_after.clone()], seq: 2, ..Feed::default() });
+        Ok(Reply {
+            effect: Some(Box::new(Effect::Launching(Launching { agent: Some("builder-1".into()), team: "shop".into(), model: None, effort: None, task: true }))),
+            ..Reply::default()
+        })
+    });
+    let desk = desk_with(&dir, vec![(link(1), computer)]);
+    desk.set_links(vec![link(1)]);
+    page(&desk);
+    desk.look(None, Some("src-1".into()));
+    assert_eq!(desk.create_agent_from("src-1".into()).unwrap().as_deref(), Some("builder-1"));
+    // Second call returns the existing open builder without calling the tower again
+    assert_eq!(desk.create_agent_from("src-1".into()).unwrap().as_deref(), Some("builder-1"));
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let view = desk.view();
+    let link_view = view.builder.expect("source chat links to its open Agent Builder");
+    assert!(link_view.ready);
+    assert_eq!(link_view.agent.as_deref(), Some("builder-1"));
+    desk.stop();
+}
+
+#[test]
 fn starting_in_a_shared_room_uses_the_selected_computers_local_team_id() {
     let desk = desk_of(two());
     let (room, selected, local_team) = {

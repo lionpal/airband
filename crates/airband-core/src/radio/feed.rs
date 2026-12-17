@@ -622,6 +622,11 @@ pub struct RosterEntry {
     /// memory, and from a tower from before it. Added within `airband.radio/9`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub defined_as: Option<String>,
+    /// While this session is an open Agent Builder started from another chat, that source chat's id on this
+    /// computer. Nothing once it becomes a defined agent or is closed, and from a tower from before it. Added
+    /// within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub builder_for: Option<String>,
 }
 
 fn is_zero(n: &u64) -> bool {

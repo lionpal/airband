@@ -508,6 +508,26 @@ impl Inner {
         }
         Ok(to)
     }
+    /// Name an Agent Builder chat "Agent Builder" (or "Agent Builder 2", ...), either right away if it has
+    /// already checked in or in `given` so it takes that name when it checks in (and never gets overwritten by
+    /// its tool's auto-title).
+    pub(super) fn pre_name_builder(&mut self, id: &str, team_name: &str) -> String {
+        let team = self.find(id).and_then(|s| self.team_name(&s.team).map(String::from)).unwrap_or_else(|| team_name.to_string());
+        let (candidate, to) = (1u32..)
+            .map(|n| if n == 1 { "Agent Builder".to_string() } else { format!("Agent Builder {n}") })
+            .find_map(|label| {
+                let to = Callsign::given(&team, &label).ok()?;
+                self.callsign_free(&to, Some(id)).then_some((label, to))
+            })
+            .expect("an Agent Builder name is free");
+        if self.find(id).is_some() {
+            drop(self.rename_agent(id, &candidate));
+        } else {
+            let at = self.given.values().map(|g| g.at + 1).max().unwrap_or(0).max(now_ms());
+            self.given.insert(AgentId::new(id), Given { name: to.number, title: None, at, with_team: to.with_team });
+        }
+        candidate
+    }
     pub(super) fn callsigns(&self) -> Vec<Callsign> {
         self.sessions.iter().map(|s| s.callsign.clone()).collect()
     }

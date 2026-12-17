@@ -567,7 +567,33 @@ impl Subagents {
             return true;
         }
         let name = update["name"].as_str().or_else(|| update["title"].as_str()).unwrap_or("").trim();
-        matches!(name, "invoke_subagent" | "spawnAgent" | "spawn_agent" | "Agent" | "Task")
+        let low = name.to_ascii_lowercase();
+        if matches!(name, "invoke_subagent" | "spawnAgent" | "spawn_agent" | "Agent" | "Task")
+            || low.contains("invoke_subagent")
+            || low.contains("spawn_agent")
+            || low.contains("spawnagent")
+        {
+            return true;
+        }
+        let input = update.get("rawInput").filter(|v| v.is_object()).or_else(|| update.get("input").filter(|v| v.is_object()));
+        input.is_some_and(|i| i.get("TypeName").is_some() && i.get("Role").is_some())
+    }
+    fn output_child_ids(update: &Value) -> Vec<String> {
+        let mut ids = Vec::new();
+        for obj in [update.get("rawOutput"), update.get("output"), update.get("rawInput"), update.get("input")].into_iter().flatten() {
+            for key in ["conversationId", "agent_id", "agentId", "threadId", "sessionId"] {
+                if let Some(id) = obj.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    ids.push(id.to_string());
+                }
+            }
+            if let Some(arr) = obj.get("receiverThreadIds").and_then(Value::as_array) {
+                ids.extend(arr.iter().filter_map(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string));
+            }
+            if let Some(arr) = obj.get("ConversationIds").and_then(Value::as_array) {
+                ids.extend(arr.iter().filter_map(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string));
+            }
+        }
+        ids
     }
     /// Extract subagent start/finish transitions from an ACP `session/update` payload.
     fn apply(&mut self, session: &str, update_session: Option<&str>, update: &Value) -> Vec<Event> {
@@ -592,29 +618,60 @@ impl Subagents {
             }
             "tool_call" | "tool_call_update" => {
                 let input = update.get("rawInput").filter(|v| v.is_object()).or_else(|| update.get("input").filter(|v| v.is_object()));
+                let output = update.get("rawOutput").filter(|v| v.is_object()).or_else(|| update.get("output").filter(|v| v.is_object()));
                 let mut structured = false;
-                if let Some(states) = input.and_then(|i| i["agentsStates"].as_object()) {
-                    structured = true;
-                    let prompt = input.and_then(|i| i["prompt"].as_str()).unwrap_or("");
-                    for (child_id, st) in states {
-                        if let Some(status) = st["status"].as_str()
-                            && let Some(running) = Self::state_running(status)
-                        {
-                            if running { self.start(child_id, prompt, &mut out); } else { self.finish(child_id, &mut out); }
+                for src in [input, output].into_iter().flatten() {
+                    if let Some(states) = src["agentsStates"].as_object() {
+                        structured = true;
+                        let prompt = input.and_then(|i| i["prompt"].as_str()).unwrap_or("");
+                        for (child_id, st) in states {
+                            if let Some(status) = st["status"].as_str()
+                                && let Some(running) = Self::state_running(status)
+                            {
+                                if running { self.start(child_id, prompt, &mut out); } else { self.finish(child_id, &mut out); }
+                            }
                         }
                     }
                 }
-                if update["title"].as_str() == Some("spawnAgent")
-                    && let Some(ids) = input.and_then(|i| i["receiverThreadIds"].as_array())
-                {
-                    structured = true;
-                    let status = update["status"].as_str().unwrap_or("");
-                    let prompt = input.and_then(|i| i["prompt"].as_str()).unwrap_or("");
-                    for child_id in ids.iter().filter_map(Value::as_str) {
-                        if matches!(status, "failed" | "cancelled" | "canceled") {
-                            self.finish(child_id, &mut out);
-                        } else if !self.active.contains(child_id) && !matches!(status, "completed") {
-                            self.start(child_id, prompt, &mut out);
+                let title = update["title"].as_str().or_else(|| update["name"].as_str()).unwrap_or("");
+                let status = update["status"].as_str().unwrap_or("");
+                if matches!(title, "spawnAgent" | "spawn_agent") {
+                    let ids = Self::output_child_ids(update);
+                    if !ids.is_empty() {
+                        structured = true;
+                        let prompt = input.and_then(|i| i["prompt"].as_str()).unwrap_or("");
+                        for child_id in ids {
+                            if matches!(status, "failed" | "cancelled" | "canceled") {
+                                self.finish(&child_id, &mut out);
+                            } else {
+                                // `spawnAgent` completing returns the newly launched child thread id(s): they are now running.
+                                self.start(&child_id, prompt, &mut out);
+                            }
+                        }
+                    }
+                }
+                if matches!(title, "closeAgent" | "close_agent") && status == "completed" {
+                    for child_id in Self::output_child_ids(update) {
+                        structured = true;
+                        self.finish(&child_id, &mut out);
+                    }
+                    if let Some(id) = input.and_then(|i| i["id"].as_str().or_else(|| i["target"].as_str())) {
+                        structured = true;
+                        self.finish(id, &mut out);
+                    }
+                }
+                if matches!(title, "manage_subagents") && status == "completed" {
+                    let action = input.and_then(|i| i["Action"].as_str()).unwrap_or("");
+                    if action == "kill_all" {
+                        structured = true;
+                        let all: Vec<String> = self.active.iter().cloned().collect();
+                        for id in all {
+                            self.finish(&id, &mut out);
+                        }
+                    } else if action == "kill" {
+                        for id in Self::output_child_ids(update) {
+                            structured = true;
+                            self.finish(&id, &mut out);
                         }
                     }
                 }
@@ -630,9 +687,23 @@ impl Subagents {
                 }
                 if !structured && let Some(call_id) = update["toolCallId"].as_str() {
                     let key = format!("call:{call_id}");
-                    let status = update["status"].as_str().unwrap_or("");
-                    if matches!(status, "completed" | "failed" | "cancelled" | "canceled") {
+                    if matches!(status, "failed" | "cancelled" | "canceled") {
                         self.finish(&key, &mut out);
+                    } else if status == "completed" {
+                        // Async subagent launchers (like Antigravity `invoke_subagent`) return a `conversationId`
+                        // while the child keeps running in the background: promote tracking to that child id instead
+                        // of decrementing immediately.
+                        let spawned = output.and_then(|o| o["conversationId"].as_str().or_else(|| o["agent_id"].as_str())).filter(|s| !s.is_empty());
+                        if let Some(child_id) = spawned {
+                            if self.active.remove(&key) {
+                                self.active.insert(child_id.to_string());
+                            } else {
+                                let what = input.and_then(|i| i["Role"].as_str().or_else(|| i["role"].as_str())).unwrap_or("");
+                                self.start(child_id, what, &mut out);
+                            }
+                        } else {
+                            self.finish(&key, &mut out);
+                        }
                     } else if kind == "tool_call" && Self::is_subagent_tool(update) {
                         let what = input.and_then(|i| i["Role"].as_str().or_else(|| i["role"].as_str()).or_else(|| i["description"].as_str())).or_else(|| update["title"].as_str()).unwrap_or("");
                         self.start(&key, what, &mut out);
@@ -1330,11 +1401,18 @@ mod tests {
         // Codex SubagentActivityReporter finishes th2
         let done_th2 = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "tc2", "rawInput": { "agentThreadId": "th2", "activityKind": "completed" } });
         assert_eq!(sub.apply("root", Some("root"), &done_th2), vec![Event::Subagent { done: true, what: String::new() }]);
-        // Antigravity / generic invoke_subagent tool_call + tool_call_update
-        let agy_start = json!({ "sessionUpdate": "tool_call", "toolCallId": "call-9", "name": "invoke_subagent", "status": "in_progress", "rawInput": { "Role": "Code Reviewer" } });
+        // Antigravity / generic invoke_subagent tool_call + async completion returning conversationId
+        let agy_start = json!({ "sessionUpdate": "tool_call", "toolCallId": "call-9", "name": "invoke_subagent", "status": "in_progress", "rawInput": { "TypeName": "research", "Role": "Code Reviewer" } });
         assert_eq!(sub.apply("root", Some("root"), &agy_start), vec![Event::Subagent { done: false, what: "Code Reviewer".into() }]);
-        let agy_done = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call-9", "status": "completed" });
-        assert_eq!(sub.apply("root", Some("root"), &agy_done), vec![Event::Subagent { done: true, what: String::new() }]);
+        let agy_spawned = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call-9", "status": "completed", "rawOutput": { "conversationId": "conv-child-9" } });
+        assert!(sub.apply("root", Some("root"), &agy_spawned).is_empty(), "async invoke_subagent stays counted after returning conversationId");
+        let agy_kill = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call-10", "title": "manage_subagents", "status": "completed", "rawInput": { "Action": "kill", "ConversationIds": ["conv-child-9"] } });
+        assert_eq!(sub.apply("root", Some("root"), &agy_kill), vec![Event::Subagent { done: true, what: String::new() }]);
+        // Codex completed spawnAgent returns receiverThreadIds -> starts counting, closeAgent finishes it
+        let codex_spawn = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call-11", "title": "spawnAgent", "status": "completed", "rawOutput": { "receiverThreadIds": ["th-99"] } });
+        assert_eq!(sub.apply("root", Some("root"), &codex_spawn), vec![Event::Subagent { done: false, what: String::new() }]);
+        let codex_close = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call-12", "title": "closeAgent", "status": "completed", "rawInput": { "id": "th-99" } });
+        assert_eq!(sub.apply("root", Some("root"), &codex_close), vec![Event::Subagent { done: true, what: String::new() }]);
         assert!(sub.active.is_empty());
     }
 }

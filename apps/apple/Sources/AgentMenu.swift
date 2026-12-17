@@ -35,7 +35,15 @@ struct AgentMenuButton<Look: View>: View {
                 switch item {
                 case .stop: EmptyView()
                 case .createAgent:
-                    Button { model.createAgent(from: menu.agent) } label: { Label("Create agent", systemImage: "wand.and.stars") }
+                    if let builder = model.view.builder {
+                        if builder.ready, let id = builder.agent {
+                            Button { model.look(agent: id) } label: { Label("Open Agent Builder", systemImage: "wand.and.stars") }
+                        } else {
+                            Button {} label: { Label("Starting Agent Builder…", systemImage: "hourglass") }.disabled(true)
+                        }
+                    } else {
+                        Button { model.createAgent(from: menu.agent) } label: { Label("Create agent", systemImage: "wand.and.stars") }
+                    }
                 case .setting(let setting):
                     Menu {
                         ForEach(setting.choices, id: \.id) { choice in

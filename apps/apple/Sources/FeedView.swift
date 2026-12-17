@@ -240,6 +240,37 @@ struct FeedView: View {
         if let menu = model.view.agentMenu, menu.hidden { HiddenFoot(agent: menu.agent) } else if let menu = model.view.agentMenu, menu.archived { ArchivedFoot(agent: menu.agent) } else { bar }
     }
 
+    /// A compact link under the chips while an Agent Builder started from this chat is booting or open.
+    @ViewBuilder private func builderBar(_ builder: DeskBuilderLink) -> some View {
+        Group {
+            if builder.ready, let id = builder.agent {
+                Button { model.look(agent: id) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "wand.and.stars").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.signal)
+                        Text("Open \(builder.name ?? "Agent Builder")").font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink).lineLimit(1)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.quiet)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 9)
+                    .background(Palette.card, in: RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("open-agent-builder")
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.mini).tint(Palette.signal)
+                    Text("Setting up Agent Builder and passing this chat’s context — this can take a minute…").font(.subheadline).foregroundStyle(Palette.soft).lineLimit(2)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 9)
+                .background(Palette.card, in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityIdentifier("starting-agent-builder")
+            }
+        }
+        .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 2)
+        .readable()
+    }
+
     /// What is under the header: pairing, or the teams, the chat and the bar, one under another.
     private var below: some View {
         VStack(spacing: 0) { belowParts }
@@ -258,6 +289,9 @@ struct FeedView: View {
         } else {
             // above the feed, so what a team is doing can hang down over the top of it
             if model.view.rooms.count > 1 || model.only != nil || model.room != nil { teams.zIndex(1) }
+            if let builder = model.view.builder {
+                builderBar(builder)
+            }
             // a chat with nothing in it yet; what he is sending is in it at once, so it is no longer blank
             // or no agents at all: the chat of everyone is the way to start one
             if emptyShown {

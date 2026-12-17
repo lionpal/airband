@@ -861,6 +861,72 @@ async fn create_agent_from_matches_open_agents_tool_folder_and_settings() {
     assert_eq!(matched.settings.get("mode").and_then(|v| v.as_deref()), Some("bypassPermissions"));
 }
 
+/// Starting Agent Builder from a chat pre-names it "Agent Builder" before check-in (so a slow tool's auto-title
+/// never overwrites it), links it via `RosterEntry.builder_for`, and makes repeated Create agent calls idempotent.
+#[tokio::test(flavor = "multi_thread")]
+async fn create_agent_from_is_idempotent_pre_names_builder_and_exposes_builder_for() {
+    let (app, _) = tower("builder-idempotent", serde_json::json!({}));
+    let project = std::env::temp_dir().join(format!("airband-builder-idem-{}", config::random_hex(4)));
+    airband_io::files::make_folder(&project).unwrap();
+    let cwd = project.to_string_lossy().into_owned();
+    let team_name = {
+        let mut inner = app.change();
+        inner.check_in(&airband_core::agent::Agent {
+            cwd: Some(cwd.clone()),
+            ..crate::adapters::agent_with("src-1", "test")
+        }).unwrap();
+        let team = inner.find("src-1").unwrap().team.clone();
+        inner.team_name(&team).unwrap().to_string()
+    };
+    // Simulate a slow-starting builder recorded before check-in
+    {
+        let mut inner = app.change();
+        inner.pre_name_builder("b-1", &team_name);
+        inner.builder_for.insert("b-1".into(), "src-1".into());
+    }
+    app.db(|store| drop(store.conn().execute("insert into builders (agent, source) values ('b-1', 'src-1')", []))).await;
+
+    // A second Create agent call while b-1 is still booting reuses b-1 instead of launching another
+    let again = phone::new_agent(&app, airband_core::engine::NewAgent { from: Some("src-1".into()), ..Default::default() }).await;
+    match again.effect.as_deref() {
+        Some(airband_core::radio::Effect::Launching(l)) => assert_eq!(l.agent.as_deref(), Some("b-1")),
+        other => panic!("expected idempotent Launching(b-1), got {other:?} ({})", again.say),
+    }
+
+    // When b-1 checks in later with a tool-generated MADE_TITLE, it still takes "Agent Builder"
+    {
+        let mut inner = app.change();
+        let mut agent = crate::adapters::agent_with("b-1", "test");
+        agent.cwd = Some(cwd.clone());
+        agent.meta.insert(airband_core::agent::MADE_TITLE.into(), serde_json::json!("checkout helper"));
+        let cs = inner.check_in(&agent).unwrap();
+        assert!(cs.text().to_ascii_lowercase().contains("agent builder"), "got {}", cs.text());
+        let roster = inner.roster_entries(&crate::tower::held::Holding::default());
+        let entry = roster.iter().find(|r| r.id.as_str() == "b-1").expect("b-1 on roster");
+        assert_eq!(entry.builder_for.as_deref(), Some("src-1"));
+    }
+
+    // Once archived, Create agent no longer reuses the closed builder
+    app.change().archive("b-1", true);
+    let after = phone::new_agent(&app, airband_core::engine::NewAgent { from: Some("src-1".into()), ..Default::default() }).await;
+    assert!(after.say.contains("not set up to start"), "archived builder should allow a fresh launch: {}", after.say);
+}
+
+/// Even if an Agent Builder writes `session = "keep"` instead of its own session id, allowing the new agent file
+/// still adopts the open Agent Builder chat in that folder so the user can chat with the new agent right away.
+#[tokio::test(flavor = "multi_thread")]
+async fn allowing_a_keep_agent_adopts_the_open_builder_chat() {
+    let (app, _) = tower("builder-keep-adopts", serde_json::json!({}));
+    let callsign = agent(&app, "b-keep");
+    let cwd = app.read().find("b-keep").and_then(|s| s.agent.cwd.clone()).unwrap();
+    app.db(|store| drop(store.conn().execute("insert into builders (agent) values ('b-keep')", []))).await;
+    write(&app, "agents/reels.md", &file("reels", "keep", &format!("folder = {cwd:?}\n"), "You make highlight reels.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "reels", AgentState::Here).await;
+    until(|| app.read().find("b-keep").map(|s| s.callsign.text()).filter(|c| c.ends_with("reels"))).await;
+    assert_eq!(state_of(&app, "reels").await.agent.as_deref(), Some("b-keep"), "builder {callsign} became reels");
+}
+
 /// His picture for an agent: a JPEG, kept in its folder in memory, listed by version, given back whole, and passed
 /// to another computer byte for byte with the rest of memory. Anything else is refused, and none takes it away.
 #[tokio::test(flavor = "multi_thread")]

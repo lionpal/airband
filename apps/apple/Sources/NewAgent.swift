@@ -171,12 +171,13 @@ struct NewAgentSheet: View {
         .onDisappear { attempt = nil }
         .task(id: attempt) {
             // Count from the tap, even when the computer has yet to answer the folder request.
+            // Slow coding tools (like Antigravity) can take over 60 seconds to boot.
             guard let id = attempt else { return }
             do {
                 try await Task.sleep(for: .seconds(5))
                 guard attempt == id else { return }
                 checking = true
-                try await Task.sleep(for: .seconds(10))
+                try await Task.sleep(for: .seconds(helper ? 85 : 70))
             } catch { return }
             finish(id, agent: nil, problem: nil)
         }
@@ -214,14 +215,17 @@ struct NewAgentSheet: View {
     private var startButton: some View {
         VStack(spacing: 8) {
             Button(action: start) {
-                Text(starting ? "Starting\u{2026}" : (helper ? "Start Agent Builder" : "Start")).font(.system(size: 18, weight: .semibold))
+                Text(starting ? (helper ? "Setting up Agent Builder\u{2026}" : "Starting\u{2026}") : (helper ? "Start Agent Builder" : "Start")).font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(Palette.goWords(ready || starting)).frame(maxWidth: 520, minHeight: 56).frame(maxWidth: .infinity)
                     .background(Palette.goFill(ready || starting), in: RoundedRectangle(cornerRadius: 18))
                     .animation(.easeOut(duration: 0.15), value: ready)
             }
             .buttonStyle(.plain).disabled(!ready).accessibilityIdentifier("new-agent-start")
-            if checking {
-                Text("Waiting for the chat to appear. You can close this screen without stopping the agent.")
+            if helper && starting {
+                Text("Setting up Agent Builder and passing your context over — this can take a minute. You can close this screen and it will still open when ready.")
+                    .font(.footnote).foregroundStyle(Palette.soft).multilineTextAlignment(.center)
+            } else if checking {
+                Text("Waiting for the chat to appear — this can take a minute. You can close this screen without stopping the agent.")
                     .font(.footnote).foregroundStyle(Palette.soft).multilineTextAlignment(.center)
             } else {
                 keepRow.disabled(starting)
@@ -573,7 +577,7 @@ struct NewAgentSheet: View {
                 dismiss()
                 model.showAgentsPage = false
                 model.look(agent: chat)
-                if chat == nil { model.notice = .warning("Open Agent Builder’s first message to continue.") }
+                if chat == nil { model.notice = .warning("Agent Builder is still starting. Open it from the agents list once it appears.") }
             }
             return
         }
