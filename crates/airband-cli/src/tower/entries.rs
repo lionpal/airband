@@ -282,9 +282,13 @@ impl Inner {
     pub(super) fn took(&mut self, receipt: &str, at: u64) {
         self.came(receipt, airband_core::agent::Came::Delivered);
         for line in self.receipts.remove(receipt).unwrap_or_default() {
-            if let Some(e) = self.log.iter_mut().find(|e| e.id == line && e.seen.is_none() && !matches!(e.held, Some(Held::Cancelled | Held::TurnedAway))) {
-                e.seen = Some(at);
-                self.touch(&line);
+            if let Some(e) = self.log.iter_mut().find(|e| e.id == line) {
+                if e.seen.is_none() && !matches!(e.held, Some(Held::Cancelled | Held::TurnedAway)) {
+                    e.seen = Some(at);
+                    self.touch(&line);
+                }
+            } else if self.early_reads.len() < LOG_KEEP {
+                self.early_reads.entry(line).or_insert(at);
             }
         }
     }
@@ -332,6 +336,9 @@ impl Inner {
     }
     /// Add a line that was said at a time already past: it takes its place among the others by that time.
     pub(super) fn record_at(&mut self, mut e: Entry, at: u64) {
+        if e.his && let Some(seen) = self.early_reads.remove(&e.id) {
+            e.seen = Some(seen);
+        }
         e.seq = self.next_seq();
         e.rev = self.next_rev();
         e.at = at.min(now_ms());

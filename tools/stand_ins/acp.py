@@ -5,7 +5,7 @@ leave), "work N".
 
     acp.py <notes file>
 """
-import json, sys, threading, time
+import json, os, sys, threading, time
 note = lambda *words: open(sys.argv[1], "a").write(" ".join(words) + "\n")
 out = lambda m: (sys.stdout.write(json.dumps(m) + "\n"), sys.stdout.flush())
 chunk = lambda sid, text: out({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
@@ -22,7 +22,12 @@ def settings():
             {"id": "how-hard", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": now["effort"], "options": pick(EFFORTS[now["model"]])},
             {"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": now["mode"], "options": [{"value": m, "name": m.capitalize()} for m in MODES]}]
 def turn(mid, sid, text):
-    if text.startswith("say "): chunk(sid, text[4:])
+    if text in ("busy", "began then failed") and not os.path.exists(sys.argv[1] + ".ready"):
+        if text == "began then failed":
+            out({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "tool_call", "toolCallId": "step", "title": "Working"}}})
+        return out({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "Failed to send user message: executor has not processed the previous input yet"}})
+    if text == "busy": chunk(sid, "accepted once ready")
+    elif text.startswith("say "): chunk(sid, text[4:])
     elif text == "fail": return out({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "the model refused the request"}})
     elif text == "ask":
         asked[900] = (mid, sid)

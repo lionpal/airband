@@ -310,6 +310,18 @@ mod tests {
         assert!(told(&app).is_empty(), "said in the answer itself");
     }
 
+    #[test]
+    fn a_fast_holders_receipt_covers_each_line_even_before_the_last_is_recorded() {
+        let mut inner = Inner::default();
+        inner.record(Entry { id: "a".into(), his: true, ..Entry::default() });
+        inner.receipts.insert("r".into(), vec!["a".into(), "b".into()]);
+        inner.took("r", 7);
+        inner.took("r", 9);
+        inner.record(Entry { id: "b".into(), his: true, ..Entry::default() });
+        assert_eq!(inner.log.iter().map(|e| e.seen).collect::<Vec<_>>(), [Some(7), Some(7)]);
+        assert!(inner.early_reads.is_empty());
+    }
+
     #[tokio::test]
     async fn the_agents_own_record_taking_it_in_settles_one_its_tool_let_straight_in() {
         let app = handed_one("handed-took");

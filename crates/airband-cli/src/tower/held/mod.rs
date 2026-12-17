@@ -136,9 +136,15 @@ pub(super) fn new_id() -> String {
 /// or it crashed) is carried on first.
 pub(super) async fn tell(app: &Arc<App>, id: &str, text: &str, lines: &[String]) -> Result<(), String> {
     let receipt = deliver::receipt();
-    told_under(app, id, text, &receipt).await?;
-    app.change().receipts.insert(receipt, lines.to_vec());
-    Ok(())
+    // A fast holder can report that it took the message before its socket answers.
+    if !lines.is_empty() {
+        app.change().receipts.insert(receipt.clone(), lines.to_vec());
+    }
+    let result = told_under(app, id, text, &receipt).await;
+    if result.is_err() {
+        app.change().receipts.remove(&receipt);
+    }
+    result
 }
 async fn told_under(app: &Arc<App>, id: &str, text: &str, receipt: &str) -> Result<(), String> {
     // Replacing or reviving its holder and delivering a turn are one at a time.
@@ -289,7 +295,8 @@ pub(super) async fn stop(app: &Arc<App>, id: &str, queued: Option<&str>) -> Resu
         let questions = inner.permits.iter().filter(|(_, p)| p.agent_id == id && p.question.is_some() && p.decided.is_none()).map(|(key, _)| key.clone()).collect::<Vec<_>>();
         (s, kept, questions)
     };
-    tell_holder(&kept, crate::hold::Tell::Stop).await.map_err(|_| "Its process has gone.".to_string())?;
+    let stop = if queued.is_some() { crate::hold::Tell::SendNow } else { crate::hold::Tell::Stop };
+    tell_holder(&kept, stop).await.map_err(|_| "Its process has gone.".to_string())?;
     log(format!("stopped {}", short_id(&session.agent.id)));
     // a harness may or may not report a stopped turn as finished: either way it is waiting from now
     {

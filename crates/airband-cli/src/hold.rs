@@ -38,6 +38,8 @@ pub(crate) enum Tell {
     Say(String, String),
     /// Leave off what you are doing.
     Stop,
+    /// Interrupt work for a queued message, preserving any earlier undelivered words.
+    SendNow,
     /// Finish: the program's input is closed, and it ends.
     End,
     /// Change one of the agent's settings, by its id, to this value. New in `airband.hold/2`.
@@ -91,7 +93,10 @@ pub(crate) fn version_of(line: &str) -> Said {
 #[serde(tag = "line", rename_all = "kebab-case")]
 enum ToHolder {
     Say { text: String, receipt: String },
-    Stop,
+    Stop {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        send_now: bool,
+    },
     End,
     /// Where it has got to: answered with a [`State`].
     Status,
@@ -103,7 +108,7 @@ impl Tell {
     pub(crate) fn line(&self) -> String {
         let line = match self {
             Tell::Say(text, receipt) => ToHolder::Say { text: text.clone(), receipt: receipt.clone() },
-            Tell::Stop => ToHolder::Stop,
+            Tell::Stop | Tell::SendNow => ToHolder::Stop { send_now: matches!(self, Tell::SendNow) },
             Tell::End => ToHolder::End,
             Tell::Set { setting, value } => return Line::written_in(SET, ToHolder::Set { setting: setting.clone(), value: value.clone() }),
         };

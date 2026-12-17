@@ -334,13 +334,43 @@ fn set(held: &Held, session: &str, settings: &Settings, category: &str, value: &
     Ok(())
 }
 
+/// Keep the original words and receipt only until the tool shows it has begun this turn.
+/// A rejected prompt may be tried again. One that has started work must never be replayed.
+#[derive(Debug, PartialEq, Eq)]
+struct Prompt {
+    text: String,
+    receipt: String,
+    attempt: u8,
+}
+
+impl Prompt {
+    fn new(text: String, receipt: String) -> Self {
+        Self { text, receipt, attempt: 1 }
+    }
+
+    fn accepted(pending: &mut Option<Self>, me: &Agent) {
+        if let Some(prompt) = pending.take() {
+            if prompt.attempt > 1 {
+                post(me, Event::Activity { text: String::new() });
+            }
+            post(me, Event::Took { receipt: prompt.receipt });
+        }
+    }
+}
+
+/// An agent can change its title or settings without taking a prompt. Only work
+/// on the open session counts, not a child's updates or an echo of the user's words.
+fn began_turn(update: &Value) -> bool {
+    matches!(update["sessionUpdate"].as_str(), Some("agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "plan"))
+}
+
 /// Drive the open session until it ends: one prompt at a time, what he says while it works waiting here in the
 /// order he said it.
 fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut settings: Settings) {
     // changes asked and not yet answered: the request, the kind and value, and where the answer goes
     let mut changing: Vec<(u64, String, String, std::sync::mpsc::Sender<crate::hold::Answer>)> = Vec::new();
     let (mut waiting, mut running, mut in_flight, mut retry_at, mut said, mut subagents, mut next_id) =
-        (VecDeque::<(String, String, u8)>::new(), None::<u64>, None::<(String, String, u8)>, None::<std::time::Instant>, Words::default(), Subagents::default(), 10u64);
+        (VecDeque::<Prompt>::new(), None::<u64>, None::<Prompt>, None::<std::time::Instant>, Words::default(), Subagents::default(), 10u64);
     let mut early: VecDeque<Msg> = early.into_iter().map(Msg::Tell).collect();
     let record = Record::of(held, me, session);
     // where the record stood as the running turn began, and a turn ended by the protocol and not yet by the record
@@ -362,7 +392,7 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
             },
         };
         match msg {
-            Msg::Tell(Tell::Say(text, receipt)) => waiting.push_back((text, receipt, 1)),
+            Msg::Tell(Tell::Say(text, receipt)) => waiting.push_back(Prompt::new(text, receipt)),
             Msg::Tell(Tell::Set { .. }) => {}
             Msg::Set(category, value, reply) => {
                 next_id += 1;
@@ -373,9 +403,17 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
                     }
                 }
             }
-            Msg::Tell(Tell::Stop) => {
-                // A late busy response must not requeue the prompt he just stopped.
-                in_flight = None;
+            Msg::Tell(stop @ (Tell::Stop | Tell::SendNow)) => {
+                if matches!(stop, Tell::SendNow) {
+                    // There is no work to interrupt during a busy retry. The tower
+                    // sends the next words behind it, in the order he said them.
+                    if retry_at.is_some() || in_flight.as_ref().is_some_and(|p| p.attempt > 1) {
+                        continue;
+                    }
+                } else {
+                    // A late busy response must not requeue the prompt he explicitly stopped.
+                    in_flight = None;
+                }
                 if cancel_retry(&mut retry_at, &mut waiting) {
                     post(me, cut_short(&mut said));
                 } else if running.is_some() || ending.is_some() {
@@ -407,6 +445,9 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
                             post(me, ev);
                         }
                         if update_session.is_none_or(|sid| sid == session) {
+                            if began_turn(update) {
+                                Prompt::accepted(&mut in_flight, me);
+                            }
                             on_update(update, &mut said, me);
                         }
                     }
@@ -437,9 +478,15 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
                         reply.send(answer).ok();
                     }
                     // it asks leave to do something: he is asked, and his answer picks one of the choices it gave
-                    (Some("session/request_permission"), request) if !request.is_null() => ask_leave(held, v["params"].clone(), request, me.clone()),
+                    (Some("session/request_permission"), request) if !request.is_null() => {
+                        Prompt::accepted(&mut in_flight, me);
+                        ask_leave(held, v["params"].clone(), request, me.clone());
+                    }
                     // it asks him questions (a form): each is put to him on its own, and his answers go back together
-                    (Some("elicitation/create"), request) if !request.is_null() => ask_form(held, v["params"].clone(), request, me.clone()),
+                    (Some("elicitation/create"), request) if !request.is_null() => {
+                        Prompt::accepted(&mut in_flight, me);
+                        ask_form(held, v["params"].clone(), request, me.clone());
+                    }
                     // anything else it asks of its client is something this one said it does not do
                     (Some(_), request) if !request.is_null() => send(held, json!({ "jsonrpc": "2.0", "id": request, "error": { "code": -32601, "message": "not supported by this client" } })),
                     // the prompt has ended. What it wrote in that turn is what it said; with nothing written
@@ -448,6 +495,10 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
                     // failed never got going there, and is over now.
                     (None, done) if done.as_u64().is_some() && done.as_u64() == running => {
                         running = None;
+                        // A quiet turn can finish without ever sending a progress update.
+                        if v.get("error").is_none() && v.get("result").is_some() && v["result"]["stopReason"] != "cancelled" {
+                            Prompt::accepted(&mut in_flight, me);
+                        }
                         let sent = in_flight.take();
                         subagents.clear();
                         let text = said.take();
@@ -457,12 +508,15 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
                             && let Some(e) = v.get("error")
                             && let Some(why) = e["message"].as_str()
                             && previous_input_pending(why)
-                            && let Some((prompt, receipt, attempt)) = sent
-                            && attempt < MAX_BUSY_ATTEMPTS
+                            && let Some(mut prompt) = sent
                         {
                             mark = None;
-                            waiting.push_front((prompt, receipt, attempt + 1));
-                            retry_at = Some(std::time::Instant::now() + busy_backoff(attempt));
+                            if prompt.attempt == 1 {
+                                post(me, Event::Activity { text: "Waiting for the agent to take your message. Retrying automatically.".into() });
+                            }
+                            retry_at = Some(std::time::Instant::now() + busy_backoff(prompt.attempt));
+                            prompt.attempt = prompt.attempt.saturating_add(1);
+                            waiting.push_front(prompt);
                         } else {
                             let by_protocol = match (text.trim(), v.get("error")) {
                                 ("", Some(e)) => Event::Stopped { why: Some(e["message"].as_str().unwrap_or("the agent gave no reason").to_string()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None, resets: None },
@@ -504,19 +558,17 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
         if running.is_none()
             && ending.is_none()
             && retry_at.is_none()
-            && let Some((text, receipt, attempt)) = waiting.pop_front() {
+            && let Some(prompt) = waiting.pop_front() {
                 next_id += 1;
                 running = Some(next_id);
                 said = Words::default();
                 // where its tool's record stands as the turn begins: the turn is read from after here
                 mark = record.as_ref().and_then(|r| r.of.mark());
-                send(held, json!({ "jsonrpc": "2.0", "id": next_id, "method": "session/prompt", "params": { "sessionId": session, "prompt": [{ "type": "text", "text": text }] } }));
-                if attempt == 1 {
-                    // given to it as its turn: what that delivery carried is read
-                    post(me, Event::Took { receipt: receipt.clone() });
+                send(held, json!({ "jsonrpc": "2.0", "id": next_id, "method": "session/prompt", "params": { "sessionId": session, "prompt": [{ "type": "text", "text": prompt.text }] } }));
+                if prompt.attempt == 1 {
                     post(me, Event::Working);
                 }
-                in_flight = Some((text, receipt, attempt));
+                in_flight = Some(prompt);
             }
     }
     // it ended with words of his still waiting: they never reached it, and he is told, not left thinking they did
@@ -564,16 +616,13 @@ fn shows_what_it_does(title: &str) -> bool {
 }
 
 /// While waiting to retry, the front item is the current turn. Stop leaves later messages alone.
-fn cancel_retry(at: &mut Option<std::time::Instant>, waiting: &mut VecDeque<(String, String, u8)>) -> bool {
+fn cancel_retry(at: &mut Option<std::time::Instant>, waiting: &mut VecDeque<Prompt>) -> bool {
     if at.take().is_none() {
         return false;
     }
     waiting.pop_front();
     true
 }
-
-/// Maximum attempts for a prompt rejected while the ACP executor is still finishing the previous input.
-const MAX_BUSY_ATTEMPTS: u8 = 10;
 
 /// Whether an ACP `session/prompt` error indicates the previous input has not been processed yet.
 fn previous_input_pending(message: &str) -> bool {
@@ -586,7 +635,9 @@ fn busy_backoff(attempt: u8) -> std::time::Duration {
         0 | 1 => 300,
         2 => 600,
         3 => 1_200,
-        _ => 2_000,
+        4..=9 => 2_000,
+        10..=12 => 5_000,
+        _ => 15_000,
     };
     std::time::Duration::from_millis(ms)
 }
@@ -1484,12 +1535,11 @@ mod tests {
     #[test]
     fn stop_during_backoff_drops_only_the_retry() {
         let mut at = Some(std::time::Instant::now() + busy_backoff(1));
-        let next = ("next".into(), "second".into(), 1);
-        let mut queue = VecDeque::from([("retry".into(), "first".into(), 2), next.clone()]);
+        let mut queue = VecDeque::from([Prompt::new("retry".into(), "first".into()), Prompt::new("next".into(), "second".into())]);
         assert!(cancel_retry(&mut at, &mut queue));
         assert!(at.is_none());
         assert!(!cancel_retry(&mut at, &mut queue));
-        assert_eq!(queue, [next]);
+        assert_eq!(queue, [Prompt::new("next".into(), "second".into())]);
     }
 
     #[test]
@@ -1502,5 +1552,17 @@ mod tests {
         assert_eq!(busy_backoff(3), std::time::Duration::from_millis(1_200));
         assert_eq!(busy_backoff(4), std::time::Duration::from_millis(2_000));
         assert_eq!(busy_backoff(9), std::time::Duration::from_millis(2_000));
+        assert_eq!(busy_backoff(10), Duration::from_secs(5));
+        assert_eq!(busy_backoff(u8::MAX), Duration::from_secs(15));
+    }
+
+    #[test]
+    fn a_tools_settings_and_an_echo_of_the_prompt_are_not_work_on_it() {
+        for kind in ["user_message_chunk", "session_info_update", "available_commands_update", "config_option_update", "current_mode_update"] {
+            assert!(!began_turn(&json!({ "sessionUpdate": kind })));
+        }
+        for kind in ["agent_message_chunk", "agent_thought_chunk", "tool_call", "plan"] {
+            assert!(began_turn(&json!({ "sessionUpdate": kind })));
+        }
     }
 }

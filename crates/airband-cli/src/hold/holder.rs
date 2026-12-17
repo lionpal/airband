@@ -165,7 +165,7 @@ fn said_line(line: &str, text: &str, receipt: &str) -> String {
 fn told(held: &Held, tell: Tell, line: &str, stop: Option<&str>) {
     match tell {
         Tell::Say(text, receipt) => held.write(&said_line(line, &text, &receipt)),
-        Tell::Stop => {
+        Tell::Stop | Tell::SendNow => {
             if let Some(stop) = stop {
                 held.write(&airband_core::template::filled(stop, &[("id", &crate::config::random_hex(8))]));
             }
@@ -437,7 +437,7 @@ fn answer(conn: impl Read + Write, state: &Mutex<State>, tx: &mpsc::Sender<Msg>)
             return said(conn.get_mut(), &Line::written_in(asked_in, answer));
         }
         Ok(ToHolder::Say { text, receipt }) => Tell::Say(text, receipt),
-        Ok(ToHolder::Stop) => Tell::Stop,
+        Ok(ToHolder::Stop { send_now }) => if send_now { Tell::SendNow } else { Tell::Stop },
         Ok(ToHolder::End) => Tell::End,
         Err(e) => return said(conn.get_mut(), &Answer::Refused { why: unreadable(&e) }.line()),
     };
@@ -705,6 +705,8 @@ mod version_tests {
         let (answered, passed) = asked(&Tell::Stop.line());
         assert_eq!(answered["answer"], "taken");
         assert!(matches!(passed, Some(Msg::Tell(Tell::Stop))));
+        let (_, passed) = asked(&Tell::SendNow.line());
+        assert!(matches!(passed, Some(Msg::Tell(Tell::SendNow))));
         assert_eq!(asked(&super::super::status_line()).0["state"], "starting");
     }
 
@@ -719,7 +721,7 @@ mod version_tests {
 
     #[test]
     fn a_change_of_setting_is_said_in_2_and_everything_else_still_in_1() {
-        for line in [Tell::Say("hi".into(), "r1".into()).line(), Tell::Stop.line(), Tell::End.line(), super::super::status_line()] {
+        for line in [Tell::Say("hi".into(), "r1".into()).line(), Tell::Stop.line(), Tell::SendNow.line(), Tell::End.line(), super::super::status_line()] {
             assert_eq!(version_of(&line), airband_core::schema::Said::Speaks(1), "{line}");
         }
         let set = Tell::Set { setting: "mode".into(), value: "plan".into() }.line();
@@ -753,7 +755,7 @@ mod version_tests {
             End,
             Status,
         }
-        for line in [Tell::Say("hi".into(), "r1".into()).line(), Tell::Stop.line(), Tell::End.line(), super::super::status_line()] {
+        for line in [Tell::Say("hi".into(), "r1".into()).line(), Tell::Stop.line(), Tell::SendNow.line(), Tell::End.line(), super::super::status_line()] {
             assert!(serde_json::from_str::<Before>(&line).is_ok(), "{line}");
         }
         // and this holder's answers read as they were read before
