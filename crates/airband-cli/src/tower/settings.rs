@@ -23,6 +23,7 @@ pub(crate) struct Settings {
     looking: Mutex<()>,
     /// The model the tower runs on this computer, when that is what reads.
     pub(crate) local: Arc<local::Local>,
+    pub(super) standby: Arc<judge::standby::Standby>,
     /// The processes a model that is a program is run as.
     pub(super) procs: Arc<dyn edges::procs::Procs + Send>,
 }
@@ -45,7 +46,7 @@ impl Settings {
     /// not known here: a stamp taken now could be of a file another process (`airband pair`) wrote since they
     /// were read, and its change would never be read. So none is kept, and the first look reads the file again.
     pub(crate) fn new(cfg: Config) -> Settings {
-        let settings = Settings { now: RwLock::new(Now { cfg: Arc::new(cfg), stamp: None, unread: None, file: Some(config::file()) }), failed: Mutex::new(None), looking: Mutex::new(()), local: Default::default(), procs: Arc::new(edges::procs::SystemProcs) };
+        let settings = Settings { now: RwLock::new(Now { cfg: Arc::new(cfg), stamp: None, unread: None, file: Some(config::file()) }), failed: Mutex::new(None), looking: Mutex::new(()), local: Default::default(), standby: Default::default(), procs: Arc::new(edges::procs::SystemProcs) };
         settings.look();
         settings
     }
@@ -74,6 +75,7 @@ impl Settings {
         match read {
             Ok(cfg) if cfg.keyless.is_none() => {
                 stop_local = crate::tower::judge::local_model(&now.cfg.summarizer).is_some() && crate::tower::judge::local_model(&cfg.summarizer).is_none();
+                self.standby.clear();
                 now.cfg = Arc::new(cfg);
                 now.unread = None;
             }
@@ -128,6 +130,7 @@ impl Settings {
             config::save_at(&cfg, file, held)?;
         }
         let mut now = crate::lock::write(&self.now);
+        self.standby.clear();
         now.cfg = Arc::new(cfg);
         now.stamp = file.as_deref().and_then(config::stamp_of);
         Ok(made)
@@ -151,7 +154,7 @@ impl Settings {
     /// Settings as given, never read from the file again or written to it: for a command that asks one
     /// question, and for tests.
     pub(crate) fn held(cfg: Config) -> Settings {
-        Settings { now: RwLock::new(Now { cfg: Arc::new(cfg), stamp: None, unread: None, file: None }), failed: Mutex::new(None), looking: Mutex::new(()), local: Default::default(), procs: Arc::new(edges::procs::SystemProcs) }
+        Settings { now: RwLock::new(Now { cfg: Arc::new(cfg), stamp: None, unread: None, file: None }), failed: Mutex::new(None), looking: Mutex::new(()), local: Default::default(), standby: Default::default(), procs: Arc::new(edges::procs::SystemProcs) }
     }
 }
 
@@ -161,7 +164,7 @@ mod tests {
 
     /// Settings read from a file of a test's own, never written.
     fn reading(cfg: Config, file: &std::path::Path) -> Settings {
-        Settings { now: RwLock::new(Now { cfg: Arc::new(cfg), stamp: config::stamp_of(file), unread: None, file: Some(file.to_path_buf()) }), failed: Mutex::new(None), looking: Mutex::new(()), local: Default::default(), procs: Arc::new(edges::procs::SystemProcs) }
+        Settings { now: RwLock::new(Now { cfg: Arc::new(cfg), stamp: config::stamp_of(file), unread: None, file: Some(file.to_path_buf()) }), failed: Mutex::new(None), looking: Mutex::new(()), local: Default::default(), standby: Default::default(), procs: Arc::new(edges::procs::SystemProcs) }
     }
 
     fn write(file: &std::path::Path, text: &str, age: u64) {

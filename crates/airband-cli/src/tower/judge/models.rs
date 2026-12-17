@@ -37,7 +37,9 @@ pub(super) async fn ask_api(url: String, auth: Option<(String, String)>, body: V
         let req = airband_io::http::Ask::post(&url).headers(auth).json(&body);
         // What a service writes back when it refuses is never passed on or written down: some quote part of
         // the key they were sent. The status says enough.
-        let mut res = airband_io::http::Client::new(SERVICE_ANSWERS_WITHIN).send(req).map_err(|_| Trouble::Unreachable)?;
+        // Reuse idle connections. Each request still supplies its own key and message.
+        static CLIENT: std::sync::LazyLock<airband_io::http::Client> = std::sync::LazyLock::new(|| airband_io::http::Client::new(SERVICE_ANSWERS_WITHIN));
+        let mut res = CLIENT.send(req).map_err(|_| Trouble::Unreachable)?;
         let status = res.status().as_u16();
         if status != 200 {
             return Err(Trouble::of_status(status, check.as_ref()));
@@ -105,7 +107,7 @@ pub(crate) const READERS: &[Reader] = &[
     // usual command; `argv` in his settings replaces it. It can hand the program a brief (`{brief}`, and a
     // folder to run in that holds one), the shape of the answer as a file (`{shape}`), and his settings
     // (`{model}` and the like).
-    Reader { is: Interface { name: "command", can: &["brief", "shape", "settings"], told: &[Told::Argv.name()] }, runs: true, ask: |s, m, by, prompt, shape| Box::pin(command(&*s.procs, m, by, prompt, shape)), program: |m, by| command_argv(m, by).into_iter().next() },
+    Reader { is: Interface { name: "command", can: &["brief", "shape", "settings"], told: &[Told::Argv.name()] }, runs: true, ask: |s, m, by, prompt, shape| Box::pin(command(s, m, by, prompt, shape)), program: |m, by| command_argv(m, by).into_iter().next() },
 ];
 
 pub(super) const ON_THIS_COMPUTER: &str = "on-this-computer";
@@ -191,7 +193,7 @@ pub(crate) fn summary_program(model: &Summarizer) -> Option<String> {
     (reader.program)(model, &offer.by)
 }
 
-pub(super) async fn command(procs: &dyn crate::tower::edges::procs::Procs, model: &Summarizer, by: &By, prompt: String, shape: Option<Value>) -> Result<String, Failed> {
+pub(super) async fn command(settings: &Settings, model: &Summarizer, by: &By, prompt: String, shape: Option<Value>) -> Result<String, Failed> {
     let program_failed = |more: String| Failed(Trouble::Program, more);
     let argv = command_argv(model, by);
     let mut shape_file: Option<std::path::PathBuf> = None;
@@ -231,8 +233,22 @@ pub(super) async fn command(procs: &dyn crate::tower::edges::procs::Procs, model
     if let Some(env) = by.with.get(Told::Env.name()).and_then(Value::as_object) {
         run.set.extend(env.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))));
     }
-    (run.folder, run.input, run.reads_out, run.ends_with_job) = (Some(folder.clone()), Some(prompt), true, true);
-    let out = tokio::time::timeout(PROGRAM_ANSWERS_WITHIN, procs.run(run)).await;
+    (run.folder, run.reads_out, run.ends_with_job) = (Some(folder.clone()), true, true);
+    let claude = model.kind == "claude" && model.offer == "haiku" && !model.set.contains_key("argv");
+    if claude {
+        // Safe mode keeps subscription sign-in. Bare mode skips it.
+        run.set.push(("CLAUDE_CODE_SAFE_MODE".into(), "1".into()));
+    }
+    let next = claude.then(|| run.clone());
+    let ready = next.as_ref().and_then(|cmd| settings.standby.take(cmd));
+    let out = tokio::time::timeout(PROGRAM_ANSWERS_WITHIN, async {
+        if let Some(child) = ready {
+            standby::answer(child, prompt).await
+        } else {
+            run.input = Some(prompt);
+            settings.procs.run(run).await
+        }
+    }).await;
     if let Some(file) = shape_file {
         airband_io::files::remove(&file).ok();
     }
@@ -240,6 +256,9 @@ pub(super) async fn command(procs: &dyn crate::tower::edges::procs::Procs, model
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if !out.status.success() || text.is_empty() {
         return Err(program_failed(format!("{program} stopped with {}", out.status)));
+    }
+    if let Some(cmd) = next && settings.reader().kind == "claude" {
+        settings.standby.prepare(settings.procs.clone(), cmd);
     }
     Ok(text)
 }

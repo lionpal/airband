@@ -17,6 +17,8 @@ pub(in crate::tower) trait Procs: Sync {
     /// Run a program as a child of the tower's until it ends: what it writes on its standard error, and on its
     /// standard output when [`Run::reads_out`] says so, comes back with how it ended.
     fn run(&self, run: Run) -> Boxed<'static, std::io::Result<std::process::Output>>;
+    /// An idle reader waiting for its first input. Test processes have none by default.
+    fn standby(&self, _run: &Run) -> Option<tokio::process::Child> { None }
     /// Run a program to its end on this thread, with nothing to read and what it writes thrown away: whether it
     /// started and succeeded.
     fn run_here(&self, run: Run) -> bool;
@@ -155,6 +157,13 @@ impl Procs for SystemProcs {
     }
     fn run(&self, run: Run) -> Boxed<'static, std::io::Result<std::process::Output>> {
         SystemProcs::run_child(run)
+    }
+    fn standby(&self, run: &Run) -> Option<tokio::process::Child> {
+        use std::process::Stdio;
+        tokio::process::Command::from(run.command())
+            .args(["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true)
+            .spawn().ok()
     }
     fn run_here(&self, run: Run) -> bool {
         run.command().stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
