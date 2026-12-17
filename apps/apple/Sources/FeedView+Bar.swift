@@ -46,7 +46,8 @@ extension FeedView {
             }
             if let ask = model.view.asking { AskCard(ask: ask) }
             if let shut = model.view.noWayIn { NoWayIn(shut: shut) }
-            if !model.tray.isEmpty { Tray(sends: !model.listening && !typingOpen) }
+            let traySends = !model.listening && (!typingOpen || (draft.isBlank && model.view.composer.pasted == nil))
+            if !model.tray.isEmpty { Tray(sends: traySends) }
             // what he pasted, to go with what he says next; the tray's arrow sends both when both are there
             if let pasted = model.view.composer.pasted { PastedChip(pasted: pasted, sends: !model.listening && !typingOpen && model.tray.isEmpty) }
             // over the buttons it rests right on them: the stack's spacing and the room above the round buttons
@@ -116,7 +117,9 @@ extension FeedView {
                                 }
                                 // a Mac has no keyboard on screen to put down
                                 #if os(iOS)
-                                if typing {
+                                // when photos/files are attached with nothing typed, the tray's own send button
+                                // sits here instead of the dismiss-keyboard button (tap mic to switch to talking)
+                                if typing && (model.tray.isEmpty || !draft.isBlank || model.view.composer.pasted != nil) {
                                     Button { typing = false } label: {
                                         RoundIcon("keyboard.chevron.compact.down", side: 44, glyph: 17, weight: .semibold)
                                     }
