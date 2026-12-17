@@ -4,7 +4,7 @@ use crate::tower::edges::procs::{Procs, Run};
 use std::{sync::{Arc, Mutex}, time::Duration};
 use tokio::{process::Child, sync::oneshot};
 
-const IDLE: Duration = Duration::from_secs(90);
+const IDLE: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Default)]
 pub(in crate::tower) struct Standby {
@@ -17,6 +17,12 @@ struct Waiting {
     since: tokio::time::Instant,
 }
 
+impl Waiting {
+    fn expired(&self, now: tokio::time::Instant) -> bool {
+        now.duration_since(self.since) >= IDLE
+    }
+}
+
 impl Standby {
     pub(in crate::tower) fn clear(&self) {
         crate::lock::held(&self.slot).take();
@@ -24,7 +30,7 @@ impl Standby {
 
     pub(super) fn take(&self, command: &Run) -> Option<Child> {
         let mut waiting = crate::lock::held(&self.slot).take()?;
-        if waiting.command != *command || waiting.since.elapsed() >= IDLE { return None }
+        if waiting.command != *command || waiting.expired(tokio::time::Instant::now()) { return None }
         let mut child = waiting.child.try_recv().ok()?;
         child.try_wait().ok()?.is_none().then_some(child)
     }
@@ -47,7 +53,7 @@ impl Standby {
             tokio::time::sleep_until(since + IDLE).await;
             if let Some(pool) = weak.upgrade() {
                 let mut slot = crate::lock::held(&pool.slot);
-                if slot.as_ref().is_some_and(|w| w.since.elapsed() >= IDLE) {
+                if slot.as_ref().is_some_and(|w| w.expired(tokio::time::Instant::now())) {
                     slot.take();
                 }
             }
@@ -110,6 +116,15 @@ mod tests {
         assert_eq!(result(output).as_deref(), Some(br#"{"to":[1]}"#.as_slice()));
         assert_eq!(result(br#"{"type":"result","is_error":true,"result":"failed"}"#), None);
         assert_eq!(result(br#"{"type":"assistant","result":"partial"}"#), None);
+    }
+
+    #[test]
+    fn idle_limit_is_five_minutes_from_the_start_of_this_process() {
+        let (_, child) = oneshot::channel();
+        let since = tokio::time::Instant::now();
+        let waiting = Waiting { command: Run::default(), child, since };
+        assert!(!waiting.expired(since + Duration::from_millis(299_999)));
+        assert!(waiting.expired(since + Duration::from_secs(300)));
     }
 
     #[test]
