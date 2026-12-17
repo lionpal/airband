@@ -93,6 +93,9 @@ struct Report: View, Equatable {
     /// A request for leave that is over is worth a glance, however long its command, even when he reads
     /// everything: its first lines, and the button beside them for the rest.
     private var whole: Bool { chosen ?? (m.permission || answered ? false : m.starts == .open || showWhole) }
+    /// Actually expanded on screen: stays collapsed while the full formatted text is still fetching, so an
+    /// unshortened line never flashes as a flattened blob before its Markdown arrives.
+    private var expanded: Bool { whole && !fetching }
     /// A question or request for leave he has answered (a request that is over comes back without its mark as one):
     /// a glance is enough, whatever he reads whole.
     private var answered: Bool { m.needsYou && !m.open }
@@ -106,7 +109,7 @@ struct Report: View, Equatable {
     private static let unshortenedLong = 280
     /// Cut to its first five lines: only what no model shortened (a request for leave, or a line the summary
     /// could not judge). A summary is shown whole; the button beside it opens what the agent wrote instead.
-    private var cut: Bool { (unshortened || answeredLong || (m.long && (m.permission || m.marks.contains(.unjudged)))) && !whole }
+    private var cut: Bool { (unshortened || answeredLong || (m.long && (m.permission || m.marks.contains(.unjudged)))) && !expanded }
 
     var body: some View {
         #if DEBUG && os(iOS)
@@ -128,7 +131,7 @@ struct Report: View, Equatable {
                         // a call it asked leave to make, answered: the call itself, never its input as JSON
                         CallCard(m: m, call: call)
                     } else {
-                        Prose(text: whole ? wholeText : m.text, plain: !whole).rewritten(whole ? "" : m.text)
+                        Prose(text: expanded ? wholeText : m.text, plain: !expanded).rewritten(expanded ? "" : m.text)
                             .lineLimit(cut ? (answeredLong ? 3 : 5) : nil)
                     }
                 }
