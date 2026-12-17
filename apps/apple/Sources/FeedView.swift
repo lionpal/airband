@@ -259,7 +259,7 @@ struct FeedView: View {
             } else {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.mini).tint(Palette.signal)
-                    Text("Setting up Agent Builder and passing this chat’s context — this can take a minute…").font(.subheadline).foregroundStyle(Palette.soft).lineLimit(2)
+                    Text("Setting up Agent Builder and passing this chat’s context. This can take a minute…").font(.subheadline).foregroundStyle(Palette.soft).lineLimit(2)
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 14).padding(.vertical, 9)

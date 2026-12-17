@@ -222,10 +222,10 @@ struct NewAgentSheet: View {
             }
             .buttonStyle(.plain).disabled(!ready).accessibilityIdentifier("new-agent-start")
             if helper && starting {
-                Text("Setting up Agent Builder and passing your context over — this can take a minute. You can close this screen and it will still open when ready.")
+                Text("Setting up Agent Builder and passing your context over. This can take a minute. You can close this screen and it will still open when ready.")
                     .font(.footnote).foregroundStyle(Palette.soft).multilineTextAlignment(.center)
             } else if checking {
-                Text("Waiting for the chat to appear — this can take a minute. You can close this screen without stopping the agent.")
+                Text("Waiting for the chat to appear. This can take a minute. You can close this screen without stopping the agent.")
                     .font(.footnote).foregroundStyle(Palette.soft).multilineTextAlignment(.center)
             } else {
                 keepRow.disabled(starting)
