@@ -339,7 +339,8 @@ fn set(held: &Held, session: &str, settings: &Settings, category: &str, value: &
 fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut settings: Settings) {
     // changes asked and not yet answered: the request, the kind and value, and where the answer goes
     let mut changing: Vec<(u64, String, String, std::sync::mpsc::Sender<crate::hold::Answer>)> = Vec::new();
-    let (mut waiting, mut running, mut said, mut subagents, mut next_id) = (VecDeque::<(String, String)>::new(), None::<u64>, Words::default(), Subagents::default(), 10u64);
+    let (mut waiting, mut running, mut in_flight, mut retry_at, mut said, mut subagents, mut next_id) =
+        (VecDeque::<(String, String, u8)>::new(), None::<u64>, None::<(String, String, u8)>, None::<std::time::Instant>, Words::default(), Subagents::default(), 10u64);
     let mut early: VecDeque<Msg> = early.into_iter().map(Msg::Tell).collect();
     let record = Record::of(held, me, session);
     // where the record stood as the running turn began, and a turn ended by the protocol and not yet by the record
@@ -347,11 +348,21 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
     loop {
         let msg = match early.pop_front() {
             Some(msg) => msg,
-            // nothing more can come: as if the program had gone
-            None => held.rx.recv().unwrap_or(Msg::Gone),
+            None => match retry_at {
+                Some(when) if running.is_none() && ending.is_none() => match held.rx.recv_timeout(when.saturating_duration_since(std::time::Instant::now())) {
+                    Ok(msg) => msg,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        retry_at = None;
+                        Msg::Changed
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Msg::Gone,
+                },
+                // nothing more can come: as if the program had gone
+                _ => held.rx.recv().unwrap_or(Msg::Gone),
+            },
         };
         match msg {
-            Msg::Tell(Tell::Say(text, receipt)) => waiting.push_back((text, receipt)),
+            Msg::Tell(Tell::Say(text, receipt)) => waiting.push_back((text, receipt, 1)),
             Msg::Tell(Tell::Set { .. }) => {}
             Msg::Set(category, value, reply) => {
                 next_id += 1;
@@ -433,16 +444,31 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
                     // failed never got going there, and is over now.
                     (None, done) if done.as_u64().is_some() && done.as_u64() == running => {
                         running = None;
+                        let sent = in_flight.take();
                         subagents.clear();
                         let text = said.take();
-                        let by_protocol = match (text.trim(), v.get("error")) {
-                            ("", Some(e)) => Event::Stopped { why: Some(e["message"].as_str().unwrap_or("the agent gave no reason").to_string()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None, resets: None },
-                            ("", None) => Event::Stopped { why: None, ended: None, failure: None, resets: None },
-                            (text, _) => Event::Said { text: text.to_string(), kind: None, turn: None },
-                        };
-                        match mark.take().filter(|_| v.get("error").is_none()) {
-                            Some(mark) => ending = Some(Ending { mark, by_protocol }),
-                            None => post(me, by_protocol),
+                        // An ACP server can resolve the prior prompt or cancel slightly before its executor finishes
+                        // draining the previous input. Re-queue the prompt with short backoff instead of dropping it.
+                        if text.trim().is_empty()
+                            && let Some(e) = v.get("error")
+                            && let Some(why) = e["message"].as_str()
+                            && previous_input_pending(why)
+                            && let Some((prompt, receipt, attempt)) = sent
+                            && attempt < MAX_BUSY_ATTEMPTS
+                        {
+                            mark = None;
+                            waiting.push_front((prompt, receipt, attempt + 1));
+                            retry_at = Some(std::time::Instant::now() + busy_backoff(attempt));
+                        } else {
+                            let by_protocol = match (text.trim(), v.get("error")) {
+                                ("", Some(e)) => Event::Stopped { why: Some(e["message"].as_str().unwrap_or("the agent gave no reason").to_string()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None, resets: None },
+                                ("", None) => Event::Stopped { why: None, ended: None, failure: None, resets: None },
+                                (text, _) => Event::Said { text: text.to_string(), kind: None, turn: None },
+                            };
+                            match mark.take().filter(|_| v.get("error").is_none()) {
+                                Some(mark) => ending = Some(Ending { mark, by_protocol }),
+                                None => post(me, by_protocol),
+                            }
                         }
                     }
                     _ => {}
@@ -468,18 +494,25 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
         {
             post(me, ended(over.by_protocol, recorded));
         }
+        if retry_at.is_some_and(|when| std::time::Instant::now() >= when) {
+            retry_at = None;
+        }
         if running.is_none()
             && ending.is_none()
-            && let Some((text, receipt)) = waiting.pop_front() {
+            && retry_at.is_none()
+            && let Some((text, receipt, attempt)) = waiting.pop_front() {
                 next_id += 1;
                 running = Some(next_id);
                 said = Words::default();
                 // where its tool's record stands as the turn begins: the turn is read from after here
                 mark = record.as_ref().and_then(|r| r.of.mark());
                 send(held, json!({ "jsonrpc": "2.0", "id": next_id, "method": "session/prompt", "params": { "sessionId": session, "prompt": [{ "type": "text", "text": text }] } }));
-                // given to it as its turn: what that delivery carried is read
-                post(me, Event::Took { receipt });
-                post(me, Event::Working);
+                if attempt == 1 {
+                    // given to it as its turn: what that delivery carried is read
+                    post(me, Event::Took { receipt: receipt.clone() });
+                    post(me, Event::Working);
+                }
+                in_flight = Some((text, receipt, attempt));
             }
     }
     // it ended with words of his still waiting: they never reached it, and he is told, not left thinking they did
@@ -524,6 +557,25 @@ impl Words {
 fn shows_what_it_does(title: &str) -> bool {
     let lower = title.to_lowercase();
     !title.is_empty() && !title.starts_with(['"', '\'']) && !lower.contains(".exe") && !lower.contains("guardian")
+}
+
+/// Maximum attempts for a prompt rejected while the ACP executor is still finishing the previous input.
+const MAX_BUSY_ATTEMPTS: u8 = 10;
+
+/// Whether an ACP `session/prompt` error indicates the previous input has not been processed yet.
+fn previous_input_pending(message: &str) -> bool {
+    message.to_ascii_lowercase().contains("executor has not processed the previous input yet")
+}
+
+/// Delay before retrying a prompt after [`previous_input_pending`], indexed by the failed 1-based attempt count.
+fn busy_backoff(attempt: u8) -> std::time::Duration {
+    let ms = match attempt {
+        0 | 1 => 300,
+        2 => 600,
+        3 => 1_200,
+        _ => 2_000,
+    };
+    std::time::Duration::from_millis(ms)
 }
 
 /// A turn ended before the agent said it was done: its words so far, or a stop.
@@ -1414,5 +1466,17 @@ mod tests {
         let codex_close = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call-12", "title": "closeAgent", "status": "completed", "rawInput": { "id": "th-99" } });
         assert_eq!(sub.apply("root", Some("root"), &codex_close), vec![Event::Subagent { done: true, what: String::new() }]);
         assert!(sub.active.is_empty());
+    }
+
+    #[test]
+    fn previous_input_pending_matches_busy_executor_and_backs_off() {
+        assert!(previous_input_pending("Failed to send user message: executor has not processed the previous input yet"));
+        assert!(previous_input_pending("EXECUTOR HAS NOT PROCESSED THE PREVIOUS INPUT YET"));
+        assert!(!previous_input_pending("rate limit exceeded"));
+        assert_eq!(busy_backoff(1), std::time::Duration::from_millis(300));
+        assert_eq!(busy_backoff(2), std::time::Duration::from_millis(600));
+        assert_eq!(busy_backoff(3), std::time::Duration::from_millis(1_200));
+        assert_eq!(busy_backoff(4), std::time::Duration::from_millis(2_000));
+        assert_eq!(busy_backoff(9), std::time::Duration::from_millis(2_000));
     }
 }

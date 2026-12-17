@@ -78,6 +78,10 @@ struct Answers: View {
     @EnvironmentObject var model: RadioModel
     let m: ChatMessage
     var after: () -> Void = {}
+    /// Optional overrides when the host (such as `ContextView`) keeps its own reply bar open instead of dismissing
+    /// to the feed's bottom bar.
+    var onTalk: (() -> Void)? = nil
+    var onType: (() -> Void)? = nil
 
     /// The whole row: a request for leave has two of its own, Allow and Deny; any other question has the answers
     /// it offered, then the one that hands it back.
@@ -173,9 +177,13 @@ struct Answers: View {
     private func respond(wide: Bool) -> some View {
         HStack(spacing: 10) {
             Button {
-                model.pick(m.id)
-                after()
-                Task { await model.talk() }
+                if let onTalk {
+                    onTalk()
+                } else {
+                    model.pick(m.id)
+                    after()
+                    Task { await model.talk() }
+                }
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "mic.fill").font(.system(size: 15, weight: .semibold))
@@ -187,9 +195,13 @@ struct Answers: View {
             }
             .buttonStyle(.plain).accessibilityLabel("Answer by voice").tip("Answer by voice")
             Button {
-                model.pick(m.id)
-                after()
-                model.typeNow = true
+                if let onType {
+                    onType()
+                } else {
+                    model.pick(m.id)
+                    after()
+                    model.typeNow = true
+                }
             } label: {
                 Image(systemName: "keyboard").font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ink)
                     .frame(width: 46, height: 46).background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
@@ -307,9 +319,15 @@ struct Answers: View {
 /// Everything behind one question: what he and the agent said just before, exactly what the agent wrote, and the
 /// same answers, or his own words.
 struct ContextView: View {
+    private enum Reply { case none, talking, typing }
+
     @EnvironmentObject var model: RadioModel
     @Environment(\.dismiss) private var dismiss
     let m: ChatMessage
+    @State private var reply: Reply = .none
+    @State private var draft = ""
+    @State private var sendingVoice = false
+    @FocusState private var focused: Bool
 
     /// The last few things between him and this agent before the question, as the core says while this is open.
     private var before: [ChatMessage] { model.view.context ?? [] }
@@ -321,7 +339,9 @@ struct ContextView: View {
             .swipeInToClose { dismiss() }
             #else
             // on a Mac, Escape
-            .closesOnEscape { dismiss() }
+            .closesOnEscape {
+                if reply == .none { dismiss() } else { cancelReply() }
+            }
             #endif
     }
 
@@ -360,14 +380,186 @@ struct ContextView: View {
                 .onChange(of: before.map(\.id)) { _, _ in proxy.scrollTo("question", anchor: .top) }
             }
             VStack(spacing: 10) {
-                // the answers, and the microphone and keyboard for one of his own: both close this and open the
-                // ordinary one at the bottom of the chat, aimed at this question
-                Answers(m: m, after: { dismiss() })
+                switch reply {
+                case .none:
+                    // tapping a choice answers and closes; talking or typing stays right here so the card remains
+                    // readable and scrollable until the reply is actually sent
+                    Answers(m: m, after: { dismiss() }, onTalk: beginTalking, onType: beginTyping)
+                case .talking:
+                    talkingBar
+                case .typing:
+                    typingBar
+                }
             }
             .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 12)
+            .background(alignment: .bottom) {
+                if reply == .talking, model.listening {
+                    RecordingWash().ignoresSafeArea(edges: .bottom).allowsHitTesting(false).transition(.opacity)
+                }
+            }
         }
         .darkPage()
         .onAppear { model.loadFull(m); model.desk.contextOpen(message: m.id); model.refresh() }
-        .onDisappear { model.desk.contextOpen(message: nil); model.refresh() }
+        .onDisappear {
+            if reply == .talking, !sendingVoice, model.talkCancellable { model.cancelTalk() }
+            if reply != .none, !sendingVoice, model.picked == m.id { model.pick(nil) }
+            model.desk.contextOpen(message: nil)
+            model.refresh()
+        }
+        .onChange(of: model.listening) { was, now in
+            if was, !now, reply == .talking, !sendingVoice {
+                withAnimation(.snappy(duration: 0.2)) { reply = .none }
+            }
+        }
+        .onChange(of: model.view.composer.intoBox) { _, words in
+            guard let words else { return }
+            let gap = draft.isEmpty || draft.last?.isWhitespace == true ? "" : " "
+            draft += gap + words.text
+            model.inBox(words)
+            reply = .typing
+            focused = true
+        }
+    }
+
+    private var talkingBar: some View {
+        VStack(spacing: 10) {
+            if model.hearing.isEmpty {
+                let waiting = model.view.composer.intoBoxWaiting
+                let label = waiting ? "transcribing\u{2026}" : model.listening ? "listening \u{b7} \(Words.tap.lowercased()) \u{2191} to send" : "starting microphone\u{2026}"
+                Text(label).font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.soft)
+                    .padding(.horizontal, 12).padding(.vertical, 4).frosted(Capsule())
+            } else {
+                Text("\u{201C}\(model.hearing)\u{201D}").font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.ink)
+                    .lineLimit(2).truncationMode(.head).multilineTextAlignment(.center)
+                    .padding(.horizontal, 14).padding(.vertical, 6).frame(maxWidth: .infinity)
+                    .frosted(RoundedRectangle(cornerRadius: 16), strength: 0.8)
+                    .onTapGesture { switchToTyping() }
+                    .accessibilityLabel("What you said. \(Words.tap) to edit.").accessibilityAddTraits(.isButton)
+            }
+            HStack {
+                Button(action: cancelReply) {
+                    RoundIcon("xmark", side: 54, glyph: 18, weight: .bold)
+                }
+                .buttonStyle(.plain).accessibilityLabel("Cancel").tip("Cancel")
+                Spacer(minLength: 0)
+                Button(action: finishTalking) {
+                    ZStack {
+                        Circle().fill(Palette.signal.opacity(model.listening ? 0.25 : 0)).frame(width: 82, height: 82)
+                        Circle().fill(model.listening ? Palette.signal : Palette.raised).frame(width: 68, height: 68)
+                        Image(systemName: model.listening ? "arrow.up" : "mic.fill")
+                            .font(.system(size: 26, weight: .bold))
+                            .foregroundStyle(model.listening ? Palette.ground : Palette.soft)
+                    }
+                }
+                .buttonStyle(.plain).disabled(!model.listening)
+                .accessibilityIdentifier("context-send-voice")
+                .accessibilityLabel("Send what you said").tip("Send what you said")
+                Spacer(minLength: 0)
+                Button(action: switchToTyping) {
+                    Image(systemName: "keyboard").font(.system(size: 19, weight: .semibold)).foregroundStyle(Palette.ink)
+                        .frame(width: 54, height: 54).frosted(Circle())
+                }
+                .buttonStyle(.plain).accessibilityLabel("Type instead").tip("Type instead")
+            }
+            .padding(.horizontal, 12)
+        }
+    }
+
+    private var typingBar: some View {
+        let empty = draft.isBlank
+        return HStack(spacing: 10) {
+            Button(action: cancelReply) {
+                RoundIcon("xmark", side: 48, glyph: 16, weight: .bold)
+            }
+            .buttonStyle(.plain).accessibilityLabel("Cancel reply").tip("Cancel reply")
+            let prompt = model.view.composer.intoBoxWaiting && !model.hearing.isEmpty ? model.hearing : "Reply to this question"
+            TextField("", text: $draft, prompt: Text(prompt).foregroundColor(Palette.quiet), axis: .vertical)
+                .lineLimit(1...4).focused($focused).font(.system(size: 17))
+                #if os(macOS)
+                .onKeyPress(.return, phases: .down) { press in
+                    guard press.modifiers.isDisjoint(with: [.option, .shift]) else { return .ignored }
+                    guard !draft.isBlank else { return .handled }
+                    sendTyped()
+                    return .handled
+                }
+                #endif
+                .padding(.horizontal, 14).padding(.vertical, 12).frame(minHeight: 48)
+                .frosted(RoundedRectangle(cornerRadius: 24), strength: 0.8)
+            Button {
+                if empty { beginTalking() } else { sendTyped() }
+            } label: {
+                Image(systemName: empty ? "mic.fill" : "arrow.up").font(.system(size: 20, weight: .bold))
+                    .frame(width: 48, height: 48)
+                    .background(empty ? Palette.raised : Palette.ink, in: Circle())
+                    .foregroundStyle(empty ? Palette.ink : Palette.ground)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier(empty ? "" : "Send")
+            .accessibilityLabel(empty ? "Answer by voice" : "Send")
+            .tip(empty ? "Answer by voice" : "Send")
+            #if os(macOS)
+            .keyboardShortcut(.return, modifiers: .command)
+            #endif
+        }
+    }
+
+    private func beginTalking() {
+        focused = false
+        model.pick(m.id)
+        sendingVoice = false
+        withAnimation(.snappy(duration: 0.2)) { reply = .talking }
+        Task {
+            await model.talk(re: m.id)
+            if !model.listening && reply == .talking {
+                withAnimation(.snappy(duration: 0.2)) { reply = .none }
+            }
+        }
+    }
+
+    private func finishTalking() {
+        guard model.listening else { return }
+        sendingVoice = true
+        Task {
+            await model.talk(re: m.id)
+            dismiss()
+        }
+    }
+
+    private func beginTyping() {
+        model.pick(m.id)
+        withAnimation(.snappy(duration: 0.2)) { reply = .typing }
+        DispatchQueue.main.async { focused = true }
+    }
+
+    private func switchToTyping() {
+        withAnimation(.snappy(duration: 0.2)) { reply = .typing }
+        if model.listening { model.recordToKeyboard() }
+        DispatchQueue.main.async { focused = true }
+    }
+
+    private func sendTyped() {
+        guard !draft.isBlank else {
+            cancelReply()
+            return
+        }
+        Haptics.tap()
+        let text = draft
+        draft = ""
+        focused = false
+        reply = .none
+        model.pick(m.id)
+        model.send(text) { back in
+            model.backInBox = back
+            model.typeNow = true
+        }
+        dismiss()
+    }
+
+    private func cancelReply() {
+        if model.talkCancellable { model.cancelTalk() }
+        focused = false
+        draft = ""
+        if model.picked == m.id { model.pick(nil) }
+        withAnimation(.snappy(duration: 0.2)) { reply = .none }
     }
 }

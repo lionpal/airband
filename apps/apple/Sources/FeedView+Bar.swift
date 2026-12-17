@@ -188,7 +188,11 @@ extension FeedView {
         .onChange(of: aimedAgent) { _, agent in model.desk.typing(text: draft, agent: agent) }
         // what he said before he moved to the keyboard, made out: after what he has typed since, and then the
         // core lets go of its recording
-        .onChange(of: model.view.composer.intoBox) { _, words in takeIntoBox(words) }
+        .onChange(of: model.view.composer.intoBox) { _, words in
+            // while a question detail sheet is open, it owns its own reply box
+            guard model.view.context == nil else { return }
+            takeIntoBox(words)
+        }
         // he pressed send while talking and nothing he said was made out: what he typed goes on its own
         .onChange(of: model.view.composer.intoBoxWaiting) { _, waiting in
             if !waiting, sendWhenInBox, model.view.composer.intoBox == nil {
