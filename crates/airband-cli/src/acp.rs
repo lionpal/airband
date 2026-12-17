@@ -645,7 +645,7 @@ impl Subagents {
     }
     fn output_child_ids(update: &Value) -> Vec<String> {
         let mut ids = Vec::new();
-        for obj in [update.get("rawOutput"), update.get("output"), update.get("rawInput"), update.get("input")].into_iter().flatten() {
+        let mut collect = |obj: &Value| {
             for key in ["conversationId", "agent_id", "agentId", "threadId", "sessionId"] {
                 if let Some(id) = obj.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()) {
                     ids.push(id.to_string());
@@ -657,8 +657,44 @@ impl Subagents {
             if let Some(arr) = obj.get("ConversationIds").and_then(Value::as_array) {
                 ids.extend(arr.iter().filter_map(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string));
             }
+        };
+        for raw in [update.get("rawOutput"), update.get("output"), update.get("rawInput"), update.get("input")].into_iter().flatten() {
+            if raw.is_object() {
+                collect(raw);
+            } else if let Some(s) = raw.as_str()
+                && let Ok(parsed) = serde_json::from_str::<Value>(s)
+                && parsed.is_object()
+            {
+                collect(&parsed);
+            }
         }
         ids
+    }
+    /// Parse Codex ACP's human-readable subagent tool titles (`Start subagent <name>`,
+    /// `Interact with subagent <name>`, `Complete subagent <name>`, etc.) into `(running, key)`.
+    fn named_subagent(title: &str) -> Option<(bool, String)> {
+        let trimmed = title.trim();
+        if let Some(name) = trimmed
+            .strip_prefix("Start subagent ")
+            .or_else(|| trimmed.strip_prefix("Interact with subagent "))
+        {
+            let name = name.trim();
+            if !name.is_empty() {
+                return Some((true, format!("name:{}", name.to_ascii_lowercase())));
+            }
+        }
+        if let Some(name) = trimmed
+            .strip_prefix("Complete subagent ")
+            .or_else(|| trimmed.strip_prefix("Close subagent "))
+            .or_else(|| trimmed.strip_prefix("Stop subagent "))
+            .or_else(|| trimmed.strip_prefix("Cancel subagent "))
+        {
+            let name = name.trim();
+            if !name.is_empty() {
+                return Some((false, format!("name:{}", name.to_ascii_lowercase())));
+            }
+        }
+        None
     }
     /// Extract subagent start/finish transitions from an ACP `session/update` payload.
     fn apply(&mut self, session: &str, update_session: Option<&str>, update: &Value) -> Vec<Event> {
@@ -699,8 +735,9 @@ impl Subagents {
                     }
                 }
                 let title = update["title"].as_str().or_else(|| update["name"].as_str()).unwrap_or("");
+                let low_title = title.to_ascii_lowercase();
                 let status = update["status"].as_str().unwrap_or("");
-                if matches!(title, "spawnAgent" | "spawn_agent") {
+                if low_title.contains("spawnagent") || low_title.contains("spawn_agent") {
                     let ids = Self::output_child_ids(update);
                     if !ids.is_empty() {
                         structured = true;
@@ -715,7 +752,7 @@ impl Subagents {
                         }
                     }
                 }
-                if matches!(title, "closeAgent" | "close_agent") && status == "completed" {
+                if (low_title.contains("closeagent") || low_title.contains("close_agent")) && status == "completed" {
                     for child_id in Self::output_child_ids(update) {
                         structured = true;
                         self.finish(&child_id, &mut out);
@@ -725,7 +762,7 @@ impl Subagents {
                         self.finish(id, &mut out);
                     }
                 }
-                if matches!(title, "manage_subagents") && status == "completed" {
+                if low_title.contains("manage_subagents") && status == "completed" {
                     let action = input.and_then(|i| i["Action"].as_str()).unwrap_or("");
                     if action == "kill_all" {
                         structured = true;
@@ -750,6 +787,14 @@ impl Subagents {
                         _ => {}
                     }
                 }
+                if !structured && let Some((running, key)) = Self::named_subagent(title) {
+                    structured = true;
+                    if running && !matches!(status, "failed" | "cancelled" | "canceled") {
+                        self.start(&key, title, &mut out);
+                    } else {
+                        self.finish(&key, &mut out);
+                    }
+                }
                 if !structured && let Some(call_id) = update["toolCallId"].as_str() {
                     let key = format!("call:{call_id}");
                     if matches!(status, "failed" | "cancelled" | "canceled") {
@@ -758,13 +803,14 @@ impl Subagents {
                         // Async subagent launchers (like Antigravity `invoke_subagent`) return a `conversationId`
                         // while the child keeps running in the background: promote tracking to that child id instead
                         // of decrementing immediately.
-                        let spawned = output.and_then(|o| o["conversationId"].as_str().or_else(|| o["agent_id"].as_str())).filter(|s| !s.is_empty());
+                        let is_sub = self.active.contains(&key) || Self::is_subagent_tool(update);
+                        let spawned = is_sub.then(|| Self::output_child_ids(update).into_iter().next()).flatten();
                         if let Some(child_id) = spawned {
                             if self.active.remove(&key) {
-                                self.active.insert(child_id.to_string());
+                                self.active.insert(child_id);
                             } else {
                                 let what = input.and_then(|i| i["Role"].as_str().or_else(|| i["role"].as_str())).unwrap_or("");
-                                self.start(child_id, what, &mut out);
+                                self.start(&child_id, what, &mut out);
                             }
                         } else {
                             self.finish(&key, &mut out);
@@ -1478,6 +1524,17 @@ mod tests {
         assert_eq!(sub.apply("root", Some("root"), &codex_spawn), vec![Event::Subagent { done: false, what: String::new() }]);
         let codex_close = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call-12", "title": "closeAgent", "status": "completed", "rawInput": { "id": "th-99" } });
         assert_eq!(sub.apply("root", Some("root"), &codex_close), vec![Event::Subagent { done: true, what: String::new() }]);
+        // Real Codex ACP titles: Start/Interact/Complete subagent <name> (stays active across Start's completed tool_call_update)
+        assert_eq!(sub.apply("root", Some("root"), &json!({ "sessionUpdate": "tool_call", "toolCallId": "c1", "title": "Start subagent helper_a", "status": "in_progress" })), vec![Event::Subagent { done: false, what: "Start subagent helper_a".into() }]);
+        assert!(sub.apply("root", Some("root"), &json!({ "sessionUpdate": "tool_call_update", "toolCallId": "c1", "title": "Start subagent helper_a", "status": "completed" })).is_empty());
+        assert_eq!(sub.active.len(), 1);
+        assert!(sub.apply("root", Some("root"), &json!({ "sessionUpdate": "tool_call", "toolCallId": "c2", "title": "Interact with subagent helper_a", "status": "completed" })).is_empty());
+        assert_eq!(sub.apply("root", Some("root"), &json!({ "sessionUpdate": "tool_call", "toolCallId": "c3", "title": "Complete subagent helper_a", "status": "completed" })), vec![Event::Subagent { done: true, what: String::new() }]);
+        assert!(sub.active.is_empty());
+        // Real Antigravity ACP titles with "Run " prefix and JSON-string rawOutput
+        assert_eq!(sub.apply("root", Some("root"), &json!({ "sessionUpdate": "tool_call", "toolCallId": "a1", "title": "Run invoke_subagent", "status": "in_progress", "rawInput": { "TypeName": "research", "Role": "Scout" } })), vec![Event::Subagent { done: false, what: "Scout".into() }]);
+        assert!(sub.apply("root", Some("root"), &json!({ "sessionUpdate": "tool_call_update", "toolCallId": "a1", "title": "Run invoke_subagent", "status": "completed", "rawOutput": "{\"conversationId\":\"conv-scout\"}" })).is_empty());
+        assert_eq!(sub.apply("root", Some("root"), &json!({ "sessionUpdate": "tool_call_update", "toolCallId": "a2", "title": "Run manage_subagents", "status": "completed", "rawInput": { "Action": "kill", "ConversationIds": ["conv-scout"] } })), vec![Event::Subagent { done: true, what: String::new() }]);
         assert!(sub.active.is_empty());
     }
 
