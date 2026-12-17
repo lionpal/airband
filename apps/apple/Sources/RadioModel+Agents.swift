@@ -186,6 +186,36 @@ extension RadioModel {
         }
     }
 
+    /// Record an in-flight New agent / New chat launch so it remains visible if the user closes the sheet.
+    func beginLaunch(id: UUID, label: String) {
+        pendingLaunch = PendingLaunch(id: id, label: label, ready: nil)
+    }
+
+    /// Resolve a tracked launch. Opens the new chat right away when the sheet is still open or the user did
+    /// not move into a different agent; otherwise switches the banner to a tappable Open link.
+    func completeLaunch(id: UUID, agent: String?, error: String?, sheetOpen: Bool, startedOnly: String?) {
+        let isCurrent = pendingLaunch?.id == id
+        let label = isCurrent ? (pendingLaunch?.label ?? "new chat") : "new chat"
+        if isCurrent { pendingLaunch = nil }
+        if let error {
+            if !sheetOpen && isCurrent { notice = .error(error) }
+            return
+        }
+        if let agent {
+            if sheetOpen || (isCurrent && (only == nil || only == startedOnly)) {
+                showAgentsPage = false
+                look(agent: agent)
+            } else if isCurrent {
+                pendingLaunch = PendingLaunch(id: id, label: label, ready: agent)
+            }
+            return
+        }
+        if !sheetOpen && isCurrent {
+            let title = label.prefix(1).uppercased() + label.dropFirst()
+            notice = .warning("\(title) did not appear in time. Check the agent list or try again.")
+        }
+    }
+
     /// Open the New agent card, filled from `room` (a team's [`DeskRoom.id`]) when he is in one.
     func askNewAgent(in room: String?) {
         newAgentAsk = NewAgentAsk(room: room)

@@ -56,6 +56,14 @@ import AppKit
     /// The message he picked to answer, by id, as the core keeps it: what he sends or says next answers it.
     var picked: String? { view.composer.picked }
     @Published var endingAgents = Set<String>()
+    /// A newly launched Agent Builder or chat still booting on its computer, or ready to open after the sheet
+    /// closed while the user looked at another chat.
+    struct PendingLaunch: Equatable {
+        let id: UUID
+        let label: String
+        var ready: String?
+    }
+    @Published var pendingLaunch: PendingLaunch?
     /// Something he must be told, and how to take it. It goes by itself after a few seconds; a tap takes it away
     /// sooner, and does its action.
     @Published var notice: Notice? {
@@ -355,6 +363,7 @@ import AppKit
     /// Look at everyone, at one team, or at one agent. Whatever he was answering is let go: it may no longer be
     /// in view. The desk keeps what he is looking at, and lets go of a team that has gone.
     func look(room: String? = nil, agent: String? = nil) {
+        if let agent, pendingLaunch?.ready == agent { pendingLaunch = nil }
         desk.look(room: room, agent: agent)
         refresh()
     }

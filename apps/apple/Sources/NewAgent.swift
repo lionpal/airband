@@ -172,15 +172,15 @@ struct NewAgentSheet: View {
         .task(id: attempt) {
             // Count from the tap, even when the computer has yet to answer the folder request.
             // Slow coding tools (like Antigravity) can take over 60 seconds to boot.
-            // The shared client waits for Agent Builder and reports its own timeout.
-            guard !helper, let id = attempt else { return }
+            guard let id = attempt else { return }
             do {
                 try await Task.sleep(for: .seconds(5))
                 guard attempt == id else { return }
                 checking = true
-                try await Task.sleep(for: .seconds(70))
+                // Just past the core's 130 s wait so the core answer wins cleanly instead of racing.
+                try await Task.sleep(for: .seconds(130))
             } catch { return }
-            finish(id, agent: nil, problem: nil)
+            finish(id, agent: nil, problem: nil, label: launchLabel)
         }
         .onChange(of: model.view.tools) { _, _ in if helper && tool.isEmpty { tool = firstTool; loadSettings() } }
     }
@@ -567,32 +567,40 @@ struct NewAgentSheet: View {
         }
         let id = UUID()
         attempt = id
+        let label = launchLabel
+        let radio = model
+        let startedOnly = radio.only
+        radio.beginLaunch(id: id, label: label)
         if helper {
             let (station, harness, folder, settings) = (computer, tool, place?.folder, picks)
-            model.ask("Agent Builder did not start.", { try self.model.desk.startNamedAgentChat(computer: station, tool: harness, folder: folder, settings: settings) }) { result, failed in
-                guard attempt == id else { return }
-                attempt = nil
-                checking = false
-                if let failed { (starting, wrong) = (false, failed); return }
-                guard let chat = result ?? nil else {
-                    (starting, wrong) = (false, "Agent Builder hasn’t appeared. Check the agents list before trying again.")
-                    return
-                }
-                dismiss()
-                model.showAgentsPage = false
-                model.look(agent: chat)
+            radio.ask("Agent Builder did not start.", { try radio.desk.startNamedAgentChat(computer: station, tool: harness, folder: folder, settings: settings) }) { result, failed in
+                let chat = result ?? nil
+                let sheetOpen = attempt == id
+                radio.completeLaunch(id: id, agent: chat, error: failed, sheetOpen: sheetOpen, startedOnly: startedOnly)
+                guard sheetOpen else { return }
+                finish(id, agent: chat, problem: failed, label: label)
             }
             return
         }
-        guard let picked else { return }
+        guard let picked else { radio.completeLaunch(id: id, agent: nil, error: nil, sheetOpen: true, startedOnly: startedOnly); return }
         let folder = place.map { DeskCardFolder(path: $0.folder, shown: $0.shown, make: $0.make, name: teamCalled) }
-        model.startChat(in: room, folder: folder, on: computer, start: picked, settings: picks) { agent, problem in
-            finish(id, agent: agent, problem: problem)
+        radio.startChat(in: room, folder: folder, on: computer, start: picked, settings: picks) { agent, problem in
+            let sheetOpen = attempt == id
+            radio.completeLaunch(id: id, agent: agent, error: problem, sheetOpen: sheetOpen, startedOnly: startedOnly)
+            guard sheetOpen else { return }
+            finish(id, agent: agent, problem: problem, label: label)
         }
     }
 
-    /// Only the card that started this chat can open it. A late answer must leave his next chat alone.
-    private func finish(_ id: UUID, agent: String?, problem: String?) {
+    private var launchLabel: String {
+        if helper { return "Agent Builder" }
+        let target = teamCalled.trimmingCharacters(in: .whitespacesAndNewlines)
+        return target.isEmpty ? "new chat" : "new chat in \(target)"
+    }
+
+    /// Update the open sheet when its launch finishes or times out. Keeps the sheet open with an error on
+    /// timeout instead of dropping the user back on the homepage.
+    private func finish(_ id: UUID, agent: String?, problem: String?, label: String) {
         guard attempt == id else { return }
         attempt = nil
         checking = false
@@ -600,12 +608,13 @@ struct NewAgentSheet: View {
             (starting, wrong) = (false, problem)
             return
         }
-        if let agent {
-            model.look(agent: agent)
-        } else {
-            model.notice = .warning("The new chat isn’t confirmed yet. Check the agent list before starting another.")
+        if agent != nil {
+            dismiss()
+            return
         }
-        dismiss()
+        model.completeLaunch(id: id, agent: nil, error: nil, sheetOpen: true, startedOnly: model.only)
+        let title = label.prefix(1).uppercased() + label.dropFirst()
+        (starting, wrong) = (false, "\(title) did not appear in time. Check the agent list or try again.")
     }
 }
 

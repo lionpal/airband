@@ -646,7 +646,8 @@ impl Desk {
             self.shared.state.lock().unwrap().new_agents.launches.insert(out.id.clone(), LaunchAnswer::Waiting);
             (team, Some(radio.queue_as(out, Carry::Nothing)), LaunchAnswer::Waiting)
         };
-        let left = Duration::from_secs(15).saturating_sub(began.elapsed());
+        // Match the tower's 120-second ACP startup timeout so slow tools (like Antigravity) can finish booting.
+        let left = Duration::from_secs(130).saturating_sub(began.elapsed());
         let mut state = self.shared.state.wait_for(&self.shared.moved, left, |s| {
             let Some(here) = s.computer(&station) else { return false };
             let got = request.as_ref().and_then(|id| s.new_agents.launches.get(id)).unwrap_or(&answer);

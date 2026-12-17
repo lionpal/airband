@@ -271,6 +271,41 @@ struct FeedView: View {
         .readable()
     }
 
+    /// Status banner for a New agent / New chat launch after the user closes the sheet while it boots.
+    private func launchBar(_ launch: RadioModel.PendingLaunch) -> some View {
+        HStack(spacing: 8) {
+            if let id = launch.ready {
+                Button {
+                    model.pendingLaunch = nil
+                    model.showAgentsPage = false
+                    model.look(agent: id)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "wand.and.stars").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.signal)
+                        Text("Open \(launch.label)").font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink).lineLimit(1)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.quiet)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                ProgressView().controlSize(.mini).tint(Palette.signal)
+                Text("Starting \(launch.label). This can take a minute\u{2026}").font(.subheadline).foregroundStyle(Palette.soft).lineLimit(2)
+                Spacer(minLength: 4)
+            }
+            Button { model.pendingLaunch = nil } label: {
+                Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.quiet).padding(4)
+            }
+            .buttonStyle(.plain).accessibilityLabel("Dismiss")
+        }
+        .padding(.horizontal, 14).padding(.vertical, 9)
+        .background(Palette.card, in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 2)
+        .readable()
+        .accessibilityIdentifier("pending-launch-bar")
+    }
+
     /// What is under the header: pairing, or the teams, the chat and the bar, one under another.
     private var below: some View {
         VStack(spacing: 0) { belowParts }
@@ -291,6 +326,9 @@ struct FeedView: View {
             if model.view.rooms.count > 1 || model.only != nil || model.room != nil { teams.zIndex(1) }
             if let builder = model.view.builder {
                 builderBar(builder)
+            }
+            if let launch = model.pendingLaunch {
+                launchBar(launch)
             }
             // a chat with nothing in it yet; what he is sending is in it at once, so it is no longer blank
             // or no agents at all: the chat of everyone is the way to start one

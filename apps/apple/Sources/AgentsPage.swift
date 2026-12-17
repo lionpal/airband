@@ -18,6 +18,34 @@ struct AgentsPage: View {
     var body: some View {
         NavigationStack(path: $opened) {
             List {
+                if let launch = model.pendingLaunch {
+                    Section {
+                        if let id = launch.ready {
+                            Button {
+                                model.pendingLaunch = nil
+                                model.showAgentsPage = false
+                                model.look(agent: id)
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "wand.and.stars").foregroundStyle(Palette.signal)
+                                    Text("Open \(launch.label)").foregroundStyle(Palette.ink)
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Palette.quiet)
+                                }
+                            }
+                        } else {
+                            HStack(spacing: 10) {
+                                ProgressView().controlSize(.small).tint(Palette.signal)
+                                Text("Starting \(launch.label). This can take a minute\u{2026}").foregroundStyle(Palette.soft)
+                                Spacer()
+                                Button { model.pendingLaunch = nil } label: {
+                                    Image(systemName: "xmark").font(.caption.weight(.semibold)).foregroundStyle(Palette.quiet)
+                                }
+                                .buttonStyle(.plain).accessibilityLabel("Dismiss")
+                            }
+                        }
+                    }
+                }
                 Section {
                     if page?.known == true && !model.view.demo {
                         Button("New agent") { creating = true }
