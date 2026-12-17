@@ -374,7 +374,11 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
                 }
             }
             Msg::Tell(Tell::Stop) => {
-                if running.is_some() || ending.is_some() {
+                // A late busy response must not requeue the prompt he just stopped.
+                in_flight = None;
+                if cancel_retry(&mut retry_at, &mut waiting) {
+                    post(me, cut_short(&mut said));
+                } else if running.is_some() || ending.is_some() {
                     send(held, json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session } }));
                 }
             }
@@ -557,6 +561,15 @@ impl Words {
 fn shows_what_it_does(title: &str) -> bool {
     let lower = title.to_lowercase();
     !title.is_empty() && !title.starts_with(['"', '\'']) && !lower.contains(".exe") && !lower.contains("guardian")
+}
+
+/// While waiting to retry, the front item is the current turn. Stop leaves later messages alone.
+fn cancel_retry(at: &mut Option<std::time::Instant>, waiting: &mut VecDeque<(String, String, u8)>) -> bool {
+    if at.take().is_none() {
+        return false;
+    }
+    waiting.pop_front();
+    true
 }
 
 /// Maximum attempts for a prompt rejected while the ACP executor is still finishing the previous input.
@@ -1466,6 +1479,17 @@ mod tests {
         let codex_close = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call-12", "title": "closeAgent", "status": "completed", "rawInput": { "id": "th-99" } });
         assert_eq!(sub.apply("root", Some("root"), &codex_close), vec![Event::Subagent { done: true, what: String::new() }]);
         assert!(sub.active.is_empty());
+    }
+
+    #[test]
+    fn stop_during_backoff_drops_only_the_retry() {
+        let mut at = Some(std::time::Instant::now() + busy_backoff(1));
+        let next = ("next".into(), "second".into(), 1);
+        let mut queue = VecDeque::from([("retry".into(), "first".into(), 2), next.clone()]);
+        assert!(cancel_retry(&mut at, &mut queue));
+        assert!(at.is_none());
+        assert!(!cancel_retry(&mut at, &mut queue));
+        assert_eq!(queue, [next]);
     }
 
     #[test]
