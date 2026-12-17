@@ -30,7 +30,7 @@ enum MicChoice: String, CaseIterable {
     func carInput(phoneTap: Bool) -> CarMicrophone? {
         if phoneTap { return .handset }
         switch self {
-        case .builtIn: return .phone
+        case .builtIn: return .handset
         case .car: return .car
         default: return nil
         }

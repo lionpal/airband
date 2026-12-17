@@ -34,7 +34,7 @@ final class MicrophonePickerTests: XCTestCase {
         for choice in MicChoice.allCases {
             XCTAssertEqual(choice.carInput(phoneTap: true), .handset)
         }
-        XCTAssertEqual(MicChoice.builtIn.carInput(phoneTap: false), .phone)
+        XCTAssertEqual(MicChoice.builtIn.carInput(phoneTap: false), .handset)
         XCTAssertEqual(MicChoice.car.carInput(phoneTap: false), .car)
         XCTAssertNil(MicChoice.automatic.carInput(phoneTap: false))
         XCTAssertNil(MicChoice.bluetooth.carInput(phoneTap: false))

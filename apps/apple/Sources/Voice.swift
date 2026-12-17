@@ -229,11 +229,14 @@ final class Voice: NSObject, @unchecked Sendable {
     }
     /// Listening paused his music: it is told to play again once he is done. On the audio queue only.
     private var pausedOthers = false
+    /// Generation counter used to cancel deferred CarPlay idle deactivation when another turn starts.
+    private var idleGeneration = 0
 
     /// Set the audio session for what is happening now. On the audio queue only.
     @discardableResult private func set(_ mode: Mode) -> Bool {
         dispatchPrecondition(condition: .onQueue(audio))
         now = mode
+        idleGeneration &+= 1
         // nothing to capture: voice processing, which turns down what plays, is let go of
         if case .listening = mode {} else if !isRecording { endProcessing() }
         #if os(iOS)
@@ -243,25 +246,30 @@ final class Voice: NSObject, @unchecked Sendable {
         do {
             switch mode {
             case .idle where car:
-                // nothing to say or hear: the car has its music back
+                // Delay deactivation briefly so back-to-back spoken items don't tear down and re-handshake
+                // the CarPlay audio channel between sentences; once quiet, hand audio back to the car's music.
                 keepAlive?.stop()
-                playEngine.stop()
-                do { try session.setActive(false, options: .notifyOthersOnDeactivation) } catch {
-                    // a closing beep is still sounding: let it finish, then give the audio back
-                    audio.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-                        guard let self, self.car, case .idle = self.now, !self.isRecording, !self.session.isOtherAudioPlaying else { return }
-                        try? self.session.setActive(false, options: .notifyOthersOnDeactivation)
-                    }
+                let gen = idleGeneration
+                audio.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                    guard let self, self.car, self.idleGeneration == gen, case .idle = self.now, !self.isRecording, !self.playing else { return }
+                    self.playEngine.stop()
+                    try? self.session.setActive(false, options: .notifyOthersOnDeactivation)
                 }
                 return true
-            case _ where car:
-                if session.category != .playAndRecord || session.mode != .default || !session.categoryOptions.isEmpty {
-                    try session.setCategory(.playAndRecord, mode: .default, options: [])
+            case .speaking where car:
+                // Use `.playback` + `.voicePrompt` for spoken output in CarPlay instead of `.playAndRecord`,
+                // so the head unit plays wideband prompts without triggering a slow HFP/call-mode handshake.
+                if session.category != .playback || session.mode != .voicePrompt || session.categoryOptions != [.duckOthers] {
+                    try session.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers])
                 }
                 try session.setActive(true)
-                // Listening selects its own input after activation. Speaking always
-                // asks for the car again, even if the last take used the phone.
-                if case .speaking = mode { preferCar() }
+                return true
+            case .listening where car:
+                let options: AVAudioSession.CategoryOptions = [.allowBluetoothHFP, .defaultToSpeaker]
+                if session.category != .playAndRecord || session.mode != .default || session.categoryOptions != options {
+                    try session.setCategory(.playAndRecord, mode: .default, options: options)
+                }
+                try session.setActive(true)
                 return true
             case .idle where pausedOthers:
                 // His music was paused for him to talk: once the closing beep has sounded, the audio is let go
@@ -410,8 +418,7 @@ final class Voice: NSObject, @unchecked Sendable {
         carInputInUse = mic
         // setPreferredInput requests a change. The old input may still be present.
         guard routeReady({ routed(mic) }) else {
-            let output = mic == .handset ? "" : " with car output"
-            failed("no \(mic.rawValue) microphone\(output), \(route)")
+            failed("no \(mic.rawValue) microphone, \(route)")
             return false
         }
         return true
@@ -495,6 +502,8 @@ final class Voice: NSObject, @unchecked Sendable {
     private lazy var pace = AVAudioUnitTimePitch()
     private var playFormat: AVAudioFormat?
     private var playing = false
+    /// Holding initial PCM buffers until enough audio is queued to absorb cellular/CarPlay jitter before playing.
+    private var buffering = false
     /// When the audio queued so far will have finished playing, by the clock.
     private var queuedUntil = Date.distantPast
     private let playLock = NSLock()
@@ -525,8 +534,10 @@ final class Voice: NSObject, @unchecked Sendable {
             #if DEBUG
             keepSpoken(rate: rate, pcm: pcm, last: last)
             #endif
-            if !line.ended && !pcm.isEmpty, let why = queue(rate: rate, pcm: pcm, line: line) {
+            if !line.ended && !pcm.isEmpty, let why = queue(rate: rate, pcm: pcm, line: line, last: last) {
                 playbackFailed(why)
+            } else if !line.ended && last && buffering {
+                flushBuffer()
             }
             if last && line.tail == nil { playbackFailed("The voice produced no audio.") }
             // The clock only bounds a missing callback. It never establishes success.
@@ -566,8 +577,20 @@ final class Voice: NSObject, @unchecked Sendable {
         return opening || recording
     }
 
+    /// Start the player once the initial jitter buffer is full (or the final chunk arrives).
+    private func flushBuffer() {
+        playLock.lock()
+        defer { playLock.unlock() }
+        guard playing, buffering else { return }
+        let now = Date()
+        stretches = [(wall: now, clip: 0, rate: 1)]
+        queuedUntil = now.addingTimeInterval(clipQueued)
+        buffering = false
+        player.play()
+    }
+
     /// Queue one nonempty part on the audio queue.
-    private func queue(rate: UInt32, pcm: Data, line: Playback) -> String? {
+    private func queue(rate: UInt32, pcm: Data, line: Playback, last: Bool) -> String? {
         playLock.lock()
         defer { playLock.unlock() }
         guard !interruption else { return "Audio was interrupted." }
@@ -582,8 +605,7 @@ final class Voice: NSObject, @unchecked Sendable {
             guard set(.speaking) else { return "Audio could not be activated." }
             guard routeReady({
                 #if os(iOS)
-                let ports = session.currentRoute.outputs
-                guard !ports.isEmpty, !car || ports.contains(where: { $0.portType == .carAudio }) else { return false }
+                guard !session.currentRoute.outputs.isEmpty else { return false }
                 #endif
                 return Self.hasHardware(playEngine.outputNode.outputFormat(forBus: 0))
             }) else { return car ? "CarPlay audio is unavailable." : "No audio output is available." }
@@ -605,8 +627,8 @@ final class Voice: NSObject, @unchecked Sendable {
                 }
             }
             pace.rate = 1
-            player.play()
             playing = true
+            buffering = true
             queuedUntil = Date()
             stretches.removeAll()
             clipQueued = 0
@@ -620,20 +642,30 @@ final class Voice: NSObject, @unchecked Sendable {
                 let ints = raw.bindMemory(to: Int16.self)
                 for i in 0..<samples { out[i] = Float(Int16(littleEndian: ints[i])) / 32768 }
             }
-            // The line stuttered: what was queued ran out before this part came. Play a little faster, pitch held,
-            // until the clip ends, so he is not left further and further behind.
-            let now = Date()
-            if queuedUntil < now.addingTimeInterval(-0.05) {
-                pace.rate = 1.12
-                queuedUntil = now
-            }
-            // where this piece sits in the clip, when it will sound, and how fast: the clip's own clock is read
-            // from these, so words shown with the voice follow the sound through a stutter or a change of pace
-            stretches.append((wall: queuedUntil, clip: clipQueued, rate: Double(pace.rate)))
-            clipQueued += Double(samples) / Double(rate)
-            queuedUntil = queuedUntil.addingTimeInterval(Double(samples) / Double(rate) / Double(pace.rate))
+            let chunkSeconds = Double(samples) / Double(rate)
+            clipQueued += chunkSeconds
             let done = line.nextBuffer()
             player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in done.signal() }
+            if buffering {
+                // Pre-buffer slightly longer in CarPlay to absorb cellular jitter and wireless head-unit wake-up.
+                let target = car ? 0.55 : 0.30
+                if clipQueued >= target || last {
+                    let now = Date()
+                    stretches = [(wall: now, clip: 0, rate: 1)]
+                    queuedUntil = now.addingTimeInterval(clipQueued)
+                    buffering = false
+                    player.play()
+                }
+            } else {
+                // If an earlier chunk ran out on a slow connection, hold steady at 1x rather than speeding up
+                // into another underrun.
+                let now = Date()
+                if queuedUntil < now.addingTimeInterval(-0.05) {
+                    queuedUntil = now
+                }
+                stretches.append((wall: queuedUntil, clip: clipQueued - chunkSeconds, rate: 1))
+                queuedUntil = queuedUntil.addingTimeInterval(chunkSeconds)
+            }
         } else { return "The audio buffer could not be made." }
         return nil
     }
@@ -649,6 +681,7 @@ final class Voice: NSObject, @unchecked Sendable {
         playLock.lock()
         defer { playLock.unlock() }
         guard playing else { return nil }
+        if buffering { return 0 }
         #if os(iOS)
         let heard = now.addingTimeInterval(-(session.outputLatency + session.ioBufferDuration))
         #else
@@ -669,6 +702,7 @@ final class Voice: NSObject, @unchecked Sendable {
             player.stop()
             pace.rate = 1
             playing = false
+            buffering = false
         }
         playLock.unlock()
     }
@@ -944,7 +978,7 @@ final class Voice: NSObject, @unchecked Sendable {
     /// An active session can precede the head unit exposing the new route. Keep the
     /// session active while the switch completes, off the main thread.
     private func routeReady(_ available: () -> Bool) -> Bool {
-        let until = DispatchTime.now() + .milliseconds(800)
+        let until = DispatchTime.now() + .milliseconds(2000)
         while !available() && car && DispatchTime.now() < until {
             Thread.sleep(forTimeInterval: 0.025)
         }

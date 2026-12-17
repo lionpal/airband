@@ -1,5 +1,7 @@
-// A CarPlay take has one retry. The phone can take over for the car only if
-// the car still has the speakers. The route can change again as the engine starts.
+// A CarPlay take tries the car mic first and retries once on the phone's built-in mic.
+// While recording, iOS commonly pairs the built-in mic with the earpiece (Receiver) instead
+// of CarAudio, so matching only checks the active input port; playback restores CarAudio
+// separately when switching back to `.playback`.
 enum CarMicrophone: String {
     case car, phone
     // A phone press with Maps or another app on the dashboard. The car
@@ -7,8 +9,10 @@ enum CarMicrophone: String {
     case handset = "built-in"
 
     func matches(input: CarMicrophone?, carOutput: Bool) -> Bool {
-        if self == .handset { return input == .phone }
-        return input == self && carOutput
+        switch self {
+        case .car: return input == .car
+        case .phone, .handset: return input == .phone
+        }
     }
 
     static func open(allowed: () -> Bool, phoneOffered: () -> Bool, capture: (CarMicrophone) -> Bool) -> Bool {

@@ -21,12 +21,14 @@ final class CarMicrophoneTests: XCTestCase {
         XCTAssertEqual(attempts, [.car, .phone])
     }
 
-    func testAStaleInputOrALostCarOutputCannotStartTheFallback() {
+    func testAStaleInputCannotStartTheFallback() {
         XCTAssertFalse(CarMicrophone.car.matches(input: nil, carOutput: true))
         XCTAssertFalse(CarMicrophone.phone.matches(input: .car, carOutput: true))
         XCTAssertFalse(CarMicrophone.phone.matches(input: nil, carOutput: true))
+        // iOS commonly pairs the built-in mic with Receiver while recording; that is still a valid phone capture.
+        XCTAssertTrue(CarMicrophone.phone.matches(input: .phone, carOutput: false))
         var attempts: [CarMicrophone] = []
-        XCTAssertFalse(CarMicrophone.open(allowed: { true }, phoneOffered: { true }) { mic in
+        XCTAssertTrue(CarMicrophone.open(allowed: { true }, phoneOffered: { true }) { mic in
             attempts.append(mic)
             return mic.matches(input: .phone, carOutput: false)
         })
@@ -86,7 +88,7 @@ final class CarMicrophoneTests: XCTestCase {
         XCTAssertFalse(request.takePhoneTap())
         request.opened(onPhone: true, voiceVisible: true)
         XCTAssertFalse(request.takePhoneTap())
-        XCTAssertFalse(CarMicrophone.phone.matches(input: .phone, carOutput: false))
+        XCTAssertTrue(CarMicrophone.phone.matches(input: .phone, carOutput: false))
     }
 
     func testCancelledPhonePressCannotAuthorizeTheNextCarTake() {
