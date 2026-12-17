@@ -120,11 +120,20 @@ struct PictureStrip: View {
     }
 
     private var row: some View {
-        HStack(spacing: 8) {
-            ForEach(still ? Array(m.pictures.prefix(3)) : m.pictures, id: \.id) { p in
+        let shown = still ? Array(m.pictures.prefix(3)) : m.pictures
+        let extra = m.pictures.count - shown.count
+        return HStack(spacing: 8) {
+            ForEach(Array(shown.enumerated()), id: \.element.id) { index, p in
                 Button { viewing = Viewing(id: p.id) } label: {
                     PictureImage(m: m, p: p, side: 720)
                         .frame(width: still ? min(width(p), 96) : width(p), height: height).clipShape(RoundedRectangle(cornerRadius: 14))
+                        // if a still strip is ever capped, show how many more are hidden instead of dropping them silently
+                        .overlay {
+                            if extra > 0, index == shown.count - 1 {
+                                RoundedRectangle(cornerRadius: 14).fill(.black.opacity(0.55))
+                                Text("+\(extra)").font(.system(size: 20, weight: .bold)).foregroundStyle(.white)
+                            }
+                        }
                         // a video of his: how long it is; on its way: how far it has got, over it
                         .overlay(alignment: .bottomTrailing) {
                             if let seconds = p.seconds {
