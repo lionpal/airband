@@ -34,7 +34,7 @@ struct ConnectionPage: View {
                     copied = true
                 }
             } footer: {
-                Text("Recent connection, audio, and CarPlay events (last \(AppLog.limit) lines), with times. None of your messages are in it, and it stays on this \(DeviceKind.here.word).")
+                Text("Copies the connection record and up to \(AppLog.limit) recent app events, including audio and CarPlay. Your messages are left out.")
             }
         }
         #if os(macOS)

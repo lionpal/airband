@@ -66,7 +66,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     static func completed(_ success: Bool, _ error: Error?) {
         if !success, let error {
             NSLog("airband: CarPlay template: \(error.localizedDescription)")
-            AppLog.add("car", "template error: \(error.localizedDescription)")
+            AppLog.add("car", "template error=\((error as NSError).code)")
         }
     }
     /// The voice screen is over the lists (iOS 27 on), not in their place.

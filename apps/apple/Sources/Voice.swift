@@ -317,7 +317,7 @@ final class Voice: NSObject, @unchecked Sendable {
             try session.setActive(true)
         } catch {
             NSLog("airband: audio session \(mode): \(error.localizedDescription)")
-            AppLog.add("audio", "set \(mode) error=\((error as NSError).code) \(error.localizedDescription) \(route)")
+            AppLog.add("audio", "set \(mode) error=\((error as NSError).code) \(route)")
             if case .listening = mode { failed("the audio could not be set to record (\((error as NSError).code)), \(route)") }
             return false
         }

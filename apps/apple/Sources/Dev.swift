@@ -55,14 +55,13 @@ enum AppLog {
     }()
 
     static func add(_ category: String, _ message: String) {
-        let now = Date()
         lock.lock()
-        let line = "\(formatter.string(from: now)) [\(category)] \(message)"
+        defer { lock.unlock() }
+        let line = "\(formatter.string(from: Date())) [\(category)] \(message)"
         entries.append(line)
         if entries.count > limit {
             entries.removeFirst(entries.count - limit)
         }
-        lock.unlock()
     }
 
     static func recent() -> [String] {
