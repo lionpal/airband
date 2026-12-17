@@ -448,10 +448,11 @@ struct Mine: View, Equatable {
             // One upright picture (a screenshot) stands to the left of his words, so it costs no height of its
             // own. Anything else he attached sits over his words, its left edge on theirs.
             let beside = m.pictures.count == 1 && m.pictures[0].height > m.pictures[0].width
+            let many = m.pictures.count > 3
             HStack(alignment: .top, spacing: 8) {
             if beside { PictureStrip(m: m, height: 104, still: true).accessibilityIdentifier("picture") }
-            VStack(alignment: .leading, spacing: 6) {
-            if !m.pictures.isEmpty, !beside { PictureStrip(m: m, height: 120, still: true).accessibilityIdentifier("picture") }
+            VStack(alignment: many ? .trailing : .leading, spacing: 6) {
+            if !m.pictures.isEmpty, !beside { PictureStrip(m: m, height: 120, still: !many).accessibilityIdentifier("picture") }
             if !m.files.isEmpty { SentFiles(files: m.files) }
             VStack(alignment: .trailing, spacing: 4) {
                 Text(whole ? wholeText : m.text).font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.ground)
@@ -553,8 +554,11 @@ struct Unsent: View {
         VStack(alignment: .trailing, spacing: 5) {
             // what he sent with it, as the phone has it
             if !o.pictures.isEmpty {
-                HStack(spacing: 6) {
+                let row = HStack(spacing: 6) {
                     ForEach(o.pictures, id: \.id) { p in UnsentPicture(path: p.onPhone) }
+                }
+                Group {
+                    if o.pictures.count > 3 { ScrollView(.horizontal, showsIndicators: false) { row } } else { row }
                 }
                 .opacity(o.notDelivered == nil ? 1 : 0.6)
                 .accessibilityElement(children: .ignore).accessibilityLabel(o.pictures.count == 1 ? "Picture" : "\(o.pictures.count) pictures")
