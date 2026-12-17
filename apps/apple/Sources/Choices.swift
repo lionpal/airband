@@ -240,7 +240,7 @@ extension ChoiceJob {
     }
     var headline: String {
         switch self {
-        case .reads: return "This model summarizes messages and picks the recipient when you leave it on Auto."
+        case .reads: return "Summaries and Auto routing."
         case .ears: return "Talk to your agents."
         case .voice: return "Your agents talk back."
         }
@@ -274,7 +274,6 @@ struct ChoicePicker: View {
     let mode: ChoiceMode
     @State private var open: String?
     @State private var asking: Choice?
-    @State private var keysOnly = false
     @State private var more = false
     @State private var wrong: String?
 
@@ -282,34 +281,96 @@ struct ChoicePicker: View {
     /// The computers that said no to what writes his summaries, each with why.
     private var refused: [DeskReachLine] { model.view.intents.first { $0.kind == .reads }?.computers ?? [] }
 
+    private enum Row: Identifiable {
+        case single(Choice)
+        case paired(title: String, account: Choice, apiKey: Choice)
+
+        var id: String {
+            switch self {
+            case .single(let c): return c.id
+            case .paired(_, let account, _): return account.id
+            }
+        }
+    }
+
+    private static func baseTitle(_ title: String) -> String {
+        let suffix = ", with an api key"
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.lowercased().hasSuffix(suffix) {
+            return String(trimmed.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return trimmed
+    }
+
+    private static func accountLabel(_ line: String) -> String {
+        let stripped = line
+            .replacingOccurrences(of: "Uses your ", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: " login", with: " account", options: .caseInsensitive)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return stripped.isEmpty ? "Logged-in account" : stripped
+    }
+
+    /// For Summaries & routing, merge a model's logged-in account option and its API-key option into one card.
+    private var rows: [Row] {
+        guard job == .reads else {
+            return all.filter { more || !$0.more || $0.chosen }.map(Row.single)
+        }
+        var consumed: Set<String> = []
+        var out: [Row] = []
+        for c in all {
+            guard !consumed.contains(c.id) else { continue }
+            let base = Self.baseTitle(c.title)
+            let key = base.lowercased()
+            let mate = all.first { $0.id != c.id && !consumed.contains($0.id) && $0.key != c.key && Self.baseTitle($0.title).lowercased() == key }
+            if let mate {
+                consumed.insert(c.id)
+                consumed.insert(mate.id)
+                let (account, apiKey) = c.key ? (mate, c) : (c, mate)
+                if more || !account.more || !apiKey.more || account.chosen || apiKey.chosen {
+                    out.append(.paired(title: base, account: account, apiKey: apiKey))
+                }
+            } else if more || !c.more || c.chosen {
+                consumed.insert(c.id)
+                out.append(.single(c))
+            }
+        }
+        return out
+    }
+
     var body: some View {
         VStack(spacing: 10) {
-            if job == .reads && all.contains(where: { $0.key }) {
-                Picker("Show models", selection: $keysOnly) {
-                    Text("Models").tag(false)
-                    Text("API key").tag(true)
+            ForEach(rows) { entry in
+                switch entry {
+                case .single(let c):
+                    ChoiceCard(title: c.title, subtitle: c.line, chosen: c.chosen, open: open == c.id || c.isWorking, tag: c.backup ? "Backup" : nil, licenseUrl: c.licenseUrl) {
+                        tapped(c)
+                    } extra: {
+                        extra(c)
+                    }
+                    // Settings: which one hears him while the listening model gets ready, picked from the same list
+                    .modifier(BackupMenu(choice: c, shown: mode == .settings) { id in
+                        wrong = nil
+                        model.chooseBackup(job, id) { wrong = $0 }
+                    })
+                    .id(c.id)
+                case .paired(let title, let account, let apiKey):
+                    let active = apiKey.chosen ? apiKey : account
+                    let isChosen = account.chosen || apiKey.chosen
+                    let isOpen = open == account.id || open == apiKey.id || account.isWorking || apiKey.isWorking
+                    let subtitle = apiKey.chosen
+                        ? (apiKey.hasKey ? "API key" : "API key · needs key")
+                        : (account.chosen ? Self.accountLabel(account.line) : "\(Self.accountLabel(account.line)) or API key")
+                    ChoiceCard(title: title, subtitle: subtitle, chosen: isChosen, open: isOpen, licenseUrl: account.licenseUrl ?? apiKey.licenseUrl) {
+                        if !isChosen {
+                            open = isOpen ? nil : account.id
+                        }
+                    } extra: {
+                        pairedExtra(account: account, apiKey: apiKey, active: active)
+                    }
+                    .id(account.id)
                 }
-                .pickerStyle(.segmented)
-                .onChange(of: keysOnly) { _, _ in open = nil; wrong = nil }
-                Text("Have monthly API credits? Using an API key can speed up summaries and routing.")
-                    .font(.footnote).foregroundStyle(Palette.soft)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            ForEach(all.filter { keysOnly ? $0.key : more || !$0.more || $0.chosen }, id: \.id) { c in
-                ChoiceCard(title: c.title, subtitle: c.line, chosen: c.chosen, open: open == c.id || c.isWorking, tag: c.backup ? "Backup" : nil, licenseUrl: c.licenseUrl) {
-                    tapped(c)
-                } extra: {
-                    extra(c)
-                }
-                // Settings: which one hears him while the listening model gets ready, picked from the same list
-                .modifier(BackupMenu(choice: c, shown: mode == .settings) { id in
-                    wrong = nil
-                    model.chooseBackup(job, id) { wrong = $0 }
-                })
-                .id(c.id)
-            }
-            if !keysOnly { MoreServices(shown: $more) }
+            MoreServices(shown: $more)
             ContactRow(note: model.jobs.first { $0.job == job }?.contact)
             if let wrong { Text(wrong).font(.system(size: 13)).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading) }
         }
@@ -367,6 +428,68 @@ struct ChoicePicker: View {
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.dim, lineWidth: 1))
             }
             .buttonStyle(.plain)
+        }
+    }
+
+    @ViewBuilder private func pairedOption(title: String, subtitle: String, selected: Bool, tap: @escaping () -> Void) -> some View {
+        Button(action: tap) {
+            HStack(spacing: 10) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 18))
+                    .foregroundStyle(selected ? Palette.ink : Palette.dim)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.ink)
+                    Text(subtitle).font(.system(size: 13)).foregroundStyle(Palette.soft)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .background(selected ? Palette.raised : Palette.field, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? Palette.ink.opacity(0.6) : Color.clear, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder private func pairedExtra(account: Choice, apiKey: Choice, active: Choice) -> some View {
+        let keySelected = open == apiKey.id || (apiKey.chosen && open != account.id)
+        let accountSelected = !keySelected && (account.chosen || open == account.id)
+        VStack(alignment: .leading, spacing: 8) {
+            pairedOption(
+                title: Self.accountLabel(account.line),
+                subtitle: "A bit slower \u{b7} stops if out of usage",
+                selected: accountSelected
+            ) {
+                open = account.id
+                if !account.chosen { choose(account) }
+            }
+            pairedOption(
+                title: "API key",
+                subtitle: "Much faster \u{b7} use free monthly credits here",
+                selected: keySelected
+            ) {
+                open = apiKey.id
+            }
+            if open == apiKey.id || (apiKey.chosen && !apiKey.hasKey) {
+                ServiceEntry(choice: apiKey) { key, settings, done in choose(apiKey, key: key, settings: settings, done: done) }
+            } else if apiKey.chosen && apiKey.hasKey {
+                HStack {
+                    Text("Uses saved key").font(.system(size: 13)).foregroundStyle(Palette.soft)
+                    Spacer()
+                    Button("Change key") { open = apiKey.id }.font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.ink).buttonStyle(.plain)
+                }
+            }
+            if active.chosen {
+                if case .failed(let why) = active.state { Text(why).font(.system(size: 13)).foregroundStyle(.red) }
+                if case .notReady(let why) = active.state { Text(why).font(.system(size: 13)).foregroundStyle(.red) }
+                if let action = active.action {
+                    Button(action) { choose(active) }.font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.ink).buttonStyle(.plain)
+                }
+                ForEach(refused, id: \.computer) { line in
+                    if case .refused(let reason) = line.state { Text("\(line.name): \(reason)").font(.system(size: 13)).foregroundStyle(.red) }
+                }
+            }
         }
     }
 
