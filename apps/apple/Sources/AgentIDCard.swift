@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// An agent as a card, like an ID badge (docs/design/ux.md, Agent cards): the same in the agents list, at the top
-/// of its chat and on the Agents page. Whole: its picture, name and what it is for; what it is working on and did
-/// lately; its computer, when it runs, its team and its state. A helper under its lead is the same card in one
-/// row, so a lead with many helpers stays short.
+/// An agent as a card, like an ID badge (docs/design/ux.md, Agent cards): compact in the agents list and under
+/// its lead, whole at the top of its chat and on the Agents page. Whole: its picture, name and what it is for;
+/// what it is working on and did lately; its computer, when it runs, its team and its state. Compact (`.helper`):
+/// one tight row so a list of many agents stays short.
 struct AgentIDCard: View {
     enum Size { case whole, helper }
 
@@ -15,6 +15,8 @@ struct AgentIDCard: View {
     let state: (words: String, colour: Color)
     var size: Size = .whole
     var horizontalInset: CGFloat = 12
+    /// Extra room kept at the trailing edge of a compact card for overlaid controls (pin, checkmark).
+    var trailingReserve: CGFloat = 0
     var sessionWorkers: Int = 0
     /// What it is doing right now, as the agents list says it in green: only while it works, never its last event.
     var doing: String? = nil
@@ -71,19 +73,21 @@ struct AgentIDCard: View {
     }
 
     private var helper: some View {
-        HStack(spacing: 12) {
-            picture(36)
+        HStack(spacing: 10) {
+            picture(34)
             VStack(alignment: .leading, spacing: 2) {
-                Text(card.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true)
-                if let line = card.purpose ?? card.workingOn ?? card.lately {
-                    Text(line).font(.footnote).foregroundStyle(Palette.soft).fixedSize(horizontal: false, vertical: true)
+                Text(card.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
+                if let now = doing, !now.isEmpty {
+                    Text(now).font(.footnote).foregroundStyle(Palette.signal.opacity(0.9)).lineLimit(1)
+                } else if let line = card.purpose ?? card.workingOn ?? card.lately {
+                    Text(line).font(.footnote).foregroundStyle(Palette.soft).lineLimit(1)
                 }
             }
             .layoutPriority(1)
             Spacer(minLength: 6)
             status.font(.caption)
         }
-        .padding(.vertical, 10).padding(.horizontal, horizontalInset)
+        .padding(.vertical, 8).padding(.leading, horizontalInset).padding(.trailing, horizontalInset + trailingReserve)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Palette.card, in: RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Palette.raised, lineWidth: 1))
@@ -128,8 +132,8 @@ struct AgentIDCard: View {
 
 extension AgentIDCard {
     /// A listed agent's card, with its state from the chat.
-    init(member: DeskMember, colour: UInt8?, size: Size = .whole) {
-        self.init(card: member.agentCard, colour: colour, state: Self.state(member.state), size: size, sessionWorkers: Int(member.subagents),
+    init(member: DeskMember, colour: UInt8?, size: Size = .whole, trailingReserve: CGFloat = 0) {
+        self.init(card: member.agentCard, colour: colour, state: Self.state(member.state), size: size, trailingReserve: trailingReserve, sessionWorkers: Int(member.subagents),
                   doing: member.state == .working ? member.takingOverLine ?? member.doing : nil)
     }
 

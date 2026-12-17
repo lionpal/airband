@@ -95,32 +95,35 @@ struct AgentsMenu: View {
     }
 
     private func workerRow(_ w: DeskReport, colour: UInt8?) -> some View {
-        Button {
-            model.look(agent: model.only == w.id ? nil : w.id)
+        let on = model.only == w.id
+        return Button {
+            model.look(agent: on ? nil : w.id)
             closeList()
         } label: {
-            AgentIDCard(card: w.agentCard, colour: colour, state: AgentIDCard.state(w.state), size: .helper)
-                .overlay(alignment: .trailing) { if model.only == w.id { Selected() } }
+            AgentIDCard(card: w.agentCard, colour: colour, state: AgentIDCard.state(w.state), size: .helper, trailingReserve: on ? 24 : 0)
+                .overlay(alignment: .trailing) { if on { Selected() } }
         }
         .buttonStyle(.plain)
         .padding(.leading, 22 + CGFloat(max(Int(w.depth), 1)) * 20).padding(.vertical, 3)
-        .accessibilityAddTraits(model.only == w.id ? .isSelected : [])
+        .accessibilityAddTraits(on ? .isSelected : [])
         .id(MenuRow.agent(w.id))
     }
 
-    /// An agent defined in memory, as its card: no dot beside it, its state is on the card.
+    /// An agent defined in memory, as a compact card row in the agents list; the full card opens in its chat and on
+    /// the Agents page.
     private func namedCard(_ agent: DeskMember, colour: UInt8?) -> some View {
-        Button {
-            model.look(agent: model.only == agent.id ? nil : agent.id)
+        let on = model.only == agent.id
+        return Button {
+            model.look(agent: on ? nil : agent.id)
             closeList()
         } label: {
-            AgentIDCard(member: agent, colour: colour)
-                .overlay(alignment: .trailing) { if model.only == agent.id { Selected() } }
+            AgentIDCard(member: agent, colour: colour, size: .helper, trailingReserve: on ? 50 : 30)
+                .overlay(alignment: .trailing) { if on { Selected().padding(.trailing, 24) } }
         }
         .buttonStyle(.plain)
-        .overlay(alignment: .topTrailing) { PinToggle(agent: agent).padding(6) }
-        .padding(.leading, 22).padding(.vertical, 4)
-        .accessibilityAddTraits(model.only == agent.id ? .isSelected : [])
+        .overlay(alignment: .trailing) { PinToggle(agent: agent).padding(.trailing, 6) }
+        .padding(.leading, 22).padding(.vertical, 3)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     /// An agent's task list. Development only: `-airband.devTasks YES` gives the first agent a list, for a screenshot.
