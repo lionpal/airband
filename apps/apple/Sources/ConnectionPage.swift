@@ -28,12 +28,13 @@ struct ConnectionPage: View {
                 }
             }
             Section {
-                Button(copied ? "Copied" : "Copy the connection record") {
+                Button(copied ? "Copied" : "Copy logs") {
                     UIPasteboard.general.string = model.diagnostics()
+                    model.putPasteAside()
                     copied = true
                 }
             } footer: {
-                Text("Failed requests and sends, with times. None of your messages are in it, and it stays on this \(DeviceKind.here.word).")
+                Text("Recent connection, audio, and CarPlay events (last \(AppLog.limit) lines), with times. None of your messages are in it, and it stays on this \(DeviceKind.here.word).")
             }
         }
         #if os(macOS)

@@ -13,6 +13,7 @@ struct SetupView: View {
     @State private var opened = false
     /// The computer he tapped the ✕ of, while he confirms.
     @State private var forgetting: DeskComputer?
+    @State private var copiedLogs = false
 
     /// The job whose page was asked for at launch, in development only.
     private var devJob: ChoiceJob? { model.jobs.first { $0.job.title == devPage }?.job }
@@ -94,6 +95,11 @@ struct SetupView: View {
                 if model.paired && !model.view.demo {
                     Section {
                         NavigationLink("Connection") { ConnectionPage().environmentObject(model) }
+                        Button(copiedLogs ? "Copied logs" : "Copy logs") {
+                            UIPasteboard.general.string = model.diagnostics()
+                            model.putPasteAside()
+                            copiedLogs = true
+                        }
                         if push.denied {
                             Button("Turn on notifications") { SystemSettings.open(.notifications) }
                         }

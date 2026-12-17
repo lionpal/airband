@@ -64,6 +64,7 @@ final class Voice: NSObject, @unchecked Sendable {
             carRequest.cancel()
             carConnected = newValue
             carVoiceVisible = false
+            AppLog.add("car", "inCar=\(newValue)")
             // Queue cleanup before a new start can observe the new connection.
             #if os(iOS)
             audio.async {
@@ -102,6 +103,7 @@ final class Voice: NSObject, @unchecked Sendable {
             carRequest.cancel()
         }
         carVoiceVisible = shown
+        AppLog.add("car", "voiceVisible=\(shown)")
         recLock.broadcast()
         recLock.unlock()
     }
@@ -261,6 +263,7 @@ final class Voice: NSObject, @unchecked Sendable {
                     try session.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers])
                 }
                 try session.setActive(true)
+                AppLog.add("audio", "set speaking (car) \(route)")
                 return true
             case .listening where car:
                 let options: AVAudioSession.CategoryOptions = [.allowBluetoothHFP, .defaultToSpeaker]
@@ -268,6 +271,7 @@ final class Voice: NSObject, @unchecked Sendable {
                     try session.setCategory(.playAndRecord, mode: .default, options: options)
                 }
                 try session.setActive(true)
+                AppLog.add("audio", "set listening (car) choice=\(micChoice.rawValue) \(route)")
                 return true
             case .idle where pausedOthers:
                 // His music was paused for him to talk: once the closing beep has sounded, the audio is let go
@@ -313,6 +317,7 @@ final class Voice: NSObject, @unchecked Sendable {
             try session.setActive(true)
         } catch {
             NSLog("airband: audio session \(mode): \(error.localizedDescription)")
+            AppLog.add("audio", "set \(mode) error=\((error as NSError).code) \(error.localizedDescription) \(route)")
             if case .listening = mode { failed("the audio could not be set to record (\((error as NSError).code)), \(route)") }
             return false
         }
@@ -426,7 +431,9 @@ final class Voice: NSObject, @unchecked Sendable {
     private var playingOn: [String] = []
 
     @objc private func routeChanged(_ note: Notification) {
+        let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt ?? 0
         audio.async {
+            AppLog.add("audio", "routeChanged reason=\(reason) car=\(self.car) rec=\(self.isRecording) play=\(self.playing) \(self.route)")
             _ = self.inputStillRouted()
             self.showInput()
             guard self.playing, self.outputs != self.playingOn else { return }
@@ -452,6 +459,7 @@ final class Voice: NSObject, @unchecked Sendable {
         guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt, let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         switch type {
         case .began:
+            AppLog.add("audio", "interruption began")
             cancelMicStart()
             // a phone call or Siri took the audio: the microphone stops capturing, and what it caught stays for
             // the core to read, so his words up to here are kept; what was playing stops
@@ -462,6 +470,7 @@ final class Voice: NSObject, @unchecked Sendable {
                 self.halt()
             }
         case .ended:
+            AppLog.add("audio", "interruption ended")
             // when it ends, take our place back
             audio.async {
                 self.interruption = false
@@ -486,6 +495,7 @@ final class Voice: NSObject, @unchecked Sendable {
     /// Lose no part of a sentence silently. The tower can offer it again in full.
     private func playbackFailed(_ why: String) {
         guard let narration, !narration.ended else { return }
+        AppLog.add("audio", "playbackFailed: \(why) \(route)")
         narration.end(why)
         stopPlayback()
         playEngine.stop()
@@ -590,6 +600,7 @@ final class Voice: NSObject, @unchecked Sendable {
         stretches = [(wall: now, clip: 0, rate: 1)]
         queuedUntil = now.addingTimeInterval(clipQueued)
         buffering = false
+        AppLog.add("audio", String(format: "play flush buffered=%.2fs car=%@", clipQueued, car ? "true" : "false"))
         player.play()
     }
 
@@ -790,6 +801,7 @@ final class Voice: NSObject, @unchecked Sendable {
 
     private func failed(_ why: String) {
         NSLog("airband: the microphone did not start: \(why)")
+        AppLog.add("mic", "failed: \(why)")
         recLock.lock(); lastFailure = (why, Date()); recLock.unlock()
     }
 

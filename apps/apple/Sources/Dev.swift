@@ -39,3 +39,35 @@ enum Timings {
         mark("exec \(Int64(began.tv_sec) * 1000 + Int64(began.tv_usec) / 1000)")
     }
 }
+
+/// Small in-memory ring buffer of recent app, audio, and CarPlay events (no message text or secrets),
+/// included when copying logs from Settings or Connection.
+enum AppLog {
+    static let limit = 100
+    private static let lock = NSLock()
+    private static var entries: [String] = []
+    private static let formatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(secondsFromGMT: 0)
+        f.dateFormat = "HH:mm:ss.SSS'Z'"
+        return f
+    }()
+
+    static func add(_ category: String, _ message: String) {
+        let now = Date()
+        lock.lock()
+        let line = "\(formatter.string(from: now)) [\(category)] \(message)"
+        entries.append(line)
+        if entries.count > limit {
+            entries.removeFirst(entries.count - limit)
+        }
+        lock.unlock()
+    }
+
+    static func recent() -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries
+    }
+}

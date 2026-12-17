@@ -237,8 +237,13 @@ extension RadioModel {
     /// Let go of a message that was not sent. Its words come back, for a screen that puts them back where he
     /// types; Delete drops them.
     @discardableResult func discardUnsent(_ o: DeskOutgoing) -> String? { desk.discardUnsent(id: o.id) }
-    /// The record of failed requests, for him to copy. Made here and sent nowhere.
-    func diagnostics() -> String { desk.diagnostics(notices: Together.folder) }
+    /// The record of failed requests and recent app/audio/CarPlay events, for him to copy. Made here and sent nowhere.
+    func diagnostics() -> String {
+        let base = desk.diagnostics(notices: Together.folder)
+        let lines = AppLog.recent()
+        guard !lines.isEmpty else { return base }
+        return "\(base)\n\n--- Recent app logs (last \(lines.count)) ---\n\(lines.joined(separator: "\n"))"
+    }
 
     /// Send now and Take back act on the same queue. Refresh before releasing the buttons
     /// when the computer's feed arrived ahead of its reply.

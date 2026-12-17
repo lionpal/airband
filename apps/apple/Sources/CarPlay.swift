@@ -64,7 +64,10 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private var presentation = CarVoicePresentation()
     private var permissionAlert: CPAlertTemplate?
     static func completed(_ success: Bool, _ error: Error?) {
-        if !success, let error { NSLog("airband: CarPlay template: \(error.localizedDescription)") }
+        if !success, let error {
+            NSLog("airband: CarPlay template: \(error.localizedDescription)")
+            AppLog.add("car", "template error: \(error.localizedDescription)")
+        }
     }
     /// The voice screen is over the lists (iOS 27 on), not in their place.
     private var overlaid = false
@@ -93,6 +96,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     func templateApplicationScene(_ scene: CPTemplateApplicationScene, didConnect controller: CPInterfaceController) {
         car = controller
         controller.delegate = self
+        AppLog.add("car", "didConnect")
         model.voice.inCar = true
         // in the car he is told by voice that his words went, before anything else is read to him
         model.desk.setInCar(car: true)
@@ -123,6 +127,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     func templateApplicationScene(_ scene: CPTemplateApplicationScene, didDisconnectInterfaceController controller: CPInterfaceController) {
         guard car === controller else { return }
+        AppLog.add("car", "didDisconnect")
         watching.removeAll()
         if started { model.applyCalling(false) }
         started = false
