@@ -1,5 +1,5 @@
 // What his agents say and do as it comes in, on a frosted panel slid up over everything from the line that says
-// who is at work. The core keeps its lines (`DeskView.live`, the last 100) as updates arrive.
+// who is at work. The core keeps its lines (`DeskView.live`, up to 100 for the selected chat) as updates arrive.
 import SwiftUI
 
 struct LivePanel: View {
@@ -41,7 +41,14 @@ struct LivePanel: View {
     private var panel: some View {
         VStack(spacing: 0) {
             top
-            lines
+            if items.isEmpty {
+                Text(model.view.working.isEmpty ? "No recent activity" : "Waiting for a progress update…")
+                    .font(.subheadline).foregroundStyle(Palette.soft)
+                    .multilineTextAlignment(.center).padding()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                lines
+            }
         }
         #if DEBUG
         .task { if Dev.flag("devLiveFlood") { await fill() } }

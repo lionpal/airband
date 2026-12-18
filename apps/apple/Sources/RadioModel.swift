@@ -370,7 +370,7 @@ import AppKit
         desk.address(agent: agent, re: re)
         refresh()
     }
-    /// Open or close the live panel: the core keeps what it shows only while it is open.
+    /// Open or close the live panel: the core collects steps even while it is closed.
     func showLive(_ open: Bool) {
         desk.showLive(open: open)
         refresh()

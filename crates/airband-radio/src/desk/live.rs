@@ -2,9 +2,7 @@
 use super::*;
 use std::collections::VecDeque;
 
-/// How many of the latest lines the live panel keeps. Enough to scroll back through several minutes of a few
-/// agents at work; few enough that it is a few kilobytes, and drawing all of it again on each change is cheap.
-/// The oldest goes as each new one comes.
+/// Keep this many lines per agent. Show at most this many for the chat, team or whole feed.
 pub(crate) const LIVE_MOST: usize = 100;
 /// The most characters of one line that are kept: the panel shows up to eight lines of each, and its whole is in its
 /// chat.
@@ -55,8 +53,8 @@ struct Line {
 /// The live panel's recent lines ([`Desk::show_live`]).
 #[derive(Debug, Default)]
 pub(crate) struct Live {
-    /// The lines, oldest first, each with its number.
-    lines: VecDeque<(u64, Line)>,
+    /// Each agent keeps its own history. Line numbers give the order across all computers.
+    lines: HashMap<String, VecDeque<(u64, Line)>>,
     /// The number the next line gets.
     next: u64,
     /// What each agent was last seen doing, by id: the same again is not a new line.
@@ -88,12 +86,17 @@ impl Live {
 
     /// The lines as the panel shows them, oldest first, each in its team's colour now.
     /// The lines for where he is looking: every agent's on everyone's chat, a team's in its room, one agent's
-    /// in its chat. A filter over at most [`LIVE_MOST`] kept lines, so changing where he looks costs nothing.
+    /// in its chat. Take the latest lines after choosing whose history to show.
     pub(crate) fn shown(&self, state: &State, room: Option<&str>, agent: Option<&str>) -> Vec<LiveItem> {
-        let visible: HashSet<&str> = state.computers.iter().flat_map(|c| &c.agents).filter(|a| !a.archived && !a.hidden).map(|a| a.id.as_str()).collect();
-        self.lines
-            .iter()
-            .filter(|(_, l)| visible.contains(l.agent.as_str()) && agent.is_none_or(|a| l.agent == a) && room.is_none_or(|r| l.room == r))
+        let mut lines: Vec<_> = state.everyone().into_iter()
+            .filter(|a| !a.archived && !a.hidden && agent.is_none_or(|id| a.id == id))
+            .filter_map(|a| self.lines.get(&a.id))
+            .flatten()
+            .filter(|(_, l)| room.is_none_or(|r| l.room == r))
+            .collect();
+        lines.sort_unstable_by_key(|(n, _)| *n);
+        let skip = lines.len().saturating_sub(LIVE_MOST);
+        lines.into_iter().skip(skip)
             .map(|(n, l)| LiveItem { id: n.to_string(), agent: l.agent.clone(), callsign: l.callsign.clone(), badge: l.badge.clone(), colour: state.colour(&l.room), kind: l.kind, text: l.text.clone(), at: l.at })
             .collect()
     }
@@ -101,7 +104,12 @@ impl Live {
     /// Each agent at work whose step has changed since it was last seen gives a line.
     fn doings(&mut self, state: &State, now: u64) {
         let mut current = HashSet::new();
-        for a in state.everyone().into_iter().filter(|a| !a.archived && !a.hidden && a.state == AgentState::Working) {
+        let mut listed = HashSet::new();
+        for a in state.everyone().into_iter().filter(|a| !a.archived && !a.hidden) {
+            listed.insert(a.id.as_str());
+            if a.state != AgentState::Working {
+                continue;
+            }
             let Some(doing) = a.doing.as_ref().filter(|d| !d.trim().is_empty()) else { continue };
             current.insert(a.id.as_str());
             if self.doing.get(&a.id) == Some(doing) {
@@ -110,22 +118,24 @@ impl Live {
             self.doing.insert(a.id.clone(), doing.clone());
             self.push(Line { agent: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone(), room: a.room.clone(), kind: LiveKind::Doing, text: airband_core::prose::clip(doing, LINE_MOST), at: now });
         }
+        self.lines.retain(|id, _| listed.contains(id.as_str()));
         self.doing.retain(|id, _| current.contains(id.as_str()));
     }
 
     /// One more line at the end, and the oldest gone past [`LIVE_MOST`]. A step an agent is still on is one line
     /// however many times it is seen.
     fn push(&mut self, line: Line) {
-        self.lines.push_back((self.next, line));
-        self.next += 1;
-        while self.lines.len() > LIVE_MOST {
-            self.lines.pop_front();
+        let lines = self.lines.entry(line.agent.clone()).or_default();
+        if lines.len() == LIVE_MOST {
+            lines.pop_front();
         }
+        lines.push_back((self.next, line));
+        self.next += 1;
     }
 
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.lines.len()
+        self.lines.values().map(VecDeque::len).sum()
     }
 }
 

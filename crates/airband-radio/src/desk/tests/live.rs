@@ -103,3 +103,35 @@ fn the_panel_keeps_steps_received_before_opening_and_between_visits() {
     assert_eq!(next.len(), 3);
     assert_eq!(next[2].text, "finished checking");
 }
+
+#[test]
+fn a_busy_computer_cannot_push_another_agents_steps_out_of_its_chat() {
+    let mut state = two();
+    let mut live = Live::default();
+    let room = state.computers[0].agents[0].room.clone();
+    state.computers[0].agents[0].doing = Some("building".into());
+    live.take(&state, 1);
+    let first = live.shown(&state, None, None);
+    assert_eq!(first.len(), 1);
+    // The other computer sends several panels' worth while the first agent stays on one step.
+    for n in 0..3 * LIVE_MOST {
+        state.computers[1].agents[0].doing = Some(format!("step {n}"));
+        live.take(&state, 2 + n as u64);
+    }
+    assert_eq!(live.shown(&state, None, Some("shop two")), first);
+    assert_eq!(live.shown(&state, Some(&room), None), first);
+    assert_eq!(live.len(), LIVE_MOST + 1);
+    let all = live.shown(&state, None, None);
+    assert_eq!(all.len(), LIVE_MOST);
+    assert!(all.iter().all(|i| i.agent == "ff one"));
+
+    state.computers[0].agents[0].doing = Some("testing".into());
+    live.take(&state, 500);
+    let mixed = live.shown(&state, None, None);
+    assert_eq!(mixed[..LIVE_MOST - 1], all[1..]);
+    assert_eq!(mixed.last().unwrap().text, "testing");
+    state.computers[0].agents[0].hidden = true;
+    live.take(&state, 501);
+    assert!(live.shown(&state, None, Some("shop two")).is_empty());
+    assert_eq!(live.shown(&state, None, None), all);
+}
