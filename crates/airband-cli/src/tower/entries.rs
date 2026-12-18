@@ -48,12 +48,10 @@ pub(super) struct Entry {
     pub(super) kind: Option<Kind>,
     /// The short version, once it has been made.
     pub(super) short: Option<String>,
-    /// The short version is cut down from the message: there is more of it to read. Set by whoever made the
-    /// short version, from what it knows (the model's own verdict, or a cut it made), never by comparing words.
+    /// The short version leaves more to read in the original, including formatting.
     #[serde(default)]
     pub(super) more: bool,
-    /// The model that read it chose to give him all of it as written rather than a summary (`Judged::whole`):
-    /// his phone opens it whole.
+    /// The tower chose the original for the chat, so the phone opens it whole.
     #[serde(default)]
     pub(super) whole: bool,
     pub(super) full: String,

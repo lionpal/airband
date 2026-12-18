@@ -384,9 +384,8 @@ pub struct Message {
     /// `thread/{id}` has whole, and the agent here it is about. New within `airband.radio/9`.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::radio::tolerant::or_none")]
     pub peer: Option<PeerLine>,
-    /// The model that read it chose to give him all of it as the agent wrote it, rather than a summary: a
-    /// client shows it whole from the start (`full` form has it as written). Never true of a line no model
-    /// read. New within `airband.radio/9`.
+    /// The tower chose the original for the chat. The client opens the full message
+    /// from the start when there is more than its plain line. New within `airband.radio/9`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whole: bool,
     /// A request for leave that is no longer waiting on him: how it ended, typed. The line offers no answer

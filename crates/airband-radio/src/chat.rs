@@ -24,8 +24,8 @@ pub enum Fold {
 impl Fold {
     /// How a line starts. A message between agents is for him to follow in passing: folded. A question still
     /// waiting on him is open; one settled (answered, let go, a request for leave that is over) folds. A note
-    /// on the way is folded. One the model that read it chose to give him whole, rather than a summary, is
-    /// open. Everything else starts as its line, as it always did.
+    /// on the way is folded. A message the tower chose to show whole starts open.
+    /// Everything else starts as its line.
     pub(crate) fn of(peer: bool, needs_you: bool, open: bool, fyi: bool, whole: bool) -> Fold {
         match () {
             _ if peer => Fold::Folded,

@@ -71,7 +71,7 @@ pub(super) fn listed<T>(n: Option<usize>, list: &[T]) -> Option<&T> {
 
 /// What the judge decided about one message.
 pub(super) struct Judged {
-    /// `say` is cut down from the message, so there is more to read: the model's verdict.
+    /// The short line leaves out words or formatting available in the original.
     pub(crate) cut: bool,
     pub(crate) kind: Kind,
     pub(crate) say: String,
@@ -83,8 +83,7 @@ pub(super) struct Judged {
     pub(crate) read: Option<String>,
     /// It stopped only to wait for work of its own that is still running: it is still at work.
     pub(crate) background: bool,
-    /// The model that read it chose to give him all of it as the agent wrote it, and no summary: its verdict,
-    /// and never true of a message no model read.
+    /// Show the original from the start. Never true of a message no model read.
     pub(crate) whole: bool,
     /// The agent says it will take this answer only from him in its own session, and not from a message that
     /// reaches it another way: an answer sent from a radio to an agent the tower does not run would not count.
@@ -355,17 +354,18 @@ fn asked_block(asked: &str, answers: bool) -> String {
 /// The model's answer, as what he is shown.
 fn judged(item: &Item, o: Answer) -> Judged {
     let judged = o.kind.kind();
-    // His agent's own words beat a rewording of them, when the model that read the message says they
-    // are already short and plain enough to show as they are. That is its verdict, never a guess made
-    // here from the look of the text. Anything longer is cut down, because a card he has to read
-    // through is the thing this exists to spare him.
-    let say = if o.as_written { spoken(&item.full) } else { spoken(&o.say) };
+    // A summary that takes more characters than the original saves him nothing.
+    // Count characters so a short reply in any language gets the same treatment.
+    let summary = spoken(&o.say);
+    let whole = o.as_written || summary.chars().count() > item.full.trim().chars().count();
+    let say = if whole { spoken(&item.full) } else { summary };
+    let cut = !whole || !airband_core::prose::plain_is_whole(&item.full);
     // Only the original asker can report a result to him after hearing back. Neither end of
     // the exchange can put a question to him this way, whatever the model made of it.
     if let Some(peer) = item.peer {
         let result = peer == PeerTurn::AfterReply && item.asked.is_some() && judged == Kind::Report && !o.background;
         let kind = if result { Kind::Report } else { Kind::Fyi };
-        return Judged { kind, say, cut: !o.as_written || !airband_core::prose::plain_is_whole(&item.full), options: Vec::new(), recommended: None, read: None, background: false, own_session: false, whole: o.as_written };
+        return Judged { kind, say, cut, options: Vec::new(), recommended: None, read: None, background: false, own_session: false, whole };
     }
     // a harness that knows its agent is blocked outranks the judge
     let kind = item.kind.unwrap_or(judged);
@@ -378,10 +378,8 @@ fn judged(item: &Item, o: Answer) -> Judged {
     let recommended = o.recommended.and_then(|r| kept.iter().position(|(at, _)| *at == r as usize)).and_then(|i| u32::try_from(i).ok());
     let options = kept.into_iter().map(|(_, c)| c).collect();
     // only for a message with more in it than its line: a name of a few words, and nothing for chatter
-    // cut down by the model: its own verdict, never read from the words
-    let cut = !o.as_written || !airband_core::prose::plain_is_whole(&item.full);
     let read = o.read.map(|r| r.trim().to_string()).filter(|r| !r.is_empty() && r.chars().count() <= READ_LONGEST && kind != Kind::Fyi && cut);
-    Judged { kind, say, cut, options, recommended, read, background: o.background && kind != Kind::NeedsYou, own_session, whole: o.as_written }
+    Judged { kind, say, cut, options, recommended, read, background: o.background && kind != Kind::NeedsYou, own_session, whole }
 }
 
 /// An agent has been at work for a while without a word. From the labels of its steps: is there something he
@@ -622,8 +620,10 @@ mod tests {
         let dropped = Answer { kind: Verdict::NeedsYou, say: "Which one?".into(), options: vec!["a very long answer that is far too long".into(), "Wait".into()], recommended: Some(0), read: None, background: false, answer_in: AnswerIn::Here, as_written: false };
         let dropped = judged(&item, dropped);
         assert_eq!(dropped.recommended, None, "the one recommended was dropped: nothing is marked");
-        // whether there is more to read is the model's verdict: cut unless it said the words stand as written
-        assert!(dropped.cut);
+        // The longer paraphrase drops out without changing his options.
+        assert_eq!(j.say, "Which?");
+        assert!(j.whole && !j.cut);
+        assert!(!dropped.cut);
         let whole = Answer { kind: Verdict::NeedsYou, say: "Which?".into(), options: Vec::new(), recommended: None, read: None, background: false, answer_in: AnswerIn::Here, as_written: true };
         assert!(!judged(&item, whole).cut);
         // words the model would show as they are, laid out as a list: their one line leaves that out
@@ -669,12 +669,32 @@ mod tests {
         assert!(!laid_out.whole);
     }
 
-    /// Whether he is given a message whole is the model's typed verdict, and only that: a summary is not, and
-    /// a message no model read is not either.
+    #[tokio::test]
+    async fn a_summary_longer_than_the_reply_gives_him_the_original_without_an_expand_button() {
+        let cfg = crate::tower::http::tests::app("longer-summary").cfg().as_ref().clone();
+        let item = Item { notice: false, full: "\u{1f44d}".into(), kind: None, say: None, asked: Some("Cool".into()), answers: true, peer: None };
+        let reply = r#"{"say":"It sent a thumbs up emoji and nothing more.","kind":"fyi","options":[],"recommended":null,"read":"the reply","background":false,"answer_in":"here","as_written":false}"#;
+        let j = summarize_by(&FakeModel::answers(Ok(reply)), &cfg, &item).await.unwrap();
+        assert_eq!((j.kind, j.say), (Kind::Report, item.full));
+        assert!(j.whole && !j.cut && j.read.is_none());
+    }
+
     #[test]
-    fn a_message_is_given_whole_only_by_the_models_verdict() {
+    fn a_longer_summary_of_a_peer_message_keeps_its_words_and_routing() {
+        let item = Item { notice: false, full: "\u{597d}".into(), kind: None, say: None, asked: None, answers: false, peer: Some(PeerTurn::Between) };
+        let answer = Answer { kind: Verdict::Report, say: "OK".into(), options: vec![], recommended: None, read: None, background: false, answer_in: AnswerIn::Here, as_written: false };
+        let j = judged(&item, answer);
+        assert_eq!((j.kind, j.say), (Kind::Fyi, item.full));
+        assert!(j.whole && !j.cut);
+    }
+
+    #[test]
+    fn a_shorter_summary_still_follows_the_models_choice() {
         let item = Item { notice: false, full: "Done:\n- the importer\n- the notes".into(), kind: None, say: None, asked: None, answers: false, peer: None };
-        let answer = |as_written: bool| Answer { kind: Verdict::Report, say: "The importer and the notes are done.".into(), options: Vec::new(), recommended: None, read: None, background: false, answer_in: AnswerIn::Here, as_written };
+        let answer = |as_written: bool| Answer { kind: Verdict::Report, say: "Both are done.".into(), options: Vec::new(), recommended: None, read: None, background: false, answer_in: AnswerIn::Here, as_written };
+        let expanded = judged(&Item { full: "**Done**".into(), ..item.clone() }, answer(false));
+        assert_eq!(expanded.say, "Done");
+        assert!(expanded.whole && expanded.cut, "the original has formatting");
         assert!(judged(&item, answer(true)).whole);
         assert!(!judged(&item, answer(false)).whole);
         assert!(!Judged::unread(&item).whole);
