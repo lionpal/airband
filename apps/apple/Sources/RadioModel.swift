@@ -521,6 +521,7 @@ import AppKit
             // `-airband.devPeerLine YES` gives the demo a second computer and makes one of its lines a message
             // between agents on the two, so both kinds of header show in a screenshot
             if Dev.flag("devPeerLine"), now.demo { Self.peered(&now) }
+            if Dev.flag("devEmptyChat"), now.demo, now.focus.agent != nil { now.feed = [] }
             // `-airband.devLongChat YES` puts a dozen older reports before the demo's lines, so its questions can
             // be scrolled away (the bubble that says what waits on him); `-airband.devLongCount 80` that many, as
             // full as a chat gets, to see how smoothly it moves

@@ -83,7 +83,9 @@ struct FeedView: View {
     /// place. A chat that empties for an instant (a computer reconnecting, a tower updating) keeps its scroll view
     /// and where he is in it; swapped out and back, it began again at its newest lines and jumped.
     @State private var emptyShown = false
-    private var emptyNow: Bool { model.view.feed.isEmpty && model.view.sending.isEmpty && model.view.takes.isEmpty || noAgents }
+    // A single agent always has a row of its own, even before its first message.
+    private var noMessages: Bool { model.view.feed.isEmpty && model.view.sending.isEmpty && model.view.takes.isEmpty }
+    private var emptyNow: Bool { noAgents || (model.only == nil && noMessages) }
     @State var toEnd = 0
     /// The messages on screen now, by id: what is not among them is scrolled away. Watched by the bubble alone, so
     /// the chat is not drawn again each time a line scrolls in or out.
@@ -350,7 +352,7 @@ struct FeedView: View {
             }
             // a chat with nothing in it yet; what he is sending is in it at once, so it is no longer blank
             // or no agents at all: the chat of everyone is the way to start one
-            if emptyShown {
+            if emptyShown && emptyNow {
                 VStack(spacing: 0) {
                     blank
                     foot
@@ -523,6 +525,7 @@ struct FeedView: View {
             .scrollPosition(id: Binding(get: { scroll.touched == chosen ? nil : scroll.places[chosen] }, set: { id in if scroll.byHand || !atEnd { scroll.places[chosen] = id } }), anchor: .top)
             // it opens at the latest
             .defaultScrollAnchor(.bottom)
+            .defaultScrollAnchor(model.only != nil && noMessages ? .top : .bottom, for: .alignment)
             // When the chat or the room for it changes size (a message comes in, the keyboard or text box opens):
             // at the end, the end stays in view; scrolled back, what he is reading stays where it is
             .defaultScrollAnchor(atEnd ? .bottom : .top, for: .sizeChanges)
