@@ -37,6 +37,35 @@ async fn write(app: &Arc<App>, path: &str, body: &str) {
     tick(app).await;
 }
 
+fn assert_card_in_chat(app: &App, agent: &str) {
+    let inner = app.read();
+    let open = inner.open_ids();
+    let cards: Vec<_> = inner.log.iter().filter(|e| e.permit.is_some() && open.contains(&e.id)).collect();
+    assert_eq!(cards.len(), 1);
+    let card = cards[0];
+    assert!(inner.in_view(card, None, None));
+    assert!(inner.in_view(card, Some(&inner.find(agent).unwrap().team), Some(agent)));
+    assert_eq!(card.agent.as_deref(), Some(agent));
+    assert!(inner.permits[card.permit.as_ref().unwrap()].agent_id.is_empty(), "the engine still owns the decision");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn editing_an_agent_asks_in_its_approved_chat_even_if_the_edit_names_another() {
+    let (app, _) = tower("approval-chat", serde_json::json!({}));
+    let current = agent(&app, "current");
+    let other = agent(&app, "other");
+    write(&app, "agents/inbox.md", &file("inbox", &current, "", "Read the inbox.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "inbox", AgentState::Here).await;
+    write(&app, "agents/inbox.md", &file("renamed", &other, "", "Read and file.")).await;
+    assert_card_in_chat(&app, "current");
+    assert_eq!(state_of(&app, "inbox").await.agent.as_deref(), Some("current"));
+    answer_card(&app, permit::DENY, Some(false));
+    let inner = app.read();
+    assert!(inner.open_ids().is_empty());
+    assert!(inner.log.iter().any(|e| e.his && e.full == permit::DENY && inner.in_view(e, None, Some("current"))));
+}
+
 fn answer_card(app: &Arc<App>, words: &str, verdict: Option<bool>) {
     let entry = app.read().log.iter().rev().find(|e| e.permit.is_some()).map(|e| e.id.clone()).expect("a card");
     permit::answer(app, words, &config::random_hex(6), Some(&entry), verdict, false, &[], None).expect("taken as his answer");
@@ -763,6 +792,7 @@ async fn an_agent_builder_chat_becomes_the_agent_it_made() {
     let cwd = app.read().find("b1").and_then(|s| s.agent.cwd.clone()).unwrap();
     app.db(|store| drop(store.conn().execute("insert into builders (agent) values ('b1')", []))).await;
     write(&app, "agents/inbox.md", &file("inbox", &callsign, &format!("folder = {cwd:?}\n"), "You answer the inbox.")).await;
+    assert_card_in_chat(&app, "b1");
     answer_card(&app, permit::ALLOW, Some(true));
     until_state(&app, "inbox", AgentState::Here).await;
     until(|| app.read().find("b1").map(|s| s.callsign.text()).filter(|c| c.ends_with("inbox"))).await;
@@ -945,6 +975,7 @@ async fn allowing_a_keep_agent_adopts_the_open_builder_chat() {
     let cwd = app.read().find("b-keep").and_then(|s| s.agent.cwd.clone()).unwrap();
     app.db(|store| drop(store.conn().execute("insert into builders (agent) values ('b-keep')", []))).await;
     write(&app, "agents/reels.md", &file("reels", "keep", &format!("folder = {cwd:?}\n"), "You make highlight reels.")).await;
+    assert_card_in_chat(&app, "b-keep");
     answer_card(&app, permit::ALLOW, Some(true));
     until_state(&app, "reels", AgentState::Here).await;
     until(|| app.read().find("b-keep").map(|s| s.callsign.text()).filter(|c| c.ends_with("reels"))).await;

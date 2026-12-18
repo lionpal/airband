@@ -368,8 +368,7 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
                     entry.why = Some("this version of its file waits on the user's Allow".into());
                     let asks_here = list[0] == me || (!known.contains(&list[0]) && doc.by == me);
                     if asks_here {
-                        let before = seen.allowed.keys().any(|(p, _)| *p == doc.path);
-                        ask(app, doc, &head, &list, &digest, before);
+                        ask(app, doc, &head, &list, &digest, &seen);
                         entry.card = app.engine.with(|k| k.cards.get(&doc.path).filter(|(d, _)| *d == digest).map(|(_, card)| card.clone()));
                     }
                 }
@@ -412,7 +411,7 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
             listed.push(entry);
             continue;
         }
-        match triggers(app, doc, &head, &seen.bound, &seen.builders, allowed_at) {
+        match triggers(app, doc, &head, &seen, allowed_at) {
             Ok((triggers, agent)) => {
                 // the session it runs in is kept, so it is carried on once it has ended
                 if let Some(id) = &agent
@@ -472,25 +471,31 @@ pub(super) fn triggers_of(head: &AgentHead) -> Vec<Trigger> {
     head.when.iter().cloned().chain([asked, needs, reports]).collect()
 }
 
-fn triggers(app: &App, doc: &airband_core::engine::Doc, head: &AgentHead, bound: &HashMap<String, String>, builders: &HashSet<String>, allowed_at: u64) -> Result<(Vec<Schedule>, Option<String>), String> {
-    let cwd = folder_of(app, head.folder.as_deref())?;
+/// Find the chat without attaching, renaming or moving it. Only an allowed file can do those.
+fn session_for(app: &App, head: &AgentHead, seen: &Read, cwd: &str) -> Result<Option<String>, String> {
     let name = head.name.trim().to_string();
     let session = head.session.as_deref().map(str::trim).unwrap_or("keep");
-    let fresh = session == "fresh";
-    let agent = match session {
+    Ok(match session {
         "fresh" => None,
-        "keep" | "" => bound.get(&name).cloned().or_else(|| matching_builder(app, builders, &cwd)),
+        "keep" | "" => seen.bound.get(&name).cloned().or_else(|| matching_builder(app, &seen.builders, cwd)),
         callsign => {
             // the session it already runs in under this name while that is on the radio (renamed since, as an Agent
             // Builder chat that became it is), else the session the file names, or, once that has ended, the same
             // session carried on: never another one this agent ran in before (under `keep`, or another name)
             let key = bound_key(&name, Some(callsign));
             let inner = app.read();
-            let kept = bound.get(&key).filter(|id| inner.find(id).is_some_and(|s| !s.archived)).cloned();
+            let kept = seen.bound.get(&key).filter(|id| inner.find(id).is_some_and(|s| !s.archived)).cloned();
             let found = || inner.sessions.iter().find(|s| s.callsign.text() == callsign || s.agent.id.as_str() == callsign).map(|s| s.agent.id.clone());
-            Some(kept.or_else(found).or_else(|| bound.get(&key).cloned()).ok_or_else(|| format!("no agent called {callsign} is on the radio here"))?)
+            Some(kept.or_else(found).or_else(|| seen.bound.get(&key).cloned()).ok_or_else(|| format!("no agent called {callsign} is on the radio here"))?)
         }
-    };
+    })
+}
+
+fn triggers(app: &App, doc: &airband_core::engine::Doc, head: &AgentHead, seen: &Read, allowed_at: u64) -> Result<(Vec<Schedule>, Option<String>), String> {
+    let cwd = folder_of(app, head.folder.as_deref())?;
+    let name = head.name.trim().to_string();
+    let fresh = head.session.as_deref().map(str::trim) == Some("fresh");
+    let agent = session_for(app, head, seen, &cwd)?;
     let harness = head.harness.clone().filter(|h| !h.trim().is_empty()).unwrap_or_else(usual_harness);
     let mut out = Vec::new();
     for (i, t) in triggers_of(head).iter().enumerate() {
@@ -558,7 +563,7 @@ fn can_deny(cfg: &config::Config, head: &AgentHead) -> bool {
     }
 }
 
-fn ask(app: &Arc<App>, doc: &airband_core::engine::Doc, head: &AgentHead, list: &[String], digest: &str, before: bool) {
+fn ask(app: &Arc<App>, doc: &airband_core::engine::Doc, head: &AgentHead, list: &[String], digest: &str, seen: &Read) {
     let now = now_secs();
     let asked = app.engine.with(|k| {
         let asked = k.asking.get(&doc.path).is_some_and(|(d, again)| d == digest && again.is_none_or(|t| now < t));
@@ -571,6 +576,18 @@ fn ask(app: &Arc<App>, doc: &airband_core::engine::Doc, head: &AgentHead, list: 
         return;
     }
     let name = head.name.trim();
+    // A proposed rename or session change cannot move its own approval. New files can
+    // put a card in an open Builder chat, without claiming the chat before Allow.
+    let before = seen.allowed.keys().any(|(p, _)| *p == doc.path);
+    let chat = if before {
+        seen.last_allowed.get(&doc.path)
+            .and_then(|(_, body)| read(body).ok())
+            .and_then(|(old, _)| seen.bound.get(&bound_key(old.name.trim(), old.session.as_deref())).cloned())
+    } else {
+        folder_of(app, head.folder.as_deref()).ok()
+            .and_then(|cwd| session_for(app, head, seen, &cwd).ok().flatten())
+            .filter(|id| seen.builders.contains(id))
+    };
     let what = if before { format!("let the agent \"{name}\" run as its changed file says (until then it runs as before)") } else { format!("let a new agent, \"{name}\", run") };
     let folder = head.folder.clone().unwrap_or_else(|| "the memory folder".into());
     let triggers: Vec<String> = head
@@ -602,7 +619,10 @@ fn ask(app: &Arc<App>, doc: &airband_core::engine::Doc, head: &AgentHead, list: 
     {
         let mut inner = app.change();
         let short = request.line().map(|l| airband_core::prose::clip(&l, SHOWN));
-        inner.record(Entry { id: entry.clone(), from: name.to_string(), kind: Some(Kind::NeedsYou), short, more: true, options: vec![permit::ALLOW.into(), permit::DENY.into()], permit: Some(permit_id.clone()), leave: Some(request), aloud: Aloud::Waiting, full, ..Entry::default() });
+        // The log links the question and answer to the chat. The permit belongs to the
+        // engine, so ending a turn or closing the chat cannot decide it.
+        let team = chat.as_deref().and_then(|id| inner.find(id)).map(|s| s.team.clone());
+        inner.record(Entry { id: entry.clone(), from: name.to_string(), agent: chat, team, kind: Some(Kind::NeedsYou), short, more: true, options: vec![permit::ALLOW.into(), permit::DENY.into()], permit: Some(permit_id.clone()), leave: Some(request), aloud: Aloud::Waiting, full, ..Entry::default() });
         inner.permits.insert(permit_id.clone(), Permit { always: None, agent_id: String::new(), entry: entry.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: None, multiple: false, until: Some(now + CARD_SECS), asker: Some(name.to_string()) });
         push::consider(app, &mut inner, &entry);
         inner.tell();
