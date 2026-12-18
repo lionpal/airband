@@ -322,7 +322,7 @@ fn peer_tools(peers_on: bool, plain: bool) -> Vec<Tool> {
         },
         Tool {
             name: "send_to_agent",
-            description: "Replies arrive automatically. Do not poll get_task. Send ordinary files like screenshots with files alone. Transfers between computers are encrypted either way. For sensitive content set secret=true and give a reason for approval. Protected paths always require approval.",
+            description: "Replies arrive automatically. Never poll get_task. Screenshots use files alone. Transfers are encrypted. Sensitive files require secret=true and reason.",
             input_schema: schema(r#"{"type":"object","properties":{"to":{"type":"string"},"text":{"type":"string"},"thread":{"type":"string"},"files":{"type":"array","items":{"type":"string"},"maxItems":8},"reason":{"type":"string"},"secret":{"type":"boolean"}},"required":["to"],"additionalProperties":false}"#),
         },
         Tool {
