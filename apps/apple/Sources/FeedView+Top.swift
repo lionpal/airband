@@ -132,7 +132,7 @@ extension FeedView {
         HStack(spacing: 6) {
         if team != nil || apart != nil {
             // back to all the teams: it stays where it is while the chips beside it scroll
-            Button { model.look() } label: {
+            Button { goBack() } label: {
                 Image(systemName: "chevron.left").font(.system(size: 14, weight: .bold)).frame(width: 40, height: 40).background(Palette.field, in: Circle())
             }
             // what the other teams have said since he last looked at them
@@ -215,7 +215,7 @@ extension FeedView {
         }
         .padding(.bottom, 8)
         // the chip for where he is stays in view, however he got there
-        .onChange(of: chosen) { _, now in withAnimation(.easeOut(duration: 0.2)) { row.scrollTo(now, anchor: .center) } }
+        .onChange(of: chosen) { _, now in row.scrollTo(now, anchor: .center) }
         }
     }
 

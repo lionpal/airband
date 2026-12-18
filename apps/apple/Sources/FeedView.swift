@@ -45,12 +45,12 @@ struct FeedView: View {
         get { back.drag }
         nonmutating set { back.drag = newValue }
     }
-    /// His finger is on the swipe back, or on the drawer's swipe closed: false again however the
-    /// swipe ends. iOS cancels a swipe without ending it (the chat starts scrolling under the finger as it moves
-    /// up or down, the app goes to the background, a sheet comes up), and a cancelled swipe is never told
-    /// `onEnded`: the chat was left pulled part way, with everyone's showing dimmed beside it. Each settles as it
-    /// goes false (`settleEdgeSwipe`, `settleDrawerSwipe`), fully one way or the other.
+    /// SwiftUI drags can be cancelled without an onEnded. Settle them when their gesture
+    /// state clears. On iOS the edge pan reports cancellation directly.
+    #if !os(iOS)
     @GestureState var edgeSwiping = false
+    #endif
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState var drawerSwiping = false
     /// Just moved to another chat: it is put at its end without a glide.
     @State var arriving = false
@@ -403,7 +403,9 @@ struct FeedView: View {
         VStack(spacing: 0) {
             header
             ZStack {
-                FeedSection { below }
+                SwipeBackStage(back: back, chosen: chosen, enabled: !wide && !padGrid && !model.view.agentsOpen) {
+                    FeedSection { below }
+                }
                     .opacity(padGrid ? 0 : 1)
                     .allowsHitTesting(!padGrid)
                     .accessibilityHidden(padGrid)
@@ -432,7 +434,8 @@ struct FeedView: View {
             drawerDrag = 0
         }
         // another chat, chosen however (the swipe back let go, a chip, a notification): nothing of a pull left
-        .onChange(of: chosen) { _, _ in backDrag = 0 }
+        .onChange(of: chosen) { _, _ in resetPull() }
+        .onDisappear { resetPull() }
         // and the other way: the keyboard coming up, however it was brought up, closes what lies over the chat
         // (the live panel, the list of agents), so the two are never on screen at once
         .onChange(of: typing) { _, now in
@@ -538,9 +541,9 @@ struct FeedView: View {
                 scroll.touched = nil
                 scroll.byHand = false
                 atEnd = scroll.places[now] == nil
-                // another chat: it is at its end at once, never glided down to
+                // The new scroll view already opens at the bottom. Scrolling to the end
+                // marker again skips the padding below it and moves the rows on return.
                 arriving = true
-                if atEnd { proxy.scrollTo("end", anchor: .bottom) }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { arriving = false }
             }
             // whether the end of the chat is on screen: when it is not, a bar offers the way back to it
@@ -591,7 +594,17 @@ struct FeedView: View {
                     Color.clear.frame(width: Drawer.edge).contentShape(Rectangle()).accessibilityHidden(true)
                 }
             }
-            #endif
+            // The same recognizer owns the edge through release on both sides of the transition.
+            .gesture(EdgePan(enabled: awayFromAll || (!wide && !model.view.agentsOpen),
+                changed: { distance in
+                    if awayFromAll {
+                        if !back.finishing { backDrag = min(chatWidth, distance) }
+                    } else {
+                        drawerDrag = distance
+                    }
+                },
+                ended: { settleEdgeSwipe(flung: $0, cancelled: $1) }))
+            #else
             // Going back can follow a scroll and still settle when iOS cancels it.
             .simultaneousGesture(DragGesture(minimumDistance: 20, coordinateSpace: .global).updating($edgeSwiping) { g, on, _ in
                 if g.startLocation.x < Drawer.edge && (g.translation.width > abs(g.translation.height) || backDrag > 0) { on = true }
@@ -602,9 +615,6 @@ struct FeedView: View {
                 settleEdgeSwipe(flung: g.predictedEndTranslation.width - g.translation.width)
             }, isEnabled: awayFromAll)
             .onChange(of: edgeSwiping) { _, on in if !on { settleEdgeSwipe(flung: 0) } }
-            #if os(iOS)
-            .gesture(DrawerOpeningSwipe(enabled: !wide && !awayFromAll && !model.view.agentsOpen,
-                changed: { drawerDrag = $0 }, ended: { settleEdgeSwipe(flung: $0) }))
             #endif
             // opened from a notification: once the chat has it, that message is brought into view
             .onChange(of: model.view.opening) { _, opening in
@@ -686,10 +696,10 @@ enum Drawer {
 #if os(iOS)
 /// A rightward pan beginning on the edge owns its touch through release. The chat's
 /// speaker, message and context-menu gestures all wait for that pan to fail.
-private struct DrawerOpeningSwipe: UIGestureRecognizerRepresentable {
+private struct EdgePan: UIGestureRecognizerRepresentable {
     let enabled: Bool
     let changed: (CGFloat) -> Void
-    let ended: (CGFloat) -> Void
+    let ended: (CGFloat, Bool) -> Void
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
 
@@ -713,9 +723,9 @@ private struct DrawerOpeningSwipe: UIGestureRecognizerRepresentable {
         case .ended:
             changed(max(0, pan.translation(in: window).x))
             // Project the release speed a quarter second ahead for a short flick.
-            ended(pan.velocity(in: window).x * 0.25)
+            ended(pan.velocity(in: window).x * 0.25, false)
         case .cancelled:
-            ended(0)
+            ended(0, true)
         default: break
         }
     }
@@ -779,18 +789,17 @@ extension FeedView {
     /// springs back into place, and the drawer opens or closes, by how far it was pulled and `flung` beyond.
     /// Whatever it pulled is settled even if what it would pull is no longer there (a team's chat gone back to
     /// everyone's under his finger).
-    func settleEdgeSwipe(flung: CGFloat) {
+    func settleEdgeSwipe(flung: CGFloat, cancelled: Bool = false) {
+        guard !back.finishing else { return }
         if backDrag > 0 {
-            // far enough, or flung: everyone's chat at once, top bar and all, as the half button does. Sliding
-            // the rest of the way first left the top bar and the newest lines to pop in after it
-            if awayFromAll && (backDrag > chatWidth * Drawer.far || flung > Drawer.fling) {
+            if awayFromAll && SwipeBack.commits(distance: backDrag, width: chatWidth, flung: flung, cancelled: cancelled) {
                 goBack()
             } else {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { backDrag = 0 }
+                withAnimation(reduceMotion ? nil : .smooth(duration: 0.22)) { backDrag = 0 }
             }
         }
         if drawerDrag > 0 {
-            let open = !awayFromAll && Drawer.settlesOpen(moved: drawerDrag, flung: flung)
+            let open = !cancelled && !awayFromAll && Drawer.settlesOpen(moved: drawerDrag, flung: flung)
             withAnimation(.snappy(duration: 0.25)) {
                 drawerDrag = 0
                 if open { model.showAgents(true) }
@@ -810,27 +819,42 @@ extension FeedView {
 }
 
 extension FeedView {
-    /// Back to everyone's chat at once, from the half button or a swipe let go far enough: a hard cut, as he
-    /// prefers it.
+    private func resetPull() {
+        back.reset()
+        model.holdForPull(false)
+    }
+
+    /// Keep the current chat and recipient until the page has finished moving. A different
+    /// selection (for instance from a notification) invalidates the completion.
     func goBack() {
-        var now = Transaction()
-        now.disablesAnimations = true
-        withTransaction(now) {
-            // the pull is over: what was kept back comes with everyone's chat, in the same frame
-            model.holdForPull(false)
-            model.look()
-            backDrag = 0
+        guard !back.finishing else { return }
+        let from = chosen
+        let ticket = UUID()
+        #if os(iOS)
+        let remaining = max(0, 1 - backDrag / max(1, chatWidth))
+        let motion: Animation? = reduceMotion || wide ? nil : .easeOut(duration: 0.15 + 0.12 * remaining)
+        #else
+        let motion: Animation? = nil
+        #endif
+        withAnimation(motion, completionCriteria: .removed) {
+            back.beginReturn(ticket, width: chatWidth)
+        } completion: {
+            guard back.returnID == ticket else { return }
+            var now = Transaction()
+            now.disablesAnimations = true
+            withTransaction(now) {
+                // A notification may have redirected the desk while updates were held.
+                resetPull()
+                if chosen == from { model.look() }
+            }
         }
     }
 
-    /// The chat, which a swipe from the left edge pulls to the right on the way back to everyone's: it follows
-    /// his finger, and everyone's chat shows behind it, a little to the left and dimmed, coming into place as
-    /// it is uncovered.
     var swipeable: some View {
         GeometryReader { g in
-            SwipeBackStage(back: back, lines: awayFromAll ? model.view.behind : [], width: g.size.width) { feed }
+            feed
             .onAppear { chatWidth = g.size.width }
-            .onChange(of: g.size.width) { _, w in chatWidth = w }
+            .onChange(of: g.size.width) { _, w in resetPull(); chatWidth = w }
             // what changes on his computers waits while he pulls, so nothing but the pull is drawn under his finger
             .onChange(of: back.pulling) { _, on in model.holdForPull(on) }
             #if DEBUG && os(iOS)
@@ -887,58 +911,6 @@ extension FeedView {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { if backDrag > 0 { showSetup = true } }
             }
             #endif
-        }
-    }
-}
-
-/// How far a team's or an agent's chat is pulled to the right, on his way back to everyone's. An object, so that
-/// only the views that read it are drawn again as his finger moves.
-@Observable final class SwipeBack {
-    var drag: CGFloat = 0 {
-        didSet { if (drag > 0) != pulling { pulling = drag > 0 } }
-    }
-    /// Pulled at all: changes only as a pull starts and ends.
-    private(set) var pulling = false
-}
-
-/// The chat as a swipe back pulls it: it follows his finger, and the end of everyone's chat shows behind it, a little
-/// to the left and dimmed, coming into place as it is uncovered. Only this reads how far it is pulled, so each step
-/// moves the two and draws neither again. Everyone's lines are laid out behind it the whole time it is a team's or
-/// an agent's chat, not when the pull starts, so the first step has nothing new to lay out.
-private struct SwipeBackStage<Chat: View>: View {
-    let back: SwipeBack
-    let lines: [ChatMessage]
-    let width: CGFloat
-    @ViewBuilder let chat: Chat
-
-    var body: some View {
-        let drag = back.drag
-        let shown = width > 0 ? min(1, drag / width) : 0
-        ZStack(alignment: .leading) {
-            // everyone's chat, laid over room of no size of its own: however many lines it has, it can never make the
-            // stage taller than the screen, which would run the chat on under the buttons with no way to scroll to
-            // its end
-            if !lines.isEmpty {
-                Color.clear.overlay(alignment: .bottom) {
-                    // its lines only while he pulls the chat aside: drawn unseen they were still read out, a second
-                    // copy of every answer button off to the left
-                    Behind(lines: drag > 0 ? lines : [])
-                        .offset(x: -width * 0.3 * (1 - shown))
-                        .overlay(Color.black.opacity(0.35 * (1 - shown)))
-                }
-                .clipped()
-                .opacity(drag > 0 ? 1 : 0)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
-            chat
-                .background(Palette.ground)
-                // a shadow down its left edge, over everyone's: a strip of gradient, not a blurred copy of the chat
-                .overlay(alignment: .leading) {
-                    LinearGradient(colors: [.black.opacity(0), .black.opacity(0.3)], startPoint: .trailing, endPoint: .leading)
-                        .frame(width: 14).offset(x: -14).opacity(drag > 0 ? 1 : 0).allowsHitTesting(false)
-                }
-                .offset(x: drag)
         }
     }
 }
@@ -1009,25 +981,6 @@ private struct NeedsYouBubble: View {
         .buttonStyle(.plain)
         .accessibilityLabel("\(count) need\(count == 1 ? "s" : "") you. Go to the nearest.")
         .accessibilityIdentifier("needs-you-bubble")
-    }
-}
-
-/// The end of everyone's chat, drawn still behind a team's or an agent's as he swipes back to it.
-private struct Behind: View {
-    let lines: [ChatMessage]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Spacer(minLength: 0)
-            ForEach(lines, id: \.id) { m in
-                if m.his { Mine(m: m) } else if m.needsYou && m.open { Question(m: m) } else { Report(m: m) }
-            }
-        }
-        .padding(.horizontal, 8).padding(.bottom, 10)
-        .readable()
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .clipped()
-        .background(Palette.ground)
     }
 }
 

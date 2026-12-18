@@ -1,0 +1,137 @@
+import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
+
+/// Continuous motion belongs to the stage. The feed only needs to know when a pull starts or ends.
+@Observable final class SwipeBack {
+    var drag: CGFloat = 0 {
+        didSet { if (drag > 0) != pulling { pulling = drag > 0 } }
+    }
+    private(set) var pulling = false
+    private(set) var returnID: UUID?
+    var finishing: Bool { returnID != nil }
+
+    static func commits(distance: CGFloat, width: CGFloat, flung: CGFloat, cancelled: Bool) -> Bool {
+        !cancelled && distance > 0 && width > 0 && flung > -Drawer.fling &&
+            (distance > width * Drawer.far || flung > Drawer.fling)
+    }
+
+    func beginReturn(_ id: UUID, width: CGFloat) {
+        returnID = id
+        if pulling { drag = width }
+    }
+
+    func reset() {
+        returnID = nil
+        drag = 0
+    }
+}
+
+/// Keep a single live chat, including its controls. Revealing it through a growing opening keeps
+/// the rows at their final widths, so the text never wraps again as the page opens.
+struct SwipeBackStage<Chat: View>: View {
+    let back: SwipeBack
+    let chosen: String
+    let enabled: Bool
+    @ViewBuilder let chat: Chat
+    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.scenePhase) private var scene
+    @State private var entered = false
+    @State private var source: CGFloat = 0.5
+    @State private var height: CGFloat = 0
+
+    var body: some View {
+        #if os(iOS)
+        let detail = chosen != "all"
+        let moving = detail && enabled && !still
+        let collapsed = moving && (!entered || back.finishing)
+        let pull = moving ? back.drag : 0
+        let anchor = UnitPoint(x: 0.5, y: source)
+        ZStack {
+            HomeBackdrop(detail: detail, available: enabled && !still && scene == .active)
+                .zIndex(detail ? -1 : 1)
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+            chat
+                .background(Palette.ground)
+                .clipShape(RoundedRectangle(cornerRadius: collapsed || pull > 0 ? 20 : 0, style: .continuous)
+                    .scale(y: collapsed ? 0.12 : 1, anchor: anchor))
+                .opacity(collapsed ? 0 : 1)
+                .scaleEffect(collapsed ? 0.94 : 1 - min(0.08, pull / 2000), anchor: anchor)
+                .offset(x: pull)
+                .allowsHitTesting(!back.finishing)
+        }
+        .clipped()
+        .simultaneousGesture(SpatialTapGesture().onEnded { tap in
+            if !detail, height > 0 { source = min(0.93, max(0.07, tap.location.y / height)) }
+        }, isEnabled: !detail && enabled && !still)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        .onChange(of: detail, initial: true) { was, now in
+            if now && !was && enabled && !still {
+                withAnimation(.smooth(duration: 0.29)) { entered = true }
+            } else {
+                entered = now
+            }
+        }
+        #else
+        chat.offset(x: back.drag)
+        #endif
+    }
+}
+
+#if os(iOS)
+/// A single noninteractive copy of the visible Home area, including the actual scroll position.
+/// Take it from the previous frame before UIKit commits the new page. Never construct a second
+/// set of message rows, buttons or media players on the first movement of the finger.
+private struct HomeBackdrop: UIViewRepresentable {
+    let detail: Bool
+    let available: Bool
+
+    final class Surface: UIView {
+        var wasHome = false
+        var picture: UIView? {
+            didSet {
+                oldValue?.removeFromSuperview()
+                if let picture { addSubview(picture) }
+            }
+        }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if let picture, picture.bounds.size != bounds.size { self.picture = nil }
+        }
+    }
+
+    func makeUIView(context: Context) -> Surface {
+        let surface = Surface()
+        surface.clipsToBounds = true
+        return surface
+    }
+
+    func updateUIView(_ surface: Surface, context: Context) {
+        defer { surface.wasHome = available && !detail }
+        guard available else {
+            surface.picture = nil
+            return
+        }
+        guard detail else {
+            // Content or the height of the composer may have changed while we were away.
+            // Dissolve the preview over the refreshed feed instead of cutting between them.
+            if !surface.wasHome, let preview = surface.picture {
+                UIView.animate(withDuration: 0.14) {
+                    preview.alpha = 0
+                } completion: { _ in
+                    if surface.picture === preview { surface.picture = nil }
+                }
+            }
+            return
+        }
+        guard surface.wasHome, let window = surface.window, !surface.bounds.isEmpty,
+              window.rootViewController?.presentedViewController == nil else { return }
+        let area = surface.convert(surface.bounds, to: window)
+        let picture = window.resizableSnapshotView(from: area, afterScreenUpdates: false, withCapInsets: .zero)
+        picture?.frame = surface.bounds
+        surface.picture = picture
+    }
+}
+#endif

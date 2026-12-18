@@ -301,6 +301,29 @@ final class ChatUITests: DemoTestCase {
         XCTAssert(inView, "the newest message (bottom at \(newestBottom)) is under the text box (top at \(box.frame.minY)) or the keyboard (top at \(keyboard.frame.minY))")
     }
 
+    func testTapAnAgentThenPullBack() throws {
+        launch()
+        let window = app.windows.firstMatch
+        XCTAssert(everyone.waitForExistence(timeout: 10))
+        let warning = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Unlock your phone'")).firstMatch
+        XCTAssert(warning.waitForNonExistence(timeout: 12))
+        let names = app.buttons.matching(NSPredicate(format: "label ENDSWITH 'Show only this agent.'"))
+        let sender = try XCTUnwrap(names.allElementsBoundByIndex.first { $0.isHittable })
+        let before = sender.frame
+        sender.tap()
+        XCTAssert(edgeBack.waitForExistence(timeout: 5))
+        let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.43)).withOffset(CGVector(dx: 4, dy: 0))
+        func pull(_ amount: CGFloat, _ velocity: XCUIGestureVelocity) {
+            edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: window.frame.width * amount, dy: 0)), withVelocity: velocity, thenHoldForDuration: 0)
+        }
+        pull(0.18, .slow)
+        XCTAssert(steady(0.5) { self.edgeBack.exists && !self.everyone.exists })
+        pull(0.68, .fast)
+        XCTAssert(everyone.waitForExistence(timeout: 5))
+        XCTAssertFalse(edgeBack.exists)
+        XCTAssertEqual(sender.frame.midY, before.midY, accuracy: 2)
+    }
+
     func testTopBackGoesBackToEveryone() {
         openAgent()
         edgeBack.tap()
