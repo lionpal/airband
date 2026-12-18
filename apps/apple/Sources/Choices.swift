@@ -454,25 +454,28 @@ struct ChoicePicker: View {
 
     @ViewBuilder private func pairedExtra(account: Choice, apiKey: Choice, active: Choice) -> some View {
         let keySelected = open == apiKey.id || (apiKey.chosen && open != account.id)
-        let accountSelected = !keySelected && (account.chosen || open == account.id)
+        let accountSelected = !keySelected && account.chosen
         VStack(alignment: .leading, spacing: 8) {
             pairedOption(
                 title: Self.accountLabel(account.line),
-                subtitle: "A bit slower \u{b7} stops if out of usage",
+                subtitle: "Uses your account’s usage limits.",
                 selected: accountSelected
             ) {
-                open = account.id
-                if !account.chosen { choose(account) }
+                if account.chosen { open = nil } else { tapped(account) }
             }
             pairedOption(
                 title: "API key",
-                subtitle: "Much faster \u{b7} use free monthly credits here",
+                subtitle: "Can be faster. Use API credits if you have them.",
                 selected: keySelected
             ) {
                 open = apiKey.id
             }
+            if let sends = (keySelected ? apiKey : account).sends {
+                Text(sends).font(.system(size: 13)).foregroundStyle(Palette.soft).fixedSize(horizontal: false, vertical: true)
+            }
             if open == apiKey.id || (apiKey.chosen && !apiKey.hasKey) {
                 ServiceEntry(choice: apiKey) { key, settings, done in choose(apiKey, key: key, settings: settings, done: done) }
+                    .id(apiKey.id)
             } else if apiKey.chosen && apiKey.hasKey {
                 HStack {
                     Text("Uses saved key").font(.system(size: 13)).foregroundStyle(Palette.soft)

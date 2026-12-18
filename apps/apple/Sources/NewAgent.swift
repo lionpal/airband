@@ -172,12 +172,13 @@ struct NewAgentSheet: View {
         .task(id: attempt) {
             // Count from the tap, even when the computer has yet to answer the folder request.
             // Slow coding tools (like Antigravity) can take over 60 seconds to boot.
-            guard let id = attempt else { return }
+            // The shared client waits for Agent Builder and reports its own timeout.
+            guard !helper, let id = attempt else { return }
             do {
                 try await Task.sleep(for: .seconds(5))
                 guard attempt == id else { return }
                 checking = true
-                try await Task.sleep(for: .seconds(helper ? 85 : 70))
+                try await Task.sleep(for: .seconds(70))
             } catch { return }
             finish(id, agent: nil, problem: nil)
         }
@@ -573,11 +574,13 @@ struct NewAgentSheet: View {
                 attempt = nil
                 checking = false
                 if let failed { (starting, wrong) = (false, failed); return }
-                let chat = result ?? nil
+                guard let chat = result ?? nil else {
+                    (starting, wrong) = (false, "Agent Builder hasn’t appeared. Check the agents list before trying again.")
+                    return
+                }
                 dismiss()
                 model.showAgentsPage = false
                 model.look(agent: chat)
-                if chat == nil { model.notice = .warning("Agent Builder is still starting. Open it from the agents list once it appears.") }
             }
             return
         }
