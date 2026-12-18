@@ -473,16 +473,16 @@ pub(super) fn triggers_of(head: &AgentHead) -> Vec<Trigger> {
 
 /// Find the chat without attaching, renaming or moving it. Only an allowed file can do those.
 fn session_for(app: &App, head: &AgentHead, seen: &Read, cwd: &str) -> Result<Option<String>, String> {
-    let name = head.name.trim().to_string();
+    let name = head.name.trim();
     let session = head.session.as_deref().map(str::trim).unwrap_or("keep");
     Ok(match session {
         "fresh" => None,
-        "keep" | "" => seen.bound.get(&name).cloned().or_else(|| matching_builder(app, &seen.builders, cwd)),
+        "keep" | "" => seen.bound.get(name).cloned().or_else(|| matching_builder(app, &seen.builders, cwd)),
         callsign => {
             // the session it already runs in under this name while that is on the radio (renamed since, as an Agent
             // Builder chat that became it is), else the session the file names, or, once that has ended, the same
             // session carried on: never another one this agent ran in before (under `keep`, or another name)
-            let key = bound_key(&name, Some(callsign));
+            let key = bound_key(name, Some(callsign));
             let inner = app.read();
             let kept = seen.bound.get(&key).filter(|id| inner.find(id).is_some_and(|s| !s.archived)).cloned();
             let found = || inner.sessions.iter().find(|s| s.callsign.text() == callsign || s.agent.id.as_str() == callsign).map(|s| s.agent.id.clone());
@@ -621,6 +621,8 @@ fn ask(app: &Arc<App>, doc: &airband_core::engine::Doc, head: &AgentHead, list: 
         let short = request.line().map(|l| airband_core::prose::clip(&l, SHOWN));
         // The log links the question and answer to the chat. The permit belongs to the
         // engine, so ending a turn or closing the chat cannot decide it.
+        // A chat hidden from Home must not take the approval off Home with it.
+        let chat = chat.filter(|id| !inner.is_hidden(Some(id)) && inner.named_parent(id).is_none() && inner.find(id).is_some_and(|s| !s.archived));
         let team = chat.as_deref().and_then(|id| inner.find(id)).map(|s| s.team.clone());
         inner.record(Entry { id: entry.clone(), from: name.to_string(), agent: chat, team, kind: Some(Kind::NeedsYou), short, more: true, options: vec![permit::ALLOW.into(), permit::DENY.into()], permit: Some(permit_id.clone()), leave: Some(request), aloud: Aloud::Waiting, full, ..Entry::default() });
         inner.permits.insert(permit_id.clone(), Permit { always: None, agent_id: String::new(), entry: entry.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: None, multiple: false, until: Some(now + CARD_SECS), asker: Some(name.to_string()) });

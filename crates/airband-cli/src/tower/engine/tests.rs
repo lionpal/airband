@@ -793,6 +793,12 @@ async fn an_agent_builder_chat_becomes_the_agent_it_made() {
     app.db(|store| drop(store.conn().execute("insert into builders (agent) values ('b1')", []))).await;
     write(&app, "agents/inbox.md", &file("inbox", &callsign, &format!("folder = {cwd:?}\n"), "You answer the inbox.")).await;
     assert_card_in_chat(&app, "b1");
+    {
+        let mut inner = app.change();
+        inner.no_longer_waiting("b1");
+        inner.supersede("b1", false);
+        assert!(inner.unheard().any(|e| e.permit.is_some()), "a new turn cannot silence the approval");
+    }
     answer_card(&app, permit::ALLOW, Some(true));
     until_state(&app, "inbox", AgentState::Here).await;
     until(|| app.read().find("b1").map(|s| s.callsign.text()).filter(|c| c.ends_with("inbox"))).await;

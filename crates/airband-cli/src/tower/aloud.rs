@@ -132,8 +132,13 @@ impl Inner {
     pub(super) fn no_longer_waiting(&mut self, agent_id: &str) {
         self.drop_asks(agent_id, Dropped::Answered);
     }
+    /// A card owned by the engine can appear in this chat while the agent continues
+    /// working. Only the decision on the card can settle it.
+    fn belongs_to_turn(&self, e: &Entry, agent: &str) -> bool {
+        e.agent.as_deref() == Some(agent) && !e.permit.as_ref().and_then(|id| self.permits.get(id)).is_some_and(|p| p.asker.is_some())
+    }
     pub(super) fn drop_asks(&mut self, agent_id: &str, why: Dropped) {
-        let asks: Vec<String> = self.unheard().filter(|e| e.agent.as_deref() == Some(agent_id) && matches!(e.kind, Some(Kind::NeedsYou | Kind::Stalled))).map(|e| e.id.clone()).collect();
+        let asks: Vec<String> = self.unheard().filter(|e| self.belongs_to_turn(e, agent_id) && matches!(e.kind, Some(Kind::NeedsYou | Kind::Stalled))).map(|e| e.id.clone()).collect();
         for id in asks {
             self.set_aloud(&id, Aloud::dropped(why));
         }
@@ -141,7 +146,7 @@ impl Inner {
     /// This agent has said something newer: only the latest thing each agent said is read out. A notice from
     /// its harness takes the place of an earlier notice, and what it said of what it said before.
     pub(super) fn supersede(&mut self, agent_id: &str, notice: bool) {
-        let older: Vec<String> = self.unheard().filter(|e| e.agent.as_deref() == Some(agent_id) && e.notice == notice).map(|e| e.id.clone()).collect();
+        let older: Vec<String> = self.unheard().filter(|e| self.belongs_to_turn(e, agent_id) && e.notice == notice).map(|e| e.id.clone()).collect();
         for id in older {
             self.set_aloud(&id, Aloud::dropped(Dropped::Superseded));
         }
