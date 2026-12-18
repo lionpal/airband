@@ -251,12 +251,20 @@ final class ChatUITests: DemoTestCase {
         // a chat taller than the screen: a few lines typed to the agent, each answered by the demo
         app.buttons["Type"].tap()
         XCTAssert(box.waitForExistence(timeout: 5), "Type did not open the text box")
-        let messages = app.descendants(matching: .any).matching(identifier: "message")
+        // Lazy rows can leave the accessibility tree as new ones arrive. Check each
+        // addressed line and its reply below it, even when the row count stays flat.
+        let replies = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "nobody read that"))
         for n in 1...5 {
-            let before = messages.count
-            box.typeText("Line \(n) for the agent")
+            let text = "Line \(n) for the agent"
+            box.typeText(text)
             app.buttons["Send"].tap()
-            XCTAssert(until(10) { messages.count >= before + 2 }, "line \(n) and its answer did not show")
+            let sent = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "You, to demo shop 1: \(text)")).firstMatch
+            XCTAssertTrue(sent.waitForExistence(timeout: 5))
+            XCTAssertTrue(until(10) {
+                let bottom = sent.frame.maxY
+                let top = self.box.frame.minY
+                return replies.allElementsBoundByIndex.contains { $0.frame.midY > bottom && $0.frame.maxY <= top + 1 }
+            }, "line \(n) and its answer did not show above the box")
             // the box is empty again, and still has the keyboard
             XCTAssertFalse((box.value as? String ?? "").contains("Line \(n)"), "the box still shows what was sent")
             XCTAssert(app.keyboards.firstMatch.exists, "the keyboard went down after a send")
