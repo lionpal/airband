@@ -92,7 +92,7 @@ pub(super) fn refresh(here: &Here, o: &Value) -> Res<Value> {
         400 if refused => return Err(Trouble::SignInAgain),
         429 => return Err(format!("{} is busy just now. Try again in a minute.", here.maker()).into()),
         500..=599 => return Err(format!("{} had trouble just now ({status}). Try again later.", here.maker()).into()),
-        n => return Err(format!("{} would not refresh this login ({n}).", here.maker()).into()),
+        n => return Err(Trouble::WouldNotRefresh(here.maker(), n)),
     };
     // an empty token is no token: never sent on as "Bearer " with nothing after it
     let new_token = body.get("access_token").and_then(|x| x.as_str()).filter(|t| !t.is_empty()).ok_or_else(|| Trouble::Said(format!("{}'s new login for this account came without a token. Try again later.", here.maker())))?;

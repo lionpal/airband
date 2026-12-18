@@ -131,6 +131,8 @@ pub(super) enum Trouble {
     /// Not refreshed: which account is in use is not known, and it may be this one, whose refresh would sign
     /// the live login out. Who did not say.
     MayBeInUse(String),
+    /// The service answered a refresh with this status, which is neither a new login nor trouble of its own.
+    WouldNotRefresh(String, u16),
     /// A switch that changed nothing, and why.
     NotSwitched(Box<Trouble>),
     /// Anything else, in words for him.
@@ -143,7 +145,8 @@ impl Trouble {
         match self {
             Trouble::SignInAgain => "Sign in again with airband accounts add on the computer, then select the account.".into(),
             Trouble::Expired => "This login was refused. Sign in again with airband accounts add or choose another account.".into(),
-            Trouble::MayBeInUse(maker) => format!("Not checked: {maker} did not say which account is in use, so this login was not refreshed in case it is that one."),
+            Trouble::MayBeInUse(_) => "Not checked yet. Choose an account to switch to it.".into(),
+            Trouble::WouldNotRefresh(maker, status) => format!("{maker} would not refresh this login ({status})."),
             Trouble::NotSwitched(why) => format!("Did not switch: {}", why.said()),
             Trouble::Said(said) => said.clone(),
         }
@@ -382,7 +385,7 @@ fn list_in(here: &Here) -> (Vec<Account>, Option<String>) {
             checks.into_iter().filter_map(|h| h.join().map_err(|_| notes.push("One saved account could not be checked: airband ran into trouble with it.".into())).ok()).collect()
         });
         match (&live, accounts.len()) {
-            (Live::Unknown, _) => notes.push(format!("Could not tell which account {} is using just now: {} did not say.", here.tool(), here.maker())),
+            (Live::Unknown, _) => notes.push(format!("{} did not say which account {} is using. Choose an account to switch to it.", here.maker(), here.tool())),
             (_, 0) => notes.push(format!("{} is not signed in on this computer.", here.tool())),
             (_, 1) => notes.push("To add another account, on the computer: airband accounts add".into()),
             _ => {}
@@ -390,6 +393,43 @@ fn list_in(here: &Here) -> (Vec<Account>, Option<String>) {
         (accounts, (!notes.is_empty()).then(|| notes.join(" ")))
     });
     listed.unwrap_or_else(|why| (Vec::new(), Some(why.said())))
+}
+
+/// What a login in use that nothing could name turned out to be, once asked for itself.
+enum Settled {
+    /// This account's: its newest login is now the one in use and the one kept for it.
+    Account(String),
+    /// Ended: the service refuses it, so the tool cannot use it either. The live item as it was found.
+    Ended(serde_json::Map<String, Value>),
+}
+
+/// Find out whose the login in use is when neither its access token nor a saved copy says: refresh it, as the
+/// tool itself would at its next request. A new login is written back where the tool keeps it before anything
+/// else, so the tool is never left holding a refresh token that has been used up. A login the service refuses
+/// has ended. A service that cannot answer leaves everything as it was.
+fn settle(here: &Here) -> Res<Settled> {
+    let said_nothing = || Trouble::Said(format!("{}'s login changed while switching. Try again.", here.tool()));
+    let mut blob = live::blob(here)?.ok_or_else(said_nothing)?;
+    let login = live::oauth(here, &blob).ok_or_else(said_nothing)?.clone();
+    if here.field(&login, &here.o.login.refresh).is_none() {
+        // no way to renew it: it is whoever its access token says, or over
+        return match here.field(&login, &here.o.login.access).map(|t| service::checked_profile(here, t)) {
+            None | Some(Err(Trouble::Expired)) => Ok(Settled::Ended(blob)),
+            Some(Ok((email, acct))) => saved::keep(here, &email, &login, &acct).map(|()| Settled::Account(email)),
+            Some(Err(other)) => Err(other),
+        };
+    }
+    let new = match service::refresh(here, &login) {
+        Ok(new) => new,
+        Err(Trouble::SignInAgain) => return Ok(Settled::Ended(blob)),
+        Err(Trouble::WouldNotRefresh(_, 400..=499)) => return Ok(Settled::Ended(blob)),
+        Err(other) => return Err(other),
+    };
+    blob.insert(here.o.login_key.clone(), new.clone());
+    here.vault.write(&here.live, here.user()?, &Value::Object(blob).to_string())?;
+    let (email, acct) = service::checked_profile(here, access_token(here, &new)?)?;
+    saved::keep(here, &email, &new, &acct)?;
+    Ok(Settled::Account(email))
 }
 
 static SWITCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -403,9 +443,19 @@ fn switch_in(here: &Here, id: &str) -> Res<std::thread::JoinHandle<()>> {
         let target = saved::resolve(here, id)?;
         // which account is in use comes first: a saved copy of it must not be refreshed, and asking blind could be
         // refreshing that very login
+        let mut ended = None;
         let outgoing = match live::who(here, &saved::index(here)?).map_err(Trouble::not_switched)? {
             Live::Known(e) if e == target => return Ok(std::thread::spawn(|| {})),
-            Live::Unknown => return Err(Trouble::Said(format!("{} did not say which account {} is using just now, and switching without knowing could sign it out. Try again in a moment.", here.maker(), here.tool())).not_switched()),
+            // He asked to switch, so the login in use is asked for itself: it is kept under its own account, or
+            // it has ended and there is nothing of it to keep.
+            Live::Unknown => match settle(here).map_err(Trouble::not_switched)? {
+                Settled::Account(e) if e == target => return Ok(std::thread::spawn(|| {})),
+                Settled::Account(e) => Some(e),
+                Settled::Ended(blob) => {
+                    ended = Some(blob);
+                    None
+                }
+            },
             Live::Known(e) => Some(e),
             // Off the Mac, an account named in the account file with no login beside it is one whose login
             // is kept where airband does not reach (Windows' credential store): writing a login file there would
@@ -435,7 +485,8 @@ fn switch_in(here: &Here, id: &str) -> Res<std::thread::JoinHandle<()>> {
         // the one it uses. What it holds when it is written over is what was kept.
         let mut blob = live::blob(here).map_err(Trouble::not_switched)?;
         loop {
-            if outgoing.is_none() && blob.as_ref().and_then(|b| live::oauth(here, b)).is_some() {
+            // a login found ended may be written over while it is still the very one that was found so
+            if outgoing.is_none() && blob.as_ref().and_then(|b| live::oauth(here, b)).is_some() && (ended.is_none() || blob != ended) {
                 return Err(Trouble::Said(format!("{} signed in while switching. Check the account and try again.", here.tool())).not_switched());
             }
             if let (Some(email), Some(blob)) = (&outgoing, &blob) {
