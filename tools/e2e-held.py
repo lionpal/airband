@@ -501,6 +501,42 @@ with Suite("held") as s:
         until(lambda: one()["state"] == "working")
         say(at + "say AFTER THE STOP")
         s.check("it can be stopped, and what he said meanwhile is then its next prompt", call("Stop", {"agent": acp["id"]})[1] == {} and until(lambda: [m for m in from_acp() if m["text"] == "AFTER THE STOP"], 8), (noted(), [m["text"] for m in from_acp()]))
+        # A real restart with both queues full. The ACP stand-in echoes "say" prompts
+        # and finishes peer requests silently. An answer on any peer task is a mix-up.
+        sender = "burst-sender"
+        folder = s.folder("code", "sender")
+        command = [sys.executable, AGENT, "deliver", BIN, sender, folder, os.path.join(got, "replies")]
+        registered = tower.run("report", "--id", sender, "--harness", "script", "--cwd", folder,
+                               "--deliver-command", json.dumps(command), "checkin")
+        s.must("a peer checks in for the burst", registered.returncode == 0, registered.stderr)
+        say(at + "work 90")
+        s.must("the earlier turn has started", until(lambda: "prompt work 90" in noted(), 8))
+        tasks = []
+        requests = [f"peer_request_{i}" for i in range(3)]
+        for request in requests:
+            r = tower.run("send", "held/" + acp["callsign"], request, "--json", "--thread", os.urandom(8).hex(),
+                          env={"AIRBAND_AGENT_ID": sender})
+            s.must("a peer request waits", r.returncode == 0, r.stderr)
+            tasks.append(json.loads(r.stdout.splitlines()[-1])["id"])
+        phone = [f"say burst_{i:02d}" for i in range(16)]
+        for line in phone:
+            say(at + line)
+        tower.restart()
+        waiting = {m["text"]: m["id"] for m in feed()["messages"] if m.get("his") and m.get("queued")}
+        s.must("the phone queue survived a restart", all(line in waiting for line in phone))
+        s.must("Send now interrupts the earlier turn", call("Stop", {"agent": acp["id"], "queued": waiting[phone[0]]})[1] == {})
+        s.must("the last peer request reaches the holder", until(lambda: requests[-1] in noted(), 20))
+        prompts = "\n".join(noted())
+        positions = [prompts.index(line) for line in phone + requests if line in prompts]
+        s.check("the holder got the phone burst and then all peers, once each, in order",
+                all(prompts.count(line) == 1 for line in phone + requests) and positions == sorted(positions))
+        s.check("all phone messages were taken", until(lambda: {m["text"] for m in feed()["messages"]
+                if m.get("his") and m.get("seen")}.issuperset(phone), 10))
+        for task in tasks:
+            r = tower.run("task", task, "--json", "--wait", env={"AIRBAND_AGENT_ID": sender})
+            result = json.loads(r.stdout.splitlines()[-1])
+            s.check("a peer task ends without taking the phone reply", result["state"] == "TASK_STATE_COMPLETED" and not result.get("reply"))
+        tower.run("report", "--id", sender, "--harness", "script", "--cwd", folder, "signoff")
         say(at + "ask")
         card = until(lambda: [m for m in feed()["messages"] if m.get("permission") and m.get("open")], 8)
         s.must("its request for leave is put to him", card, feed()["messages"][-3:])

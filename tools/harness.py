@@ -231,6 +231,8 @@ class Tower:
         # a coding tool's moved folder from his shell would lead out of the throwaway home to his own settings
         # (where the tower puts airband's MCP server, `adapters/mcp_servers.rs`): never passed on
         moved = {"CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "CLAUDE_SECURESTORAGE_CONFIG_DIR"}
+        # A suite started by an agent must never act as that agent in the test tower.
+        moved.update({"AIRBAND_HELD", "AIRBAND_HELD_ID", "AIRBAND_AGENT_ID", "AIRBAND_NAME", "AIRBAND_INTERNAL"})
         self.env = {**{k: v for k, v in os.environ.items() if k not in moved}, "HOME": self.home, "USERPROFILE": self.home, "AIRBAND_STAND_IN_NO_PRIVATE_NETWORK": "1", **(env or {})}
         self.logfile = suite.log(name)
         self.proc = None
