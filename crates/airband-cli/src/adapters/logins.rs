@@ -5,7 +5,8 @@
 //! A saved login is a copy of what those places held, kept in airband's folder in files only he can read (the
 //! tools keep their own login the same way). A switch first saves the login in use back over its saved copy (a
 //! tool refreshes its login as it works, so the copy goes stale), then puts the chosen one in its places. A
-//! session already running may go on with the login it read when it started: a new one uses the chosen one.
+//! session already running may keep its old login. For tools that read it only at startup, the tower
+//! reopens the held session before its next turn.
 //!
 //! A tool whose login is kept by an account service (`logins.oauth`) is kept by `oauth` instead: its saved logins
 //! are refreshed so they never lapse, and each one says how much of it is used.

@@ -37,6 +37,7 @@ pub(crate) enum Msg {
 pub(crate) struct Held {
     pub(crate) id: String,
     pub(crate) harness: String,
+    pub(crate) login: Option<String>,
     pub(crate) cwd: String,
     pub(crate) rx: mpsc::Receiver<Msg>,
     /// Where something the driver itself watches says it has changed ([`Msg::Changed`]).
@@ -57,7 +58,7 @@ impl Held {
         *crate::lock::held(&self.to_program) = None;
     }
     pub(crate) fn ready(&self, session: Option<String>, offers: airband_core::tools::Offers) {
-        *crate::lock::held(&self.state) = State::Ready { session, offers, settings: Vec::new() };
+        *crate::lock::held(&self.state) = State::Ready { session, login: self.login.clone(), offers, settings: Vec::new() };
     }
     /// Its settings as its program now says them.
     pub(crate) fn settings(&self, now: Vec<HeldSetting>) {
@@ -240,6 +241,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         command.spawn()
     };
     let errors = Arc::new(Mutex::new(String::new()));
+    let login = crate::adapters::launch_login(&harness);
     let spawned = match spawn_with(&launch_program, &launch_args) {
         Ok(child) => Ok(child),
         Err(_) if launch_program != *program => spawn_with(program, rest),
@@ -250,7 +252,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         Ok(mut child) => {
             pass_output(&mut child, tx.clone(), by == By::Acp || !settings.is_empty());
             keep_errors(&mut child, errors.clone());
-            let held = Held { id, harness, cwd, rx, tx, to_program: Arc::new(Mutex::new(child.stdin.take())), state: state.clone(), errors };
+            let held = Held { id, harness, login, cwd, rx, tx, to_program: Arc::new(Mutex::new(child.stdin.take())), state: state.clone(), errors };
             // a line to write is what a program driven by lines has, and only that
             let done = match &line {
                 Some(line) => lines(&held, line, read.flag("stop"), &settings).map_err(NotStarted::Failed),
@@ -590,7 +592,7 @@ mod lines_tests {
 
     fn held() -> (Held, mpsc::Sender<Msg>) {
         let (tx, rx) = mpsc::channel();
-        let held = Held { id: "a".into(), harness: "some-tool".into(), cwd: "/x".into(), rx, tx: tx.clone(), to_program: Arc::new(Mutex::new(None)), state: Arc::new(Mutex::new(State::Starting)), errors: Arc::new(Mutex::new("not signed in\n".into())) };
+        let held = Held { id: "a".into(), login: None, harness: "some-tool".into(), cwd: "/x".into(), rx, tx: tx.clone(), to_program: Arc::new(Mutex::new(None)), state: Arc::new(Mutex::new(State::Starting)), errors: Arc::new(Mutex::new("not signed in\n".into())) };
         (held, tx)
     }
 
@@ -619,7 +621,7 @@ mod settings_tests {
             _ => None,
         });
         let (tx, rx) = mpsc::channel();
-        let held = Held { id: "a".into(), harness: "claude-code".into(), cwd: "/x".into(), rx, tx: tx.clone(), to_program: Arc::new(Mutex::new(None)), state: Arc::new(Mutex::new(State::Starting)), errors: Arc::new(Mutex::new(String::new())) };
+        let held = Held { id: "a".into(), login: None, harness: "claude-code".into(), cwd: "/x".into(), rx, tx: tx.clone(), to_program: Arc::new(Mutex::new(None)), state: Arc::new(Mutex::new(State::Starting)), errors: Arc::new(Mutex::new(String::new())) };
         (held, tx, row.expect("the held Claude Code launcher says how its settings change"))
     }
 

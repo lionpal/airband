@@ -26,7 +26,15 @@ def turn(mid, sid, text):
         if text == "began then failed":
             out({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "tool_call", "toolCallId": "step", "title": "Working"}}})
         return out({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "Failed to send user message: executor has not processed the previous input yet"}})
-    if text == "busy": chunk(sid, "accepted once ready")
+    if text == "limit after switch":
+        for _ in range(300):
+            if os.path.exists(sys.argv[1] + ".switched"):
+                break
+            time.sleep(0.05)
+        chunk(sid, "You've hit your usage limit. Try again in 3 hours.")
+    elif text.startswith("The previous account reached its usage limit."):
+        chunk(sid, "resumed after limit")
+    elif text == "busy": chunk(sid, "accepted once ready")
     elif text.startswith("say "): chunk(sid, text[4:])
     elif text == "fail": return out({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "the model refused the request"}})
     elif text == "ask":

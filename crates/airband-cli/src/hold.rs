@@ -182,6 +182,9 @@ pub(crate) enum State {
     Ready {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session: Option<String>,
+        /// Fingerprint of the account the program started with, when it keeps that login.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        login: Option<String>,
         #[serde(default)]
         offers: airband_core::tools::Offers,
         /// Its settings as it last said them, by id. Read by a tower of 2; one of 1 passes over it.
