@@ -209,7 +209,9 @@ final class Voice: NSObject, @unchecked Sendable {
             self.keepAlive?.stop()
             self.keepAlive = nil
             #if os(iOS)
-            try? self.session.setActive(false, options: .notifyOthersOnDeactivation)
+            self.giveBack()
+            // off duty nothing is tried again: whatever became of it, the next call starts clean
+            self.others = .untouched
             #endif
         }
     }
@@ -227,8 +229,54 @@ final class Voice: NSObject, @unchecked Sendable {
         try? recEngine.inputNode.setVoiceProcessingEnabled(false)
         processing = false
     }
-    /// Listening paused his music: it is told to play again once he is done. On the audio queue only.
-    private var pausedOthers = false
+    #if os(iOS)
+    /// What the session has done to his music and not yet undone. On the audio queue only.
+    private var others = OthersSound.untouched
+
+    /// The session is active as it was just set: what that does to his music.
+    private func noteActive() {
+        let options = session.categoryOptions
+        others = others.after(mixes: options.contains(.mixWithOthers) || options.contains(.duckOthers), ducks: options.contains(.duckOthers))
+    }
+
+    /// Let the audio go, with word to the other apps: music that was paused plays again, music turned down is
+    /// loud again. Nothing of ours may be running as it is let go, the silent keep-alive and the engines
+    /// included: with any sound running iOS refuses, and the music app is never told. False when it refused.
+    @discardableResult private func giveBack() -> Bool {
+        keepAlive?.stop()
+        tone?.stop()
+        if !playing { playEngine.stop() }
+        if !isRecording { recEngine.stop() }
+        do {
+            try session.setActive(false, options: .notifyOthersOnDeactivation)
+        } catch {
+            NSLog("airband: the audio could not be let go for the music to play again")
+            AppLog.add("audio", "not given back (\((error as NSError).code)), his music \(others.rawValue), \(route)")
+            return false
+        }
+        if others != .untouched { AppLog.add("audio", "given back, his music was \(others.rawValue)") }
+        others = .untouched
+        return true
+    }
+
+    /// Letting go was refused, or is due once the car has been quiet a moment: tried until it is done, while
+    /// nothing else has been set since (`turn`). On the audio queue.
+    private func giveBackLater(_ turn: Int, after wait: TimeInterval?, tries: Int) {
+        guard let wait else {
+            AppLog.add("audio", "gave up letting the audio go, his music \(others.rawValue)")
+            return
+        }
+        audio.asyncAfter(deadline: .now() + wait) { [weak self] in
+            guard let self, self.idleGeneration == turn, case .idle = self.now, !self.isRecording else { return }
+            if self.playing || !self.giveBack() {
+                self.giveBackLater(turn, after: OthersSound.again(after: tries + 1), tries: tries + 1)
+            } else if !self.car {
+                // on the phone the session is held again, playing over his music, as idle is
+                self.set(.idle)
+            }
+        }
+    }
+    #endif
     /// Generation counter used to cancel deferred CarPlay idle deactivation when another turn starts.
     private var idleGeneration = 0
 
@@ -243,17 +291,21 @@ final class Voice: NSObject, @unchecked Sendable {
         // how loud he keeps his media, read while it is what the buttons set: recording plays on the call volume,
         // which stays up when he has turned his media down, so the beeps follow this instead
         if session.category == .playback { mediaVolume = session.outputVolume }
+        // He has finished talking and his music is still paused: it is given back now, before the session is set
+        // for anything else (see OthersSound). Refused, it is tried again below, at idle.
+        var listening = false
+        if case .listening = mode { listening = true }
+        if others.givenBackFirst(listening: listening) { giveBack() }
         do {
             switch mode {
             case .idle where car:
-                // Delay deactivation briefly so back-to-back spoken items don't tear down and re-handshake
-                // the CarPlay audio channel between sentences; once quiet, hand audio back to the car's music.
                 keepAlive?.stop()
-                let gen = idleGeneration
-                audio.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-                    guard let self, self.car, self.idleGeneration == gen, case .idle = self.now, !self.isRecording, !self.playing else { return }
-                    self.playEngine.stop()
-                    try? self.session.setActive(false, options: .notifyOthersOnDeactivation)
+                if others == .paused {
+                    giveBackLater(idleGeneration, after: OthersSound.again(after: 1), tries: 1)
+                } else {
+                    // Delay deactivation briefly so back-to-back spoken items don't tear down and re-handshake
+                    // the CarPlay audio channel between sentences; once quiet, hand audio back to the car's music.
+                    giveBackLater(idleGeneration, after: 1.2, tries: 0)
                 }
                 return true
             case .speaking where car:
@@ -263,6 +315,7 @@ final class Voice: NSObject, @unchecked Sendable {
                     try session.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers])
                 }
                 try session.setActive(true)
+                noteActive()
                 AppLog.add("audio", "set speaking (car) \(route)")
                 return true
             case .listening where car:
@@ -271,30 +324,13 @@ final class Voice: NSObject, @unchecked Sendable {
                     try session.setCategory(.playAndRecord, mode: .default, options: options)
                 }
                 try session.setActive(true)
+                noteActive()
                 AppLog.add("audio", "set listening (car) choice=\(micChoice.rawValue) \(route)")
                 return true
-            case .idle where pausedOthers:
-                // His music was paused for him to talk: once the closing beep has sounded, the audio is let go
-                // with word to the music app, which plays again, and then taken back mixing, as idle is. Until the
-                // music app has been told, it is still paused: when something of ours is said first (what he sent
-                // being read back, the next message), or the audio could not be let go, the next idle tries again
-                audio.asyncAfter(deadline: .now() + 0.7) { [weak self] in
-                    guard let self, self.pausedOthers, case .idle = self.now, !self.isRecording else { return }
-                    // nothing of ours may be playing as it is let go, the silent keep-alive and the voice's engine
-                    // included: with any sound running iOS refuses to let it go, and the music app is never told
-                    // to play again
-                    self.keepAlive?.stop()
-                    self.tone?.stop()
-                    if !self.playing { self.playEngine.stop() }
-                    if (try? self.session.setActive(false, options: .notifyOthersOnDeactivation)) == nil {
-                        NSLog("airband: the audio could not be let go for the music to play again")
-                    } else {
-                        self.pausedOthers = false
-                    }
-                    try? self.session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-                    try? self.session.setActive(true)
-                    if self.keepAlive?.isPlaying == false { self.keepAlive?.play() }
-                }
+            case .idle where others == .paused:
+                // iOS would not let the audio go just now, so his music is still paused: tried again, and the
+                // session is left as it is until then
+                giveBackLater(idleGeneration, after: OthersSound.again(after: 1), tries: 1)
                 return true
             case .idle: // mixing, not ducking: music returns to full volume
                 try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
@@ -306,15 +342,14 @@ final class Voice: NSObject, @unchecked Sendable {
             // the microphone he opened pauses his music, so he is not talking over it; it plays again when he is
             // done (above)
             case .listening(handsFree: true, pressed: true):
-                pausedOthers = true
                 try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP, .defaultToSpeaker])
             case .listening(handsFree: false, _):
                 // Keep music on A2DP unless he explicitly chose the headset microphone.
-                pausedOthers = true
                 let bluetooth: AVAudioSession.CategoryOptions = micChoice == .bluetooth ? .allowBluetoothHFP : .allowBluetoothA2DP
                 try session.setCategory(.playAndRecord, mode: .default, options: [bluetooth, .defaultToSpeaker])
             }
             try session.setActive(true)
+            noteActive()
         } catch {
             NSLog("airband: audio session \(mode): \(error.localizedDescription)")
             AppLog.add("audio", "set \(mode) error=\((error as NSError).code) \(route)")
@@ -465,6 +500,8 @@ final class Voice: NSObject, @unchecked Sendable {
             // the core to read, so his words up to here are kept; what was playing stops
             audio.async {
                 self.interruption = true
+                // the system has taken the audio from us, and with it whatever we had done to his music
+                self.others = .untouched
                 self.needsFreshInput = true
                 self.playbackFailed("Audio was interrupted.")
                 self.halt()
@@ -894,6 +931,8 @@ final class Voice: NSObject, @unchecked Sendable {
         let phoneTap = connected && micEpoch == epoch && carRequest.takePhoneTap()
         let ready = !connected || (carConnected && micEpoch == epoch && (phoneTap || carVoiceVisible))
         recLock.unlock()
+        // how long the car's voice screen kept the microphone waiting, for the log he can copy
+        if connected { AppLog.add("mic", "car voice screen \(ready ? "ready" : "not ready") after \(Int(Date().timeIntervalSince(until) * 1000) + 2000) ms\(phoneTap ? ", pressed on the phone" : "")") }
         guard ready else { failed("the CarPlay voice screen is unavailable"); return false }
         return audio.sync {
             recLock.lock()
@@ -1133,6 +1172,9 @@ final class Voice: NSObject, @unchecked Sendable {
         checkFrames(take)
         #endif
         micLog.debug("microphone running \(Voice.ms(since: pressed), privacy: .public) ms after the press")
+        #if os(iOS)
+        AppLog.add("mic", "running \(Voice.ms(since: pressed)) ms after the press\(carInput.map { ", \($0.mic.rawValue) microphone" } ?? ""), \(route)")
+        #endif
         return .opened
     }
 
