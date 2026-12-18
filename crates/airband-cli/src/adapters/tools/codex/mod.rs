@@ -305,12 +305,24 @@ fn turn_event(turn: &Value) -> Option<Event> {
     })
 }
 
+/// Codex can send this notice as the entire answer instead of a typed error.
+/// A discussion of limits, or a request to retry for another reason, is still an answer.
+fn failure_in_text(text: &str) -> Option<airband_core::failure::Failure> {
+    let text = text.trim();
+    let rest = text.strip_prefix("You’ve hit your usage limit")
+        .or_else(|| text.strip_prefix("You've hit your usage limit"))?;
+    let rest = rest.strip_prefix('.').unwrap_or(rest).trim_start();
+    (rest.is_empty() || rest.starts_with("Visit https://chatgpt.com/settings/usage ")
+        || rest.starts_with("Try again at ") || rest.starts_with("Try again in "))
+        .then_some(airband_core::failure::Failure::UsageLimit)
+}
+
 /// Why a turn failed, typed, by the code Codex gives its error (`codexErrorInfo`), read by its row's `failures`: a
 /// word, or an object whose one key is the word (`{ "httpConnectionFailed": { "httpStatusCode": 502 } }`).
 fn failure(error: &Value) -> Option<airband_core::failure::Failure> {
     let info = &error["codexErrorInfo"];
-    let code = info.as_str().or_else(|| info.as_object().and_then(|o| o.keys().next()).map(String::as_str))?;
-    crate::adapters::failure(NAME, code)
+    let code = info.as_str().or_else(|| info.as_object().and_then(|o| o.keys().next()).map(String::as_str));
+    code.and_then(|c| crate::adapters::failure(NAME, c)).or_else(|| failure_in_text(error["message"].as_str()?))
 }
 
 /// What a thread is stopped at, as the server describes it, or what of it is put to him from here: a request for
@@ -750,7 +762,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     ran: Some(ran),
     access: Some(&access::ACCESS),
     commands: Some(commands::commands),
-    acp: Some(&crate::adapters::Acp { login_at_start: true, recover: Some(held_update), leave: None, record: None, form_question: Some(form_question) }),
+    acp: Some(&crate::adapters::Acp { login_at_start: true, failure_in_text: Some(failure_in_text), recover: Some(held_update), leave: None, record: None, form_question: Some(form_question) }),
     mcp: Some(|| Some(home()).filter(|h| h.is_dir())),
     advice: None,
     row: <Row as airband_core::catalog::Key>::NAMES,
@@ -765,6 +777,23 @@ fn hooks_file() -> Option<crate::adapters::hooks::File> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_limit_as_an_answer_or_error_is_an_account_failure() {
+        use airband_core::agent::TurnEnded;
+        use airband_core::failure::{Failure, Resets};
+        let read = |event| crate::adapters::held_failure(NAME, &event);
+        let said = |text: &str| Event::Said { text: text.into(), kind: None, turn: None };
+        let words = "You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 23rd, 2026 4:23 PM.";
+        let expected = Event::Stopped { why: Some(words.into()), ended: Some(TurnEnded::Failed), failure: Some(Failure::UsageLimit), resets: Some(Resets::Said("at Dec 23rd, 2026 4:23 PM".into())) };
+        assert_eq!(read(said(words)), Some(expected.clone()));
+        assert_eq!(read(Event::Stopped { why: Some(words.into()), ended: Some(TurnEnded::Failed), failure: None, resets: None }), Some(expected));
+        assert_eq!(failure_in_text("You've hit your usage limit. Try again in 3 hours."), Some(Failure::UsageLimit));
+        assert!(read(said(&format!("The error was: {words}"))).is_none());
+        assert!(read(said("You've hit your usage limit. This is an example.")).is_none());
+        assert!(read(said("Too many requests. Try again in 3 minutes.")).is_none());
+        assert!(crate::adapters::held_failure("test", &said(words)).is_none());
+    }
 
     /// codex-acp's forms ask each question in the field's title; its description is a short heading.
     #[test]

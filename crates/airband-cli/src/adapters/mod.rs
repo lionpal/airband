@@ -39,7 +39,7 @@ pub(crate) use accounts::*;
 pub(crate) use tower_client::*;
 
 use crate::config;
-use airband_core::agent::{Agent, AgentEvent, PermissionAsk};
+use airband_core::agent::{Agent, AgentEvent, Event, PermissionAsk};
 use airband_core::radio::Accounts;
 use serde_json::Value;
 use std::io::Read;
@@ -364,10 +364,28 @@ pub(crate) fn recover_update(name: &str) -> Option<RecoverUpdate> {
     harness(name)?.acp?.recover
 }
 
+/// Some holders report a provider error as an answer, even when the turn failed.
+/// Recognize it at the tower so holders running since before an update work too.
+pub(crate) fn held_failure(tool: &str, event: &Event) -> Option<Event> {
+    use airband_core::agent::TurnEnded;
+    let read = harness(tool)?.acp?.failure_in_text?;
+    let words = match event {
+        Event::Said { text, turn: None, .. } => text,
+        Event::Stopped { why: Some(text), ended: None | Some(TurnEnded::Failed), failure: None, .. } => text,
+        _ => return None,
+    };
+    let told = Failed::read(tool, Some(read(words)?), Some(words.clone()));
+    Some(Event::Stopped { why: told.words, ended: Some(TurnEnded::Failed), failure: told.failure, resets: told.resets })
+}
+
+type FailureInText = fn(&str) -> Option<airband_core::failure::Failure>;
+
 /// What a tool held through the Agent Client Protocol reads in a way of its own.
 pub(crate) struct Acp {
     /// The program reads the login once, when it starts.
     pub(crate) login_at_start: bool,
+    /// A failure the tool can return as the complete text of a normal answer.
+    pub(crate) failure_in_text: Option<FailureInText>,
     /// Given the session, preview and preceding activity, recover the agent's words.
     pub(crate) recover: Option<RecoverUpdate>,
     /// For a tool whose requests for leave say what will be done in a way of its own (its own tool names, its

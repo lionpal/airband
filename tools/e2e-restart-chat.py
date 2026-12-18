@@ -18,6 +18,7 @@ with Suite("restart-chat") as suite:
     tower.env.pop("AIRBAND_INTERNAL", None)
     home = Path(suite.folder("codex-home"))
     tower.env["CODEX_HOME"] = str(home)
+    tower.env["PYTHONUTF8"] = "1"
 
     def login(workspace, generation):
         claims = {"https://api.openai.com/auth": {"chatgpt_user_id": "person", "chatgpt_account_id": workspace}}
@@ -65,6 +66,21 @@ with Suite("restart-chat") as suite:
         turns = [p for p in prompts() if p.startswith(("load ", "prompt "))]
         suite.check("one reload before the queued turn, no replay", turns[-4:] == [
             "prompt work 3", "load ses-stand-in", "prompt say new workspace", "prompt say still here"], turns)
+        tower.utter(address + "limit after switch")
+        suite.must("the turn starts on the second account", until(lambda: "prompt limit after switch" in prompts()))
+        login("third", 4)
+        Path(str(notes) + ".switched").touch()
+        suite.must("a limit on the old account resumes the interrupted turn", until(lambda: answers("resumed after limit"), 20), prompts())
+        suite.check("the request was never replayed", prompts().count("prompt limit after switch") == 1 and prompts().count("load ses-stand-in") == 3)
+        notice = "You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 23rd, 2026 4:23 PM."
+        tower.utter(address + "say " + notice)
+        def limits():
+            return [m for m in tower.messages() if m.get("agent") == agent and m.get("account") == "usage-limit"]
+        marked = until(limits, 15)
+        suite.must("the current account's limit offers Switch account", marked, prompts())
+        suite.check("only the current limit needs attention, with its reset time", len(marked) == 1
+                    and marked[0].get("kind") == "needs-you" and marked[0].get("note") == "turn-failed"
+                    and "Dec 23rd, 2026 4:23 PM" in marked[0]["text"], marked)
     finally:
         tower.http("POST", wire.path("End"), {"agent": agent})
         suite.check("the disposable chat ends", until(lambda: all(a["id"] != agent for a in tower.roster()), 15))

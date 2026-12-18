@@ -514,7 +514,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     usage: Some(usage::read),
     hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: Some("{}"), permission: None }),
     sessions: Some(&crate::adapters::Sessions { open: |_| open().map(crate::adapters::Listing::whole), worked }),
-    acp: Some(&crate::adapters::Acp { login_at_start: false, recover: Some(held_update), leave: Some(acp_leave), record: None, form_question: None }),
+    acp: Some(&crate::adapters::Acp { login_at_start: false, failure_in_text: None, recover: Some(held_update), leave: Some(acp_leave), record: None, form_question: None }),
     prompts: Some(prompts),
     glance: Some(glance),
     ran: Some(ran),

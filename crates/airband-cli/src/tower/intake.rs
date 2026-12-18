@@ -9,7 +9,7 @@ pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), Refused> {
     take_with_fragment(app, ev, None)
 }
 
-fn take_with_fragment(app: &Arc<App>, ev: AgentEvent, fragment: Option<String>) -> Result<(), Refused> {
+fn take_with_fragment(app: &Arc<App>, mut ev: AgentEvent, fragment: Option<String>) -> Result<(), Refused> {
     // a report its reporter sent again (it did not hear the tower take it in time) is the same report
     if !crate::lock::held(&app.events_taken).first_time(&ev.id) {
         return Ok(());
@@ -21,6 +21,32 @@ fn take_with_fragment(app: &Arc<App>, ev: AgentEvent, fragment: Option<String>) 
         // A duplicate must not release the turn that followed it.
         return Ok(());
     }
+    // A limit notice must not complete a teammate's task or a scheduled run as a success.
+    if ev.agent.deliver == Some(Deliver::Held)
+        && let Some(failure) = crate::adapters::held_failure(&ev.agent.harness, &ev.event)
+    {
+        ev.event = failure;
+    }
+    // Let the holder finish posting its event before asking it to close.
+    if matches!(ev.event, Event::Stopped { failure: Some(airband_core::failure::Failure::UsageLimit), ended: Some(airband_core::agent::TurnEnded::Failed), .. })
+        && ev.agent.deliver == Some(Deliver::Held) && ev.agent.pid.is_some()
+        && app.read().kept_held(&ev.agent.id).is_some()
+        && crate::adapters::launch_login(&ev.agent.harness).is_some()
+    {
+        let tower = app.clone();
+        app.tasks.now("check the account after a limit", async move {
+            if !held::resume_after_limit(&tower, &ev.agent).await
+                && let Err(why) = finish_event(&tower, ev, fragment)
+            {
+                log(format!("could not report a usage limit: {why}"));
+            }
+        });
+        return Ok(());
+    }
+    finish_event(app, ev, fragment)
+}
+
+fn finish_event(app: &Arc<App>, ev: AgentEvent, fragment: Option<String>) -> Result<(), Refused> {
     // on some of an agent's reports the tower looks at whether it is in the right team
     let reported = matches!(ev.event, Event::Said { .. }).then(|| ev.agent.id.clone());
     let spoke = matches!(ev.event, Event::Said { .. } | Event::Notice { .. }).then(|| ev.agent.id.clone());

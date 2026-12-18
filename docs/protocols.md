@@ -89,7 +89,9 @@ reads, one older than it reads, one newer, or not this protocol at all. A `schem
    changeable until that agent is started again). A ready holder can include `login`, a fingerprint of the
    account it started with. For Codex, the tower compares it with the current login before delivering a turn.
    If the account or workspace changed, or the holder predates the fingerprint, it loads the saved session in
-   a new holder first. A turn in progress finishes on its original account. The
+   a new holder first. A turn in progress can finish on its original account. If that account runs out
+   after a switch, the tower asks the saved session to continue on the new account. A limit on the current
+   account is a failed turn with `account: "usage-limit"`, even when the tool sent it as an answer. The
    pairing link (`schema=airband.pair/1`), the join code and what is said at a meeting (`airband.join/1`), the catalogue document (`airband.catalog/1`, apart from `rev`), a release's signed list of files (`airband.release/1`, docs/release-signing.md) and
    the record a notification carries from the extension to the app (`airband.notice-carry/1`; one with no
    version is read in the keys from before) say theirs too.

@@ -152,7 +152,7 @@ async fn told_under(app: &Arc<App>, id: &str, text: &str, receipt: &str) -> Resu
     let _one = reviving.lock().await;
     take_back(app, id).await;
     let kept = app.read().kept_held(id).ok_or_else(|| Say::NoLongerHeld.said())?;
-    refresh_login(app, &kept).await?;
+    refresh_login(app, &kept, false).await?;
     let context = app.read().find(id).and_then(|s| s.recorded.as_ref()).and_then(|r| r.first_message(text));
     let words = || crate::hold::Tell::Say(context.as_deref().unwrap_or(text).to_owned(), receipt.to_owned());
     if tell_holder(&kept, words()).await.is_err() {
@@ -168,26 +168,48 @@ async fn told_under(app: &Arc<App>, id: &str, text: &str, receipt: &str) -> Resu
 /// The tower has reserved this turn and holds the same lock as a manual restart.
 /// Finish a login change here, before sending any words, so an active turn can
 /// finish and a queued one goes to the new account exactly once.
-async fn refresh_login(app: &Arc<App>, kept: &Kept) -> Result<(), String> {
-    let Some(session) = kept.session.as_deref() else { return Ok(()) };
+async fn refresh_login(app: &Arc<App>, kept: &Kept, after_limit: bool) -> Result<bool, String> {
+    let Some(session) = kept.session.as_deref() else { return Ok(false) };
     let cfg = app.cfg();
-    let Some(launcher) = cfg.launchers.get(&kept.launcher) else { return Ok(()) };
-    if !matches!(launcher.held, Some(config::Held::Acp { .. })) { return Ok(()) }
-    let Some(current) = crate::adapters::launch_login(&launcher.harness) else { return Ok(()) };
+    let Some(launcher) = cfg.launchers.get(&kept.launcher) else { return Ok(false) };
+    if !matches!(launcher.held, Some(config::Held::Acp { .. })) { return Ok(false) }
+    let Some(current) = crate::adapters::launch_login(&launcher.harness) else { return Ok(false) };
     match status(&kept.id).await {
         Ok(crate::hold::State::Ready { session: Some(open), login, .. }) if open == session => {
-            // Older holders have no fingerprint. Load their saved session once.
-            if login.as_ref() != Some(&current) {
-                close_holder(kept).await?;
-                revive(app, kept).await?;
+            // An older holder is replaced on the next delivery. Only a known
+            // change of account can resume a turn without a new message.
+            if login.as_ref() == Some(&current) || (after_limit && login.is_none()) {
+                return Ok(false);
             }
-            Ok(())
+            close_holder(kept).await?;
+            revive(app, kept).await?;
+            Ok(true)
         }
         // The normal delivery path already carries on a missing holder.
-        Err(edges::holder::Unanswered::NotThere(_)) => Ok(()),
+        Err(edges::holder::Unanswered::NotThere(_)) => Ok(false),
         Err(e) => Err(e.to_string()),
         _ => Err("Could not confirm the open conversation before sending.".into()),
     }
+}
+
+/// An account changed during a long turn and the old one ran out. Keep the
+/// original owner of the turn. Never send the original request a second time.
+pub(super) async fn resume_after_limit(app: &Arc<App>, agent: &Agent) -> bool {
+    let id = &agent.id;
+    let lock = app.reviving.one_at_a_time(id);
+    let _one = lock.lock().await;
+    let kept = {
+        let inner = app.read();
+        let Some(s) = inner.find(id) else { return false };
+        if s.waiting || s.interrupting || s.agent.pid != agent.pid || !s.queue.is_empty() || inner.restarting.contains(id) {
+            return false;
+        }
+        let Some(kept) = restartable(&inner, &app.cfg(), id) else { return false };
+        kept
+    };
+    if !matches!(refresh_login(app, &kept, true).await, Ok(true)) { return false; }
+    let words = "The previous account reached its usage limit. Continue the interrupted task from this conversation. Check progress first and do not repeat completed actions.";
+    tell_holder(&kept, crate::hold::Tell::Say(words.into(), deliver::receipt())).await.is_ok()
 }
 
 /// A held agent the tower still lists but no longer keeps, taken back while its holder still answers: its record was
