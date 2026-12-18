@@ -184,7 +184,7 @@ pub(super) async fn record(app: &Arc<App>, raw: Value) -> Result<(), Unrecorded>
     let by_hook = ev.via == Some(airband_core::agent::Via::Hook);
     // an event with a picture is slow to take in (the picture is shrunk); the other requests must not wait behind it
     tokio::task::block_in_place(|| {
-        if unmarked && !by_hook && ev.agent.harness == crate::adapters::AGY_HARNESS
+        if unmarked && !by_hook && ev.agent.harness == crate::adapters::tools::antigravity_cli::NAME
             && ev.agent.deliver == Some(Deliver::Held)
             && let Event::Activity { text, commentary } = &mut ev.event
             && !text.is_empty()
