@@ -325,8 +325,9 @@ pub enum Event {
     Activity {
         #[serde(default)]
         text: String,
-        /// The agent wrote this to the user on the way to its answer. It may be worth keeping.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        /// The agent wrote this to the user on the way to its answer. Send false on tool
+        /// labels so a receiver can distinguish those from older, unmarked activity.
+        #[serde(default)]
         commentary: bool,
     },
     /// The model it is running on and how hard it is set to think, as a person would say them ("Opus 4.7",

@@ -30,7 +30,7 @@ pub(super) struct Session {
     /// What it is doing right now, while it works: its harness's words for its latest step. Never kept.
     #[serde(skip)]
     pub(super) doing: Option<String>,
-    /// The latest note the agent wrote this turn. A slow verdict cannot follow its final answer.
+    /// The latest note this turn, so a final answer that repeats it can finish the same line.
     #[serde(skip)]
     pub(super) commentary: Option<String>,
     /// The model it runs on and how hard it is set to think, as last told. Kept, so one that has been waiting

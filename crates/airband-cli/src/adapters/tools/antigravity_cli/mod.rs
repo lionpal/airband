@@ -293,6 +293,27 @@ fn last_steps(path: &Path) -> Vec<Step> {
     steps
 }
 
+/// A holder started before commentary was marked can live through a tower upgrade.
+/// Only recover words the agent wrote in this session. A tool title is never enough.
+pub(crate) fn held_update(session: &str, activity: &str) -> Option<String> {
+    conversation_id(session).then(|| transcript_of(session)).and_then(|path| update_at(&path, activity))
+}
+
+fn update_at(path: &Path, activity: &str) -> Option<String> {
+    // Read only the recent steps. This happens for unmarked activity, including tool calls.
+    let end = airband_io::files::metadata(path).ok()?.len();
+    let (steps, _) = steps_between(path, end.saturating_sub(256 * 1024), end)?;
+    // A later response may already have been written by the time the event arrives.
+    steps.iter().rev().take_while(|s| s.kind != StepType::UserInput)
+        .filter(|s| s.status == Status::Done)
+        .filter_map(Step::answer)
+        .find(|answer| {
+            // The old holder flattened whitespace and clipped the result, closing Markdown spans.
+            let flat = answer.split_whitespace().collect::<Vec<_>>().join(" ");
+            airband_core::prose::clip(&flat, crate::tower::DOING_LONGEST) == activity
+        })
+}
+
 /// The last thing it said since his last prompt, from its transcript.
 fn last_answer(path: &Path) -> Option<String> {
     last_steps(path).into_iter().take_while(|s| s.kind != StepType::UserInput).find_map(|s| s.answer())
@@ -529,6 +550,26 @@ mod tests {
         use crate::adapters::{Ran, Said};
         let a = agent("c1", Some("/x/shop".into()), Some("gemini-4-neon-low".into()));
         assert_eq!(ran(&a), Ran { model: Said::Is("gemini-4-neon-low".into()), effort: Said::Unsaid, mode: Said::Unsaid });
+    }
+
+    #[test]
+    fn an_old_holders_clipped_activity_recovers_only_the_matching_public_update() {
+        let path = std::env::temp_dir().join(format!("airband-update-{}.jsonl", crate::config::random_hex(8)));
+        let answer = format!("Quick update on **the city**:\n\n{}The route now scores 7.6. Two more rounds are running.", "New trees and buildings. ".repeat(19));
+        let preview = airband_core::prose::clip(&answer.split_whitespace().collect::<Vec<_>>().join(" "), crate::tower::DOING_LONGEST);
+        assert_ne!(preview, answer);
+        let response = json!({"source":"MODEL", "type":"PLANNER_RESPONSE", "status":"DONE", "content":answer});
+        let step = json!({"source":"MODEL", "type":"GENERIC", "status":"DONE", "content":"File map.jpg"});
+        let user = json!({"source":"USER_EXPLICIT", "type":"USER_INPUT", "status":"DONE", "content":"Next"});
+        let later = json!({"source":"MODEL", "type":"PLANNER_RESPONSE", "status":"DONE", "content":"Lighting is finished."});
+        std::fs::write(&path, format!("{response}\n{step}\n{later}\n")).unwrap();
+        assert_eq!(update_at(&path, &preview), Some(answer));
+        assert_eq!(update_at(&path, "File map.jpg"), None);
+        assert_eq!(update_at(&path, "Quick update on **the city**:"), None);
+        std::fs::write(&path, format!("{response}\n{user}\n{step}\n")).unwrap();
+        assert_eq!(update_at(&path, &preview), None);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(held_update("../other", &preview), None);
     }
 
     fn hook(event: &str, more: Value) -> Value {

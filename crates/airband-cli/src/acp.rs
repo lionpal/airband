@@ -579,11 +579,9 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
     }
 }
 
-/// What a turn says, as it goes: the words it wrote after its last step. What an agent writes before a step is
-/// what it is about to do, a note on the way (Codex writes several a turn), not what it has to tell him; and his
-/// summary of a turn read from all of them takes a plan given on the way for where the turn ended. The words
-/// before the last step are what it said only when it wrote nothing after it. The same words a tool that
-/// reports through its hooks gives for a turn: the last thing it wrote.
+/// Keep what the agent says before a tool call as an update. What it writes after
+/// the last tool call is its answer. If it writes nothing more, the last update
+/// doubles as its answer and the tower finishes that same line in chat.
 #[derive(Default)]
 struct Words {
     now: String,
@@ -1445,7 +1443,7 @@ mod tests {
         let Some(Event::Activity { text, commentary: true }) = activity(&mut said, Some("Read")) else { panic!("lost the agent's words") };
         assert_eq!(text, "I found both routes.\nI’ll use the shorter one.");
         let label = activity(&mut said, Some("Read")).unwrap();
-        assert_eq!(serde_json::to_value(&label).unwrap(), json!({"type":"activity","text":"Read"}));
+        assert_eq!(serde_json::to_value(&label).unwrap(), json!({"type":"activity","text":"Read","commentary":false}));
         assert_eq!(serde_json::from_value::<Event>(json!({"type":"activity","text":"Read"})).unwrap(), label);
         assert_eq!(said.take(), text);
     }

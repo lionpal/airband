@@ -178,11 +178,27 @@ pub(super) async fn record(app: &Arc<App>, raw: Value) -> Result<(), Unrecorded>
     if !matches!(said, airband_core::schema::Said::Speaks(_)) {
         return Err(Unrecorded::OtherVersion(agent::SPEAKS.older(&said)));
     }
-    let ev: AgentEvent = serde_json::from_value(raw).map_err(|e| Unrecorded::NotAnEvent(e.to_string()))?;
+    let unmarked = raw.pointer("/event/commentary").is_none();
+    let mut ev: AgentEvent = serde_json::from_value(raw).map_err(|e| Unrecorded::NotAnEvent(e.to_string()))?;
     let from = ev.agent.id.clone();
     let by_hook = ev.via == Some(airband_core::agent::Via::Hook);
     // an event with a picture is slow to take in (the picture is shrunk); the other requests must not wait behind it
-    tokio::task::block_in_place(|| take(app, ev)).map_err(Unrecorded::Refused)?;
+    tokio::task::block_in_place(|| {
+        if unmarked && !by_hook && ev.agent.harness == crate::adapters::AGY_HARNESS
+            && ev.agent.deliver == Some(Deliver::Held)
+            && let Event::Activity { text, commentary } = &mut ev.event
+            && !text.is_empty()
+        {
+            // Use the session the tower started, never a path from an incoming event.
+            // Release the state lock before reading the tool's record.
+            let session = app.read().kept_held(&from).and_then(|k| k.session);
+            if let Some(full) = session.and_then(|s| crate::adapters::tools::antigravity_cli::held_update(&s, text)) {
+                *text = full;
+                *commentary = true;
+            }
+        }
+        take(app, ev)
+    }).map_err(Unrecorded::Refused)?;
     if by_hook
         && app.read().find(&from).is_some_and(|s| !s.hooked)
         && let Some(s) = app.change().session(&from)
@@ -286,20 +302,8 @@ pub(super) fn on_event(app: &Arc<App>, mut ev: AgentEvent) -> Result<(), Refused
             s.waiting = false;
             let doing = text.split_whitespace().collect::<Vec<_>>().join(" ");
             s.doing = (!doing.is_empty()).then(|| airband_core::prose::clip(&doing, DOING_LONGEST));
-            if commentary && peer_turn.is_none() && !doing.is_empty()
-                && let Some(note) = update_for_user(&mut inner, &id, text)
-            {
-                let tower = app.clone();
-                app.tasks.now("reading an agent's update", async move {
-                    // Skip notes immediately followed by another note or the end of the turn.
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                    if !update_current(&tower.read(), &note) {
-                        return;
-                    }
-                    if judge::keep_update(&tower.settings, &note.full).await {
-                        show_update(&tower, note);
-                    }
-                });
+            if commentary && peer_turn.is_none() && !doing.is_empty() && keep_update(&mut inner, &id, text) {
+                inner.tell();
             }
             return Ok(());
         }
@@ -451,33 +455,28 @@ pub(super) fn on_event(app: &Arc<App>, mut ev: AgentEvent) -> Result<(), Refused
     Ok(())
 }
 
-/// A note is not a turn ending. Keep its original time and leave the queue, attachments,
-/// notifications and the final answer alone while the reader decides.
-fn update_for_user(inner: &mut Inner, agent: &str, text: String) -> Option<Entry> {
-    let s = inner.find(agent)?;
+/// Keep the agent's words before another step or the final answer arrives. A note
+/// does not end a turn, claim its attachments, or enter the notification queue.
+fn keep_update(inner: &mut Inner, agent: &str, text: String) -> bool {
+    let Some(s) = inner.find(agent) else { return false };
     if s.archived || inner.is_hidden(Some(agent)) {
-        return None;
+        return false;
     }
     let mut note = Entry { at: now_ms(), ..Entry::said(config::random_hex(8), s, Some(Kind::Report), text) };
     if engine::reporting::quiet(inner, &note).is_some() || engine::reporting::on_its_own(inner, &note) {
-        return None;
+        return false;
     }
     note.scrub();
-    inner.session(agent)?.commentary = Some(note.id.clone());
-    Some(note)
-}
-
-fn update_current(inner: &Inner, note: &Entry) -> bool {
-    note.agent.as_deref().and_then(|id| inner.find(id)).is_some_and(|s| !s.waiting && s.commentary.as_ref() == Some(&note.id))
-}
-
-fn show_update(app: &App, note: Entry) {
-    let mut inner = app.change();
-    if update_current(&inner, &note) {
-        let at = note.at;
-        inner.record_at(Entry { short: Some(note.full.clone()), whole: true, ..note }, at);
-        inner.tell();
+    if let Some(previous) = s.commentary.as_deref().and_then(|id| inner.entry(id))
+        && previous.full == note.full
+    {
+        return false;
     }
+    if let Some(s) = inner.session(agent) {
+        s.commentary = Some(note.id.clone());
+    }
+    inner.record(Entry { short: Some(note.full.clone()), whole: true, ..note });
+    true
 }
 
 /// How long after a turn ends failed its screen is looked at for a menu.
@@ -585,19 +584,17 @@ mod taken_tests {
     }
 
     #[tokio::test]
-    async fn a_useful_update_is_quiet_and_cannot_duplicate_or_follow_its_final_answer() {
+    async fn consecutive_updates_stay_quiet_and_a_repeated_final_answer_finishes_the_same_line() {
         use super::*;
         let app = crate::tower::http::tests::app("mid-turn");
         let agent = Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a", "test") };
         let event = |e| on_event(&app, AgentEvent::new(agent.clone(), e)).unwrap();
-        let note = |text: &str| update_for_user(&mut app.change(), "a", text.to_string()).unwrap();
+        let note = |text: &str| event(Event::Activity { text: text.into(), commentary: true });
         event(Event::Working);
-        let stale = note("First attempt");
-        let update = note("I found the cause.");
-        let id = update.id.clone();
-        show_update(&app, stale);
+        note("I found the cause.");
+        let id = app.read().log[0].id.clone();
         event(Event::Activity { text: "Read".into(), commentary: false });
-        show_update(&app, update);
+        note("I found the cause.");
         {
             let inner = app.read();
             let s = inner.find("a").unwrap();
@@ -618,13 +615,41 @@ mod taken_tests {
             assert_eq!(e.aloud, Aloud::Waiting);
         }
         event(Event::Working);
-        let late = note("Almost done");
+        note("Four rounds are complete.");
+        note("The route went from 3.8 to 7.6.");
         event(Event::Said { text: "Done.".into(), kind: None, turn: None });
         event(Event::Working);
-        show_update(&app, late);
         let inner = app.read();
-        assert_eq!(inner.log.len(), 2);
-        assert_eq!(inner.log[1].full, "Done.");
+        assert_eq!(inner.log.len(), 4);
+        assert_eq!(inner.log[1].full, "Four rounds are complete.");
+        assert_eq!(inner.log[2].full, "The route went from 3.8 to 7.6.");
+        assert_eq!(inner.log[3].full, "Done.");
+    }
+
+    #[tokio::test]
+    async fn only_user_facing_notes_reach_chat_and_only_the_activity_preview_is_clipped() {
+        use super::*;
+        let app = crate::tower::http::tests::app("updates-for-user");
+        let agent = Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a", "test") };
+        let event = |e| on_event(&app, AgentEvent::new(agent.clone(), e)).unwrap();
+        event(Event::Working);
+        let line = |id: &str| Entry { id: id.to_string(), to_agents: vec!["a".into()], ..Entry::default() };
+        {
+            let mut inner = app.change();
+            inner.run_lines.insert("run".into());
+            inner.record(line("run"));
+        }
+        event(Event::Activity { text: "A result for the scheduler".into(), commentary: true });
+        assert_eq!(app.read().log.len(), 1);
+        app.change().record(Entry { his: true, ..line("question") });
+        let full = format!("Four rounds finished. {}\nNext up: lighting.", "The route improved. ".repeat(30));
+        event(Event::Activity { text: full.clone(), commentary: true });
+        assert!(app.read().find("a").unwrap().doing.as_ref().unwrap().chars().count() <= DOING_LONGEST);
+        event(Event::Activity { text: "File map.jpg".into(), commentary: false });
+        let inner = app.read();
+        assert_eq!(inner.log.len(), 3);
+        assert_eq!(inner.log[2].full, full);
+        assert_eq!(inner.find("a").unwrap().doing.as_deref(), Some("File map.jpg"));
     }
 
     #[test]
