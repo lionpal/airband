@@ -24,6 +24,12 @@ extension FeedView {
         }
     }
 
+    /// How far the bar goes down into the strip under the safe area (`inset` high), for the round buttons or for
+    /// the box: never with the keyboard up, and nothing on a screen that has no such strip.
+    nonisolated static func sunk(into inset: CGFloat, box: Bool, keyboard: Bool) -> CGFloat {
+        keyboard ? 0 : max(0, min(box ? 14 : 28, inset - 6))
+    }
+
     var bar: some View {
         VStack(spacing: 10) {
             if let id = model.only, let menu = model.view.agentMenu, menu.agent == id,
@@ -162,22 +168,29 @@ extension FeedView {
                 }
                 buttonRow
             }
-            // A single row below either composer. Keep its tap target clear of the text field,
-            // and use the space above the home indicator when there is one.
-            if !atEnd, !keyboardVisible, !model.view.feed.isEmpty {
-                Button { toEnd += 1 } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "arrow.down").font(.system(size: 10, weight: .bold))
-                        Text("latest").font(.system(size: 12, weight: .semibold))
+        }
+        // On a phone with no button under its screen the bar goes down into the strip the screen ends in, and the
+        // chat has the room: the round buttons all but to the foot, the box a little higher so its words stay
+        // clear of the line he swipes home by. Not with the keyboard up, when the screen ends at the keyboard.
+        .padding(.top, 6).padding(.bottom, 6 - Self.sunk(into: bottomInset, box: typingOpen, keyboard: keyboardVisible))
+        // The way back to the newest line rests on the bar, over the chat, and takes no room of its own: the
+        // buttons stay where they are whether or not it shows.
+        .overlay(alignment: .top) {
+            // a line of no height along the bar's top, and the button standing on it
+            Color.clear.frame(height: 0).overlay(alignment: .bottom) {
+                if !atEnd, !keyboardVisible, !model.view.feed.isEmpty {
+                    Button { toEnd += 1 } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "arrow.down").font(.system(size: 10, weight: .bold))
+                            Text("latest").font(.system(size: 12, weight: .semibold))
+                        }
+                        .foregroundStyle(Palette.soft).padding(.horizontal, 14).frame(height: 24).frosted(Capsule(), strength: 0.8)
+                        .padding(.horizontal, 24).frame(height: 36).contentShape(Rectangle())
                     }
-                    .foregroundStyle(Palette.soft).padding(.horizontal, 14).frame(height: 24).frosted(Capsule(), strength: 0.8)
-                    .padding(.horizontal, 24).frame(height: 44).contentShape(Rectangle())
+                    .buttonStyle(.plain).transition(.opacity).accessibilityLabel("Go to the latest message")
                 }
-                .buttonStyle(.plain).transition(.opacity).accessibilityLabel("Go to the latest message")
-                .padding(.top, -10).padding(.bottom, -min(24, bottomInset))
             }
         }
-        .padding(.top, 6).padding(.bottom, 6)
         // the microphone recording: the colours rise behind the buttons, from the foot of the screen
         .background(alignment: .bottom) { if glow.showsWash { RecordingWash().ignoresSafeArea(edges: .bottom).allowsHitTesting(false).transition(.opacity) } }
         .animation(.easeOut(duration: 0.15), value: atEnd)

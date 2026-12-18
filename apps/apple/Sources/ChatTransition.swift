@@ -40,6 +40,9 @@ struct SwipeBackStage<Chat: View>: View {
     @State private var entered = false
     @State private var source: CGFloat = 0.5
     @State private var height: CGFloat = 0
+    /// How far the screen runs on below the chat (the home indicator's strip): what the chat draws there, the
+    /// Latest button and the colours of a recording, is not cut off.
+    @State private var below: CGFloat = 0
 
     var body: some View {
         #if os(iOS)
@@ -55,18 +58,18 @@ struct SwipeBackStage<Chat: View>: View {
                 .allowsHitTesting(false)
             chat
                 .background(Palette.ground)
-                .clipShape(RoundedRectangle(cornerRadius: collapsed || pull > 0 ? 20 : 0, style: .continuous)
-                    .scale(y: collapsed ? 0.12 : 1, anchor: anchor))
+                .clipShape(StageOpening(radius: collapsed || pull > 0 ? 20 : 0, scale: collapsed ? 0.12 : 1, anchor: source, below: below))
                 .opacity(collapsed ? 0 : 1)
                 .scaleEffect(collapsed ? 0.94 : 1 - min(0.08, pull / 2000), anchor: anchor)
                 .offset(x: pull)
                 .allowsHitTesting(!back.finishing)
         }
-        .clipped()
+        .clipShape(StageOpening(radius: 0, scale: 1, anchor: source, below: below))
         .simultaneousGesture(SpatialTapGesture().onEnded { tap in
             if !detail, height > 0 { source = min(0.93, max(0.07, tap.location.y / height)) }
         }, isEnabled: !detail && enabled && !still)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { below = $0 }
         .onChange(of: detail, initial: true) { was, now in
             if now && !was && enabled && !still {
                 withAnimation(.smooth(duration: 0.29)) { entered = true }
@@ -77,6 +80,31 @@ struct SwipeBackStage<Chat: View>: View {
         #else
         chat.offset(x: back.drag)
         #endif
+    }
+}
+
+/// The opening the chat shows through: its own frame and the strip of screen under it, closed towards `anchor`
+/// (a share of its height) as `scale` falls from one.
+struct StageOpening: Shape {
+    var radius: CGFloat
+    var scale: CGFloat
+    let anchor: CGFloat
+    let below: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(radius, scale) }
+        set { (radius, scale) = (newValue.first, newValue.second) }
+    }
+
+    func frame(in rect: CGRect) -> CGRect {
+        let pivot = rect.minY + rect.height * anchor
+        let top = pivot + (rect.minY - pivot) * scale
+        let bottom = pivot + (rect.maxY + below - pivot) * scale
+        return CGRect(x: rect.minX, y: top, width: rect.width, height: max(0, bottom - top))
+    }
+
+    func path(in rect: CGRect) -> Path {
+        RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: frame(in: rect))
     }
 }
 

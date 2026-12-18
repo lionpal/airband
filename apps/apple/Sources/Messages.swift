@@ -478,8 +478,9 @@ struct Mine: View, Equatable {
                 }
             }
             .padding(.horizontal, 14).padding(.vertical, 9)
-            .background(Palette.ink, in: UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18))
-            .opacity(m.queued || m.heldThere ? 0.6 : 1)
+            // One that waits is paler by its own colour. Fading the bubble as a whole had it drawn apart from the
+            // chat at each step of a scroll, a point off its words.
+            .background(Palette.ink.opacity(m.queued || m.heldThere ? 0.6 : 1), in: UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18))
             .contentShape(Rectangle())
             .accessibilityIdentifier("words")
             // hold it: copy it, or send the same words to someone else

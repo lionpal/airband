@@ -34,7 +34,13 @@ struct FeedView: View {
     /// The first run: shown once, until he has been through it.
     @State private var onboarding = !UserDefaults.standard.bool(forKey: "airband.onboarded")
     /// How far his finger has pulled the list of agents open (positive) or closed (negative), while it drags.
-    @State var drawerDrag: CGFloat = 0
+    /// Held in an object of its own, as the pull back is, and read only by the view that moves (`DrawerStage`): a
+    /// step of the finger moves the list, and draws nothing of the chat under it again.
+    @State var drawerPull = DrawerPull()
+    var drawerDrag: CGFloat {
+        get { drawerPull.drag }
+        nonmutating set { drawerPull.drag = newValue }
+    }
     /// Where the list of agents was scrolled to, for it to open there again: kept here, as the list goes each time it closes.
     @State var menuPlace = MenuPlace()
     /// How far his finger has pulled this team's or agent's chat to the right, on his way back to everyone's. Held
@@ -432,6 +438,9 @@ struct FeedView: View {
             // opened or closed by anything (its button, the keyboard coming up): what a finger had pulled of it
             // is over, or it would be drawn part way the next time it shows
             drawerDrag = 0
+            // while it slides, what his agents are doing waits: the list and the chat under it are not drawn
+            // again in the middle of the move
+            model.holdWhileDrawerSlides()
         }
         // another chat, chosen however (the swipe back let go, a chip, a notification): nothing of a pull left
         .onChange(of: chosen) { _, _ in resetPull() }
@@ -693,6 +702,46 @@ enum Drawer {
     static func settlesOpen(moved: CGFloat, flung: CGFloat) -> Bool { moved > widest * far || flung > fling }
 }
 
+/// How far his finger has pulled the list of agents: to the right as it opens, to the left (below zero) as it
+/// closes. `moving` changes only as a pull starts and ends.
+@Observable final class DrawerPull {
+    var drag: CGFloat = 0 {
+        didSet { if (drag != 0) != moving { moving = drag != 0 } }
+    }
+    private(set) var moving = false
+}
+
+/// The list of agents and the dark over the chat beside it, as far open as the list is. Only this reads how far
+/// the finger has pulled, so a step of the finger draws neither the chat nor the list's rows again.
+private struct DrawerStage<Menu: View>: View {
+    let pull: DrawerPull
+    let open: Bool
+    let close: () -> Void
+    @ViewBuilder let menu: Menu
+
+    var body: some View {
+        let drag = pull.drag
+        GeometryReader { g in
+            let width = Drawer.width(g.size.width)
+            // how much of it shows: all of it when open, less the finger's pull closed; or as far as it is pulled
+            let shown = open ? max(0, width + min(0, drag)) : min(width, drag)
+            ZStack(alignment: .leading) {
+                if shown > 0 {
+                    Color.black.opacity(0.4 * shown / width).ignoresSafeArea()
+                        .onTapGesture(perform: close)
+                    menu
+                        .frame(width: width).background(Palette.card.ignoresSafeArea())
+                        .offset(x: shown - width)
+                        .transition(.move(edge: .leading))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            // The drawer follows the opening finger. Its rows and backdrop take the next touch.
+            .allowsHitTesting(open)
+        }
+    }
+}
+
 #if os(iOS)
 /// A rightward pan beginning on the edge owns its touch through release. The chat's
 /// speaker, message and context-menu gestures all wait for that pan to fail.
@@ -752,37 +801,23 @@ private struct EdgePan: UIGestureRecognizerRepresentable {
 extension FeedView {
     /// The list of agents, over the chat, from the left, as far open as it is.
     var drawer: some View {
-        GeometryReader { g in
-            let width = Drawer.width(g.size.width)
-            let open = model.view.agentsOpen
-            // how much of it shows: all of it when open, less the finger's pull closed; or as far as it is pulled
-            let shown = open ? max(0, width + min(0, drawerDrag)) : min(width, drawerDrag)
-            ZStack(alignment: .leading) {
-                if shown > 0 {
-                    Color.black.opacity(0.4 * shown / width).ignoresSafeArea()
-                        .onTapGesture { withAnimation(.snappy(duration: 0.25)) { model.showAgents(false) } }
-                    AgentsMenu(place: menuPlace, openSetup: { model.showAgents(false); showSetup = true }).environmentObject(model)
-                        .frame(width: width).background(Palette.card.ignoresSafeArea())
-                        .offset(x: shown - width)
-                        // a swipe left on it closes it, under his finger
-                        .simultaneousGesture(DragGesture(minimumDistance: 16).updating($drawerSwiping) { d, on, _ in
-                            if open && (-d.translation.width > abs(d.translation.height) || drawerDrag < 0) { on = true }
-                        }.onChanged { d in
-                            guard open, d.translation.width < 0, abs(d.translation.width) > abs(d.translation.height) else { return }
-                            drawerDrag = d.translation.width
-                        }.onEnded { d in
-                            settleDrawerSwipe(flung: d.translation.width - d.predictedEndTranslation.width)
-                        })
-                        .transition(.move(edge: .leading))
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            // The drawer follows the opening finger. Its rows and backdrop take the next touch.
-            .allowsHitTesting(open)
+        DrawerStage(pull: drawerPull, open: model.view.agentsOpen, close: { withAnimation(.snappy(duration: 0.25)) { model.showAgents(false) } }) {
+            AgentsMenu(place: menuPlace, openSetup: { model.showAgents(false); showSetup = true }).environmentObject(model)
+                // a swipe left on it closes it, under his finger. Measured on the screen: the list itself moves
+                // with the finger, and a swipe measured on the list would chase its own move
+                .simultaneousGesture(DragGesture(minimumDistance: 16, coordinateSpace: .global).updating($drawerSwiping) { d, on, _ in
+                    if model.view.agentsOpen && (-d.translation.width > abs(d.translation.height) || drawerDrag < 0) { on = true }
+                }.onChanged { d in
+                    guard model.view.agentsOpen, d.translation.width < 0, abs(d.translation.width) > abs(d.translation.height) else { return }
+                    drawerDrag = d.translation.width
+                }.onEnded { d in
+                    settleDrawerSwipe(flung: d.translation.width - d.predictedEndTranslation.width)
+                })
         }
         .animation(.snappy(duration: 0.25), value: model.view.agentsOpen)
         // let go, or cancelled by iOS (which never calls `onEnded`), or the drawer gone from under his finger
         .onChange(of: drawerSwiping) { _, on in if !on { settleDrawerSwipe(flung: 0) } }
+        .onChange(of: drawerPull.moving) { _, on in model.holdForDrawer(on) }
     }
 
     /// The swipe from the left edge is over, let go or cancelled: the chat goes all the way back to everyone's or
@@ -836,9 +871,7 @@ extension FeedView {
         #else
         let motion: Animation? = nil
         #endif
-        withAnimation(motion, completionCriteria: .removed) {
-            back.beginReturn(ticket, width: chatWidth)
-        } completion: {
+        let arrive = {
             guard back.returnID == ticket else { return }
             var now = Transaction()
             now.disablesAnimations = true
@@ -848,6 +881,15 @@ extension FeedView {
                 if chosen == from { model.look() }
             }
         }
+        withAnimation(motion, completionCriteria: .removed) {
+            back.beginReturn(ticket, width: chatWidth)
+        } completion: {
+            arrive()
+        }
+        // The move's end is not always told (the app left in the middle of it, nothing on screen to move): the
+        // chat was left closed up and unseen, with every change on his computers kept back behind it. Half a
+        // second on it has arrived, told or not.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { arrive() }
     }
 
     var swipeable: some View {
@@ -1048,6 +1090,10 @@ private struct FeedRows: View, Equatable {
                         Report(m: m, picked: pickedId == m.id, chosen: opened[m.id], showWhole: showWhole, full: model.view.whole[m.id], look: rowLook).equatable()
                     }
                 }
+                // A line is moved in one piece. As a new one arrives the lines before it glide to make room, and
+                // words are never animated (`rewritten`, `Mine`): without this each line's words jumped to their
+                // new place at once while its name, its bubble and its highlight glided there after them.
+                .geometryGroup()
                 .id(m.id)
                 // for the UI tests (apps/apple/UITests), which find the newest message and check it is in view
                 .accessibilityIdentifier("message")
@@ -1057,11 +1103,11 @@ private struct FeedRows: View, Equatable {
                 // where it lands
                 .transition(.asymmetric(insertion: m.sending ? .offset(y: 70).combined(with: .opacity) : .opacity.combined(with: .offset(y: 8)), removal: .opacity))
             }
-            if let opening = model.view.opening { OpeningLine(opening: opening) }
+            if let opening = model.view.opening { OpeningLine(opening: opening).geometryGroup() }
             // what he sent that has not reached the tower yet
-            ForEach(model.view.sending, id: \.id) { o in Unsent(o: o).transition(.opacity) }
+            ForEach(model.view.sending, id: \.id) { o in Unsent(o: o).geometryGroup().transition(.opacity) }
             // what he said aloud that was not heard, or not sent
-            ForEach(model.view.takes, id: \.id) { t in TakeBanner(take: t).transition(.opacity) }
+            ForEach(model.view.takes, id: \.id) { t in TakeBanner(take: t).geometryGroup().transition(.opacity) }
             // who is at work, where a chat shows who is typing. Its room is kept when nobody is, so the chat
             // above it never moves as agents start and stop
             working
@@ -1089,5 +1135,6 @@ private struct FeedRows: View, Equatable {
             }
         }
         .frame(height: WorkingFoot.height, alignment: .topLeading)
+        .geometryGroup()
     }
 }

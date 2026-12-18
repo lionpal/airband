@@ -444,7 +444,42 @@ import AppKit
     private var pulled = false
     private var scrolling = false
     private var keptBack = false
-    private var holding: Bool { pulled || scrolling }
+    private var drawerPulled = false
+    private var drawerSliding = 0
+    private var holding: Bool { pulled || scrolling || drawerPulled }
+    /// The list of agents under his finger, pulled open or closed: what changes on his computers waits, as it
+    /// does for a pull back, so each step of the finger moves the list and draws nothing again.
+    func holdForDrawer(_ on: Bool) {
+        #if DEBUG
+        if Dev.flag("devNoHold") { return }
+        #endif
+        guard drawerPulled != on else { return }
+        drawerPulled = on
+        flushHeld()
+    }
+    /// The list of agents has just been opened or closed and is sliding into place. For that third of a second
+    /// what his computers say changed waits; what he does himself (a row tapped, the list closed again) is
+    /// drawn at once.
+    func holdWhileDrawerSlides() {
+        #if DEBUG
+        if Dev.flag("devNoHold") { return }
+        #endif
+        drawerSliding += 1
+        let mine = drawerSliding
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self, self.drawerSliding == mine else { return }
+            self.drawerSliding = 0
+            self.flushHeld()
+        }
+    }
+    /// His computers say something changed: drawn now, or kept for the end of what is moving on screen.
+    func changedElsewhere() {
+        if drawerSliding != 0 {
+            keptBack = true
+            return
+        }
+        refresh()
+    }
     func holdForPull(_ on: Bool) {
         #if DEBUG
         // development only: `-airband.devNoHold YES` draws every change during a pull, to measure it without the hold

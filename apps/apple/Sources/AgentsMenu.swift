@@ -359,6 +359,10 @@ struct AgentsMenu: View {
         .onAppear { if let top = place.opening(in: rows) { position.scrollTo(id: top, anchor: .top) } }
         .onChange(of: position.viewID(type: MenuRow.self)) { _, top in if let top { place.top = top } }
         .onDisappear { place.left(rows) }
+        #if os(iOS)
+        // the strip the clock is in stays the page's own: rows scrolled up go under it, not through the clock
+        .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 0).background(Palette.ground.ignoresSafeArea(edges: .top)) }
+        #endif
         // Settings stays at the bottom, whatever the list above it is scrolled to
         .safeAreaInset(edge: .bottom, spacing: 0) {
             // the agents defined in memory, as a tree, beside Settings

@@ -226,7 +226,7 @@ final class ChatUITests: DemoTestCase {
         add(shot)
     }
 
-    func testLatestStaysBelowBothComposersAndHidesWithKeyboard() {
+    func testLatestRestsAboveBothComposersAndHidesWithKeyboard() {
         launch(["-airband.devLongChat", "YES"])
         let latest = app.buttons["Go to the latest message"]
         let type = app.buttons["Type"]
@@ -235,6 +235,10 @@ final class ChatUITests: DemoTestCase {
         let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: window.frame.height * 0.35)))
         XCTAssertTrue(until(5) { latest.isHittable })
+        // with the round buttons it rests above them, and they go down into the strip the screen ends in (asked
+        // again until the chat he pushed has come to rest: a frame read in the middle of that is anywhere)
+        XCTAssertTrue(until(5) { latest.frame.maxY <= type.frame.minY + 1 && type.frame.maxY > window.frame.maxY - 48 },
+                      "latest \(latest.frame) is not above Type \(type.frame) at the foot of \(window.frame)")
         let mic = latest.frame
         func record(_ name: String) {
             let shot = XCTAttachment(screenshot: app.screenshot())
@@ -249,9 +253,10 @@ final class ChatUITests: DemoTestCase {
         app.buttons["hide-keyboard"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertTrue(until(5) { latest.isHittable })
-        XCTAssertEqual(latest.frame.midY, mic.midY, accuracy: 1)
+        // over the chat, above the box, and on the screen whole: nothing of it under the foot of the screen
         XCTAssertEqual(latest.frame.midX, mic.midX, accuracy: 1)
-        XCTAssertGreaterThanOrEqual(latest.frame.minY, box.frame.maxY - 1)
+        XCTAssertLessThanOrEqual(latest.frame.maxY, box.frame.minY + 1)
+        XCTAssertLessThanOrEqual(latest.frame.maxY, window.frame.maxY - 34)
         record("latest-typing")
         latest.tap()
         XCTAssertTrue(latest.waitForNonExistence(timeout: 5))

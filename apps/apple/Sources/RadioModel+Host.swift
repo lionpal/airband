@@ -77,7 +77,7 @@ extension RadioModel {
     }
     nonisolated func recordRead() -> Data { voice.recordRead() }
     nonisolated func recordStop() { voice.recordStop() }
-    nonisolated func changed() { DispatchQueue.main.async { self.refresh() } }
+    nonisolated func changed() { DispatchQueue.main.async { self.changedElsewhere() } }
     nonisolated func status(status: RadioStatus) {
         DispatchQueue.main.async {
             self.status = status
