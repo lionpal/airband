@@ -1305,7 +1305,9 @@ final class EdgeSwipeUITests: DemoTestCase {
         // Measure the real list rows before closing it so the swipe ends on a selectable agent.
         app.buttons["Agents"].tap()
         XCTAssertTrue(drawer.waitForExistence(timeout: 10))
-        let rows = agents.allElementsBoundByIndex.filter(\.isHittable).map { ($0.label, $0.frame) }
+        let screen = window.frame
+        let rows = agents.allElementsBoundByIndex.map { ($0.label, $0.frame) }
+            .filter { !$0.1.isEmpty && screen.contains($0.1) }
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap()
         XCTAssertTrue(drawer.waitForNonExistence(timeout: 5))
 
@@ -1317,19 +1319,23 @@ final class EdgeSwipeUITests: DemoTestCase {
         }, "a visible message has a tappable speaker at the left edge")
         let y = speaker.frame.midY
         let (name, frame) = try XCTUnwrap(rows.min { abs($0.1.midY - y) < abs($1.1.midY - y) })
-        let endX = frame.minX + frame.width * 0.8
+        let endX = frame.minX + frame.width * 0.65
+        let target = origin.withOffset(CGVector(dx: endX, dy: frame.midY))
         XCTAssertGreaterThan(endX - edgeX, abs(frame.midY - y))
         origin.withOffset(CGVector(dx: edgeX, dy: y)).press(forDuration: 0.05,
-            thenDragTo: origin.withOffset(CGVector(dx: endX, dy: frame.midY)), withVelocity: .slow,
+            thenDragTo: target, withVelocity: .slow,
             thenHoldForDuration: 0.4)
 
         XCTAssertTrue(drawer.waitForExistence(timeout: 5))
         XCTAssertTrue(steady(1) { drawer.exists && !self.edgeBack.exists })
-        let row = app.buttons[name]
-        XCTAssertTrue(row.isHittable)
-        row.tap()
+        // Tap the exact spot where the swipe ended. XCTest can report no hit point for
+        // draggable rows. Check that the actual touch opens the intended agent.
+        XCTAssertTrue(app.buttons[name].frame.contains(CGPoint(x: endX, y: frame.midY)))
+        target.tap()
         XCTAssertTrue(drawer.waitForNonExistence(timeout: 5))
         XCTAssertTrue(edgeBack.waitForExistence(timeout: 5))
+        let callsign = try XCTUnwrap(name.split(separator: ",").first)
+        XCTAssertTrue(app.buttons[String(callsign)].waitForExistence(timeout: 5))
     }
 
     func testDraggingAcrossMessageTextDoesNotSelectAReplyTarget() throws {
