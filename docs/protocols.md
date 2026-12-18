@@ -232,6 +232,10 @@ him a file (`/v1/agent/share`), and `text` may then be left out (neither is refu
 most 600 MB (refused `file` with `why: "too_large"`) and all of them together 1 GiB (refused `too_much`, with
 `{ bytes, most }`); one that is not there or too many is refused `file` with `{ file, why }`, and nothing is sent.
 
+For ordinary files such as screenshots, use `send_to_agent` with `files` alone. Files sent between computers
+are encrypted in either case. Mark sensitive content with `secret: true` and give a `reason` for the user.
+Leaving the flag off never bypasses the checks on where the files come from.
+
 A **secret transfer** is one that names a file from where his keys and secrets live (a dotfile or hidden folder,
 his Library or AppData, a keychain, `*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`, `*.token`), or one the agent marks
 `secret: true` itself. Without a `reason` it is refused: `file` with `why: "private"` naming the secret file, or

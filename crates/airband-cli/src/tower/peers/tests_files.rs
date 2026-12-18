@@ -87,6 +87,19 @@ fn nothing_has_the_secret(app: &App, log: &[String]) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_ordinary_screenshot_goes_without_a_secret_approval() {
+    let t2 = two("screen");
+    let image = b"\x89PNG\r\n\x1a\nexample";
+    std::fs::write(t2.work.join("screen.png"), image).unwrap();
+    let t = t2.send_marked("Review this.", &["screen.png"], Some("review the layout"), false).await;
+    assert!(t.note.waiting.is_none() && t.note.refused.is_none(), "{t:?}");
+    until(|| !t2.delivered("b1", &t2.pc_got).is_empty()).await;
+    let words = t2.delivered("b1", &t2.pc_got).remove(0);
+    assert_eq!(std::fs::read(&paths_in(&words)[0]).unwrap(), image);
+    assert!(t2.mac.read().log.iter().all(|e| e.secret_send.is_none()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_file_goes_to_an_agent_on_another_computer_and_its_answer_brings_one_back() {
     let t2 = two("f1");
     std::fs::write(t2.work.join("build.log"), b"error: zebra at line 7\n").unwrap();
@@ -184,6 +197,7 @@ async fn a_secret_goes_once_he_allows_it_kept_only_for_its_owner_and_his_approva
     let card = t2.mac.read().log.iter().rev().find(|e| e.secret_send.is_some()).cloned().expect("a card");
     let wire = wire_line(&t2.mac, &card.id);
     let ask = wire.secret_send.clone().unwrap();
+    assert!(wire.long && !wire.text.contains("Stripe") && !wire.text.contains("env"));
     assert!(wire.permission && wire.kind == Some(Kind::NeedsYou), "a request for leave");
     let sha = airband_core::encode::hex(&<sha2::Sha256 as sha2::Digest>::digest(KEPT_SECRET.as_bytes()));
     assert_eq!(ask.files, vec![SecretFile { name: "env".into(), bytes: KEPT_SECRET.len() as u64, sha256: sha.clone() }]);
@@ -191,7 +205,27 @@ async fn a_secret_goes_once_he_allows_it_kept_only_for_its_owner_and_his_approva
     assert_eq!(ask.from, PeerParty { computer: t2.mac_name.clone(), agent: t2.a1() });
     assert_eq!(ask.to, PeerParty { computer: t2.pc_name.clone(), agent: t2.b1.clone() });
     assert!(ask.expires > now_ms() && ask.expires <= now_ms() + airband_core::peer::files::APPROVAL_FOR_SECS * 1000);
-    assert_eq!(wire.text, format!("Wants to send the secret file env ({} KB) to {} on {}, because: the deploy on pc needs the Stripe key. Allow?", 1, t2.b1, t2.pc_name));
+    assert_eq!(wire.agent.as_ref().map(|id| id.as_str()), Some("a1"));
+    assert!(push::news(&card));
+    {
+        // A transfer holds the files, not the agent. Even another report doesn't settle it.
+        let mut inner = t2.mac.change();
+        inner.session("a1").unwrap().waiting = false;
+        inner.record(Entry { id: "later".into(), agent: Some("a1".into()), kind: Some(Kind::Report), ..Entry::default() });
+        assert_eq!(inner.asking().get("a1"), Some(&card.id));
+        let n = push::notice(&inner, &card, "station");
+        assert_eq!(n.state, Some(airband_core::radio::AgentState::Asking));
+        assert_eq!(n.asking, Some(1));
+        assert!(n.holding && n.permission && n.cut);
+        assert!(!n.text.contains("Stripe") && !n.text.contains("env"));
+    }
+    // Two concurrent requests from one sender count once. Cancelling the newer one
+    // must leave the original request actionable, with the badge still set.
+    let another = t2.send_marked("Also this", &[".env"], Some("a separate request"), true).await;
+    assert_eq!(another.note.waiting, Some(Waiting::Approval));
+    assert_eq!(t2.mac.read().asking().len(), 1);
+    outbound::cancel(&t2.mac, &another.id).await;
+    assert_eq!(t2.mac.read().asking().get("a1"), Some(&card.id));
     // until he answers, nothing of it can be had, and nothing is delivered
     let offered: Vec<String> = t2.mac.peers.look(|st| st.offered.keys().cloned().collect());
     assert_eq!(files::serve(&t2.mac, &pair(), &FilePartAsk { id: offered[0].clone(), from: 0 }).err(), Some(Refusal::Gone));
@@ -202,6 +236,7 @@ async fn a_secret_goes_once_he_allows_it_kept_only_for_its_owner_and_his_approva
     let permit = card.permit.clone().unwrap();
     t2.mac.change().close_permit(&permit, permit::Ended::Answered { allow: true, reason: String::new(), picked: Vec::new(), on: None });
     until(|| !t2.delivered("b1", &t2.pc_got).is_empty()).await;
+    assert!(!t2.mac.read().asking().contains_key("a1"));
     let words = t2.delivered("b1", &t2.pc_got).remove(0);
     assert!(words.contains("a file that holds secrets") && words.contains("never put what it holds into a message"), "{words}");
     let kept = paths_in(&words);
@@ -240,7 +275,7 @@ async fn a_secret_goes_once_he_allows_it_kept_only_for_its_owner_and_his_approva
     // sending it again is a new card, waiting on him again
     let again = t2.send("Again", &[".env"], Some("the deploy on pc needs the Stripe key")).await;
     assert_eq!(again.note.waiting, Some(Waiting::Approval));
-    assert_eq!(t2.mac.read().log.iter().filter(|e| e.secret_send.is_some()).count(), 2);
+    assert_eq!(t2.mac.read().log.iter().filter(|e| e.secret_send.is_some()).count(), 3);
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(t2.delivered("b1", &t2.pc_got).len(), 1, "nothing more went");
     // he says no to that one: nothing goes, and the agent that asked is told

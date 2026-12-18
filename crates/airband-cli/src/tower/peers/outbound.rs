@@ -565,7 +565,7 @@ fn hold(app: &Arc<App>, g: Going, offered: Vec<airband_core::peer::files::PeerFi
     let view = view_of(&id, &t);
     app.peers.with(|st| st.outbound.insert(id.clone(), t));
     let fingerprint = airband_core::peer::files::fingerprint(offered.iter().map(|f| f.sha256.as_str()));
-    let (approval, expires) = files::ask_him(app, files::Asking { task: &id, files: &offered, marked, reason: &reason, from: party(&writer), to: party(&reader), team: g.team.clone(), destination: destination.clone() });
+    let (approval, expires) = files::ask_him(app, files::Asking { task: &id, agent: &g.asker, files: &offered, marked, reason: &reason, from: party(&writer), to: party(&reader), team: g.team.clone(), destination: destination.clone() });
     let app2 = app.clone();
     app.tasks.now("a message waiting for the user to approve a secret file", async move {
         let app = app2;
