@@ -70,6 +70,8 @@ struct FeedView: View {
     #endif
     @State var typingOpen = false
     /// Is the end of the chat on screen, and a count that goes up each time he asks to be taken there.
+    /// Follow the end until he scrolls away. A keyboard or layout animation can briefly
+    /// hide the last row without changing where he wants to read.
     @State var atEnd = true
     @State var keyboardVisible = false
     @State var bottomInset: CGFloat = 0
@@ -132,8 +134,6 @@ struct FeedView: View {
         }
         #if os(iOS)
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomInset = $0 }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardVisible = true }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in keyboardVisible = false }
         .onGeometryChange(for: CGFloat.self) { g in g.size.width + g.safeAreaInsets.leading + g.safeAreaInsets.trailing } action: { windowWidth = $0 }
         #endif
         // the window grown wide with the drawer open (turned, unfolded): the list is down the left now, so the drawer
@@ -520,7 +520,7 @@ struct FeedView: View {
             // back in a chat he had scrolled back in: where he was, from the first frame
             // once he has touched it, only told where he is: a remembered place given back after that pulled the chat
             // back to it whenever something on screen changed, a picture loading or a line arriving
-            .scrollPosition(id: Binding(get: { scroll.touched == chosen ? nil : scroll.places[chosen] }, set: { id in if scroll.scrolling || !atEnd { scroll.places[chosen] = id } }), anchor: .top)
+            .scrollPosition(id: Binding(get: { scroll.touched == chosen ? nil : scroll.places[chosen] }, set: { id in if scroll.byHand || !atEnd { scroll.places[chosen] = id } }), anchor: .top)
             // it opens at the latest
             .defaultScrollAnchor(.bottom)
             // When the chat or the room for it changes size (a message comes in, the keyboard or text box opens):
@@ -533,6 +533,7 @@ struct FeedView: View {
             // what he now looks at opens where he left it: at its end unless he had scrolled back
             .onChange(of: chosen) { _, now in
                 scroll.touched = nil
+                scroll.byHand = false
                 atEnd = scroll.places[now] == nil
                 // another chat: it is at its end at once, never glided down to
                 arriving = true
@@ -540,9 +541,7 @@ struct FeedView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { arriving = false }
             }
             // whether the end of the chat is on screen: when it is not, a bar offers the way back to it
-            .onScrollGeometryChange(for: Bool.self) { g in
-                g.visibleRect.maxY >= g.contentSize.height + g.contentInsets.bottom - 11
-            } action: { _, end in
+            .onScrollGeometryChange(for: Bool.self) { ScrollMemory.atEnd($0) } action: { _, end in
                 scroll.endShown = end
                 // he is at the end and something below grew over it: back to it, in a glide
                 if !end, atEnd, !scroll.scrolling {
@@ -552,16 +551,19 @@ struct FeedView: View {
             #if DEBUG && os(iOS)
             .onScrollGeometryChange(for: CGFloat.self) { g in g.contentSize.height - g.contentOffset.y } action: { _, y in DevFrames.end(y) }
             #endif
-            .onScrollPhaseChange { _, phase in
-                let active = phase != .idle
-                scroll.scrolling = active
-                // Keyboard and programmatic scroll animations must not defer new messages.
-                model.holdForScroll(phase == .interacting || phase == .decelerating)
+            .onScrollPhaseChange { _, phase, context in
+                let wasByHand = scroll.byHand
+                scroll.scrolling = phase != .idle
+                scroll.byHand = phase == .interacting || phase == .decelerating
                 if phase == .interacting { scroll.touched = chosen }
                 if phase == .idle {
-                    atEnd = scroll.endShown
-                    if scroll.endShown { scroll.places[chosen] = nil }
+                    // The geometry callback may still describe the previous frame.
+                    let end = ScrollMemory.atEnd(context.geometry)
+                    scroll.endShown = end
+                    if wasByHand || end { atEnd = end }
+                    if atEnd { scroll.places[chosen] = nil }
                 }
+                model.holdForScroll(scroll.byHand)
             }
             .onDisappear { model.holdForScroll(false) }
             .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.3) { ids in
@@ -572,6 +574,7 @@ struct FeedView: View {
             // how many, and each tap brings the nearest of them into view
             .overlay(alignment: .top) {
                 NeedsYouAway(onScreen: onScreen) { id in
+                    atEnd = false
                     withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo(id, anchor: .center) }
                 }
             }
@@ -603,6 +606,7 @@ struct FeedView: View {
             // opened from a notification: once the chat has it, that message is brought into view
             .onChange(of: model.view.opening) { _, opening in
                 guard let opening, opening.state == .here else { return }
+                atEnd = false
                 withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(opening.message, anchor: .center) }
             }
             // what he says himself takes him to the end, wherever he was. At the end already, the chat keeps its end
@@ -621,8 +625,10 @@ struct FeedView: View {
             // into a chat it may not have been marked yet
             #if os(iOS)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                keyboardVisible = true
                 if scroll.endShown { atEnd = true }
             }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in keyboardVisible = false }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
                 if atEnd {
                     withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) }
@@ -634,7 +640,7 @@ struct FeedView: View {
             .task {
                 guard Dev.flag("devBehind") else { return }
                 try? await Task.sleep(for: .seconds(max(4, Dev.number("devBehindAfter"))))
-                if let m = model.view.feed.dropLast(5).last { proxy.scrollTo(m.id, anchor: .center) }
+                if let m = model.view.feed.dropLast(5).last { atEnd = false; proxy.scrollTo(m.id, anchor: .center) }
             }
             #endif
         }
@@ -938,6 +944,10 @@ private struct SwipeBackStage<Chat: View>: View {
 @MainActor private final class ScrollMemory {
     var endShown = true
     var scrolling = false
+    var byHand = false
+    nonisolated static func atEnd(_ g: ScrollGeometry) -> Bool {
+        g.visibleRect.maxY >= g.contentSize.height + g.contentInsets.bottom - 11
+    }
     var touched: String?
     var places: [String: String] = [:]
 }
