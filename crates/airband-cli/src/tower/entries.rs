@@ -554,6 +554,10 @@ impl Inner {
         const TOO_OLD_MS: u64 = 6 * 3600 * 1000;
         let mut latest: HashMap<&str, (&str, u64, u32)> = HashMap::new();
         for e in &self.log {
+            // Transfers have their own permits below. They neither replace nor answer a chat question.
+            if e.secret_send.is_some() {
+                continue;
+            }
             if let Some(agent) = e.agent.as_deref() {
                 if e.kind == Some(Kind::NeedsYou) {
                     // a request for leave that is over waits on nobody: answered, or its tool stopped waiting
@@ -592,7 +596,7 @@ impl Inner {
     }
     /// The last thing an agent said that was worth his attention.
     pub(super) fn last_said(&self, agent_id: &str) -> Option<&Entry> {
-        self.log.iter().rev().find(|e| e.worth_from(agent_id))
+        self.log.iter().rev().find(|e| e.secret_send.is_none() && e.worth_from(agent_id))
     }
 }
 

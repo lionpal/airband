@@ -214,6 +214,18 @@ final class ChatUITests: DemoTestCase {
         add(shot)
     }
 
+    func testEmptyAgentKeepsItsCard() {
+        launch(["-airband.devLook", "demo-shop-1", "-airband.devEmptyChat", "YES"])
+        let card = app.descendants(matching: .any)["agent-card"]
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        // Wait past the delay before Home shows its empty state.
+        XCTAssertTrue(steady(2.5) { card.exists && !self.app.staticTexts["No messages yet"].exists })
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "empty-agent"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     func testLatestStaysBelowBothComposersAndHidesWithKeyboard() {
         launch(["-airband.devLongChat", "YES"])
         let latest = app.buttons["Go to the latest message"]

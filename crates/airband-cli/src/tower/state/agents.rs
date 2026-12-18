@@ -129,6 +129,13 @@ impl Inner {
         let in_turn = if s.waiting { 0 } else { s.subagents };
         in_turn + if lately { s.helpers } else { 0 }
     }
+    /// A file can still be waiting for approval while its sender is working on something else.
+    fn pending_transfer(&self, agent: &str, open: &HashSet<String>) -> Option<&Entry> {
+        if open.is_empty() || !self.permits.values().any(|p| p.asker.is_some() && p.decided.is_none()) {
+            return None;
+        }
+        self.log.iter().rev().find(|e| e.secret_send.is_some() && e.agent.as_deref() == Some(agent) && open.contains(&e.id))
+    }
     /// What an agent is doing at `now` (milliseconds since 1970).
     ///
     /// It is at work only while something is happening: a turn the tower runs itself is going, a tool call it
@@ -148,7 +155,7 @@ impl Inner {
         if self.stuck_on_a_closed_request(s) {
             return AgentState::Stalled;
         }
-        if s.at_keyboard.is_some() {
+        if s.at_keyboard.is_some() || self.pending_transfer(&s.agent.id, open).is_some() {
             return AgentState::Asking;
         }
         if !s.waiting {
@@ -239,7 +246,7 @@ impl Inner {
         self.sessions
             .iter()
             .filter(|s| !s.archived && !self.is_hidden(Some(&s.agent.id)) && self.state_of(s, &open) == AgentState::Asking)
-            .filter_map(|s| self.last_said(&s.agent.id).map(|e| (s.agent.id.clone(), e.id.clone())))
+            .filter_map(|s| self.pending_transfer(&s.agent.id, &open).or_else(|| self.last_said(&s.agent.id)).map(|e| (s.agent.id.clone(), e.id.clone())))
             .collect()
     }
     /// Every agent on the radio. `carried`: the coding tools a launcher here carries on, which says whether

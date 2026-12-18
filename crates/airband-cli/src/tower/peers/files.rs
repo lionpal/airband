@@ -397,6 +397,7 @@ pub(super) async fn pictures(app: &App, files: &[PeerFile]) -> Vec<Picture> {
 /// computer and agent they go to and the agent's reason. Only his answer there lets them go: the approval it gives
 /// is for these bytes, to this agent, once, and over after its time.
 pub(super) struct Asking<'a> {
+    pub(super) agent: &'a str,
     pub(super) task: &'a str,
     pub(super) files: &'a [PeerFile],
     /// The agent marked them secret itself.
@@ -426,7 +427,9 @@ pub(super) fn ask_him(app: &Arc<App>, a: Asking<'_>) -> (String, u64) {
         let mut inner = app.change();
         let entry = config::random_hex(8);
         let request = permit::Request::waiting(&what);
-        inner.record(Entry { id: entry.clone(), from: asker.clone(), team: Some(a.team), kind: Some(Kind::NeedsYou), short: request.line(), more: true, options: vec![permit::ALLOW.into(), permit::DENY.into()], permit: Some(permit_id.clone()), leave: Some(request), aloud: Aloud::Waiting, full: what, secret_send: Some(card), ..Entry::default() });
+        // The card belongs in the sender's chat. The transfer owns the permit, so the sender
+        // can keep working without closing it. Only the full card names the files and the reason.
+        inner.record(Entry { id: entry.clone(), from: asker.clone(), agent: Some(a.agent.into()), team: Some(a.team), kind: Some(Kind::NeedsYou), short: Some("Open Airband to review a secret file transfer.".into()), more: true, options: vec![permit::ALLOW.into(), permit::DENY.into()], permit: Some(permit_id.clone()), leave: Some(request), aloud: Aloud::Waiting, full: what, secret_send: Some(card), ..Entry::default() });
         // over when the approval is: the card says so itself, and nothing is sent after
         inner.permits.insert(permit_id.clone(), Permit { always: None, agent_id: String::new(), entry: entry.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: None, multiple: false, until: Some(expires / 1000), asker: Some(asker) });
         push::consider(app, &mut inner, &entry);
