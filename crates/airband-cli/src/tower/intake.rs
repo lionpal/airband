@@ -6,6 +6,10 @@ use airband_core::radio::Note;
 /// Take in one event of an agent's, and set going what follows from it. The one way in, for an event that
 /// came over HTTP and for one a watcher inside the tower saw. Call it where a runtime can be reached.
 pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), Refused> {
+    take_with_fragment(app, ev, None)
+}
+
+fn take_with_fragment(app: &Arc<App>, ev: AgentEvent, fragment: Option<String>) -> Result<(), Refused> {
     // a report its reporter sent again (it did not hear the tower take it in time) is the same report
     if !crate::lock::held(&app.events_taken).first_time(&ev.id) {
         return Ok(());
@@ -41,7 +45,7 @@ pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), Refused> {
     let id = ev.id.clone();
     let ev_agent = ev.agent.id.clone();
     let signed_off = ev.event == Event::Signoff;
-    if let Err(why) = on_event(app, ev) {
+    if let Err(why) = on_event_with_fragment(app, ev, fragment) {
         // refused, so not taken: the same report sent again is tried again, not passed over as done
         crate::lock::held(&app.events_taken).forget(&id);
         return Err(why);
@@ -184,20 +188,27 @@ pub(super) async fn record(app: &Arc<App>, raw: Value) -> Result<(), Unrecorded>
     let by_hook = ev.via == Some(airband_core::agent::Via::Hook);
     // an event with a picture is slow to take in (the picture is shrunk); the other requests must not wait behind it
     tokio::task::block_in_place(|| {
-        if unmarked && !by_hook && ev.agent.harness == crate::adapters::tools::antigravity_cli::NAME
-            && ev.agent.deliver == Some(Deliver::Held)
+        let mut fragment = None;
+        if unmarked && !by_hook && ev.agent.deliver == Some(Deliver::Held)
             && let Event::Activity { text, commentary } = &mut ev.event
             && !text.is_empty()
+            && let Some(recover) = crate::adapters::recover_update(&ev.agent.harness)
         {
-            // Use the session the tower started, never a path from an incoming event.
-            // Release the state lock before reading the tool's record.
-            let session = app.read().kept_held(&from).and_then(|k| k.session);
-            if let Some(full) = session.and_then(|s| crate::adapters::tools::antigravity_cli::held_update(&s, text)) {
+            // Read only the tower's own session, outside the state lock.
+            let (session, previous) = {
+                let inner = app.read();
+                (inner.kept_held(&from).and_then(|k| k.session), inner.find(&from).and_then(|s| s.doing.clone()))
+            };
+            if let Some(full) = session.and_then(|s| recover(&s, text, previous.as_deref())) {
+                // The holder may repeat only the last part as its final answer.
+                if previous.is_some_and(|prior| full.split_whitespace().collect::<Vec<_>>().join(" ") == format!("{prior} {text}")) {
+                    fragment = Some(airband_core::redact::redact(text));
+                }
                 *text = full;
                 *commentary = true;
             }
         }
-        take(app, ev)
+        take_with_fragment(app, ev, fragment)
     }).map_err(Unrecorded::Refused)?;
     if by_hook
         && app.read().find(&from).is_some_and(|s| !s.hooked)
@@ -234,7 +245,12 @@ impl std::fmt::Display for Refused {
     }
 }
 
-pub(super) fn on_event(app: &Arc<App>, mut ev: AgentEvent) -> Result<(), Refused> {
+#[cfg(test)]
+pub(super) fn on_event(app: &Arc<App>, ev: AgentEvent) -> Result<(), Refused> {
+    on_event_with_fragment(app, ev, None)
+}
+
+fn on_event_with_fragment(app: &Arc<App>, mut ev: AgentEvent, fragment: Option<String>) -> Result<(), Refused> {
     // copies of pictures are made, what he typed at its keyboard is read, and its folder is made real on the
     // disk, before anything is locked
     let kept = pictures_of(&ev);
@@ -302,7 +318,7 @@ pub(super) fn on_event(app: &Arc<App>, mut ev: AgentEvent) -> Result<(), Refused
             s.waiting = false;
             let doing = text.split_whitespace().collect::<Vec<_>>().join(" ");
             s.doing = (!doing.is_empty()).then(|| airband_core::prose::clip(&doing, DOING_LONGEST));
-            if commentary && peer_turn.is_none() && !doing.is_empty() && keep_update(&mut inner, &id, text) {
+            if commentary && peer_turn.is_none() && !doing.is_empty() && keep_update(&mut inner, &id, text, fragment) {
                 inner.tell();
             }
             return Ok(());
@@ -360,9 +376,10 @@ pub(super) fn on_event(app: &Arc<App>, mut ev: AgentEvent) -> Result<(), Refused
             let kind = if peer_turn.is_some() { Some(Kind::Fyi) } else { kind.map(Into::into) };
             // If the agent wrote nothing after its last tool, ACP returns the note itself as
             // the answer. Finish that same line, with its attachments and normal reading.
-            if let Some(line) = update.filter(|_| peer_turn.is_none())
+            if let Some((line, fragment)) = update.filter(|_| peer_turn.is_none())
                 && let Some(e) = inner.log.iter_mut().find(|e| e.id == line)
-                && e.full == airband_core::redact::redact(text.trim())
+                && (e.full == airband_core::redact::redact(text.trim())
+                    || fragment.is_some_and(|part| part == airband_core::redact::redact(&text.split_whitespace().collect::<Vec<_>>().join(" "))))
             {
                 e.kind = kind;
                 e.short = None;
@@ -457,7 +474,7 @@ pub(super) fn on_event(app: &Arc<App>, mut ev: AgentEvent) -> Result<(), Refused
 
 /// Keep the agent's words before another step or the final answer arrives. A note
 /// does not end a turn, claim its attachments, or enter the notification queue.
-fn keep_update(inner: &mut Inner, agent: &str, text: String) -> bool {
+fn keep_update(inner: &mut Inner, agent: &str, text: String, fragment: Option<String>) -> bool {
     let Some(s) = inner.find(agent) else { return false };
     if s.archived || inner.is_hidden(Some(agent)) {
         return false;
@@ -467,13 +484,13 @@ fn keep_update(inner: &mut Inner, agent: &str, text: String) -> bool {
         return false;
     }
     note.scrub();
-    if let Some(previous) = s.commentary.as_deref().and_then(|id| inner.entry(id))
+    if let Some(previous) = s.commentary.as_ref().and_then(|(id, _)| inner.entry(id))
         && previous.full == note.full
     {
         return false;
     }
     if let Some(s) = inner.session(agent) {
-        s.commentary = Some(note.id.clone());
+        s.commentary = Some((note.id.clone(), fragment));
     }
     inner.record(Entry { short: Some(note.full.clone()), whole: true, ..note });
     true
@@ -624,6 +641,23 @@ mod taken_tests {
         assert_eq!(inner.log[1].full, "Four rounds are complete.");
         assert_eq!(inner.log[2].full, "The route went from 3.8 to 7.6.");
         assert_eq!(inner.log[3].full, "Done.");
+    }
+
+    #[tokio::test]
+    async fn a_final_fragment_finishes_the_recovered_message_in_full() {
+        use super::*;
+        let app = crate::tower::http::tests::app("rejoined-update");
+        let agent = Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a", "test") };
+        let event = |e| AgentEvent::new(agent.clone(), e);
+        on_event(&app, event(Event::Working)).unwrap();
+        let full = "The buttons no longer overlap. All sizes passed.";
+        let last = "All sizes passed.";
+        on_event_with_fragment(&app, event(Event::Activity { text: full.into(), commentary: true }), Some(last.into())).unwrap();
+        on_event(&app, event(Event::Said { text: last.into(), kind: None, turn: None })).unwrap();
+        let inner = app.read();
+        assert_eq!(inner.log.len(), 1);
+        assert_eq!(inner.log[0].full, full);
+        assert_eq!(inner.log[0].aloud, Aloud::Waiting);
     }
 
     #[tokio::test]

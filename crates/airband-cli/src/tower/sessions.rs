@@ -30,9 +30,9 @@ pub(super) struct Session {
     /// What it is doing right now, while it works: its harness's words for its latest step. Never kept.
     #[serde(skip)]
     pub(super) doing: Option<String>,
-    /// The latest note this turn, so a final answer that repeats it can finish the same line.
+    /// The latest note's id and any verified last fragment an older holder may repeat as the answer.
     #[serde(skip)]
-    pub(super) commentary: Option<String>,
+    pub(super) commentary: Option<(String, Option<String>)>,
     /// The model it runs on and how hard it is set to think, as last told. Kept, so one that has been waiting
     /// since before the tower restarted still shows them.
     #[serde(default)]

@@ -596,6 +596,71 @@ fn first_seen(first: bool, newest: &Option<(String, bool)>) -> FirstSeen {
     }
 }
 
+/// Older holders sent both public messages and tool labels as activity. Use the
+/// thread's UUIDv7 creation date to look in one day, without scanning every thread.
+fn held_update(session: &str, activity: &str, previous: Option<&str>) -> Option<String> {
+    let root = home().join(crate::adapters::row_says(NAME, Row::Sessions));
+    let day = rollout_day(session)?;
+    let ending = format!("-{session}.jsonl");
+    let files = airband_io::files::entries(&root.join(day)).ok()?;
+    let file = files.into_iter().find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(&ending)))?;
+    update_at(&file, session, activity, previous)
+}
+
+fn rollout_day(session: &str) -> Option<String> {
+    if session.len() != 36 || !session.bytes().enumerate().all(|(i, c)| match i {
+        8 | 13 | 18 | 23 => c == b'-',
+        14 => c == b'7',
+        _ => c.is_ascii_hexdigit(),
+    }) {
+        return None;
+    }
+    let ms = i64::from_str_radix(&session[..13].replace('-', ""), 16).ok()?;
+    let at = jiff::Timestamp::from_second(ms / 1000).ok()?.to_zoned_datetime(jiff::tz::TimeZone::system());
+    Some(format!("{:04}/{:02}/{:02}", at.year(), at.month(), at.day()))
+}
+
+/// Check the thread id inside the file. Only complete public commentary from this
+/// turn counts, even if the same words also appear in a command or tool output.
+fn update_at(file: &std::path::Path, session: &str, activity: &str, previous: Option<&str>) -> Option<String> {
+    use crate::adapters::lines::{From, whole_lines};
+    let header = airband_io::files::first_lines(file, 1).ok()?.into_iter().next()?;
+    let meta: Value = serde_json::from_str(&header).ok()?;
+    if meta["type"] != "session_meta" || meta["payload"]["id"] != session {
+        return None;
+    }
+    let end = airband_io::files::metadata(file).ok()?.len();
+    let mut found = None;
+    whole_lines(file, end.saturating_sub(RAN_TAIL), end, From::Anywhere, |line| {
+        let Ok(record) = serde_json::from_slice::<Value>(line) else { return };
+        let item = &record["payload"];
+        if record["type"] == "turn_context" || (record["type"] == "event_msg" && item["type"] == "task_started") {
+            found = None;
+            return;
+        }
+        if record["type"] != "response_item" || item["type"] != "message" {
+            return;
+        }
+        if item["role"] == "user" {
+            found = None;
+            return;
+        }
+        if item["role"] != "assistant" || item["phase"] != "commentary" || item["status"] != "completed" || !item["moderation"].is_null() {
+            return;
+        }
+        let Some(parts) = item["content"].as_array() else { return };
+        let words = parts.iter().filter(|p| p["type"] == "output_text").filter_map(|p| p["text"].as_str()).collect::<String>();
+        let flat = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        // A tool call can split one public message into two successive previews.
+        if !flat.is_empty() && (airband_core::prose::clip(&flat, crate::tower::DOING_LONGEST) == activity
+            || previous.is_some_and(|prior| flat == format!("{prior} {activity}")))
+        {
+            found = Some(words.trim().to_string());
+        }
+    })?;
+    found
+}
+
 /// The folders Codex has had sessions in: each session's file starts with a line that says where it was.
 /// The newest few hundred files are asked.
 fn worked_in(codex: &std::path::Path) -> Vec<crate::adapters::Worked> {
@@ -685,7 +750,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     ran: Some(ran),
     access: Some(&access::ACCESS),
     commands: Some(commands::commands),
-    acp: Some(&crate::adapters::Acp { leave: None, record: None, form_question: Some(form_question) }),
+    acp: Some(&crate::adapters::Acp { recover: Some(held_update), leave: None, record: None, form_question: Some(form_question) }),
     mcp: Some(|| Some(home()).filter(|h| h.is_dir())),
     advice: None,
     row: <Row as airband_core::catalog::Key>::NAMES,
@@ -702,6 +767,33 @@ fn hooks_file() -> Option<crate::adapters::hooks::File> {
 mod tests {
 
     /// codex-acp's forms ask each question in the field's title; its description is a short heading.
+    #[test]
+    fn older_holders_only_recover_completed_public_updates_in_this_turn_and_thread() {
+        use serde_json::json;
+        let file = std::env::temp_dir().join(format!("airband-words-{}.jsonl", crate::config::random_hex(8)));
+        let header = json!({"type":"session_meta","payload":{"id":"s"}});
+        let row = |phase: &str, text: &str| json!({"type":"response_item","payload":{"type":"message","role":"assistant","status":"completed","phase":phase,"content":[{"type":"output_text","text":text}]}});
+        let note = row("commentary", "The button hides.\nAll sizes passed.");
+        let done = row("final_answer", "Published.");
+        let mut blocked = row("commentary", "Withheld");
+        blocked["payload"]["moderation"] = json!({"blocked":true});
+        let lines = format!("{header}\n{note}\n{done}\n{blocked}\n");
+        std::fs::write(&file, &lines).unwrap();
+        let whole = "The button hides. All sizes passed.";
+        assert_eq!(update_at(&file, "s", whole, None).as_deref(), Some("The button hides.\nAll sizes passed."));
+        assert_eq!(update_at(&file, "s", "All sizes passed.", Some("The button hides.")).as_deref(), Some("The button hides.\nAll sizes passed."));
+        assert_eq!(update_at(&file, "s", "All sizes passed.", None), None);
+        assert_eq!(update_at(&file, "other", whole, None), None);
+        for label in ["View Image", "Published.", "Withheld"] {
+            assert_eq!(update_at(&file, "s", label, None), None);
+        }
+        std::fs::write(&file, format!("{lines}{}\n", json!({"type":"turn_context"}))).unwrap();
+        assert_eq!(update_at(&file, "s", whole, None), None);
+        std::fs::remove_file(&file).unwrap();
+        assert!(rollout_day("../other").is_none());
+        assert!(rollout_day("01900000-0000-7000-8000-000000000000").is_some());
+    }
+
     #[test]
     fn its_forms_ask_in_the_title() {
         let field = serde_json::json!({ "type": "string", "title": " Should the release wait for CarPlay? ", "description": "Release", "_meta": { "codex": { "isOther": false } } });

@@ -356,8 +356,18 @@ pub(crate) struct Closing {
     pub(crate) turn: Option<String>,
 }
 
+/// The tool can recognize an update from a holder that predates marked commentary.
+pub(crate) type RecoverUpdate = fn(&str, &str, Option<&str>) -> Option<String>;
+
+/// How to check a preview from an older holder against the tool's own public messages.
+pub(crate) fn recover_update(name: &str) -> Option<RecoverUpdate> {
+    harness(name)?.acp?.recover
+}
+
 /// What a tool held through the Agent Client Protocol reads in a way of its own.
 pub(crate) struct Acp {
+    /// Given the session, preview and preceding activity, recover the agent's words.
+    pub(crate) recover: Option<RecoverUpdate>,
     /// For a tool whose requests for leave say what will be done in a way of its own (its own tool names, its
     /// own fields): the request as he is asked it, or nothing when it says nothing he could answer (it is then
     /// not asked, and so not allowed). The protocol's own reading (`acp.rs`) is used for any other.

@@ -295,7 +295,7 @@ fn last_steps(path: &Path) -> Vec<Step> {
 
 /// A holder started before commentary was marked can live through a tower upgrade.
 /// Only recover words the agent wrote in this session. A tool title is never enough.
-pub(crate) fn held_update(session: &str, activity: &str) -> Option<String> {
+fn held_update(session: &str, activity: &str, _: Option<&str>) -> Option<String> {
     conversation_id(session).then(|| transcript_of(session)).and_then(|path| update_at(&path, activity))
 }
 
@@ -514,7 +514,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     usage: Some(usage::read),
     hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: Some("{}"), permission: None }),
     sessions: Some(&crate::adapters::Sessions { open: |_| open().map(crate::adapters::Listing::whole), worked }),
-    acp: Some(&crate::adapters::Acp { leave: Some(acp_leave), record: None, form_question: None }),
+    acp: Some(&crate::adapters::Acp { recover: Some(held_update), leave: Some(acp_leave), record: None, form_question: None }),
     prompts: Some(prompts),
     glance: Some(glance),
     ran: Some(ran),
@@ -569,7 +569,7 @@ mod tests {
         std::fs::write(&path, format!("{response}\n{user}\n{step}\n")).unwrap();
         assert_eq!(update_at(&path, &preview), None);
         std::fs::remove_file(&path).unwrap();
-        assert_eq!(held_update("../other", &preview), None);
+        assert_eq!(held_update("../other", &preview, None), None);
     }
 
     fn hook(event: &str, more: Value) -> Value {
