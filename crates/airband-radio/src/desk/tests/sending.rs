@@ -80,9 +80,10 @@ fn a_notification_answer_goes_only_to_the_computer_it_came_from() {
 // (they are not delivered, to try again); words he sent after them to the same computer wait behind them.
 #[test]
 fn words_waiting_for_files_go_once_every_file_has_got_there() {
-    let mut state = State::default();
-    let upload = |state: UploadState| Upload { shown: DeskUpload { id: "f1".into(), name: "a.jpg".into(), sent: 0, total: 1, state, why: None, part: None }, station: StationId::new("s"), message: Some("w1".into()), dropped: Arc::default(), file_path: String::new(), name: "a.jpg".into(), look: None };
-    let words = |id: &str, text: &str| AfterFiles { id: id.into(), station: StationId::new("s"), out: Outgoing { id: id.into(), ..Outgoing::of(text.into()) }, said: None };
+    let mut state = two();
+    let station = state.computers[0].id();
+    let upload = |state: UploadState| Upload { shown: DeskUpload { id: "f1".into(), name: "a.jpg".into(), sent: 0, total: 1, state, why: None, part: None }, station: station.clone(), message: Some("w1".into()), dropped: Arc::default(), file_path: String::new(), name: "a.jpg".into(), look: None };
+    let words = |id: &str, text: &str| AfterFiles { id: id.into(), station: station.clone(), out: Outgoing { id: id.into(), ..Outgoing::of(text.into()) }, said: None };
     state.uploads.push(upload(UploadState::Sending));
     state.after_files = vec![words("w1", "look"), words("w2", "and this")];
     assert!(settled(&mut state).is_empty(), "words went before the file got there");
@@ -90,7 +91,11 @@ fn words_waiting_for_files_go_once_every_file_has_got_there() {
     assert!(settled(&mut state).is_empty(), "words went without a file that failed");
     assert!(why_held(&state, "w1").is_some_and(|why| why.starts_with("Not delivered.")));
     state.uploads[0].shown.state = UploadState::Ready;
-    let went: Vec<(String, Vec<String>)> = settled(&mut state).into_iter().map(|l| (l.words.out.text, l.files)).collect();
+    let desk = desk_of(state);
+    let leaving = settled(&mut desk.shared.state.lock().unwrap());
+    go(&desk.shared, leaving);
+    let state = desk.shared.state.lock().unwrap();
+    let went: Vec<_> = state.computers[0].radio.unsent().into_iter().map(|o| (o.text, o.attachments)).collect();
     assert_eq!(went, [("look".to_string(), vec!["f1".to_string()]), ("and this".to_string(), Vec::new())]);
     assert!(state.after_files.is_empty() && state.uploads.is_empty());
 }
@@ -490,4 +495,52 @@ fn a_video_plays_from_the_phone_when_it_is_there_and_from_his_computer_when_not(
     assert_eq!(reading::video_from(&video(Some(&said)), Some(&fetched)), reading::VideoFrom::Phone(said.display().to_string()));
     assert_eq!(reading::video_from(&video(None), None), reading::VideoFrom::Computer);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Stop exactly between taking a ready upload from the tray and finishing its disk write.
+// A second tap can finish first, but it must never get ahead of the picture.
+#[test]
+fn a_second_send_cannot_overtake_the_upload_handoff() {
+    let state = two();
+    let station = state.computers[0].id();
+    let radio = state.computers[0].radio.clone();
+    let desk = desk_of(state);
+    let agent = Some("shop two".to_string());
+    desk.look(None, agent.clone());
+    desk.shared.state.lock().unwrap().uploads.push(upload_on(&station, "photo", UploadState::Sending));
+    desk.send("first".into(), None, None, agent.clone());
+    let first = desk.view().feed.last().unwrap().id.clone();
+    let leaving = {
+        let mut state = desk.shared.state.lock().unwrap();
+        state.uploads_mut()[0].shown.state = UploadState::Ready;
+        settled(&mut state)
+    };
+    let between = desk.view().feed;
+    desk.send("second".into(), None, None, agent);
+    go(&desk.shared, leaving);
+    let out = radio.unsent();
+    assert_eq!(out.iter().map(|o| o.text.as_str()).collect::<Vec<_>>(), ["first", "second"]);
+    assert_eq!(out[0].id, first);
+    assert_eq!(out[0].attachments, ["photo"]);
+    assert!(out[1].attachments.is_empty());
+    assert_eq!(between.iter().filter(|m| m.id == first && m.sending).count(), 1);
+    assert_eq!(desk.view().feed.iter().filter(|m| m.id == first).count(), 1);
+}
+
+#[test]
+fn a_late_outbox_callback_cannot_restore_a_delivered_line() {
+    let state = two();
+    let station = state.computers[0].id();
+    let radio = state.computers[0].radio.clone();
+    let desk = desk_of(state);
+    let host = ComputerHost { shared: desk.shared.clone(), station };
+    desk.send("first".into(), None, None, Some("shop two".into()));
+    let old = radio.unsent();
+    host.outbox(old.clone(), None);
+    radio.store.change(|s| s.outbox.clear());
+    host.outbox(Vec::new(), None);
+    host.outbox(old, None);
+    let state = desk.shared.state.lock().unwrap();
+    assert!(state.computers[0].was_waiting.is_empty());
+    assert_eq!(state.computers[0].landing.len(), 1);
 }

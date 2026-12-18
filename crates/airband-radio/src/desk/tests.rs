@@ -1337,11 +1337,14 @@ fn an_attachment_alone_appears_in_chat_before_upload_and_follows_up_in_order() {
     assert!(pending[1].pictures.is_empty());
     let mut state = desk.shared.state.lock().unwrap();
     state.uploads_mut()[0].shown.state = UploadState::Ready;
-    let out = uploads::settled(&mut state);
+    let leaving = uploads::settled(&mut state);
+    drop(state);
+    uploads::go(&desk.shared, leaving);
+    let out = radio.unsent();
     assert_eq!(out.len(), 2);
-    assert_eq!(out[0].words.id, first.id);
-    assert_eq!(out[0].files, ["f1"]);
-    assert!(out[1].files.is_empty());
+    assert_eq!(out[0].id, first.id);
+    assert_eq!(out[0].attachments, ["f1"]);
+    assert!(out[1].attachments.is_empty());
 }
 
 #[test]

@@ -116,6 +116,14 @@ pub(crate) struct Store {
     outbox: crate::kept::File<Outbox>,
 }
 
+/// A snapshot taken with the state locked, to write once the caller has released its locks.
+/// Each file numbers its saves, so an older snapshot cannot overwrite a newer one.
+#[must_use]
+pub(crate) struct PendingSave {
+    outbox: Option<crate::kept::Save>,
+    chat: crate::kept::Save,
+}
+
 impl Store {
     pub(crate) fn open(data_dir: &str, host: Option<Arc<dyn RadioHost>>) -> Store {
         let on = host.as_ref().map(|h| h.device_kind()).unwrap_or_default();
@@ -196,19 +204,26 @@ impl Store {
     /// Change what is kept, and keep it: both files are written once the lock is let go, and before this
     /// returns, so what he said is on the phone before anything is done with it.
     pub(crate) fn change<T>(&self, f: impl FnOnce(&mut Saved) -> T) -> T {
-        let (out, outbox_save, chat_save) = {
-            let mut saved = self.saved.lock().unwrap();
-            // a file that could not be read as the app opened is read again first: what it holds is joined to
-            // what is held
-            self.chat.again_as(&mut *saved, |found| found.unwrap_or_default().into_saved());
-            self.outbox.again_as(&mut *saved, |found| Saved { outbox: found.unwrap_or_default().into_outgoing(), ..Saved::default() });
-            let before = Outbox::of(&saved.outbox);
-            let out = f(&mut saved);
-            let outbox = Outbox::of(&saved.outbox);
-            let outbox_save = (outbox != before).then(|| self.outbox.save_as(outbox));
-            (out, outbox_save, self.chat.save_as(Chat::of(&saved)))
-        };
-        let (outbox_saved, chat_saved) = (outbox_save.map(crate::kept::Save::saved), chat_save.saved());
+        let (out, save) = self.stage(f);
+        self.finish(save);
+        out
+    }
+
+    pub(crate) fn stage<T>(&self, f: impl FnOnce(&mut Saved) -> T) -> (T, PendingSave) {
+        let mut saved = self.saved.lock().unwrap();
+        // a file that could not be read as the app opened is read again first: what it holds is joined to
+        // what is held
+        self.chat.again_as(&mut *saved, |found| found.unwrap_or_default().into_saved());
+        self.outbox.again_as(&mut *saved, |found| Saved { outbox: found.unwrap_or_default().into_outgoing(), ..Saved::default() });
+        let before = Outbox::of(&saved.outbox);
+        let out = f(&mut saved);
+        let outbox = Outbox::of(&saved.outbox);
+        let outbox_save = (outbox != before).then(|| self.outbox.save_as(outbox));
+        (out, PendingSave { outbox: outbox_save, chat: self.chat.save_as(Chat::of(&saved)) })
+    }
+
+    pub(crate) fn finish(&self, save: PendingSave) {
+        let (outbox_saved, chat_saved) = (save.outbox.map(crate::kept::Save::saved), save.chat.saved());
         // one word for him for each change, the first time in a row either could not be kept
         let told = match (outbox_saved.as_ref().and_then(airband_io::kept::Saved::news), chat_saved.news()) {
             (Some(why), Some(_)) => Some(format!("{} {}", crate::kept::not_kept(why, self.on), lost(true, true))),
@@ -221,7 +236,6 @@ impl Store {
         if let (Some(told), Some(host)) = (told, &self.host) {
             host.told(told);
         }
-        out
     }
 }
 
@@ -279,6 +293,20 @@ mod tests {
         let mut all: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
         all.sort();
         all
+    }
+
+    #[test]
+    fn finishing_the_older_send_last_keeps_both_messages_across_restart() {
+        let dir = folder();
+        let path = dir.to_str().unwrap();
+        let store = Store::open(path, None);
+        let first = crate::outbox::stage(&store, Outgoing::of("first".into()));
+        let second = crate::outbox::stage(&store, Outgoing::of("second".into()));
+        store.finish(second);
+        store.finish(first);
+        let kept = waiting(&Store::open(path, None));
+        assert_eq!(kept.iter().map(|(_, text)| text.as_str()).collect::<Vec<_>>(), ["first", "second"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

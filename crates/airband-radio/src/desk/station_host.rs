@@ -145,11 +145,13 @@ impl Screen for ComputerHost {
         self.shared.state.lock().unwrap().new_agents.answered(id, reply);
         self.shared.moved.notify_all();
     }
-    fn outbox(&self, waiting: Vec<Outgoing>, note: Option<crate::Note>) {
+    fn outbox(&self, _: Vec<Outgoing>, note: Option<crate::Note>) {
         {
             let mut state = self.shared.state.lock().unwrap();
-            // the outbox is the computer's, shared by its connections: what an old one reports of it is still so
+            // Saves can finish in a different order. Read the shared outbox under the
+            // desk lock so a late callback cannot roll back a newer send or receipt.
             let Some(s) = state.paired(&self.station) else { return };
+            let waiting = s.radio.unsent();
             // What has left the list was sent. It stays on screen as on its way until the chat has it (the
             // tower gives the message the same id), so it never vanishes for a moment in between. Not when
             // there is something to tell him about it: then it did not go.
