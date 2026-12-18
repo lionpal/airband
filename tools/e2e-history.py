@@ -122,8 +122,13 @@ with Suite("history") as suite:
     agent_file = pathlib.Path(portable.home, ".airband", "memory", "agents", "inbox.md")
     agent_file.parent.mkdir(parents=True, exist_ok=True)
     agent_file.write_text(f'+++\nname = "inbox"\nsession = "{builder}"\nfolder = "{project}"\n+++\n## Purpose\nAnswer the inbox.\n')
-    card = until(lambda: next((m for m in reversed(portable.messages()) if m.get("options") and '"inbox"' in json.dumps(m)), None))
+
+    def approval():
+        return next((m for m in portable.messages() if m.get("permission") and m.get("open") and '"inbox"' in m["text"]), None)
+
+    card = until(approval, 40)
     suite.must("its file waits on the user's Allow", card, portable.messages()[-3:])
+    suite.must("the open card on Home belongs to the builder chat", card.get("agent") == builder, card)
     portable.utter("Allow", re=card["id"], act={"kind": "verdict", "allow": True})
     moved = until(lambda: next((a for a in portable.roster() if a["id"] not in (builder, parent, child) and a.get("held") and "inbox" in json.dumps(a["callsign"])), None), 60)
     suite.must("the chat carries on in the project's folder under the agent's name", moved, portable.roster())
@@ -132,3 +137,9 @@ with Suite("history") as suite:
     portable.utter("first job for the inbox", to=[moved["id"]])
     received = until(lambda: capture.read_text() if "first job for the inbox" in capture.read_text() else None)
     suite.check("the agent is given the whole builder conversation with its first message", received and "the inbox agent is ready to allow" in received, received)
+
+    agent_file.write_text(agent_file.read_text().replace("Answer the inbox.", "Answer and archive the inbox."))
+    edit = until(approval, 40)
+    suite.must("a prompt change asks in the new agent's chat", edit and edit["id"] != card["id"] and edit.get("agent") == moved["id"], edit)
+    portable.utter("Deny", re=edit["id"], act={"kind": "verdict", "allow": False})
+    suite.check("denying the edit settles that same card", until(lambda: any(m["id"] == edit["id"] and not m.get("open") for m in portable.messages())))
