@@ -861,6 +861,30 @@ async fn create_agent_from_matches_open_agents_tool_folder_and_settings() {
     assert_eq!(matched.settings.get("mode").and_then(|v| v.as_deref()), Some("bypassPermissions"));
 }
 
+#[tokio::test]
+async fn builder_failure_waits_for_registration_and_frees_only_the_failed_launch() {
+    let (app, _) = tower("late-builder", serde_json::json!({}));
+    let guard = app.engine.builder_starts.lock().await;
+    let failed = phone::builder_failed(&app, "late".into());
+    tokio::pin!(failed);
+    // Failure raced the reply. It cannot remove the claim before it is written.
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(10), &mut failed).await.is_err());
+    {
+        let mut inner = app.change();
+        inner.pre_name_builder("late", "shop");
+        inner.builder_for.insert("late".into(), "src".into());
+    }
+    app.db(|store| {
+        store.conn().execute("insert into builders (agent, source) values ('late', 'src'), ('other', null)", []).unwrap();
+    }).await;
+    drop(guard);
+    failed.await;
+    assert!(!app.read().builder_for.contains_key("late"));
+    assert!(!app.read().given.contains_key(&AgentId::new("late")));
+    let left: String = app.db(|store| store.conn().query_row("select group_concat(agent) from builders", [], |r| r.get(0)).unwrap()).await;
+    assert_eq!(left, "other");
+}
+
 /// Starting Agent Builder from a chat pre-names it "Agent Builder" before check-in (so a slow tool's auto-title
 /// never overwrites it), links it via `RosterEntry.builder_for`, and makes repeated Create agent calls idempotent.
 #[tokio::test(flavor = "multi_thread")]

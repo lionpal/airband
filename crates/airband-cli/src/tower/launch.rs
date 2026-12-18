@@ -319,32 +319,30 @@ pub(super) async fn launch_showing(app: &Arc<App>, place: &Place, idea: &Idea, b
         // takes twenty seconds or more): the start goes on, and the agent is listed when it is there. One that
         // fails after he was answered is in the log.
         let id = idea.id.clone().unwrap_or_else(held::new_id);
-        let starting = {
+        let mut starting = {
             let (app, id, named, cwd, task, line) = (app.clone(), id.clone(), named.to_string(), cwd.clone(), task.to_string(), line.clone());
             tokio::spawn(async move {
-                let got = held::start_as(&app, id.clone(), &named, &cwd, started_with, &task, &line).await;
+                let got = held::start_as(&app, id, &named, &cwd, started_with, &task, &line).await;
                 if let Err(why) = &got {
                     log(format!("a launch by {named} did not start: {why}"));
-                    // Clear any pending Agent Builder claim so the user can retry without waiting out the guard.
-                    let removed = {
-                        let mut inner = app.change();
-                        let had = inner.builder_for.remove(&id).is_some();
-                        inner.given.remove(&AgentId::new(id.as_str()));
-                        if had { inner.tell(); }
-                        had
-                    };
-                    if removed {
-                        app.db(move |store| drop(store.conn().execute("delete from builders where agent = ?1", [id]))).await;
-                    }
                 }
                 got
             })
         };
-        let finished = match tokio::time::timeout(ANSWER_WITHIN, starting).await {
+        let finished = match tokio::time::timeout(ANSWER_WITHIN, &mut starting).await {
             Ok(Ok(got)) => got,
             Ok(Err(_)) => Err(held::NotStarted::Told("The start was cut short.".into())),
             Err(_) => {
                 log(format!("starting {} by {named}{with}: answered before it was there", short_id(&id)));
+                // Only a launch answered early can leave a builder reservation behind.
+                if let Some(builder) = idea.id.clone() {
+                    let app = app.clone();
+                    tokio::spawn(async move {
+                        if !matches!(starting.await, Ok(Ok(_))) {
+                            engine::phone::builder_failed(&app, builder).await;
+                        }
+                    });
+                }
                 return Ok(if task.is_empty() { launching(format!("A new chat is starting in {project}{with}."), Some(id)) } else { started(Some(id), line) });
             }
         };

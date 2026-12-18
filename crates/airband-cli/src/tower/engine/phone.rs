@@ -191,6 +191,20 @@ pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engin
     }
 }
 
+/// A slow launch failed after we answered the phone. Wait until new_agent has
+/// finished saving its reservation, even if the tool failed just as we answered.
+pub(in crate::tower) async fn builder_failed(app: &Arc<App>, id: String) {
+    let _launch_guard = app.engine.builder_starts.lock().await;
+    app.db({
+        let id = id.clone();
+        move |store| drop(store.conn().execute("delete from builders where agent = ?1", [id]))
+    }).await;
+    let mut inner = app.change();
+    inner.builder_for.remove(&id);
+    inner.given.remove(&AgentId::new(id));
+    inner.tell();
+}
+
 /// An open (or still-starting) Agent Builder chat already started from `source`, if one exists.
 async fn existing_builder_for(app: &Arc<App>, source: &str) -> Option<(String, String)> {
     let src = source.to_string();
