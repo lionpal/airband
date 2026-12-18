@@ -329,10 +329,10 @@ fn message_for_reading(item: &Item) -> String {
     )
 }
 
-/// What the model is told of a message one agent sent another, on another of his computers: the user follows it
-/// in passing, and \"say\" sums it up for him.
-const BETWEEN_AGENTS: &str = "The message below is not to the user: one coding agent sent it to another, on another of the \
-     user's computers, and the user only follows it in passing. \"say\" tells the user in brief what it says.\n\n";
+/// The user follows the exchange between agents in passing.
+const BETWEEN_AGENTS: &str = "One coding agent wrote the message below to another agent. The user is following their \
+     exchange. In \"say\", briefly summarize what the sender asked, decided or reported. Refer to the recipient \
+     as another agent if needed. Leave out which computers the agents run on.\n\n";
 
 /// The agent that asked for help is speaking again. It may have finished work for the user.
 const AFTER_REPLY: &str = "Another agent replied to this agent. Use \"report\" only if this agent now reports a new, \
@@ -677,6 +677,16 @@ mod tests {
         let j = summarize_by(&FakeModel::answers(Ok(reply)), &cfg, &item).await.unwrap();
         assert_eq!((j.kind, j.say), (Kind::Report, item.full));
         assert!(j.whole && !j.cut && j.read.is_none());
+    }
+
+    #[test]
+    fn an_exchange_between_agents_does_not_imply_a_second_computer() {
+        let item = Item { notice: false, full: "Please check the build.".into(), kind: None, say: None, asked: None, answers: false, peer: Some(PeerTurn::Between) };
+        let prompt = message_for_reading(&item);
+        assert!(prompt.contains("to another agent"));
+        assert!(prompt.contains("Leave out which computers the agents run on"));
+        assert!(!prompt.contains("another of the user's computers"));
+        assert!(prompt.contains("<message>\nPlease check the build.\n</message>"));
     }
 
     #[test]
