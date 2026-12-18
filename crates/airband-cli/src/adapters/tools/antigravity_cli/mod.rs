@@ -235,9 +235,54 @@ fn user_prompt(line: &[u8]) -> Option<crate::adapters::Told> {
     let index = record["step_index"].as_u64()?;
     let at = airband_core::clock::parse_rfc3339(record["created_at"].as_str()?)?;
     let content = record["content"].as_str()?.trim();
-    let text = content.strip_prefix("<USER_REQUEST>")?.split_once("</USER_REQUEST>")?.0.trim();
+    let (raw_text, rest) = content.strip_prefix("<USER_REQUEST>")?.split_once("</USER_REQUEST>")?;
+    let text = raw_text.trim();
     if text.is_empty() || crate::tower::framed_delivery(text) { return None; }
-    Some(crate::adapters::Told { id: format!("{index}-{at}"), at, text: text.to_owned(), images: Vec::new(), his: true })
+    let text = expand_quotes(text, rest);
+    if text.is_empty() { return None; }
+    Some(crate::adapters::Told { id: format!("{index}-{at}"), at, text, images: Vec::new(), his: true })
+}
+
+/// Replace Antigravity's `@[Quote]` placeholders using the `[Text Block]` entries attached inside
+/// `<ADDITIONAL_METADATA>`. Other metadata is never read or returned.
+fn expand_quotes(text: &str, after_request: &str) -> String {
+    if !text.contains("@[Quote]") {
+        return text.to_owned();
+    }
+    let Some((_, meta_tail)) = after_request.split_once("<ADDITIONAL_METADATA>") else {
+        return text.to_owned();
+    };
+    let meta = meta_tail.split_once("</ADDITIONAL_METADATA>").map_or(meta_tail, |(m, _)| m);
+    let mut quotes: Vec<String> = Vec::new();
+    let mut current: Option<Vec<&str>> = None;
+    for line in meta.lines() {
+        let trimmed = line.trim();
+        let is_item_header = trimmed.starts_with("@[") && trimmed.contains("] is a [") && trimmed.ends_with("]:");
+        if is_item_header {
+            if let Some(buf) = current.take() {
+                let body = buf.join("\n").trim().to_owned();
+                if !body.is_empty() { quotes.push(body); }
+            }
+            if trimmed.starts_with("@[Quote] is a [") {
+                current = Some(Vec::new());
+            }
+        } else if let Some(buf) = current.as_mut() {
+            buf.push(line);
+        }
+    }
+    if let Some(buf) = current {
+        let body = buf.join("\n").trim().to_owned();
+        if !body.is_empty() { quotes.push(body); }
+    }
+    if quotes.is_empty() {
+        return text.to_owned();
+    }
+    let cleaned = text.replace("@[Quote]", "").split_whitespace().collect::<Vec<_>>().join(" ");
+    let quoted = quotes.into_iter().map(|q| {
+        let clipped = airband_core::prose::clip(&q, 240);
+        clipped.lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n")
+    }).collect::<Vec<_>>().join("\n\n");
+    if cleaned.is_empty() { quoted } else { format!("{quoted}\n\n{cleaned}") }
 }
 
 /// The steps at the end of a transcript, newest first.
@@ -549,6 +594,14 @@ mod tests {
         }
         assert!(user_prompt(include_str!("fixtures/transcript.jsonl").lines().nth(1).unwrap().as_bytes()).is_none());
         assert!(!conversation_id("../other"));
+
+        // Antigravity @[Quote] expansion from <ADDITIONAL_METADATA>
+        input["content"] = json!("<USER_REQUEST>\nlooks good, what is next?@[Quote] \n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-01-01T12:00:00Z.\n\nThe user has mentioned some items in the form @[ITEM].\n\n@[Quote] is a [Text Block]:\nDraft footer layout:\n</ADDITIONAL_METADATA>");
+        assert_eq!(user_prompt(input.to_string().as_bytes()).unwrap().text, "> Draft footer layout:\n\nlooks good, what is next?");
+
+        // Stops before another @[ITEM] header and ignores private metadata without @[Quote]
+        input["content"] = json!("<USER_REQUEST>@[Quote] smooth it out</USER_REQUEST>\n<ADDITIONAL_METADATA>\n@[Quote] is a [Text Block]:\nFirst line\nSecond line\n@[notes.md] is a [File]:\nsecret file body\n</ADDITIONAL_METADATA>");
+        assert_eq!(user_prompt(input.to_string().as_bytes()).unwrap().text, "> First line\n> Second line\n\nsmooth it out");
     }
 
     #[test]
