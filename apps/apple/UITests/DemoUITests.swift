@@ -1336,3 +1336,21 @@ final class EdgeSwipeUITests: DemoTestCase {
         XCTAssert(until(3) { self.settled() }, "a swipe held as the answer came was left part way (the chat starts at \(chatLeft))")
     }
 }
+
+/// Run this one in Release too. Enter through the real demo button so a fresh launch builds the
+/// populated chat and the composer together, with no development switches or pairing link.
+final class FeedLaunchUITests: DemoTestCase {
+    func testOpenPopulatedChatAndType() {
+        app.launchArguments = ["-airband.onboarded", "YES"]
+        app.launch()
+        let demo = app.buttons["Try the demo"]
+        XCTAssert(demo.waitForExistence(timeout: 20))
+        demo.tap()
+        let working = app.descendants(matching: .any).matching(identifier: "working").firstMatch
+        XCTAssert(working.waitForExistence(timeout: 20))
+        let type = app.buttons["Type"]
+        XCTAssert(type.waitForExistence(timeout: 10))
+        type.tap()
+        XCTAssert(until(5) { self.app.textFields.firstMatch.exists || self.app.textViews.firstMatch.exists })
+    }
+}

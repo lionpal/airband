@@ -3,6 +3,13 @@ import SwiftUI
 import UIKit
 #endif
 
+/// Let SwiftUI build each large section in its own body pass. Calling all of the feed's
+/// view getters in one pass overflowed the iPhone main stack while building the composer.
+private struct FeedSection<Content: View>: View {
+    let content: () -> Content
+    var body: some View { content() }
+}
+
 struct FeedView: View {
     @EnvironmentObject var model: RadioModel
     /// What he typed and has not sent. Also written to the phone as it changes ([`FeedView.keptDraft`]), so the
@@ -119,7 +126,7 @@ struct FeedView: View {
                     .frame(width: 320).background(Palette.card.ignoresSafeArea())
                 Rectangle().fill(Palette.raised).frame(width: 1).ignoresSafeArea()
             }
-            column.onPreferenceChange(ChatRoom.self) { chatRoom = $0 }
+            FeedSection { column }.onPreferenceChange(ChatRoom.self) { chatRoom = $0 }
         }
         #if os(iOS)
         .onGeometryChange(for: CGFloat.self) { g in g.size.width + g.safeAreaInsets.leading + g.safeAreaInsets.trailing } action: { windowWidth = $0 }
@@ -237,7 +244,13 @@ struct FeedView: View {
 
     /// The box he types in; in the chat of an agent he put away or hid, the way to bring it back instead.
     @ViewBuilder private var foot: some View {
-        if let menu = model.view.agentMenu, menu.hidden { HiddenFoot(agent: menu.agent) } else if let menu = model.view.agentMenu, menu.archived { ArchivedFoot(agent: menu.agent) } else { bar }
+        if let menu = model.view.agentMenu, menu.hidden {
+            HiddenFoot(agent: menu.agent)
+        } else if let menu = model.view.agentMenu, menu.archived {
+            ArchivedFoot(agent: menu.agent)
+        } else {
+            FeedSection { bar }
+        }
     }
 
     /// A compact link under the chips while an Agent Builder started from this chat is booting or open.
@@ -383,7 +396,7 @@ struct FeedView: View {
         VStack(spacing: 0) {
             header
             ZStack {
-                below
+                FeedSection { below }
                     .opacity(padGrid ? 0 : 1)
                     .allowsHitTesting(!padGrid)
                     .accessibilityHidden(padGrid)
