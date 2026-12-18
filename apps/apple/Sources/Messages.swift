@@ -219,11 +219,14 @@ struct DeleteLine: View {
 /// A question. While it is open it has an amber edge and its answers as buttons; once answered the chat draws it
 /// as a [`Report`], a line like any other, whose tap picks its agent. Tap the sentence to pick it: what he says or types next is then its answer. The button in
 /// the corner opens everything behind the question.
-struct Question: View {
-    @EnvironmentObject var model: RadioModel
+struct Question: View, Equatable {
+    private var model: RadioModel { RadioModel.shared }
     let m: ChatMessage
+    let picked: Bool
+    /// The card of a request to send secret files, while it is open.
+    let secret: DeskSecretSend?
+    let look: RowLook
     @State private var showContext = false
-    private var picked: Bool { model.picked == m.id }
     /// A request for leave whose command is taller than `leaveCap` is drawn cut to it until he opens it.
     @State private var tall = false
     @State private var opened = false
@@ -232,9 +235,19 @@ struct Question: View {
     /// A request for leave, or any long question, already answered is worth a glance, no more: three lines, and
     /// a tap shows it all. Long is told by its height, as for one still open: what he answered may come back
     /// without its mark as a request for leave.
-    /// The card of a request to send secret files, while it is open.
-    private var secret: DeskSecretSend? { m.open ? m.secretSend(model) : nil }
     private var settled: Bool { m.starts == .folded && (m.permission || tall) }
+
+    init(m: ChatMessage, picked: Bool, secret: DeskSecretSend?, look: RowLook) {
+        (self.m, self.picked, self.secret, self.look) = (m, picked, secret, look)
+    }
+    @MainActor init(m: ChatMessage) {
+        let model = RadioModel.shared
+        self.init(m: m, picked: model.picked == m.id, secret: m.open ? m.secretSend(model) : nil, look: RowLookIndex(model).of(m))
+    }
+
+    nonisolated static func == (a: Question, b: Question) -> Bool {
+        a.m == b.m && a.picked == b.picked && a.secret == b.secret && a.look == b.look
+    }
 
     /// The words' size: an open question stands out, one answered sits back.
     private var size: CGFloat { m.open ? 18 : 16 }
@@ -408,10 +421,8 @@ struct Mine: View, Equatable {
     private var wholeText: String { if case .here(let text) = fullText { text } else { m.text } }
     /// A long one shows its first lines; a tap opens it whole, in place, and another closes it.
     @State private var whole = false
-    /// Its words take more than the lines shown.
-    @State private var cut = false
-    @State private var full: CGFloat = 0
-    @State private var shown: CGFloat = 0
+    /// Avoids a second hidden Text layout pass and dual onGeometryChange per sent bubble while scrolling.
+    private var cut: Bool { m.text.count > 200 || m.text.filter { $0 == "\n" }.count >= 5 }
     private var long: Bool { m.long || cut }
     var body: some View {
         #if DEBUG && os(iOS)
@@ -460,14 +471,6 @@ struct Mine: View, Equatable {
             VStack(alignment: .trailing, spacing: 4) {
                 Text(whole ? wholeText : m.text).font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.ground)
                     .lineLimit(whole ? nil : 5).transaction { $0.animation = nil }
-                    // the same words with no limit, unseen, to tell whether five lines cut them
-                    .background(alignment: .top) {
-                        Text(m.text).font(.system(size: 16, weight: .medium)).fixedSize(horizontal: false, vertical: true)
-                            .hidden().onGeometryChange(for: CGFloat.self) { $0.size.height } action: { full = $0 }
-                    }
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shown = $0 }
-                    .onChange(of: full) { _, _ in if !whole { cut = full > shown + 1 } }
-                    .onChange(of: shown) { _, _ in if !whole { cut = full > shown + 1 } }
                 if long {
                     Image(systemName: whole ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.ground.opacity(0.45))
                 }
@@ -527,18 +530,50 @@ private struct ResendMenu: View {
     }
 }
 
-/// What a line's head draws from that is not in its message: his computers' names and pictures, the teams'
-/// colours and the agents' pictures. A line is drawn again when this changes, as when its message does.
+/// What a line's head draws from that is not in its message: scoped to that message's room and agents so an
+/// unrelated agent changing does not invalidate every row in the chat.
 struct RowLook: Equatable {
     var computers: [String] = []
-    var colours: [String: UInt8] = [:]
+    var colour: UInt8?
     var pictures: [String] = []
     init() {}
     @MainActor init(_ model: RadioModel) {
+        let index = RowLookIndex(model)
+        computers = index.computers
+        pictures = index.pictures.values.sorted()
+    }
+    init(computers: [String], colour: UInt8?, pictures: [String]) {
+        (self.computers, self.colour, self.pictures) = (computers, colour, pictures)
+    }
+}
+
+/// Built once per `FeedRows` pass to produce per-row [`RowLook`] slices in O(1) dictionary lookups.
+struct RowLookIndex {
+    let computers: [String]
+    let colours: [String: UInt8]
+    let pictures: [String: String]
+    @MainActor init(_ model: RadioModel) {
         computers = model.view.stations.map { "\($0.id)|\($0.name)|\($0.picture)" }
         colours = model.view.colours
-        pictures = model.view.rooms.flatMap(\.members).map { "\($0.id)|\($0.definedAs ?? "")|\($0.avatar ?? "")" }
-            + model.view.workers.map { "\($0.id)|\($0.agentCard.definedAs ?? "")|\($0.agentCard.avatar ?? "")" }
+        var map: [String: String] = [:]
+        map.reserveCapacity(model.view.workers.count + 16)
+        for room in model.view.rooms {
+            for m in room.members {
+                map[m.id] = "\(m.id)|\(m.definedAs ?? "")|\(m.avatar ?? "")"
+            }
+        }
+        for w in model.view.workers {
+            map[w.id] = "\(w.id)|\(w.agentCard.definedAs ?? "")|\(w.agentCard.avatar ?? "")"
+        }
+        pictures = map
+    }
+    func of(_ m: ChatMessage) -> RowLook {
+        var pics: [String] = []
+        if let a = m.agent, let v = pictures[a] { pics.append(v) }
+        for a in m.toAgents { if let v = pictures[a] { pics.append(v) } }
+        if let a = m.writer.agent, let v = pictures[a] { pics.append(v) }
+        if let a = m.reader?.agent, let v = pictures[a] { pics.append(v) }
+        return RowLook(computers: computers, colour: colours[m.room], pictures: pics)
     }
 }
 

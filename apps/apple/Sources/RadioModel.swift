@@ -445,14 +445,28 @@ import AppKit
     /// times a second while agents work, held up the frames the pull moved in, and the chat stuttered under his
     /// finger. A pull lasts a moment; nothing is lost, only shown when it ends.
     private var pulled = false
+    private var scrolling = false
     private var keptBack = false
+    private var holding: Bool { pulled || scrolling }
     func holdForPull(_ on: Bool) {
         #if DEBUG
         // development only: `-airband.devNoHold YES` draws every change during a pull, to measure it without the hold
         if Dev.flag("devNoHold") { return }
         #endif
         pulled = on
-        if !on, keptBack {
+        flushHeld()
+    }
+    /// Hold desk refreshes while vertically scrolling a chat so background agent ticks never stutter a scroll.
+    func holdForScroll(_ on: Bool) {
+        #if DEBUG
+        if Dev.flag("devNoHold") { return }
+        #endif
+        guard scrolling != on else { return }
+        scrolling = on
+        flushHeld()
+    }
+    private func flushHeld() {
+        if !holding, keptBack {
             keptBack = false
             refresh()
         }
@@ -461,12 +475,12 @@ import AppKit
     #if DEBUG
     /// Development only: a change on his computers, as `refresh` takes one, for measuring the pull (`devSwipeBusy`).
     func devChanged() {
-        if pulled { keptBack = true } else { objectWillChange.send() }
+        if holding { keptBack = true } else { objectWillChange.send() }
     }
     #endif
 
     func refresh() {
-        if pulled {
+        if holding {
             keptBack = true
             return
         }

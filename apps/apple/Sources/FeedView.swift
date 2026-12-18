@@ -496,8 +496,7 @@ struct FeedView: View {
     var feed: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                // At most FEED_SHOWN (80) messages: laid out whole, so every height is known and nothing is guessed
-                // and corrected on screen, which is what made the chat jump
+                // Virtualized with LazyVStack below so only visible rows (plus a small buffer) are laid out.
                 FeedRows(ticker: ticker, chat: chosen, wholeAtOnce: scroll.places[chosen] != nil, opened: model.chosenWhole, showWhole: model.showWhole, openLive: { showLive(true) }).equatable().scrollTargetLayout().readable()
             }
             // back in a chat he had scrolled back in: where he was, from the first frame
@@ -536,13 +535,16 @@ struct FeedView: View {
             .onScrollGeometryChange(for: CGFloat.self) { g in g.contentSize.height - g.contentOffset.y } action: { _, y in DevFrames.end(y) }
             #endif
             .onScrollPhaseChange { _, phase in
-                scroll.scrolling = phase != .idle
+                let active = phase != .idle
+                scroll.scrolling = active
+                model.holdForScroll(active)
                 if phase == .interacting { scroll.touched = chosen }
                 if phase == .idle {
                     atEnd = scroll.endShown
                     if scroll.endShown { scroll.places[chosen] = nil }
                 }
             }
+            .onDisappear { model.holdForScroll(false) }
             .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.3) { ids in
                 let now = Set(ids)
                 if onScreen.ids != now { onScreen.ids = now }
@@ -1023,12 +1025,6 @@ private struct FeedRows: View, Equatable {
     /// them comes from his tap and not from his computers, so nothing else would draw the lines again.
     let opened: [String: Bool]
     let showWhole: Bool
-    /// A chat opening at its end lays out its newest lines first, the screenful he sees, and the rest above them
-    /// a moment later, where it is out of sight: laying out a whole chat in the frame it opens in (everyone's, as
-    /// a swipe back lands on it) held that frame up a fifth of a second. Each chat is a view of its own (`.id`),
-    /// so each opens this way.
-    @State private var whole = false
-    private static let first = 16
     /// A tap on the line of who is at work slides up the live panel.
     let openLive: () -> Void
     @Environment(\.accessibilityReduceMotion) private var still
@@ -1050,25 +1046,26 @@ private struct FeedRows: View, Equatable {
         let _ = DevFrames.body("rows")
         #endif
         let following = following
-        // what each line draws from besides its message, worked out once: a line is drawn again only when its
-        // own part of this changes, not for every change in the chat
-        let look = RowLook(model)
+        // indexed once per pass and scoped per row so an unrelated agent changing does not invalidate every row
+        let lookIndex = RowLookIndex(model)
         let latest = model.view.latest
-        VStack(alignment: .leading, spacing: 14) {
+        let pickedId = model.picked
+        LazyVStack(alignment: .leading, spacing: 14) {
             // an agent's chat opens on its card: who it is, what it does, how it is doing
-            if whole || wholeAtOnce || model.laidOut.contains(chat), let only = model.only, let shown = model.card(of: only), !shown.card.name.isEmpty {
+            if let only = model.only, let shown = model.card(of: only), !shown.card.name.isEmpty {
                 AgentIDCard(card: shown.card, colour: shown.colour, state: AgentIDCard.state(shown.state)).padding(.bottom, 4)
             }
-            ForEach(whole || wholeAtOnce || model.laidOut.contains(chat) ? model.view.feed : Array(model.view.feed.suffix(Self.first)), id: \.id) { m in
+            ForEach(model.view.feed, id: \.id) { m in
+                let rowLook = lookIndex.of(m)
                 Group {
                     if m.his {
-                        Mine(m: m, follows: following.contains(m.id), delivery: latest?.message == m.id ? latest : nil, fullText: model.view.whole[m.id], look: look)
+                        Mine(m: m, follows: following.contains(m.id), delivery: latest?.message == m.id ? latest : nil, fullText: model.view.whole[m.id], look: rowLook)
                             .equatable().padding(.top, following.contains(m.id) ? -9 : 0)
                     // a question once answered is a line like any other: no card, and a tap picks its agent
                     } else if m.needsYou && m.open {
-                        Question(m: m)
+                        Question(m: m, picked: pickedId == m.id, secret: m.secretSend(model), look: rowLook).equatable()
                     } else {
-                        Report(m: m, picked: model.picked == m.id, chosen: opened[m.id], showWhole: showWhole, full: model.view.whole[m.id], look: look).equatable()
+                        Report(m: m, picked: pickedId == m.id, chosen: opened[m.id], showWhole: showWhole, full: model.view.whole[m.id], look: rowLook).equatable()
                     }
                 }
                 .id(m.id)
@@ -1091,15 +1088,6 @@ private struct FeedRows: View, Equatable {
             Color.clear.frame(height: 1).id("end")
         }
         .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 10)
-        // the older lines, once the newest are on screen: the chat holds its end where it is as they come in above
-        .task {
-            guard !whole, !wholeAtOnce, !model.laidOut.contains(chat) else { return }
-            try? await Task.sleep(for: .milliseconds(60))
-            var now = Transaction()
-            now.disablesAnimations = true
-            withTransaction(now) { whole = true }
-            model.laidOut.insert(chat)
-        }
         // what comes and goes moves into place rather than popping
         // a line that arrives: quick, and easing out; none of it with Reduce Motion on
         .animation(still ? nil : .easeOut(duration: 0.18), value: model.view.feed.map(\.id))

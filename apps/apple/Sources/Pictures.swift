@@ -3,6 +3,7 @@
 // at the size it is drawn, so a row of screenshots costs a few hundred kilobytes of memory and not tens of megabytes.
 // A video shows as its first frame in the row and plays in the full-screen view, from the file the core says.
 import AVFoundation
+import Combine
 import ImageIO
 import SwiftUI
 #if os(iOS)
@@ -68,7 +69,6 @@ extension RadioModel {
 
 /// One picture at a given size: grey until it has been fetched and decoded.
 struct PictureImage: View {
-    @ObservedObject private var pictures = RadioModel.shared.pictureStore
     let m: ChatMessage
     let p: ChatPicture
     /// The long side to decode at, in pixels.
@@ -76,6 +76,7 @@ struct PictureImage: View {
     var fill = true
     /// Full screen: the sharpest copy there is, the phone's or his computer's (`pictureFile`).
     var full = false
+    @State private var fetchedPath: String?
     @State private var image: UIImage?
 
     var body: some View {
@@ -89,9 +90,15 @@ struct PictureImage: View {
         }
         // one of his own: the phone's picture of it, from the first frame; otherwise fetched from his computer.
         // Full screen, his computer's copy is fetched too, and the sharper of the two shown
-        .onAppear { if p.onPhone == nil || full { RadioModel.shared.loadPicture(m, p) } }
-        .task(id: [p.onPhone, pictures.byId[p.id]]) {
-            let (here, fetched, side, full) = (p.onPhone, pictures.byId[p.id], side, full)
+        .onAppear {
+            fetchedPath = RadioModel.shared.pictureStore.byId[p.id]
+            if p.onPhone == nil || full { RadioModel.shared.loadPicture(m, p) }
+        }
+        .onReceive(RadioModel.shared.pictureStore.$byId.map { $0[p.id] }.removeDuplicates()) { path in
+            if fetchedPath != path { fetchedPath = path }
+        }
+        .task(id: [p.onPhone, fetchedPath]) {
+            let (here, fetched, side, full) = (p.onPhone, fetchedPath, side, full)
             guard here != nil || fetched != nil else { return }
             image = await Task.detached(priority: .userInitiated) {
                 (full ? PictureLoader.sharper(here, fetched) : here ?? fetched).flatMap { PictureLoader.image($0, side: side) }
@@ -125,7 +132,7 @@ struct PictureStrip: View {
         return HStack(spacing: 8) {
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, p in
                 Button { viewing = Viewing(id: p.id) } label: {
-                    PictureImage(m: m, p: p, side: 720)
+                    PictureImage(m: m, p: p, side: 420)
                         .frame(width: still ? min(width(p), 96) : width(p), height: height).clipShape(RoundedRectangle(cornerRadius: 14))
                         // if a still strip is ever capped, show how many more are hidden instead of dropping them silently
                         .overlay {
