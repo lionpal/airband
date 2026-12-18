@@ -283,10 +283,12 @@ fn a_login_refreshed_to_learn_whose_it_is_stays_in_use_when_the_switch_then_fail
 
 #[test]
 fn a_sign_in_while_an_ended_login_is_being_replaced_is_never_overwritten() {
-    struct SignedIn(vault::Memory);
+    // He signs in once the login found ended has been asked for itself: before that the live item is the ended
+    // one, after it another login altogether.
+    struct SignedIn(vault::Memory, Arc<Mutex<Service>>);
     impl vault::Vault for SignedIn {
         fn read(&self, item: &Item, account: &str) -> vault::Res<Option<String>> {
-            if *item == Item::Saved {
+            if *item == Item::Saved && self.1.lock().unwrap().asked.iter().any(|p| p == "/token") {
                 self.0.write(&live(), "me", &json!({"claudeAiOauth":login("other","other-refresh",true)}).to_string())?;
             }
             self.0.read(item, account)
@@ -299,7 +301,7 @@ fn a_sign_in_while_an_ended_login_is_being_replaced_is_never_overwritten() {
         }
     }
     let mut b = bench(Service { tokens: HashMap::from([("new".into(), "a@x".into())]), refresh: Some((401, String::new())), ..Default::default() });
-    b.here.vault = Box::new(SignedIn(vault::Memory::default()));
+    b.here.vault = Box::new(SignedIn(vault::Memory::default(), b.service.clone()));
     put_saved(&b, "a@x", login("new", "fresh", true));
     put_live(&b, login("expired", "r-live", false));
     assert!(matches!(switch_in(&b.here, "a@x"), Err(Trouble::NotSwitched(_))));
