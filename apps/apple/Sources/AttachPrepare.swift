@@ -270,8 +270,13 @@ extension RadioModel {
     /// never lets two have the same name.
     private var nextNumber: Int { (tray.map(\.number).max() ?? 0) + 1 }
 
-    /// Everything attached has reached his computer.
-    var trayReady: Bool { !tray.isEmpty && tray.allSatisfy { item in view.uploads.first { $0.id == item.attachment }?.state == .ready } }
+    /// Each item has a place in the outbox. Preparing and uploading can continue in chat.
+    var trayReady: Bool {
+        !tray.isEmpty && tray.allSatisfy { item in
+            guard !item.failed, let id = item.attachment else { return false }
+            return view.uploads.first { $0.id == id }?.state != .failed
+        }
+    }
 
     /// He picked these from his photos: each appears in the tray at once, is made ready on the phone, then sent.
     func attach(_ picked: [PhotosPickerItem]) {

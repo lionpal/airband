@@ -8,7 +8,7 @@ import UIKit
 #endif
 
 /// What he has attached, above the bar: each with its picture, a ring that fills as it reaches his computer, and
-/// a cross to take it off again. When they are all there, an arrow sends them as they are.
+/// a cross to take it off again. An arrow sends them even while the upload is in progress.
 struct Tray: View {
     @EnvironmentObject var model: RadioModel
     /// Its own send button: for sending the files with nothing said. Hidden while he is talking or typing, when
@@ -53,7 +53,7 @@ struct Tray: View {
                         .frame(width: 46, height: 46).background(Palette.goFill(model.trayReady), in: Circle())
                 }
                 .buttonStyle(.plain).disabled(!model.trayReady).padding(.trailing, 16)
-                .accessibilityLabel("Send what is attached").tip("Send what is attached").accessibilityHint(model.trayReady ? "" : "Still on its way to your computer")
+                .accessibilityLabel("Send what is attached").tip("Send what is attached").accessibilityHint(model.trayReady ? "" : "Check the attachments before sending")
             }
         }
         .animation(.spring(response: 0.32, dampingFraction: 0.8), value: model.tray)

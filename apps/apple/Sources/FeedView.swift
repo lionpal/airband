@@ -550,7 +550,8 @@ struct FeedView: View {
             .onScrollPhaseChange { _, phase in
                 let active = phase != .idle
                 scroll.scrolling = active
-                model.holdForScroll(active)
+                // Keyboard and programmatic scroll animations must not defer new messages.
+                model.holdForScroll(phase == .interacting || phase == .decelerating)
                 if phase == .interacting { scroll.touched = chosen }
                 if phase == .idle {
                     atEnd = scroll.endShown

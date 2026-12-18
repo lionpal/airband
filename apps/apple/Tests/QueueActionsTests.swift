@@ -26,3 +26,41 @@ import XCTest
         XCTAssertTrue(actions.begin(.sendNow, id: "second", agents: ["b"]))
     }
 }
+
+extension QueueActionsTests {
+    func testSendingDuringScrollMovesTheDraftAndItsPendingPhotoIntoChat() async throws {
+        let model = RadioModel.shared
+        model.tryDemo()
+        defer {
+            model.holdForScroll(false)
+            model.holdForPull(false)
+            model.leaveDemo()
+        }
+        for _ in 0..<150 where model.agents.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        let agent = try XCTUnwrap(model.agents.first?.id)
+        model.look(agent: agent)
+        var photo = TrayItem(video: false, number: 1)
+        model.reserve(&photo)
+        let attachment = try XCTUnwrap(photo.attachment)
+        model.tray.append(photo)
+        model.refresh()
+        XCTAssertEqual(model.view.uploads.first?.id, attachment)
+        XCTAssertTrue(model.trayReady)
+        model.holdForScroll(true)
+        model.holdForPull(true)
+        let words = UUID().uuidString
+        model.send(words)
+        for _ in 0..<50 where !model.view.feed.contains(where: { $0.text == words }) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let sent = model.view.feed.filter { $0.text == words }
+        XCTAssertTrue(model.tray.isEmpty)
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(sent.first?.toAgents, [agent])
+        XCTAssertEqual(sent.first?.sending, true)
+        XCTAssertTrue(model.view.held.contains(attachment))
+        model.holdForScroll(false)
+        model.holdForPull(false)
+        XCTAssertEqual(model.view.feed.filter { $0.text == words }.count, 1)
+    }
+}

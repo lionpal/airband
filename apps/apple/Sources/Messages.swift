@@ -469,7 +469,9 @@ struct Mine: View, Equatable {
             if !m.pictures.isEmpty, !beside { PictureStrip(m: m, height: 120, still: !many).accessibilityIdentifier("picture") }
             if !m.files.isEmpty { SentFiles(files: m.files) }
             VStack(alignment: .trailing, spacing: 4) {
-                Text(whole ? wholeText : m.text).font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.ground)
+                let preparing = m.sending && m.text.isEmpty && m.pictures.isEmpty && m.files.isEmpty
+                Text(preparing ? "Preparing attachment…" : (whole ? wholeText : m.text))
+                    .font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.ground)
                     .lineLimit(long && !whole ? 5 : nil).transaction { $0.animation = nil }
                 if long {
                     Image(systemName: whole ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.ground.opacity(0.45))
@@ -494,22 +496,20 @@ struct Mine: View, Equatable {
             }
             }
             }
-            // on its way, got there, and read by the agent: nothing while it is on its way, one tick when it is
-            // delivered, two and the time once the agent has taken it in (an agent busy with something else may
-            // not for a long while). One line of the same height throughout, so the line above never moves
-            if let delivery {
+            // Each pending message keeps its own indicator. Only the latest shows a read receipt.
+            if m.sending || delivery != nil {
                 HStack(spacing: 4) {
-                    if delivery.sending {
+                    if m.sending {
                         Sending().font(.system(size: 11, weight: .medium))
-                    } else {
+                    } else if let delivery {
                         Image(systemName: delivery.readAt != nil ? "checkmark.circle.fill" : "checkmark").font(.system(size: 10, weight: .bold))
                         Text(delivery.readAt.map { "read " + Date(ms: $0).formatted(date: .omitted, time: .shortened) } ?? "delivered")
                             .font(.system(size: 11, weight: .medium))
                     }
                 }
                 .frame(height: 14)
-                .foregroundStyle(delivery.readAt != nil ? Palette.signal.opacity(0.85) : Palette.dim)
-                .accessibilityLabel(delivery.sending ? "Sending" : delivery.readAt != nil ? "Read" : "Delivered, not read yet")
+                .foregroundStyle(delivery?.readAt != nil ? Palette.signal.opacity(0.85) : Palette.dim)
+                .accessibilityLabel(m.sending ? "Sending" : delivery?.readAt != nil ? "Read" : "Delivered, not read yet")
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 50)

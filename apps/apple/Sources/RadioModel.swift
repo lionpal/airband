@@ -462,11 +462,11 @@ import AppKit
         scrolling = on
         flushHeld()
     }
-    private func flushHeld() {
-        if !holding, keptBack {
-            keptBack = false
-            refresh()
-        }
+    /// A local send gets one update even during a scroll. Background updates stay on hold.
+    func flushHeld(afterSend: Bool = false) {
+        guard keptBack && (afterSend || !holding) else { return }
+        keptBack = false
+        updateDesk()
     }
 
     #if DEBUG
@@ -481,6 +481,10 @@ import AppKit
             keptBack = true
             return
         }
+        updateDesk()
+    }
+
+    private func updateDesk() {
         #if os(iOS)
         // A desk update can hold the widget folder's lock while it saves. Give it time to release
         // that lock before suspension, including when a call keeps refreshing with the screen off.

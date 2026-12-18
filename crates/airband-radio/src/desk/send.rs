@@ -357,9 +357,9 @@ fn route(shared: &Arc<Shared>, text: String, pasted: Option<&str>, label: Option
     let body = paste::joined(&text, pasted);
     let leaving = {
         let mut state = shared.state.lock().unwrap();
-        // nothing typed is still something to send when files have arrived: the files themselves. Files still
-        // on their way are not yet anything to send
-        if state.computers.is_empty() || (body.is_empty() && !state.uploads.iter().any(|u| u.message.is_none() && u.shown.state == UploadState::Ready)) {
+        // An attachment can leave the tray before it reaches the computer. It belongs
+        // to this message from now on, and settled() waits for it before transmission.
+        if state.computers.is_empty() || (body.is_empty() && !state.uploads.iter().any(|u| u.message.is_none() && u.shown.state != UploadState::Failed)) {
             drop(state);
             return unsent();
         }

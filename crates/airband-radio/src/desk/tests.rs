@@ -1310,14 +1310,38 @@ fn an_answer_takes_the_files_that_arrived_and_they_leave_the_tray() {
 }
 
 #[test]
-fn nothing_typed_with_files_still_on_their_way_sends_nothing() {
+fn an_attachment_alone_appears_in_chat_before_upload_and_follows_up_in_order() {
     let state = two();
     let mini = state.computers[0].id();
+    let radio = state.computers[0].radio.clone();
     let desk = desk_of(state);
-    desk.shared.state.lock().unwrap().uploads.push(upload_on(&mini, "f1", UploadState::Sending));
-    desk.send(String::new(), None, None, None);
-    let sent: usize = desk.shared.state.lock().unwrap().computers.iter().map(|s| s.radio.unsent().len()).sum();
-    assert_eq!(sent, 0, "an empty message went ahead of its files");
+    let agent = Some("shop two".to_string());
+    desk.look(None, agent.clone());
+    let mut photo = upload_on(&mini, "f1", UploadState::Sending);
+    photo.look = Some(DeskLook { still: "/photo.jpg".into(), width: 80, height: 60, video: false, seconds: None });
+    desk.shared.state.lock().unwrap().uploads.push(photo);
+    desk.send(String::new(), None, None, agent.clone());
+    let view = desk.view();
+    assert!(view.uploads.is_empty());
+    let first = view.feed.last().unwrap();
+    assert!(first.sending && first.his);
+    assert_eq!(first.to_agents, ["shop two"]);
+    assert_eq!(first.pictures[0].on_phone.as_deref(), Some("/photo.jpg"));
+    desk.send("and this".into(), None, None, agent);
+    assert!(radio.unsent().is_empty(), "nothing should go ahead of the upload");
+    let view = desk.view();
+    let pending: Vec<_> = view.feed.iter().filter(|m| m.sending).collect();
+    assert_eq!(pending.len(), 2);
+    assert_eq!(pending[0].id, first.id);
+    assert_eq!(pending[1].text, "and this");
+    assert!(pending[1].pictures.is_empty());
+    let mut state = desk.shared.state.lock().unwrap();
+    state.uploads_mut()[0].shown.state = UploadState::Ready;
+    let out = uploads::settled(&mut state);
+    assert_eq!(out.len(), 2);
+    assert_eq!(out[0].words.id, first.id);
+    assert_eq!(out[0].files, ["f1"]);
+    assert!(out[1].files.is_empty());
 }
 
 #[test]

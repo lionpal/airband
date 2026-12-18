@@ -87,8 +87,13 @@ extension RadioModel {
         // alone, to the message he picked when he picked one
         let (desk, room, agent): (Desk, String?, String?) = (desk, room, only)
         Self.sending.async {
-            guard let words = desk.send(text: text, re: nil, room: room, agent: agent) else { return }
-            DispatchQueue.main.async { back(words) }
+            let returned = desk.send(text: text, re: nil, room: room, agent: agent)
+            DispatchQueue.main.async {
+                if let returned { back(returned) }
+                // The local outbox already has the line. Never wait for a scroll to
+                // finish before showing it and clearing the attachments it took.
+                self.flushHeld(afterSend: true)
+            }
         }
     }
     /// Where what he sends is handed to the core: one at a time, so two lines go in the order he sent them.
