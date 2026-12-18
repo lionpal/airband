@@ -366,6 +366,8 @@ pub(crate) fn recover_update(name: &str) -> Option<RecoverUpdate> {
 
 /// What a tool held through the Agent Client Protocol reads in a way of its own.
 pub(crate) struct Acp {
+    /// The program reads the login once, when it starts.
+    pub(crate) login_at_start: bool,
     /// Given the session, preview and preceding activity, recover the agent's words.
     pub(crate) recover: Option<RecoverUpdate>,
     /// For a tool whose requests for leave say what will be done in a way of its own (its own tool names, its

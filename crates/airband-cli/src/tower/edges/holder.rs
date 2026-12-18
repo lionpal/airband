@@ -232,7 +232,7 @@ mod tests {
         use airband_core::schema::Older;
         // a holder the tower before this one started says no version: its answers are read as 1
         assert!(taken(r#"{"answer":"taken"}"#).is_ok());
-        assert_eq!(state(r#"{"state":"ready","offers":{}}"#), Ok(State::Ready { session: None, offers: Default::default(), settings: Vec::new() }));
+        assert_eq!(state(r#"{"state":"ready","offers":{}}"#), Ok(State::Ready { session: None, login: None, offers: Default::default(), settings: Vec::new() }));
         assert_eq!(state(r#"{"state":"starting"}"#), Ok(State::Starting));
         // one of this build says its version
         assert_eq!(state(r#"{"schema":"airband.hold/1","state":"starting"}"#), Ok(State::Starting));

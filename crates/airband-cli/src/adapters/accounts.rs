@@ -4,6 +4,16 @@ use airband_core::radio::wire;
 use super::*;
 use airband_core::identity::{AccountIdentity, IdSource, Place, Under};
 
+/// A local comparison for programs that keep their login until they exit. A token
+/// refresh leaves the person and workspace unchanged. Never send the login itself.
+pub(crate) fn launch_login(tool: &str) -> Option<String> {
+    if !harness(tool)?.acp?.login_at_start { return None; }
+    let at = Looking { tool_home: tool_home(tool), user_home: config::home(), env: &|_| None, keychain: &|_| None };
+    let identity = identity_of(tool, &at);
+    if identity == AccountIdentity::None { return None; }
+    Some(airband_core::identity::fingerprint(tool, &serde_json::to_string(&identity).ok()?))
+}
+
 /// Every account of every tool whose row says where it keeps its login.
 pub(crate) fn accounts() -> Accounts {
     read_accounts(false)

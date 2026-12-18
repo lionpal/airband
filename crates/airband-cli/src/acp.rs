@@ -1526,7 +1526,7 @@ mod tests {
         assert_eq!(held_settings(&with_mode, &modes).iter().map(|s| s.now.as_deref()).collect::<Vec<_>>(), [Some("plan")]);
         // what it does not have, or a value it does not list, is not asked of it at all
         let (tx, rx) = std::sync::mpsc::channel();
-        let held = Held { id: "a".into(), harness: "t".into(), cwd: "/x".into(), rx, tx, to_program: std::sync::Arc::new(std::sync::Mutex::new(None)), state: std::sync::Arc::new(std::sync::Mutex::new(crate::hold::State::Starting)), errors: Default::default() };
+        let held = Held { id: "a".into(), login: None, harness: "t".into(), cwd: "/x".into(), rx, tx, to_program: std::sync::Arc::new(std::sync::Mutex::new(None)), state: std::sync::Arc::new(std::sync::Mutex::new(crate::hold::State::Starting)), errors: Default::default() };
         let settings = Settings { options, modes };
         assert_eq!(set(&held, "s", &settings, "speed", "fast", 1), Err(crate::hold::NotSet::NoSuchSetting));
         assert_eq!(set(&held, "s", &settings, "model", "three", 1), Err(crate::hold::NotSet::NoSuchValue));

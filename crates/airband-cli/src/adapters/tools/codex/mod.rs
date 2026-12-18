@@ -750,7 +750,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     ran: Some(ran),
     access: Some(&access::ACCESS),
     commands: Some(commands::commands),
-    acp: Some(&crate::adapters::Acp { recover: Some(held_update), leave: None, record: None, form_question: Some(form_question) }),
+    acp: Some(&crate::adapters::Acp { login_at_start: true, recover: Some(held_update), leave: None, record: None, form_question: Some(form_question) }),
     mcp: Some(|| Some(home()).filter(|h| h.is_dir())),
     advice: None,
     row: <Row as airband_core::catalog::Key>::NAMES,
