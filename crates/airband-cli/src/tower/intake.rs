@@ -11,13 +11,11 @@ pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), Refused> {
         return Ok(());
     }
     // what a turn said is taken once, whichever of its tool's ways of saying it came first
-    if let Event::Said { turn: Some(turn), .. } = &ev.event {
-        let mut inner = app.change();
-        if let Some(s) = inner.session(&ev.agent.id).filter(|s| s.turn.as_ref() == Some(turn)) {
-            // that turn is over, whatever was heard of it since by the slower way
-            s.waiting = true;
-            return Ok(());
-        }
+    if let Event::Said { turn: Some(turn), .. } = &ev.event
+        && app.read().find(&ev.agent.id).is_some_and(|s| s.turn.as_ref() == Some(turn))
+    {
+        // A duplicate must not release the turn that followed it.
+        return Ok(());
     }
     // on some of an agent's reports the tower looks at whether it is in the right team
     let reported = matches!(ev.event, Event::Said { .. }).then(|| ev.agent.id.clone());
@@ -25,13 +23,17 @@ pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), Refused> {
     // its turn is over, with or without words
     let ended = matches!(ev.event, Event::Said { .. } | Event::Stopped { .. }).then(|| ev.agent.id.clone());
     // how it ended, for a message from another computer that it was answering
+    let interrupted = matches!(ev.event, Event::Stopped { ended: Some(airband_core::agent::TurnEnded::Interrupted | airband_core::agent::TurnEnded::Disconnected), .. })
+        || ended.is_some() && app.read().find(&ev.agent.id).is_some_and(|s| s.interrupting);
     let turn_end = match &ev.event {
+        _ if interrupted => Some(peers::TurnEnd::Stopped { failed: true }),
         Event::Said { text, .. } => Some(peers::TurnEnd::Said(text.clone())),
         Event::Stopped { why, ended, .. } => Some(peers::TurnEnd::Stopped { failed: why.as_deref().is_some_and(|w| !w.trim().is_empty()) || *ended == Some(airband_core::agent::TurnEnded::Failed) }),
         _ => None,
     };
     // and for a schedule's run it started
     let (said, failed_why) = match &ev.event {
+        _ if interrupted => (None, Some("The turn was interrupted.".to_string())),
         Event::Said { text, .. } => (Some(text.clone()), None),
         Event::Stopped { why, .. } => (None, why.clone().filter(|w| !w.trim().is_empty())),
         _ => (None, None),
@@ -93,15 +95,8 @@ pub(super) fn take(app: &Arc<App>, ev: AgentEvent) -> Result<(), Refused> {
         app.tasks.now("words that waited for an agent taken back", async move { held::pass_on(&app2, &agent).await });
     }
     if let (Some(id), Some(end)) = (&ended, turn_end) {
-        peers::turn_ended(app, id, end);
         schedules::turn_ended(app, id, said.as_deref(), failed_why.as_deref());
-    }
-    if let Some(id) = &ended {
-        // one the tower runs has stopped: what he said to it meanwhile goes to it now
-        if app.read().find(id).is_some_and(|s| !s.queue.is_empty() && s.agent.deliver == Some(Deliver::Held)) {
-            let (app, id) = (app.clone(), id.clone());
-            app.clone().tasks.now("words kept for a held agent", async move { held::flush(&app, &id).await });
-        }
+        peers::turn_ended(app, id, end);
     }
     if let Some(id) = reported.filter(|id| app.read().find(id).is_some_and(|s| place::due(s.reports))) {
         app.tasks.now("where an agent works", place::look(app.clone(), id));
@@ -328,7 +323,9 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
             if turn.is_some() {
                 s.turn = turn;
             }
-            s.waiting = true;
+            // Release held agents only after settling the previous owner of the turn.
+            s.waiting = s.agent.deliver != Some(Deliver::Held);
+            s.interrupting = false;
             s.doing = None;
             s.reports += 1;
             // its turn is over: whatever subagents it had are done with
@@ -382,7 +379,9 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
         // is something he must know, even when nothing says why (`failure::line`).
         Event::Stopped { why, ended, failure, resets } => {
             let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
-            s.waiting = true;
+            // Release held agents only after settling the previous owner of the turn.
+            s.waiting = s.agent.deliver != Some(Deliver::Held);
+            s.interrupting = false;
             s.doing = None;
             s.subagents = 0;
             // what it sent him and never said anything with goes in a line of its own

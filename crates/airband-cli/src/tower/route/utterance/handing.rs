@@ -50,20 +50,24 @@ pub(super) async fn send(app: &Arc<App>, to: &Addressed, wordless: bool, re: Opt
                 let words = format!("{about}{rest}{files}");
                 let busy = {
                     let mut inner = app.change();
-                    let restarting = inner.restarting.contains(&t.agent.id);
-                    match inner.session(&t.agent.id).filter(|s| restarting || !s.waiting || !s.queue.is_empty()) {
-                        Some(s) => {
-                            s.queue.push(Queued { line: message_id.to_string(), words: words.clone() });
-                            true
-                        }
-                        None => false,
+                    if inner.claim_turn(&t.agent.id) {
+                        false
+                    } else if let Some(s) = inner.session(&t.agent.id) {
+                        s.queue.push(Queued { line: message_id.to_string(), words: words.clone() });
+                        true
+                    } else {
+                        false
                     }
                 };
                 if busy {
                     queued.push(t.agent.id.clone());
                     Ok(Took::Has)
                 } else {
-                    deliver(app, &Deliver::Held, &t.agent.id, &words, &ids).await.map_err(|e| (NotReachable::Failed, e))
+                    deliver(app, &Deliver::Held, &t.agent.id, &words, &ids).await.map_err(|e| {
+                        crate::tower::held::release(app, &t.agent.id);
+                        crate::tower::peers::wake(app, &t.agent.id);
+                        (NotReachable::Failed, e)
+                    })
                 }
             }
             // One reached through its own tool takes his words as a turn of his own too, and the tool keeps them
@@ -78,7 +82,7 @@ pub(super) async fn send(app: &Arc<App>, to: &Addressed, wordless: bool, re: Opt
             app.db(move |store| store.delivery(&message, Some(&uid), &agent, &called, &how)).await;
         }
         // his own words start its next turn: that turn is not another computer's
-        if outcome.is_ok() {
+        if outcome.is_ok() && t.agent.deliver != Some(Deliver::Held) {
             crate::tower::peers::his_turn(app, &t.agent.id);
         }
         match outcome {
@@ -144,7 +148,7 @@ pub(super) fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_i
     let on_choice: Vec<String> = sent.iter().filter(|t| queued.contains(&t.agent.id) && inner.find(&t.agent.id).is_some_and(|s| s.at_keyboard.is_some())).map(|t| inner.called(t).said).collect();
     for t in &sent {
         let id = t.agent.id.clone();
-        if inner.find(&id).is_some_and(|s| s.at_keyboard.is_some()) {
+        if inner.find(&id).is_some_and(|s| s.at_keyboard.is_some() || s.agent.deliver == Some(Deliver::Held)) {
             continue;
         }
         if let Some(s) = inner.session(&id) {
@@ -152,7 +156,7 @@ pub(super) fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_i
             // (`Inner::not_taking_in`); one the tower runs has no screen, and one his words wait for has them later
             // one whose tool tells nothing, by hooks or a record, could never be heard from, and is not looked at
             let heard = s.hooked || crate::adapters::has_record(&s.agent.harness);
-            if s.waiting && heard && s.agent.deliver != Some(Deliver::Held) && !queued.contains(&id) {
+            if s.waiting && heard && !queued.contains(&id) {
                 s.handed_at = now_ms();
             }
             s.waiting = false;

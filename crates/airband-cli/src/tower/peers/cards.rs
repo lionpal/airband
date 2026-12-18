@@ -58,7 +58,7 @@ pub(super) fn start_for(
     wanted: Start,
     from: &Teammate,
     thread: &str,
-    framed: String,
+    framed: Framed,
     line: String,
 ) {
     let Start { place, team } = wanted;
@@ -98,7 +98,7 @@ pub(super) fn start_for(
                 return;
             }
             let opts = opts.unwrap_or_default();
-            match start(&app, &place, &framed, &opts, caller_harness.as_deref()).await {
+            match start(&app, &place, &framed.text(), &opts, caller_harness.as_deref()).await {
                 Ok(Some(agent)) => {
                     if let Some(wanted_name) = opts
                         .name
@@ -126,7 +126,7 @@ pub(super) fn start_for(
                             t.rev = rev;
                         }
                     });
-                    let how = hand(
+                    hand(
                         &app,
                         Pending {
                             agent,
@@ -136,9 +136,7 @@ pub(super) fn start_for(
                             task: Some(task.clone()),
                             reply_from: None,
                         },
-                    )
-                    .await;
-                    handed(&app, &task, how);
+                    );
                 }
                 // started by a launcher that hands it off, with the message as its task: which agent it becomes is
                 // not known, so nothing more is heard of it here
@@ -428,7 +426,6 @@ fn finish(app: &App, task: &str, state: TaskState, refused: Option<Refused>) {
             t.state = state;
             t.note.waiting = None;
             t.note.refused = refused;
-            t.words.clear();
             t.rev = rev;
         }
     });

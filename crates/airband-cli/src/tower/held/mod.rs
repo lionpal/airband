@@ -198,6 +198,42 @@ fn next_turn(queue: &[Queued]) -> usize {
     }
 }
 
+impl Inner {
+    /// Waiting for a permission is different from waiting for the next turn.
+    pub(super) fn free_for_turn(&self, id: &str) -> bool {
+        self.find(id).is_some_and(|s| s.waiting && !s.interrupting && s.queue.is_empty())
+            && !self.restarting.contains(id)
+            && !self.permits.values().any(|p| p.agent_id == id && p.decided.is_none() && p.question != Some(airband_core::agent::QuestionBehavior::Nonblocking))
+    }
+
+    /// Reserve before unlocking. A phone, a peer and a schedule can all see
+    /// the same idle agent before the holder reports that work has started.
+    pub(super) fn claim_turn(&mut self, id: &str) -> bool {
+        if !self.free_for_turn(id) { return false }
+        let Some(s) = self.session(id) else { return false };
+        s.waiting = false;
+        self.no_longer_waiting(id);
+        true
+    }
+}
+
+/// The previous owner has settled its answer, or could not start. Phone lines
+/// go first. Only an empty phone queue lets the next peer take a turn.
+pub(super) fn release(app: &Arc<App>, id: &str) {
+    let queued = {
+        let mut inner = app.change();
+        let Some(s) = inner.session(id).filter(|s| s.agent.deliver == Some(Deliver::Held)) else { return };
+        s.waiting = true;
+        let queued = !s.queue.is_empty();
+        inner.tell();
+        queued
+    };
+    if queued {
+        let (app2, id) = (app.clone(), id.to_string());
+        app.tasks.now("words kept for a held agent", async move { flush(&app2, &id).await });
+    }
+}
+
 /// A held agent has stopped (it finished its turn, or he stopped it): everything he said to it meanwhile, and
 /// did not take back, goes to it now as one turn, in the order he said it. One of its tool's commands (a turn
 /// that starts with "/", as the tool reads it) goes as a turn of its own: joined to other words it would be read
@@ -276,8 +312,8 @@ pub(super) async fn stop(app: &Arc<App>, id: &str, queued: Option<&str>) -> Resu
     let started = std::time::Instant::now();
     let lock = app.reviving.one_at_a_time(id);
     let turn = lock.lock().await;
-    let (session, kept, questions) = {
-        let inner = app.read();
+    let (kept, questions, reports_end) = {
+        let mut inner = app.change();
         let s = inner.find(id).cloned().ok_or_else(|| Say::NotRunning.said())?;
         if let Some(line) = queued {
             let Some(position) = s.queue.iter().position(|q| q.line == line) else { return Ok(()) };
@@ -293,12 +329,24 @@ pub(super) async fn stop(app: &Arc<App>, id: &str, queued: Option<&str>) -> Resu
         // A question accepted by an older adapter may still await an answer after this turn is interrupted.
         // Snapshot only the requests that already existed before sending Stop.
         let questions = inner.permits.iter().filter(|(_, p)| p.agent_id == id && p.question.is_some() && p.decided.is_none()).map(|(key, _)| key.clone()).collect::<Vec<_>>();
-        (s, kept, questions)
+        // An ACP holder acknowledges the stop before its turn actually ends.
+        // Keep the phone queue here until it reports that end.
+        let reports_end = matches!(app.cfg().launchers.get(&kept.launcher).and_then(|l| l.held.as_ref()), Some(config::Held::Acp { .. }));
+        if reports_end && let Some(s) = inner.session(id) {
+            if s.interrupting && queued.is_some() { return Ok(()) }
+            s.interrupting = true;
+        }
+        (kept, questions, reports_end)
     };
     let stop = if queued.is_some() { crate::hold::Tell::SendNow } else { crate::hold::Tell::Stop };
-    tell_holder(&kept, stop).await.map_err(|_| "Its process has gone.".to_string())?;
-    log(format!("stopped {}", short_id(&session.agent.id)));
-    // a harness may or may not report a stopped turn as finished: either way it is waiting from now
+    if tell_holder(&kept, stop).await.is_err() {
+        if let Some(s) = app.change().session(id) {
+            s.interrupting = false;
+        }
+        return Err("Its process has gone.".into());
+    }
+    log(format!("stop requested for {}", short_id(id)));
+    // A line-based tool need not report a stop.
     {
         let mut inner = app.change();
         for key in questions {
@@ -306,7 +354,7 @@ pub(super) async fn stop(app: &Arc<App>, id: &str, queued: Option<&str>) -> Resu
                 request.question = Some(airband_core::agent::QuestionBehavior::Nonblocking);
             }
         }
-        if let Some(s) = inner.session(id) {
+        if !reports_end && let Some(s) = inner.session(id) {
             s.waiting = true;
             s.doing = None;
             s.subagents = 0;
@@ -316,6 +364,7 @@ pub(super) async fn stop(app: &Arc<App>, id: &str, queued: Option<&str>) -> Resu
     // its holder has written the stop to it (it said `taken`), and writes what comes next behind it: the program
     // reads the stop first, so what he said meanwhile can go at once
     drop(turn);
+    if reports_end { return Ok(()) }
     let stopped = started.elapsed();
     flush(app, id).await;
     if let Some(line) = queued {
@@ -327,7 +376,7 @@ pub(super) async fn stop(app: &Arc<App>, id: &str, queued: Option<&str>) -> Resu
 }
 
 /// He took back something he said that had not been delivered yet.
-pub(super) fn unsend(app: &App, line: &str) -> Result<(), String> {
+pub(super) fn unsend(app: &Arc<App>, line: &str) -> Result<(), String> {
     let mut inner = app.change();
     let mut held_by: Vec<String> = Vec::new();
     for s in inner.sessions.iter_mut() {
@@ -347,6 +396,8 @@ pub(super) fn unsend(app: &App, line: &str) -> Result<(), String> {
     }
     inner.touch(line);
     inner.tell();
+    drop(inner);
+    for id in held_by { peers::wake(app, &id); }
     Ok(())
 }
 
@@ -407,6 +458,7 @@ pub(super) async fn restart(app: &Arc<App>, id: &str) -> Result<(), String> {
         }
         drop(one); // delivering queued words takes this lock too
         flush(&app, &id).await;
+        peers::wake(&app, &id);
         result
     }).await.map_err(|_| "The chat could not be restarted.".to_string())?
 }

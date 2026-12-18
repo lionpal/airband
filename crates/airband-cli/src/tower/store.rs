@@ -740,6 +740,12 @@ impl Store {
         Ok(handed)
     }
 
+    /// Recover a queued peer message even when it has left the in-memory feed.
+    pub(super) fn peer_body(&self, line: &str) -> Option<String> {
+        let db = crate::lock::held(&self.db);
+        Self::warn("reading queued peer message", db.query_row("select full from messages where id = ?1", [line], |r| r.get(0)).optional()).flatten()
+    }
+
     /// The database held, as another writer would hold it: for tests of what does not wait on it.
     #[cfg(test)]
     pub(super) fn hold(&self) -> std::sync::MutexGuard<'_, Connection> {

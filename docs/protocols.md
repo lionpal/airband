@@ -921,10 +921,15 @@ The rules, all the receiving tower's:
   on its own socket, which marks them as from another session; one that holds outside messages holds it for him
   at the keyboard, and the task stays `TASK_STATE_SUBMITTED` with `waiting: "at_keyboard"` until the session
   takes it. One the tower runs that is mid-turn gets it when the turn ends (`waiting: "queued"`).
-- **A reply** is the next thing the agent says after it took the message: the task is `TASK_STATE_COMPLETED`
-  with it as the status message (`TASK_STATE_FAILED` when its turn failed). The asking tower follows the task
+- **A reply** belongs to the turn that took the message. The task is `TASK_STATE_COMPLETED` with the reply
+  as the status message. A failed or interrupted turn ends with `TASK_STATE_FAILED`. For ACP, Send now waits
+  for cancellation to finish before the phone's queue goes ahead of waiting peers. The asking tower follows the task
   and delivers the reply to the agent that asked, framed the same way, unless the end was read already.
   A completed task with no answer still delivers the task header. The body stays empty unless there are files.
+- **On a tower update**, each agent keeps the order of waiting requests and answers. An active task stays
+  with its turn. A peer can collect any of the last 128 turn results by task id. The tower checks the saved
+  chat line against its digest and checks access again before delivery. Missing or changed words cannot
+  be recovered. The queue keeps no second copy of the message body.
 - **Hops.** 1 when an agent sends on its own or for him; one more than the message that started its turn when a
   peer's did. The tower knows that from its own deliveries. Past 3 nothing is sent (`hop_limit`).
 - **Limits per pair**: 20 messages a thread and 60 an hour (`paused`), counted by both towers.

@@ -683,7 +683,7 @@ async fn pending_deliveries_do_not_wake_their_own_subscriptions() {
     app.change().hand("r1", "a1", "socket".into(), &[]);
     app.change().hand("r2", "a2", "socket".into(), &[]);
     app.peers.with(|st| {
-        st.inbound.insert("t1".into(), Inbound { pair: pair(), thread: "th".into(), from, words: String::new(), message: "m1".into(), agent: Some("a1".into()), state: TaskState::Submitted, note: Note::default(), reply: None, receipt: Some("r1".into()), permit: None, answer_files: Vec::new(), rev: 0 });
+        st.inbound.insert("t1".into(), Inbound { pair: pair(), thread: "th".into(), from, message: "m1".into(), agent: Some("a1".into()), state: TaskState::Submitted, note: Note::default(), reply: None, receipt: Some("r1".into()), permit: None, answer_files: Vec::new(), rev: 0 });
         st.replies.insert("r2".into(), ("a2".into(), Turn::back(1, "th2")));
     });
     let mut changes = app.peers.watch();
@@ -724,10 +724,10 @@ async fn a_queued_phone_message_goes_before_peer_replies_when_a_turn_is_stopped(
         s.queue.push(crate::tower::Queued { line: "phone".into(), words: "please check".into() });
     }
     let reply = Pending {
-        agent: "a1".into(), words: "reply".into(), line: "peer".into(),
+        agent: "a1".into(), words: Framed::new(String::new(), "reply".into(), String::new()), line: "peer".into(),
         turn: Turn::back(1, "thread"), task: None, reply_from: None,
     };
-    assert!(matches!(hand(&app, reply).await, Handed::Queued));
+    assert!(hand(&app, reply));
     turn_ended(&app, "a1", TurnEnd::Stopped { failed: false });
     assert_eq!(app.peers.look(|st| st.waiting.len()), 1);
     assert!(crate::lock::held(&ways.0).is_empty());
@@ -789,7 +789,7 @@ async fn a_task_that_could_not_be_delivered_answers_why() {
     let (app, _) = tower("failed-why");
     let from = airband_core::peer::Teammate { family: None, to_id: None, computer: "mac".into(), agent: "a1".into(), callsign: "shop one".into(), hop: 1, to: None, start: false, start_as: None };
     app.peers.with(|st| {
-        st.inbound.insert("t1".into(), Inbound { pair: pair(), thread: "th".into(), from, words: "hi".into(), message: "m1".into(), agent: None, state: TaskState::Submitted, note: Note::default(), reply: None, receipt: None, permit: None, answer_files: Vec::new(), rev: 0 });
+        st.inbound.insert("t1".into(), Inbound { pair: pair(), thread: "th".into(), from, message: "m1".into(), agent: None, state: TaskState::Submitted, note: Note::default(), reply: None, receipt: None, permit: None, answer_files: Vec::new(), rev: 0 });
     });
     handed(&app, "t1", Handed::Failed("the files it carried did not come (it answered 413)".into()));
     let t = super::inbound::task_for_test(&app, &pair(), "t1");
@@ -1120,4 +1120,117 @@ async fn manage_agent_ends_archives_renames_and_guards_self_and_peers() {
     let remote_end = outbound::manage(&local, ask(peer::Address::parse("mac/r1").unwrap(), ManageAction::End, None)).await;
     assert!(matches!(&remote_end, Managed::Done { agent, action: ManageAction::End, .. } if agent == "r1"), "{remote_end:?}");
     assert!(remote.read().find("r1").is_none());
+}
+
+fn held_agent(app: &App) -> Agent {
+    agent(app, "a1", "/w/shop");
+    let mut inner = app.change();
+    let s = inner.session("a1").unwrap();
+    s.agent.deliver = Some(Deliver::Held);
+    s.waiting = true;
+    s.agent.clone()
+}
+
+#[tokio::test]
+async fn send_now_ends_the_interrupted_task_before_the_phone_turn_and_the_next_peer() {
+    use airband_core::agent::{AgentEvent, Event};
+    let (app, ways) = tower("peer-interrupted");
+    let agent = held_agent(&app);
+    let say = |text: &str, turn: &str| {
+        let event = Event::Said { text: text.into(), kind: None, turn: Some(turn.into()) };
+        crate::tower::intake::take(&app, AgentEvent::new(agent.clone(), event)).unwrap();
+    };
+    let first = sent_task(&app, send("shop", 1, "first", "th1")).await;
+    until(|| crate::lock::held(&ways.0).len() == 1).await;
+    let second = sent_task(&app, send("shop", 1, "second", "th2")).await;
+    until(|| app.peers.look(|st| st.waiting.len() == 1)).await;
+    {
+        let mut inner = app.change();
+        let s = inner.session("a1").unwrap();
+        assert!(!s.waiting);
+        s.queue.push(Queued { line: "phone".into(), words: "my message".into() });
+        s.interrupting = true;
+    }
+    say("unfinished work", "one");
+    until(|| crate::lock::held(&ways.0).len() == 2).await;
+    assert_eq!(crate::lock::held(&ways.0)[1].1, "my message");
+    assert_eq!(inbound::task_for_test(&app, &pair(), &first.id).status.state, TaskState::Failed);
+    say("duplicate end", "one");
+    assert!(!app.read().find("a1").unwrap().waiting);
+    assert_eq!(inbound::task_for_test(&app, &pair(), &second.id).status.state, TaskState::Submitted);
+    say("my answer", "two");
+    until(|| crate::lock::held(&ways.0).len() == 3).await;
+    assert!(crate::lock::held(&ways.0)[2].1.ends_with("second"));
+    assert!(app.read().log.iter().any(|e| e.full == "my answer" && e.peer_turn.is_none()));
+    say("peer answer", "three");
+    assert_eq!(inbound::task_for_test(&app, &pair(), &second.id).status.message.unwrap().words(), "peer answer");
+}
+
+#[tokio::test]
+async fn restart_keeps_waiting_tasks_in_order_and_does_not_repeat_the_active_one() {
+    let (old, ways) = tower("peer-queue-old");
+    held_agent(&old);
+    let first = sent_task(&old, send("shop", 1, "already given", "one")).await;
+    until(|| crate::lock::held(&ways.0).len() == 1).await;
+    let second = sent_task(&old, send("shop", 1, WORDS, "two")).await;
+    until(|| old.peers.look(|st| st.waiting.len() == 1)).await;
+    let third = sent_task(&old, send("shop", 1, "last in queue", "three")).await;
+    until(|| old.peers.look(|st| st.waiting.len() == 2)).await;
+    let (app, got) = tower("peer-queue-new");
+    held_agent(&app);
+    let saved = kept::carried_for_test(&old, &app);
+    assert!(!saved.contains(WORDS) && !saved.contains("last in queue"));
+    kept::restore(&app);
+    queue::drain(&app, "a1").await;
+    assert!(crate::lock::held(&got.0).is_empty());
+    turn_ended(&app, "a1", TurnEnd::Said("done".into()));
+    queue::drain(&app, "a1").await;
+    assert_eq!(inbound::task_for_test(&app, &pair(), &first.id).status.state, TaskState::Completed);
+    assert_eq!(inbound::task_for_test(&app, &pair(), &second.id).status.state, TaskState::Working);
+    assert_eq!(inbound::task_for_test(&app, &pair(), &third.id).status.state, TaskState::Submitted);
+    turn_ended(&app, "a1", TurnEnd::Said("two done".into()));
+    queue::drain(&app, "a1").await;
+    let got = crate::lock::held(&got.0);
+    assert_eq!(got.len(), 2);
+    assert!(got[0].1.ends_with(WORDS) && got[1].1.ends_with("last in queue"));
+}
+
+#[tokio::test]
+async fn a_missing_line_fails_closed_and_does_not_strand_a_waiting_reply() {
+    let (old, _) = tower("peer-queue-missing");
+    held_agent(&old);
+    old.change().session("a1").unwrap().waiting = false;
+    let task = sent_task(&old, send("shop", 1, WORDS, "one")).await;
+    until(|| old.peers.look(|st| st.waiting.len() == 1)).await;
+    old.change().record(Entry { id: "back".into(), full: "the answer".into(), ..Entry::default() });
+    let words = Framed::new("Reply from shop: ".into(), "the answer".into(), " (files)".into());
+    hand(&old, Pending { agent: "a1".into(), words, line: "back".into(), turn: Turn::back(1, "other"), task: None, reply_from: None });
+    let (app, got) = tower("peer-queue-skip");
+    held_agent(&app);
+    let saved = kept::carried_for_test(&old, &app);
+    assert!(!saved.contains("the answer"));
+    app.store.hold().execute("update messages set full = 'unrelated' where id != 'back'", []).unwrap();
+    kept::restore(&app);
+    queue::drain(&app, "a1").await;
+    assert_eq!(inbound::task_for_test(&app, &pair(), &task.id).status.state, TaskState::Failed);
+    assert_eq!(*crate::lock::held(&got.0), [("a1".into(), "Reply from shop: the answer (files)".into())]);
+}
+
+#[tokio::test]
+async fn a_result_survives_an_update_between_completion_and_the_next_poll() {
+    let (old, ways) = tower("peer-before-poll");
+    held_agent(&old);
+    let request = send("shop", 1, WORDS, "th");
+    let task = sent_task(&old, call(Method::Post, "/v1/peer/a2a", request.body.clone())).await;
+    until(|| !crate::lock::held(&ways.0).is_empty()).await;
+    turn_ended(&old, "a1", TurnEnd::Said("unique result text".into()));
+    let (new, got) = tower("peer-after-poll");
+    held_agent(&new);
+    let kept = kept::carried_for_test(&old, &new);
+    assert!(!kept.contains("unique result text") && !kept.contains(WORDS));
+    kept::restore(&new);
+    let retry = sent_task(&new, request).await;
+    assert_eq!(retry.id, task.id);
+    assert_eq!(retry.status.message.unwrap().words(), "unique result text");
+    assert!(crate::lock::held(&got.0).is_empty());
 }

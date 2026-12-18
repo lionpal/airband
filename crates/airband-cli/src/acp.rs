@@ -285,6 +285,7 @@ struct Ending {
 fn ended(by_protocol: Event, recorded: String) -> Event {
     match (by_protocol, recorded.trim()) {
         (said @ Event::Said { .. }, _) => said,
+        (stop @ Event::Stopped { ended: Some(_), .. }, _) => stop,
         (stopped, "") => stopped,
         (_, text) => Event::Said { text: text.to_string(), kind: None, turn: None },
     }
@@ -519,6 +520,7 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
                             waiting.push_front(prompt);
                         } else {
                             let by_protocol = match (text.trim(), v.get("error")) {
+                                ("", _) if v["result"]["stopReason"] == "cancelled" => interrupted(),
                                 ("", Some(e)) => Event::Stopped { why: Some(e["message"].as_str().unwrap_or("the agent gave no reason").to_string()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: None, resets: None },
                                 ("", None) => Event::Stopped { why: None, ended: None, failure: None, resets: None },
                                 (text, _) => Event::Said { text: text.to_string(), kind: None, turn: None },
@@ -642,10 +644,14 @@ fn busy_backoff(attempt: u8) -> std::time::Duration {
     std::time::Duration::from_millis(ms)
 }
 
+fn interrupted() -> Event {
+    Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted), failure: None, resets: None }
+}
+
 /// A turn ended before the agent said it was done: its words so far, or a stop.
 fn cut_short(said: &mut Words) -> Event {
     match said.take().trim() {
-        "" => Event::Stopped { why: None, ended: None, failure: None, resets: None },
+        "" => interrupted(),
         text => Event::Said { text: text.to_string(), kind: None, turn: None },
     }
 }
@@ -1400,7 +1406,8 @@ mod tests {
         let mut said = Words::default();
         said.push(" Half the refunds are sent ");
         assert_eq!(cut_short(&mut said), Event::Said { text: "Half the refunds are sent".into(), kind: None, turn: None });
-        assert_eq!(cut_short(&mut said), Event::Stopped { why: None, ended: None, failure: None, resets: None });
+        assert_eq!(cut_short(&mut said), interrupted());
+        assert_eq!(ended(interrupted(), "partial".into()), interrupted());
     }
 
     /// pc astra, a Codex agent airband holds, wrote six notes on the way and then its answer: his summary was

@@ -94,11 +94,14 @@ pub(super) fn next_time(s: &Schedule, running: bool, now: u64) -> Option<u64> {
     match &s.when {
         When::Once { at } => s.last_run.is_none().then_some(*at),
         When::On { .. } => None,
-        When::Every { .. } if running => None,
+        // A cron tick during a run can still be useful when it ends. Leave
+        // last_run alone and consider one catch-up within the allowed window.
+        When::Every { .. } | When::Cron { .. } if running => None,
         When::Every { minutes } => Some(s.last_ended.or(s.last_run).or(s.allowed_at).unwrap_or(now) + u64::from(*minutes) * 60),
         When::Cron { cron } => {
             let cron = airband_core::schedule::Cron::parse(cron).ok()?;
-            next_minute(&cron, from, &jiff::tz::TimeZone::system())
+            let earliest = s.last_ended.unwrap_or(0).saturating_sub(u64::from(s.within_minutes) * 60 + 1);
+            next_minute(&cron, from.max(earliest), &jiff::tz::TimeZone::system())
         }
     }
 }
@@ -416,7 +419,10 @@ pub(super) async fn run_agent(app: &Arc<App>, file: &str, prompt: String, sender
 
 /// An agent here ended a turn: a run that is its turn is over, done, or failed with the reason its tool gave.
 pub(super) fn turn_ended(app: &Arc<App>, agent: &str, said: Option<&str>, failed_why: Option<&str>) {
-    let run = app.schedules.with(|k| k.open.values().find(|r| r.state == RunState::Running && r.agent.as_deref() == Some(agent)).cloned());
+    let run = app.schedules.with(|k| {
+        let id = k.open.values().find(|r| r.state == RunState::Running && r.agent.as_deref() == Some(agent))?.id.clone();
+        k.open.remove(&id)
+    });
     let Some(mut run) = run else { return };
     run.ended = Some(now_secs());
     run.said = said.map(|s| airband_core::prose::clip(s.trim(), SAID_KEPT)).filter(|s| !s.is_empty());

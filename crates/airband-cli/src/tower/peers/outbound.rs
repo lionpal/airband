@@ -859,16 +859,23 @@ pub(super) async fn finish(app: &Arc<App>, id: &str) {
     }
     let head = airband_core::template::filled(deliver::REPLY_FROM_TEAMMATE, &[("callsign", &to.agent), ("computer", &to.computer), ("task", id)]);
     let with_files = format!("{}{}", files::told(&kept, true), if failed { "\n\nIts answer came with files that could not be fetched." } else { "" });
-    let words = match (&reply, t_state) {
-        (Some(reply), _) => format!("{head}\n\n{reply}{with_files}"),
-        // Deliver completion with its task id, leaving the agent's answer empty.
-        (None, TaskState::Completed) => format!("{head}\n\n{with_files}"),
-        (None, _) if refused == Some(Refused::Off) => format!("{head}\n\n{}", crate::teammates::OFF),
-        (None, state) => format!("{head}\n\nIt did not get to it ({}).", ended_why(state, refused.as_ref())),
+    let head = format!("{head}\n\n");
+    let words = match reply {
+        Some(body) if reply_line.is_some() => Framed::new(head, body, with_files),
+        // With no chat line only the tower's own status is sent.
+        status => {
+            let tail = match status {
+                Some(reason) => reason,
+                None if t_state == TaskState::Completed => with_files,
+                None if refused == Some(Refused::Off) => crate::teammates::OFF.to_string(),
+                None => format!("It did not get to it ({}).", ended_why(t_state, refused.as_ref())),
+            };
+            Framed::new(head, String::new(), tail)
+        }
     };
     let line = reply_line.unwrap_or_else(|| format!("peer-{id}"));
     let reply_from = app.peers.look(|st| st.outbound.get(id).and_then(|t| t.reply_from.clone()).map(|from| (pair, from)));
-    if let Handed::Has | Handed::Saying(_) | Handed::Queued = hand(app, Pending { agent: asker, words, line, turn, task: None, reply_from }).await {
+    if hand(app, Pending { agent: asker, words, line, turn, task: None, reply_from }) {
         app.peers.with(|st| {
             if let Some(t) = st.outbound.get_mut(id) {
                 t.back = true;

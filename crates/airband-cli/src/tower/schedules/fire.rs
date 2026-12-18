@@ -320,7 +320,7 @@ fn gone_or(app: &App, agent: &str) -> Option<Session> {
 async fn free(app: &Arc<App>, agent: &str) -> Result<(), String> {
     held::take_back(app, agent).await;
     let until = Instant::now() + BUSY_WAIT;
-    while gone_or(app, agent).is_some_and(|a| !a.waiting) {
+    while gone_or(app, agent).is_some() && !app.read().free_for_turn(agent) {
         if Instant::now() >= until {
             return Err(format!("its agent was busy for {} minutes", BUSY_WAIT.as_secs() / 60));
         }
@@ -335,12 +335,11 @@ async fn to_its_agent(app: &Arc<App>, s: &Schedule, run: &mut Run, words: &str) 
     let until = Instant::now() + BUSY_WAIT;
     held::take_back(app, &agent).await;
     let how = loop {
-        let found = gone_or(app, &agent).map(|a| (a.waiting, a.agent.deliver.clone()));
-        match found {
-            Some((true, Some(how))) => break how,
-            Some((_, None)) => return Err("its agent cannot be sent words".into()),
-            Some((false, _)) if Instant::now() < until => tokio::time::sleep(BUSY_LOOK).await,
-            Some((false, _)) => return Err(format!("its agent was busy for {} minutes", BUSY_WAIT.as_secs() / 60)),
+        match gone_or(app, &agent).map(|a| a.agent.deliver) {
+            Some(Some(how)) if app.change().claim_turn(&agent) => break how,
+            Some(None) => return Err("its agent cannot be sent words".into()),
+            Some(_) if Instant::now() < until => tokio::time::sleep(BUSY_LOOK).await,
+            Some(_) => return Err(format!("its agent was busy for {} minutes", BUSY_WAIT.as_secs() / 60)),
             None => {
                 carry_on(app, s, &agent).await?;
                 // on the radio now, between turns
@@ -349,6 +348,7 @@ async fn to_its_agent(app: &Arc<App>, s: &Schedule, run: &mut Run, words: &str) 
         }
     };
     if app.schedules.with(|k| !k.schedules.contains_key(&s.id)) {
+        release_failed(app, &agent);
         return Err("it was removed".into());
     }
     // the tools its file now keeps it from, for the next time its session is started or carried on
@@ -362,15 +362,23 @@ async fn to_its_agent(app: &Arc<App>, s: &Schedule, run: &mut Run, words: &str) 
     save_run(app, run.clone()).await;
     match deliver::deliver(app, &how, &agent, words, std::slice::from_ref(&line)).await {
         Ok(_) => {
-            // between turns no longer: what it says next ends this run
-            if let Some(a) = app.change().session(&agent) {
-                a.waiting = false;
-            }
             log(format!("trigger {}: delivered to {} ({} characters)", short_id(&s.id), short_id(&agent), words.chars().count()));
             Ok(())
         }
-        Err(e) => Err(format!("its words could not be delivered ({})", airband_core::prose::clip(&e, 160))),
+        Err(e) => {
+            app.schedules.with(|k| k.open.remove(&run.id));
+            release_failed(app, &agent);
+            Err(format!("its words could not be delivered ({})", airband_core::prose::clip(&e, 160)))
+        }
     }
+}
+
+fn release_failed(app: &Arc<App>, agent: &str) {
+    if let Some(s) = app.change().session(agent).filter(|s| s.agent.deliver != Some(Deliver::Held)) {
+        s.waiting = true;
+    }
+    held::release(app, agent);
+    peers::wake(app, agent);
 }
 
 /// Carry on a schedule's agent whose session has ended: held, by the launcher that holds its tool's agents, as a

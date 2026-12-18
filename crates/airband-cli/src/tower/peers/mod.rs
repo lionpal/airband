@@ -23,6 +23,9 @@ pub(super) mod kept;
 pub(super) mod moving;
 pub(super) mod outbound;
 mod thread;
+mod queue;
+use queue::hand;
+pub(super) use queue::wake;
 pub(super) use outbound::{cancel, list, manage, send, sender, view};
 pub(super) use thread::thread;
 
@@ -36,8 +39,6 @@ pub(super) struct Inbound {
     pair: String,
     thread: String,
     from: Teammate,
-    /// What it says, kept in memory for as long as it waits to be delivered, and never written down here.
-    words: String,
     /// Its A2A `messageId`: the chat's line for it here, under the same id as on the asking computer.
     message: String,
     /// The agent here that has it, by id, once it is known.
@@ -85,10 +86,38 @@ pub(super) struct Outbound {
     rev: u64,
 }
 
+/// The chat already keeps the body. A queued delivery needs just its framing,
+/// including the paths of files already fetched, and a way to verify the line.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Framed {
+    head: String,
+    #[serde(skip)]
+    body: Arc<str>,
+    tail: String,
+    digest: Option<[u8; 32]>,
+}
+
+impl Framed {
+    fn new(head: String, body: String, tail: String) -> Self {
+        let digest = (!body.is_empty()).then(|| Self::digest(&body));
+        Self { head, body: body.into(), tail, digest }
+    }
+
+    fn digest(body: &str) -> [u8; 32] {
+        use sha2::Digest;
+        sha2::Sha256::digest(body.as_bytes()).into()
+    }
+
+    fn text(&self) -> String {
+        format!("{}{}{}", self.head, self.body, self.tail)
+    }
+}
+
 /// What is waiting to be delivered to an agent the tower runs that is mid-turn.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Pending {
     agent: String,
-    words: String,
+    words: Framed,
     line: String,
     /// The turn it starts: the hop of the message that started it, and its thread. A hop of 0 is a turn of the
     /// agent's own (an answer to what it sent on its own).
@@ -100,7 +129,7 @@ pub(super) struct Pending {
 }
 
 /// The turn a delivery starts: what an agent sends in it is one hop further, in the same thread.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Turn {
     hop: u8,
     thread: String,
@@ -122,6 +151,7 @@ impl Turn {
 #[derive(Default)]
 pub(super) struct State {
     inbound: HashMap<String, Inbound>,
+    recent: std::collections::VecDeque<kept::Finished>,
     outbound: HashMap<String, Outbound>,
     limits_in: HashMap<String, Limits>,
     limits_out: HashMap<String, Limits>,
@@ -177,12 +207,13 @@ impl State {
 /// The peers' state and its changes. Held only for short sections, never while the tower's own state is held.
 pub(super) struct Peers {
     state: Mutex<State>,
+    sending: tasks::PerAgent<()>,
     changed: tokio::sync::watch::Sender<u64>,
 }
 
 impl Default for Peers {
     fn default() -> Peers {
-        Peers { state: Mutex::default(), changed: tokio::sync::watch::channel(0).0 }
+        Peers { state: Mutex::default(), sending: Default::default(), changed: tokio::sync::watch::channel(0).0 }
     }
 }
 
@@ -287,62 +318,8 @@ enum Handed {
     Has,
     /// Its tool took it under this id and will say what came of it.
     Saying(String),
-    /// It is mid-turn: it gets it when the turn ends.
-    Queued,
     /// It could not be given it, and why, in words the computer that sent it is answered with.
     Failed(String),
-}
-
-/// Get a teammate's words, or a reply, to an agent here. One the tower runs that is mid-turn gets them when its
-/// turn ends. The hop is written down before they go, since what they start can send at once.
-async fn hand(app: &Arc<App>, p: Pending) -> Handed {
-    let (how, busy) = match app.read().find(&p.agent) {
-        // Between the end of a turn and the flush of the user's queue the agent already
-        // looks idle. Do not put a peer message into the holder ahead of that queue.
-        Some(s) => (s.agent.deliver.clone(), s.agent.deliver == Some(Deliver::Held) && (!s.waiting || !s.queue.is_empty())),
-        None => (None, false),
-    };
-    // nor while a message from another computer (or an answer to its own) has started a turn not yet over: the
-    // turn is one at a time, so what it sends in it has that turn's hop, and its answer is that message's
-    let busy = busy || app.peers.look(|st| st.turns.contains_key(&p.agent));
-    let Some(how) = how else { return Handed::Failed("the agent it was for is no longer on this computer".into()) };
-    if busy {
-        log(format!("agent {}: a message from another computer waits for its turn to end", short_id(&p.agent)));
-        app.peers.with(|st| st.waiting.push(p));
-        return Handed::Queued;
-    }
-    // the task is the agent's from before its words go: one quick enough to answer before delivery returns has
-    // its answer taken as the task's
-    app.peers.with(|st| {
-        st.turns.insert(p.agent.clone(), p.turn.clone());
-        if let Some(t) = p.task.as_ref().and_then(|id| st.inbound.get_mut(id)).filter(|t| t.state == TaskState::Submitted) {
-            t.state = TaskState::Working;
-        }
-    });
-    let got = deliver::deliver(app, &how, &p.agent, &p.words, std::slice::from_ref(&p.line)).await;
-    match got {
-        Ok(Took::Has) => {
-            log(format!("agent {}: delivered a message from another computer ({} characters, hop {})", short_id(&p.agent), p.words.chars().count(), p.turn.hop));
-            Handed::Has
-        }
-        // its tool says later whether it lets it in: the turn is the peer's only once it has
-        Ok(Took::Saying(receipt)) => {
-            app.peers.with(|st| {
-                st.turns.remove(&p.agent);
-                // an answer to its own message: its turn is the peer's once the tool lets it in
-                if p.task.is_none() {
-                    st.replies.insert(receipt.clone(), (p.agent.clone(), p.turn.clone()));
-                }
-            });
-            app.change().stands(&receipt, &format!("peer {receipt}"));
-            Handed::Saying(receipt)
-        }
-        Err(e) => {
-            app.peers.with(|st| st.turns.remove(&p.agent));
-            log(format!("agent {}: a message from another computer could not be delivered: {}", short_id(&p.agent), airband_core::prose::clip(&e, 120)));
-            Handed::Failed(airband_core::prose::clip(&e, 80))
-        }
-    }
 }
 
 /// An inbound task's delivery went this way.
@@ -358,7 +335,6 @@ fn handed(app: &App, task: &str, how: Handed) {
                     t.state = TaskState::Working;
                 }
                 t.note.waiting = None;
-                t.words.clear();
             }
             Handed::Saying(receipt) => {
                 // its tool lets it in later, or not: until then it is not the agent's
@@ -366,9 +342,7 @@ fn handed(app: &App, task: &str, how: Handed) {
                     t.state = TaskState::Submitted;
                 }
                 t.receipt = Some(receipt);
-                t.words.clear();
             }
-            Handed::Queued => t.note.waiting = Some(Waiting::Queued),
             // why goes back as its answer: a computer of any version shows an answer's words
             Handed::Failed(why) => {
                 t.state = TaskState::Failed;
@@ -479,7 +453,12 @@ pub(super) fn turn_ended(app: &Arc<App>, agent: &str, end: TurnEnd) {
             let reply = a2a::Message { message_id: airband_core::encode::uuid_v4(), context_id: Some(t.thread.clone()), task_id: Some(id.clone()), role: a2a::Role::Agent, parts: vec![a2a::Part::text(w)], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() }.with(peer::TEAMMATE, &source);
             if files.is_empty() { reply } else { reply.with(airband_core::peer::files::FILES, &airband_core::peer::files::Attached { files: files.clone() }) }
         });
-        Some((id.clone(), state, t.reply.clone(), t.from.clone(), t.thread.clone(), files))
+        let result = (id.clone(), state, t.reply.clone(), t.from.clone(), t.thread.clone(), files);
+        // A restart can happen between recording the result and the asking
+        // computer's next poll. Keep a bounded window for retries by id.
+        st.recent.push_back(kept::Finished::new(id, t.reply.as_ref()));
+        if st.recent.len() > 128 { st.recent.pop_front(); }
+        Some(result)
     });
     if let Some((id, state, reply, from, thread, files)) = answered {
         log(format!("{}: task {} {state:?}{}{}", short_id(agent), short_id(&id), reply.as_ref().map(|r| format!(", answered in {} characters", r.words().chars().count())).unwrap_or_default(), files::count(&files)));
@@ -494,46 +473,8 @@ pub(super) fn turn_ended(app: &Arc<App>, agent: &str, end: TurnEnd) {
             line_with(&mut inner, &reply.message_id, team, &reply.words(), peer_line(&thread, Some(agent), true, writer, reader), transfer, Vec::new());
         }
     }
-    // Intake calls us before it flushes the user's next turn. Leave the peers in order
-    // until that turn ends, even when this one was interrupted by Send now.
-    if app.read().find(agent).is_some_and(|s| s.agent.deliver == Some(Deliver::Held) && !s.queue.is_empty()) {
-        return;
-    }
-    let next = app.peers.with(|st| st.waiting.iter().position(|p| p.agent == agent).map(|at| st.waiting.remove(at)));
-    if let Some(p) = next {
-        let app = app.clone();
-        app.clone().tasks.now("a message from another computer that waited for a turn to end", async move {
-            let task = p.task.clone();
-            if let Some(id) = &task {
-                let sender = app.peers.look(|st| st.inbound.get(id).map(|t| (t.pair.clone(), t.from.clone())));
-                let Some((pair, from)) = sender else { return };
-                if !inbound::allowed(&app, &pair, &from, Some(&p.agent)).await {
-                    app.peers.with(|st| {
-                        let rev = st.next_rev();
-                        if let Some(t) = st.inbound.get_mut(id) {
-                            t.state = TaskState::Rejected;
-                            t.note.refused = Some(Refused::NoSuchAgent { names: Vec::new() });
-                            t.note.waiting = None;
-                            t.words.clear();
-                            t.rev = rev;
-                        }
-                    });
-                    return;
-                }
-            }
-            if task.is_none() {
-                let permitted = match &p.reply_from {
-                    Some((pair, from)) => inbound::allowed(&app, pair, from, Some(&p.agent)).await,
-                    None => !app.read().is_worker(&p.agent),
-                };
-                if !permitted { return; }
-            }
-            let how = hand(&app, p).await;
-            if let Some(task) = task {
-                handed(&app, &task, how);
-            }
-        });
-    }
+    held::release(app, agent);
+    wake(app, agent);
 }
 
 /// Messages between his computers are off here (as they are until he turns them on): nothing waits to be
@@ -553,7 +494,6 @@ pub(super) fn turned_off(app: &Arc<App>) {
         for t in st.inbound.values_mut().filter(|t| !t.state.ended()) {
             t.state = TaskState::Canceled;
             t.note.waiting = None;
-            t.words.clear();
             t.rev = rev;
         }
         let asked: Vec<String> = st.outbound.iter_mut().filter(|(_, t)| !t.state.ended()).map(|(id, t)| {

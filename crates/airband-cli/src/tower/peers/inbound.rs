@@ -204,19 +204,19 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
     let id = airband_core::encode::uuid_v4();
     let words = message.words();
     // Checking the other computer's card can overlap a retry of the same message.
-    let record = |agent: Option<String>, state: TaskState, note: Note, text: String| app.peers.with(|st| {
+    let record = |agent: Option<String>, state: TaskState, note: Note| app.peers.with(|st| {
         if let Some(previous) = existing(st) {
             return Some(previous);
         }
         let rev = st.next_rev();
-        st.inbound.insert(id.clone(), Inbound { pair: pair.into(), thread: thread.clone(), from: from.clone(), words: text, message: message.message_id.clone(), agent, state, note, reply: None, receipt: None, permit: None, answer_files: Vec::new(), rev });
+        st.inbound.insert(id.clone(), Inbound { pair: pair.into(), thread: thread.clone(), from: from.clone(), message: message.message_id.clone(), agent, state, note, reply: None, receipt: None, permit: None, answer_files: Vec::new(), rev });
         None
     });
     let rejected = |refused: Refused| {
         log(format!("{}: a message from another computer was refused ({refused:?}, hop {})", tag(pair), from.hop));
         let note = Note { refused: Some(refused), hop: from.hop, ..Note::default() };
         let t = task_of(&id, &thread, TaskState::Rejected, None, &note);
-        if let Some(previous) = record(None, TaskState::Rejected, note, String::new()) {
+        if let Some(previous) = record(None, TaskState::Rejected, note) {
             return task(app, pair, &previous);
         }
         Ok(t)
@@ -258,7 +258,7 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
     let callsign = agent.as_ref().and_then(|a| here_name(&app.read(), a));
     let note = Note { hop: from.hop, agent: callsign, ..Note::default() };
     let t = task_of(&id, &thread, TaskState::Submitted, None, &note);
-    if let Some(previous) = record(agent.clone(), TaskState::Submitted, note, words.clone()) {
+    if let Some(previous) = record(agent.clone(), TaskState::Submitted, note) {
         return task(app, pair, &previous);
     }
     log(format!("{}: a message from another computer, task {} ({} characters, hop {}{})", tag(pair), short_id(&id), words.chars().count(), from.hop, files::count(&attached)));
@@ -281,19 +281,23 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
         let line = PeerLine { wrote: pair == outbound::HERE, ..peer_line(&thread, line_agent, false, writer, reader) };
         line_with(&mut inner, &message.message_id, team, &words, line, transfer, pictures);
     }
-    let framed = if start.is_some() {
-        deliver::from_teammate_start(&from.callsign, &from.computer, &words)
+    let head = if start.is_some() {
+        deliver::from_teammate_start(&from.callsign, &from.computer, "")
     } else {
-        deliver::from_teammate(&from.callsign, &from.computer, &words)
+        deliver::from_teammate(&from.callsign, &from.computer, "")
     };
+    let framed = Framed::new(head, words, String::new());
     let (app2, id2, pair2) = (app.clone(), id.clone(), pair.to_string());
     match (agent, start) {
+        (Some(agent), _) if attached.is_empty() => {
+            // Queue before acknowledging, in the same order the requests arrived.
+            hand(app, Pending { agent, words: framed, line: message.message_id, turn: Turn::of(&from, &thread), task: Some(id), reply_from: None });
+        }
         (Some(agent), _) => {
             app.tasks.now("a message from another computer", async move {
                 // the files it carried are here, each checked, before its words go: the agent is told where
                 let Some(framed) = with_files(&app2, &pair2, &id2, &attached, framed).await else { return };
-                let how = hand(&app2, Pending { agent, words: framed, line: message.message_id.clone(), turn: Turn::of(&from, &thread), task: Some(id2.clone()), reply_from: None }).await;
-                handed(&app2, &id2, how);
+                hand(&app2, Pending { agent, words: framed, line: message.message_id.clone(), turn: Turn::of(&from, &thread), task: Some(id2.clone()), reply_from: None });
             });
         }
         (None, Some((place, team))) if attached.is_empty() => cards::start_for(app, &id, cards::Start { place, team }, &from, &thread, framed, message.message_id.clone()),
@@ -310,12 +314,12 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
 
 /// A message's words with where the files it carried are kept here. Files that could not all be had end the task
 /// failed, and nothing is delivered.
-async fn with_files(app: &Arc<App>, pair: &str, task: &str, attached: &[airband_core::peer::files::PeerFile], framed: String) -> Option<String> {
-    if attached.is_empty() {
-        return Some(framed);
-    }
+async fn with_files(app: &Arc<App>, pair: &str, task: &str, attached: &[airband_core::peer::files::PeerFile], mut framed: Framed) -> Option<Framed> {
     match files::fetch(app, pair, task, attached).await {
-        Ok(kept) => Some(format!("{framed}{}", files::told(&kept, false))),
+        Ok(kept) => {
+            framed.tail = files::told(&kept, false);
+            Some(framed)
+        }
         Err(why) => {
             log(format!("{}: the files for task {} did not come: {}", tag(pair), short_id(task), airband_core::prose::clip(&why, 120)));
             handed(app, task, Handed::Failed(format!("its files did not come ({})", airband_core::prose::clip(&why, 80))));
