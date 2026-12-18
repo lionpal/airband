@@ -218,7 +218,7 @@ impl std::fmt::Display for Refused {
     }
 }
 
-pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
+pub(super) fn on_event(app: &Arc<App>, mut ev: AgentEvent) -> Result<(), Refused> {
     // copies of pictures are made, what he typed at its keyboard is read, and its folder is made real on the
     // disk, before anything is locked
     let kept = pictures_of(&ev);
@@ -229,7 +229,7 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
     }
     // words that end a turn answering another computer's agent are its answer there: asked before the state is
     // held, as the peers' state is never taken inside it
-    let peer_turn = if matches!(ev.event, Event::Said { .. }) { peers::answering(app, &ev.agent.id) } else { None };
+    let peer_turn = if matches!(ev.event, Event::Said { .. } | Event::Activity { commentary: true, .. }) { peers::answering(app, &ev.agent.id) } else { None };
     let mut inner = app.change();
     let id = ev.agent.id.clone();
     if let Some((told, with, upto)) = typed {
@@ -276,17 +276,31 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
             let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
             s.waiting = false;
             s.doing = None;
+            s.commentary = None;
             // a call of the turn before is not one of this turn's: the next look at its record says
             s.calling = false;
             inner.no_longer_waiting(&id);
         }
-        Event::Activity { text } => {
-            let text: String = airband_core::prose::clip(&text.split_whitespace().collect::<Vec<_>>().join(" "), DOING_LONGEST);
+        Event::Activity { text, commentary } => {
             let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
-            // it is doing something, so it is working, whatever it last said
             s.waiting = false;
-            s.doing = (!text.is_empty()).then_some(text);
-            // nothing to keep and nobody to wake: a radio that is looking sees it within a moment
+            let doing = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            s.doing = (!doing.is_empty()).then(|| airband_core::prose::clip(&doing, DOING_LONGEST));
+            if commentary && peer_turn.is_none() && !doing.is_empty()
+                && let Some(note) = update_for_user(&mut inner, &id, text)
+            {
+                let tower = app.clone();
+                app.tasks.now("reading an agent's update", async move {
+                    // Skip notes immediately followed by another note or the end of the turn.
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    if !update_current(&tower.read(), &note) {
+                        return;
+                    }
+                    if judge::keep_update(&tower.settings, &note.full).await {
+                        show_update(&tower, note);
+                    }
+                });
+            }
             return Ok(());
         }
         Event::Commands { list } => {
@@ -327,6 +341,7 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
             s.waiting = s.agent.deliver != Some(Deliver::Held);
             s.interrupting = false;
             s.doing = None;
+            let update = s.commentary.take();
             s.reports += 1;
             // its turn is over: whatever subagents it had are done with
             s.subagents = 0;
@@ -339,7 +354,21 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
             }
             // Quiet from the start. After a reply, only a result for him can make it a report.
             let kind = if peer_turn.is_some() { Some(Kind::Fyi) } else { kind.map(Into::into) };
-            if let Some(line) = enqueue_with(&mut inner, &id, false, text, kind, with, sent.files, None)
+            // If the agent wrote nothing after its last tool, ACP returns the note itself as
+            // the answer. Finish that same line, with its attachments and normal reading.
+            if let Some(line) = update.filter(|_| peer_turn.is_none())
+                && let Some(e) = inner.log.iter_mut().find(|e| e.id == line)
+                && e.full == airband_core::redact::redact(text.trim())
+            {
+                e.kind = kind;
+                e.short = None;
+                e.whole = false;
+                e.pictures = with;
+                e.files = sent.files;
+                inner.supersede(&id, false);
+                inner.links.said(&id, &line, &text);
+                inner.set_aloud(&line, Aloud::Waiting);
+            } else if let Some(line) = enqueue_with(&mut inner, &id, false, text, kind, with, sent.files, None)
                 && peer_turn.is_some()
                 && let Some(e) = inner.log.iter_mut().find(|e| e.id == line)
             {
@@ -383,6 +412,7 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
             s.waiting = s.agent.deliver != Some(Deliver::Held);
             s.interrupting = false;
             s.doing = None;
+            s.commentary = None;
             s.subagents = 0;
             // what it sent him and never said anything with goes in a line of its own
             sent::send_alone(&mut inner, &id, None);
@@ -419,6 +449,35 @@ pub(super) fn on_event(app: &App, mut ev: AgentEvent) -> Result<(), Refused> {
     }
     inner.tell();
     Ok(())
+}
+
+/// A note is not a turn ending. Keep its original time and leave the queue, attachments,
+/// notifications and the final answer alone while the reader decides.
+fn update_for_user(inner: &mut Inner, agent: &str, text: String) -> Option<Entry> {
+    let s = inner.find(agent)?;
+    if s.archived || inner.is_hidden(Some(agent)) {
+        return None;
+    }
+    let mut note = Entry { at: now_ms(), ..Entry::said(config::random_hex(8), s, Some(Kind::Report), text) };
+    if engine::reporting::quiet(inner, &note).is_some() || engine::reporting::on_its_own(inner, &note) {
+        return None;
+    }
+    note.scrub();
+    inner.session(agent)?.commentary = Some(note.id.clone());
+    Some(note)
+}
+
+fn update_current(inner: &Inner, note: &Entry) -> bool {
+    note.agent.as_deref().and_then(|id| inner.find(id)).is_some_and(|s| !s.waiting && s.commentary.as_ref() == Some(&note.id))
+}
+
+fn show_update(app: &App, note: Entry) {
+    let mut inner = app.change();
+    if update_current(&inner, &note) {
+        let at = note.at;
+        inner.record_at(Entry { short: Some(note.full.clone()), whole: true, ..note }, at);
+        inner.tell();
+    }
 }
 
 /// How long after a turn ends failed its screen is looked at for a menu.
@@ -523,6 +582,49 @@ mod taken_tests {
         ev.agent.cwd = Some("/x/shop".into());
         super::take(&app, ev).unwrap();
         assert!(app.read().find("a").is_some(), "the same report, sent again, is taken in");
+    }
+
+    #[tokio::test]
+    async fn a_useful_update_is_quiet_and_cannot_duplicate_or_follow_its_final_answer() {
+        use super::*;
+        let app = crate::tower::http::tests::app("mid-turn");
+        let agent = Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a", "test") };
+        let event = |e| on_event(&app, AgentEvent::new(agent.clone(), e)).unwrap();
+        let note = |text: &str| update_for_user(&mut app.change(), "a", text.to_string()).unwrap();
+        event(Event::Working);
+        let stale = note("First attempt");
+        let update = note("I found the cause.");
+        let id = update.id.clone();
+        show_update(&app, stale);
+        event(Event::Activity { text: "Read".into(), commentary: false });
+        show_update(&app, update);
+        {
+            let inner = app.read();
+            let s = inner.find("a").unwrap();
+            assert!(!s.waiting && s.reports == 0);
+            assert_eq!(inner.log.len(), 1);
+            let e = inner.entry(&id).unwrap();
+            assert_eq!(e.kind, Some(Kind::Report));
+            assert_eq!(e.aloud, Aloud::No);
+            assert!(!e.agents_own_words());
+            assert_eq!(e.short.as_deref(), Some("I found the cause."));
+        }
+        event(Event::Said { text: " I found the cause.\n".into(), kind: None, turn: None });
+        {
+            let inner = app.read();
+            assert_eq!(inner.log.len(), 1);
+            let e = inner.entry(&id).unwrap();
+            assert!(e.short.is_none() && e.agents_own_words());
+            assert_eq!(e.aloud, Aloud::Waiting);
+        }
+        event(Event::Working);
+        let late = note("Almost done");
+        event(Event::Said { text: "Done.".into(), kind: None, turn: None });
+        event(Event::Working);
+        show_update(&app, late);
+        let inner = app.read();
+        assert_eq!(inner.log.len(), 2);
+        assert_eq!(inner.log[1].full, "Done.");
     }
 
     #[test]

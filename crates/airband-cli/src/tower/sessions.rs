@@ -30,6 +30,9 @@ pub(super) struct Session {
     /// What it is doing right now, while it works: its harness's words for its latest step. Never kept.
     #[serde(skip)]
     pub(super) doing: Option<String>,
+    /// The latest note the agent wrote this turn. A slow verdict cannot follow its final answer.
+    #[serde(skip)]
+    pub(super) commentary: Option<String>,
     /// The model it runs on and how hard it is set to think, as last told. Kept, so one that has been waiting
     /// since before the tower restarted still shows them.
     #[serde(default)]
@@ -161,7 +164,7 @@ impl Session {
     /// One just met: nothing heard, nothing queued, nothing known of what it is doing.
     pub(super) fn new(agent: Agent, callsign: Callsign, team: TeamId) -> Session {
         let numbered_at = callsign.numbered().then(now_ms);
-        Session { numbered_at, agent, callsign, team, waiting: false, interrupting: false, recorded: None, last_heard: None, pictures: Vec::new(), sending: Default::default(), subagents: 0, doing: None, model: None, effort: None, moved: None, reports: 0, told_upto: 0, queue: Vec::new(), listed: false, hooked: false, turn: None, tool_commands: None, tool_commands_rev: Count::default(), tasks: Vec::new(), helpers: 0, active_at: 0, helper_at: 0, calling: false, settings_rev: Count::default(), archived: false, at_keyboard: None, handed_at: 0, look_at_screen: 0 }
+        Session { numbered_at, agent, callsign, team, waiting: false, interrupting: false, recorded: None, last_heard: None, pictures: Vec::new(), sending: Default::default(), subagents: 0, doing: None, commentary: None, model: None, effort: None, moved: None, reports: 0, told_upto: 0, queue: Vec::new(), listed: false, hooked: false, turn: None, tool_commands: None, tool_commands_rev: Count::default(), tasks: Vec::new(), helpers: 0, active_at: 0, helper_at: 0, calling: false, settings_rev: Count::default(), archived: false, at_keyboard: None, handed_at: 0, look_at_screen: 0 }
     }
     /// It is in the room he was looking at, or he was in none.
     pub(super) fn in_room(&self, room: Option<&str>) -> bool {

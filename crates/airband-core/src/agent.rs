@@ -321,11 +321,13 @@ pub enum Event {
     /// helper agent): sent as a turn ends, and again as each finishes. Their running alone is not work: after its
     /// turn has ended it is at work only while a helper is heard from (one finishing, its record written).
     Helpers { running: u32 },
-    /// What it is doing right now, in a few words ("Running the tests"). Shown while it works and never kept:
-    /// it is not something it said. A harness that cannot be asked sends these as it goes.
+    /// What it is doing right now. A tool label is only shown while it works.
     Activity {
         #[serde(default)]
         text: String,
+        /// The agent wrote this to the user on the way to its answer. It may be worth keeping.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        commentary: bool,
     },
     /// The model it is running on and how hard it is set to think, as a person would say them ("Opus 4.7",
     /// "high"). Shown beside its name. Sent when known and again when either changes.
@@ -625,6 +627,7 @@ impl std::fmt::Debug for Event {
         use crate::redact::Withheld;
         match self {
             Event::Said { text, kind, turn } => f.debug_struct("Said").field("text", &Withheld(text)).field("kind", kind).field("turn", turn).finish(),
+            Event::Activity { text, commentary } => f.debug_struct("Activity").field("text", &Withheld(text)).field("commentary", commentary).finish(),
             Event::Notice { text, leave } => f.debug_struct("Notice").field("text", &Withheld(text)).field("leave", leave).finish(),
             // the tasks' titles are the agent's words about his work: how many, never what
             Event::Tasks { change } => f.debug_struct("Tasks").field("op", &change.op()).finish(),

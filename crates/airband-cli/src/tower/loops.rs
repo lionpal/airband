@@ -431,7 +431,7 @@ mod tests {
         // heard from again: at work at once
         app.change().session("a").unwrap().active_at = heard - 60 * MINUTE;
         assert_eq!(state_at(&app, "a", now_ms()), AgentState::Idle);
-        intake::take(&app, ev(&agent, Event::Activity { text: "Running the tests".into() })).unwrap();
+        intake::take(&app, ev(&agent, Event::Activity { commentary: false, text: "Running the tests".into() })).unwrap();
         assert_eq!(state_at(&app, "a", now_ms()), AgentState::Working);
         // what the tower or a listing says of it is not work: it being there, its model
         app.change().session("a").unwrap().active_at = heard - 60 * MINUTE;

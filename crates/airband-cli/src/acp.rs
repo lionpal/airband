@@ -352,7 +352,7 @@ impl Prompt {
     fn accepted(pending: &mut Option<Self>, me: &Agent) {
         if let Some(prompt) = pending.take() {
             if prompt.attempt > 1 {
-                post(me, Event::Activity { text: String::new() });
+                post(me, Event::Activity { commentary: false, text: String::new() });
             }
             post(me, Event::Took { receipt: prompt.receipt });
         }
@@ -513,7 +513,7 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
                         {
                             mark = None;
                             if prompt.attempt == 1 {
-                                post(me, Event::Activity { text: "Waiting for the agent to take your message. Retrying automatically.".into() });
+                                post(me, Event::Activity { commentary: false, text: "Waiting for the agent to take your message. Retrying automatically.".into() });
                             }
                             retry_at = Some(std::time::Instant::now() + busy_backoff(prompt.attempt));
                             prompt.attempt = prompt.attempt.saturating_add(1);
@@ -607,6 +607,15 @@ impl Words {
         let (now, before) = (std::mem::take(&mut self.now), std::mem::take(&mut self.before));
         if now.trim().is_empty() { before } else { now }
     }
+}
+
+/// Only an agent message can be commentary. Tool names and private thoughts never qualify.
+fn activity(said: &mut Words, title: Option<&str>) -> Option<Event> {
+    if let Some(text) = said.step() {
+        return Some(Event::Activity { text, commentary: true });
+    }
+    let title = title?.trim();
+    shows_what_it_does(title).then(|| Event::Activity { text: airband_core::prose::clip(title, crate::tower::DOING_LONGEST), commentary: false })
 }
 
 /// Whether a step's title says what the agent is doing in words he could follow: not empty, not a command line
@@ -896,15 +905,9 @@ fn on_update(update: &Value, said: &mut Words, me: &Agent) {
             }
             Err(_) => {}
         },
-        // what it is doing right now, in the agent's own few words for the step
-        // What it is doing right now. A note it wrote on the way says so in its own words (Codex writes one every few
-        // steps and puts no words of its own on a command), and goes before the step's title; a title that is only
-        // a command line or its tool's own reviewer at work says nothing he could follow, and is left out.
         Some("tool_call") => {
-            let note = said.step();
-            let title = update["title"].as_str().map(str::trim).filter(|t| shows_what_it_does(t)).map(String::from);
-            if let Some(doing) = note.map(|n| n.split_whitespace().collect::<Vec<_>>().join(" ")).or(title) {
-                post(me, Event::Activity { text: airband_core::prose::clip(&doing, crate::tower::DOING_LONGEST) });
+            if let Some(step) = activity(said, update["title"].as_str()) {
+                post(me, step);
             }
         }
         // the title the tool made for the session by itself: the chat is called by it until he names it
@@ -1435,6 +1438,18 @@ mod tests {
 
     /// What Codex was doing showed as `"C:\windows\System32\WindowsPowerShell\v1.0\powershell.exe" -Command
     /// "Get-…` and "Guardian Review", 2807 times on the PC in a day, and never as the notes it wrote.
+    #[test]
+    fn a_note_before_a_step_is_distinct_from_a_tool_label_and_does_not_end_the_turn() {
+        let mut said = Words::default();
+        said.push("I found both routes.\nI’ll use the shorter one.");
+        let Some(Event::Activity { text, commentary: true }) = activity(&mut said, Some("Read")) else { panic!("lost the agent's words") };
+        assert_eq!(text, "I found both routes.\nI’ll use the shorter one.");
+        let label = activity(&mut said, Some("Read")).unwrap();
+        assert_eq!(serde_json::to_value(&label).unwrap(), json!({"type":"activity","text":"Read"}));
+        assert_eq!(serde_json::from_value::<Event>(json!({"type":"activity","text":"Read"})).unwrap(), label);
+        assert_eq!(said.take(), text);
+    }
+
     #[test]
     fn a_step_shows_as_words_he_could_follow_or_not_at_all() {
         assert!(shows_what_it_does("Read src/main.rs") && shows_what_it_does("Run the tests"));
