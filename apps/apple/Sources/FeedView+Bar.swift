@@ -162,25 +162,24 @@ extension FeedView {
                 }
                 buttonRow
             }
-        }
-        .padding(.top, 6).padding(.bottom, 6)
-        // the microphone recording: the colours rise behind the buttons, from the foot of the screen
-        .background(alignment: .bottom) { if glow.showsWash { RecordingWash().ignoresSafeArea(edges: .bottom).allowsHitTesting(false).transition(.opacity) } }
-        // scrolled back: a thin bar at the very bottom takes him to the latest again
-        .overlay(alignment: .bottom) {
-            if !atEnd, !typingOpen, !model.view.feed.isEmpty {
+            // A single row below either composer. Keep its tap target clear of the text field,
+            // and use the space above the home indicator when there is one.
+            if !atEnd, !keyboardVisible, !model.view.feed.isEmpty {
                 Button { toEnd += 1 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "arrow.down").font(.system(size: 10, weight: .bold))
                         Text("latest").font(.system(size: 12, weight: .semibold))
                     }
                     .foregroundStyle(Palette.soft).padding(.horizontal, 14).frame(height: 24).frosted(Capsule(), strength: 0.8)
-                    // the words stay small; a tap anywhere around them, down to the foot of the screen, takes it
-                    .padding(.horizontal, 24).padding(.top, 10).padding(.bottom, 24).contentShape(Rectangle())
+                    .padding(.horizontal, 24).frame(height: 44).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).offset(y: 24).transition(.opacity).accessibilityLabel("Go to the latest message")
+                .buttonStyle(.plain).transition(.opacity).accessibilityLabel("Go to the latest message")
+                .padding(.top, -10).padding(.bottom, -min(24, bottomInset))
             }
         }
+        .padding(.top, 6).padding(.bottom, 6)
+        // the microphone recording: the colours rise behind the buttons, from the foot of the screen
+        .background(alignment: .bottom) { if glow.showsWash { RecordingWash().ignoresSafeArea(edges: .bottom).allowsHitTesting(false).transition(.opacity) } }
         .animation(.easeOut(duration: 0.15), value: atEnd)
         .onChange(of: model.picked) { _, id in if id != nil && typingOpen { typing = true } }
         // the core reads the box: what it holds, and who it is for, decide the list above it

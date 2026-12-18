@@ -71,6 +71,8 @@ struct FeedView: View {
     @State var typingOpen = false
     /// Is the end of the chat on screen, and a count that goes up each time he asks to be taken there.
     @State var atEnd = true
+    @State var keyboardVisible = false
+    @State var bottomInset: CGFloat = 0
     /// Whether the end is on screen, whether he is scrolling, whether he has touched the current chat, and where
     /// he scrolled back to in each chat. Held in a plain reference box (like `MenuPlace`) so updating them while
     /// scrolling never invalidates `FeedView.body` mid-scroll.
@@ -129,6 +131,9 @@ struct FeedView: View {
             FeedSection { column }.onPreferenceChange(ChatRoom.self) { chatRoom = $0 }
         }
         #if os(iOS)
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomInset = $0 }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardVisible = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in keyboardVisible = false }
         .onGeometryChange(for: CGFloat.self) { g in g.size.width + g.safeAreaInsets.leading + g.safeAreaInsets.trailing } action: { windowWidth = $0 }
         #endif
         // the window grown wide with the drawer open (turned, unfolded): the list is down the left now, so the drawer

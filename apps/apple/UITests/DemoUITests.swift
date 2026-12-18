@@ -214,6 +214,38 @@ final class ChatUITests: DemoTestCase {
         add(shot)
     }
 
+    func testLatestStaysBelowBothComposersAndHidesWithKeyboard() {
+        launch(["-airband.devLongChat", "YES"])
+        let latest = app.buttons["Go to the latest message"]
+        let type = app.buttons["Type"]
+        XCTAssertTrue(type.waitForExistence(timeout: 10))
+        let window = app.windows.firstMatch
+        let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: window.frame.height * 0.35)))
+        XCTAssertTrue(until(5) { latest.isHittable })
+        let mic = latest.frame
+        func record(_ name: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        record("latest-mic")
+        type.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(latest.exists)
+        app.buttons["hide-keyboard"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(until(5) { latest.isHittable })
+        XCTAssertEqual(latest.frame.midY, mic.midY, accuracy: 1)
+        XCTAssertEqual(latest.frame.midX, mic.midX, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(latest.frame.minY, box.frame.maxY - 1)
+        record("latest-typing")
+        latest.tap()
+        XCTAssertTrue(latest.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+    }
+
     func testKeyboardKeepsTheNewestMessageInView() {
         openAgent()
         // a chat taller than the screen: a few lines typed to the agent, each answered by the demo
