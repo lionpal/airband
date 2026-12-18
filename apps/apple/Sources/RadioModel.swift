@@ -38,9 +38,6 @@ import AppKit
     @Published var newAgentAsk: NewAgentAsk?
     /// The lines he opened (true) or folded (false) himself, by id: his choice stands over how a line starts.
     @Published var chosenWhole: [String: Bool] = [:]
-    /// The chats laid out whole once, by [`FeedView.chosen`]: drawn whole from then on (not published: nothing
-    /// redraws for it).
-    var laidOut: Set<String> = []
     /// The message a conversation between agents was opened from: it opens scrolled to that message (its turn has
     /// the same id).
     var threadFrom: String?

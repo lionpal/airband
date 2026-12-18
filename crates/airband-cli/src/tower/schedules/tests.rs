@@ -88,6 +88,8 @@ async fn his_answer_to_a_question_goes_back_to_the_agent_that_asked_and_is_kept(
     assert_eq!(card.options, ["Send", "Hold"]);
     assert!(card.full.contains("Hi, the copy of your store is down."));
     answer_card(&app, "Send", None);
+    let reply = app.read().log.iter().rev().find(|e| e.his).cloned().unwrap();
+    assert_eq!(reply.to_agents, ["a6"], "the answer must stay in the asking agent's chat");
     let told = until(|| ways.0.lock().unwrap().first().cloned()).await;
     assert_eq!(told.0, "a6");
     assert!(told.1.contains(&q.id) && told.1.contains("The user answered: Send"), "{}", told.1);

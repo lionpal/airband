@@ -497,7 +497,7 @@ struct FeedView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 // Virtualized with LazyVStack below so only visible rows (plus a small buffer) are laid out.
-                FeedRows(ticker: ticker, chat: chosen, wholeAtOnce: scroll.places[chosen] != nil, opened: model.chosenWhole, showWhole: model.showWhole, openLive: { showLive(true) }).equatable().scrollTargetLayout().readable()
+                FeedRows(ticker: ticker, chat: chosen, opened: model.chosenWhole, showWhole: model.showWhole, openLive: { showLive(true) }).equatable().scrollTargetLayout().readable()
             }
             // back in a chat he had scrolled back in: where he was, from the first frame
             // once he has touched it, only told where he is: a remembered place given back after that pulled the chat
@@ -1011,16 +1011,11 @@ struct ChatRoom: PreferenceKey {
 /// line; what the chat holds changing still does, through the model.
 private struct FeedRows: View, Equatable {
     nonisolated static func == (a: FeedRows, b: FeedRows) -> Bool {
-        a.ticker === b.ticker && a.chat == b.chat && a.wholeAtOnce == b.wholeAtOnce && a.opened == b.opened && a.showWhole == b.showWhole
+        a.ticker === b.ticker && a.chat == b.chat && a.opened == b.opened && a.showWhole == b.showWhole
     }
     @EnvironmentObject var model: RadioModel
     let ticker: Ticker
-    /// Which chat this is ([`FeedView.chosen`]): once it has been laid out whole it stays whole, however often this
-    /// view is made again. Made again, it began from the newest lines only, and a chat he was scrolling in shrank
-    /// under his finger and jumped.
     let chat: String
-    /// The chat opens where he had scrolled back to, somewhere among its older lines: all of it is laid out at once.
-    let wholeAtOnce: Bool
     /// The lines he opened or closed himself, and whether he reads every line whole: passed in, as a change to
     /// them comes from his tap and not from his computers, so nothing else would draw the lines again.
     let opened: [String: Bool]

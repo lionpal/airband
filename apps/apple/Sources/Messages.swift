@@ -470,7 +470,7 @@ struct Mine: View, Equatable {
             if !m.files.isEmpty { SentFiles(files: m.files) }
             VStack(alignment: .trailing, spacing: 4) {
                 Text(whole ? wholeText : m.text).font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.ground)
-                    .lineLimit(whole ? nil : 5).transaction { $0.animation = nil }
+                    .lineLimit(long && !whole ? 5 : nil).transaction { $0.animation = nil }
                 if long {
                     Image(systemName: whole ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.ground.opacity(0.45))
                 }
