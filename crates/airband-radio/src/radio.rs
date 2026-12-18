@@ -405,11 +405,15 @@ impl Radio {
     /// His own next words, with the files he sent them with ([`Outgoing::attachments`]): as [`Radio::queue_as`]
     /// with [`Carry::Answer`], but what is armed of `leave` (files still in his tray, for something he has not
     /// sent yet) stays armed.
-    pub(crate) fn queue_his(&self, out: Outgoing, leave: &[String]) {
+    pub(crate) fn stage_his(&self, out: Outgoing, leave: &[String]) -> crate::store::PendingSave {
         let mut out = out;
         out.attachments.extend(self.session.take_armed_but(leave));
         out.answers = out.answers.or_else(|| self.session.take_question());
-        self.enqueue(out);
+        crate::outbox::stage(&self.store, out)
+    }
+
+    pub(crate) fn finish_send(&self, save: crate::store::PendingSave) {
+        crate::outbox::finish(&self.store, &self.wake, &*self.host, save);
     }
 
     /// Put it at the end of what is waiting to go ([`enqueue`]).

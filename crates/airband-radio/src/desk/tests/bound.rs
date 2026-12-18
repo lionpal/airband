@@ -206,3 +206,20 @@ fn what_he_attaches_after_sending_stays_for_his_next_message() {
     assert_eq!(sent(&mini).pop(), Some(("and this".to_string(), vec!["p2".to_string()])));
     assert!(tray(&desk).is_empty() && mini.armed().is_empty());
 }
+
+#[test]
+fn retrying_a_photo_that_could_not_be_prepared_never_sends_a_blank_message() {
+    let desk = desk_of(two());
+    let radio = desk.shared.state.lock().unwrap().computers[0].radio.clone();
+    let photo = preparing(&desk, "shop two");
+    let agent = Some("shop two".to_string());
+    desk.send(String::new(), None, None, agent.clone());
+    let id = bound_to(&desk, &photo).unwrap();
+    desk.attach_unmade(photo, "Could not read the photo.".into());
+    desk.send("second".into(), None, None, agent);
+    desk.send_again(id.clone());
+    assert!(radio.unsent().is_empty());
+    assert_eq!(desk.view().sending[0].id, id);
+    desk.discard_unsent(id);
+    assert_eq!(sent(&radio), [("second".into(), vec![])]);
+}

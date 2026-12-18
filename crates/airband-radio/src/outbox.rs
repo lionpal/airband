@@ -173,12 +173,19 @@ fn next_in_turn(outbox: &[Outgoing], due: impl Fn(&Outgoing) -> bool, now: u64) 
 /// Put it at the end of what is waiting to go, wake the sender, and show him what waits: the one way into the
 /// outbox.
 pub(crate) fn enqueue(store: &Store, wake: &Wake, host: &dyn RadioHost, out: Outgoing) {
-    let waiting = store.change(|s| {
-        s.outbox.push(out);
-        s.outbox.clone()
-    });
-    wake.ring();
+    let save = stage(store, out);
+    finish(store, wake, host, save);
+}
+
+pub(crate) fn stage(store: &Store, out: Outgoing) -> crate::store::PendingSave {
+    store.stage(|s| s.outbox.push(out)).1
+}
+
+pub(crate) fn finish(store: &Store, wake: &Wake, host: &dyn RadioHost, save: crate::store::PendingSave) {
+    store.finish(save);
+    let waiting = store.saved.lock().unwrap().outbox.clone();
     host.outbox(waiting, None);
+    wake.ring();
 }
 
 /// What is done with a message after a try at it failed.

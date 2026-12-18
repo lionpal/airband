@@ -82,37 +82,28 @@ pub(super) struct AfterFiles {
     /// Words he said aloud: the take they were heard from.
     pub(super) said: Option<String>,
 }
-/// Words that have stopped waiting, with the files that go with them, and the radio of the computer they go to:
-/// nothing when that computer is no longer paired.
+/// The outbox already owns the message. Disk writes and callbacks run outside the desk lock.
+#[must_use]
 pub(super) struct Leaving {
-    pub(super) words: AfterFiles,
-    pub(super) files: Vec<String>,
-    radio: Option<Arc<Radio>>,
+    said: Option<String>,
+    queued: Result<(Arc<Radio>, crate::store::PendingSave), String>,
 }
-/// Words that have stopped waiting go, each with the files he sent with it.
+
 pub(super) fn go(shared: &Arc<Shared>, leaving: Vec<Leaving>) {
-    if leaving.is_empty() {
-        return;
-    }
-    for Leaving { words, files, radio } in leaving {
-        let AfterFiles { out, said, .. } = words;
-        let Some(radio) = radio else {
-            // the computer they were for was let go meanwhile: said aloud, they wait in the chat to send again
-            match &said {
-                Some(take) => shared.senses.takes.unsent(take),
-                None => shared.host.note(format!("Not sent: that computer is no longer paired. \u{201c}{}\u{201d}", out.label.as_deref().unwrap_or(&out.text)), NoteLevel::Error),
+    for Leaving { said, queued } in leaving {
+        match queued {
+            Ok((radio, save)) => {
+                if let Some(take) = said {
+                    shared.senses.takes.sent(&take);
+                }
+                radio.finish_send(save);
             }
-            continue;
-        };
-        if let Some(take) = &said {
-            shared.senses.takes.sent(take);
+            Err(text) => match said {
+                Some(take) => shared.senses.takes.unsent(&take),
+                None => shared.host.note(format!("Not sent: that computer is no longer paired. \u{201c}{text}\u{201d}"), NoteLevel::Error),
+            },
         }
-        // its own files, by id. What is in the tray now is for something he has not sent yet, and stays there
-        files.iter().for_each(|f| radio.disarm(f.clone()));
-        let tray: Vec<String> = shared.state.lock().unwrap().uploads.iter().map(|u| u.shown.id.clone()).collect();
-        radio.queue_his(Outgoing { attachments: files, ..out }, &tray);
     }
-    shared.host.changed();
 }
 /// The words that wait for nothing any more, taken, oldest first: each of their files has got there, and no
 /// words he sent before them to the same computer still wait. Their files leave the phone's list with them.
@@ -139,8 +130,21 @@ pub(super) fn settled(state: &mut State) -> Vec<Leaving> {
             if let Some(re) = &words.out.re {
                 state.answered.insert(re.clone());
             }
-            let radio = state.computer(&words.station).map(|s| s.radio.clone());
-            Leaving { words, files, radio }
+            // Move straight from the upload queue into the radio's outbox while the desk
+            // is locked. A refresh or another send can only see one side of the handoff.
+            let AfterFiles { station, out, said, .. } = words;
+            let queued = if let Some(computer) = state.computer(&station) {
+                let radio = computer.radio.clone();
+                let tray: Vec<_> = state.uploads.iter().map(|u| u.shown.id.clone()).collect();
+                for file in &files {
+                    radio.disarm(file.clone());
+                }
+                let save = radio.stage_his(Outgoing { attachments: files, ..out }, &tray);
+                Ok((radio, save))
+            } else {
+                Err(out.label.unwrap_or(out.text))
+            };
+            Leaving { said, queued }
         })
         .collect()
 }
@@ -355,7 +359,15 @@ impl Desk {
     pub(super) fn files_again(&self, id: &str) -> bool {
         let leaving = {
             let mut state = self.shared.state.lock().unwrap();
-            let Some(station) = state.after_files.iter().find(|w| w.id == id).map(|w| w.station.clone()) else { return false };
+            let Some(words) = state.after_files.iter().find(|w| w.id == id) else { return false };
+            // If preparation failed, there is no file on disk to retry. Never turn
+            // a photo-only send into an empty message.
+            if words.out.text.is_empty() && state.uploads.iter().filter(|u| u.with(id)).all(|u| u.shown.state == UploadState::Failed && u.file_path.is_empty()) {
+                drop(state);
+                self.shared.host.note("Delete this message and attach the file again.".into(), NoteLevel::Error);
+                return true;
+            }
+            let station = words.station.clone();
             let_go_unmade(&mut state, id);
             let radio = state.computer(&station).map(|s| s.radio.clone());
             let mut again = Vec::new();
