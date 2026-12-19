@@ -10,6 +10,21 @@ pub(super) enum PeerTurn {
     AfterReply,
 }
 
+/// What the tower actually kept with this line. A video's first frame is not a second attachment.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Attachments {
+    pub(super) images: usize,
+    pub(super) videos: usize,
+    pub(super) files: usize,
+}
+
+impl Entry {
+    pub(super) fn attachments(&self) -> Attachments {
+        let videos = self.pictures.iter().filter(|p| p.video.is_some()).count();
+        Attachments { images: self.pictures.len() - videos, videos, files: self.files.len() }
+    }
+}
+
 /// What the judge is given to read: one thing an agent said, as it stands in the log.
 #[derive(Clone)]
 pub(super) struct Item {
@@ -24,6 +39,7 @@ pub(super) struct Item {
     /// It is the first thing the agent said after his words reached it: its answer to them
     /// ([`Inner::answers_him`]), told from the log's order. It is never routine.
     pub(super) answers: bool,
+    pub(super) attachments: Attachments,
     pub(super) peer: Option<PeerTurn>,
 }
 /// What a message of his is shown as coming from. Only a label: whether a message is his is `Entry::his`.
@@ -278,7 +294,7 @@ impl Inner {
         let instruction = self.instruction_before(&e.id);
         let asked = instruction.map(|(words, _)| words.to_owned());
         let answers = peer.is_none() && instruction.is_some_and(|(_, first)| first);
-        Item { asked, answers, notice: e.notice, full: e.said_whole(), kind: e.kind, say: e.short.clone(), peer }
+        Item { asked, answers, attachments: e.attachments(), notice: e.notice, full: e.said_whole(), kind: e.kind, say: e.short.clone(), peer }
     }
     /// The agent has taken in what was delivered under `receipt`: the lines that delivery carried are marked read,
     /// and a tool that had yet to say whether it lets it in has.

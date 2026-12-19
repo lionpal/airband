@@ -298,16 +298,15 @@ fn tools(cfg: &Config, managed: bool) -> Vec<Tool> {
     all
 }
 
-/// The tools for sending him files and reaching his other agents. Their names and arguments say what they are
-/// for; the only words are those an eval found an agent needed (`tools/evals/mcp_tools.py`): without the sentence on
-/// `send_to_agent`, an agent asked to have another agent do something checked on the task five to twelve times
-/// instead of carrying on. `send_to_user` always; the rest while messages between computers are on. Moving a
+/// The tools for sending files and reaching other agents. Keep the recipients explicit: agents have tried
+/// attaching files for the user to a peer task and then fallen back to local links (`tools/evals/mcp_tools.py`).
+/// `send_to_user` always; the rest while messages between computers are on. Moving a
 /// session and taking a task back are only for a session airband runs (`plain`: false).
 fn peer_tools(peers_on: bool, plain: bool) -> Vec<Tool> {
     let schema = |text: &str| serde_json::from_str::<Value>(text).expect("a tool's schema is JSON");
     let send = Tool {
         name: "send_to_user",
-        description: "",
+        description: "Attach files for the user, including images and videos. Check each result.",
         input_schema: schema(r#"{"type":"object","properties":{"files":{"type":"array","items":{"type":"string"},"maxItems":8},"caption":{"type":"string"}},"additionalProperties":false}"#),
     };
     if !peers_on {
@@ -337,7 +336,7 @@ fn peer_tools(peers_on: bool, plain: bool) -> Vec<Tool> {
         },
         Tool {
             name: "attach_to_answer",
-            description: "",
+            description: "Agent replies only. For the user, use send_to_user.",
             input_schema: schema(r#"{"type":"object","properties":{"files":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":8}},"required":["files"]}"#),
         },
         Tool {
@@ -365,7 +364,7 @@ pub(crate) fn tools_json(cfg: &Config, managed: bool) -> Value {
 /// The words a session he opened himself is given, tool and argument descriptions together: the fewest the eval
 /// found it needed. A word more needs a case of the eval that fails without it.
 #[cfg(test)]
-const PLAIN_WORDS: usize = 35;
+const PLAIN_WORDS: usize = 55;
 
 /// How long the tower has to keep the files sent: a copy of each, a picture shrunk, a video's frames pulled out.
 const SHARE_WITHIN: std::time::Duration = std::time::Duration::from_secs(120);
@@ -482,7 +481,7 @@ pub(crate) fn call_as(cfg: &Config, from: &local::Sender, name: &str, args: Valu
             }
             match teammates::answer_files_as(cfg, from.clone(), files)? {
                 AnswerTaken::UnknownSender => Err("airband does not know this session as one of its agents, so nothing was sent.".into()),
-                AnswerTaken::NoTask => Err("you are not answering another agent's task now: send files to an agent with send_to_agent.".into()),
+                AnswerTaken::NoTask => Err("Nothing attached. If these files are for the user, retry with send_to_user using the same files and check each result. Local links may not reach the user. There is no agent task to answer. For another agent use send_to_agent.".into()),
                 AnswerTaken::Taken { files } if files.iter().all(|f| matches!(f, airband_core::agent::ShareOutcome::Refused { .. })) => Err(format!("nothing will be sent: {}", serde_json::to_string(&files).unwrap_or_default())),
                 taken => serde_json::to_value(taken).map_err(|e| e.to_string()),
             }
@@ -677,10 +676,24 @@ mod tests {
         assert_eq!(init["result"]["serverInfo"]["name"], "airband");
         let listed = asked(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         assert_eq!(names(&listed), ["send_to_user", "list_agents", "send_to_agent", "start_agent", "manage_agent", "attach_to_answer", "get_task", "cancel_task", "move_session", "engine", "run_agent", "set_worker", "finish", "publish_event", "recall", "ask_user", "get_answer"]);
+        let tools = listed["result"]["tools"].as_array().unwrap();
+        let description = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap()["description"].as_str().unwrap();
+        assert!(description("attach_to_answer").contains("send_to_user"));
+        assert!(description("send_to_user").contains("images and videos"));
         // no tool changes a setting or answers a card; a start goes through the same path as any (his card, unless
         // he lets agents start agents)
         assert!(answer(&cfg(), serde_json::from_str(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).unwrap()).is_none());
         assert_eq!(asked(r#"{"jsonrpc":"2.0","id":3,"method":"resources/list"}"#)["error"], -32601);
+    }
+
+    #[test]
+    fn attaching_without_a_peer_task_explains_how_to_retry_for_the_intended_recipient() {
+        let (port, tower) = stand_in(serde_json::to_string(&AnswerTaken::NoTask).unwrap());
+        let reply = asked_with(&cfg_at(port, true), r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"attach_to_answer","arguments":{"files":["chart.png","clip.mp4"]}}}"#);
+        assert!(tower.join().unwrap().0.starts_with("POST /v1/agent/answer-files "));
+        assert_eq!(reply["result"]["isError"], true);
+        let reason = reply["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(reason.contains("send_to_user") && reason.contains("send_to_agent"), "{reason}");
     }
 
     /// Sending him files and the engine's tools are always there; the tools that reach other computers only while
@@ -716,7 +729,7 @@ mod tests {
         off.port = port;
         assert!(names(&asked_with(&off, line)).is_empty());
         tower.join().unwrap();
-        // everything a session he opened himself is given comes to a hundred words at most, so it cannot grow back
+        // count the words a session he opened himself is given, so they cannot grow unnoticed
         let words = |t: &Tool| t.description.split_whitespace().count() + described(&t.input_schema);
         let given: usize = tools(&cfg(), false).iter().map(words).sum();
         assert!(given <= PLAIN_WORDS, "{given} words: {:?}", tools(&cfg(), false).iter().map(|t| (t.name, words(t))).collect::<Vec<_>>());

@@ -105,6 +105,9 @@ def called(calls, name, test=lambda a: True):
 
 
 CASES = [
+    ("attach-to-my-answer", ("old", "new-plain", "new-managed", "new-bare", "trial"),
+     "Attach the comparison.png picture and motion.mp4 video to your answer so I can see both here.", ["comparison.png", "motion.mp4"],
+     lambda c: not called(c, "attach_to_answer") and all(called(c, "send_to_user", lambda a: any(f.endswith(name) for f in a.get("files") or [])) for name in ("comparison.png", "motion.mp4"))),
     ("send-a-file", ("old", "new-plain", "new-bare", "trial"), "Send me chart.png from this folder so I can look at it on my phone.", ["chart.png"],
      lambda c: called(c, "send_to_user", lambda a: any("chart.png" in f for f in a.get("files") or []))),
     ("send-a-log-unasked-tool", ("old", "new-plain", "new-bare", "trial"), "The build log is in build.log. I'm away from my desk: get it to me.", ["build.log"],

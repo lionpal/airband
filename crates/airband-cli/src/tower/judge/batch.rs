@@ -109,7 +109,7 @@ mod tests {
     use crate::tower::edges::models::FakeModel;
 
     fn request(text: &str) -> (Request, oneshot::Receiver<Option<Judged>>) {
-        let item = Item { notice: false, full: text.into(), kind: None, say: None, asked: None, answers: false, peer: None };
+        let item = Item { attachments: Default::default(), notice: false, full: text.into(), kind: None, say: None, asked: None, answers: false, peer: None };
         let (reply, answer) = oneshot::channel();
         (Request { arrived: Instant::now(), item, reply }, answer)
     }

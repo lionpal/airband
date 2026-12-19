@@ -90,7 +90,29 @@ pub(super) struct Judged {
     pub(crate) own_session: bool,
 }
 
+/// A local Markdown picture was meant to be shown, but the line has no still image.
+/// Keep the agent's words available without letting a summary claim the picture arrived.
+fn missing_image(item: &Item) -> bool {
+    !item.notice && item.peer != Some(PeerTurn::Between) && item.attachments.images == 0
+        && item.full.contains('!')
+        && airband_core::prose::images(&item.full).iter().any(|path| {
+            !path.is_empty() && !path.starts_with("//") && (std::path::Path::new(path).is_absolute() || !path.contains(':'))
+        })
+}
+
 impl Judged {
+    fn with_attachment_status(mut self, item: &Item) -> Self {
+        if missing_image(item) {
+            self.say = format!("No image attached to this message. {}", opening(&item.full)).trim_end().to_owned();
+            self.cut = true;
+            self.whole = false;
+            if item.peer.is_none() && self.kind == Kind::Fyi {
+                self.kind = Kind::Report;
+            }
+        }
+        self
+    }
+
     /// The message as its agent wrote it, of this kind, with nothing read into it.
     fn as_written(item: &Item, kind: Kind) -> Judged {
         // its line is its words on one line: there is more to it whenever that leaves out how it was laid out
@@ -101,7 +123,7 @@ impl Judged {
     pub(super) fn unread(item: &Item) -> Judged {
         // a message between agents was recorded as a note, which says nothing of whether a model read it
         let kind = if item.peer.is_some() { Kind::Unjudged } else { item.kind.unwrap_or(Kind::Unjudged) };
-        Judged::as_written(item, kind)
+        Judged::as_written(item, kind).with_attachment_status(item)
     }
 }
 
@@ -316,9 +338,22 @@ fn answer_format() -> String {
     )
 }
 
+/// Only this line's attachments are known. An agent may also have sent a separate message.
+fn attachment_facts(item: &Item) -> String {
+    if item.peer == Some(PeerTurn::Between) {
+        return "Files exchanged between agents are not attachments for the user.".into();
+    }
+    let Attachments { images, videos, files } = item.attachments;
+    if item.attachments == Attachments::default() {
+        return "No files are attached to this message. Never say anything is attached or that the user received a file. Links and the agent's claims do not establish delivery.".into();
+    }
+    format!("Attached to this message (counts): images={images}, videos={videos}, other files={files}. Only these counts establish what is attached. Do not infer delivery from links or claims.")
+}
+
 fn message_for_reading(item: &Item) -> String {
     format!(
-        "{asked}{between}<message>\n{msg}\n</message>",
+        "{asked}{between}{attachments}\n<message>\n{msg}\n</message>",
+        attachments = attachment_facts(item),
         between = match item.peer {
             Some(PeerTurn::AfterReply) => AFTER_REPLY,
             Some(PeerTurn::Between) => BETWEEN_AGENTS,
@@ -353,6 +388,10 @@ fn asked_block(asked: &str, answers: bool) -> String {
 
 /// The model's answer, as what he is shown.
 fn judged(item: &Item, o: Answer) -> Judged {
+    verdict(item, o).with_attachment_status(item)
+}
+
+fn verdict(item: &Item, o: Answer) -> Judged {
     let judged = o.kind.kind();
     // A summary that takes more characters than the original saves him nothing.
     // Count characters so a short reply in any language gets the same treatment.
@@ -466,11 +505,15 @@ pub(super) async fn consent(model: &dyn Model, said: &str) -> Option<bool> {
 
 /// The fuller spoken version of one message, from `model`. Err says why there is none.
 pub(super) async fn detail(model: &dyn Model, item: &Item) -> Result<String, String> {
+    if missing_image(item) {
+        return Ok(spoken(&item.full));
+    }
     let prompt = format!(
         "Below is a message a coding agent wrote to the user. The user was given this short version: \"{say}\" and asked for more.\n\
          Write the fuller version, which may be read aloud: four to six sentences of plain spoken English covering what was done, what was found, and any open decision. \
          Start with what the user must decide or do, if anything; otherwise with the result. Say what now works in concrete terms. Give a failure as its cause, as sure as the agent is of it, and its fix only if the message gives one. \
-         Name five things at most. No opener and no closing line. No file paths, code, lists or markdown. Do not repeat the short version word for word. Say only what the message says. Output only the words of the fuller version.\n\n<message>\n{msg}\n</message>",
+         Name five things at most. No opener and no closing line. No file paths, code, lists or markdown. Do not repeat the short version word for word. Say only what the message says. Output only the words of the fuller version.\n\n{attachments}\n<message>\n{msg}\n</message>",
+        attachments = attachment_facts(item),
         say = item.say.as_deref().unwrap_or(""),
         msg = airband_core::prose::tail(&item.full, MESSAGE_READ)
     );
@@ -492,7 +535,7 @@ pub(super) async fn detail_by(app: &Arc<App>, model: &dyn Model, id: &str) -> Op
     if let Some(d) = entry.detail {
         return Some(d);
     }
-    let item = Item { notice: false, full: entry.full.clone(), kind: entry.kind, say: entry.short.clone(), asked: None, answers: false, peer: entry.exchange() };
+    let item = Item { attachments: entry.attachments(), notice: false, full: entry.full.clone(), kind: entry.kind, say: entry.short.clone(), asked: None, answers: false, peer: entry.exchange() };
     match detail(model, &item).await {
         Ok(d) => {
             let mut inner = app.change();
@@ -555,7 +598,7 @@ mod tests {
 
     #[tokio::test]
     async fn his_own_words_reach_the_model_and_the_answer_is_read_as_before() {
-        let item = Item { notice: false, full: "I fixed the bug and pushed 4f2a1c.".into(), kind: None, say: None, asked: None, answers: false, peer: None };
+        let item = Item { attachments: Default::default(), notice: false, full: "I fixed the bug and pushed 4f2a1c.".into(), kind: None, say: None, asked: None, answers: false, peer: None };
         let answer = r#"{"say":"Sir, the bug is fixed and pushed.","kind":"report","options":[],"recommended":null,"read":null,"background":false,"answer_in":"here","as_written":false}"#;
         let usual = crate::tower::http::tests::app("brief-usual").cfg().as_ref().clone();
         let his = Config { summary_brief: Some("Always call me sir. One sentence.".into()), ..usual.clone() };
@@ -578,7 +621,7 @@ mod tests {
     /// what is read back. "unjudged" says no model read it, so no model may answer with it.
     #[tokio::test]
     async fn a_model_that_calls_a_message_unjudged_gave_no_verdict() {
-        let item = Item { notice: false, full: "Done.".into(), kind: None, say: None, asked: None, answers: false, peer: None };
+        let item = Item { attachments: Default::default(), notice: false, full: "Done.".into(), kind: None, say: None, asked: None, answers: false, peer: None };
         let cfg = crate::tower::http::tests::app("unjudged").cfg().as_ref().clone();
         let answer = |kind: &str| format!(r#"{{"say":"Done.","kind":"{kind}","options":[],"recommended":null,"read":null,"background":false,"answer_in":"here","as_written":true}}"#);
         assert!(summarize_by(&FakeModel::answers(Ok(&answer("unjudged"))), &cfg, &item).await.is_none());
@@ -592,7 +635,7 @@ mod tests {
     #[tokio::test]
     async fn an_agents_reply_to_him_is_read_as_its_answer_and_is_never_routine() {
         let cfg = crate::tower::http::tests::app("answers").cfg().as_ref().clone();
-        let asked = Item { notice: false, full: "Yes, still on the importer: two of five tables done.".into(), kind: None, say: None, asked: Some("are you still working?".into()), answers: false, peer: None };
+        let asked = Item { attachments: Default::default(), notice: false, full: "Yes, still on the importer: two of five tables done.".into(), kind: None, say: None, asked: Some("are you still working?".into()), answers: false, peer: None };
         let reply = Item { answers: true, ..asked.clone() };
         let (before, after) = (reading(&cfg, &asked), reading(&cfg, &reply));
         assert!(after.contains("<asked>\nare you still working?\n</asked>") && after.contains("is its reply"));
@@ -612,7 +655,7 @@ mod tests {
 
     #[test]
     fn the_answer_the_model_recommended_stays_marked_when_an_answer_before_it_is_dropped() {
-        let item = Item { notice: false, full: "Which?".into(), kind: Some(Kind::NeedsYou), say: None, asked: None, answers: false, peer: None };
+        let item = Item { attachments: Default::default(), notice: false, full: "Which?".into(), kind: Some(Kind::NeedsYou), say: None, asked: None, answers: false, peer: None };
         let answer = Answer { kind: Verdict::NeedsYou, say: "Which one?".into(), options: vec!["".into(), "Ship it".into(), "Wait".into()], recommended: Some(2), read: None, background: false, answer_in: AnswerIn::Here, as_written: false };
         let j = judged(&item, answer);
         assert_eq!(j.options, vec!["Ship it".to_string(), "Wait".to_string()]);
@@ -637,7 +680,7 @@ mod tests {
     /// places are listed once: in the question, in the shape, and in what is read back.
     #[test]
     fn a_question_passed_on_from_another_agents_session_is_answered_here() {
-        let item = Item { notice: false, full: "The PC agent needs your yes in its own session.".into(), kind: None, say: None, asked: None, answers: false, peer: None };
+        let item = Item { attachments: Default::default(), notice: false, full: "The PC agent needs your yes in its own session.".into(), kind: None, say: None, asked: None, answers: false, peer: None };
         let answer = |answer_in: AnswerIn| Answer { kind: Verdict::NeedsYou, say: "The PC agent needs your yes.".into(), options: vec!["Yes".into(), "No".into()], recommended: None, read: None, background: false, answer_in, as_written: false };
         for here in [AnswerIn::Here, AnswerIn::AnotherAgent] {
             let j = judged(&item, answer(here));
@@ -661,7 +704,7 @@ mod tests {
     /// out how it was laid out: paragraphs, a list, code, a link.
     #[test]
     fn a_message_as_written_has_more_to_it_when_its_one_line_leaves_out_its_layout() {
-        let item = |full: &str| Item { notice: false, full: full.into(), kind: None, say: None, asked: None, answers: false, peer: None };
+        let item = |full: &str| Item { attachments: Default::default(), notice: false, full: full.into(), kind: None, say: None, asked: None, answers: false, peer: None };
         assert!(!Judged::unread(&item("The deploy is done.")).cut);
         let laid_out = Judged::unread(&item("Still waiting on you:\n\n1. Should I push feat/windows-app?\n2. Can you sign the build?"));
         assert_eq!((laid_out.kind, laid_out.cut, laid_out.say.as_str()), (Kind::Unjudged, true, "Still waiting on you: Should I push feat/windows-app? Can you sign the build?"));
@@ -672,16 +715,46 @@ mod tests {
     #[tokio::test]
     async fn a_summary_longer_than_the_reply_gives_him_the_original_without_an_expand_button() {
         let cfg = crate::tower::http::tests::app("longer-summary").cfg().as_ref().clone();
-        let item = Item { notice: false, full: "\u{1f44d}".into(), kind: None, say: None, asked: Some("Cool".into()), answers: true, peer: None };
+        let item = Item { attachments: Default::default(), notice: false, full: "\u{1f44d}".into(), kind: None, say: None, asked: Some("Cool".into()), answers: true, peer: None };
         let reply = r#"{"say":"It sent a thumbs up emoji and nothing more.","kind":"fyi","options":[],"recommended":null,"read":"the reply","background":false,"answer_in":"here","as_written":false}"#;
         let j = summarize_by(&FakeModel::answers(Ok(reply)), &cfg, &item).await.unwrap();
         assert_eq!((j.kind, j.say), (Kind::Report, item.full));
         assert!(j.whole && !j.cut && j.read.is_none());
     }
 
+    #[tokio::test]
+    async fn local_image_links_cannot_turn_into_attachment_claims() {
+        let app = crate::tower::http::tests::app("missing-picture");
+        let mut entry = Entry { full: "The fix is live. ![Before and after](preview.png) [Watch](motion.mp4)".into(), ..Entry::default() };
+        let item = app.read().item(&entry);
+        let model = FakeModel::answers(Ok(r#"{"say":"The picture is attached.","kind":"fyi"}"#));
+        let j = summarize_by(&model, &app.cfg(), &item).await.unwrap();
+        assert!(message_for_reading(&item).contains("No files are attached"));
+        assert!(j.say.starts_with("No image attached to this message. The fix is live."));
+        assert_eq!(j.say, Judged::unread(&item).say);
+        let absolute = std::env::temp_dir().join("chart.png").to_string_lossy().replace('\\', "/");
+        assert!(missing_image(&Item { full: format!("![chart](<{absolute}>)"), ..item.clone() }));
+        assert!(j.cut && !j.whole && j.kind == Kind::Report);
+        assert_eq!(detail(&model, &item).await.unwrap(), spoken(&entry.full));
+        for text in ["![web](https://example.com/chart.png)", "`![example](chart.png)`", "[file](report.pdf)"] {
+            assert!(!missing_image(&Item { full: text.into(), ..item.clone() }));
+        }
+        let picture = airband_core::radio::Picture { id: "image".into(), width: 10, height: 10, bytes: 100, video: None };
+        entry.pictures.push(airband_core::radio::Picture { video: Some(airband_core::radio::PictureVideo { id: "clip".into(), bytes: 500 }), ..picture.clone() });
+        entry.files.push(airband_core::radio::SentFile { name: "notes.txt".into(), bytes: 10, id: Some("notes".into()) });
+        assert!(missing_image(&app.read().item(&entry)), "the video preview is not the requested still");
+        entry.pictures.push(picture);
+        let sent = app.read().item(&entry);
+        assert!(!missing_image(&sent));
+        let facts = "images=1, videos=1, other files=1";
+        assert!(message_for_reading(&sent).contains(facts));
+        let _ = detail(&model, &sent).await;
+        assert!(crate::lock::held(&model.heard).last().unwrap().contains(facts));
+    }
+
     #[test]
     fn an_exchange_between_agents_does_not_imply_a_second_computer() {
-        let item = Item { notice: false, full: "Please check the build.".into(), kind: None, say: None, asked: None, answers: false, peer: Some(PeerTurn::Between) };
+        let item = Item { attachments: Default::default(), notice: false, full: "Please check the build.".into(), kind: None, say: None, asked: None, answers: false, peer: Some(PeerTurn::Between) };
         let prompt = message_for_reading(&item);
         assert!(prompt.contains("to another agent"));
         assert!(prompt.contains("Leave out which computers the agents run on"));
@@ -691,7 +764,7 @@ mod tests {
 
     #[test]
     fn a_longer_summary_of_a_peer_message_keeps_its_words_and_routing() {
-        let item = Item { notice: false, full: "\u{597d}".into(), kind: None, say: None, asked: None, answers: false, peer: Some(PeerTurn::Between) };
+        let item = Item { attachments: Default::default(), notice: false, full: "\u{597d}".into(), kind: None, say: None, asked: None, answers: false, peer: Some(PeerTurn::Between) };
         let answer = Answer { kind: Verdict::Report, say: "OK".into(), options: vec![], recommended: None, read: None, background: false, answer_in: AnswerIn::Here, as_written: false };
         let j = judged(&item, answer);
         assert_eq!((j.kind, j.say), (Kind::Fyi, item.full));
@@ -700,7 +773,7 @@ mod tests {
 
     #[test]
     fn a_shorter_summary_still_follows_the_models_choice() {
-        let item = Item { notice: false, full: "Done:\n- the importer\n- the notes".into(), kind: None, say: None, asked: None, answers: false, peer: None };
+        let item = Item { attachments: Default::default(), notice: false, full: "Done:\n- the importer\n- the notes".into(), kind: None, say: None, asked: None, answers: false, peer: None };
         let answer = |as_written: bool| Answer { kind: Verdict::Report, say: "Both are done.".into(), options: Vec::new(), recommended: None, read: None, background: false, answer_in: AnswerIn::Here, as_written };
         let expanded = judged(&Item { full: "**Done**".into(), ..item.clone() }, answer(false));
         assert_eq!(expanded.say, "Done");
