@@ -116,7 +116,7 @@ impl Desk {
                                 let agent = m.agent.clone().or_else(|| m.to_agents.first().cloned());
                                 let (before, found, after) = parts(&m.text, words);
                                 DeskFound {
-                                    ended: agent.as_ref().is_none_or(|a| !live.contains(a)),
+                                    ended: agent.as_ref().is_some_and(|a| !live.contains(a)),
                                     who: who(&m),
                                     id: m.id,
                                     computer: computer.clone(),
