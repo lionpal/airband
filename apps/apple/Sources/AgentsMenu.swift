@@ -4,6 +4,41 @@ import SwiftUI
 /// who hears what he says next. Each row carries the same dot as the teams bar.
 struct AgentsMenu: View {
     @EnvironmentObject var model: RadioModel
+    let place: MenuPlace
+    let openSetup: () -> Void
+
+    var body: some View {
+        AgentsList(model: model, shows: MenuShows(model.view), place: place, openSetup: openSetup).equatable()
+    }
+}
+
+/// Everything of what the desk shows that the list of agents is drawn from. The model says it changed many
+/// times a second while agents work (each new line, each word he is heard saying), and nearly none of that is
+/// in the list: the list is drawn again only when this changes.
+struct MenuShows: Equatable {
+    let listed: [DeskRoom]
+    let rooms: [DeskRoom]
+    let workers: [DeskReport]
+    let archived: [DeskArchived]
+    let hidden: [DeskArchived]
+    let stations: [DeskComputer]
+    let room: String?
+    let only: String?
+    let online: Bool
+    let demo: Bool
+
+    init(_ view: DeskView) {
+        (listed, rooms, workers, archived, hidden) = (view.listed, view.rooms, view.workers, view.archived, view.hidden)
+        (stations, room, only, online, demo) = (view.stations, view.focus.room, view.focus.agent, view.online, view.demo)
+    }
+}
+
+/// The list itself. It reads the model without watching it: `shows` holds all it draws, and it is the same
+/// list while that is the same.
+private struct AgentsList: View, Equatable {
+    nonisolated static func == (a: AgentsList, b: AgentsList) -> Bool { a.shows == b.shows && a.place === b.place }
+    let model: RadioModel
+    let shows: MenuShows
     @Environment(\.dismiss) private var dismiss
     /// Done with the list once he picked from it: on a phone it goes away. On a Mac it is the window's own side,
     /// and dismissing there would close the window itself.
