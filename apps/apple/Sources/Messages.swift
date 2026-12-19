@@ -125,14 +125,16 @@ struct Report: View, Equatable {
                 // a message between agents too: what he says next goes to its writer. Its whole conversation is the
                 // arrow between their names
                 Button { model.pick(picked ? nil : m.id) } label: {
-                    // words are laid out once for their width and never moved by an animation: a change to them
-                    // (opened, closed, made shorter) is drawn at once, never word by word across the line
                     if let call = m.shownCall {
                         // a call it asked leave to make, answered: the call itself, never its input as JSON
                         CallCard(m: m, call: call)
                     } else {
-                        Prose(text: expanded ? wholeText : m.text, plain: !expanded).rewritten(expanded ? "" : m.text)
+                        // A summary can be much shorter than the opening. Replace them in one
+                        // layout pass so the old words cannot fade over the next message.
+                        Prose(text: expanded ? wholeText : m.text, plain: !expanded)
                             .lineLimit(cut ? (answeredLong ? 3 : 5) : nil)
+                            .transaction { $0.animation = nil }
+                            .clipped()
                     }
                 }
                 .buttonStyle(.plain)
