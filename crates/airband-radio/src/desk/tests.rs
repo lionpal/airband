@@ -587,6 +587,24 @@ fn an_old_line_he_found_is_shown_with_what_was_said_around_it_before_the_newest(
 }
 
 #[test]
+fn what_still_waits_on_him_stays_in_the_chat_however_much_was_said_since() {
+    // an agent asked, and a hundred lines of another's followed: its question is no longer among the newest
+    let mut lines = vec![msg("q1", 1, "shop two", "shop", true)];
+    lines.extend((2..=120).map(|n| msg(&format!("m{n}"), n, "shop one", "shop", false)));
+    let computer = station("mini", 1, &[("shop one", "shop"), ("shop two", "shop")], lines);
+    let desk = desk_of(State { computers: vec![computer], ..State::default() });
+    let view = desk.view();
+    assert!(view.feed[0].id == "q1" && view.feed[0].open && view.feed[1].id == "m41" && view.feed.len() == 81, "the question is first, then the newest");
+    // answered or put away, it is a line like any other, and too old to be among those shown
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        state.computers[0].open.clear();
+        state.changed();
+    }
+    assert_eq!(desk.view().feed.first().map(|m| m.id.clone()).as_deref(), Some("m41"));
+}
+
+#[test]
 fn a_long_message_whose_whole_cannot_be_fetched_is_not_sent_again_as_its_opening() {
     let mut state = two();
     state.computers[0].messages[0].long = true;

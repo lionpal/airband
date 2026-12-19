@@ -341,17 +341,24 @@ impl Desk {
         let opened = |m: &ChatMessage| m.clone().opened(state.is_open(&m.id) && !answering.contains(&m.id));
         let mut feed: Vec<_> = all.iter().rev().filter(|m| shown(m, room.as_ref(), agent.as_ref())).take(FEED_SHOWN).map(opened).collect();
         feed.reverse();
-        // a line he opened that is older than those (one found by searching): it and what was said on either side
-        // of it come before them, and nothing of what was said between
-        if let Some(o) = state.opening.as_ref().filter(|o| !feed.iter().any(|m| m.id == o.message)) {
-            let its: Vec<&ChatMessage> = all.iter().filter(|m| shown(m, room.as_ref(), agent.as_ref())).collect();
-            if let Some(at) = its.iter().position(|m| m.id == o.message) {
-                let each = airband_core::radio::wire::AroundQuery::EACH_SIDE as usize;
-                let before_shown = its.len() - feed.len();
-                let mut older: Vec<_> = its[at.saturating_sub(each)..(at + each + 1).min(before_shown)].iter().map(|m| opened(m)).collect();
-                older.append(&mut feed);
-                feed = older;
-            }
+        // Older than those and still in the chat, before them and in their order:
+        // - what waits on him still (a question, a request for leave, a turn that failed): the number on the icon
+        //   counts its agent for as long as it waits, so he can always get to it and answer it or put it away;
+        // - a line he opened (one found by searching), with what was said on either side of it and nothing of
+        //   what was said between.
+        let its: Vec<&ChatMessage> = all.iter().filter(|m| shown(m, room.as_ref(), agent.as_ref())).collect();
+        let before_shown = its.len().saturating_sub(feed.len());
+        let mut older: Vec<usize> = (0..before_shown).filter(|&i| its[i].needs_you && state.is_open(&its[i].id) && !answering.contains(&its[i].id)).collect();
+        if let Some(at) = state.opening.as_ref().and_then(|o| its[..before_shown].iter().position(|m| m.id == o.message)) {
+            let each = airband_core::radio::wire::AroundQuery::EACH_SIDE as usize;
+            older.extend(at.saturating_sub(each)..(at + each + 1).min(before_shown));
+            older.sort_unstable();
+            older.dedup();
+        }
+        if !older.is_empty() {
+            let mut first: Vec<_> = older.into_iter().map(|i| opened(its[i])).collect();
+            first.append(&mut feed);
+            feed = first;
         }
         // what the notifications brought while the app was away, in their words until the chat has it
         feed.extend(brought(&state, &all).into_iter().filter(|m| here(m, room.as_ref(), agent.as_ref())));

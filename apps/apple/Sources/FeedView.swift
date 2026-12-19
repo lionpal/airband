@@ -1063,11 +1063,24 @@ private struct NeedsYouAway: View {
         // its own animation only: nothing of the chat under it is animated by the bubble coming and going
         ZStack {
             if let nearest = away.first {
-                NeedsYouBubble(count: away.count) { go(nearest) }.padding(.top, 8).transition(.opacity)
+                NeedsYouBubble(count: away.count, go: { go(nearest) }, ignoreAll: { asking = true }).padding(.top, 8).transition(.opacity)
             }
         }
         .animation(.easeOut(duration: 0.2), value: away.isEmpty)
+        // Every question in this chat let go at once, after he says so: the number on the icon counts each for
+        // as long as it waits, and with many of them (every agent stopped by one usage limit) one by one is long.
+        // A request for leave is not among them: its agent waits on a yes or a no.
+        .confirmationDialog("Ignore all \(questions.count) questions?", isPresented: $asking, titleVisibility: .visible) {
+            Button("Ignore all \(questions.count)", role: .destructive) { questions.forEach { model.dismiss($0) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("They stay in the chat, and stop counting as waiting on you.")
+        }
     }
+
+    @State private var asking = false
+    /// The questions still waiting on him in this chat, on screen or not.
+    private var questions: [ChatMessage] { model.view.feed.filter { $0.needsYou && $0.open && !$0.permission } }
 }
 
 /// "3 need you": what waits on him and is scrolled away, in amber, floating under the teams. A tap goes to the
@@ -1075,21 +1088,34 @@ private struct NeedsYouAway: View {
 private struct NeedsYouBubble: View {
     let count: Int
     let go: () -> Void
+    /// He asks to let them all go.
+    let ignoreAll: () -> Void
 
     var body: some View {
-        Button(action: go) {
-            HStack(spacing: 6) {
-                Image(systemName: "hand.raised.fill").font(.system(size: 11, weight: .bold))
-                Text("\(count) need\(count == 1 ? "s" : "") you").font(.system(size: 13, weight: .semibold))
+        HStack(spacing: 0) {
+            Button(action: go) {
+                HStack(spacing: 6) {
+                    Image(systemName: "hand.raised.fill").font(.system(size: 11, weight: .bold))
+                    Text("\(count) need\(count == 1 ? "s" : "") you").font(.system(size: 13, weight: .semibold))
+                }
+                .padding(.leading, 14).padding(.trailing, 8).frame(height: 30).contentShape(Rectangle())
             }
-            .foregroundStyle(Palette.ask).padding(.horizontal, 14).frame(height: 30)
-            .background(Palette.card.opacity(0.92), in: Capsule())
-            .overlay(Capsule().strokeBorder(Palette.ask, lineWidth: 1.5))
-            .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(count) need\(count == 1 ? "s" : "") you. Go to the nearest.")
+            .accessibilityIdentifier("needs-you-bubble")
+            Rectangle().fill(Palette.ask.opacity(0.4)).frame(width: 1, height: 16)
+            Button(action: ignoreAll) {
+                Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
+                    .padding(.leading, 9).padding(.trailing, 13).frame(height: 30).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Ignore all").tip("Ignore all")
+            .accessibilityIdentifier("needs-you-ignore-all")
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(count) need\(count == 1 ? "s" : "") you. Go to the nearest.")
-        .accessibilityIdentifier("needs-you-bubble")
+        .foregroundStyle(Palette.ask)
+        .background(Palette.card.opacity(0.92), in: Capsule())
+        .overlay(Capsule().strokeBorder(Palette.ask, lineWidth: 1.5))
+        .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
     }
 }
 

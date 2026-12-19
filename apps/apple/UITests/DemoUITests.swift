@@ -1076,6 +1076,26 @@ final class AnswerCardUITests: DemoTestCase {
 /// What waits on him and is scrolled away: a bubble under the teams says how many, and a tap brings the nearest
 /// into view.
 final class NeedsYouBubbleUITests: DemoTestCase {
+    /// The bubble's cross lets every question go at once, after he says so; a request for leave still waits.
+    func testTheBubbleLetsEveryQuestionGoAtOnce() throws {
+        launch(["-airband.devBehind", "1", "-airband.devLongChat", "YES"])
+        XCTAssert(app.buttons["Allow"].firstMatch.waitForExistence(timeout: 20), "the demo has no request for leave")
+        let bubble = app.buttons["needs-you-bubble"]
+        let window = app.windows.firstMatch
+        for _ in 0..<12 where !bubble.exists {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
+        }
+        XCTAssert(bubble.waitForExistence(timeout: 8), "no bubble with what waits on him scrolled away")
+        app.buttons["needs-you-ignore-all"].tap()
+        let all = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Ignore all ")).firstMatch
+        XCTAssert(all.waitForExistence(timeout: 5), "he was not asked first")
+        all.tap()
+        // back at the end, no question has its cross any more, and the request for leave still has its answers
+        if app.buttons["Latest"].waitForExistence(timeout: 3) { app.buttons["Latest"].tap() }
+        XCTAssert(until(10) { !self.app.buttons["Ignore this question"].exists }, "a question still waits")
+        XCTAssert(app.buttons["Allow"].firstMatch.waitForExistence(timeout: 5), "the request for leave was let go with them")
+    }
+
     func testABubbleTakesHimBackToWhatWaitsOnHim() throws {
         // the demo's chat with its newest lines below the screen, a few seconds after it opens (`devBehind`)
         launch(["-airband.devBehind", "1", "-airband.devLongChat", "YES"])
