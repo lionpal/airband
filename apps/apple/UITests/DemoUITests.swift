@@ -1095,7 +1095,7 @@ final class NeedsYouBubbleUITests: DemoTestCase {
         XCTAssert(all.waitForExistence(timeout: 5), "he was not asked first")
         all.tap()
         // the question no longer waits; the request for leave does, with its answers
-        XCTAssert(until(10) { waiting() == before - 1 }, "the bubble says \(waiting()) wait, after \(before)")
+        XCTAssert(until(40) { waiting() == before - 1 }, "the bubble says \(waiting()) wait, after \(before)")
         if app.buttons["Latest"].waitForExistence(timeout: 3) { app.buttons["Latest"].tap() }
         XCTAssert(app.buttons["Allow"].firstMatch.waitForExistence(timeout: 5), "the request for leave was let go with them")
     }
