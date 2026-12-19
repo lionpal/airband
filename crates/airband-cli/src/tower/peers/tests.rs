@@ -670,7 +670,7 @@ async fn a_message_between_agents_is_a_quiet_note_still_to_be_summed_up() {
     }
     let inner = app.read();
     let e = inner.entry("m-out").unwrap();
-    assert_eq!((e.kind, e.short.as_deref(), e.aloud.clone(), e.agent.as_deref()), (Some(Kind::Fyi), None, Aloud::Waiting, None), "a note, narrated once summed up and waking nobody");
+    assert_eq!((e.kind, e.short.as_deref(), e.aloud.clone(), e.agent.as_deref()), (Some(Kind::Fyi), None, Aloud::No, None), "a note, not read out and waking nobody");
     assert_eq!(inner.item(e).peer, Some(PeerTurn::Between));
     let m = inner.message(e);
     assert!(m.long && m.text.chars().count() < long.chars().count() && !m.news, "folded until summed up");

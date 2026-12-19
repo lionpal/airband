@@ -48,7 +48,7 @@ pub(in crate::tower) async fn judge_marked(app: &Arc<App>, ids: Vec<String>, at_
                         target.whole = done.whole;
                     }
                     inner.touch(&id);
-                    if inner.log.iter().any(|s| s.id == id && s.peer.is_none() && s.aloud.unheard()) {
+                    if inner.log.iter().any(|s| s.id == id && s.aloud.unheard()) {
                         inner.set_aloud(&id, Aloud::dropped(Dropped::Routine));
                     }
                     continue;
@@ -417,7 +417,7 @@ mod tests {
             let s = inner.sessions[0].clone();
             let peer = airband_core::radio::PeerLine { thread: "th1".into(), agent: Some("a".into()), own_answer: false, wrote: true, writer: None, reader: None };
             inner.record(Entry { peer_turn: Some(PeerTurn::Between), aloud: Aloud::Waiting, ..Entry::said("t1".into(), &s, None, BETWEEN.into()) });
-            inner.record(Entry { id: "p1".into(), from: "shop → build".into(), kind: Some(Kind::Fyi), full: BETWEEN.into(), peer: Some(peer), aloud: Aloud::Waiting, ..Entry::default() });
+            inner.record(Entry { id: "p1".into(), from: "shop → build".into(), kind: Some(Kind::Fyi), full: BETWEEN.into(), peer: Some(peer), ..Entry::default() });
         }
         judge_marked(&app, vec!["t1".into(), "p1".into()], JUDGE_NOW).await;
         let inner = app.read();
@@ -425,7 +425,7 @@ mod tests {
         let p1 = inner.entry("p1").unwrap();
         assert!(t1.short.is_some() && t1.short == p1.short, "both sibling entries receive the single summary");
         assert_eq!(t1.aloud, Aloud::dropped(Dropped::Routine), "worker turn stays quiet");
-        assert_eq!(p1.aloud, Aloud::Waiting, "peer line stays queued for hands-free narration");
+        assert_eq!(p1.aloud, Aloud::No, "what agents say to each other is not read out");
     }
 
     #[tokio::test]

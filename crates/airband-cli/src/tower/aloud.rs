@@ -180,8 +180,10 @@ impl Inner {
             .unheard()
             .map(|e| {
                 let live = e.agent.as_ref().is_some_and(|a| live.contains(a));
-                let report = matches!(e.kind, Some(Kind::Report | Kind::Unjudged)) || e.peer.is_some();
+                let report = matches!(e.kind, Some(Kind::Report | Kind::Unjudged));
                 let to = match (live, report, airband_core::radio::rules::still_news(e.at, now)) {
+                    // what one agent said to another, queued by a tower from before these were left unread
+                    _ if e.peer.is_some() => Aloud::dropped(Dropped::Routine),
                     (true, _, _) | (false, true, true) => Aloud::Waiting,
                     (false, true, false) => Aloud::dropped(Dropped::Stale),
                     (false, false, _) => Aloud::dropped(Dropped::AgentGone),

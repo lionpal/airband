@@ -420,9 +420,8 @@ impl Inner {
         e.own_session = j.own_session;
         let (is_peer_pair, full_copy, short_copy, more_copy, whole_copy) = (e.peer.is_some() || e.peer_turn == Some(PeerTurn::Between), e.full.clone(), e.short.clone(), e.more, e.whole);
         self.touch(id);
-        // A quiet note goes in the live panel and is not read out; agent-to-agent lines (`e.peer.is_some()`) stay
-        // in the call queue so he hears summarized teammate exchanges while listening hands-free.
-        if kind == Kind::Fyi && self.log.iter().any(|e| e.id == id && e.peer.is_none() && e.aloud.unheard()) {
+        // A quiet note goes in the live panel and is not read out, and neither is what agents say to each other.
+        if kind == Kind::Fyi && self.log.iter().any(|e| e.id == id && e.aloud.unheard()) {
             self.set_aloud(id, Aloud::dropped(Dropped::Routine));
         }
         // A peer reply creates both the worker's own turn (`peer_turn == Between`) and the peer line (`peer.is_some()`)
@@ -444,7 +443,7 @@ impl Inner {
                     s.whole = whole_copy;
                 }
                 self.touch(&sib);
-                if self.log.iter().any(|s| s.id == sib && s.peer.is_none() && s.aloud.unheard()) {
+                if self.log.iter().any(|s| s.id == sib && s.aloud.unheard()) {
                     self.set_aloud(&sib, Aloud::dropped(Dropped::Routine));
                 }
             }

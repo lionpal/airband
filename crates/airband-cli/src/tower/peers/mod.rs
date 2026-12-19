@@ -268,11 +268,9 @@ fn line_with(inner: &mut access::Changing<'_>, id: &str, team: Option<TeamId>, w
         (Some(writer), Some(reader)) => PeerLine::said(writer, reader),
         _ => String::new(),
     };
-    // Narrate summarized agent-to-agent exchanges once (from the writer's computer, so cross-computer messages
-    // are not read twice on the same phone). Push notifications still ignore Kind::Fyi; call mode reads them aloud
-    // once shortened.
-    let aloud = if peer.writer.as_ref().is_some_and(|w| w.here) { Aloud::Waiting } else { Aloud::No };
-    inner.record(Entry { id: id.into(), from, team, kind: Some(Kind::Fyi), full: words.into(), peer: Some(peer), transfer, pictures, aloud, ..Entry::default() });
+    // What agents say to each other is in the chat for him to look at and is never read out to him: it was not
+    // said to him. (`aloud` stays at `Aloud::No`.)
+    inner.record(Entry { id: id.into(), from, team, kind: Some(Kind::Fyi), full: words.into(), peer: Some(peer), transfer, pictures, ..Entry::default() });
     inner.tell();
 }
 
