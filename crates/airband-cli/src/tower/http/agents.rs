@@ -21,6 +21,12 @@ pub(super) async fn move_here(State(app): State<Arc<App>>, Sent(ask): Sent<at::M
     done()
 }
 
+/// He handed an agent's work to a new session: refused at once when it cannot begin, and under way otherwise.
+pub(super) async fn handoff(State(app): State<Arc<App>>, Sent(ask): Sent<at::Handoff>) -> Answer<at::Handoff> {
+    crate::tower::peers::moving::hand_off_later(&app, ask).map_err(no)?;
+    done()
+}
+
 pub(super) async fn conversation_history(State(app): State<Arc<App>>, Ask(q): Ask<at::ConversationHistory>) -> Answer<at::ConversationHistory> {
     held::history::list(&app, &q.agent).await.map(Json).map_err(no)
 }

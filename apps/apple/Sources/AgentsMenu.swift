@@ -280,6 +280,14 @@ private struct AgentsList: View, Equatable {
                                 }
                                 if !agent.cannotMove.isEmpty { Text(agent.cannotMove) }
                             } label: { Label("Move to", systemImage: "arrow.right.square") }
+                            if agent.held {
+                                // the card opens over the chat, once the list has closed
+                                Button {
+                                    let (radio, id) = (model, agent.id)
+                                    closeList()
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { radio.handoffAsk = HandoffAsk(agent: id) }
+                                } label: { Label("Hand off\u{2026}", systemImage: "arrow.triangle.branch") }
+                            }
                             if agent.takeOver && !agent.beingTakenOver {
                                 Button { taking = agent } label: { Label("Take over from the terminal", systemImage: "arrow.down.to.line") }
                             }

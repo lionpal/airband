@@ -76,6 +76,8 @@ mod notice;
 mod notices;
 mod opening;
 mod search;
+mod handoff;
+pub use handoff::DeskHandoffNow;
 pub use search::{DeskFound, DeskFoundLine};
 mod opened;
 pub use opened::*;

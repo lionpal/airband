@@ -172,6 +172,13 @@ impl Radio {
         self.done::<at::Move>(ask)
     }
 
+    /// Have this computer hand one of its agents' work to a new session (`POST /v1/radio/handoff`). It answers
+    /// once it has taken the ask: what comes of it is said in the agent's chat. A computer too old to have the
+    /// route says so (not found).
+    pub(crate) fn hand_off(&self, ask: &airband_core::radio::Handoff) -> Result<(), RadioError> {
+        self.done::<at::Handoff>(ask)
+    }
+
     /// Tell the tower which coding tools he uses, the one he uses most first.
     pub(crate) fn uses_tools(&self, tools: &[String]) -> Result<(), RadioError> {
         self.done::<at::Tools>(&airband_core::radio::UsesTools { tools: tools.to_vec() })

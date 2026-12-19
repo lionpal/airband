@@ -19,6 +19,7 @@ mod back;
 mod carry;
 mod keyboard;
 pub(super) mod history;
+pub(super) mod handoff;
 pub(super) mod recorded;
 mod starting;
 #[cfg(test)]

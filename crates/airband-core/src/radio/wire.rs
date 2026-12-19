@@ -235,6 +235,9 @@ pub mod at {
         TakeOver: Post "/v1/radio/takeover", Nothing, crate::radio::TakeOver => crate::radio::TakeOverAnswer;
         GiveBack: Post "/v1/radio/giveback", Nothing, crate::radio::GiveBack => crate::radio::GivenBack;
         Move: Post "/v1/radio/move", Nothing, crate::peer::local::Move => Done;
+        /// Hand an agent's work to a new session of any tool, here or on another of his computers. Added within
+        /// `airband.radio/9`.
+        Handoff: Post "/v1/radio/handoff", Nothing, crate::radio::Handoff => Done;
         Restart: Post "/v1/radio/restart", Nothing, StopAgent => Done;
         Stop: Post "/v1/radio/stop", Nothing, StopAgent => Done;
         Unsend: Post "/v1/radio/unsend", Nothing, crate::radio::Unsend => Done;

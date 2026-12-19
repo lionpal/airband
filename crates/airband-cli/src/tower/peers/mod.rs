@@ -166,6 +166,8 @@ pub(super) struct State {
     waiting: Vec<Pending>,
     /// Offers of agents here to his other computers, by ticket ([`moving`]).
     away: HashMap<String, moving::Away>,
+    /// The agents whose work is being handed off now, by id: one handoff of each at a time (`moving::handoff`).
+    handing_off: HashSet<String>,
     rev: u64,
     /// For each other computer, the tasks there followed at once ([`peer::FOLLOWING_MOST`]).
     following: HashMap<String, Arc<tokio::sync::Semaphore>>,

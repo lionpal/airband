@@ -36,6 +36,8 @@ import AppKit
     var onlyName: String? { only.flatMap { member($0)?.agent.callsign } }
     /// The New agent card, while it is open: the team it was opened from, if any ([`askNewAgent`]).
     @Published var newAgentAsk: NewAgentAsk?
+    /// The Hand off card, while it is open: the agent whose work is handed to a new session.
+    @Published var handoffAsk: HandoffAsk?
     /// The lines he opened (true) or folded (false) himself, by id: his choice stands over how a line starts.
     @Published var chosenWhole: [String: Bool] = [:]
     /// The message a conversation between agents was opened from: it opens scrolled to that message (its turn has

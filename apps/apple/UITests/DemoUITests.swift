@@ -387,9 +387,8 @@ final class AgentMenuUITests: DemoTestCase {
         let menu = app.buttons["agent menu"]
         XCTAssert(menu.waitForExistence(timeout: 20), "the agent's chat has no menu")
         menu.tap()
-        XCTAssert(app.buttons["Move to"].waitForExistence(timeout: 5), "the menu has no Move to")
         let rename = app.buttons["Rename"]
-        XCTAssert(rename.exists, "the menu has no Rename")
+        XCTAssert(rename.waitForExistence(timeout: 5), "the menu has no Rename")
         rename.tap()
         let alert = app.alerts["Rename agent"]
         let field = alert.textFields.firstMatch
@@ -406,10 +405,6 @@ final class AgentMenuUITests: DemoTestCase {
         XCTAssertEqual(alert.textFields.firstMatch.value as? String, "invoices")
         alert.buttons["Cancel"].tap()
         XCTAssert(steady(1) { menu.label == "invoices" }, "Cancel changed the name")
-        // Move to: a new team is one of the ways
-        menu.tap()
-        app.buttons["Move to"].tap()
-        XCTAssert(app.buttons["New team"].waitForExistence(timeout: 5), "Move to offers no new team")
     }
 }
 

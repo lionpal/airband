@@ -107,7 +107,56 @@ impl Recorded {
         ))
     }
 
+    /// The newest turns that fit in `most` bytes of text: what goes to another computer in one call.
+    pub(in crate::tower) fn newest(mut self, most: usize) -> Self {
+        let mut bytes = 0;
+        let keep = self.turns.iter().rev().take_while(|t| { bytes += t.text.len(); bytes <= most }).count();
+        self.turns.drain(..self.turns.len() - keep);
+        self
+    }
+
+    /// What he said in it, each message exactly as he wrote it, oldest first: at most `most` bytes, the newest
+    /// kept, and the first one with them when it fits (what he first asked for is what the work is).
+    pub(in crate::tower) fn his_words(&self, most: usize) -> Vec<String> {
+        let his: Vec<&String> = self.turns.iter().filter(|t| t.user && !t.text.trim().is_empty()).map(|t| &t.text).collect();
+        let Some((first, rest)) = his.split_first() else { return Vec::new() };
+        let mut left = most.saturating_sub(first.len());
+        let mut kept: Vec<String> = rest.iter().rev().take_while(|t| { let fits = t.len() <= left; left = left.saturating_sub(t.len()); fits }).map(|t| (*t).clone()).collect();
+        kept.reverse();
+        if first.len() <= most {
+            kept.insert(0, (*first).clone());
+        }
+        kept
+    }
+
+    /// Nothing was said in it.
+    pub(in crate::tower) fn is_empty(&self) -> bool {
+        self.turns.is_empty()
+    }
+
     pub(super) fn delivered(&mut self) {
         self.pending = false;
+    }
+}
+
+#[cfg(test)]
+mod his_words {
+    use super::*;
+
+    fn turn(user: bool, text: &str) -> Turn {
+        Turn { id: String::new(), user, text: text.into() }
+    }
+
+    #[test]
+    fn what_he_said_is_kept_as_written_in_order_and_what_the_agent_said_is_left_out() {
+        let r = Recorded { turns: vec![turn(true, "Fix the  login page."), turn(false, "Done."), turn(true, " "), turn(true, "now the footer, in blue")], pending: false };
+        assert_eq!(r.his_words(1000), vec!["Fix the  login page.".to_string(), "now the footer, in blue".to_string()]);
+    }
+
+    #[test]
+    fn past_the_limit_the_first_and_the_newest_are_the_ones_kept() {
+        let r = Recorded { turns: vec![turn(true, "first ask"), turn(true, "a middle one that is long"), turn(true, "newest")], pending: false };
+        assert_eq!(r.his_words(16), vec!["first ask".to_string(), "newest".to_string()]);
+        assert!(Recorded { turns: Vec::new(), pending: false }.his_words(16).is_empty());
     }
 }

@@ -33,6 +33,12 @@ pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) ->
             Err(_) => Ended::Refused { why: Refused::NoTicket },
         };
         serde_json::to_value(ended)
+    } else if is(<at::Handoff as Endpoint>::METHOD, <at::Handoff as Endpoint>::PATH) {
+        let arrived = match serde_json::from_value::<airband_core::peer::moving::Arriving>(body) {
+            Ok(arriving) => handoff::arrive(app, pair, arriving).await,
+            Err(_) => airband_core::peer::moving::Arrived::NotHere { why: "It came in a way this computer can't read. Update airband on both.".into() },
+        };
+        serde_json::to_value(arrived)
     } else {
         return None;
     };

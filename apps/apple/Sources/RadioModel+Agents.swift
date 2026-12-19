@@ -814,4 +814,6 @@ extension RadioModel {
 struct NewAgentAsk: Identifiable {
     let id = UUID()
     let room: String?
+    /// It is Agent Builder's card (New agent), not New chat's.
+    var helper = false
 }

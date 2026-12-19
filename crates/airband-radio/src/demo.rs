@@ -470,6 +470,18 @@ impl DemoTower {
         })
     }
 
+    /// He handed an agent's work off: the demo computer says so in the agent's chat, as a computer does first,
+    /// and starts nothing.
+    fn hand_off(&self, ask: &airband_core::radio::Handoff) -> Result<Done, Refusal> {
+        let a = self.script.agents.iter().find(|a| a.id.as_str() == ask.agent).ok_or(Refusal::told(rules::GONE))?;
+        let to = ask.tool.clone().unwrap_or_else(|| HARNESS.into());
+        let text = if ask.note { format!("Handing off to {to}: asked for a note first.") } else { format!("Handing off to {to}.") };
+        self.change(|c| {
+            let n = c.lines.len();
+            c.add(said(a, format!("handoff-{n}"), now_ms(), text));
+        })
+    }
+
     /// He gave an agent a name of its own: refused when another agent here has it, as a computer refuses it.
     fn rename(&self, agent: &str, to: &str) -> Result<airband_core::radio::AgentRenamed, Refusal> {
         let a = self.script.agents.iter().find(|a| a.id.as_str() == agent).ok_or(Refusal::told(rules::GONE))?;
@@ -632,6 +644,7 @@ impl Transport for DemoTower {
             .or_else(|| on::<at::Seen>(&asked, |_, seen| self.change(|c| c.seen(&seen.ids.iter().map(|i| i.to_string()).collect::<Vec<_>>()))))
             .or_else(|| on::<at::Dismiss>(&asked, |_, gone| self.dismiss(&gone.message)))
             .or_else(|| on::<at::Stop>(&asked, |_, stop| self.stop(&stop.agent)))
+            .or_else(|| on::<at::Handoff>(&asked, |_, ask| self.hand_off(&ask)))
             .or_else(|| on::<at::RenameAgent>(&asked, |_, to| self.rename(to.agent.as_str(), &to.to)))
             .or_else(|| on::<at::RenameTeam>(&asked, |_, to| self.rename_team(&to.team, &to.to)))
             .or_else(|| on::<at::RecolourTeam>(&asked, |_, to| {

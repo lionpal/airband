@@ -233,6 +233,33 @@ pub struct ProjectMade {
     pub effect: Option<Box<super::Effect>>,
 }
 
+/// `POST handoff`: hand an agent's work to a new session, on this computer or another of his, of any coding
+/// tool, account and settings. With `note`, the agent is first asked to save its work and write a note for the
+/// one that takes over, and the new session starts from that note alone: a fresh context. Without (an agent
+/// that is out of usage cannot write one), the new session is given the conversation as the tower recorded it.
+/// The old session is ended and put away once the new one has started; an agent defined in memory runs in the
+/// new one from then on, and its file says the new tool, settings and computer. `Done` once it is under way:
+/// what comes of it is said in the chat. A [`wire::Refusal`] when it cannot begin.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Handoff {
+    pub agent: String,
+    /// The computer it goes to, as this one calls it; none, it stays on this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computer: Option<String>,
+    /// The coding tool of the new session; none, the tool it runs in now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    /// The account of that tool to start it as; none, the one in use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// What he chose for the new session, by each setting's id in its tool's row.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub settings: std::collections::BTreeMap<String, Option<String>>,
+    /// Ask the agent for a note first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub note: bool,
+}
+
 /// `POST takeover`: have the tower take over an agent he started in a terminal of his own. That terminal's
 /// session is ended and the same conversation carried on in a process the tower holds, so his words reach it
 /// as his own. The answer is a [`crate::radio::TakeOverAnswer`] once it is under way, or a [`wire::Refusal`].

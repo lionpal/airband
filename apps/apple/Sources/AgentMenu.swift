@@ -96,6 +96,10 @@ struct AgentMenuButton<Look: View>: View {
                     Button(role: .destructive) { model.remove([menu.agent]) } label: { Label("Remove", systemImage: "trash") }
                 }
             }
+            // its work to a new session: another tool, other settings, another computer, or a fresh context
+            if model.member(menu.agent)?.agent.held == true {
+                Button { model.handoffAsk = HandoffAsk(agent: menu.agent) } label: { Label("Hand off\u{2026}", systemImage: "arrow.triangle.branch") }
+            }
             EndSessionButton(id: menu.agent, name: callsign, choice: $ending)
         } label: {
             look()

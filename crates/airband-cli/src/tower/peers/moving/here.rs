@@ -169,7 +169,7 @@ pub(super) async fn ask_for(app: &Arc<App>, peer: &config::Peer, ask: &Move) -> 
 
 /// One call on a move's route to the other computer, its answer's body. A computer whose airband has no such
 /// route (an older one) refuses it as it refuses every route it does not answer.
-async fn call_on<E: Endpoint>(app: &Arc<App>, peer: &config::Peer, body: &E::Body) -> Result<Value, String>
+pub(super) async fn call_on<E: Endpoint>(app: &Arc<App>, peer: &config::Peer, body: &E::Body) -> Result<Value, String>
 where
     E::Body: serde::Serialize,
 {
@@ -186,7 +186,7 @@ where
 }
 
 /// Every file of the offer, each part by part and checked whole against what was offered.
-async fn pull_all(app: &Arc<App>, peer: &config::Peer, o: &Offered) -> Result<Vec<(String, Vec<u8>)>, String> {
+pub(super) async fn pull_all(app: &Arc<App>, peer: &config::Peer, o: &Offered) -> Result<Vec<(String, Vec<u8>)>, String> {
     let all: Vec<&moving::Packed> = o.files.iter().chain(o.workspace.as_ref().and_then(|w| w.bundle.as_ref())).collect();
     let mut got = Vec::with_capacity(all.len());
     for p in all {
@@ -230,7 +230,7 @@ async fn let_go(app: &Arc<App>, peer: &config::Peer, ticket: &str, why: &str) {
 /// by its project's key, the same on every computer of his ([`airband_core::routing::TeamKey`]): a team's
 /// folder, or a folder his tools have worked in. With no copy here, a project with a remote is cloned, as a new
 /// project he names is. The top folder of the copy, when it is a git project.
-async fn folder_for(app: &Arc<App>, o: &Offered, into: Option<&str>, from: &str) -> Result<PathBuf, String> {
+pub(super) async fn folder_for(app: &Arc<App>, o: &Offered, into: Option<&str>, from: &str) -> Result<PathBuf, String> {
     if let Some(into) = into {
         let at = PathBuf::from(into);
         if !app.read().disk.exists(into) {

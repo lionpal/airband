@@ -162,6 +162,14 @@ chat there say so, and an unlinked computer refused at once; the core's test off
 only while his computers may talk to each other. The phone's menu and question (`AgentsMenu.swift`) were written
 on Windows and not built there. Not yet run: a move between two real computers through the relay.
 
+Hand off (`POST /v1/radio/handoff`, `tools/e2e-handoff.py`, with stand-in coding tools): an agent's work goes to
+a new session of another tool or the same one, with a note (the new session is told what he said word for word,
+then the note, and nothing else of the conversation) or without (it is given the conversation); the new session
+takes the old one's name and the old one is archived; an agent kept in memory has its file changed to the new
+tool and its settings and needs no new Allow; and to a second tower through a relay, the uncommitted work arrives
+in the project's folder there. The phone's card (`Handoff.swift`) is driven in the demo by `HandoffUITests`. Not
+yet run: a handoff between two real computers, or with real coding tools writing the note.
+
 ## The relay
 
 Live at `https://relay.airband.dev`: one small server in us-west-2 that keeps its channels, kept messages and

@@ -37,8 +37,57 @@ pub mod at {
         Part: Post "/v1/peer/move/part", Nothing, super::PartAsk => super::PartAnswer;
         /// The session is carried on there, or the offer let go.
         End: Post "/v1/peer/move/end", Nothing, super::EndAsk => super::Ended;
+        /// An agent's work handed off from the computer calling: carried on here in a new session.
+        Handoff: Post "/v1/peer/handoff", Nothing, super::Arriving => super::Arrived;
     }
     use crate::wire::Nothing;
+}
+
+/// The most of a conversation's text that goes with a handoff to another computer: its newest turns. One call
+/// carries it, and a call fits in a relay message.
+pub const CONVERSATION_MOST: usize = 64 * 1024;
+
+/// `POST /v1/peer/handoff`: an agent of the calling computer is handed off to a new session here, of the tool,
+/// account and settings he chose. Unlike a move, the session itself does not come: the new one is any tool's,
+/// and starts from the old one's note (or, when it could write none, the conversation as the tower recorded
+/// it). Added after `move`: a computer whose airband is older has no such route and refuses it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Arriving {
+    /// Where it worked and which project that is, as an offer of a move says it, with its work when that
+    /// comes: `files` is empty and `session` names nothing here. The work's bundle is pulled by `ticket`.
+    pub offered: Offered,
+    /// The coding tool to start; none, his usual one here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    /// The account of that tool to start it as; none, the one in use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// What he chose for it in place of his defaults here, by each setting's id.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub settings: std::collections::BTreeMap<String, Option<String>>,
+    /// What he said to the old session, each message exactly as he wrote it, oldest first: given to the new one
+    /// beside the note.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub said: Vec<String>,
+    /// What the old session wrote for the one that takes over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// The conversation so far, as the calling tower recorded it, when there is no note: opaque to the wire.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<serde_json::Value>,
+    /// The agent in memory it is, by name, when it is one: it runs in the new session from now on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defined: Option<String>,
+}
+
+/// What came of a handoff to this computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum Arrived {
+    /// It carries on here: the new session's id, what it is called, and the folder it works in.
+    Here { agent: String, callsign: String, folder: String },
+    /// It did not: why, in words for him. The old session is as it was.
+    NotHere { why: String },
 }
 
 /// `POST /v1/peer/move`: which agent, and whether the work in its folder goes too.

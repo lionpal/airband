@@ -203,7 +203,8 @@ struct FeedView: View {
         // that ended after the first run closed, the new device come to an invitation he left to send): a sheet of
         // its own until it is over
         .joinSheet(free: !onboarding && !showSetup && !showScan)
-        .sheet(item: $model.newAgentAsk) { ask in NewAgentSheet(room: ask.room).joinSheet().environmentObject(model).windowButtons() }
+        .sheet(item: $model.newAgentAsk) { ask in NewAgentSheet(room: ask.room, helper: ask.helper).joinSheet().environmentObject(model).windowButtons() }
+        .sheet(item: $model.handoffAsk) { ask in HandoffSheet(agent: ask.agent).joinSheet().environmentObject(model).windowButtons() }
         .conversationSheet(model)
         #if os(macOS)
         // the menus' New Agent and Settings, while this window is in front (Mac/MacApp.swift)
@@ -484,7 +485,8 @@ struct FeedView: View {
             // `-airband.devProse YES` opens a message with every kind of formatting in it
             if Dev.flag("devProse") { showProse = true }
             // `-airband.devNewAgent YES` opens the card that starts a new agent, for a screenshot
-            if Dev.text("devNewAgent") != nil { model.askNewAgent(in: model.room) }
+            // `-airband.devNewAgent builder` opens Agent Builder's card (New agent) instead
+            if Dev.text("devNewAgent") == "builder" { model.newAgentAsk = NewAgentAsk(room: nil, helper: true) } else if Dev.text("devNewAgent") != nil { model.askNewAgent(in: model.room) }
             // `-airband.devLive YES` slides up the live panel a moment after launch (`devLiveFlood` fills it)
             if Dev.flag("devLive") || Dev.flag("devLiveFlood") { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { showLive(true) } }
         }
@@ -517,7 +519,9 @@ struct FeedView: View {
         .onChange(of: model.online) { _, online in
             if online, Dev.text("devNewAgent") != nil {
                 model.newAgentAsk = nil
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { model.askNewAgent(in: model.room) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                    if Dev.text("devNewAgent") == "builder" { model.newAgentAsk = NewAgentAsk(room: nil, helper: true) } else { model.askNewAgent(in: model.room) }
+                }
             }
         }
         .sheet(isPresented: $showProse) { ProseSample() }

@@ -465,6 +465,21 @@ impl Inner {
         s.numbered_at = to.numbered().then(now_ms);
         s.callsign = to;
     }
+    /// A new session takes over the name of the one whose work it carries on, and that one is called what the new
+    /// one was: he goes on speaking to the agent by the name he knows. A name he gave it goes with it.
+    pub(super) fn takes_name(&mut self, new: &str, old: &str) {
+        let (Some(was_new), Some(was_old)) = (self.find(new).map(|s| s.callsign.clone()), self.find(old).map(|s| s.callsign.clone())) else { return };
+        let when = self.find(old).and_then(|s| s.numbered_at);
+        self.rename(old, was_new);
+        self.rename(new, was_old);
+        // its number is from when the old one was first given it
+        if let (Some(at), Some(s)) = (when, self.session(new)) {
+            s.numbered_at = Some(at);
+        }
+        if let Some(given) = self.given.remove(&AgentId::new(old)) {
+            self.given.insert(AgentId::new(new), given);
+        }
+    }
     /// An agent carried on in a new process keeps the name it had, when nobody has taken it meanwhile. Renamed
     /// the way every rename is.
     pub(super) fn keep_name(&mut self, id: &str, name: Callsign) -> bool {

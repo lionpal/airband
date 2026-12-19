@@ -231,6 +231,61 @@ pub(in crate::tower) async fn bind(app: &Arc<App>, name: &str, agent: &str) {
     app.db(move |store| drop(store.conn().execute("insert or replace into bound (name, agent) values (?1, ?2)", params![name, agent]))).await;
 }
 
+/// An agent defined in memory was handed off to a new session: it runs in that one from now on, and its file
+/// says the tool and settings it now runs with (and the computer, when it came here from another), so its next
+/// run starts the same way. He asked for this himself, so the changed file is allowed as he allowed the last.
+/// Err is words for him: the session carries the work on all the same.
+pub(in crate::tower) async fn runs_in(app: &Arc<App>, name: &str, agent: &str, tool: Option<&str>, settings: &BTreeMap<String, Option<String>>, home: Option<&str>) -> Result<(), String> {
+    let name = name.trim();
+    let listed = app.engine.with(|k| k.listed.iter().find(|a| a.name == name).cloned()).ok_or_else(|| format!("there's no agent called {name} in memory on this computer"))?;
+    let file = app.engine.dir().join(&listed.path);
+    let body = airband_io::files::read_text(&file).map_err(|e| e.to_string())?.ok_or_else(|| format!("{} is not in memory on this computer", listed.path))?;
+    let (head, _) = read(&body)?;
+    let changed_body = handed_off_as(&body, tool, settings, home)?;
+    if changed_body != body {
+        airband_io::files::write_atomic(&file, changed_body.as_bytes()).map_err(|e| format!("its file could not be saved: {}", airband_core::prose::clip(&e.to_string(), 80)))?;
+        let allowed = Allowed { path: listed.path.clone(), digest: memory::digest(&changed_body), at: now_secs(), by: format!("{}, handed off by the user", config::station(&app.cfg())) };
+        app.db(move |store| sync::keep_allowed(store, &allowed, false)).await;
+        sync::share_later(app);
+    }
+    bind(app, &bound_key(name, head.session.as_deref()), agent).await;
+    changed(app);
+    Ok(())
+}
+
+/// An agent's file with its tool, settings and computer set as a handoff left them, and the rest exactly as
+/// written. A change of tool lets go of the settings written for the old one: they are that tool's own.
+pub(in crate::tower) fn handed_off_as(body: &str, tool: Option<&str>, settings: &BTreeMap<String, Option<String>>, home: Option<&str>) -> Result<String, String> {
+    let (head, charter) = airband_core::engine::split_agent_file(body)?;
+    let mut doc: toml_edit::DocumentMut = head.parse().map_err(|e: toml_edit::TomlError| format!("its settings could not be read: {}", airband_core::prose::clip(e.to_string().lines().next().unwrap_or_default(), 80)))?;
+    let was = doc.get("harness").and_then(|h| h.as_str()).map(String::from).unwrap_or_else(|| usual_harness().to_string());
+    if let Some(tool) = tool.filter(|t| *t != was) {
+        doc["harness"] = toml_edit::value(tool);
+        doc.remove("settings");
+    }
+    for (id, value) in settings {
+        match value {
+            Some(value) => doc["settings"][id.as_str()] = toml_edit::value(value.as_str()),
+            None => {
+                if let Some(table) = doc.get_mut("settings").and_then(|s| s.as_table_like_mut()) {
+                    table.remove(id);
+                }
+            }
+        }
+    }
+    if doc.get("settings").and_then(|s| s.as_table_like()).is_some_and(|t| t.is_empty()) {
+        doc.remove("settings");
+    }
+    if let Some(home) = home {
+        doc["home"] = toml_edit::value(home);
+    }
+    let mut head = doc.to_string();
+    if !head.ends_with('\n') {
+        head.push('\n');
+    }
+    Ok(format!("+++\n{head}+++\n{charter}"))
+}
+
 /// Under which key the session an agent runs in is kept: its name, for the session the engine keeps for it
 /// (`keep`); its name and the session its file names, for one it names. So a file that comes to name another
 /// session never reaches one it ran in before.
@@ -671,4 +726,34 @@ fn ask(app: &Arc<App>, doc: &airband_core::engine::Doc, head: &AgentHead, list: 
 #[cfg(test)]
 pub(in crate::tower) fn holds_for_test(app: &App, name: &str, list: &[String], now: u64) -> bool {
     holds(app, name, list, &config::station(&app.cfg()), now, false).0
+}
+
+#[cfg(test)]
+mod handed_off {
+    use super::*;
+
+    const FILE: &str = "+++\n# what it is for\ntitle = \"Inbox\"\nharness = \"first-tool\"\nsession = \"keep\"\n\n[settings]\nmodel = \"big\"\neffort = \"high\"\n+++\nRead the inbox.\n\nAnswer what is urgent.\n";
+
+    fn chose(pairs: &[(&str, Option<&str>)]) -> BTreeMap<String, Option<String>> {
+        pairs.iter().map(|(id, value)| (id.to_string(), value.map(String::from))).collect()
+    }
+
+    #[test]
+    fn another_tool_is_written_and_the_old_tools_settings_are_let_go() {
+        let now = handed_off_as(FILE, Some("second-tool"), &chose(&[("model", Some("small"))]), None).unwrap();
+        assert!(now.contains("harness = \"second-tool\""), "{now}");
+        assert!(now.contains("model = \"small\"") && !now.contains("effort") && !now.contains("big"), "{now}");
+        // the rest is as he wrote it: his comment, the other keys, and the charter
+        assert!(now.contains("# what it is for\ntitle = \"Inbox\"") && now.contains("session = \"keep\""), "{now}");
+        assert!(now.ends_with("+++\nRead the inbox.\n\nAnswer what is urgent.\n"), "{now}");
+    }
+
+    #[test]
+    fn the_same_tool_keeps_its_settings_but_for_what_he_chose() {
+        let now = handed_off_as(FILE, Some("first-tool"), &chose(&[("effort", Some("low")), ("model", None)]), Some("far")).unwrap();
+        assert!(now.contains("harness = \"first-tool\"") && now.contains("effort = \"low\"") && !now.contains("model"), "{now}");
+        assert!(now.contains("home = \"far\""), "{now}");
+        // nothing chosen and nowhere else: the file is the same
+        assert_eq!(handed_off_as(FILE, None, &BTreeMap::new(), None).unwrap(), FILE);
+    }
 }
