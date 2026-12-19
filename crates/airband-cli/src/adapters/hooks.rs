@@ -181,7 +181,7 @@ impl File {
     /// Every airband since 0.7.0 has written it; a hook from before it is not known again, and is taken out by
     /// hand. What ran it is not looked at, so one written for PowerShell (`& '<program>' hook …` with
     /// `"shell": "powershell"`) is ours too, and is replaced when ours are put in again.
-    fn is_ours(&self, hook: &Value) -> bool {
+    pub(super) fn is_ours(&self, hook: &Value) -> bool {
         hook["command"].as_str().is_some_and(|command| command.trim_end().ends_with(&format!(" {}", self.args().join(" "))))
             || hook["args"].as_array().is_some_and(|args| args.iter().map(Value::as_str).eq(self.args().map(Some)))
     }

@@ -23,6 +23,7 @@ mod keys;
 pub(crate) use keys::Row;
 mod commands;
 mod async_questions;
+mod held_hooks;
 mod access;
 mod history;
 use crate::adapters::Still;
@@ -762,7 +763,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     ran: Some(ran),
     access: Some(&access::ACCESS),
     commands: Some(commands::commands),
-    acp: Some(&crate::adapters::Acp { login_at_start: true, failure_in_text: Some(failure_in_text), recover: Some(held_update), leave: None, record: None, form_question: Some(form_question) }),
+    acp: Some(&crate::adapters::Acp { prepare: Some(held_hooks::prepare), login_at_start: true, failure_in_text: Some(failure_in_text), recover: Some(held_update), leave: None, record: None, form_question: Some(form_question) }),
     mcp: Some(|| Some(home()).filter(|h| h.is_dir())),
     advice: None,
     row: <Row as airband_core::catalog::Key>::NAMES,
