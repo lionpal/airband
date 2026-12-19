@@ -146,6 +146,33 @@ fn joined<S: AsRef<str>>(names: &[S], word: &str) -> String {
     }
 }
 
+/// How many of each agent's own newest lines a chat keeps whatever else is said: what an agent told him, and
+/// what he told it. Without it a few busy agents push a quiet one's last words out of a chat kept to a total.
+pub const EACH_KEEPS: usize = 40;
+
+/// Trims a chat kept oldest first: a line stays when it is among the newest `total` of them all, or among the
+/// newest `each` of one of the agents it belongs to (`of` names them: who said it, or whom he said it to).
+/// Every computer that keeps a chat, and the phone, trim by this one rule.
+pub fn keep_chat<T, A: std::hash::Hash + Eq>(lines: &mut Vec<T>, total: usize, each: usize, of: impl Fn(&T) -> Vec<A>) {
+    if lines.len() <= total {
+        return;
+    }
+    let old = lines.len() - total;
+    let mut kept: std::collections::HashMap<A, usize> = std::collections::HashMap::new();
+    let mut stays = vec![true; lines.len()];
+    for (at, line) in lines.iter().enumerate().rev() {
+        let mut own = false;
+        for agent in of(line) {
+            let n = kept.entry(agent).or_insert(0);
+            own |= *n < each;
+            *n += 1;
+        }
+        stays[at] = at >= old || own;
+    }
+    let mut stays = stays.into_iter();
+    lines.retain(|_| stays.next().unwrap_or(true));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,5 +215,31 @@ mod tests {
         assert_eq!(stops(false, true, true), Err(CannotStop::NotRunHere));
         assert_eq!(stops(true, false, true), Err(CannotStop::NoWayToStop));
         assert_eq!(stops(true, true, false), Err(CannotStop::NotWorking));
+    }
+
+    #[test]
+    fn a_quiet_agents_last_lines_stay_when_busy_ones_fill_the_chat() {
+        // (number, agents): the quiet agent spoke first, then two busy ones said much more than the chat keeps
+        let mut lines: Vec<(u32, Vec<&str>)> = (0..4).map(|n| (n, vec!["quiet"])).collect();
+        lines.extend((4..40).map(|n| (n, vec![if n % 2 == 0 { "busy" } else { "busier" }])));
+        keep_chat(&mut lines, 10, 3, |l| l.1.clone());
+        let numbers: Vec<u32> = lines.iter().map(|l| l.0).collect();
+        // the quiet one's newest three, the busy ones' newest three each (inside the newest ten anyway), in order
+        assert_eq!(numbers, [1, 2, 3, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39]);
+    }
+
+    #[test]
+    fn a_chat_within_its_total_and_lines_of_no_agent_are_trimmed_as_before() {
+        let mut few: Vec<(u32, Vec<&str>)> = (0..5).map(|n| (n, vec!["a"])).collect();
+        keep_chat(&mut few, 10, 1, |l| l.1.clone());
+        assert_eq!(few.len(), 5);
+        // lines that belong to no agent (a note of the computer's) only stay by being among the newest
+        let mut notes: Vec<(u32, Vec<&str>)> = (0..20).map(|n| (n, vec![])).collect();
+        keep_chat(&mut notes, 6, 3, |l| l.1.clone());
+        assert_eq!(notes.iter().map(|l| l.0).collect::<Vec<_>>(), [14, 15, 16, 17, 18, 19]);
+        // his words to two agents count for both
+        let mut both: Vec<(u32, Vec<&str>)> = vec![(0, vec!["a", "b"]), (1, vec!["c"]), (2, vec!["c"]), (3, vec!["c"])];
+        keep_chat(&mut both, 2, 1, |l| l.1.clone());
+        assert_eq!(both.iter().map(|l| l.0).collect::<Vec<_>>(), [0, 2, 3]);
     }
 }

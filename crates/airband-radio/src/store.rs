@@ -20,6 +20,15 @@ pub(crate) const HANDED_FOR_MS: u64 = 5 * 60 * 1000;
 /// How many chat messages are kept on the device, to show at once when the app opens with no connection.
 pub(crate) const HISTORY_KEEP: usize = 300;
 
+/// The chat kept on the device, oldest first, trimmed to its newest messages with each agent's own newest among
+/// them ([`airband_core::radio::rules::keep_chat`]): an agent's chat he opens has its last words in it however
+/// much the others said since.
+pub(crate) fn trim(history: &mut Vec<airband_core::radio::Message>) {
+    airband_core::radio::rules::keep_chat(history, HISTORY_KEEP, airband_core::radio::rules::EACH_KEEPS, |m| {
+        m.agent.iter().map(|a| a.as_str().to_string()).chain(m.to_agents.iter().cloned()).collect::<Vec<String>>()
+    });
+}
+
 /// A fetched picture is kept on the device this long.
 const PICTURES_KEEP: Duration = Duration::from_secs(14 * 24 * 3600);
 /// A video is kept on the device as long as a picture, and the videos kept come to this much at most: past it,
@@ -78,8 +87,7 @@ impl crate::kept::Rejoin for Saved {
             }
         }
         self.history.sort_by_key(|m| m.seq);
-        let extra = self.history.len().saturating_sub(HISTORY_KEEP);
-        self.history.drain(..extra);
+        crate::store::trim(&mut self.history);
         if since.after > 0 || since.rev > 0 {
             (self.after, self.rev) = (since.after, since.rev);
         }
@@ -243,6 +251,20 @@ impl Store {
 mod tests {
     use super::*;
     use crate::kept::Rejoin;
+
+    #[test]
+    fn a_quiet_agents_last_lines_stay_on_the_phone_when_others_fill_the_chat() {
+        let line = |seq: u64, agent: Option<&str>, to: &[&str]| -> airband_core::radio::Message {
+            serde_json::from_value(serde_json::json!({ "seq": seq, "id": format!("m{seq}"), "at": seq, "from": "a", "group": "g", "text": "t", "agent": agent, "to_agents": to })).unwrap()
+        };
+        // a quiet agent said two things and he answered it; then a busy one said more than the phone keeps in all
+        let mut history = vec![line(1, Some("quiet"), &[]), line(2, Some("quiet"), &[]), line(3, None, &["quiet"])];
+        history.extend((4..=(HISTORY_KEEP as u64 + 100)).map(|seq| line(seq, Some("busy"), &[])));
+        trim(&mut history);
+        let kept: Vec<u64> = history.iter().map(|m| m.seq).collect();
+        assert_eq!(&kept[..4], [1, 2, 3, 101], "the quiet agent's lines, then the newest of everyone");
+        assert_eq!(kept.len(), 3 + HISTORY_KEEP);
+    }
 
     #[test]
     fn what_he_said_while_the_file_could_not_be_read_still_goes_once_it_reads() {

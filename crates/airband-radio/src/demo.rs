@@ -272,7 +272,9 @@ impl DemoTower {
         let chat = self.chat.lock().unwrap();
         let nothing_new = |c: &mut Chat| !c.left && ask.since.is_some_and(|since| c.rev == since) && ask.roster == Some(c.rev);
         let (chat, _) = self.moved.wait_timeout_while(chat, ask.wait_for(), nothing_new).unwrap();
-        let messages = chat.lines.iter().filter(|m| ask.since.map_or(m.seq > ask.after, |since| m.rev > since)).cloned().collect();
+        // one agent's lines when only its are asked for: what it said, and what he said to it
+        let of = |m: &&airband_core::radio::Message| ask.agent.as_ref().is_none_or(|a| m.agent.as_ref() == Some(a) || m.to_agents.iter().any(|to| to == a.as_str()));
+        let messages = chat.lines.iter().filter(|m| ask.since.map_or(m.seq > ask.after, |since| m.rev > since)).filter(of).cloned().collect();
         Feed {
             schema: airband_core::schema::Schema::newest(),
             rev: chat.rev,

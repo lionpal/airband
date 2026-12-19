@@ -166,6 +166,28 @@ impl Desk {
         self.shared.host.changed();
     }
 
+    /// The agent he now looks at has its newest lines asked of its computer ([`Radio::catch_up`]), so its chat
+    /// holds its last words even when the others have said far more since than the phone keeps of them all.
+    fn fetch_agents_lines(&self) {
+        let (id, radio) = {
+            let state = self.shared.state.lock().unwrap();
+            let Some(id) = state.focus.agent.clone() else { return };
+            let Some(computer) = state.with_agent(&id).filter(|c| c.online) else { return };
+            (id, computer.radio.clone())
+        };
+        let shared = self.shared.clone();
+        std::thread::spawn(move || {
+            if radio.catch_up(&id).unwrap_or(false) {
+                let mut state = shared.state.lock().unwrap();
+                if let Some(computer) = state.computers.iter_mut().find(|c| Arc::ptr_eq(&c.radio, &radio)) {
+                    computer.messages = radio.history();
+                }
+                drop(state);
+                shared.host.changed();
+            }
+        });
+    }
+
     /// Look at one team (its room id), one agent (its id), or with neither, everyone. Whatever he was looking at
     /// before is let go, and a turn he is in the middle of goes to the agent he looks at now, when he looks at
     /// one (back to everyone's, it goes where it went). The next [`Desk::view`] shows it.
@@ -197,6 +219,7 @@ impl Desk {
             self.shared.aim_turn_here();
         }
         super::agent_menu::due(&self.shared);
+        self.fetch_agents_lines();
         self.shared.host.changed();
     }
 

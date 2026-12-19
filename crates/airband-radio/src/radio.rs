@@ -517,6 +517,34 @@ impl Radio {
         self.store.saved.lock().unwrap().rev
     }
 
+    /// One agent's newest lines, asked of its computer and kept with the rest of the chat: what he opens an
+    /// agent's chat to read, when the others have said so much since that the phone no longer had them. True when
+    /// there was a line the phone did not have. Blocks: call it off the main thread.
+    pub(crate) fn catch_up(&self, agent: &str) -> Result<bool, RadioError> {
+        let log = self.store.saved.lock().unwrap().log.clone();
+        let ask = wire::FeedQuery { agent: Some(airband_core::ids::AgentId::new(agent)), limit: Some(airband_core::radio::rules::EACH_KEEPS as u32), ..Default::default() };
+        let feed = self.link.call::<at::Feed>(None, &ask, &Nothing {})?;
+        // another chat than the one kept here (its computer's was made again): the next round starts over
+        if other_log(&log, &feed.log) {
+            return Ok(false);
+        }
+        Ok(self.store.change(|s| {
+            let mut new = false;
+            for m in &feed.messages {
+                match s.history.iter_mut().find(|h| h.id == m.id) {
+                    Some(have) => *have = m.clone(),
+                    None => {
+                        s.history.push(m.clone());
+                        new = true;
+                    }
+                }
+            }
+            s.history.sort_by_key(|m| m.seq);
+            crate::store::trim(&mut s.history);
+            new
+        }))
+    }
+
     /// The recent chat as last seen, from the device: there at once, with or without a connection.
     pub(crate) fn history(&self) -> Vec<ChatMessage> {
         self.store.saved.lock().unwrap().history.iter().cloned().map(chat).collect()
@@ -582,8 +610,7 @@ impl Radio {
                 }
             }
             s.history.sort_by_key(|m| m.seq);
-            let extra = s.history.len().saturating_sub(HISTORY_KEEP);
-            s.history.drain(..extra);
+            crate::store::trim(&mut s.history);
             // the tower forgot lines it had given (kept only in memory, then restarted) and gave their numbers
             // to new ones: what is kept here is no longer its chat. Start over from what it has now, so lines it
             // no longer has are not shown for ever, after everything else

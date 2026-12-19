@@ -145,6 +145,11 @@ pub(super) enum Held {
     TurnedAway,
 }
 impl Entry {
+    /// The agents whose chat this line is in: who said it, and whom he said it to ([`Inner::in_view`]).
+    pub(super) fn agents(&self) -> Vec<String> {
+        self.agent.iter().chain(&self.to_agents).cloned().collect()
+    }
+
     pub(super) fn exchange(&self) -> Option<PeerTurn> {
         if self.peer.is_some() { Some(PeerTurn::Between) } else { self.peer_turn }
     }
@@ -357,10 +362,13 @@ impl Inner {
         }
         let place = self.log.partition_point(|have| have.at <= e.at);
         self.log.insert(place, e);
-        if self.log.len() > LOG_KEEP {
-            let extra = self.log.len() - LOG_KEEP;
-            self.log.drain(..extra);
-        }
+        self.trim_log();
+    }
+    /// The log is kept to its newest lines, and each agent's own newest stay with them
+    /// ([`airband_core::radio::rules::keep_chat`]): a chat he opens has its last words in it however much the
+    /// others said since.
+    pub(super) fn trim_log(&mut self) {
+        airband_core::radio::rules::keep_chat(&mut self.log, LOG_KEEP, airband_core::radio::rules::EACH_KEEPS, Entry::agents);
     }
     /// A logged line changed: every radio should see it again, and it should be written.
     pub(super) fn touch(&mut self, id: &str) {

@@ -152,7 +152,18 @@ const MESSAGE_COLUMNS: [(&str, &str, Written); 30] = [
 static CREATE_MESSAGES: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("create table if not exists messages ({})", MESSAGE_COLUMNS.map(|(name, decl, _)| format!("{name} {decl}")).join(", ")));
 
 /// The newest messages first, every column by its name.
-static SELECT_MESSAGES: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("select {} from messages order by seq desc limit ?1", MESSAGE_COLUMNS.map(|(name, ..)| name).join(", ")));
+/// The newest `?1` messages, and with them the newest `?2` of each agent (what it said, and what he said to it),
+/// newest first: what [`airband_core::radio::rules::keep_chat`] keeps of the whole table.
+static SELECT_MESSAGES: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "with own as (select seq, agent as a from messages where agent is not null \
+         union all select m.seq, j.value from messages m, json_each(m.to_agents) j where json_valid(m.to_agents)), \
+         ranked as (select seq, row_number() over (partition by a order by seq desc) as n from own) \
+         select {} from messages where seq in (select seq from messages order by seq desc limit ?1) \
+         or seq in (select seq from ranked where n <= ?2) order by seq desc",
+        MESSAGE_COLUMNS.map(|(name, ..)| name).join(", ")
+    )
+});
 
 /// One message written: added, or written over by its number in every column written [`Written::Always`]. One under
 /// another line's id is not written.
@@ -421,11 +432,11 @@ impl Store {
         Ok((saved, Self::messages(&db, keep)))
     }
 
-    /// The newest `keep` messages, oldest first. A row this build cannot read, or a column of one that does not
+    /// The newest `keep` messages and each agent's own newest, oldest first. A row this build cannot read, or a column of one that does not
     /// read as what it should be, is said in the log with the message's number, never passed over in silence.
     fn messages(db: &Connection, keep: usize) -> Vec<Entry> {
         let Some(mut q) = Self::warn("reading messages", db.prepare(&SELECT_MESSAGES)) else { return Vec::new() };
-        let rows = q.query_map(params![keep as i64], |r| {
+        let rows = q.query_map(params![keep as i64, airband_core::radio::rules::EACH_KEEPS as i64], |r| {
             let seq = r.get::<_, i64>("seq")? as u64;
             let column = |name: &str| r.get::<_, Option<String>>(name);
             let flag = |name: &str| r.get::<_, Option<i64>>(name).map(|n| n.is_some_and(|n| n != 0));
@@ -898,6 +909,20 @@ mod tests {
     #[test]
     fn a_message_writes_each_of_its_columns_by_name() {
         assert_eq!(message_values(&Entry::default()).map(|(name, _)| name), MESSAGE_COLUMNS.map(|(name, ..)| name));
+    }
+
+    #[test]
+    fn a_quiet_agents_last_lines_are_loaded_with_the_newest_of_everyone() {
+        let (s, path) = store("each-agent");
+        let line = |seq: u64, agent: Option<&str>, to: &[&str]| Entry { seq, id: format!("l{seq}"), agent: agent.map(Into::into), to_agents: to.iter().map(|a| a.to_string()).collect(), ..Entry::default() };
+        // a quiet agent said two things and he answered it; then a busy one said far more than is loaded
+        let mut lines = vec![line(1, Some("quiet"), &[]), line(2, Some("quiet"), &[]), line(3, None, &["quiet"])];
+        lines.extend((4..=60).map(|seq| line(seq, Some("busy"), &[])));
+        s.put_messages(&lines);
+        let loaded: Vec<u64> = s.load(5).unwrap().1.iter().map(|e| e.seq).collect();
+        let busy_from = 61 - airband_core::radio::rules::EACH_KEEPS as u64;
+        assert_eq!(loaded, [1, 2, 3].into_iter().chain(busy_from..=60).collect::<Vec<_>>());
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
