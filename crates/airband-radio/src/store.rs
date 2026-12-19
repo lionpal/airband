@@ -23,9 +23,13 @@ pub(crate) const HISTORY_KEEP: usize = 300;
 /// The chat kept on the device, oldest first, trimmed to its newest messages with each agent's own newest among
 /// them ([`airband_core::radio::rules::keep_chat`]): an agent's chat he opens has its last words in it however
 /// much the others said since.
-pub(crate) fn trim(history: &mut Vec<airband_core::radio::Message>) {
+///
+/// `spared` are the lines fetched around a message he found by searching ([`crate::Radio::around`]), by id: they
+/// stay as well, however old, while that message is the one he opened. Each counts as a chat of its own here.
+pub(crate) fn trim(history: &mut Vec<airband_core::radio::Message>, spared: &std::collections::HashSet<String>) {
     airband_core::radio::rules::keep_chat(history, HISTORY_KEEP, airband_core::radio::rules::EACH_KEEPS, |m| {
-        m.agent.iter().map(|a| a.as_str().to_string()).chain(m.to_agents.iter().cloned()).collect::<Vec<String>>()
+        let found = spared.contains(m.id.as_str()).then(|| format!("found:{}", m.id));
+        m.agent.iter().map(|a| a.as_str().to_string()).chain(m.to_agents.iter().cloned()).chain(found).collect::<Vec<String>>()
     });
 }
 
@@ -87,7 +91,7 @@ impl crate::kept::Rejoin for Saved {
             }
         }
         self.history.sort_by_key(|m| m.seq);
-        crate::store::trim(&mut self.history);
+        crate::store::trim(&mut self.history, &Default::default());
         if since.after > 0 || since.rev > 0 {
             (self.after, self.rev) = (since.after, since.rev);
         }
@@ -112,6 +116,8 @@ impl crate::kept::Rejoin for Saved {
 
 pub(crate) struct Store {
     pub(crate) saved: Mutex<Saved>,
+    /// The lines kept around a message he found by searching, by id ([`trim`]). Not kept across launches.
+    pub(crate) spared: Mutex<std::collections::HashSet<String>>,
     /// Rung each time what is kept changes ([`Store::change`]).
     pub(crate) moved: std::sync::Condvar,
     /// Who is told when what he said could not be kept, once until it can be again.
@@ -165,7 +171,7 @@ impl Store {
         tell(chat_file.opened.take().map(|d| d.told(on)));
         let outbox = std::mem::take(&mut saved.outbox);
         saved = Saved { outbox, ..chat.into_saved() };
-        Store { saved: Mutex::new(saved), moved: std::sync::Condvar::new(), host, on, chat: chat_file, outbox: outbox_file }
+        Store { saved: Mutex::new(saved), spared: Mutex::default(), moved: std::sync::Condvar::new(), host, on, chat: chat_file, outbox: outbox_file }
     }
     /// Where fetched pictures are kept: beside the saved chat, or in the system's temporary folder when the
     /// host keeps nothing.
@@ -260,7 +266,7 @@ mod tests {
         // a quiet agent said two things and he answered it; then a busy one said more than the phone keeps in all
         let mut history = vec![line(1, Some("quiet"), &[]), line(2, Some("quiet"), &[]), line(3, None, &["quiet"])];
         history.extend((4..=(HISTORY_KEEP as u64 + 100)).map(|seq| line(seq, Some("busy"), &[])));
-        trim(&mut history);
+        trim(&mut history, &Default::default());
         let kept: Vec<u64> = history.iter().map(|m| m.seq).collect();
         assert_eq!(&kept[..4], [1, 2, 3, 101], "the quiet agent's lines, then the newest of everyone");
         assert_eq!(kept.len(), 3 + HISTORY_KEEP);

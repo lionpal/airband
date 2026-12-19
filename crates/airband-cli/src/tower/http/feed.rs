@@ -10,6 +10,59 @@ pub(super) async fn feed(State(app): State<Arc<App>>, RadioId(radio): RadioId, S
     Ok(Json(follow::page(&app, &radio, q).await.in_version(version)))
 }
 
+/// The chat lines that have his words in them, newest first, from everything this computer keeps: agents that have
+/// gone are among them. A line whose short version does not show the words is given as the part of it that does.
+pub(super) async fn search(State(app): State<Arc<App>>, Speaking(version): Speaking, Ask(q): Ask<at::Search>) -> Answer<at::Search> {
+    let most = q.limit.unwrap_or(wire::SearchQuery::MOST).clamp(1, wire::SearchQuery::MOST);
+    let store = app.store.clone();
+    let words = q.q.clone();
+    let found = tokio::task::spawn_blocking(move || store.search(&words, most)).await.unwrap_or_default();
+    let inner = app.read();
+    let messages = found
+        .iter()
+        .map(|e| {
+            let mut m = inner.message(e);
+            if let Some(part) = found_in(&m.text, &e.full, &q.q) {
+                m.text = part;
+            }
+            m
+        })
+        .collect();
+    Ok(Json(wire::Lines { messages }.in_version(version)))
+}
+
+/// What to show of a found line: nothing other than its short version when that has the words in it, else the
+/// part of what was said in full around where they are.
+fn found_in(short: &str, full: &str, words: &str) -> Option<String> {
+    const BEFORE: usize = 60;
+    const AFTER: usize = 140;
+    let words = words.trim().to_lowercase();
+    if words.is_empty() || short.to_lowercase().contains(&words) {
+        return None;
+    }
+    let flat: String = full.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lower = flat.to_lowercase();
+    // the place is found in the lowered text and taken from the written one, by characters: lowering a letter can
+    // change how many bytes it takes
+    let at = lower.find(&words).map(|byte| lower[..byte].chars().count())?;
+    let from = at.saturating_sub(BEFORE);
+    let part: String = flat.chars().skip(from).take(BEFORE + words.chars().count() + AFTER).collect();
+    let more = flat.chars().count() > from + part.chars().count();
+    Some(format!("{}{}{}", if from > 0 { "…" } else { "" }, part.trim(), if more { "…" } else { "" }))
+}
+
+/// An agent's lines on either side of one line, oldest first, from what this computer keeps: for opening its
+/// chat at a line found long after it was said.
+pub(super) async fn around(State(app): State<Arc<App>>, Speaking(version): Speaking, Ask(q): Ask<at::Around>) -> Answer<at::Around> {
+    let store = app.store.clone();
+    let lines = tokio::task::spawn_blocking(move || store.around(&q.id, wire::AroundQuery::EACH_SIDE)).await.unwrap_or_default();
+    if lines.is_empty() {
+        return Err(No(Refusal::Gone));
+    }
+    let inner = app.read();
+    Ok(Json(wire::Lines { messages: lines.iter().map(|e| inner.message(e)).collect() }.in_version(version)))
+}
+
 /// One message: its whole words, as read aloud (`form=spoken`, or `part=asked` for its line as a call reads it),
 /// as written (`form=full`), or in more detail than its short version.
 pub(super) async fn message(State(app): State<Arc<App>>, Path(id): Path<String>, Ask(q): Ask<at::Message>) -> Answer<at::Message> {
@@ -78,6 +131,17 @@ pub(super) async fn status(State(app): State<Arc<App>>) -> Json<Status> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_found_line_shows_the_part_with_the_words_when_its_short_version_does_not() {
+        assert_eq!(found_in("The deploy is done.", "anything", "Deploy"), None, "the short version shows them");
+        let full = format!("{} the migration failed on table orders {}", "before ".repeat(30), "after ".repeat(60));
+        let part = found_in("It went wrong.", &full, "Migration Failed").unwrap();
+        assert!(part.starts_with('…') && part.ends_with('…') && part.contains("the migration failed on table orders"), "{part}");
+        assert!(part.chars().count() < 240);
+        assert_eq!(found_in("Short.", "all of it has the word here", "word").as_deref(), Some("all of it has the word here"));
+        assert_eq!(found_in("Short.", "nothing", "absent"), None);
+    }
 
     /// A question read to him before he answers it is read in the words a call reads it in: the chat's line
     /// with only who asks in front, and no answers or words of its own after.

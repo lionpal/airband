@@ -517,6 +517,41 @@ impl Radio {
         self.store.saved.lock().unwrap().rev
     }
 
+    /// The lines of this computer's chat that have these words in them, newest first, from everything it keeps:
+    /// agents that have gone are among them. An error when its airband is older than the request, or it does
+    /// not answer; [`Radio::kept_with`] then looks through what the phone has. Blocks.
+    pub(crate) fn search(&self, words: &str) -> Result<Vec<airband_core::radio::Message>, RadioError> {
+        Ok(self.link.call::<at::Search>(None, &wire::SearchQuery { q: words.into(), limit: None }, &Nothing {})?.messages)
+    }
+
+    /// The same from what the phone keeps of this computer's chat: for a computer that cannot be asked.
+    pub(crate) fn kept_with(&self, words: &str) -> Vec<airband_core::radio::Message> {
+        let words = words.trim().to_lowercase();
+        let saved = self.store.saved.lock().unwrap();
+        saved.history.iter().rev().filter(|m| !words.is_empty() && m.text.to_lowercase().contains(&words)).take(wire::SearchQuery::MOST as usize).cloned().collect()
+    }
+
+    /// The lines on either side of one line in its agent's chat, asked of its computer, oldest first. Blocks.
+    pub(crate) fn lines_around(&self, id: &str) -> Result<Vec<airband_core::radio::Message>, RadioError> {
+        Ok(self.link.call::<at::Around>(None, &wire::AroundQuery { id: id.into() }, &Nothing {})?.messages)
+    }
+
+    /// Those lines are kept with the rest of the chat, and stay however old they are until another found message
+    /// is opened: an agent's chat then has the message he found in it, with what was said around it.
+    pub(crate) fn keep_found(&self, lines: &[airband_core::radio::Message]) {
+        *self.store.spared.lock().unwrap() = lines.iter().map(|m| m.id.to_string()).collect();
+        self.store.change(|s| {
+            for m in lines {
+                match s.history.iter_mut().find(|h| h.id == m.id) {
+                    Some(have) => *have = m.clone(),
+                    None => s.history.push(m.clone()),
+                }
+            }
+            s.history.sort_by_key(|m| m.seq);
+            crate::store::trim(&mut s.history, &self.store.spared.lock().unwrap());
+        });
+    }
+
     /// One agent's newest lines, asked of its computer and kept with the rest of the chat: what he opens an
     /// agent's chat to read, when the others have said so much since that the phone no longer had them. True when
     /// there was a line the phone did not have. Blocks: call it off the main thread.
@@ -540,7 +575,7 @@ impl Radio {
                 }
             }
             s.history.sort_by_key(|m| m.seq);
-            crate::store::trim(&mut s.history);
+            crate::store::trim(&mut s.history, &self.store.spared.lock().unwrap());
             new
         }))
     }
@@ -610,7 +645,7 @@ impl Radio {
                 }
             }
             s.history.sort_by_key(|m| m.seq);
-            crate::store::trim(&mut s.history);
+            crate::store::trim(&mut s.history, &self.store.spared.lock().unwrap());
             // the tower forgot lines it had given (kept only in memory, then restarted) and gave their numbers
             // to new ones: what is kept here is no longer its chat. Start over from what it has now, so lines it
             // no longer has are not shown for ever, after everything else

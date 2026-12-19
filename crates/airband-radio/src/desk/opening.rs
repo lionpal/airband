@@ -7,7 +7,7 @@ use super::*;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Opening {
     station: StationId,
-    message: String,
+    pub(super) message: String,
     /// The message's change count when the notification was sent.
     rev: u64,
     /// Where the notification said it belongs: its team's room and its agent, either empty when it had none.
@@ -63,6 +63,14 @@ impl OpeningGone {
             OpeningGone::OutOfReach if computer.trim().is_empty() => "Can\u{2019}t reach your computer. The message shows when it is back.".into(),
             OpeningGone::OutOfReach => format!("Can\u{2019}t reach {computer}. The message shows when it is back."),
         }
+    }
+}
+
+impl Opening {
+    /// A message he found by searching, as one he opened: the chat is given it before this is set
+    /// ([`Desk::open_found`]), so it is in view at once.
+    pub(super) fn found(station: StationId, message: String, agent: String, at: u64) -> Opening {
+        Opening { station, message, rev: 0, room: String::new(), agent, from: String::new(), words: String::new(), at }
     }
 }
 

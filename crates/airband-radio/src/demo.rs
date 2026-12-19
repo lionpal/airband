@@ -268,6 +268,25 @@ impl DemoTower {
     }
 
     /// The chat, once there is something new in it, or as it is when the wait is over.
+    /// The lines with his words in them, in any case, newest first.
+    fn search(&self, ask: &wire::SearchQuery) -> wire::Lines {
+        let words = ask.q.trim().to_lowercase();
+        let chat = self.chat.lock().unwrap();
+        let most = ask.limit.unwrap_or(wire::SearchQuery::MOST).min(wire::SearchQuery::MOST) as usize;
+        let has = |m: &&airband_core::radio::Message| !words.is_empty() && m.text.to_lowercase().contains(&words);
+        wire::Lines { messages: chat.lines.iter().rev().filter(has).take(most).cloned().collect() }
+    }
+
+    /// A line and its agent's lines on either side of it, oldest first.
+    fn around(&self, ask: &wire::AroundQuery) -> Result<wire::Lines, Refusal> {
+        let chat = self.chat.lock().unwrap();
+        let line = chat.lines.iter().find(|m| m.id.to_string() == ask.id).ok_or_else(|| Refusal::told(rules::GONE))?;
+        let its: Vec<_> = chat.lines.iter().filter(|m| m.agent == line.agent || line.agent.as_ref().is_some_and(|a| m.to_agents.iter().any(|to| to == a.as_str()))).collect();
+        let at = its.iter().position(|m| m.id == line.id).unwrap_or(0);
+        let each = wire::AroundQuery::EACH_SIDE as usize;
+        Ok(wire::Lines { messages: its[at.saturating_sub(each)..(at + each + 1).min(its.len())].iter().map(|m| (*m).clone()).collect() })
+    }
+
     fn feed(&self, ask: &wire::FeedQuery) -> Feed {
         let chat = self.chat.lock().unwrap();
         let nothing_new = |c: &mut Chat| !c.left && ask.since.is_some_and(|since| c.rev == since) && ask.roster == Some(c.rev);
@@ -596,6 +615,8 @@ impl Transport for DemoTower {
         let id = asked.id.unwrap_or_default();
         let answer = on::<at::Feed>(&asked, |ask, _| Ok(self.feed(&ask)))
             .or_else(|| on::<at::Utterance>(&asked, |_, u| Ok(self.utterance(&u))))
+            .or_else(|| on::<at::Search>(&asked, |ask, _| Ok(self.search(&ask))))
+            .or_else(|| on::<at::Around>(&asked, |ask, _| self.around(&ask)))
             .or_else(|| on::<at::Message>(&asked, |ask, _| self.message(id, &ask)))
             .or_else(|| on::<at::Next>(&asked, |ask, _| Ok(self.next(&ask))))
             .or_else(|| on::<at::Heard>(&asked, |_, heard| self.change(|c| c.to_read.retain(|t| t.id != heard.id))))

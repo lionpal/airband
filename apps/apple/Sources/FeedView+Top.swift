@@ -36,6 +36,11 @@ extension FeedView {
             } else {
                 logo.accessibilityElement(children: .combine).accessibilityLabel("airband")
             }
+            // search, beside the name: every computer's chat, the newest lines first
+            if model.paired {
+                Button { showSearch = true } label: { RoundIcon("magnifyingglass", side: 34, glyph: 15, weight: .semibold) }
+                    .buttonStyle(.plain).accessibilityLabel("Search").tip("Search")
+            }
             // some of his computers cannot be reached and another can: the rest works as usual, so a small sign
             // rather than the banner, which is kept for when none can
             if case .someAway = model.view.unreachable { AwaySign() }

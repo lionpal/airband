@@ -341,6 +341,18 @@ impl Desk {
         let opened = |m: &ChatMessage| m.clone().opened(state.is_open(&m.id) && !answering.contains(&m.id));
         let mut feed: Vec<_> = all.iter().rev().filter(|m| shown(m, room.as_ref(), agent.as_ref())).take(FEED_SHOWN).map(opened).collect();
         feed.reverse();
+        // a line he opened that is older than those (one found by searching): it and what was said on either side
+        // of it come before them, and nothing of what was said between
+        if let Some(o) = state.opening.as_ref().filter(|o| !feed.iter().any(|m| m.id == o.message)) {
+            let its: Vec<&ChatMessage> = all.iter().filter(|m| shown(m, room.as_ref(), agent.as_ref())).collect();
+            if let Some(at) = its.iter().position(|m| m.id == o.message) {
+                let each = airband_core::radio::wire::AroundQuery::EACH_SIDE as usize;
+                let before_shown = its.len() - feed.len();
+                let mut older: Vec<_> = its[at.saturating_sub(each)..(at + each + 1).min(before_shown)].iter().map(|m| opened(m)).collect();
+                older.append(&mut feed);
+                feed = older;
+            }
+        }
         // what the notifications brought while the app was away, in their words until the chat has it
         feed.extend(brought(&state, &all).into_iter().filter(|m| here(m, room.as_ref(), agent.as_ref())));
         // the message he opened from its notification, in the notification's words until the chat has it

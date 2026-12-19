@@ -559,6 +559,34 @@ fn desk_of(state: State) -> Desk {
 }
 
 #[test]
+fn an_old_line_he_found_is_shown_with_what_was_said_around_it_before_the_newest() {
+    let lines = (1..=120).map(|n| msg(&format!("m{n}"), n, "shop one", "shop", false)).collect();
+    let computer = station("mini", 1, &[("shop one", "shop")], lines);
+    let at = computer.id();
+    let desk = desk_of(State { computers: vec![computer], ..State::default() });
+    let newest = looked(&desk, None, Some("shop one".into()));
+    assert_eq!((newest.feed.first().map(|m| m.id.as_str()), newest.feed.len()), (Some("m41"), 80));
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        state.opening = Some(super::opening::Opening::found(at.clone(), "m20".into(), "shop one".into(), 20));
+        state.changed();
+    }
+    let ids: Vec<String> = desk.view().feed.into_iter().map(|m| m.id).collect();
+    // the 15 before it, it, and the 15 after it, then the newest: nothing of what was said between
+    let want: Vec<String> = (5..=35).chain(41..=120).map(|n| format!("m{n}")).collect();
+    assert_eq!(ids, want);
+    assert_eq!(desk.view().opening.map(|o| o.state), Some(crate::desk::OpeningState::Here));
+    // one near the newest runs into them, and no line is there twice
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        state.opening = Some(super::opening::Opening::found(at, "m38".into(), "shop one".into(), 38));
+        state.changed();
+    }
+    let ids: Vec<String> = desk.view().feed.into_iter().map(|m| m.id).collect();
+    assert_eq!(ids, (23..=120).map(|n| format!("m{n}")).collect::<Vec<_>>());
+}
+
+#[test]
 fn a_long_message_whose_whole_cannot_be_fetched_is_not_sent_again_as_its_opening() {
     let mut state = two();
     state.computers[0].messages[0].long = true;

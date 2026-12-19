@@ -75,6 +75,8 @@ mod new_agents;
 mod notice;
 mod notices;
 mod opening;
+mod search;
+pub use search::{DeskFound, DeskFoundLine};
 mod opened;
 pub use opened::*;
 mod paste;

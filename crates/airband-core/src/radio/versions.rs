@@ -26,6 +26,13 @@ impl<T: InVersion> InVersion for Option<T> {
     }
 }
 
+impl InVersion for wire::Lines {
+    fn in_version(self, version: u32) -> Self {
+        let wire::Lines { messages } = self;
+        wire::Lines { messages: messages.in_version(version) }
+    }
+}
+
 impl InVersion for Feed {
     fn in_version(self, version: u32) -> Self {
         let Feed { schema: _, rev, messages, roster, seq, quick, station, model, direct, reads, reads_failed, open, roster_rev, answers, reading, log, engine_on, links } = self;

@@ -19,6 +19,8 @@ struct FeedView: View {
     /// he types on.
     @State var listsClosedAt: String?
     @State var showSetup = false
+    /// Search is open.
+    @State var showSearch = false
     /// His poke has just got where it was going: the button says so for a moment.
     @State var pokedNow = false
     /// What he sent from the box, as its button shows it: on its way (a small spinner), there (a tick for a
@@ -174,6 +176,7 @@ struct FeedView: View {
         }
         #endif
         .sheet(isPresented: $showSetup) { SetupView().environmentObject(model) }
+        .sheet(isPresented: $showSearch) { SearchView().environmentObject(model) }
         // his accounts on one computer, from a line whose failure is the account's
         .sheet(item: $model.accountsAsked) { asked in
             NavigationStack {

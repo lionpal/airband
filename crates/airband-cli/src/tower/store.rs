@@ -432,53 +432,56 @@ impl Store {
         Ok((saved, Self::messages(&db, keep)))
     }
 
+    /// One row of the messages table as a chat line.
+    fn entry(r: &rusqlite::Row) -> rusqlite::Result<Entry> {
+        let seq = r.get::<_, i64>("seq")? as u64;
+        let column = |name: &str| r.get::<_, Option<String>>(name);
+        let flag = |name: &str| r.get::<_, Option<i64>>(name).map(|n| n.is_some_and(|n| n != 0));
+        Ok(Entry {
+            seq,
+            id: r.get("id")?,
+            at: r.get::<_, i64>("at")? as u64,
+            from: r.get("sender")?,
+            team: Some(r.get::<_, String>("grp")?).filter(|t| !t.is_empty()).map(TeamId::new),
+            to: read_json(seq, "recipients", column("recipients")?).unwrap_or_default(),
+            kind: read_word(seq, "kind", column("kind")?),
+            short: r.get("short")?,
+            full: r.get("full")?,
+            detail: r.get("detail")?,
+            options: read_json(seq, "options", column("options")?).unwrap_or_default(),
+            recommended: r.get::<_, Option<i64>>("recommended")?.map(|n| n as u32),
+            pictures: read_json(seq, "pictures", column("pictures")?).unwrap_or_default(),
+            agent: r.get("agent")?,
+            his: flag("his")?,
+            more: flag("more")?,
+            whole: flag("whole")?,
+            to_agents: read_json(seq, "to_agents", column("to_agents")?).unwrap_or_default(),
+            rev: r.get::<_, Option<i64>>("rev")?.unwrap_or(0) as u64,
+            read: r.get("read")?,
+            own_session: flag("own_session")?,
+            background: flag("background")?,
+            held: read_word(seq, "waiting", column("waiting")?),
+            seen: r.get::<_, Option<i64>>("seen")?.map(|t| t as u64),
+            permit: None,
+            leave: read_json(seq, "request", column("request")?),
+            aloud: read_json(seq, "aloud", column("aloud")?).unwrap_or_default(),
+            notice: flag("notice")?,
+            note: read_word(seq, "note", column("note")?),
+            account: read_word(seq, "account", column("account")?),
+            files: read_json(seq, "files", column("files")?).unwrap_or_default(),
+            // a conversation between computers is kept only while the tower runs
+            peer: None,
+            transfer: None,
+            secret_send: None,
+            peer_turn: None,
+        })
+    }
+
     /// The newest `keep` messages and each agent's own newest, oldest first. A row this build cannot read, or a column of one that does not
     /// read as what it should be, is said in the log with the message's number, never passed over in silence.
     fn messages(db: &Connection, keep: usize) -> Vec<Entry> {
         let Some(mut q) = Self::warn("reading messages", db.prepare(&SELECT_MESSAGES)) else { return Vec::new() };
-        let rows = q.query_map(params![keep as i64, airband_core::radio::rules::EACH_KEEPS as i64], |r| {
-            let seq = r.get::<_, i64>("seq")? as u64;
-            let column = |name: &str| r.get::<_, Option<String>>(name);
-            let flag = |name: &str| r.get::<_, Option<i64>>(name).map(|n| n.is_some_and(|n| n != 0));
-            Ok(Entry {
-                seq,
-                id: r.get("id")?,
-                at: r.get::<_, i64>("at")? as u64,
-                from: r.get("sender")?,
-                team: Some(r.get::<_, String>("grp")?).filter(|t| !t.is_empty()).map(TeamId::new),
-                to: read_json(seq, "recipients", column("recipients")?).unwrap_or_default(),
-                kind: read_word(seq, "kind", column("kind")?),
-                short: r.get("short")?,
-                full: r.get("full")?,
-                detail: r.get("detail")?,
-                options: read_json(seq, "options", column("options")?).unwrap_or_default(),
-                recommended: r.get::<_, Option<i64>>("recommended")?.map(|n| n as u32),
-                pictures: read_json(seq, "pictures", column("pictures")?).unwrap_or_default(),
-                agent: r.get("agent")?,
-                his: flag("his")?,
-                more: flag("more")?,
-                whole: flag("whole")?,
-                to_agents: read_json(seq, "to_agents", column("to_agents")?).unwrap_or_default(),
-                rev: r.get::<_, Option<i64>>("rev")?.unwrap_or(0) as u64,
-                read: r.get("read")?,
-                own_session: flag("own_session")?,
-                background: flag("background")?,
-                held: read_word(seq, "waiting", column("waiting")?),
-                seen: r.get::<_, Option<i64>>("seen")?.map(|t| t as u64),
-                permit: None,
-                leave: read_json(seq, "request", column("request")?),
-                aloud: read_json(seq, "aloud", column("aloud")?).unwrap_or_default(),
-                notice: flag("notice")?,
-                note: read_word(seq, "note", column("note")?),
-                account: read_word(seq, "account", column("account")?),
-                files: read_json(seq, "files", column("files")?).unwrap_or_default(),
-                // a conversation between computers is kept only while the tower runs
-                peer: None,
-                transfer: None,
-                secret_send: None,
-                peer_turn: None,
-            })
-        });
+        let rows = q.query_map(params![keep as i64, airband_core::radio::rules::EACH_KEEPS as i64], Self::entry);
         let Some(rows) = Self::warn("reading messages", rows) else { return Vec::new() };
         let mut entries = Vec::new();
         for row in rows {
@@ -492,6 +495,46 @@ impl Store {
         // time he typed it
         entries.sort_by_key(|e: &Entry| (e.at, e.seq));
         entries
+    }
+
+    /// Rows read by `sql` as chat lines, in the order it gives them. One that cannot be read is said in the log
+    /// and left out.
+    fn lines(&self, what: &str, sql: &str, with: &[&dyn rusqlite::ToSql]) -> Vec<Entry> {
+        let db = crate::lock::held(&self.db);
+        let Some(mut q) = Self::warn(what, db.prepare(sql)) else { return Vec::new() };
+        let Some(rows) = Self::warn(what, q.query_map(with, Self::entry)) else { return Vec::new() };
+        rows.filter_map(|row| row.map_err(|e| log(format!("database: a message could not be read and is left out ({e})"))).ok()).collect()
+    }
+
+    /// The kept lines that have `words` in them, newest first, `most` at the most: in what was said in full, or
+    /// in its short version, in any case. Agents that have gone since are among them: the table keeps their lines.
+    pub(super) fn search(&self, words: &str, most: u32) -> Vec<Entry> {
+        let words = words.trim();
+        if words.is_empty() {
+            return Vec::new();
+        }
+        // what he typed is looked for as it is written: the marks `like` reads as "anything" are escaped
+        let like = format!("%{}%", words.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+        let sql = format!("select {} from messages where full like ?1 escape '\\' or short like ?1 escape '\\' order by seq desc limit ?2", MESSAGE_COLUMNS.map(|(name, ..)| name).join(", "));
+        self.lines("searching messages", &sql, &[&like, &(most as i64)])
+    }
+
+    /// The line with this id and the lines of its agent's chat on either side of it, `each` at the most before
+    /// and after, oldest first. Its agent is who said it, or the first agent he said it to; a line of no agent
+    /// comes with the lines said just before and after it. Nothing when no line has the id.
+    pub(super) fn around(&self, id: &str, each: u32) -> Vec<Entry> {
+        let columns = MESSAGE_COLUMNS.map(|(name, ..)| name).join(", ");
+        let Some(line) = self.lines("reading a message", &format!("select {columns} from messages where id = ?1"), &[&id]).pop() else { return Vec::new() };
+        let seq = line.seq as i64;
+        let agent = line.agents().into_iter().next();
+        let of = if agent.is_some() { "(agent = ?2 or (json_valid(to_agents) and exists (select 1 from json_each(to_agents) where value = ?2)))" } else { "?2 is null" };
+        let before = format!("select {columns} from messages where {of} and seq < ?1 order by seq desc limit ?3");
+        let after = format!("select {columns} from messages where {of} and seq > ?1 order by seq asc limit ?3");
+        let mut lines = self.lines("reading messages", &before, &[&seq, &agent, &(each as i64)]);
+        lines.reverse();
+        lines.push(line);
+        lines.extend(self.lines("reading messages", &after, &[&seq, &agent, &(each as i64)]));
+        lines
     }
 
     /// Write what changed in the state: each kept table under its own key, and the messages, in one go. All of it
@@ -922,6 +965,39 @@ mod tests {
         let loaded: Vec<u64> = s.load(5).unwrap().1.iter().map(|e| e.seq).collect();
         let busy_from = 61 - airband_core::radio::rules::EACH_KEEPS as u64;
         assert_eq!(loaded, [1, 2, 3].into_iter().chain(busy_from..=60).collect::<Vec<_>>());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn search_finds_words_in_any_case_newest_first_and_reads_marks_as_written() {
+        let (s, path) = store("search");
+        let line = |seq: u64, agent: &str, full: &str, short: Option<&str>| Entry { seq, id: format!("l{seq}"), agent: Some(agent.into()), full: full.into(), short: short.map(Into::into), ..Entry::default() };
+        s.put_messages(&[
+            line(1, "gone", "The Deploy finished at noon.", None),
+            line(2, "here", "Nothing to say.", Some("deploy is next")),
+            line(3, "here", "100% of the tests pass.", None),
+            line(4, "here", "1000 of the tests pass.", None),
+        ]);
+        assert_eq!(s.search("deploy", 10).iter().map(|e| e.seq).collect::<Vec<_>>(), [2, 1], "in full or short, any case, newest first");
+        assert_eq!(s.search("deploy", 1).iter().map(|e| e.seq).collect::<Vec<_>>(), [2]);
+        assert_eq!(s.search("100%", 10).iter().map(|e| e.seq).collect::<Vec<_>>(), [3], "a percent sign is a percent sign");
+        assert!(s.search("  ", 10).is_empty() && s.search("absent", 10).is_empty());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn the_lines_around_one_are_its_agents_on_either_side_oldest_first() {
+        let (s, path) = store("around");
+        let line = |seq: u64, agent: Option<&str>, to: &[&str]| Entry { seq, id: format!("l{seq}"), agent: agent.map(Into::into), to_agents: to.iter().map(|a| a.to_string()).collect(), ..Entry::default() };
+        let mut lines = Vec::new();
+        for seq in 1..=30u64 {
+            // every third line is another agent's; line 12 is his, said to the agent
+            lines.push(if seq % 3 == 0 { line(seq, Some("other"), &[]) } else if seq == 13 { line(seq, None, &["a"]) } else { line(seq, Some("a"), &[]) });
+        }
+        s.put_messages(&lines);
+        let got: Vec<u64> = s.around("l14", 3).iter().map(|e| e.seq).collect();
+        assert_eq!(got, [10, 11, 13, 14, 16, 17, 19]);
+        assert!(s.around("none", 3).is_empty());
         let _ = std::fs::remove_file(path);
     }
 

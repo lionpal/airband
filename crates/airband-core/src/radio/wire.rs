@@ -97,6 +97,41 @@ impl FeedQuery {
     }
 }
 
+/// `GET search`: the chat lines that have these words in them, newest first. Added within `airband.radio/9`: a
+/// computer whose airband is older has no such request, and a radio then looks through what it keeps itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchQuery {
+    /// What he typed. Looked for as it is written, in any case, anywhere in a line.
+    pub q: String,
+    /// The most lines to send; the computer sends no more than [`SearchQuery::MOST`] whatever is asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+impl SearchQuery {
+    pub const MOST: u32 = 50;
+}
+
+/// `GET around`: the lines of an agent's chat on either side of one line, for opening the chat at a line found
+/// long after it was said. Added within `airband.radio/9`, with `GET search`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AroundQuery {
+    /// The line's id.
+    pub id: String,
+}
+
+impl AroundQuery {
+    /// How many lines before the line, and how many after it, are sent with it.
+    pub const EACH_SIDE: u32 = 15;
+}
+
+/// The answer to `GET search` (newest first) and to `GET around` (oldest first): chat lines, each as the feed
+/// gives it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Lines {
+    pub messages: Vec<super::Message>,
+}
+
 /// `GET message/{id}`: which version of one message.
 #[derive(Debug, Default, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 pub struct MessageQuery {
@@ -192,6 +227,10 @@ pub mod at {
         RecolourTeam: Post "/v1/radio/team/colour", Nothing, crate::radio::RecolourTeam => Done;
         Folders: Post "/v1/radio/folders", Nothing, FoldersAsk => crate::radio::Folders;
         Recent: Get "/v1/radio/recent", Nothing, Nothing => crate::radio::Recent;
+        /// New within `airband.radio/9`: the chat lines with these words in them.
+        Search: Get "/v1/radio/search", SearchQuery, Nothing => Lines;
+        /// New within `airband.radio/9`: an agent's lines on either side of one line.
+        Around: Get "/v1/radio/around", AroundQuery, Nothing => Lines;
         Project: Post "/v1/radio/project", Nothing, NewProject => ProjectMade;
         TakeOver: Post "/v1/radio/takeover", Nothing, crate::radio::TakeOver => crate::radio::TakeOverAnswer;
         GiveBack: Post "/v1/radio/giveback", Nothing, crate::radio::GiveBack => crate::radio::GivenBack;
