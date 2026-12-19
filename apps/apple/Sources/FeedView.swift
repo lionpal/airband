@@ -81,8 +81,7 @@ struct FeedView: View {
     @State var atEnd = true
     @State var keyboardVisible = false
     @State var bottomInset: CGFloat = 0
-    /// Whether the end is on screen, whether he is scrolling, whether he has touched the current chat, and where
-    /// he scrolled back to in each chat. Held in a plain reference box (like `MenuPlace`) so updating them while
+    /// Whether the end is on screen and whether he is scrolling. Held in a plain reference box (like `MenuPlace`) so updating them while
     /// scrolling never invalidates `FeedView.body` mid-scroll.
     @State private var scroll = ScrollMemory()
     /// The chat has had nothing in it for a moment (or he has no agents): only then does the blank page take its
@@ -531,11 +530,8 @@ struct FeedView: View {
                 // Virtualized with LazyVStack below so only visible rows (plus a small buffer) are laid out.
                 FeedRows(ticker: ticker, chat: chosen, opened: model.chosenWhole, showWhole: model.showWhole, openLive: { showLive(true) }).equatable().scrollTargetLayout().readable()
             }
-            // back in a chat he had scrolled back in: where he was, from the first frame
-            // once he has touched it, only told where he is: a remembered place given back after that pulled the chat
-            // back to it whenever something on screen changed, a picture loading or a line arriving
-            .scrollPosition(id: Binding(get: { scroll.touched == chosen ? nil : scroll.places[chosen] }, set: { id in if scroll.byHand || !atEnd { scroll.places[chosen] = id } }), anchor: .top)
-            // it opens at the latest
+            // it opens at the latest, every time he comes to it: where he had scrolled back to is not kept. Giving a
+            // remembered place back fought with the chat's own hold on its end
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(model.only != nil && noMessages ? .top : .bottom, for: .alignment)
             // When the chat or the room for it changes size (a message comes in, the keyboard or text box opens):
@@ -545,11 +541,10 @@ struct FeedView: View {
             .id(chosen)
             // and swapped at once: an animated swap draws both chats over each other for a moment
             .transaction(value: chosen) { $0.animation = nil }
-            // what he now looks at opens where he left it: at its end unless he had scrolled back
-            .onChange(of: chosen) { _, now in
-                scroll.touched = nil
+            // what he now looks at opens at its end
+            .onChange(of: chosen) { _, _ in
                 scroll.byHand = false
-                atEnd = scroll.places[now] == nil
+                atEnd = true
                 // The new scroll view already opens at the bottom. Scrolling to the end
                 // marker again skips the padding below it and moves the rows on return.
                 arriving = true
@@ -579,13 +574,11 @@ struct FeedView: View {
                 let wasByHand = scroll.byHand
                 scroll.scrolling = phase != .idle
                 scroll.byHand = phase == .interacting || phase == .decelerating
-                if phase == .interacting { scroll.touched = chosen }
                 if phase == .idle {
                     // The geometry callback may still describe the previous frame.
                     let end = ScrollMemory.atEnd(context.geometry)
                     scroll.endShown = end
                     if wasByHand || end { atEnd = end }
-                    if atEnd { scroll.places[chosen] = nil }
                 }
                 model.holdForScroll(scroll.byHand)
             }
@@ -980,8 +973,6 @@ extension FeedView {
     nonisolated static func atEnd(_ g: ScrollGeometry) -> Bool {
         g.visibleRect.maxY >= g.contentSize.height + g.contentInsets.bottom - 11
     }
-    var touched: String?
-    var places: [String: String] = [:]
     var follow = FollowEnd()
 }
 

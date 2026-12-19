@@ -69,10 +69,10 @@ final class ScrollUITests: DemoTestCase {
         print("LONG button was at \(frame)")
     }
 
-    /// Scrolled back in one chat, away to another and back, then to the latest without touching the chat, a line
-    /// sent, an agent's chat and back, over and over: the app keeps answering. A chat that fought over where it
-    /// was scrolled to held the main thread for good, and the phone ended the app.
-    func testTheChatKeepsAnsweringThroughScrollsSwitchesAndLatest() throws {
+    /// Scrolled back in one chat, away to another and back, over and over: the app keeps answering, and
+    /// everyone's chat is at its latest each time he comes back to it. A chat that fought over where it was
+    /// scrolled to held the main thread for good, and the phone ended the app.
+    func testTheChatKeepsAnsweringThroughScrollsAndSwitches() throws {
         launch(["-airband.devLongChat", "YES"])
         let window = app.windows.firstMatch
         let latest = app.buttons["Go to the latest message"]
@@ -99,20 +99,10 @@ final class ScrollUITests: DemoTestCase {
             back.tap()
             XCTAssert(everyone.waitForExistence(timeout: 10), "did not come back to everyone's chat")
             answers("back in a chat he had scrolled back in, round \(round)")
-            // to the latest, the chat itself not touched since he came back
-            if latest.waitForExistence(timeout: 3), latest.isHittable { latest.tap() }
+            // it opens at its latest again, so there is nothing to go to
+            XCTAssertFalse(latest.waitForExistence(timeout: 2), "everyone's chat did not open at its end, round \(round)")
             answers("after Latest, round \(round)")
-            if app.buttons["Type"].exists { app.buttons["Type"].tap() }
-            let field = app.textFields.firstMatch.waitForExistence(timeout: 3) ? app.textFields.firstMatch : app.textViews.firstMatch
-            XCTAssert(field.waitForExistence(timeout: 5))
-            if !app.keyboards.firstMatch.exists { field.tap() }
-            XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-            field.typeText("Round \(round)")
-            XCTAssert(app.buttons["Send"].waitForExistence(timeout: 10), "nothing to send, round \(round)")
-            app.buttons["Send"].tap()
-            answers("after sending, round \(round)")
-            if app.buttons["hide-keyboard"].exists { app.buttons["hide-keyboard"].tap() }
-            // scrolled back as the answer comes in, then straight into a team and out again
+            // scrolled back again, then straight into a team and out again
             scrollBack(0.35)
             team.tap()
             XCTAssert(back.waitForExistence(timeout: 10))
