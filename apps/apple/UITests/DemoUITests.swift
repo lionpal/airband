@@ -1086,13 +1086,17 @@ final class NeedsYouBubbleUITests: DemoTestCase {
             window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
         }
         XCTAssert(bubble.waitForExistence(timeout: 8), "no bubble with what waits on him scrolled away")
+        // how many the bubble says wait on him, scrolled away
+        func waiting() -> Int { bubble.exists ? Int(bubble.label.split(separator: " ").first ?? "") ?? 0 : 0 }
+        let before = waiting()
+        XCTAssert(before >= 2, "the demo's question and its request for leave are not both waiting: \(bubble.label)")
         app.buttons["needs-you-ignore-all"].tap()
         let all = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Ignore all ")).firstMatch
         XCTAssert(all.waitForExistence(timeout: 5), "he was not asked first")
         all.tap()
-        // back at the end, no question has its cross any more, and the request for leave still has its answers
+        // the question no longer waits; the request for leave does, with its answers
+        XCTAssert(until(10) { waiting() == before - 1 }, "the bubble says \(waiting()) wait, after \(before)")
         if app.buttons["Latest"].waitForExistence(timeout: 3) { app.buttons["Latest"].tap() }
-        XCTAssert(until(10) { !self.app.buttons["Ignore this question"].exists }, "a question still waits")
         XCTAssert(app.buttons["Allow"].firstMatch.waitForExistence(timeout: 5), "the request for leave was let go with them")
     }
 
