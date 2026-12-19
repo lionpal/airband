@@ -536,9 +536,11 @@ struct FeedView: View {
     func keepEnd(_ proxy: ScrollViewProxy) {
         guard !scroll.keeping else { return }
         scroll.keeping = true
-        let chat = chosen
+        let watch = scroll.watch
         func look(_ tries: Int) {
-            guard chat == chosen, atEnd, !scroll.endShown || scroll.pastEnd else {
+            // a watch of the chat he has left ends, and leaves the one begun for the chat he came to
+            guard watch == scroll.watch else { return }
+            guard atEnd, !scroll.endShown || scroll.pastEnd else {
                 scroll.keeping = false
                 return
             }
@@ -585,6 +587,12 @@ struct FeedView: View {
                 // marker again skips the padding below it and moves the rows on return.
                 arriving = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { arriving = false }
+                // Coming back from a long chat to a shorter one, the place it stood at could be kept, far below the
+                // end of this one: a blank screen. Nothing says so when it was past the end before as well, so the
+                // chat he came to is looked at for itself, and brought to its end when its end is not in view.
+                scroll.watch += 1
+                scroll.keeping = false
+                keepEnd(proxy)
             }
             // whether the end of the chat is on screen: when it is not, a bar offers the way back to it
             .onScrollGeometryChange(for: Bool.self) { ScrollMemory.atEnd($0) } action: { _, end in
@@ -1012,6 +1020,8 @@ extension FeedView {
     var byHand = false
     /// The chat stands past its end, as the scroll view last said.
     var pastEnd = false
+    /// Which chat's watch of its end is the one under way: counted up each time he looks at another chat.
+    var watch = 0
     /// The chat is being brought back to its end and watched until it holds (`FeedView.keepEnd`).
     var keeping = false
     nonisolated static func atEnd(_ g: ScrollGeometry) -> Bool {
