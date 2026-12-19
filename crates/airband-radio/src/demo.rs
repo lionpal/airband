@@ -280,7 +280,7 @@ impl DemoTower {
     /// A line and its agent's lines on either side of it, oldest first.
     fn around(&self, ask: &wire::AroundQuery) -> Result<wire::Lines, Refusal> {
         let chat = self.chat.lock().unwrap();
-        let line = chat.lines.iter().find(|m| m.id.to_string() == ask.id).ok_or_else(|| Refusal::told(rules::GONE))?;
+        let line = chat.lines.iter().find(|m| m.id.as_str() == ask.id).ok_or_else(|| Refusal::told(rules::GONE))?;
         let its: Vec<_> = chat.lines.iter().filter(|m| m.agent == line.agent || line.agent.as_ref().is_some_and(|a| m.to_agents.iter().any(|to| to == a.as_str()))).collect();
         let at = its.iter().position(|m| m.id == line.id).unwrap_or(0);
         let each = wire::AroundQuery::EACH_SIDE as usize;

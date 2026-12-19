@@ -88,6 +88,9 @@ fn who(m: &ChatMessage) -> String {
     if m.his && !m.to.is_empty() { format!("You → {}", m.to.join(", ")) } else { m.from.clone() }
 }
 
+/// A computer to search: its id, what it is called, its radio, whether it answers now, and who is on it now.
+type Asked = (String, String, Arc<Radio>, bool, HashSet<String>);
+
 #[uniffi::export]
 impl Desk {
     /// The lines that have `words` in them, from every computer's chat, newest first. Blocks while his computers
@@ -97,7 +100,7 @@ impl Desk {
             return Vec::new();
         }
         // each computer to ask, with what it is called and who is on it now
-        let asked: Vec<(String, String, Arc<Radio>, bool, HashSet<String>)> = {
+        let asked: Vec<Asked> = {
             let state = self.shared.state.lock().unwrap();
             state.computers.iter().map(|c| (c.id().as_str().to_string(), state.computer_name(&c.id()), c.radio.clone(), c.online, c.agents.iter().map(|a| a.id.clone()).collect())).collect()
         };
