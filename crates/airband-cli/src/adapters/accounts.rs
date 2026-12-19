@@ -351,15 +351,15 @@ pub(crate) mod tests {
 
     #[test]
     fn a_tool_is_picked_from_the_list_by_its_number_or_its_name() {
-        let tools = ["claude-code".to_string(), "codex".to_string()];
-        assert_eq!(picked("1", &tools).as_deref(), Some("claude-code"));
-        assert_eq!(picked("2", &tools).as_deref(), Some("codex"));
-        assert_eq!(picked("codex", &tools).as_deref(), Some("codex"));
+        let tools = ["first-tool".to_string(), "second-tool".to_string()];
+        assert_eq!(picked("1", &tools).as_deref(), Some("first-tool"));
+        assert_eq!(picked("2", &tools).as_deref(), Some("second-tool"));
+        assert_eq!(picked("second-tool", &tools).as_deref(), Some("second-tool"));
         // a number not in the list, nothing, or another tool's name picks none: nothing is switched
         assert_eq!(picked("0", &tools), None);
         assert_eq!(picked("3", &tools), None);
         assert_eq!(picked("", &tools), None);
-        assert_eq!(picked("opencode", &tools), None);
+        assert_eq!(picked("third-tool", &tools), None);
     }
 
     #[test]
