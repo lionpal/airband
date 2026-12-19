@@ -382,6 +382,8 @@ type FailureInText = fn(&str) -> Option<airband_core::failure::Failure>;
 
 /// What a tool held through the Agent Client Protocol reads in a way of its own.
 pub(crate) struct Acp {
+    /// Settings that apply only when the holder reports for this program.
+    pub(crate) prepare: Option<fn(&mut std::process::Command)>,
     /// The program reads the login once, when it starts.
     pub(crate) login_at_start: bool,
     /// A failure the tool can return as the complete text of a normal answer.
@@ -434,6 +436,12 @@ pub(crate) fn acp_record(harness_name: &str, session: &str) -> Option<Box<dyn Ac
 /// How a held agent's tool asks the question of one field of a form, when it has a way of its own.
 pub(crate) fn acp_form_question(harness_name: &str) -> Option<fn(&Value) -> Option<String>> {
     harness(harness_name)?.acp?.form_question
+}
+
+pub(crate) fn prepare_acp(name: &str, command: &mut std::process::Command) {
+    if let Some(prepare) = harness(name).and_then(|h| h.acp).and_then(|acp| acp.prepare) {
+        prepare(command);
+    }
 }
 
 /// A request for leave of a held agent, as its tool reads it.

@@ -578,7 +578,7 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     watch: Some(watch),
     sessions: Some(&crate::adapters::Sessions { open, worked }),
     reach: Some(&crate::adapters::Reach { deliver, put_away: Some(put_away), after_held_end: Some(after_held_end), release_session: |a| (a.meta.get(tabs::HAS_TAB) == Some(&Value::Bool(true))).then_some(tabs::handoff) }),
-    acp: Some(&crate::adapters::Acp { login_at_start: false, failure_in_text: None, recover: None, leave: None, record: Some(|session| Box::new(record::Record::of(session))), form_question: None }),
+    acp: Some(&crate::adapters::Acp { prepare: None, login_at_start: false, failure_in_text: None, recover: None, leave: None, record: Some(|session| Box::new(record::Record::of(session))), form_question: None }),
     ran: Some(ran),
     commands: Some(commands::commands),
     mcp: Some(commands::mcp_folder),

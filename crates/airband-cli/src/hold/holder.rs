@@ -237,6 +237,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         // would be read to him twice.
         if by == By::Acp {
             command.env(crate::vars::INTERNAL, "1");
+        crate::adapters::prepare_acp(&harness, &mut command);
         }
         command.spawn()
     };
