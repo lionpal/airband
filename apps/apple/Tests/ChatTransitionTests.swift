@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Airband
 
@@ -55,25 +56,23 @@ import XCTest
     }
 }
 
-final class FollowEndTests: XCTestCase {
-    func testOneScrollWaitsAtATime() {
-        var follow = FollowEnd()
-        XCTAssertTrue(follow.asks(at: 0))
-        XCTAssertFalse(follow.asks(at: 0.01))
-        follow.done()
-        XCTAssertTrue(follow.asks(at: 0.02))
+final class ScrollMemoryTests: XCTestCase {
+    private func chat(tall: CGFloat, at offset: CGFloat, bar: CGFloat = 100) -> ScrollGeometry {
+        ScrollGeometry(contentOffset: CGPoint(x: 0, y: offset), contentSize: CGSize(width: 390, height: tall), contentInsets: EdgeInsets(top: 0, leading: 0, bottom: bar, trailing: 0), containerSize: CGSize(width: 390, height: 700))
     }
 
-    /// A chat whose end will not stay in view is not scrolled for ever: after so many in a second it is left,
-    /// and followed again once it has been quiet.
-    func testItStopsAfterTooManyInARowAndStartsAgainLater() {
-        var follow = FollowEnd()
-        for n in 0..<FollowEnd.most {
-            XCTAssertTrue(follow.asks(at: Double(n) * 0.01))
-            follow.done()
-        }
-        XCTAssertFalse(follow.asks(at: 0.5))
-        XCTAssertFalse(follow.asks(at: 0.9))
-        XCTAssertTrue(follow.asks(at: 0.2 + FollowEnd.within))
+    /// A chat standing well past its end shows nothing of itself: that is told apart from being at its end,
+    /// from a pull by hand, and from a chat shorter than the screen.
+    func testAChatPastItsEndIsToldApart() {
+        // 3000 tall with a 100 bar under it: its end is in view at offset 2400
+        XCTAssertTrue(ScrollMemory.atEnd(chat(tall: 3000, at: 2400)))
+        XCTAssertFalse(ScrollMemory.pastEnd(chat(tall: 3000, at: 2400)))
+        XCTAssertFalse(ScrollMemory.pastEnd(chat(tall: 3000, at: 2400 + 80)), "a pull past the end springs back by itself")
+        XCTAssertTrue(ScrollMemory.pastEnd(chat(tall: 3000, at: 2400 + 500)))
+        XCTAssertFalse(ScrollMemory.pastEnd(chat(tall: 3000, at: 1000)))
+        // lines above were let go and the chat is now far shorter than where it stands
+        XCTAssertTrue(ScrollMemory.pastEnd(chat(tall: 900, at: 2400)))
+        // a chat shorter than the screen, at its top
+        XCTAssertFalse(ScrollMemory.pastEnd(chat(tall: 200, at: 0)))
     }
 }

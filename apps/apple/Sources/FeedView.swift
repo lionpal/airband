@@ -527,6 +527,39 @@ struct FeedView: View {
     // MARK: the feed
 
 
+    /// He is at the end of the chat and its end is not what is on screen: something grew below it, a scroll
+    /// that was to bring it back was skipped, or the chat stands past its end with nothing of it in view. The
+    /// chat is brought back to its end once this frame is over, and looked at again a moment later until it
+    /// holds. One such watch at a time, a scroll every third of a second at most; it stops when the end is in
+    /// view, he scrolls away himself, he looks at another chat, or after a few seconds (the next change starts
+    /// it again).
+    func keepEnd(_ proxy: ScrollViewProxy) {
+        guard !scroll.keeping else { return }
+        scroll.keeping = true
+        let chat = chosen
+        func look(_ tries: Int) {
+            guard chat == chosen, atEnd, !scroll.endShown || scroll.pastEnd else {
+                scroll.keeping = false
+                return
+            }
+            // not while a scroll is under way, his or a glide of this one's
+            if !scroll.scrolling {
+                if arriving || tries > 0 || scroll.pastEnd {
+                    proxy.scrollTo("end", anchor: .bottom)
+                } else {
+                    withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) }
+                }
+            }
+            guard tries < 20 else {
+                scroll.keeping = false
+                AppLog.add("chat", "its end did not come back into view (past it: \(scroll.pastEnd))")
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { look(tries + 1) }
+        }
+        DispatchQueue.main.async { look(0) }
+    }
+
     var feed: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -556,18 +589,19 @@ struct FeedView: View {
             // whether the end of the chat is on screen: when it is not, a bar offers the way back to it
             .onScrollGeometryChange(for: Bool.self) { ScrollMemory.atEnd($0) } action: { _, end in
                 scroll.endShown = end
-                // He is at the end and something below grew over it: back to it, in a glide. Never from in here:
-                // this is told in the middle of the chat being laid out, and a scroll made here lays it out again
-                // and tells this again, all within one frame. When that did not settle the phone drew nothing
-                // more, the chat he was opening still unseen, until it ended the app. The scroll is made once the
-                // frame is over, one at a time, and only so many in a second (`FollowEnd`).
-                if !end, atEnd, !scroll.scrolling, scroll.follow.asks(at: ProcessInfo.processInfo.systemUptime) {
-                    let chat = chosen
-                    DispatchQueue.main.async {
-                        scroll.follow.done()
-                        guard chat == chosen, atEnd, !scroll.endShown, !scroll.scrolling else { return }
-                        if arriving { proxy.scrollTo("end", anchor: .bottom) } else { withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) } }
-                    }
+                // He is at the end and something below grew over it: back to it. Never from in here: this is
+                // told in the middle of the chat being laid out, and a scroll made here lays it out again and
+                // tells this again, all within one frame (`keepEnd` scrolls once the frame is over).
+                if !end, atEnd { keepEnd(proxy) }
+            }
+            // The chat stands past its own end: lines above were let go, or what was below shrank, and it was
+            // left where it was with nothing of the chat on screen. However it got there, it is brought back to
+            // its end. Not under his finger: pulled past the end by hand, it springs back by itself.
+            .onScrollGeometryChange(for: Bool.self) { ScrollMemory.pastEnd($0) } action: { _, past in
+                scroll.pastEnd = past
+                if past, !scroll.byHand {
+                    atEnd = true
+                    keepEnd(proxy)
                 }
             }
             #if DEBUG && os(iOS)
@@ -581,7 +615,10 @@ struct FeedView: View {
                     // The geometry callback may still describe the previous frame.
                     let end = ScrollMemory.atEnd(context.geometry)
                     scroll.endShown = end
+                    scroll.pastEnd = ScrollMemory.pastEnd(context.geometry)
                     if wasByHand || end { atEnd = end }
+                    // a scroll that ended short of the end he is at, or past it: looked at again now it has stopped
+                    if atEnd, !end || scroll.pastEnd { keepEnd(proxy) }
                 }
                 model.holdForScroll(scroll.byHand)
             }
@@ -969,46 +1006,24 @@ extension FeedView {
 }
 
 /// Non-observed scroll tracking for `FeedView`: updated during scroll frames without re-rendering the view tree.
-@MainActor private final class ScrollMemory {
+@MainActor final class ScrollMemory {
     var endShown = true
     var scrolling = false
     var byHand = false
+    /// The chat stands past its end, as the scroll view last said.
+    var pastEnd = false
+    /// The chat is being brought back to its end and watched until it holds (`FeedView.keepEnd`).
+    var keeping = false
     nonisolated static func atEnd(_ g: ScrollGeometry) -> Bool {
         g.visibleRect.maxY >= g.contentSize.height + g.contentInsets.bottom - 11
     }
-    var follow = FollowEnd()
-}
-
-/// The chat following its own end as lines come in: when it may scroll there again. One scroll at a time, each
-/// after the frame that asked for it, and no more than `most` in any `within` seconds: a chat whose end will not
-/// stay in view is left where it is rather than scrolled for ever. He is told nothing; the log he can copy says.
-struct FollowEnd {
-    static let most = 12
-    static let within: TimeInterval = 1
-    private var waiting = false
-    private var asked: [TimeInterval] = []
-    private var gaveUp = false
-
-    /// Something grew over the end at `time` (seconds, from any fixed start): whether to scroll to it once this
-    /// frame is over. False while a scroll already waits, and once too many were asked for in a row.
-    mutating func asks(at time: TimeInterval) -> Bool {
-        guard !waiting else { return false }
-        asked.removeAll { time - $0 >= Self.within }
-        guard asked.count < Self.most else {
-            if !gaveUp {
-                gaveUp = true
-                AppLog.add("chat", "stopped following its end: asked \(asked.count) times in \(Self.within) s")
-            }
-            return false
-        }
-        gaveUp = false
-        asked.append(time)
-        waiting = true
-        return true
+    /// How far past its end a chat may stand before it is brought back: more than a pull by hand springs back from.
+    nonisolated static let pastBy: CGFloat = 120
+    /// What is on screen ends well below the end of the chat: part or all of the screen shows nothing of it. A
+    /// chat shorter than the screen is not past its end by being short.
+    nonisolated static func pastEnd(_ g: ScrollGeometry) -> Bool {
+        g.contentOffset.y > -g.contentInsets.top + 1 && g.visibleRect.maxY > g.contentSize.height + g.contentInsets.bottom + pastBy
     }
-
-    /// The scroll that waited has been made, or was no longer wanted.
-    mutating func done() { waiting = false }
 }
 
 /// Which messages are on screen, by id, as the chat last said.
