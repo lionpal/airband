@@ -158,21 +158,31 @@ fn chosen_tool(named: Option<&str>, to: &str) -> Result<String, String> {
     if let [only] = with.as_slice() {
         return Ok(only.clone());
     }
-    use std::io::{BufRead, IsTerminal, Write};
-    let names = with.iter().map(|t| format!("{} ({t})", called(t).0)).collect::<Vec<_>>();
+    use std::io::IsTerminal;
     if !std::io::stdin().is_terminal() {
         return Err(format!("Say which tool to {to}: airband accounts add <{}>", with.join("|")));
     }
-    println!("Which tool do you want to {to}?");
-    for (n, name) in names.iter().enumerate() {
-        println!("  {}. {name}", n + 1);
+    ask_which(&format!("Which tool do you want to {to}?"), &with)
+}
+
+/// He is asked at the terminal which of these tools he means, each with a number: he types the number, or the
+/// tool's own name.
+fn ask_which(question: &str, tools: &[String]) -> Result<String, String> {
+    use std::io::{BufRead, Write};
+    println!("{question}");
+    for (n, tool) in tools.iter().enumerate() {
+        println!("  {}. {} ({tool})", n + 1, called(tool).0);
     }
     print!("Number: ");
     std::io::stdout().flush().ok();
     let mut line = String::new();
     std::io::stdin().lock().read_line(&mut line).map_err(|e| e.to_string())?;
-    let line = line.trim();
-    line.parse::<usize>().ok().and_then(|n| with.get(n.wrapping_sub(1)).cloned()).or_else(|| which_tool(Some(line)).ok()).ok_or_else(|| format!("{line} is not one of them: nothing was done."))
+    picked(line.trim(), tools).ok_or_else(|| format!("{} is not one of them: nothing was done.", line.trim()))
+}
+
+/// Which of the tools listed to him he answered with: its number in the list, or its name.
+fn picked(answer: &str, tools: &[String]) -> Option<String> {
+    answer.parse::<usize>().ok().and_then(|n| tools.get(n.wrapping_sub(1))).or_else(|| tools.iter().find(|t| t.as_str() == answer)).cloned()
 }
 
 /// Before signing in to another account: his accounts in airband, then the logins his tools here are signed in
@@ -213,7 +223,8 @@ fn attach_found() -> Result<Option<String>, String> {
 }
 
 /// The tool an account named in a command is of: the one he named, else the one tool that has an account by that
-/// id, number or label.
+/// id, number or label. When several tools have one by that name he is asked which, by number, at a terminal;
+/// anything else that runs the command (a script, an agent) is told to name the tool.
 fn tool_with(named: Option<&str>, account: &str) -> Result<String, String> {
     if let Some(named) = named {
         return which_tool(Some(named));
@@ -223,7 +234,19 @@ fn tool_with(named: Option<&str>, account: &str) -> Result<String, String> {
     match of.as_slice() {
         [one] => Ok(one.to_string()),
         [] => which_tool(None).map_err(|_| format!("No saved account is {account}. Say which tool: airband accounts --tool <{}> â€¦", tools_with_accounts().join("|"))),
-        _ => Err(format!("Several tools have an account {account}. Say which: airband accounts --tool <{}> â€¦", of.join("|"))),
+        several => {
+            let mut tools: Vec<String> = Vec::new();
+            for tool in several {
+                if !tools.iter().any(|t| t == tool) {
+                    tools.push(tool.to_string());
+                }
+            }
+            if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+                ask_which(&format!("Several tools have an account {account}. Which one?"), &tools)
+            } else {
+                Err(format!("Several tools have an account {account}. Say which: airband accounts --tool <{}> …", tools.join("|")))
+            }
+        }
     }
 }
 
@@ -325,6 +348,19 @@ fn shown(a: &Accounts, json: bool) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn a_tool_is_picked_from_the_list_by_its_number_or_its_name() {
+        let tools = ["claude-code".to_string(), "codex".to_string()];
+        assert_eq!(picked("1", &tools).as_deref(), Some("claude-code"));
+        assert_eq!(picked("2", &tools).as_deref(), Some("codex"));
+        assert_eq!(picked("codex", &tools).as_deref(), Some("codex"));
+        // a number not in the list, nothing, or another tool's name picks none: nothing is switched
+        assert_eq!(picked("0", &tools), None);
+        assert_eq!(picked("3", &tools), None);
+        assert_eq!(picked("", &tools), None);
+        assert_eq!(picked("opencode", &tools), None);
+    }
 
     #[test]
     fn the_list_as_data_carries_each_account_and_its_windows() {
