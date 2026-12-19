@@ -9,6 +9,8 @@ struct AgentsMenu: View {
 
     var body: some View {
         AgentsList(model: model, shows: MenuShows(model.view), place: place, openSetup: openSetup).equatable()
+            // the page of his agents is opened from the model, which this watches and the list does not
+            .sheet(isPresented: $model.showAgentsPage) { AgentsPage().environmentObject(model) }
     }
 }
 
@@ -425,7 +427,6 @@ private struct AgentsList: View, Equatable {
             .background(Palette.ground)
             .overlay(alignment: .top) { Rectangle().fill(Palette.raised).frame(height: 1) }
         }
-        .sheet(isPresented: $model.showAgentsPage) { AgentsPage().environmentObject(model) }
         // workers to put under their leads: which session each lead runs in is asked of his computers
         // which session each lead runs in, and each named agent's picture, asked of his computers
         .task(id: model.view.workers.map(\.lead)) {
