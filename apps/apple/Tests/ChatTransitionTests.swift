@@ -54,3 +54,26 @@ import XCTest
         XCTAssertEqual(FeedView.sunk(into: 336, box: true, keyboard: true), 0)
     }
 }
+
+final class FollowEndTests: XCTestCase {
+    func testOneScrollWaitsAtATime() {
+        var follow = FollowEnd()
+        XCTAssertTrue(follow.asks(at: 0))
+        XCTAssertFalse(follow.asks(at: 0.01))
+        follow.done()
+        XCTAssertTrue(follow.asks(at: 0.02))
+    }
+
+    /// A chat whose end will not stay in view is not scrolled for ever: after so many in a second it is left,
+    /// and followed again once it has been quiet.
+    func testItStopsAfterTooManyInARowAndStartsAgainLater() {
+        var follow = FollowEnd()
+        for n in 0..<FollowEnd.most {
+            XCTAssertTrue(follow.asks(at: Double(n) * 0.01))
+            follow.done()
+        }
+        XCTAssertFalse(follow.asks(at: 0.5))
+        XCTAssertFalse(follow.asks(at: 0.9))
+        XCTAssertTrue(follow.asks(at: 0.2 + FollowEnd.within))
+    }
+}

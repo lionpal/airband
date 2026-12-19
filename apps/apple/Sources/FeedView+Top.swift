@@ -135,8 +135,9 @@ extension FeedView {
             Button { goBack() } label: {
                 Image(systemName: "chevron.left").font(.system(size: 14, weight: .bold)).frame(width: 40, height: 40).background(Palette.field, in: Circle())
             }
-            // what the other teams have said since he last looked at them
-            .overlay(alignment: .topTrailing) { Unread(count: elsewhere).offset(x: 5, y: -4) }
+            // what the other teams have said since he last looked at them. It stays within the row's height:
+            // the page below the header is cut at its top edge, and a count standing above it lost its top
+            .overlay(alignment: .topTrailing) { Unread(count: elsewhere).offset(x: 6) }
             .buttonStyle(.plain).accessibilityLabel(elsewhere > 0 ? "All teams, \(elsewhere) unread" : "All teams")
             .padding(.leading, 8).background(Palette.ground).zIndex(2)
         }

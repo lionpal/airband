@@ -558,9 +558,18 @@ struct FeedView: View {
             // whether the end of the chat is on screen: when it is not, a bar offers the way back to it
             .onScrollGeometryChange(for: Bool.self) { ScrollMemory.atEnd($0) } action: { _, end in
                 scroll.endShown = end
-                // he is at the end and something below grew over it: back to it, in a glide
-                if !end, atEnd, !scroll.scrolling {
-                    if arriving { proxy.scrollTo("end", anchor: .bottom) } else { withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) } }
+                // He is at the end and something below grew over it: back to it, in a glide. Never from in here:
+                // this is told in the middle of the chat being laid out, and a scroll made here lays it out again
+                // and tells this again, all within one frame. When that did not settle the phone drew nothing
+                // more, the chat he was opening still unseen, until it ended the app. The scroll is made once the
+                // frame is over, one at a time, and only so many in a second (`FollowEnd`).
+                if !end, atEnd, !scroll.scrolling, scroll.follow.asks(at: ProcessInfo.processInfo.systemUptime) {
+                    let chat = chosen
+                    DispatchQueue.main.async {
+                        scroll.follow.done()
+                        guard chat == chosen, atEnd, !scroll.endShown, !scroll.scrolling else { return }
+                        if arriving { proxy.scrollTo("end", anchor: .bottom) } else { withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) } }
+                    }
                 }
             }
             #if DEBUG && os(iOS)
@@ -825,7 +834,13 @@ extension FeedView {
     /// Whatever it pulled is settled even if what it would pull is no longer there (a team's chat gone back to
     /// everyone's under his finger).
     func settleEdgeSwipe(flung: CGFloat, cancelled: Bool = false) {
-        guard !back.finishing else { return }
+        // The page is still on its way back from the swipe before: that swipe settles the chat. What this one
+        // pulled of the drawer is put back all the same: left pulled, it kept every change on his computers
+        // waiting behind it (`holdForDrawer`).
+        guard !back.finishing else {
+            if drawerDrag != 0 { withAnimation(.snappy(duration: 0.25)) { drawerDrag = 0 } }
+            return
+        }
         if backDrag > 0 {
             if awayFromAll && SwipeBack.commits(distance: backDrag, width: chatWidth, flung: flung, cancelled: cancelled) {
                 goBack()
@@ -967,6 +982,39 @@ extension FeedView {
     }
     var touched: String?
     var places: [String: String] = [:]
+    var follow = FollowEnd()
+}
+
+/// The chat following its own end as lines come in: when it may scroll there again. One scroll at a time, each
+/// after the frame that asked for it, and no more than `most` in any `within` seconds: a chat whose end will not
+/// stay in view is left where it is rather than scrolled for ever. He is told nothing; the log he can copy says.
+struct FollowEnd {
+    static let most = 12
+    static let within: TimeInterval = 1
+    private var waiting = false
+    private var asked: [TimeInterval] = []
+    private var gaveUp = false
+
+    /// Something grew over the end at `time` (seconds, from any fixed start): whether to scroll to it once this
+    /// frame is over. False while a scroll already waits, and once too many were asked for in a row.
+    mutating func asks(at time: TimeInterval) -> Bool {
+        guard !waiting else { return false }
+        asked.removeAll { time - $0 >= Self.within }
+        guard asked.count < Self.most else {
+            if !gaveUp {
+                gaveUp = true
+                AppLog.add("chat", "stopped following its end: asked \(asked.count) times in \(Self.within) s")
+            }
+            return false
+        }
+        gaveUp = false
+        asked.append(time)
+        waiting = true
+        return true
+    }
+
+    /// The scroll that waited has been made, or was no longer wanted.
+    mutating func done() { waiting = false }
 }
 
 /// Which messages are on screen, by id, as the chat last said.

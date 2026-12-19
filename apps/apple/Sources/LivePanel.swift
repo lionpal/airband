@@ -117,8 +117,14 @@ struct LivePanel: View {
             } action: { _, end in
                 endShown = end
                 if end { unseen = false }
-                // at the end, and a line came in under it: back to it
-                if !end, atEnd, !scrolling { withAnimation(still ? nil : .snappy(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) } }
+                // at the end, and a line came in under it: back to it, once this frame is over (a scroll made in
+                // here, in the middle of the layout, is laid out and told here again within the same frame)
+                if !end, atEnd, !scrolling {
+                    DispatchQueue.main.async {
+                        guard atEnd, !endShown, !scrolling else { return }
+                        withAnimation(still ? nil : .snappy(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) }
+                    }
+                }
             }
             .onScrollPhaseChange { _, phase in
                 scrolling = phase != .idle
