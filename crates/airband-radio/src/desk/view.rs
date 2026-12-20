@@ -339,24 +339,28 @@ impl Desk {
         };
         // Walk back from the newest so old messages outside the screen's window are never cloned.
         let opened = |m: &ChatMessage| m.clone().opened(state.is_open(&m.id) && !answering.contains(&m.id));
-        let mut feed: Vec<_> = all.iter().rev().filter(|m| shown(m, room.as_ref(), agent.as_ref())).take(FEED_SHOWN).map(opened).collect();
-        feed.reverse();
+        let is_shown = |i: usize| shown(&all[i], room.as_ref(), agent.as_ref());
+        let newest: Vec<usize> = (0..all.len()).rev().filter(|&i| is_shown(i)).take(FEED_SHOWN).collect();
+        let mut feed: Vec<_> = newest.iter().rev().map(|&i| opened(&all[i])).collect();
         // Older than those and still in the chat, before them and in their order:
         // - what waits on him still (a question, a request for leave, a turn that failed): the number on the icon
         //   counts its agent for as long as it waits, so he can always get to it and answer it or put it away;
         // - a line he opened (one found by searching), with what was said on either side of it and nothing of
         //   what was said between.
-        let its: Vec<&ChatMessage> = all.iter().filter(|m| shown(m, room.as_ref(), agent.as_ref())).collect();
-        let before_shown = its.len().saturating_sub(feed.len());
-        let mut older: Vec<usize> = (0..before_shown).filter(|&i| its[i].needs_you && state.is_open(&its[i].id) && !answering.contains(&its[i].id)).collect();
-        if let Some(at) = state.opening.as_ref().and_then(|o| its[..before_shown].iter().position(|m| m.id == o.message)) {
+        // Only when there are older lines at all. Of everything kept, few lines wait on him and one is opened:
+        // those are picked out first, and only they are asked whether this chat shows them, so a long history
+        // costs a look at each line and no more, every time the screen is drawn again.
+        let before = if newest.len() == FEED_SHOWN { newest.last().copied().unwrap_or(0) } else { 0 };
+        let mut older: Vec<usize> = (0..before).filter(|&i| all[i].needs_you && state.is_open(&all[i].id) && !answering.contains(&all[i].id) && is_shown(i)).collect();
+        if let Some(at) = state.opening.as_ref().and_then(|o| all[..before].iter().position(|m| m.id == o.message)).filter(|&at| is_shown(at)) {
             let each = airband_core::radio::wire::AroundQuery::EACH_SIDE as usize;
-            older.extend(at.saturating_sub(each)..(at + each + 1).min(before_shown));
+            older.extend((0..at).rev().filter(|&i| is_shown(i)).take(each));
+            older.extend((at..before).filter(|&i| is_shown(i)).take(each + 1));
             older.sort_unstable();
             older.dedup();
         }
         if !older.is_empty() {
-            let mut first: Vec<_> = older.into_iter().map(|i| opened(its[i])).collect();
+            let mut first: Vec<_> = older.into_iter().map(|i| opened(&all[i])).collect();
             first.append(&mut feed);
             feed = first;
         }
