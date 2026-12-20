@@ -120,6 +120,8 @@ import AppKit
     /// What went with a message of his that has not left the phone yet: each that message's, kept here (not
     /// drawn) so the phone can finish making it ready and keep its file until the desk lets go of it.
     var sentFiles: [TrayItem] = []
+    /// The attachments the screens have shown the desk holding, by id: one never seen there has not been sent.
+    var heldSeen: Set<String> = []
     @Published var accounts: [StationAccounts] = [] // each computer's accounts, as last read
     /// A device being added from this one, or this one being added, as the core says it stands now (`Joining.swift`).
     @Published var join: JoinView?

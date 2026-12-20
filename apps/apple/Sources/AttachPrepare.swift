@@ -247,7 +247,12 @@ extension RadioModel {
     /// are let go of after, with the video it was trimmed from and the copy of a file from Files.
     func letGoOfSent() {
         guard !tray.isEmpty || !sentFiles.isEmpty else { return }
-        let sent = tray.filter { item in item.attachment.map { id in !view.uploads.contains { $0.id == id } } ?? false }
+        // Only one the screens have shown the desk holding can have gone with a message. What the screens show
+        // is worked out a moment behind what he does: one attached just now is not in it yet, and taken for
+        // sent it left the tray while it was still attached, and went with his next message unseen.
+        for u in view.uploads { heldSeen.insert(u.id) }
+        for id in view.held { heldSeen.insert(id) }
+        let sent = tray.filter { item in item.attachment.map { id in heldSeen.contains(id) && !view.uploads.contains { $0.id == id } } ?? false }
         if !sent.isEmpty {
             // in the same glide as his line coming into the chat (FeedRows), so the bar shrinking and the chat
             // moving down with it are one movement
@@ -258,6 +263,8 @@ extension RadioModel {
         guard !done.isEmpty else { return }
         done.forEach { item in [item.source, item.copy?.deletingLastPathComponent()].compactMap { $0 }.forEach { try? FileManager.default.removeItem(at: $0) } }
         sentFiles.removeAll { item in done.contains { $0.id == item.id } }
+        // nothing waits any more: the ids seen are let go of
+        if tray.isEmpty && sentFiles.isEmpty { heldSeen.removeAll() }
     }
 
     /// The desk gives it its id at once, while the phone makes it ready: from now on it goes with whatever he

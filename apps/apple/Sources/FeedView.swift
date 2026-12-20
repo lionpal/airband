@@ -586,6 +586,10 @@ struct FeedView: View {
             },
             seen: { ids in if onScreen.ids != ids { onScreen.ids = ids } })
             .equatable()
+            // The chat runs on under the buttons at the bottom, which are its inset there: the list is as tall as
+            // the screen below the header and rests its end above them. Only the screen's own edges are given
+            // up, never the keyboard's: under the keyboard there is nothing to read.
+            .ignoresSafeArea(.container, edges: .bottom)
             // while he reads back, the core keeps the chat's first line its first line: nothing leaves the top
             .onChange(of: atEnd) { _, end in model.desk.readingBack(from: end ? nil : model.view.feed.last?.id) }
             .onChange(of: chosen) { _, _ in
