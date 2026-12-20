@@ -44,13 +44,15 @@ extension QueueActionsTests {
         let attachment = try XCTUnwrap(photo.attachment)
         model.tray.append(photo)
         model.refresh()
+        // the screens are worked out off the main thread and drawn when the answer comes
+        for _ in 0..<150 where model.view.uploads.first?.id != attachment { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(model.view.uploads.first?.id, attachment)
         XCTAssertTrue(model.trayReady)
         model.holdForScroll(true)
         model.holdForPull(true)
         let words = UUID().uuidString
         model.send(words)
-        for _ in 0..<50 where !model.view.feed.contains(where: { $0.text == words }) {
+        for _ in 0..<150 where !model.view.feed.contains(where: { $0.text == words }) || !model.tray.isEmpty {
             try await Task.sleep(for: .milliseconds(20))
         }
         let sent = model.view.feed.filter { $0.text == words }
