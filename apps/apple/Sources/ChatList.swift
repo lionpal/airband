@@ -66,7 +66,9 @@ struct ChatList: UIViewRepresentable {
         let coordinator = context.coordinator
         let cell = UICollectionView.CellRegistration<UICollectionViewCell, String> { [weak coordinator] cell, _, id in
             cell.backgroundConfiguration = .clear()
-            cell.contentConfiguration = UIHostingConfiguration { coordinator?.items[id]?.view }.margins(.all, 0)
+            // by its line's id: a cell is used again for another line, and what the row kept of the line before
+            // (opened, waited for) is not the new line's
+            cell.contentConfiguration = UIHostingConfiguration { coordinator?.items[id]?.view.id(id) }.margins(.all, 0)
         }
         coordinator.source = UICollectionViewDiffableDataSource<Int, String>(collectionView: rows) { rows, at, id in
             rows.dequeueConfiguredReusableCell(using: cell, for: at, item: id)

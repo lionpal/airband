@@ -106,8 +106,11 @@ struct Report: View, Equatable {
     /// paragraphs, lists or code (`long`), is cut to a few lines all the same, unless he reads everything, and
     /// the button beside it opens all of it as it was laid out.
     private var unjudged: Bool { m.marks.contains(.unjudged) }
-    /// Its summary has had five seconds: what it wrote is shown without it.
-    @State private var waited = false
+    /// Its summary has had five seconds: what it wrote is shown without it. Kept by the line's id: the list
+    /// draws a new line in a row an older one has left, and that row's "waited" was the older line's, so the
+    /// new one was shown as written at once.
+    @State private var waitedFor: String?
+    private var waited: Bool { waitedFor == m.id }
     /// It has just come and its summary is on its way: a mark holds its place (not for a question, a request
     /// for leave, or a line he opened whole).
     private var awaiting: Bool { unjudged && !waited && !whole && !m.needsYou && !m.permission && (SummaryWait.left(m) ?? 0) > 0 }
@@ -158,7 +161,7 @@ struct Report: View, Equatable {
                         .task(id: m.id) {
                             guard unjudged, let left = SummaryWait.left(m), left > 0 else { return }
                             try? await Task.sleep(for: .seconds(left))
-                            waited = true
+                            waitedFor = m.id
                         }
                     }
                 }
@@ -777,9 +780,10 @@ struct OpeningLine: View {
         let now = Date()
         if seen[m.id] == nil {
             if seen.count > 2000 { seen.removeAll() }
-            // written long before it was seen here (the app was away): no wait
+            // written long before it was seen here (the app was away): no wait. A minute, not seconds: its time
+            // is its computer's, whose clock is not this phone's, and a line can take a while to get here
             let age = now.timeIntervalSince1970 - Double(m.at) / 1000
-            seen[m.id] = age < most * 3 ? now : .distantPast
+            seen[m.id] = age < 60 ? now : .distantPast
         }
         let left = most - now.timeIntervalSince(seen[m.id] ?? .distantPast)
         return left > 0 ? left : nil
