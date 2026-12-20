@@ -150,6 +150,10 @@ private struct ComputerAccountsSections: View {
                     Button { asking = (r, tool.name) } label: { AccountRowView(r: r) }
                         .buttonStyle(.plain).allowsHitTesting(!r.entry.live && model.switching == nil) // not disabled: that would fade the one in use
                         .accessibilityLabel(r.entry.live ? "\(r.shown), in use" : "Switch to \(r.shown)")
+                        // The question is asked from the row he tapped, which is on screen. Asked from the foot of
+                        // the list, it was never asked once a computer had more accounts than fit on the screen:
+                        // a list makes only the rows in view, and a row not made asks nothing.
+                        .modifier(SwitchAsked(asking: $asking, row: r, computer: computer.name))
                 }
             } header: {
                 Text(tool.name).font(.title3.weight(.semibold)).foregroundStyle(Palette.ink).textCase(nil)
@@ -160,23 +164,33 @@ private struct ComputerAccountsSections: View {
         }
         if !computer.tools.isEmpty || model.accounts.contains(where: { $0.station == computer.station }) {
             AddAccount()
-                // a switch moves every session on the computer at once: asked first, and warned when the account
-                // has nothing left in one of its windows
-                // an alert, not a dialog: a phone draws a dialog as a popover with no Cancel, pointing anywhere
-                .alert(asking.map { "Switch \(computer.name)’s \($0.tool) to \($0.row.shown)?" } ?? "",
-                       isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
-                       presenting: asking) { a in
-                    Button("Switch", role: a.row.entry.usedUp == nil ? nil : .destructive) { model.useAccount(a.row.station, a.row.entry) }
-                    Button("Cancel", role: .cancel) {}
-                } message: { a in
-                    if let limit = a.row.entry.usedUp {
-                        if let at = limit.resetsAt {
-                            Text("Its \(limit.name) is used up until \(Date(ms: at), format: .dateTime.weekday(.abbreviated).hour().minute()).")
-                        } else {
-                            Text("Its \(limit.name) is used up.")
-                        }
-                    }
+        }
+    }
+}
+
+/// Before a switch: asked first, as it moves every session on the computer at once, and warned when the account
+/// has nothing left in one of its windows. An alert, not a dialog: a phone draws a dialog as a popover with no
+/// Cancel, pointing anywhere.
+private struct SwitchAsked: ViewModifier {
+    @EnvironmentObject var model: RadioModel
+    @Binding var asking: (row: AccountRow, tool: String)?
+    let row: AccountRow
+    let computer: String
+
+    func body(content: Content) -> some View {
+        content.alert(asking.map { "Switch \(computer)’s \($0.tool) to \($0.row.shown)?" } ?? "",
+                      isPresented: Binding(get: { asking?.row.key == row.key }, set: { if !$0 { asking = nil } }),
+                      presenting: asking) { a in
+            Button("Switch", role: a.row.entry.usedUp == nil ? nil : .destructive) { model.useAccount(a.row.station, a.row.entry) }
+            Button("Cancel", role: .cancel) {}
+        } message: { a in
+            if let limit = a.row.entry.usedUp {
+                if let at = limit.resetsAt {
+                    Text("Its \(limit.name) is used up until \(Date(ms: at), format: .dateTime.weekday(.abbreviated).hour().minute()).")
+                } else {
+                    Text("Its \(limit.name) is used up.")
                 }
+            }
         }
     }
 }
