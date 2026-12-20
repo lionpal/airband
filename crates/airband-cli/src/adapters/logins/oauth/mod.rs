@@ -297,6 +297,7 @@ fn save_live(here: &Here) -> Res<String> {
     // whose login it is, from the server and never from the file a switch itself rewrites
     let (email, acct) = service::profile(here, access_token(here, &oauth)?).ok_or_else(|| format!("Could not tell which account {} is signed in to: {} did not say.", here.tool(), here.maker()))?;
     saved::keep(here, &email, &oauth, &acct)?;
+    remember(here, &email);
     Ok(email)
 }
 
@@ -363,6 +364,11 @@ fn list_in(here: &Here) -> (Vec<Account>, Option<String>) {
             notes.push(e.said());
             Live::Unknown
         });
+        match &live {
+            Live::Known(email) => remember(here, email),
+            Live::Out => remember(here, ""),
+            Live::Unknown => {}
+        }
         if let Live::Known(l) = &live
             && !emails.contains(l)
         {
@@ -445,11 +451,17 @@ fn switch_in(here: &Here, id: &str) -> Res<std::thread::JoinHandle<()>> {
         // refreshing that very login
         let mut ended = None;
         let outgoing = match live::who(here, &saved::index(here)?).map_err(Trouble::not_switched)? {
-            Live::Known(e) if e == target => return Ok(std::thread::spawn(|| {})),
+            Live::Known(e) if e == target => {
+                remember(here, &e);
+                return Ok(std::thread::spawn(|| {}));
+            }
             // He asked to switch, so the login in use is asked for itself: it is kept under its own account, or
             // it has ended and there is nothing of it to keep.
             Live::Unknown => match settle(here).map_err(Trouble::not_switched)? {
-                Settled::Account(e) if e == target => return Ok(std::thread::spawn(|| {})),
+                Settled::Account(e) if e == target => {
+                    remember(here, &e);
+                    return Ok(std::thread::spawn(|| {}));
+                }
                 Settled::Account(e) => Some(e),
                 Settled::Ended(blob) => {
                     ended = Some(blob);
@@ -524,6 +536,7 @@ fn switch_in(here: &Here, id: &str) -> Res<std::thread::JoinHandle<()>> {
                 Err(u) => Trouble::Said(format!("The switch went half way: the login was swapped, the account file could not be written ({e}), and the login could not be put back ({u}). Sign in to {} again.", here.tool())),
             });
         }
+        remember(here, &target);
         // a later switch ends this one's hold, or the two would fight over the name
         let mine = SWITCHES.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let (file, key, id) = (here.account_file.clone(), here.o.account_record.clone(), here.o.profile.id.clone());
@@ -557,7 +570,19 @@ pub(crate) fn list(tool: &str, o: Service, names_only: bool) -> (Vec<Account>, O
     if names_only { local_accounts(&here) } else { list_in(&here) }
 }
 
-/// Only the index and the tool's account record. Both are replaced atomically. Opening Settings
+/// Keep just the account id beside the saved names, independently of the allowance cache.
+/// Only a completed switch or a known login updates it, under the accounts lock. An empty
+/// file records a confirmed sign-out. A failed cache write cannot undo a successful switch.
+fn remember(here: &Here, id: &str) {
+    let path = here.dir.join("in-use");
+    if airband_io::files::read_text(&path).ok().flatten().as_deref() != Some(id)
+        && airband_io::files::write_private(&path, id).is_err()
+    {
+        eprintln!("airband: could not remember the current account for {}", here.tool());
+    }
+}
+
+/// Only the local names and the account last confirmed on this computer. Opening Settings
 /// never waits on an allowance check's lock or opens the keychain to refresh a saved login.
 /// A switch still verifies the actual live credentials before it moves anything.
 fn local_accounts(here: &Here) -> (Vec<Account>, Option<String>) {
@@ -565,15 +590,24 @@ fn local_accounts(here: &Here) -> (Vec<Account>, Option<String>) {
         Ok(emails) => (emails, None),
         Err(why) => (Vec::new(), Some(why.said())),
     };
-    let record = live::oauth_account(here, &here.account_file);
-    // The account file can outlive a sign-out. Keep saved accounts selectable until the full
-    // check confirms the one in use. An unsaved name can only be shown, never switched to.
-    let unsaved = record.as_ref().and_then(|r| here.field(r, &here.o.account_email)).filter(|email| !emails.iter().any(|e| e == email));
-    if let Some(email) = unsaved {
-        emails.insert(0, email.to_owned());
-    }
+    // The account file can outlive a sign-out. A saved login is never picked just by
+    // that file. An unsaved name can only be shown, never switched to.
+    let cached = airband_io::files::read_text(&here.dir.join("in-use")).ok().flatten();
+    let active = match cached {
+        Some(id) if id.is_empty() => None,
+        Some(id) if emails.contains(&id) => Some(id),
+        _ => {
+            let record = live::oauth_account(here, &here.account_file);
+            let unsaved = record.as_ref().and_then(|r| here.field(r, &here.o.account_email))
+                .filter(|email| !emails.iter().any(|e| e == email));
+            if let Some(email) = unsaved {
+                emails.insert(0, email.to_owned());
+            }
+            unsaved.map(str::to_owned)
+        }
+    };
     let accounts = emails.into_iter().map(|email| {
-        let in_use = Some(email.as_str()) == unsaved;
+        let in_use = Some(&email) == active.as_ref();
         Account { label: email.clone(), id: email, harness: here.tool.clone(), live: in_use, ..Account::default() }
     }).collect();
     (accounts, note)

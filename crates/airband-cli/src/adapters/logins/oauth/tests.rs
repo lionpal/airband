@@ -167,6 +167,27 @@ fn the_first_list_reads_only_names_even_when_a_provider_check_has_the_lock() {
 }
 
 #[test]
+fn local_names_keep_the_confirmed_account_until_switch_or_sign_out() {
+    let b = bench(Service { tokens: HashMap::from([("a-access".into(), "a@x".into()), ("b-access".into(), "b@x".into())]), ..Default::default() });
+    put_live(&b, login("a-access", "r-a", true));
+    put_saved(&b, "b@x", login("b-access", "r-b", true));
+    put_saved(&b, "a@x", login("a-access", "r-a", true));
+    let active = || local_accounts(&b.here).0.into_iter().filter(|a| a.live).map(|a| a.id).collect::<Vec<_>>();
+    assert!(active().is_empty(), "the first saved account is no evidence of a login");
+    list_in(&b.here);
+    let asked = b.service.lock().unwrap().asked.len();
+    assert_eq!(locked(&b.here, active).unwrap(), ["a@x"]);
+    assert_eq!(b.service.lock().unwrap().asked.len(), asked);
+    assert!(switch_in(&b.here, "missing@x").is_err());
+    assert_eq!(active(), ["a@x"]);
+    switch_in(&b.here, "b@x").unwrap().join().unwrap();
+    assert_eq!(active(), ["b@x"]);
+    put_live(&b, json!({"loginEnded":"signed_out", "accessToken":"", "refreshToken":"", "expiresAt":0}));
+    list_in(&b.here);
+    assert!(active().is_empty(), "sign-out clears the remembered selection");
+}
+
+#[test]
 fn limits_come_from_the_usage_answer() {
     let usage = json!({ "five_hour": null, "seven_day": { "utilization": 59.0, "resets_at": "2026-11-25T01:00:00+00:00" }, "seven_day_opus": null });
     assert_eq!(service::limits_in(&row().usage, &usage), vec![airband_core::radio::Limit { name: "week".into(), used: 0.59, resets_at: Some(1_795_568_400_000) }]);
@@ -206,6 +227,7 @@ fn switching_to_the_account_already_in_use_never_refreshes_its_saved_copy() {
     put_live(&b, login("live-access", "r1", true));
     put_saved(&b, "a@x", login("old-access", "r1", false));
     switch_in(&b.here, "a@x").unwrap().join().unwrap();
+    assert!(local_accounts(&b.here).0[0].live);
     assert_eq!(refreshes(&b), 0, "the saved copy of the login in use was refreshed");
     assert_eq!(saved::refresh_token_of(&b.here, "a@x").as_deref(), Some("r1"));
 }
@@ -217,6 +239,7 @@ fn listing_with_the_live_login_run_out_does_not_refresh_its_saved_copy_or_lose_i
     put_live(&b, login("expired", "r1", false));
     put_saved(&b, "a@x", login("old-access", "r1", false));
     let (accounts, _) = list_in(&b.here);
+    assert!(local_accounts(&b.here).0[0].live);
     assert_eq!(refreshes(&b), 0, "the saved copy of the login in use was refreshed");
     assert_eq!(accounts.iter().map(|a| (a.label.as_str(), a.live)).collect::<Vec<_>>(), vec![("a@x", true)]);
 }
