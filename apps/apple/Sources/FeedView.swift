@@ -1056,10 +1056,13 @@ private struct NeedsYouAway: View {
     private var away: [String] {
         let feed = model.view.feed, seen = onScreen.ids
         guard !seen.isEmpty else { return [] }
-        let shown = feed.indices.filter { seen.contains(feed[$0].id) }
-        guard let top = shown.first, let bottom = shown.last else { return [] }
-        let waiting = feed.indices.filter { feed[$0].needsYou && feed[$0].open && !seen.contains(feed[$0].id) }
-        return (waiting.filter { $0 < top }.sorted(by: >) + waiting.filter { $0 > bottom }.sorted()).map { feed[$0].id }
+        // this runs each time a line scrolls on or off screen: nothing waiting is the usual case, and is known
+        // from one pass, before anything is looked up
+        let waiting = feed.indices.filter { feed[$0].needsYou && feed[$0].open }
+        guard !waiting.isEmpty else { return [] }
+        guard let top = feed.indices.first(where: { seen.contains(feed[$0].id) }), let bottom = feed.indices.last(where: { seen.contains(feed[$0].id) }) else { return [] }
+        let hidden = waiting.filter { !seen.contains(feed[$0].id) }
+        return (hidden.filter { $0 < top }.sorted(by: >) + hidden.filter { $0 > bottom }.sorted()).map { feed[$0].id }
     }
 
     var body: some View {
@@ -1074,8 +1077,8 @@ private struct NeedsYouAway: View {
         // Every question in this chat let go at once, after he says so: the number on the icon counts each for
         // as long as it waits, and with many of them (every agent stopped by one usage limit) one by one is long.
         // A request for leave is not among them: its agent waits on a yes or a no.
-        .confirmationDialog("Ignore all \(questions.count) questions?", isPresented: $asking, titleVisibility: .visible) {
-            Button("Ignore all \(questions.count)", role: .destructive) { questions.forEach { model.dismiss($0) } }
+        .confirmationDialog("Ignore all \(asked) questions?", isPresented: $asking, titleVisibility: .visible) {
+            Button("Ignore all \(asked)", role: .destructive) { questions.forEach { model.dismiss($0) } }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("They stay in the chat, and stop counting as waiting on you.")
@@ -1083,6 +1086,8 @@ private struct NeedsYouAway: View {
     }
 
     @State private var asking = false
+    /// How many the question names: counted only while it is asked, not each time the chat scrolls.
+    private var asked: Int { asking ? questions.count : 0 }
     /// The questions still waiting on him in this chat, on screen or not.
     private var questions: [ChatMessage] { model.view.feed.filter { $0.needsYou && $0.open && !$0.permission } }
 }
