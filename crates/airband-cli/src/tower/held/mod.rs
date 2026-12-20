@@ -356,14 +356,28 @@ pub(in crate::tower) fn stops(inner: &Inner, s: &Session, holding: &Holding) -> 
 
 /// Stop what a held agent is doing, now. What he said to it meanwhile is then read together as its next turn.
 pub(super) async fn stop(app: &Arc<App>, id: &str, queued: Option<&str>) -> Result<(), String> {
+    stop_turn(app, id, queued, None).await
+}
+
+/// A peer has a separate queue. It can ask for the same stop as Send Now,
+/// but it cannot take the place of the user's own messages.
+pub(super) async fn stop_for_peer(app: &Arc<App>, id: &str, turn_ends: u64, queued: impl Fn() -> bool + Sync) -> Result<(), String> {
+    stop_turn(app, id, None, Some((turn_ends, &queued))).await
+}
+
+async fn stop_turn(app: &Arc<App>, id: &str, queued: Option<&str>, peer: Option<(u64, &(dyn Fn() -> bool + Sync))>) -> Result<(), String> {
     // Serialize the check and stop with handing the next turn to this holder. A late
     // request for a line already sent or taken back must never stop the next turn.
     let started = std::time::Instant::now();
     let lock = app.reviving.one_at_a_time(id);
     let turn = lock.lock().await;
+    if peer.is_some_and(|(_, still_queued)| !still_queued()) { return Ok(()) }
     let (kept, questions, reports_end) = {
         let mut inner = app.change();
         let s = inner.find(id).cloned().ok_or_else(|| Say::NotRunning.said())?;
+        if let Some((ends, _)) = peer && (s.turn_ends != ends || s.waiting || s.interrupting || !s.queue.is_empty() || inner.restarting.contains(id)) {
+            return Ok(());
+        }
         if let Some(line) = queued {
             let Some(position) = s.queue.iter().position(|q| q.line == line) else { return Ok(()) };
             if position >= next_turn(&s.queue) {
@@ -387,7 +401,7 @@ pub(super) async fn stop(app: &Arc<App>, id: &str, queued: Option<&str>) -> Resu
         }
         (kept, questions, reports_end)
     };
-    let stop = if queued.is_some() { crate::hold::Tell::SendNow } else { crate::hold::Tell::Stop };
+    let stop = if queued.is_some() || peer.is_some() { crate::hold::Tell::SendNow } else { crate::hold::Tell::Stop };
     if tell_holder(&kept, stop).await.is_err() {
         if let Some(s) = app.change().session(id) {
             s.interrupting = false;
@@ -404,6 +418,7 @@ pub(super) async fn stop(app: &Arc<App>, id: &str, queued: Option<&str>) -> Resu
             }
         }
         if !reports_end && let Some(s) = inner.session(id) {
+            s.turn_ends += 1;
             s.waiting = true;
             s.doing = None;
             s.subagents = 0;
@@ -414,6 +429,9 @@ pub(super) async fn stop(app: &Arc<App>, id: &str, queued: Option<&str>) -> Resu
     // reads the stop first, so what he said meanwhile can go at once
     drop(turn);
     if reports_end { return Ok(()) }
+    if peer.is_some() {
+        peers::turn_ended(app, id, peers::TurnEnd::Stopped { failed: true });
+    }
     let stopped = started.elapsed();
     flush(app, id).await;
     if let Some(line) = queued {

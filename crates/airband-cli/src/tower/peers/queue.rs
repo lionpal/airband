@@ -7,13 +7,14 @@ pub(super) fn hand(app: &Arc<App>, p: Pending) -> bool {
     let agent = p.agent.clone();
     // Only report a wait to subscribers when blocked behind other work.
     // An idle agent can take its turn straight away.
-    let busy = {
+    let busy_turn = {
         let inner = app.read();
-        inner.find(&agent).is_some_and(|s| s.agent.deliver == Some(Deliver::Held)) && !inner.free_for_turn(&agent)
+        inner.find(&agent).filter(|s| s.agent.deliver == Some(Deliver::Held) && !inner.free_for_turn(&agent)).map(|s| s.turn_ends)
     };
+    let mut interrupt = None;
     let added = app.peers.with(|st| {
         if let Some(id) = &p.task {
-            let queued = busy || st.turns.contains_key(&agent) || st.waiting.iter().any(|q| q.agent == agent);
+            let queued = busy_turn.is_some() || st.turns.contains_key(&agent) || st.waiting.iter().any(|q| q.agent == agent);
             let rev = st.next_rev();
             let Some(t) = st.inbound.get_mut(id).filter(|t| t.state == TaskState::Submitted) else { return false };
             if queued {
@@ -21,11 +22,41 @@ pub(super) fn hand(app: &Arc<App>, p: Pending) -> bool {
                 t.rev = rev;
             }
         }
-        st.waiting.push(p);
+        let urgent = |p: &Pending| p.task.as_ref().and_then(|id| st.inbound.get(id)).is_some_and(|t| t.from.send_now);
+        if urgent(&p) {
+            // Preserve order between two immediate requests. Only the first can stop
+            // the current turn. A reply never carries the permission back.
+            let first = st.waiting.iter().position(|q| q.agent == agent);
+            if let Some(ends) = busy_turn && first.is_none_or(|at| !urgent(&st.waiting[at])) {
+                interrupt = Some((p.clone(), ends));
+            }
+            let at = st.waiting.iter().position(|q| q.agent == agent && !urgent(q)).unwrap_or(st.waiting.len());
+            st.waiting.insert(at, p);
+        } else {
+            st.waiting.push(p);
+        }
         true
     });
-    if added { wake(app, &agent); }
+    if let Some((p, ends)) = interrupt {
+        let next = app.clone();
+        app.tasks.now("send a peer message now", async move {
+            interrupt_for(&next, &p, ends).await;
+            wake(&next, &p.agent);
+        });
+    } else if added { wake(app, &agent); }
     added
+}
+
+/// Serialize with delivery. A canceled message, a late retry or a turn that
+/// already finished must not stop the next one.
+async fn interrupt_for(app: &Arc<App>, p: &Pending, ends: u64) {
+    let lock = app.peers.sending.one_at_a_time(&p.agent);
+    let _one = lock.lock().await;
+    if !permitted(app, p).await { return }
+    let queued = || app.peers.look(|st| st.waiting.iter().find(|q| q.agent == p.agent).is_some_and(|q| q.task == p.task && q.line == p.line));
+    if queued() && let Err(why) = held::stop_for_peer(app, &p.agent, ends, queued).await {
+        log(format!("{}: could not interrupt, leaving the message queued: {why}", short_id(&p.agent)));
+    }
 }
 
 pub(in crate::tower) fn wake(app: &Arc<App>, agent: &str) {
@@ -43,6 +74,9 @@ async fn permitted(app: &App, p: &Pending) -> bool {
             sender
         }
         None => match p.reply_from.clone() {
+            Some((pair, from)) if p.reply_to_interrupt && !from.send_now && from.to_id.as_deref() == Some(p.agent.as_str()) && app.read().find(&p.agent).is_some_and(|s| s.can_interrupt) => {
+                return app.cfg().peers_on && (pair == outbound::HERE || app.cfg().peers.iter().any(|peer| peer.pair() == pair));
+            }
             Some(sender) => sender,
             None => return !app.read().is_worker(&p.agent),
         },

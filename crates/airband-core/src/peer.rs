@@ -252,6 +252,9 @@ pub struct Teammate {
     /// agents start agents. A tower that does not know it reads it as a message for that team.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub start: bool,
+    /// Ask to interrupt this turn. Only a sender enabled by the user can do so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub send_now: bool,
     /// Optional tool, model, effort, name and inherited permission level when `start` is true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_as: Option<StartOptions>,
@@ -310,6 +313,8 @@ impl Limits {
 pub enum Refused {
     /// Messages between his computers are turned off on one of them (`airband peers off`).
     Off,
+    /// Send Now has not been enabled for this sender.
+    CannotInterrupt,
     /// The message would be past [`HOP_MOST`].
     HopLimit { hop: u8 },
     /// A limit of the pair's was reached; he is asked whether to go on.
@@ -411,6 +416,9 @@ pub struct Family {
 /// What a card says of an agent beyond A2A's fields: on its capabilities, under [`TEAMMATE`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Card {
+    /// Whether this agent may ask for Send Now. Absent on towers without this feature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_interrupt: Option<bool>,
     pub agent: String,
     pub callsign: String,
     pub team: String,
@@ -507,6 +515,9 @@ pub mod local {
         /// ([`super::Teammate::start`]).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pub start: bool,
+        /// Ask to interrupt this turn. Only a sender enabled by the user can do so.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub send_now: bool,
         /// Optional tool, model, effort and name for a newly started agent (`start: true`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub start_as: Option<StartOptions>,
@@ -533,6 +544,9 @@ pub mod local {
     /// A task as the agent that asked sees it.
     #[derive(Clone, PartialEq, Serialize, Deserialize)]
     pub struct TaskView {
+        /// Guidance for the caller, only when the user allows it to interrupt other agents.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub send_now_hint: Option<String>,
         pub id: String,
         pub to: Address,
         pub thread: String,
@@ -627,6 +641,9 @@ pub mod local {
     /// their agents. This computer is first, marked [`Computer::here`]; the agent that asks is not among its agents.
     #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
     pub struct Peers {
+        /// Guidance for the caller, only when the user allows it to interrupt other agents.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub send_now_hint: Option<String>,
         /// Turned off here (`airband peers off`).
         pub off: bool,
         pub computers: Vec<Computer>,
@@ -717,8 +734,10 @@ mod tests {
 
     #[test]
     fn a_request_to_start_an_agent_rides_with_the_teammate_and_an_ordinary_message_says_nothing_of_it() {
-        let plain = Teammate { family: None, to_id: None, computer: "mac".into(), agent: "a1".into(), callsign: "airband one".into(), hop: 1, to: Some("airband".into()), start: false, start_as: None };
+        let plain = Teammate { send_now: false, family: None, to_id: None, computer: "mac".into(), agent: "a1".into(), callsign: "airband one".into(), hop: 1, to: Some("airband".into()), start: false, start_as: None };
         let plain_json = serde_json::to_value(&plain).unwrap();
+        assert!(plain_json.get("send_now").is_none());
+        assert_eq!(serde_json::from_value::<Teammate>(plain_json.clone()).unwrap(), plain);
         assert!(plain_json.get("start").is_none() && plain_json.get("start_as").is_none(), "what an older tower reads, as before");
         let start = Teammate { start: true, start_as: Some(StartOptions { tool: Some("codex".into()), model: Some("gpt-5.4".into()), effort: Some("high".into()), name: Some("reviewer".into()), bypass: true }), ..plain };
         assert_eq!(serde_json::from_value::<Teammate>(serde_json::to_value(&start).unwrap()).unwrap(), start);
@@ -736,7 +755,7 @@ mod tests {
 
     #[test]
     fn a_card_says_who_the_agent_is_and_is_read_back() {
-        let c = Card { family: None, agent: "a1".into(), callsign: "airband 2".into(), team: "airband".into(), working: true, harness: Some("codex".into()), model: Some("gpt-5.4".into()) };
+        let c = Card { can_interrupt: None, family: None, agent: "a1".into(), callsign: "airband 2".into(), team: "airband".into(), working: true, harness: Some("codex".into()), model: Some("gpt-5.4".into()) };
         let card = c.a2a("0123");
         assert_eq!(card.supported_interfaces[0].protocol_binding, BINDING);
         assert_eq!(card.supported_interfaces[0].url, "tower://0123");

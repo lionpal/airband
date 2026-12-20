@@ -66,6 +66,8 @@ struct KeptIn {
 /// A message an agent here sent, without its words.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 struct KeptOut {
+    #[serde(default)]
+    send_now: bool,
     pair: String,
     to: peer::Address,
     #[serde(default)]
@@ -89,7 +91,7 @@ fn open_now(st: &State) -> Kept {
     let outbound = st.outbound.iter().filter(|(_, t)| !t.state.ended()).filter_map(|(id, t)| {
         // one held for his approval never went: there is nothing on the other computer to follow
         let line = t.line.clone().filter(|_| t.note.waiting != Some(Waiting::Approval))?;
-        Some((id.clone(), KeptOut { pair: t.pair.clone(), to: t.to.clone(), to_id: t.to_id.clone(), thread: t.thread.clone(), asker: t.asker.clone(), line, state: t.state, note: t.note.clone() }))
+        Some((id.clone(), KeptOut { send_now: t.send_now, pair: t.pair.clone(), to: t.to.clone(), to_id: t.to_id.clone(), thread: t.thread.clone(), asker: t.asker.clone(), line, state: t.state, note: t.note.clone() }))
     });
     Kept { recent: st.recent.clone(), waiting: st.waiting.clone(), inbound: inbound.collect(), outbound: outbound.collect() }
 }
@@ -147,7 +149,7 @@ pub(in crate::tower) fn restore(app: &Arc<App>) {
         }
         st.waiting = waiting;
         kept.outbound.into_iter().map(|(id, k)| {
-            st.outbound.insert(id.clone(), Outbound { pair: k.pair, to: k.to, to_id: k.to_id, thread: k.thread, asker: k.asker, line: Some(k.line), state: k.state, note: k.note, reply: None, reply_line: None, reply_from: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 });
+            st.outbound.insert(id.clone(), Outbound { send_now: k.send_now, pair: k.pair, to: k.to, to_id: k.to_id, thread: k.thread, asker: k.asker, line: Some(k.line), state: k.state, note: k.note, reply: None, reply_line: None, reply_from: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 });
             id
         }).collect()
     });

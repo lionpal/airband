@@ -134,6 +134,7 @@ pub(super) fn start_for(
                             line,
                             turn,
                             task: Some(task.clone()),
+                            reply_to_interrupt: false,
                             reply_from: None,
                         },
                     );
