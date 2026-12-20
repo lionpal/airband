@@ -47,7 +47,7 @@ body { background: var(--ground); color: var(--ink); font-family: var(--sans); m
 .hero { display: grid; grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr); gap: 64px; align-items: center; margin-top: 36px; }
 .pitch { min-width: 0; }
 .lead, .steps { display: flex; flex-direction: column; align-items: flex-start; gap: 28px; }
-h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.04em; font-weight: 700; margin: 0; text-wrap: balance; min-width: 0; }
+h1 { font-size: min(11cqw, clamp(38px, 4.7vw, 62px)); line-height: 1.03; letter-spacing: -0.04em; font-weight: 700; margin: 0; text-wrap: balance; min-width: 0; }
 /* the turning word has a line of its own, so the headline is the same height whichever word shows; the clip reaches
    below the line (and the margin takes it back) so a g or a p is never cut off */
 .turn { display: inline-grid; vertical-align: bottom; overflow: hidden; padding: 0.06em 0 0.2em; margin: -0.06em 0 -0.2em; }
@@ -56,7 +56,7 @@ h1 { font-size: clamp(38px, 4.7vw, 62px); line-height: 1.03; letter-spacing: -0.
 .turn b.out { transform: translateY(-130%); opacity: 0; }
 .turn .tmark { width: 0.72em; height: 0.72em; flex: none; fill: currentColor; opacity: 0.86; }
 @media (prefers-reduced-motion: reduce) { .turn b { transition: none; } }
-.words { min-width: 0; }
+.words { min-width: 0; width: 100%; container-type: inline-size; }
 .sub { margin: 16px 0 0; max-width: 34em; font-size: clamp(18px, 2vw, 22px); line-height: 1.4; color: var(--quiet); }
 p.step { margin: 0; font-size: 15px; line-height: 1.4; color: var(--soft); }
 /* a step's line sits close to what it is about */
@@ -84,6 +84,7 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
 .wa:hover { border-color: var(--signal); }
 .wa:focus-visible { outline: 3px solid var(--signal); outline-offset: 3px; }
 .wa svg { color: var(--signal); flex: none; }
+@media (max-width: 360px) { .wa { padding-inline: 12px; font-size: 15px; } }
 .apps { display: flex; flex-wrap: wrap; gap: 10px; }
 .store { display: inline-flex; align-items: center; gap: 9px; height: 50px; padding: 0 20px; border: 1px solid #2A2C2D; border-radius: 15px; background: var(--field); color: var(--ink); font: 600 16px var(--sans); text-decoration: none; white-space: nowrap; }
 .store span { font-size: 13px; font-weight: 500; color: var(--quiet); }
@@ -100,6 +101,9 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
 
 /* ---- the scene ---- */
 .stage { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); grid-template-areas: "ga p" "a p" "b p" "c p" "gb p" "d p" "e p" "f p"; gap: 8px 16px; align-items: start; min-width: 0; contain: layout paint; }
+/* Keep the terminals alongside the heading and setup steps on wide screens. */
+@media (min-width: 901px) { .stage { align-self: start; } }
+@media (min-width: 901px) and (min-height: 712px) { .stage { position: sticky; top: 24px; } }
 .wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 .wires path { fill: none; stroke: var(--dim); stroke-width: 1.5; stroke-dasharray: 2 7; stroke-linecap: round; opacity: 0.55; transition: stroke 0.25s, opacity 0.25s; }
 .wires path.live { stroke: var(--ink); opacity: 0.9; }
@@ -119,10 +123,10 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 .slot { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; font: 500 10px var(--sans); color: var(--dim); text-align: center; }
 .term.empty .slot::after { content: ""; }
 .term.empty .slot { display: flex; }
-.term header { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-bottom: 1px solid #1E2021; font: 600 9px var(--mono); color: var(--quiet); white-space: nowrap; }
-.term header i { display: none; }
-.term header b { color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
-.term header span { display: none; }
+.term header { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; padding: 5px 8px; border-bottom: 1px solid #1E2021; font: 600 9px var(--mono); color: var(--quiet); white-space: nowrap; }
+.term header b { flex: 1; color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.term header span { display: flex; align-items: center; gap: 4px; width: 100%; font: 500 10px/1.15 var(--sans); color: var(--soft); }
+.term .model-mark { width: 1em; height: 1em; }
 .term header em { margin-left: auto; font-style: normal; color: var(--quiet); flex: none; }
 .term.waiting header em { color: var(--ask); }
 .term header em::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: var(--signal); animation: pulse 1.6s ease-in-out infinite; }
@@ -493,7 +497,8 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   .stage { order: 2; gap: 8px 14px; }
   .steps { order: 3; }
   .points { order: 4; margin-top: 4px; }
-  .term header { font-size: 8px; }
+  .term header { font-size: 8px; padding: 4px 6px; }
+  .term header span { font-size: 8px; }
   .term header em { display: none; }
   .lines { font-size: 6.5px; line-height: 1.45; padding: 3px 7px 5px; }
   .slot { font-size: 9px; }
@@ -540,7 +545,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   <div class="pitch">
   <div class="lead">
     <div class="words">
-      <h1 aria-label="Voice-first squad comms for your Claudes, Codexes, OpenCodes, Antigravities, Geminis, Neons and GPTs.">Voice-first<br>squad comms<br>for your<br><span class="turn" id="turn" aria-hidden="true"><b class="in"><span data-ab-mark="claude" class="tmark"></span>Claudes.</b></span></h1>
+      <h1 aria-label="Voice-first squad comms for teams on GPT-6.3 Astra, Claude Fable 5.2, Gemini Helium, Codex, Claude Code, OpenCode and Antigravity CLI.">Voice-first<br>squad comms<br>for teams on<br><span class="turn" id="turn" aria-hidden="true"><b class="in"><span data-ab-mark="openai" class="tmark"></span>GPT-6.3 Astra.</b></span></h1>
       <p class="sub">Steer dozens of agents in seconds. Hear what matters, answer out loud.</p>
     </div>
     <div class="steps">
@@ -576,7 +581,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     <li><b>Use your existing plans.</b><span>Your agents use your Claude, ChatGPT, or Gemini subscription. airband adds no subscription of its own.</span></li>
   </ul>
   </div>
-  <div class="stage" id="stage" role="img" aria-label="Five terminals on two computers, a MacBook Pro and a Mac mini, each with a Claude working on a project, beside one phone, and one empty place. Saying what you want starts a new Claude in the empty place. When one of them needs a decision, its long message arrives on the phone as one sentence with the answers as buttons. A tap or a spoken reply goes back to the terminal that asked, and it carries on.">
+  <div class="stage" id="stage" role="img" aria-label="Five terminals on two computers, a MacBook Pro and a Mac mini, with agents running GPT-6.3 Astra, Claude Fable 5.2 and Gemini Helium, beside one phone, and one empty place. Saying what you want starts a new agent in the empty place. When one of them needs a decision, its long message arrives on the phone as one sentence with the answers as buttons. A tap or a spoken reply goes back to the terminal that asked, and it carries on.">
     <svg class="wires" id="wires" aria-hidden="true"></svg>
     <div class="phonewrap" id="pw">
     <div class="phone ab-phone" id="phone">
@@ -605,17 +610,17 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
         <li><b>Built-in controls on your phone.</b>Watch every agent-to-agent message in your feed, jump into any worker by name, pause an agent in one tap, or switch accounts at a limit. <a href="/guide#orchestration">More in the guide &#8594;</a></li>
       </ul>
     </div>
-    <div class="orch" role="img" aria-label="An orchestrator running Claude Opus fans out work across a named Codex GPT-5.4 reviewer, a Gemini agent on a paired Mac, and a dozen other workers; they report back to the orchestrator while you stay in control from your phone.">
+    <div class="orch" role="img" aria-label="Claude Fable 5.2 asks GPT-6.3 Astra in Codex to review code on your PC and Gemini Helium in Antigravity CLI to run tests on your Mac. They report back to Claude while you stay in control from your phone.">
       <svg viewBox="0 0 420 286">
         <defs>
           <marker id="o-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#3DDC97"/></marker>
           <marker id="o-arr-w" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#F4F4F0"/></marker>
         </defs>
 
-        <!-- Orchestrator: Claude Opus -->
+        <!-- Lead agent -->
         <rect x="64" y="16" width="292" height="64" rx="14" fill="#141716" stroke="#2F3534" stroke-width="1.3"/>
         <circle cx="83" cy="36" r="4" fill="#3DDC97"/>
-        <text x="94" y="39.5" font-size="11.5" font-weight="700" fill="#F4F4F0">Orchestrator · Claude Opus</text>
+        <text x="94" y="39.5" font-size="11.5" font-weight="700" fill="#F4F4F0">Lead · <tspan id="claude-model">Claude Fable 5.2</tspan></text>
         <text x="342" y="39.5" text-anchor="end" font-size="9.5" fill="#8E8E93">your phone</text>
         <text x="83" y="61" font-size="10.2" fill="#C9C9C5">&ldquo;Review auth with Codex, run tests on Mac&rdquo;</text>
 
@@ -629,26 +634,28 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
         <rect x="304" y="106" width="46" height="18" rx="9" fill="#171A1B" stroke="#262A2C"/>
         <text x="327" y="118" text-anchor="middle" font-size="8.8" font-weight="600" fill="#3DDC97">asks</text>
 
-        <!-- Worker 1: Spawned Codex GPT-5.4 -->
+        <!-- Code review -->
         <g class="orch-c">
           <rect x="18" y="162" width="182" height="82" rx="14" fill="#141716" stroke="rgba(61,220,151,0.45)" stroke-width="1.3"/>
           <circle cx="35" cy="182" r="3.5" fill="#3DDC97"/>
-          <text x="45" y="185.5" font-size="11" font-weight="700" fill="#F4F4F0">Codex · GPT-5.4</text>
+          <text id="openai-model" x="45" y="185.5" font-size="11" font-weight="700" fill="#F4F4F0">GPT-6.3 Astra</text>
           <rect x="142" y="173" width="46" height="16" rx="8" fill="#1E2322"/>
           <text x="165" y="184" text-anchor="middle" font-size="8.5" font-weight="600" fill="#3DDC97">reviewer</text>
           <text x="33" y="207" font-size="10" fill="#C9C9C5">Found 2 bugs in token refresh.</text>
           <text x="33" y="221" font-size="10" fill="#C9C9C5">Sent the notes back.</text>
-          <text x="33" y="236" font-size="8.5" fill="#8E8E93">Your PC</text>
+          <text x="33" y="236" font-size="9.5" fill="#8E8E93">Codex · Your PC</text>
         </g>
 
-        <!-- Worker 2: Gemini on another computer -->
+        <!-- Tests on the paired Mac -->
         <g class="orch-c">
           <rect x="220" y="162" width="182" height="82" rx="14" fill="#141716" stroke="#2A2E30" stroke-width="1.3"/>
           <circle cx="237" cy="182" r="3.5" fill="#3DDC97"/>
-          <text x="247" y="185.5" font-size="11" font-weight="700" fill="#F4F4F0">Gemini · Mac</text>
+          <text id="gemini-model" x="247" y="185.5" font-size="11" font-weight="700" fill="#F4F4F0">Gemini Helium</text>
+          <rect x="344" y="173" width="46" height="16" rx="8" fill="#1E2322"/>
+          <text x="367" y="184" text-anchor="middle" font-size="8.5" font-weight="600" fill="#3DDC97">tester</text>
           <text x="235" y="207" font-size="10" fill="#C9C9C5">iOS tests are green.</text>
           <text x="235" y="221" font-size="10" fill="#C9C9C5">Build log attached.</text>
-          <text x="235" y="236" font-size="8.5" fill="#8E8E93">Your Mac</text>
+          <text x="235" y="236" font-size="9.5" fill="#8E8E93">Antigravity CLI · Your Mac</text>
         </g>
 
         <!-- Automatic replies flowing back to orchestrator -->
@@ -1004,28 +1011,28 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   }
   const beat = async (ms) => { await wait(ms); while (document.hidden || !stageOn) await wait(400); };
 
-  // One company: a marketplace that sells parts. A room for each side of the business, a few Claudes in each, every
+  // One company: a marketplace that sells parts. A room for each side of the business, a few agents in each, every
   // one named for the job it is on, and one empty place for the next idea. `work` is what scrolls past while one is busy.
   // `name` is the whole callsign, which its badge's letters come from; `short` is what the app calls it: its own
   // name alone when no other agent has it, and a numbered one keeps its team's name.
   const agents = [
-    { id: "orders", area: "a", name: "orders refunds", short: "refunds", room: "orders", cwd: "~/code/orders", work: [
+    { id: "orders", area: "a", provider: "openai", name: "orders refunds", short: "refunds", room: "orders", work: [
       "● Read(orders/payments/webhook.ts)", "● Update(orders/payments/webhook.ts)", "  ⎿ 9 additions, 4 removals", "● Bash(npm test -- payments)",
       "  ⎿ 63 passed", "● Bash(./scripts/duplicate-charges --since yesterday)", "  ⎿ 14 customers, $1,246.00", "● Read(orders/payments/refund.ts)", "● Bash(npm run deploy)", "  ⎿ Live in 41s" ] },
-    { id: "page", area: "b", name: "catalog part page", short: "part page", room: "catalog", cwd: "~/code/catalog", work: [
+    { id: "page", area: "b", provider: "claude", name: "catalog part page", short: "part page", room: "catalog", work: [
       "● Update(web/parts/PartPage.tsx)", "  ⎿ 38 additions, 9 removals", "● Write(web/parts/PartPageB.tsx)", "● Bash(npm run build)", "  ⎿ Compiled in 8.2s", "● Bash(npx playwright screenshot /parts/brake-pad-7741)",
       "● Read(part-page-a.png)", "● Read(part-page-b.png)", "● Bash(npm test -- parts)", "  ⎿ 31 passed" ] },
-    { id: "import", area: "c", name: "catalog import", short: "import", room: "catalog", cwd: "~/code/catalog", subs: 3, work: [
+    { id: "import", area: "c", provider: "gemini", name: "catalog import", short: "import", room: "catalog", subs: 3, work: [
       "● Agent(map the Northway columns)", "● Agent(map the Delco columns)", "● Agent(find duplicate part numbers)", "  ⎿ 3 subagents running", "● Read(suppliers/northway.csv)", "● Update(catalog/import/map_columns.py)", "● Bash(python -m catalog.import --dry-run)", "  ⎿ 1,240 parts, 18 duplicates skipped", "● Bash(pytest catalog/tests -q)",
       "  ⎿ 74 passed", "● Update(catalog/import/dedupe.py)", "  ⎿ 16 additions, 2 removals", "● Bash(python -m catalog.import)", "  ⎿ 1,240 parts imported" ] },
-    { id: "payouts", area: "d", name: "payouts schedule", short: "schedule", room: "payouts", cwd: "~/code/payouts", work: [
+    { id: "payouts", area: "d", provider: "claude", name: "payouts schedule", short: "schedule", room: "payouts", work: [
       "● Read(payouts/schedule.py)", "● Write(payouts/emails/weekly_summary.py)", "● Write(payouts/emails/weekly_summary.html)", "● Bash(./scripts/payout-volume --last 7d)",
       "  ⎿ 312 sellers, $46,600 paid", "● Bash(pytest payouts/emails -q)", "  ⎿ 19 passed", "● Bash(./scripts/preview-email weekly_summary --seller 88)", "  ⎿ Rendered, totals match" ] },
-    { id: "rates", area: "e", name: "logistics rates", short: "rates", room: "logistics", cwd: "~/code/logistics", work: [
+    { id: "rates", area: "e", provider: "openai", name: "logistics rates", short: "rates", room: "logistics", work: [
       "● Read(logistics/carriers/rates.json)", "● Bash(./scripts/fetch-carrier-rates)", "  ⎿ 3 carriers updated", "● Update(logistics/quote.py)", "● Bash(pytest logistics -q)",
       "  ⎿ 96 passed", "● Bash(./bench quote_ground)", "  ⎿ avg $8.12 (was $8.64)", "● Update(logistics/carriers/fallback.py)" ] },
     // not running yet: he starts this one by saying his idea
-    { id: "restock", area: "f", name: "logistics two", short: "logistics two", room: "logistics", cwd: "~/code/logistics", empty: true, work: [
+    { id: "restock", area: "f", provider: "gemini", name: "logistics two", short: "logistics two", room: "logistics", empty: true, work: [
       "● Read(inventory/stock_levels.py)", "● Search(\"sales_velocity\")", "  ⎿ 5 matches in 2 files", "● Write(logistics/alerts/low_stock.py)", "● Write(logistics/alerts/test_low_stock.py)",
       "● Bash(pytest logistics/alerts -q)", "  ⎿ 11 passed", "● Bash(./scripts/simulate-low-stock --part 7741)", "  ⎿ alert sent to #warehouse" ] },
   ];
@@ -1067,7 +1074,8 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     const el = document.createElement("div");
     el.className = "term";
     el.style.gridArea = a.area;
-    el.innerHTML = '<header><i></i><i></i><i></i><b>' + a.short + '</b><span>' + a.cwd + '</span><em>working</em></header><div class="lines"></div><div class="slot">+ your next idea</div>';
+    const model = P.providerMark(a.provider, "model-mark") + $(a.provider + "-model").textContent;
+    el.innerHTML = '<header><b>' + a.short + '</b><em>working</em><span>' + model + '</span></header><div class="lines"></div><div class="slot">+ your next idea</div>';
     stage.insertBefore(el, $("pw"));
     a.el = el; a.lines = el.querySelector(".lines"); a.status = el.querySelector("em"); a.at = Math.floor(Math.random() * a.work.length);
     a.state = a.empty ? "empty" : "working";
@@ -1351,7 +1359,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     await wait(350);
     await reply(a, text, a.short);
   }
-  // he says an idea and a new Claude starts on it, in the team it belongs to
+  // he says an idea and a new agent starts on it, in the team it belongs to
   async function launch(a, text, task) {
     await listen(text);
     mine(text);
@@ -1440,7 +1448,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     await say(a, row(a, text, step, false, pic, link), "report");
   }
 
-  // every Claude that is working keeps working, each at its own pace
+  // every agent that is working keeps working, each at its own pace
   agents.forEach((a, i) => {
     if (still) return;
     (async function work() {
@@ -1684,18 +1692,16 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   if (P) P.hydrate(document.querySelector(".lead") || document);
   const turn = document.getElementById("turn");
   if (!turn) return;
-  // the tools and the models people call their agents by, in an order of their own each time
+  // The headline and the terminals share the model names shown in the diagram.
   const words = [
-    ["claude", "Claudes."],
-    ["openai", "Codexes."],
-    ["opencode", "OpenCodes."],
-    ["antigravity", "Antigravities."],
-    ["gemini", "Geminis."],
-    ["claude", "Neons."],
-    ["openai", "GPTs."],
+    ...["openai", "claude", "gemini"].map(mark => [mark, document.getElementById(mark + "-model").textContent + "."]),
+    ["openai", "Codex."],
+    ["claude", "Claude Code."],
+    ["opencode", "OpenCode."],
+    ["antigravity", "Antigravity CLI."],
   ];
-  // with no motion wanted it says them all, once
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { turn.innerHTML = '<b class="in" style="display:inline;white-space:normal">Claudes, Codexes, OpenCodes, Antigravities, Geminis, Neons and GPTs.</b>'; return; }
+  // Keep the first model in place when motion is off.
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   let at = 0;
   let turnOn = true;
   if ("IntersectionObserver" in window) {
