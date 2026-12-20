@@ -713,6 +713,8 @@ impl Radio {
     pub(crate) fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
         self.wake.ring();
+        // what of the chat was yet to be written is on the device before the radio is let go
+        self.store.settle();
     }
 }
 

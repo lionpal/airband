@@ -907,7 +907,7 @@ fn what_he_said_that_the_phone_could_not_keep_is_told_once() {
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
     radio.queue("one".into(), None, None, None);
     radio.queue("two".into(), None, None, None);
-    let unkept = format!("{} {}", crate::kept::Unkept::NotAllowed.said(crate::engines::DeviceKind::Phone), crate::store::lost(true, true));
+    let unkept = format!("{} {}", crate::kept::Unkept::NotAllowed.said(crate::engines::DeviceKind::Phone), crate::store::lost(true, false));
     let told: Vec<String> = host.0.lock().unwrap().iter().filter(|t| **t == unkept).cloned().collect();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(told.len(), 1, "{told:?}");

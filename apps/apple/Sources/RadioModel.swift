@@ -462,6 +462,8 @@ import AppKit
     private var asking = false
     private var waitingTurn = false
     private var again = false
+    /// The asking that waits its turn is for something he did himself.
+    private var againHis = false
     private var askedAt = Date.distantPast
     private var keptBack = false
     private var drawerPulled = false
@@ -556,14 +558,21 @@ import AppKit
         updateDesk()
     }
 
+    /// The box he types in holds `text`, for `agent`: told to the core off the main thread, each letter in its
+    /// turn, so a letter never waits for the core while it works the screens out.
+    func typing(_ text: String, for agent: String?) {
+        let core: Desk = desk
+        Self.typingQueue.async { core.typing(text: text, agent: agent) }
+    }
+    private nonisolated static let typingQueue = DispatchQueue(label: "dev.airband.typing", qos: .userInitiated)
+
     // MARK: What the screens show, asked of the core
     //
-    // Two ways. What he does himself (a tap, a send, a chat opened) is asked for and drawn at once, on the main
-    // thread (`updateDesk`). What his computers say changed is asked for off the main thread, one asking at a
-    // time and a fifth of a second apart at most, and only its answer is brought back to be drawn
-    // (`updateLater`): with many agents at work that is several changes a second, and worked out on the main
-    // thread each of them stood in front of his finger. Neither is drawn while he scrolls or pulls, nor for a
-    // moment after a scroll stops, so the next swipe is not met by everything the last one kept back.
+    // Always off the main thread, one asking at a time, and only the answer is brought back to be drawn: worked
+    // out on the main thread, the screens stood in front of his finger. What he does himself (a tap, a send, a
+    // chat opened) is asked for at once and drawn when it comes (`updateDesk`). What his computers say changed
+    // is asked for a fifth of a second apart at most (`updateLater`), and is not drawn while he scrolls or
+    // pulls, nor for a moment after a scroll stops, so the next swipe is not met by everything the last kept back.
 
     /// Every asking of the core for the screens, in order: one at a time, whichever thread asks.
     private nonisolated static let deskQueue = DispatchQueue(label: "dev.airband.desk", qos: .userInitiated)
@@ -589,29 +598,14 @@ import AppKit
     }
     private nonisolated(unsafe) static var askedCount = 0
 
+    /// What he did himself: asked for now, off the main thread, and drawn when it comes, scrolling or not. His
+    /// finger never waits for the screens to be worked out. While another asking is out, his is the next one.
     private func updateDesk() {
-        #if os(iOS)
-        // A desk update can hold the widget folder's lock while it saves. Give it time to release
-        // that lock before suspension, including when a call keeps refreshing with the screen off.
-        let application = UIApplication.shared
-        let task = application.beginBackgroundTask(withName: "Update shared radio state", expirationHandler: nil)
-        guard task != .invalid else { return }
-        defer { application.endBackgroundTask(task) }
-        #endif
-        let (mine, change) = Self.asked(desk)
-        if change.view != nil {
-            // newer than anything asked for before it, drawn or kept
-            drawn = mine
-            kept = nil
-            draw(change)
-        } else if let older = kept, older.0 > drawn {
-            // nothing changed since what was kept back while he scrolled: that is the newest there is
-            drawn = older.0
-            kept = nil
-            draw(older.1)
-        } else {
-            draw(change)
+        if asking {
+            (again, againHis) = (true, true)
+            return
         }
+        ask(his: true)
     }
 
     /// What his computers changed, asked for off the main thread and drawn when it comes: one asking at a time,
@@ -631,7 +625,15 @@ import AppKit
             }
             return
         }
+        ask(his: false)
+    }
+
+    /// One asking of the core, off the main thread; its answer is drawn on the main thread. `his`: for what he
+    /// did himself, drawn even while he scrolls.
+    private func ask(his: Bool) {
         #if os(iOS)
+        // A desk update can hold the widget folder's lock while it saves. Give it time to release
+        // that lock before suspension, including when a call keeps refreshing with the screen off.
         let application = UIApplication.shared
         let task = application.beginBackgroundTask(withName: "Update shared radio state", expirationHandler: nil)
         guard task != .invalid else { return }
@@ -646,8 +648,9 @@ import AppKit
                 #endif
                 guard let self else { return }
                 self.asking = false
+                let held = self.blocked && !his
                 if change.view != nil, mine > self.drawn {
-                    if self.blocked {
+                    if held {
                         // he began to scroll while it was worked out: kept, and drawn when he is done
                         self.kept = (mine, change)
                         self.keptBack = true
@@ -656,7 +659,7 @@ import AppKit
                         self.kept = nil
                         self.draw(change)
                     }
-                } else if change.view == nil, !self.blocked {
+                } else if change.view == nil, !held {
                     if let older = self.kept, older.0 > self.drawn {
                         // nothing changed since what was kept back while he scrolled: that is the newest there is
                         self.drawn = older.0
@@ -667,7 +670,10 @@ import AppKit
                         self.draw(change)
                     }
                 }
-                if self.again {
+                if self.againHis {
+                    (self.again, self.againHis) = (false, false)
+                    self.ask(his: true)
+                } else if self.again {
                     self.again = false
                     if self.blocked { self.keptBack = true } else { self.updateLater() }
                 }

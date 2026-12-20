@@ -197,10 +197,10 @@ extension FeedView {
         .onChange(of: model.picked) { _, id in if id != nil && typingOpen { typing = true } }
         // the core reads the box: what it holds, and who it is for, decide the list above it
         .onChange(of: draft) { _, text in
-            model.desk.typing(text: text, agent: aimedAgent)
+            model.typing(text, for: aimedAgent)
             UserDefaults.standard.set(text, forKey: Self.keptDraft)
         }
-        .onChange(of: aimedAgent) { _, agent in model.desk.typing(text: draft, agent: agent) }
+        .onChange(of: aimedAgent) { _, agent in model.typing(draft, for: agent) }
         // what he said before he moved to the keyboard, made out: after what he has typed since, and then the
         // core lets go of its recording
         .onChange(of: model.view.composer.intoBox) { _, words in
@@ -219,7 +219,7 @@ extension FeedView {
         .onAppear {
             // what he had typed when the app was last closed, back in the box
             if draft.isEmpty, !model.view.demo, let kept = UserDefaults.standard.string(forKey: Self.keptDraft), !kept.isEmpty { draft = kept }
-            model.desk.typing(text: draft, agent: aimedAgent)
+            model.typing(draft, for: aimedAgent)
             takeIntoBox(model.view.composer.intoBox)
         }
     }

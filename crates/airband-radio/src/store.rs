@@ -115,7 +115,7 @@ impl crate::kept::Rejoin for Saved {
 }
 
 pub(crate) struct Store {
-    pub(crate) saved: Mutex<Saved>,
+    pub(crate) saved: Arc<Mutex<Saved>>,
     /// The lines kept around a message he found by searching, by id ([`trim`]). Not kept across launches.
     pub(crate) spared: Mutex<std::collections::HashSet<String>>,
     /// Rung each time what is kept changes ([`Store::change`]).
@@ -125,17 +125,39 @@ pub(crate) struct Store {
     /// The kind of device it is kept on, as its host says: for what he is told when it could not be kept.
     on: DeviceKind,
     /// `radio.json`: the chat.
-    chat: crate::kept::File<Chat>,
+    chat: Arc<crate::kept::File<Chat>>,
+    /// The chat's writer ([`Store::keep_chat_later`]).
+    later: Arc<Later>,
     /// `outbox.json`: his unsent words.
     outbox: crate::kept::File<Outbox>,
 }
 
-/// A snapshot taken with the state locked, to write once the caller has released its locks.
-/// Each file numbers its saves, so an older snapshot cannot overwrite a newer one.
+/// What a change left to write once the caller has released its locks: a snapshot of his unsent words, taken
+/// with the state locked, when they changed. Each file numbers its saves, so an older snapshot cannot overwrite
+/// a newer one. The chat is written after, by its own thread ([`Store::keep_chat_later`]).
 #[must_use]
 pub(crate) struct PendingSave {
     outbox: Option<crate::kept::Save>,
-    chat: crate::kept::Save,
+}
+
+/// Two writes of the chat are this far apart at least.
+const CHAT_APART: Duration = Duration::from_secs(1);
+
+/// Where the chat's writer stands.
+#[derive(Default)]
+struct Later {
+    state: Mutex<LaterState>,
+    wake: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct LaterState {
+    /// The chat changed since it was last copied to be written.
+    wanted: bool,
+    /// The writer's thread runs.
+    running: bool,
+    /// The store is gone: the writer ends.
+    gone: bool,
 }
 
 impl Store {
@@ -171,7 +193,7 @@ impl Store {
         tell(chat_file.opened.take().map(|d| d.told(on)));
         let outbox = std::mem::take(&mut saved.outbox);
         saved = Saved { outbox, ..chat.into_saved() };
-        Store { saved: Mutex::new(saved), spared: Mutex::default(), moved: std::sync::Condvar::new(), host, on, chat: chat_file, outbox: outbox_file }
+        Store { saved: Arc::new(Mutex::new(saved)), spared: Mutex::default(), moved: std::sync::Condvar::new(), host, on, chat: Arc::new(chat_file), outbox: outbox_file, later: Arc::default() }
     }
     /// Where fetched pictures are kept: beside the saved chat, or in the system's temporary folder when the
     /// host keeps nothing.
@@ -215,8 +237,9 @@ impl Store {
     pub(crate) fn prune_videos(&self, keep: Option<&std::path::Path>) {
         airband_io::files::prune_beyond(&self.videos(), VIDEOS_MOST, keep);
     }
-    /// Change what is kept, and keep it: both files are written once the lock is let go, and before this
-    /// returns, so what he said is on the phone before anything is done with it.
+    /// Change what is kept, and keep it. His unsent words are written once the lock is let go, and before this
+    /// returns, so what he said is on the phone before anything is done with it. The chat is written by a
+    /// thread of its own, a moment later ([`Store::keep_chat_later`]).
     pub(crate) fn change<T>(&self, f: impl FnOnce(&mut Saved) -> T) -> T {
         let (out, save) = self.stage(f);
         self.finish(save);
@@ -233,22 +256,88 @@ impl Store {
         let out = f(&mut saved);
         let outbox = Outbox::of(&saved.outbox);
         let outbox_save = (outbox != before).then(|| self.outbox.save_as(outbox));
-        (out, PendingSave { outbox: outbox_save, chat: self.chat.save_as(Chat::of(&saved)) })
+        (out, PendingSave { outbox: outbox_save })
     }
 
     pub(crate) fn finish(&self, save: PendingSave) {
-        let (outbox_saved, chat_saved) = (save.outbox.map(crate::kept::Save::saved), save.chat.saved());
-        // one word for him for each change, the first time in a row either could not be kept
-        let told = match (outbox_saved.as_ref().and_then(airband_io::kept::Saved::news), chat_saved.news()) {
-            (Some(why), Some(_)) => Some(format!("{} {}", crate::kept::not_kept(why, self.on), lost(true, true))),
-            (Some(why), None) => Some(format!("{} {}", crate::kept::not_kept(why, self.on), lost(true, false))),
-            (None, Some(why)) => Some(format!("{} {}", crate::kept::not_kept(why, self.on), lost(false, true))),
-            (None, None) => None,
-        };
+        let outbox_saved = save.outbox.map(crate::kept::Save::saved);
+        // one word for him for each change, the first time in a row it could not be kept
+        let told = outbox_saved.as_ref().and_then(airband_io::kept::Saved::news).map(|why| format!("{} {}", crate::kept::not_kept(why, self.on), lost(true, false)));
         self.moved.notify_all();
+        self.keep_chat_later();
         // told once the file is let go: whoever is told may well look at it again
         if let (Some(told), Some(host)) = (told, &self.host) {
             host.told(told);
+        }
+    }
+
+    /// The chat changed: it is written by a thread of its own, at once when none was written in the last
+    /// [`CHAT_APART`], else once that has passed, and then as it is by then. The chat is every line kept of one
+    /// computer, and with many agents at work it changes several times a second: written whole each time by
+    /// whoever changed it, each change waited for the disk, and so did his finger when the change was his. What
+    /// is not written when the app is closed is asked of his computer again: the place in the feed is kept in
+    /// the same file as the lines.
+    fn keep_chat_later(&self) {
+        let mut state = self.later.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.wanted = true;
+        if state.running {
+            self.later.wake.notify_all();
+            return;
+        }
+        state.running = true;
+        let (later, saved, chat, host, on) = (self.later.clone(), self.saved.clone(), self.chat.clone(), self.host.clone(), self.on);
+        let write = move || loop {
+            {
+                let mut state = later.state.lock().unwrap_or_else(|e| e.into_inner());
+                while !state.wanted && !state.gone {
+                    state = later.wake.wait(state).unwrap_or_else(|e| e.into_inner());
+                }
+                if state.gone {
+                    // what is left is written by whoever let the store go ([`Store::drop`])
+                    state.running = false;
+                    return;
+                }
+                state.wanted = false;
+            }
+            Store::keep_chat(&saved, &chat, host.as_ref(), on);
+            // not again before a moment has passed, unless the store goes meanwhile
+            let state = later.state.lock().unwrap_or_else(|e| e.into_inner());
+            drop(later.wake.wait_timeout_while(state, CHAT_APART, |s| !s.gone).unwrap_or_else(|e| e.into_inner()));
+        };
+        if std::thread::Builder::new().name("airband chat kept".into()).spawn(write).is_err() {
+            // no thread to be had: written here, as before
+            (state.wanted, state.running) = (false, false);
+            drop(state);
+            Store::keep_chat(&self.saved, &self.chat, self.host.as_ref(), self.on);
+        }
+    }
+
+    /// Write the chat as it is now, and tell him the first time in a row it could not be kept.
+    fn keep_chat(saved: &Mutex<Saved>, chat: &crate::kept::File<Chat>, host: Option<&Arc<dyn RadioHost>>, on: DeviceKind) {
+        let save = chat.save_as(Chat::of(&saved.lock().unwrap_or_else(|e| e.into_inner())));
+        if let (Some(why), Some(host)) = (save.saved().news(), host) {
+            host.told(format!("{} {}", crate::kept::not_kept(why, on), lost(false, true)));
+        }
+    }
+
+    /// The chat as it is now is on the disk when this returns: for a radio that is stopped.
+    pub(crate) fn settle(&self) {
+        self.later.state.lock().unwrap_or_else(|e| e.into_inner()).wanted = false;
+        Store::keep_chat(&self.saved, &self.chat, self.host.as_ref(), self.on);
+    }
+}
+
+impl Drop for Store {
+    /// The store goes: its writer ends, and what of the chat it had yet to write is written here.
+    fn drop(&mut self) {
+        let wanted = {
+            let mut state = self.later.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.gone = true;
+            std::mem::take(&mut state.wanted)
+        };
+        self.later.wake.notify_all();
+        if wanted {
+            Store::keep_chat(&self.saved, &self.chat, self.host.as_ref(), self.on);
         }
     }
 }
