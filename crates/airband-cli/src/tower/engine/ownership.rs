@@ -66,7 +66,12 @@ pub(in crate::tower) async fn prepare(app: &Arc<App>, s: &airband_core::schedule
         "select b.body from allowed_body b join allowed a using(path,digest) where b.path=?1 and a.at=?2 and a.refused=0",
         rusqlite::params![file, at], |r| r.get::<_, String>(0))).await.map_err(|_| "Its approved definition changed before the run.".to_string())?;
     let (head, charter) = agents::read(&body)?;
-    if head.name.trim() != s.callsign || head.paused {
+    // Approvals can share a second. Check the prompt against the same approved
+    // body as the charter now that a cron's id survives edits to its words.
+    let stale_cron = matches!(s.when, airband_core::schedule::When::Cron { .. })
+        && !head.when.iter().enumerate().any(|(i, t)| t.cron.is_some()
+            && agents::trigger_id(&path, i, t) == s.id && t.prompt.as_deref().unwrap_or_default() == s.prompt);
+    if head.name.trim() != s.callsign || head.paused || stale_cron {
         return Err("Its approved definition changed before the run.".into());
     }
     attach(app, agent, &path, &body, &head, true).await?;
@@ -110,7 +115,7 @@ fn restore_tx(tx: &rusqlite::Transaction<'_>, inner: &mut Inner) -> rusqlite::Re
                 // A retained trigger identifies its older runs across charter edits. Apply the
                 // current worker restriction; a newer root approval cannot release an older worker.
                 let since = if lead.is_some() { first } else { at };
-                let id = agents::trigger_id(&path, i, trigger);
+                let id = agents::original_id(&path, i, trigger);
                 tx.execute("insert or ignore into engine_sessions(agent,path,name,lead)
                     select json_extract(doc,'$.agent'),?5,?1,?2 from runs where schedule=?3 and at>=?4
                     and case when json_valid(doc) then json_type(doc,'$.agent') end='text'",
@@ -119,10 +124,32 @@ fn restore_tx(tx: &rusqlite::Transaction<'_>, inner: &mut Inner) -> rusqlite::Re
         }
         tx.execute("insert into engine_done(step) values ('sessions backfilled')", [])?;
     }
+    keep_cron_history(tx)?;
     let mut rows = tx.prepare("select agent,name,lead from engine_sessions")?;
     for row in rows.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))? {
         let (agent, name, lead) = row?;
         apply(inner, agent, name, lead);
+    }
+    Ok(())
+}
+
+/// Older towers included the prompt in a cron's id. Keep the last tick and its
+/// runs together when changing ids, before the scheduler loads either table.
+fn keep_cron_history(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
+    if tx.execute("insert or ignore into engine_done(step) values ('cron prompt ids')", [])? == 0 {
+        return Ok(());
+    }
+    let mut query = tx.prepare("select path,body from allowed_body")?;
+    for row in query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+        let (path, body) = row?;
+        let Ok((head, _)) = agents::read(&body) else { continue };
+        for (i, t) in head.when.iter().enumerate().filter(|(_, t)| t.cron.is_some() && t.prompt.is_some()) {
+            let old = agents::original_id(&path, i, t);
+            let new = agents::trigger_id(&path, i, t);
+            if tx.execute("update or ignore schedules set id=?2,doc=json_set(doc,'$.id',?2) where id=?1 and json_valid(doc)", params![old,new])? == 1 {
+                tx.execute("update runs set schedule=?2,doc=json_set(doc,'$.schedule',?2) where schedule=?1 and json_valid(doc)", params![old,new])?;
+            }
+        }
     }
     Ok(())
 }

@@ -121,6 +121,11 @@ A run is a record from when it fires to the end of the turn it started. The miss
 while the computer slept by longer than a run may take is skipped and written down. An agent mid-turn is waited
 for up to 30 minutes. One whose session ended is carried on, held, with its whole conversation.
 
+A cron waiting for a busy agent uses the latest approved charter and prompt when the agent becomes free.
+Editing those words keeps the same tick and run history. A proposed or refused edit leaves the approved
+words in effect. A paused or removed trigger cannot wake the agent, and a waiting turn cannot move to a
+different session.
+
 ## 3. Events: a light bus across every computer
 
 An event is a topic and words. The tower publishes `run.done` (with what the agent said), `run.failed` (with

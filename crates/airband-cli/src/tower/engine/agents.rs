@@ -92,8 +92,16 @@ pub(super) fn folder_of(app: &App, folder: Option<&str>) -> Result<String, Strin
     inner.team_called(folder).and_then(|id| inner.teams.get(&id).and_then(|t| t.folder.clone())).ok_or_else(|| format!("no team called {folder} has a folder on this computer"))
 }
 
-/// A trigger's id: its file, its place there and what it is, so a changed trigger starts afresh.
+/// A cron keeps its place in the schedule when only its words change. A different
+/// time, gate or position still starts a new schedule.
 pub(super) fn trigger_id(path: &str, i: usize, t: &Trigger) -> String {
+    if t.cron.is_some() && t.prompt.is_some() {
+        return original_id(path, i, &Trigger { prompt: None, ..t.clone() });
+    }
+    original_id(path, i, t)
+}
+
+pub(super) fn original_id(path: &str, i: usize, t: &Trigger) -> String {
     memory::digest(&format!("{path}#{i}#{}", serde_json::to_string(t).unwrap_or_default()))[..16].to_string()
 }
 
@@ -370,6 +378,7 @@ fn computers(head: &AgentHead, author: &str) -> Vec<String> {
 
 /// Read every agent in memory, and set what runs here.
 pub(in crate::tower) async fn settle(app: &Arc<App>) {
+    let _definitions = app.engine.definitions.write().await;
     let cfg = app.cfg();
     let me = config::station(&cfg);
     let known: HashSet<String> = cfg.peers.iter().map(|p| p.name.clone()).chain([me.clone()]).collect();

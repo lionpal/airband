@@ -36,6 +36,8 @@ pub(super) struct Engine {
     worker_edits: tokio::sync::Mutex<()>,
     /// Serialize Agent Builder launches so overlapping taps from the same chat are idempotent.
     builder_starts: tokio::sync::Mutex<()>,
+    /// Publish an approved body and its schedules together to runs preparing their words.
+    pub(in crate::tower) definitions: tokio::sync::RwLock<()>,
     /// Serialize saving a session’s approved role and publishing it to callers.
     ownership: tokio::sync::Mutex<HashMap<String, (String, String)>>,
     /// The memory folder, worked out once: every part of the tower, on whatever thread, uses the same one.
