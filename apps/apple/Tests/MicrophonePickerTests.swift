@@ -42,7 +42,8 @@ final class MicrophonePickerTests: XCTestCase {
 
     @MainActor
     func testSelectorHasACompactTapTarget() throws {
-        let picker = MicrophonePicker(route: MicRoute())
+        // with something else connected for sound there is a microphone to choose: the button is there
+        let picker = MicrophonePicker(route: MicRoute(several: true))
         let image = try XCTUnwrap(ImageRenderer(content: picker).uiImage)
         XCTAssertEqual(image.size.width, 40, accuracy: 1)
         XCTAssertEqual(image.size.height, 40, accuracy: 1)

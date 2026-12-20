@@ -86,6 +86,14 @@ final class MicRoute: ObservableObject {
     /// is there a microphone to choose between, and only then is the button shown.
     @Published private(set) var several = MicRoute.severalNow()
 
+    #if DEBUG
+    /// For a test: as with something else connected for sound, or with the phone alone.
+    convenience init(several: Bool) {
+        self.init()
+        self.several = several
+    }
+    #endif
+
     init() {
         NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
             let now = MicRoute.severalNow()

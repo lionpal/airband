@@ -163,14 +163,38 @@ async fn hand_off(app: &Arc<App>, ask: Handoff, who: &Subject, there: Option<con
 
 /// The new session is the agent in memory the old one was: its file says the tool and settings it now runs
 /// with, and the computer when it came from another.
+///
+/// Come from another computer, its file may not be here yet: memory is shared between his computers a moment
+/// after it changes, and an agent written just before the handoff is still on its way. It is tried again for
+/// a minute, the session carrying the work on meanwhile, before he is told the file was left as it was.
 async fn defined(app: &Arc<App>, new: &str, name: Option<&str>, tool: Option<&str>, settings: &BTreeMap<String, Option<String>>, home: Option<&str>) {
-    if let Some(name) = name
-        && let Err(why) = crate::tower::engine::agents::runs_in(app, name, new, tool, settings, home).await
-    {
+    let Some(name) = name else { return };
+    let Err(why) = crate::tower::engine::agents::runs_in(app, name, new, tool, settings, home).await else { return };
+    let not_changed = |app: &Arc<App>, why: String| {
         log(format!("{}: handed off, and its agent's file was not changed", short_id(new)));
         say(app, new, format!("{name}'s file still says its old tool and settings: {why}"));
+    };
+    if home.is_none() {
+        return not_changed(app, why);
     }
+    let (app, new, name, tool, settings, home) = (app.clone(), new.to_string(), name.to_string(), tool.map(String::from), settings.clone(), home.map(String::from));
+    tokio::spawn(async move {
+        let mut why = why;
+        for _ in 0..DEFINED_TRIES {
+            tokio::time::sleep(DEFINED_APART).await;
+            match crate::tower::engine::agents::runs_in(&app, &name, &new, tool.as_deref(), &settings, home.as_deref()).await {
+                Ok(()) => return,
+                Err(again) => why = again,
+            }
+        }
+        log(format!("{}: handed off, and its agent's file was not changed", short_id(&new)));
+        say(&app, &new, format!("{name}'s file still says its old tool and settings: {why}"));
+    });
 }
+
+/// How often, and how far apart, an agent's file that has not come from the other computer yet is looked for.
+const DEFINED_TRIES: u32 = 30;
+const DEFINED_APART: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// This computer, as a refusal names it.
 fn refusing(why: impl Into<String>) -> Arrived {
