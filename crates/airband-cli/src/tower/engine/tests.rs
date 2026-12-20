@@ -37,6 +37,100 @@ async fn write(app: &Arc<App>, path: &str, body: &str) {
     tick(app).await;
 }
 
+/// Make the cron due without sleeping to a minute boundary, then keep it
+/// waiting behind a turn while the approval changes.
+async fn waiting_cron(app: &Arc<App>) -> (String, String) {
+    let session = agent(app, "busy");
+    let trigger = "[[when]]\ncron = \"* * * * *\"\nprompt = \"Old prompt\"\n";
+    write(app, "agents/watch.md", &file("watch", &session, trigger, "Old charter")).await;
+    answer_card(app, permit::ALLOW, Some(true));
+    until_state(app, "watch", AgentState::Here).await;
+    app.db(|store| store.conn().execute("update allowed set at=at-120 where path='agents/watch.md'", []).unwrap()).await;
+    agents::settle(app).await;
+    app.change().session("busy").unwrap().waiting = false;
+    schedules::tick(app).await;
+    let run = app.schedules.with(|k| k.open.values().find(|r| r.state == RunState::Waiting).cloned().expect("waiting cron"));
+    (session, run.id)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_cron_uses_the_newly_approved_charter_and_prompt_once() {
+    let (app, ways) = tower("edit-cron", serde_json::json!({}));
+    let (session, run) = waiting_cron(&app).await;
+    let trigger = "[[when]]\ncron = \"* * * * *\"\nprompt = \"New prompt\"\n";
+    write(&app, "agents/watch.md", &file("watch", &session, trigger, "New charter")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until(|| app.schedules.with(|k| k.schedules.values().any(|s| s.prompt == "New prompt").then_some(()))).await;
+    app.change().session("busy").unwrap().waiting = true;
+    let (id, text) = until(|| ways.0.lock().unwrap().first().cloned()).await;
+    assert_eq!(id, "busy");
+    assert!(text.contains(&run) && text.contains("New charter") && text.contains("New prompt") && !text.contains("Old"), "{text}");
+    schedules::tick(&app).await;
+    assert_eq!(ways.0.lock().unwrap().len(), 1);
+    assert!(app.schedules.with(|k| k.open.len() == 1 && k.open[&run].state == RunState::Running));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_cron_never_runs_a_proposal_or_follows_a_changed_recipient() {
+    for action in ["pending", "refused", "paused", "moved"] {
+        let (app, ways) = tower(&format!("cron-{action}"), serde_json::json!({}));
+        let other = agent(&app, "other");
+        let (session, _) = waiting_cron(&app).await;
+        let target = if action == "moved" { &other } else { &session };
+        let trigger = format!("paused = {}\n[[when]]\ncron = \"* * * * *\"\nprompt = \"Proposal\"\n", action == "paused");
+        write(&app, "agents/watch.md", &file("watch", target, &trigger, "Proposed charter")).await;
+        match action {
+            "pending" => (),
+            "refused" => {
+                answer_card(&app, permit::DENY, Some(false));
+                until(|| futures_now(state_of(&app, "watch")).why.filter(|w| w.contains("refused"))).await;
+            }
+            _ => {
+                answer_card(&app, permit::ALLOW, Some(true));
+                until(|| app.schedules.with(|k| k.schedules.values().all(|s| s.agent.as_deref() != Some("busy")).then_some(()))).await;
+            }
+        }
+        app.change().session("busy").unwrap().waiting = true;
+        if matches!(action, "pending" | "refused") {
+            let (id, text) = until(|| ways.0.lock().unwrap().first().cloned()).await;
+            assert_eq!(id, "busy");
+            assert!(text.contains("Old charter") && text.contains("Old prompt") && !text.contains("Propos"));
+        } else {
+            until(|| app.schedules.with(|k| k.open.is_empty().then_some(()))).await;
+            assert!(ways.0.lock().unwrap().is_empty());
+            assert!(!app.read().log.iter().any(|e| e.full.contains("failed")));
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn upgrading_keeps_a_crons_last_tick_and_run_history() {
+    let (app, _) = tower("cron-upgrade", serde_json::json!({}));
+    let path = "agents/watch.md";
+    let body = file("watch", "keep", "[[when]]\ncron = \"* * * * *\"\nprompt = \"Look\"\n", "Watch.");
+    let (head, _) = agents::read(&body).unwrap();
+    let old = agents::original_id(path, 0, &head.when[0]);
+    let new = agents::trigger_id(path, 0, &head.when[0]);
+    assert_ne!(old, new);
+    app.db(move |store| {
+        use rusqlite::params;
+        {
+            let db = store.conn();
+            db.execute("delete from engine_done where step='cron prompt ids'", []).unwrap();
+            db.execute("insert into allowed_body(path,digest,body) values (?1,?2,?3)", params![path,memory::digest(&body),body]).unwrap();
+            db.execute("insert into schedules values (?1,json_object('id',?1,'last_run',42))", [&old]).unwrap();
+            db.execute("insert into runs values ('r',?1,42000,json_object('schedule',?1))", [&old]).unwrap();
+        }
+        for _ in 0..2 {
+            ownership::restore(store, &mut Inner::default()).unwrap();
+            let found: i64 = store.conn().query_row(
+                "select json_extract(s.doc,'$.last_run') from schedules s join runs r on s.id=r.schedule
+                 where s.id=?1 and json_extract(s.doc,'$.id')=?1 and json_extract(r.doc,'$.schedule')=?1", [&new], |r| r.get(0)).unwrap();
+            assert_eq!(found, 42);
+        }
+    }).await;
+}
+
 fn assert_card_in_chat(app: &App, agent: &str) {
     let inner = app.read();
     let open = inner.open_ids();

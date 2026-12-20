@@ -224,15 +224,6 @@ async fn load(app: &Arc<App>) {
     }
 }
 
-/// Write one schedule as it is now, and work out again when it runs next.
-async fn save(app: &Arc<App>, s: Schedule) {
-    app.schedules.with(|k| {
-        k.next.remove(&s.id);
-        k.schedules.insert(s.id.clone(), s.clone());
-    });
-    app.db(move |store| kept::put_schedule(store, &s)).await;
-}
-
 /// Write one run as it is now; an ended one is no longer open, and its schedule's end is set by it.
 async fn save_run(app: &Arc<App>, r: Run) {
     let ended_schedule = app.schedules.with(|k| {
@@ -289,13 +280,24 @@ pub(super) async fn tick(app: &Arc<App>) {
 /// ended, or when its time was missed (the computer was off or asleep) by longer than a run may take: a cron's
 /// work at the wrong time of day is not its work. A run of `every` that was missed runs at once. The run, when
 /// one started.
-async fn start_run(app: &Arc<App>, mut s: Schedule, due_at: u64, now: u64) -> Option<Run> {
-    let still_open = app.schedules.with(|k| k.open_run(&s.id).is_some());
-    s.last_run = Some(now);
-    if let When::Once { .. } = s.when {
-        s.state = ScheduleState::Over;
-    }
-    save(app, s.clone()).await;
+async fn start_run(app: &Arc<App>, due: Schedule, due_at: u64, now: u64) -> Option<Run> {
+    // Another due schedule may have waited on a write. Never put an old
+    // definition back over an edit or a pause that arrived in the meantime.
+    let (s, still_open) = app.schedules.with(|k| {
+        let still_open = k.open_run(&due.id).is_some();
+        let s = k.schedules.get_mut(&due.id)?;
+        if *s != due {
+            return None;
+        }
+        s.last_run = Some(now);
+        if let When::Once { .. } = s.when {
+            s.state = ScheduleState::Over;
+        }
+        k.next.remove(&s.id);
+        Some((s.clone(), still_open))
+    })?;
+    let saved = s.clone();
+    app.db(move |store| kept::put_schedule(store, &saved)).await;
     let mut run = Run { id: config::random_hex(8), schedule: s.id.clone(), at: now, state: RunState::Waiting, ended: None, agent: s.agent.clone(), said: None, why: None };
     let late = now.saturating_sub(due_at);
     let missed = matches!(s.when, When::Cron { .. } | When::Once { .. }) && late > u64::from(s.within_minutes) * 60;

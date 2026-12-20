@@ -165,6 +165,17 @@ fn not_copied(app: &App, name: &str, charter: Option<&str>) -> String {
     out
 }
 
+/// A queued run belongs to one trigger and recipient. Pick up approved edits to
+/// its words after a wait, but never move a waiting turn to a different session.
+fn current(app: &App, queued: &Schedule) -> Option<Schedule> {
+    app.schedules.with(|k| {
+        let s = k.schedules.get(&queued.id)?;
+        (s.agent_file == queued.agent_file && s.callsign == queued.callsign && s.agent == queued.agent
+            && s.fresh == queued.fresh && s.cwd == queued.cwd && s.harness == queued.harness
+            && s.state == queued.state && s.when == queued.when && s.gate == queued.gate).then(|| s.clone())
+    })
+}
+
 /// Run it: the gate, then the words to its agent, which is started new, or carried on first if its session has
 /// ended. The run is open from here until the turn it starts ends ([`turn_ended`]); one that cannot start fails.
 pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run, mut events: Vec<Event>, let_go: usize) {
@@ -190,6 +201,10 @@ pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run, mut events: 
         log(format!("trigger {}: skipped ({why})", short_id(&s.id)));
         return save_run(app, end(run, RunState::Skipped, Some(why))).await;
     }
+    let skipped = || Some("The trigger or its recipient changed while waiting.".into());
+    let Some(s) = current(app, &s) else {
+        return save_run(app, end(run, RunState::Skipped, skipped())).await;
+    };
     // what its gate printed for earlier runs that could not reach its agent
     let carried = app.schedules.with(|k| k.carried.remove(&s.id)).unwrap_or_default();
     let keep = |printed: Vec<String>| app.schedules.with(|k| k.carried.insert(s.id.clone(), printed));
@@ -214,37 +229,57 @@ pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run, mut events: 
     };
     let printed: Vec<String> = carried.into_iter().chain(gated).filter(|p| !p.trim().is_empty()).collect();
     let gated = (!printed.is_empty()).then(|| printed.join("\n\n"));
-    // the charter goes to a session that has not had it, or not as it is now
-    let new_session = s.fresh || s.agent.is_none();
-    let agent = if new_session { held::new_id() } else { s.agent.clone().expect("existing session") };
-    let charter = match engine::ownership::prepare(app, &s, &agent).await {
-        Ok(charter) => charter,
-        Err(why) => {
-            let run = end(run, RunState::Failed, Some(why));
-            failed(app, &run).await;
-            return save_run(app, run).await;
+    // The gate can take minutes and the agent may be busy again afterwards.
+    // Refresh the words without repeating the gate or creating a second run.
+    let got = loop {
+        // The approval and the derived triggers are published in separate steps.
+        let definitions = app.engine.definitions.read().await;
+        let Some(s) = current(app, &s) else {
+            drop(definitions);
+            return save_run(app, end(run, RunState::Skipped, skipped())).await;
+        };
+        // the charter goes to a session that has not had it, or not as it is now
+        let new_session = s.fresh || s.agent.is_none();
+        let agent = if new_session { held::new_id() } else { s.agent.clone().expect("existing session") };
+        let prepared = engine::ownership::prepare(app, &s, &agent).await;
+        drop(definitions);
+        let charter = match prepared {
+            Ok(charter) => charter,
+            Err(why) => {
+                let run = end(run, RunState::Failed, Some(why));
+                failed(app, &run).await;
+                return save_run(app, run).await;
+            }
+        };
+        // The gate or a report riding along may have waited while its recipient changed.
+        let family = peers::family(&app.read(), &agent);
+        events.retain(|e| bus::may_deliver(app, e, Some(&family)));
+        if events.is_empty() && matches!(s.when, When::On { .. }) {
+            return save_run(app, end(run, RunState::Skipped, Some("The event no longer addresses this agent.".into()))).await;
         }
+        let tell = charter.as_ref().filter(|(_, digest)| new_session || app.schedules.with(|k| s.agent_file.as_ref().and_then(|f| k.told.get(f)) != Some(digest)));
+        // a worker's memory is kept by the lead it reports to
+        let lead = app.read().reporting.get(&agent).map(|r| r.lead.clone());
+        let mut words = words(&s, &run.id, tell.map(|(c, _)| c.as_str()), &events, let_go, gated.as_deref(), (&app.engine.dir().to_string_lossy(), lead.as_deref()));
+        if s.agent_file.is_some() && lead.is_none() {
+            let charter = charter.as_ref().map(|(c, _)| c.as_str());
+            words.push_str(&not_copied(app, &s.callsign, charter));
+        }
+        let got = if new_session {
+            start_fresh(app, &s, agent, &mut run, &words).await
+        } else {
+            match to_its_agent(app, &s, &mut run, &words).await {
+                Ok(Delivery::Changed) => continue,
+                result => result.map(|_| ()),
+            }
+        };
+        if got.is_ok()
+            && let (Some(file), Some((_, digest))) = (&s.agent_file, &charter)
+        {
+            app.schedules.with(|k| k.told.insert(file.clone(), digest.clone()));
+        }
+        break got;
     };
-    // The gate or a report riding along may have waited while its recipient changed.
-    let family = peers::family(&app.read(), &agent);
-    events.retain(|e| bus::may_deliver(app, e, Some(&family)));
-    if events.is_empty() && matches!(s.when, When::On { .. }) {
-        return save_run(app, end(run, RunState::Skipped, Some("The event no longer addresses this agent.".into()))).await;
-    }
-    let tell = charter.as_ref().filter(|(_, digest)| new_session || app.schedules.with(|k| s.agent_file.as_ref().and_then(|f| k.told.get(f)) != Some(digest)));
-    // a worker's memory is kept by the lead it reports to
-    let lead = app.read().reporting.get(&agent).map(|r| r.lead.clone());
-    let mut words = words(&s, &run.id, tell.map(|(c, _)| c.as_str()), &events, let_go, gated.as_deref(), (&app.engine.dir().to_string_lossy(), lead.as_deref()));
-    if s.agent_file.is_some() && lead.is_none() {
-        let charter = charter.as_ref().map(|(c, _)| c.as_str());
-        words.push_str(&not_copied(app, &s.callsign, charter));
-    }
-    let got = if new_session { start_fresh(app, &s, agent, &mut run, &words).await } else { to_its_agent(app, &s, &mut run, &words).await };
-    if got.is_ok()
-        && let (Some(file), Some((_, digest))) = (&s.agent_file, &charter)
-    {
-        app.schedules.with(|k| k.told.insert(file.clone(), digest.clone()));
-    }
     if let Err(why) = got {
         // what its gate printed is not lost: it goes with a run of this trigger soon
         if let Some(p) = &gated {
@@ -329,8 +364,13 @@ async fn free(app: &Arc<App>, agent: &str) -> Result<(), String> {
     Ok(())
 }
 
+enum Delivery {
+    Sent,
+    Changed,
+}
+
 /// Its agent, once it is between turns: carried on first, held, when its session has ended.
-async fn to_its_agent(app: &Arc<App>, s: &Schedule, run: &mut Run, words: &str) -> Result<(), String> {
+async fn to_its_agent(app: &Arc<App>, s: &Schedule, run: &mut Run, words: &str) -> Result<Delivery, String> {
     let agent = s.agent.clone().ok_or("it names no agent")?;
     let until = Instant::now() + BUSY_WAIT;
     held::take_back(app, &agent).await;
@@ -347,9 +387,9 @@ async fn to_its_agent(app: &Arc<App>, s: &Schedule, run: &mut Run, words: &str) 
             }
         }
     };
-    if app.schedules.with(|k| !k.schedules.contains_key(&s.id)) {
+    if app.schedules.with(|k| k.schedules.get(&s.id) != Some(s)) {
         release_failed(app, &agent);
-        return Err("it was removed".into());
+        return Ok(Delivery::Changed);
     }
     // the tools its file now keeps it from, for the next time its session is started or carried on
     if let Some(k) = app.change().held.iter_mut().find(|k| k.id == agent && k.deny != s.deny) {
@@ -363,7 +403,7 @@ async fn to_its_agent(app: &Arc<App>, s: &Schedule, run: &mut Run, words: &str) 
     match deliver::deliver(app, &how, &agent, words, std::slice::from_ref(&line)).await {
         Ok(_) => {
             log(format!("trigger {}: delivered to {} ({} characters)", short_id(&s.id), short_id(&agent), words.chars().count()));
-            Ok(())
+            Ok(Delivery::Sent)
         }
         Err(e) => {
             app.schedules.with(|k| k.open.remove(&run.id));
