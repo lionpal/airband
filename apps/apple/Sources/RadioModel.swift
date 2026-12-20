@@ -365,6 +365,12 @@ import AppKit
     /// in view. The desk keeps what he is looking at, and lets go of a team that has gone.
     func look(room: String? = nil, agent: String? = nil) {
         if let agent, pendingLaunch?.ready == agent { pendingLaunch = nil }
+        // picked from the list of agents: the list has done its job and slides away in the frame of his tap,
+        // as the core will say it has; the chat he picked comes under it a moment later
+        if view.agentsOpen {
+            agentsAsked = (false, Date())
+            view.agentsOpen = false
+        }
         desk.look(room: room, agent: agent)
         refresh()
     }
