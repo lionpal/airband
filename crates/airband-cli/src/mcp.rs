@@ -103,6 +103,8 @@ struct Call {
 struct SendArgs {
     to: String,
     #[serde(default)]
+    send_now: bool,
+    #[serde(default)]
     text: String,
     #[serde(default)]
     thread: Option<String>,
@@ -321,8 +323,8 @@ fn peer_tools(peers_on: bool, plain: bool) -> Vec<Tool> {
         },
         Tool {
             name: "send_to_agent",
-            description: "Replies arrive automatically. Never poll get_task. Screenshots use files alone. Transfers are encrypted. Sensitive files require secret=true and reason.",
-            input_schema: schema(r#"{"type":"object","properties":{"to":{"type":"string"},"text":{"type":"string"},"thread":{"type":"string"},"files":{"type":"array","items":{"type":"string"},"maxItems":8},"reason":{"type":"string"},"secret":{"type":"boolean"}},"required":["to"],"additionalProperties":false}"#),
+            description: "Replies arrive automatically. Never poll get_task. send_now interrupts when allowed. Screenshots need only files. Secrets need secret=true plus reason.",
+            input_schema: schema(r#"{"type":"object","properties":{"to":{"type":"string"},"send_now":{"type":"boolean"},"text":{"type":"string"},"thread":{"type":"string"},"files":{"type":"array","items":{"type":"string"},"maxItems":8},"reason":{"type":"string"},"secret":{"type":"boolean"}},"required":["to"],"additionalProperties":false}"#),
         },
         Tool {
             name: "start_agent",
@@ -464,7 +466,7 @@ pub(crate) fn call_as(cfg: &Config, from: &local::Sender, name: &str, args: Valu
             if a.text.trim().is_empty() && files.is_empty() {
                 return Err("give text, files, or both".into());
             }
-            let ask = local::Send { from: from.clone(), to, text: a.text, thread: a.thread, start: false, start_as: None, files, reason: a.reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty()), secret: a.secret };
+            let ask = local::Send { send_now: a.send_now, from: from.clone(), to, text: a.text, thread: a.thread, start: false, start_as: None, files, reason: a.reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty()), secret: a.secret };
             let sent = teammates::send_with(cfg, ask)?;
             // refused, nothing was sent: the agent reads why, and whom it could have meant, as data
             match &sent.note.refused {

@@ -58,6 +58,7 @@ pub(super) struct Inbound {
 
 /// A message an agent here sent to another computer, under the task id that computer gave it.
 pub(super) struct Outbound {
+    send_now: bool,
     pair: String,
     to: peer::Address,
     /// The agent it went to, by its id on its computer, when that was known as it went.
@@ -126,6 +127,8 @@ pub(super) struct Pending {
     task: Option<String>,
     /// For a reply waiting to be delivered, the original peer and its responding session.
     reply_from: Option<(String, Teammate)>,
+    #[serde(default)]
+    reply_to_interrupt: bool,
 }
 
 /// The turn a delivery starts: what an agent sends in it is one hop further, in the same thread.
@@ -420,6 +423,11 @@ pub(super) fn turn_ended(app: &Arc<App>, agent: &str, end: TurnEnd) {
     let current = app.peers.look(|st| st.inbound.iter().filter(|(_, t)| t.agent.as_deref() == Some(agent) && t.state == TaskState::Working).max_by_key(|(_, t)| t.rev).map(|(id, t)| (id.clone(), t.pair.clone(), t.from.clone())));
     let local = family(&app.read(), agent);
     let permitted = current.as_ref().is_some_and(|(_, pair, from)| {
+        if from.send_now {
+            // The sender's permission was checked before delivery. checked_result checks
+            // it again before returning the reply to the originating tower.
+            return true;
+        }
         if pair == outbound::HERE {
             return app.read().may_message(&from.agent, agent);
         }
@@ -447,7 +455,7 @@ pub(super) fn turn_ended(app: &Arc<App>, agent: &str, end: TurnEnd) {
         let files = std::mem::take(&mut t.answer_files);
         let words = words.or_else(|| (!files.is_empty() && state == TaskState::Completed).then(String::new));
         t.reply = words.map(|w| {
-            let source = Teammate { computer: station.clone(), agent: agent.into(), callsign: name.clone(), hop: t.from.hop, to: Some(t.from.callsign.clone()), start: false, start_as: None, to_id: Some(t.from.agent.clone()), family: Some(local.clone()) };
+            let source = Teammate { send_now: false, computer: station.clone(), agent: agent.into(), callsign: name.clone(), hop: t.from.hop, to: Some(t.from.callsign.clone()), start: false, start_as: None, to_id: Some(t.from.agent.clone()), family: Some(local.clone()) };
             let reply = a2a::Message { message_id: airband_core::encode::uuid_v4(), context_id: Some(t.thread.clone()), task_id: Some(id.clone()), role: a2a::Role::Agent, parts: vec![a2a::Part::text(w)], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() }.with(peer::TEAMMATE, &source);
             if files.is_empty() { reply } else { reply.with(airband_core::peer::files::FILES, &airband_core::peer::files::Attached { files: files.clone() }) }
         });

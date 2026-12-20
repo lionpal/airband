@@ -30,7 +30,7 @@ fn two(name: &str) -> Two {
 impl Two {
     async fn ask(&self) -> peer::local::TaskView {
         let to = peer::Address { computer: self.names.1.clone(), agent: here_name(&self.pc.read(), "b1").unwrap() };
-        let t = outbound::send(&self.mac, peer::local::Send { from: as_agent("a1"), to, text: ASKED.into(), thread: None, start: false, start_as: None, files: Vec::new(), reason: None, secret: false }).await;
+        let t = outbound::send(&self.mac, peer::local::Send { from: as_agent("a1"), to, text: ASKED.into(), thread: None, start: false, send_now: false, start_as: None, files: Vec::new(), reason: None, secret: false }).await;
         assert_eq!(t.state, TaskState::Submitted, "{t:?}");
         let pc_got = self.pc_got.clone();
         until(move || !crate::lock::held(&pc_got.0).is_empty()).await;

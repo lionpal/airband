@@ -36,7 +36,7 @@ fn send(to: &str, hop: u8, words: &str, thread: &str) -> Call {
 
 /// The same, or a request to start a new agent there (`start_agent`).
 fn send_as(to: &str, hop: u8, words: &str, thread: &str, start: bool) -> Call {
-    let from = Teammate { family: None, to_id: None, computer: "windows".into(), agent: "w1".into(), callsign: "airband one".into(), hop, to: Some(to.into()), start, start_as: None };
+    let from = Teammate { family: None, to_id: None, computer: "windows".into(), agent: "w1".into(), callsign: "airband one".into(), hop, to: Some(to.into()), start, send_now: false, start_as: None };
     let message = a2a::Message { message_id: config::random_hex(8), context_id: Some(thread.into()), task_id: None, role: a2a::Role::User, parts: vec![a2a::Part::text(words)], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() }.with(peer::TEAMMATE, &from);
     let request = a2a::Request::new("r1", a2a::Call::SendMessage(Box::new(a2a::SendMessageRequest { message, metadata: None })));
     call(Method::Post, "/v1/peer/a2a", serde_json::to_value(request).unwrap())
@@ -177,7 +177,7 @@ async fn turned_off_what_waits_is_let_go_and_the_agent_that_asked_is_told() {
     // a message from the other computer at work here, and one an agent here waits on an answer to
     let t = sent_task(&app, send("shop", 1, WORDS, "th")).await;
     until(|| !crate::lock::held(&ways.0).is_empty()).await;
-    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), to_id: None, thread: "th2".into(), asker: "a1".into(), line: None, state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, reply_from: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 }));
+    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { send_now: false, pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), to_id: None, thread: "th2".into(), asker: "a1".into(), line: None, state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, reply_from: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 }));
     app.settings.change(|cfg| cfg.peers_on = false).unwrap();
     turned_off(&app);
     assert_eq!(app.peers.look(|st| st.inbound[&t.id].state), TaskState::Canceled);
@@ -193,7 +193,7 @@ async fn turned_off_what_waits_is_let_go_and_the_agent_that_asked_is_told() {
 }
 
 async fn send_local(app: &Arc<App>, from: &str) -> peer::local::TaskView {
-    let ask = peer::local::Send { from: peer::local::Sender { held: None, agent: Some(from.into()), ancestors: Vec::new() }, to: peer::Address::parse("windows/airband").unwrap(), text: WORDS.into(), thread: None, start: false, start_as: None, files: Vec::new(), reason: None, secret: false };
+    let ask = peer::local::Send { from: peer::local::Sender { held: None, agent: Some(from.into()), ancestors: Vec::new() }, to: peer::Address::parse("windows/airband").unwrap(), text: WORDS.into(), thread: None, start: false, send_now: false, start_as: None, files: Vec::new(), reason: None, secret: false };
     outbound::send(app, ask).await
 }
 
@@ -461,7 +461,7 @@ async fn his_phone_reads_a_conversation_whole_who_asked_whom_in_order_with_each_
         let mut inner = app.change();
         line_with(&mut inner, "m-out", None, "Did the build pass?", peer_line("th1", Some("a1"), false, here_end("mac", "shop", Some("a1")), there_end("windows", "airband", None)), None, Vec::new());
     }
-    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), to_id: None, thread: "th1".into(), asker: "a1".into(), line: Some("m-out".into()), state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, reply_from: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 }));
+    app.peers.with(|st| st.outbound.insert("out1".into(), Outbound { send_now: false, pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), to_id: None, thread: "th1".into(), asker: "a1".into(), line: Some("m-out".into()), state: TaskState::Working, note: Note { hop: 1, ..Note::default() }, reply: None, reply_line: None, reply_from: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 }));
     // and a conversation of its own, which is not in it
     sent_task(&app, send("shop", 1, "elsewhere", "th2")).await;
 
@@ -520,7 +520,7 @@ pub(super) fn as_agent(id: &str) -> peer::local::Sender {
 }
 
 async fn send_to(app: &Arc<App>, from: &str, to: peer::Address, words: &str) -> peer::local::TaskView {
-    outbound::send(app, peer::local::Send { from: as_agent(from), to, text: words.into(), thread: None, start: false, start_as: None, files: Vec::new(), reason: None, secret: false }).await
+    outbound::send(app, peer::local::Send { from: as_agent(from), to, text: words.into(), thread: None, start: false, send_now: false, start_as: None, files: Vec::new(), reason: None, secret: false }).await
 }
 
 /// The agents on this computer are listed first, marked as here, without the agent that asks; his other
@@ -679,7 +679,7 @@ async fn a_message_between_agents_is_a_quiet_note_still_to_be_summed_up() {
 #[tokio::test(start_paused = true)]
 async fn pending_deliveries_do_not_wake_their_own_subscriptions() {
     let (app, _) = tower("peer-pending-quiet");
-    let from = Teammate { family: None, to_id: None, computer: "windows".into(), agent: "w1".into(), callsign: "shop".into(), hop: 1, to: None, start: false, start_as: None };
+    let from = Teammate { family: None, to_id: None, computer: "windows".into(), agent: "w1".into(), callsign: "shop".into(), hop: 1, to: None, start: false, send_now: false, start_as: None };
     app.change().hand("r1", "a1", "socket".into(), &[]);
     app.change().hand("r2", "a2", "socket".into(), &[]);
     app.peers.with(|st| {
@@ -725,7 +725,7 @@ async fn a_queued_phone_message_goes_before_peer_replies_when_a_turn_is_stopped(
     }
     let reply = Pending {
         agent: "a1".into(), words: Framed::new(String::new(), "reply".into(), String::new()), line: "peer".into(),
-        turn: Turn::back(1, "thread"), task: None, reply_from: None,
+        turn: Turn::back(1, "thread"), task: None, reply_to_interrupt: false, reply_from: None,
     };
     assert!(hand(&app, reply));
     turn_ended(&app, "a1", TurnEnd::Stopped { failed: false });
@@ -787,7 +787,7 @@ async fn an_agent_airband_launched_is_on_the_list_another_computer_sees() {
 #[tokio::test]
 async fn a_task_that_could_not_be_delivered_answers_why() {
     let (app, _) = tower("failed-why");
-    let from = airband_core::peer::Teammate { family: None, to_id: None, computer: "mac".into(), agent: "a1".into(), callsign: "shop one".into(), hop: 1, to: None, start: false, start_as: None };
+    let from = airband_core::peer::Teammate { family: None, to_id: None, computer: "mac".into(), agent: "a1".into(), callsign: "shop one".into(), hop: 1, to: None, start: false, send_now: false, start_as: None };
     app.peers.with(|st| {
         st.inbound.insert("t1".into(), Inbound { pair: pair(), thread: "th".into(), from, message: "m1".into(), agent: None, state: TaskState::Submitted, note: Note::default(), reply: None, receipt: None, permit: None, answer_files: Vec::new(), rev: 0 });
     });
@@ -804,9 +804,9 @@ async fn a_late_legacy_callback_cannot_reach_a_requester_that_became_a_worker() 
     let (app, _) = tower("peer-late-answer");
     agent(&app, "asker", "/w/shop");
     let reply = a2a::Message { message_id: "answer".into(), context_id: None, task_id: Some("task".into()), role: a2a::Role::Agent, parts: vec![a2a::Part::text("finished")], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() };
-    assert!(outbound::may_receive_reply(&app, &pair(), "asker", None, &reply).await);
+    assert!(outbound::may_receive_reply(&app, &pair(), "asker", None, false, &reply).await);
     app.change().reporting.insert("asker".into(), crate::tower::state::Reporting { worker: "child".into(), lead: "lead".into() });
-    assert!(!outbound::may_receive_reply(&app, &pair(), "asker", None, &reply).await);
+    assert!(!outbound::may_receive_reply(&app, &pair(), "asker", None, false, &reply).await);
 }
 
 fn with_builtin_launchers(app: &Arc<App>) {
@@ -828,7 +828,7 @@ async fn an_agent_can_start_another_agent_on_the_same_computer_with_blank_comput
         text: "Audit the auth code and report back".into(),
         thread: None,
         start: true,
-        start_as: Some(peer::StartOptions { name: Some("reviewer".into()), ..Default::default() }),
+        send_now: false, start_as: Some(peer::StartOptions { name: Some("reviewer".into()), ..Default::default() }),
         files: Vec::new(),
         reason: None,
         secret: false,
@@ -923,7 +923,7 @@ async fn bypass_inheritance_comes_only_from_the_parents_recorded_mode() {
         text: "Check logs".into(),
         thread: None,
         start: true,
-        start_as: Some(peer::StartOptions { bypass: true, ..Default::default() }),
+        send_now: false, start_as: Some(peer::StartOptions { bypass: true, ..Default::default() }),
         files: Vec::new(),
         reason: None,
         secret: false,
@@ -946,7 +946,7 @@ async fn bypass_inheritance_comes_only_from_the_parents_recorded_mode() {
         text: "Check logs again".into(),
         thread: None,
         start: true,
-        start_as: None,
+        send_now: false, start_as: None,
         files: Vec::new(),
         reason: None,
         secret: false,
@@ -991,7 +991,7 @@ async fn orchestrator_fans_out_parallel_named_workers_past_relay_cap_and_collect
             text: format!("Run shard {i:02} and report back"),
             thread: None,
             start: true,
-            start_as: Some(peer::StartOptions { name: Some(format!("worker-{i:02}")), ..Default::default() }),
+            send_now: false, start_as: Some(peer::StartOptions { name: Some(format!("worker-{i:02}")), ..Default::default() }),
             files: Vec::new(),
             reason: None,
             secret: false,
@@ -1122,6 +1122,115 @@ async fn manage_agent_ends_archives_renames_and_guards_self_and_peers() {
     assert!(remote.read().find("r1").is_none());
 }
 
+fn urgent(target: &str) -> peer::local::Send {
+    peer::local::Send {
+        from: as_agent("sender"), to: peer::Address::parse(target).unwrap(), text: "change direction".into(),
+        send_now: true, thread: None, start: false, start_as: None, files: vec![], reason: None, secret: false,
+    }
+}
+
+async fn allow_interrupt(app: &Arc<App>, value: &str) {
+    let ask = airband_core::settings::SetSetting {
+        agent: "sender".into(), setting: "airband.send_now".into(), value: value.into(), confirmed: true,
+    };
+    let now = crate::tower::agent_settings::set(app, ask).await.unwrap();
+    assert!(now.settings.iter().any(|s| s.id == "airband.send_now" && s.now.as_deref() == Some(value)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_sender_needs_permission_even_across_computers_and_reporting_lines() {
+    let (home, back) = tower_linked("urgent-home", "urgent-home", "urgent-away", "a");
+    let (away, ways) = tower_linked("urgent-away", "urgent-away", "urgent-home", "b");
+    outbound::in_process::link("urgent-home", &home);
+    outbound::in_process::link("urgent-away", &away);
+    agent(&home, "sender", "/w/edit");
+    agent(&away, "target", "/w/shop");
+    home.change().reporting.insert("sender".into(), crate::tower::state::Reporting { worker: "edit".into(), lead: "editor".into() });
+    away.change().reporting.insert("target".into(), crate::tower::state::Reporting { worker: "shop".into(), lead: "someone else".into() });
+    let name = format!("urgent-away/{}", here_name(&away.read(), "target").unwrap());
+    assert_eq!(outbound::send(&home, urgent(&name)).await.note.refused, Some(Refused::CannotInterrupt));
+    allow_interrupt(&home, "on").await;
+    let mut ordinary = urgent(&name);
+    ordinary.send_now = false;
+    assert_eq!(outbound::send(&home, ordinary).await.state, TaskState::Rejected);
+    let task = outbound::send(&home, urgent(&name)).await;
+    assert_eq!(task.note.refused, None);
+    until(|| !crate::lock::held(&ways.0).is_empty()).await;
+    let from = away.peers.look(|st| st.inbound[&task.id].from.clone());
+    assert!(from.send_now);
+    assert!(!away.read().find("target").unwrap().can_interrupt);
+    turn_ended(&away, "target", TurnEnd::Said("changed".into()));
+    until(|| crate::lock::held(&back.0).iter().any(|(id, text)| id == "sender" && text.ends_with("changed"))).await;
+    allow_interrupt(&home, "off").await;
+    assert!(!inbound::allowed(&away, &pair(), &from, Some("target")).await);
+    assert_eq!(outbound::send(&home, urgent(&name)).await.note.refused, Some(Refused::CannotInterrupt));
+}
+
+#[tokio::test]
+async fn urgent_peer_sends_one_real_stop_and_runs_before_ordinary_mail() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let ways = Arc::new(FakeWays::default());
+    let cfg = serde_json::json!({
+        "station":"mac", "peers_on":true,
+        "peers":[{"name":"windows","side":"a","secret":SECRET}],
+        "launchers":{"test":{"harness":"test","argv":["true"],"held":{"by":"lines","fresh":[],"resume":[],"line":"{text}","stop":"{id}"}}}
+    });
+    let app = app_on("peer-stop", cfg, Arc::new(edges::procs::SystemProcs), Some(ways.clone()));
+    let id = held::new_id();
+    agent(&app, &id, "/w/shop");
+    agent(&app, "sender", "/w/send");
+    {
+        let mut inner = app.change();
+        inner.session(&id).unwrap().agent.deliver = Some(Deliver::Held);
+        inner.held.push(held::Kept { id: id.clone(), cwd: "/w/shop".into(), launcher: "test".into(), ..Default::default() });
+    }
+    allow_interrupt(&app, "on").await;
+    let path = edges::holder::socket(&id);
+    #[cfg(windows)]
+    let pipe = tokio::net::windows::named_pipe::ServerOptions::new().first_pipe_instance(true).create(&path).unwrap();
+    #[cfg(unix)]
+    let socket = {
+        airband_io::files::private_folder(path.parent().unwrap()).unwrap();
+        tokio::net::UnixListener::bind(&path).unwrap()
+    };
+    let holder = async {
+        #[cfg(windows)]
+        let mut conn = { pipe.connect().await.unwrap(); BufReader::new(pipe) };
+        #[cfg(unix)]
+        let mut conn = BufReader::new(socket.accept().await.unwrap().0);
+        let mut line = String::new();
+        conn.read_line(&mut line).await.unwrap();
+        assert_eq!(line.trim(), crate::hold::Tell::SendNow.line());
+        conn.get_mut().write_all(b"{\"answer\":\"taken\"}\n").await.unwrap();
+        until(|| !crate::lock::held(&ways.0).is_empty()).await;
+    };
+    let second = sent_task(&app, send("shop", 1, "ordinary", "th")).await;
+    let now = outbound::send(&app, urgent("mac/shop")).await;
+    assert_eq!(now.note.refused, None);
+    tokio::time::timeout(std::time::Duration::from_secs(5), holder).await.unwrap();
+    #[cfg(unix)]
+    std::fs::remove_file(path).unwrap();
+    assert!(crate::lock::held(&ways.0)[0].1.ends_with("change direction"));
+    assert_eq!(inbound::task_for_test(&app, &pair(), &second.id).status.state, TaskState::Submitted);
+}
+
+#[tokio::test]
+async fn a_late_or_withdrawn_interrupt_leaves_the_next_turn_alone() {
+    let (app, _) = tower("peer-late-stop");
+    held_agent(&app);
+    let mut inner = app.change();
+    let s = inner.session("a1").unwrap();
+    s.waiting = false;
+    s.turn_ends = 1;
+    drop(inner);
+    // No holder is attached. Trying to contact one would fail the test.
+    held::stop_for_peer(&app, "a1", 0, || true).await.unwrap();
+    held::stop_for_peer(&app, "a1", 1, || false).await.unwrap();
+    app.change().session("a1").unwrap().queue.push(Queued { line: "phone".into(), words: "finish first".into() });
+    held::stop_for_peer(&app, "a1", 1, || true).await.unwrap();
+    assert!(!app.read().find("a1").unwrap().interrupting);
+}
+
 fn held_agent(app: &App) -> Agent {
     agent(app, "a1", "/w/shop");
     let mut inner = app.change();
@@ -1204,7 +1313,7 @@ async fn a_missing_line_fails_closed_and_does_not_strand_a_waiting_reply() {
     until(|| old.peers.look(|st| st.waiting.len() == 1)).await;
     old.change().record(Entry { id: "back".into(), full: "the answer".into(), ..Entry::default() });
     let words = Framed::new("Reply from shop: ".into(), "the answer".into(), " (files)".into());
-    hand(&old, Pending { agent: "a1".into(), words, line: "back".into(), turn: Turn::back(1, "other"), task: None, reply_from: None });
+    hand(&old, Pending { agent: "a1".into(), words, line: "back".into(), turn: Turn::back(1, "other"), task: None, reply_to_interrupt: false, reply_from: None });
     let (app, got) = tower("peer-queue-skip");
     held_agent(&app);
     let saved = kept::carried_for_test(&old, &app);

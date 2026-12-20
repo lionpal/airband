@@ -89,6 +89,7 @@ fn cards(app: &App) -> peer::Cards {
     let tower = app.store.tower_id(&crate::vault::machine_digest()).unwrap_or_default();
     let inner = app.read();
     let agents = inner.sessions.iter().map(|s| peer::Card {
+        can_interrupt: Some(s.can_interrupt),
         family: Some(family(&inner, &s.agent.id)),
         agent: s.agent.id.clone(),
         callsign: s.callsign.text(),
@@ -175,6 +176,17 @@ pub(super) fn find_start(inner: &Inner, named: &str) -> Found {
 /// Check both sessions on this tower, or bind the remote sender to its card on
 /// the paired tower when a worker is involved. The sender's callsign is a label.
 pub(super) async fn allowed(app: &App, pair: &str, from: &Teammate, agent: Option<&str>) -> bool {
+    if from.send_now {
+        // Pin both ends. The authenticated sender's own tower keeps the permission.
+        let Some(target) = agent else { return false };
+        if from.start || from.to_id.as_deref() != Some(target) { return false }
+        if pair == outbound::HERE {
+            return from.agent != target && app.read().find(&from.agent).is_some_and(|s| s.can_interrupt);
+        }
+        let cfg = app.cfg();
+        let Some(peer) = cfg.peers.iter().find(|p| p.pair() == pair) else { return false };
+        return outbound::cards_of(app, peer).await.is_some_and(|cards| cards.iter().any(|c| c.agent == from.agent && c.can_interrupt == Some(true)));
+    }
     if pair == outbound::HERE {
         let inner = app.read();
         return inner.find(&from.agent).is_some() && agent.map_or_else(|| !inner.is_worker(&from.agent), |id| inner.may_message(&from.agent, id));
@@ -291,13 +303,13 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
     match (agent, start) {
         (Some(agent), _) if attached.is_empty() => {
             // Queue before acknowledging, in the same order the requests arrived.
-            hand(app, Pending { agent, words: framed, line: message.message_id, turn: Turn::of(&from, &thread), task: Some(id), reply_from: None });
+            hand(app, Pending { agent, words: framed, line: message.message_id, turn: Turn::of(&from, &thread), task: Some(id), reply_to_interrupt: false, reply_from: None });
         }
         (Some(agent), _) => {
             app.tasks.now("a message from another computer", async move {
                 // the files it carried are here, each checked, before its words go: the agent is told where
                 let Some(framed) = with_files(&app2, &pair2, &id2, &attached, framed).await else { return };
-                hand(&app2, Pending { agent, words: framed, line: message.message_id.clone(), turn: Turn::of(&from, &thread), task: Some(id2.clone()), reply_from: None });
+                hand(&app2, Pending { agent, words: framed, line: message.message_id.clone(), turn: Turn::of(&from, &thread), task: Some(id2.clone()), reply_to_interrupt: false, reply_from: None });
             });
         }
         (None, Some((place, team))) if attached.is_empty() => cards::start_for(app, &id, cards::Start { place, team }, &from, &thread, framed, message.message_id.clone()),
@@ -342,7 +354,9 @@ async fn checked_result(app: &App, pair: &str, result: Result<a2a::Task, RpcErro
     if snapshot.status.message.is_none() { return Ok(snapshot); }
     let parties = app.peers.look(|st| st.inbound.get(id).and_then(|t| Some((t.agent.clone()?, t.from.clone()))));
     let permitted = if let Some((agent, from)) = parties {
-        if pair == outbound::HERE {
+        if from.send_now {
+            allowed(app, pair, &from, Some(&agent)).await
+        } else if pair == outbound::HERE {
             app.read().may_message(&from.agent, &agent)
         } else {
             let local = family(&app.read(), &agent);
@@ -470,7 +484,7 @@ pub(super) async fn manage(app: &Arc<App>, pair: &str, ask: peer::PeerManage) ->
     if pair == outbound::HERE && id == ask.from.agent && ask.action != ManageAction::Rename {
         return Managed::Refused { why: "an agent cannot stop, end, archive, hide, remove, or restart itself".into() };
     }
-    if !allowed(app, pair, &ask.from, Some(&id)).await {
+    if ask.from.send_now || !allowed(app, pair, &ask.from, Some(&id)).await {
         return Managed::Refused { why: "not allowed to manage that agent".into() };
     }
     let outcome = match ask.action {

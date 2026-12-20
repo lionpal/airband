@@ -357,6 +357,9 @@ pub(in crate::tower) async fn send(app: &Arc<App>, mut ask: Send) -> TaskView {
     if !cfg.peers_on {
         return refused(Refused::Off, &ask.to, None);
     }
+    if ask.send_now && (ask.start || !app.read().find(&asker_id).is_some_and(|s| s.can_interrupt)) {
+        return refused(Refused::CannotInterrupt, &ask.to, None);
+    }
     if ask.text.trim().is_empty() && ask.files.is_empty() {
         return refused(Refused::Empty, &ask.to, None);
     }
@@ -377,13 +380,17 @@ pub(in crate::tower) async fn send(app: &Arc<App>, mut ask: Send) -> TaskView {
     let origin = family(&app.read(), &asker_id);
     // Validate before offering files or opening an approval card. Anywhere lookup already
     // checked the cards. A named computer ordinarily resolves the address itself.
-    if let Toward::Peer(peer) = &toward && !ask.start && to_id.is_none() && (origin.worker || !ask.files.is_empty()) {
+    if let Toward::Peer(peer) = &toward && !ask.start && to_id.is_none() && (origin.worker || ask.send_now || !ask.files.is_empty()) {
         let Some(cards) = cards_of(app, peer).await else {
             return refused(Refused::Unreachable, &ask.to, Some(&toward));
         };
         let (found, _) = called(&cards, &ask.to.agent.to_lowercase());
         if let [(id, _)] = found.as_slice() {
-            let allowed = cards.iter().find(|c| c.agent == *id).is_some_and(|c| remote_allowed(app, &origin, &peer.name, c.family.as_ref()));
+            let card = cards.iter().find(|c| c.agent == *id);
+            if ask.send_now && card.is_none_or(|c| c.can_interrupt.is_none()) {
+                return refused(Refused::OtherVersion, &ask.to, Some(&toward));
+            }
+            let allowed = ask.send_now || card.is_some_and(|c| remote_allowed(app, &origin, &peer.name, c.family.as_ref()));
             if !allowed {
                 return refused(Refused::NoSuchAgent { names: Vec::new() }, &ask.to, Some(&toward));
             }
@@ -392,7 +399,7 @@ pub(in crate::tower) async fn send(app: &Arc<App>, mut ask: Send) -> TaskView {
             return refused(Refused::Several { names: found.into_iter().map(|(_, name)| name).collect() }, &ask.to, Some(&toward));
         }
     }
-    if origin.worker && (ask.start || to_id.is_none()) {
+    if (origin.worker || ask.send_now) && (ask.start || to_id.is_none()) {
         return refused(Refused::NoSuchAgent { names: Vec::new() }, &ask.to, Some(&toward));
     }
     if !peer::hop_allowed(hop) {
@@ -434,7 +441,7 @@ pub(in crate::tower) async fn send(app: &Arc<App>, mut ask: Send) -> TaskView {
     } else {
         None
     };
-    let going = Going { toward, to: ask.to, to_id, thread, hop, asker: asker_id, callsign, team, station, text: ask.text, start: ask.start, start_as };
+    let going = Going { send_now: ask.send_now, toward, to: ask.to, to_id, thread, hop, asker: asker_id, callsign, team, station, text: ask.text, start: ask.start, start_as };
     match reason.filter(|_| secret) {
         Some(reason) => hold(app, going, offered, reason, ask.secret),
         None => go(app, going, offered).await,
@@ -445,7 +452,7 @@ pub(in crate::tower) async fn send(app: &Arc<App>, mut ask: Send) -> TaskView {
 fn refuse(app: &App, refused: Refused, to: &Address, toward: Option<&Toward>, hop: u8, thread: &str, asker: &str) -> TaskView {
     let id = airband_core::encode::uuid_v4();
     log(format!("a message for another agent was not sent ({}, hop {hop})", ended_why(TaskState::Rejected, Some(&refused))));
-    let t = Outbound { pair: toward.map(Toward::pair).unwrap_or_default(), to: to.clone(), to_id: None, thread: thread.into(), asker: asker.into(), line: None, state: TaskState::Rejected, note: Note { refused: Some(refused), hop, ..Note::default() }, reply: None, reply_line: None, reply_from: None, told: true, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 };
+    let t = Outbound { send_now: false, pair: toward.map(Toward::pair).unwrap_or_default(), to: to.clone(), to_id: None, thread: thread.into(), asker: asker.into(), line: None, state: TaskState::Rejected, note: Note { refused: Some(refused), hop, ..Note::default() }, reply: None, reply_line: None, reply_from: None, told: true, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 };
     let view = view_of(&id, &t);
     app.peers.with(|st| st.outbound.insert(id, t));
     view
@@ -453,6 +460,7 @@ fn refuse(app: &App, refused: Refused, to: &Address, toward: Option<&Toward>, ho
 
 /// A message on its way, once it is known where it goes and that it may.
 pub(super) struct Going {
+    send_now: bool,
     toward: Toward,
     to: Address,
     to_id: Option<String>,
@@ -499,18 +507,21 @@ impl Going {
 
 /// Send it, with the files offered for it: answered with the task the other side gave it.
 async fn go(app: &Arc<App>, g: Going, offered: Vec<airband_core::peer::files::PeerFile>) -> TaskView {
-    let Going { toward, to, to_id, thread, hop, asker, callsign, team, station, text, start, start_as } = &g;
+    let Going { send_now, toward, to, to_id, thread, hop, asker, callsign, team, station, text, start, start_as } = &g;
     let refused = |refused: Refused| {
         files::take_back(app, &offered);
         refuse(app, refused, to, Some(toward), *hop, thread, asker)
     };
+    if *send_now && !app.read().find(asker).is_some_and(|s| s.can_interrupt) {
+        return refused(Refused::CannotInterrupt);
+    }
     let identity = family(&app.read(), asker);
     // A held transfer can outlive a change to the sender's parent. A worker's
     // destination must still be a pinned, supported session when the message goes.
     if identity.worker && (*start || to_id.is_none()) {
         return refused(Refused::NoSuchAgent { names: Vec::new() });
     }
-    let teammate = Teammate { family: Some(identity), to_id: to_id.clone(), computer: station.clone(), agent: asker.clone(), callsign: callsign.clone(), hop: *hop, to: Some(to.agent.clone()), start: *start, start_as: start_as.clone() };
+    let teammate = Teammate { send_now: *send_now, family: Some(identity), to_id: to_id.clone(), computer: station.clone(), agent: asker.clone(), callsign: callsign.clone(), hop: *hop, to: Some(to.agent.clone()), start: *start, start_as: start_as.clone() };
     let mut message = a2a::Message { message_id: airband_core::encode::uuid_v4(), context_id: Some(thread.clone()), task_id: None, role: a2a::Role::User, parts: vec![a2a::Part::text(text.clone())], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() }.with(peer::TEAMMATE, &teammate);
     if !offered.is_empty() {
         message = message.with(airband_core::peer::files::FILES, &airband_core::peer::files::Attached { files: offered.clone() });
@@ -540,7 +551,7 @@ async fn go(app: &Arc<App>, g: Going, offered: Vec<airband_core::peer::files::Pe
         line_with(&mut app.change(), &message_id, Some(team.clone()), text, line, transfer, pictures);
     }
     log(format!("{}: agent {} sent task {} ({} characters, hop {hop}{}): {:?}", tag(&toward.pair()), short_id(asker), short_id(&task.id), text.chars().count(), files::count(&offered), task.status.state));
-    let t = Outbound { pair: toward.pair(), to: to.clone(), to_id: to_id.clone(), thread: thread.clone(), asker: asker.clone(), line: Some(message_id.clone()), state: task.status.state, note, reply: None, reply_line: None, reply_from: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 };
+    let t = Outbound { send_now: *send_now, pair: toward.pair(), to: to.clone(), to_id: to_id.clone(), thread: thread.clone(), asker: asker.clone(), line: Some(message_id.clone()), state: task.status.state, note, reply: None, reply_line: None, reply_from: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 };
     let view = view_of(&task.id, &t);
     let ended = t.state.ended();
     app.peers.with(|st| st.outbound.insert(task.id.clone(), t));
@@ -561,7 +572,7 @@ fn hold(app: &Arc<App>, g: Going, offered: Vec<airband_core::peer::files::PeerFi
     let (writer, reader) = g.ends();
     let party = |e: &PeerEnd| airband_core::radio::PeerParty { computer: e.computer.clone(), agent: e.agent.clone() };
     let destination = airband_core::peer::files::Destination { pair: g.toward.pair(), to: g.to.clone() };
-    let t = Outbound { pair: g.toward.pair(), to: g.to.clone(), to_id: g.to_id.clone(), thread: g.thread.clone(), asker: g.asker.clone(), line: None, state: TaskState::Submitted, note: Note { hop: g.hop, waiting: Some(Waiting::Approval), ..Note::default() }, reply: None, reply_line: None, reply_from: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 };
+    let t = Outbound { send_now: g.send_now, pair: g.toward.pair(), to: g.to.clone(), to_id: g.to_id.clone(), thread: g.thread.clone(), asker: g.asker.clone(), line: None, state: TaskState::Submitted, note: Note { hop: g.hop, waiting: Some(Waiting::Approval), ..Note::default() }, reply: None, reply_line: None, reply_from: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 };
     let view = view_of(&id, &t);
     app.peers.with(|st| st.outbound.insert(id.clone(), t));
     let fingerprint = airband_core::peer::files::fingerprint(offered.iter().map(|f| f.sha256.as_str()));
@@ -651,7 +662,7 @@ async fn where_to(app: &Arc<App>, cfg: &config::Config, station: &str, asker: &s
         (true, _) if ask.start => Ok((Toward::Here, address(station, ask.to.agent.trim().to_string()), None)),
         // agents here are reached here
         (true, []) if !anywhere => {
-            let (found, others) = here_called(&app.read(), &agent, asker);
+            let (found, others) = here_called(&app.read(), &agent, asker, ask.send_now);
             match found.as_slice() {
                 [(id, one)] => Ok((Toward::Here, address(station, one.clone()), Some(id.clone()))),
                 [] => Err((Refused::NoSuchAgent { names: others.into_iter().map(|a| address(station, a).to_string()).collect() }, true)),
@@ -663,15 +674,18 @@ async fn where_to(app: &Arc<App>, cfg: &config::Config, station: &str, asker: &s
             let mut found: Vec<(Toward, Address, Option<String>)> = Vec::new();
             let mut everyone: Vec<String> = Vec::new();
             if here {
-                let (here_found, others) = here_called(&app.read(), &agent, asker);
+                let (here_found, others) = here_called(&app.read(), &agent, asker, ask.send_now);
                 found.extend(here_found.into_iter().map(|(id, a)| (Toward::Here, address(station, a), Some(id))));
                 everyone.extend(others.into_iter().map(|a| address(station, a).to_string()));
             }
             for p in peers {
                 let Some(mut cards) = cards_of(app, p).await else { continue };
                 let origin = family(&app.read(), asker);
-                cards.retain(|c| remote_allowed(app, &origin, &p.name, c.family.as_ref()));
+                cards.retain(|c| ask.send_now || remote_allowed(app, &origin, &p.name, c.family.as_ref()));
                 let (there, all) = called(&cards, &agent);
+                if ask.send_now && there.iter().any(|(id, _)| cards.iter().any(|c| c.agent == *id && c.can_interrupt.is_none())) {
+                    return Err((Refused::OtherVersion, false));
+                }
                 found.extend(there.into_iter().map(|(id, a)| (Toward::Peer(p.clone()), address(&p.name, a), Some(id))));
                 everyone.extend(all.into_iter().map(|a| address(&p.name, a).to_string()));
             }
@@ -686,8 +700,8 @@ async fn where_to(app: &Arc<App>, cfg: &config::Config, station: &str, asker: &s
 
 /// The agents here that `named` (lowercase) finds, but the one asking: the agent defined in memory of that name,
 /// else by callsign: those it names, or else those of the team it names (by their callsigns or the team's name). And every agent here but the one asking.
-fn here_called(inner: &Inner, named: &str, asker: &str) -> (Vec<(String, String)>, Vec<String>) {
-    let others: Vec<&Session> = inner.sessions.iter().filter(|s| s.agent.id != asker && inner.may_message(asker, &s.agent.id)).collect();
+fn here_called(inner: &Inner, named: &str, asker: &str, send_now: bool) -> (Vec<(String, String)>, Vec<String>) {
+    let others: Vec<&Session> = inner.sessions.iter().filter(|s| s.agent.id != asker && (send_now || inner.may_message(asker, &s.agent.id))).collect();
     let all = others.iter().map(|s| s.callsign.text()).collect();
     let found = |s: &&Session| (s.agent.id.clone(), s.callsign.text());
     // an agent defined in memory, by its name there: the session it runs in, whatever that is called
@@ -775,9 +789,9 @@ pub(super) async fn follow(app: &Arc<App>, id: &str) {
             Ok(a2a::StreamResponse::Task(task)) => {
                 pause = FIRST_PAUSE;
                 if let Some(reply) = &task.status.message {
-                    let recipient = app.peers.look(|st| st.outbound.get(id).map(|t| (t.asker.clone(), t.to_id.clone())));
-                    let Some((asker, expected)) = recipient else { return };
-                    if !may_receive_reply(app, &pair, &asker, expected.as_deref(), reply).await {
+                    let recipient = app.peers.look(|st| st.outbound.get(id).map(|t| (t.asker.clone(), t.to_id.clone(), t.send_now)));
+                    let Some((asker, expected, send_now)) = recipient else { return };
+                    if !may_receive_reply(app, &pair, &asker, expected.as_deref(), send_now, reply).await {
                         app.peers.with(|st| {
                             let rev = st.next_rev();
                             if let Some(t) = st.outbound.get_mut(id) {
@@ -814,9 +828,11 @@ pub(super) async fn follow(app: &Arc<App>, id: &str) {
 
 /// An older responder supplied no session identity. Only ordinary sessions can
 /// receive such replies. New replies identify both endpoints of the original task.
-pub(super) async fn may_receive_reply(app: &App, pair: &str, asker: &str, expected: Option<&str>, reply: &a2a::Message) -> bool {
+pub(super) async fn may_receive_reply(app: &App, pair: &str, asker: &str, expected: Option<&str>, send_now: bool, reply: &a2a::Message) -> bool {
     let Some(from) = reply.said_by::<Teammate>(peer::TEAMMATE) else { return !app.read().is_worker(asker) };
-    from.to_id.as_deref() == Some(asker) && expected.is_none_or(|e| e == from.agent) && inbound::allowed(app, pair, &from, Some(asker)).await
+    if from.send_now || from.to_id.as_deref() != Some(asker) || expected.is_some_and(|e| e != from.agent) { return false }
+    // An answer to a pinned request may come from outside the usual reporting tree.
+    (send_now && expected.is_some() && app.read().find(asker).is_some_and(|s| s.can_interrupt)) || inbound::allowed(app, pair, &from, Some(asker)).await
 }
 
 /// The task as the other computer now has it. Whether it has ended.
@@ -874,8 +890,8 @@ pub(super) async fn finish(app: &Arc<App>, id: &str) {
         }
     };
     let line = reply_line.unwrap_or_else(|| format!("peer-{id}"));
-    let reply_from = app.peers.look(|st| st.outbound.get(id).and_then(|t| t.reply_from.clone()).map(|from| (pair, from)));
-    if hand(app, Pending { agent: asker, words, line, turn, task: None, reply_from }) {
+    let (reply_from, reply_to_interrupt) = app.peers.look(|st| st.outbound.get(id).map(|t| (t.reply_from.clone().map(|from| (pair, from)), t.send_now))).unwrap_or_default();
+    if hand(app, Pending { agent: asker, words, line, turn, task: None, reply_from, reply_to_interrupt }) {
         app.peers.with(|st| {
             if let Some(t) = st.outbound.get_mut(id) {
                 t.back = true;
@@ -954,7 +970,8 @@ pub(in crate::tower) async fn list(app: &App, asking: Option<&Sender>) -> PeersL
     if cfg.peers_on {
         let inner = app.read();
         let asker = asking.and_then(|s| sender(&inner, s)).map(|(id, _, _)| id);
-        let agents = inner.sessions.iter().filter(|s| asker.as_deref() != Some(s.agent.id.as_str()) && asker.as_deref().is_none_or(|a| inner.may_message(a, &s.agent.id))).map(|s| peer::Card {
+        let agents = inner.sessions.iter().filter(|s| asker.as_deref() != Some(s.agent.id.as_str()) && asker.as_deref().is_none_or(|a| inner.find(a).is_some_and(|s| s.can_interrupt) || inner.may_message(a, &s.agent.id))).map(|s| peer::Card {
+            can_interrupt: Some(s.can_interrupt),
             family: Some(family(&inner, &s.agent.id)),
             agent: s.agent.id.clone(),
             callsign: s.callsign.text(),
@@ -969,7 +986,11 @@ pub(in crate::tower) async fn list(app: &App, asking: Option<&Sender>) -> PeersL
         teams.dedup();
         computers.push(Computer { name: config::station(&cfg), here: true, agents: Some(agents), tools, teams });
     }
-    let origin = asking.and_then(|s| sender(&app.read(), s)).map(|(id, _, _)| family(&app.read(), &id));
+    let origin = asking.and_then(|s| {
+        let inner = app.read();
+        let (id, _, _) = sender(&inner, s)?;
+        (!inner.find(&id)?.can_interrupt).then(|| family(&inner, &id))
+    });
     for p in &cfg.peers {
         let (agents, tools, teams) = if cfg.peers_on {
             match cards_doc_of(app, p).await {
@@ -1004,7 +1025,7 @@ pub(in crate::tower) async fn manage(app: &Arc<App>, ask: peer::local::Manage) -
     }
     let station = config::station(&cfg);
     let origin = family(&app.read(), &asker_id);
-    let from = Teammate { family: Some(origin.clone()), to_id: None, computer: station.clone(), agent: asker_id.clone(), callsign, hop: 1, to: Some(target.to_string()), start: false, start_as: None };
+    let from = Teammate { send_now: false, family: Some(origin.clone()), to_id: None, computer: station.clone(), agent: asker_id.clone(), callsign, hop: 1, to: Some(target.to_string()), start: false, start_as: None };
     let (toward, agent_ref) = if !ask.to.anywhere_at_all() {
         let computer = ask.to.computer.trim();
         if computer.eq_ignore_ascii_case(&station) {
@@ -1028,7 +1049,7 @@ pub(in crate::tower) async fn manage(app: &Arc<App>, ask: peer::local::Manage) -
                     found.push((Toward::Here, s.agent.id.clone(), format!("{station}/{}", s.callsign.text())));
                 }
             } else {
-                let (here, _) = here_called(&inner, &lower, &asker_id);
+                let (here, _) = here_called(&inner, &lower, &asker_id, false);
                 for (id, name) in here {
                     found.push((Toward::Here, id, format!("{station}/{name}")));
                 }

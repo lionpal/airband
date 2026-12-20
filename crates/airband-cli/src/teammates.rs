@@ -72,8 +72,8 @@ pub(crate) fn read<A>(said: Result<Said<A>, airband_io::http::Error>) -> Result<
 }
 
 /// A send: answered at once with the task.
-pub(crate) fn send_message(cfg: &Config, to: Address, text: String, thread: Option<String>) -> Result<local::TaskView, String> {
-    send_with(cfg, local::Send { from: sender(), to, text, thread, start: false, start_as: None, files: Vec::new(), reason: None, secret: false })
+pub(crate) fn send_message(cfg: &Config, to: Address, text: String, thread: Option<String>, send_now: bool) -> Result<local::TaskView, String> {
+    send_with(cfg, local::Send { send_now, from: sender(), to, text, thread, start: false, start_as: None, files: Vec::new(), reason: None, secret: false })
 }
 
 /// The same, as it is asked: with files, and a reason for one from where his secrets live. The tower copies the
@@ -96,7 +96,7 @@ pub(crate) fn start_agent(cfg: &Config, to: Address, text: String, start_as: Opt
     start_agent_as(cfg, sender(), to, text, start_as)
 }
 pub(crate) fn start_agent_as(cfg: &Config, from: local::Sender, to: Address, text: String, start_as: Option<peer::StartOptions>) -> Result<local::TaskView, String> {
-    let ask = local::Send { from, to, text, thread: None, start: true, start_as, files: Vec::new(), reason: None, secret: false };
+    let ask = local::Send { send_now: false, from, to, text, thread: None, start: true, start_as, files: Vec::new(), reason: None, secret: false };
     read(tower(cfg, ASK_WITHIN).call::<at::Send>(None, &Default::default(), Some(&ask)))
 }
 
@@ -204,6 +204,7 @@ fn refused_words(r: &Refused) -> String {
         Refused::Unreachable => "the other computer could not be reached".into(),
         Refused::OtherVersion => "the other computer's airband does not speak this".into(),
         Refused::NotStarted => "the user did not start an agent there".into(),
+        Refused::CannotInterrupt => "Send Now is off for this agent. The user can turn on Can interrupt other agents in its agent menu.".into(),
         Refused::TurnedAway => "the agent's tool turned it away".into(),
         Refused::File { file, why: NotShared::TooLarge } => format!("{file} is larger than the {} MB one file may be", airband_core::peer::files::FILE_MOST / (1024 * 1024)),
         Refused::File { file, why: NotShared::TooMany } => format!("{file} is past the {} files a message carries", airband_core::agent::SHARE_MOST),
@@ -242,10 +243,13 @@ fn print_task(t: &local::TaskView, json: bool) {
     }
 }
 
-/// `airband send <computer>/<agent> "..." [--thread <id>] [--wait] [--json]`, `airband send --start
+/// `airband send <computer>/<agent> "..." [--thread <id>] [--send-now] [--wait] [--json]`, `airband send --start
 /// [<computer>/]<team> "..." [--tool <tool>] [--model <model>] [--effort <effort>] [--name <name>]`, or `airband send --wait <task>`.
 pub(crate) fn send(cfg: &Config, args: &[String]) -> Result<(), String> {
-    let w = crate::words("send", args, &["--thread", "--tool", "--model", "--effort", "--name"], &["--wait", "--json", "--start"])?;
+    let w = crate::words("send", args, &["--thread", "--tool", "--model", "--effort", "--name"], &["--wait", "--json", "--start", "--send-now"])?;
+    if w.is_on("send-now") && (w.is_on("start") || w.rest.len() != 2) {
+        return Err("--send-now needs an existing agent and a message".into());
+    }
     let json = w.is_on("json");
     let opts = peer::StartOptions {
         tool: w.flag("tool").map(String::from),
@@ -268,7 +272,7 @@ pub(crate) fn send(cfg: &Config, args: &[String]) -> Result<(), String> {
         }
         [to, text] => {
             let to = Address::parse(to).ok_or("name the agent as <computer>/<agent>, as airband peers lists them")?;
-            let t = send_message(cfg, to, text.clone(), w.flag("thread").map(String::from))?;
+            let t = send_message(cfg, to, text.clone(), w.flag("thread").map(String::from), w.is_on("send-now"))?;
             if w.is_on("wait") && !t.state.ended() { wait_for(cfg, &t.id)? } else { t }
         }
         _ => return Err("airband send <computer>/<agent> \"...\" [--wait], airband send --start [<computer>/]<team> \"...\" [--tool <tool>] [--model <model>] [--name <name>], or airband send --wait <task>".into()),

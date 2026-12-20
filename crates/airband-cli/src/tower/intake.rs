@@ -385,6 +385,7 @@ fn on_event_with_fragment(app: &Arc<App>, mut ev: AgentEvent, fragment: Option<S
             }
             // Release held agents only after settling the previous owner of the turn.
             s.waiting = s.agent.deliver != Some(Deliver::Held);
+            s.turn_ends += 1;
             s.interrupting = false;
             s.doing = None;
             let update = s.commentary.take();
@@ -457,6 +458,7 @@ fn on_event_with_fragment(app: &Arc<App>, mut ev: AgentEvent, fragment: Option<S
             let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
             // Release held agents only after settling the previous owner of the turn.
             s.waiting = s.agent.deliver != Some(Deliver::Held);
+            s.turn_ends += 1;
             s.interrupting = false;
             s.doing = None;
             s.commentary = None;

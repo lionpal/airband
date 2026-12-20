@@ -126,6 +126,19 @@ fn of_agent(app: &Arc<App>, agent: &str) -> Result<Of, String> {
     Ok(Of { harness: s.agent.harness.clone(), held, takes_over, launcher, model: s.model.clone(), effort: s.effort.clone(), watched: s.agent.clone(), started })
 }
 
+/// Owned by the tower, independent of the tool's own permissions and defaults.
+const INTERRUPT: &str = "airband.send_now";
+
+fn interrupt_setting(enabled: bool) -> Setting {
+    let choices = [("off", "Off"), ("on", "On")].map(|(id, name)| SettingChoice { id: id.into(), name: name.into(), widest: false });
+    let current = &choices[usize::from(enabled)];
+    Setting {
+        id: INTERRUPT.into(), name: "Can interrupt other agents".into(),
+        role: airband_core::settings::Role::Access, changes: Changes::Live,
+        now: Some(current.id.clone()), shown: Some(current.name.clone()), choices: choices.into(),
+    }
+}
+
 /// An agent's settings now. Reads only: it changes nothing.
 pub(super) async fn of(app: &Arc<App>, agent: &str) -> Result<AgentSettings, String> {
     let of = of_agent(app, agent)?;
@@ -164,6 +177,7 @@ pub(super) async fn of(app: &Arc<App>, agent: &str) -> Result<AgentSettings, Str
             *setting = native;
         }
     }
+    settings.push(interrupt_setting(app.read().find(agent).is_some_and(|s| s.can_interrupt)));
     Ok(AgentSettings { restarts: held::restartable(&app.read(), &app.cfg(), agent).is_some(), history: of.held, agent: agent.into(), settings })
 }
 
@@ -198,7 +212,20 @@ fn checked<'a>(now: &'a AgentSettings, rows: &'a [RowSetting], ask: &SetSetting)
 /// with its settings as they now are.
 pub(super) async fn set(app: &Arc<App>, ask: SetSetting) -> Result<AgentSettings, Refused> {
     let agent = ask.agent.to_string();
-    let now = of(app, &agent).await.map_err(Refused::Told)?;
+    let mut now = of(app, &agent).await.map_err(Refused::Told)?;
+    if ask.setting == INTERRUPT {
+        checked(&now, &[], &ask)?;
+        let enabled = ask.value == "on";
+        let mut inner = app.change();
+        let s = inner.session(&agent).ok_or_else(|| Refused::Told(Say::NotRunning.said()))?;
+        s.can_interrupt = enabled;
+        s.settings_rev.next();
+        inner.tell();
+        if let Some(setting) = now.settings.iter_mut().find(|s| s.id == INTERRUPT) {
+            *setting = interrupt_setting(enabled);
+        }
+        return Ok(now);
+    }
     let of = of_agent(app, &agent).map_err(Refused::Told)?;
     let rows = declared(&of.harness, of.launcher.as_ref());
     let setting = checked(&now, &rows, &ask)?;
