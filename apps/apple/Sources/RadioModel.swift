@@ -27,7 +27,7 @@ import AppKit
     /// What the screen shows, as the desk last gave it, for the room or agent he is looking at.
     /// He asked for his accounts on one computer, from a line whose failure is the account's: Settings opens there.
     @Published var accountsAsked: AccountsAsk?
-    @Published var view = DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, noAgents: false, near: false, unreachable: .reached, feed: [], rooms: [], pinned: [], listed: [], unread: 0, waitingOnYou: [:], badge: nil, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], held: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: nil, stopping: nil, agentMenu: nil, teamMenu: nil, archived: [], hidden: [], links: [], workers: [], behind: [], poking: nil, agentsOpen: false, whole: [:], videos: [:], files: [:], working: [], live: [], newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", update: [], noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: "", pasted: nil, paste: false, hint: nil, sendTo: nil, intoBox: nil, intoBoxWaiting: false), micReadying: nil, micOpens: true, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil, thread: nil, builder: nil)
+    let view = Screen(DeskView(mic: .shut, calling: false, banners: [], latest: nil, paired: false, demo: false, online: false, connecting: false, noAgents: false, near: false, unreachable: .reached, feed: [], rooms: [], pinned: [], listed: [], unread: 0, waitingOnYou: [:], badge: nil, severalComputers: false, unreadElsewhere: 0, poked: [], quick: [], sending: [], takes: [], stations: [], colours: [:], mainComputer: nil, chooseMain: false, uploads: [], held: [], asking: nil, intents: [], commands: nil, mentions: nil, focus: DeskFocus(room: nil, agent: nil), opening: nil, stoppable: nil, stopping: nil, agentMenu: nil, teamMenu: nil, archived: [], hidden: [], links: [], workers: [], behind: [], poking: nil, agentsOpen: false, whole: [:], videos: [:], files: [:], working: [], live: [], newAgent: NewAgentDefaults(computer: nil, tool: nil), tools: [], cannotReach: "", update: [], noWayIn: nil, composer: DeskComposer(picked: nil, agent: nil, to: nil, placeholder: "", line: nil, showsTo: false, commandsTitle: "", pasted: nil, paste: false, hint: nil, sendTo: nil, intoBox: nil, intoBoxWaiting: false), micReadying: nil, micOpens: true, settings: nil, tile: DeskTile(written: 0, shown: 0), context: nil, reach: nil, thread: nil, builder: nil))
     /// A project: show just its agents, and keep what he says among them. The desk keeps it ([`look`]).
     var room: String? { view.focus.room }
     /// An agent, by id: show just that agent.
@@ -445,6 +445,23 @@ import AppKit
     /// finger. A pull lasts a moment; nothing is lost, only shown when it ends.
     private var pulled = false
     private var scrolling = false
+    /// A scroll has just stopped: what his computers changed waits a moment longer (`still`), counted so a new
+    /// scroll starts the wait again. What he does himself is drawn at once all the same.
+    private var settling = false
+    private var settles = 0
+    /// What his computers change is not drawn now: he scrolls or pulls, a scroll has just stopped, or the list of
+    /// agents is sliding.
+    private var blocked: Bool { holding || settling || drawerSliding != 0 }
+    /// Askings of the core for the screens, counted; the one last drawn; and one answered while he scrolled, kept
+    /// for when he is done.
+    private var askings = 0
+    private var drawn = 0
+    private var kept: (Int, DeskChange)?
+    /// One asking for what his computers changed is under way, or waits its turn; more changed since it began.
+    private var asking = false
+    private var waitingTurn = false
+    private var again = false
+    private var askedAt = Date.distantPast
     private var keptBack = false
     private var drawerPulled = false
     private var drawerSliding = 0
@@ -476,11 +493,11 @@ import AppKit
     }
     /// His computers say something changed: drawn now, or kept for the end of what is moving on screen.
     func changedElsewhere() {
-        if drawerSliding != 0 {
+        if blocked {
             keptBack = true
             return
         }
-        refresh()
+        updateLater()
     }
     func holdForPull(_ on: Bool) {
         #if DEBUG
@@ -495,9 +512,26 @@ import AppKit
         #if DEBUG
         if Dev.flag("devNoHold") { return }
         #endif
-        guard scrolling != on else { return }
+        guard scrolling != on else {
+            // a new scroll within the moment after the last: the wait for stillness is over, he scrolls again
+            if on { settling = false }
+            return
+        }
         scrolling = on
-        flushHeld()
+        if on {
+            settling = false
+            return
+        }
+        // It stopped. What was kept back is drawn once the chat has been still for a moment: drawn at once, it
+        // was under way just as he swiped again, and that swipe moved late.
+        settling = true
+        settles += 1
+        let mine = settles
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.still) { [weak self] in
+            guard let self, self.settling, self.settles == mine else { return }
+            self.settling = false
+            self.flushHeld()
+        }
     }
     /// A local send gets one update even during a scroll. Background updates stay on hold.
     func flushHeld(afterSend: Bool = false) {
@@ -521,6 +555,33 @@ import AppKit
         updateDesk()
     }
 
+    // MARK: What the screens show, asked of the core
+    //
+    // Two ways. What he does himself (a tap, a send, a chat opened) is asked for and drawn at once, on the main
+    // thread (`updateDesk`). What his computers say changed is asked for off the main thread, one asking at a
+    // time and a fifth of a second apart at most, and only its answer is brought back to be drawn
+    // (`updateLater`): with many agents at work that is several changes a second, and worked out on the main
+    // thread each of them stood in front of his finger. Neither is drawn while he scrolls or pulls, nor for a
+    // moment after a scroll stops, so the next swipe is not met by everything the last one kept back.
+
+    /// Every asking of the core for the screens, in order: one at a time, whichever thread asks.
+    private nonisolated static let deskQueue = DispatchQueue(label: "dev.airband.desk", qos: .userInitiated)
+    /// How far apart two askings for what his computers changed are, at least.
+    private static let apart: TimeInterval = 0.2
+    /// How long the chat must be still after a scroll before what was kept back is drawn.
+    private static let still: TimeInterval = 0.45
+
+    /// What the screens show now, as the core says: nothing in it when nothing changed since it last said.
+    private nonisolated static func asked(_ desk: Desk) -> DeskChange {
+        deskQueue.sync {
+            // what the screen shows is in front of him: read, before it is drawn
+            desk.shown()
+            // the core says whether anything on the screens changed: only then are they drawn again, and the
+            // chat is not laid out for nothing
+            return desk.update()
+        }
+    }
+
     private func updateDesk() {
         #if os(iOS)
         // A desk update can hold the widget folder's lock while it saves. Give it time to release
@@ -530,11 +591,82 @@ import AppKit
         guard task != .invalid else { return }
         defer { application.endBackgroundTask(task) }
         #endif
-        // what the screen shows is in front of him: read, before it is drawn
-        desk.shown()
-        // the core says whether anything on the screens changed: only then are they drawn again, and the chat is
-        // not laid out for nothing
-        let change = desk.update()
+        askings += 1
+        let mine = askings
+        let change = Self.asked(desk)
+        if change.view != nil {
+            // newer than anything asked for before it, drawn or kept
+            drawn = mine
+            kept = nil
+            draw(change)
+        } else if let older = kept, older.0 > drawn {
+            // nothing changed since what was kept back while he scrolled: that is the newest there is
+            drawn = older.0
+            kept = nil
+            draw(older.1)
+        } else {
+            draw(change)
+        }
+    }
+
+    /// What his computers changed, asked for off the main thread and drawn when it comes: one asking at a time,
+    /// the next not sooner than `apart` after the last began. Changes that come meanwhile are one more asking.
+    private func updateLater() {
+        if asking || waitingTurn {
+            again = true
+            return
+        }
+        let since = Date().timeIntervalSince(askedAt)
+        if since < Self.apart {
+            waitingTurn = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + (Self.apart - since)) { [weak self] in
+                guard let self else { return }
+                (self.waitingTurn, self.again) = (false, false)
+                if self.blocked { self.keptBack = true } else { self.updateLater() }
+            }
+            return
+        }
+        #if os(iOS)
+        let application = UIApplication.shared
+        let task = application.beginBackgroundTask(withName: "Update shared radio state", expirationHandler: nil)
+        guard task != .invalid else { return }
+        #endif
+        (asking, askedAt) = (true, Date())
+        askings += 1
+        let mine = askings
+        let core: Desk = self.desk
+        DispatchQueue.global(qos: .userInitiated).async {
+            let change = Self.asked(core)
+            DispatchQueue.main.async { [weak self] in
+                #if os(iOS)
+                application.endBackgroundTask(task)
+                #endif
+                guard let self else { return }
+                self.asking = false
+                if change.view != nil, mine > self.drawn {
+                    if self.blocked {
+                        // he began to scroll while it was worked out: kept, and drawn when he is done
+                        self.kept = (mine, change)
+                        self.keptBack = true
+                    } else {
+                        self.drawn = mine
+                        self.kept = nil
+                        self.draw(change)
+                    }
+                } else if change.view == nil, !self.blocked {
+                    // the screens are the same; what is beside them (a device being added, the banners) is looked at
+                    self.draw(change)
+                }
+                if self.again {
+                    self.again = false
+                    if self.blocked { self.keptBack = true } else { self.updateLater() }
+                }
+            }
+        }
+    }
+
+    /// Draw what the core said the screens show, when it said they changed, and look at what is beside them.
+    private func draw(_ change: DeskChange) {
         if let now = change.view {
             if Timings.on, let newest = now.feed.last?.id, newest != view.feed.last?.id { Timings.mark("newest \(newest)") }
             // the desk wrote the tile's file again: it is given its protection; what it shows changed: drawn again
@@ -613,7 +745,8 @@ import AppKit
             }
             #endif
             for room in now.rooms { for m in room.members { teamSeen[m.id] = room.id } }
-            view = now
+            // only the screens that read a part of it that changed are told (Screen.swift)
+            view.put(now)
             #if os(macOS)
             // what the phone is told by its notifications and its icon, a Mac says itself (Mac/Notices.swift)
             syncNotices()

@@ -94,6 +94,10 @@ struct FeedView: View {
     private var noMessages: Bool { model.view.feed.isEmpty && model.view.sending.isEmpty && model.view.takes.isEmpty }
     private var emptyNow: Bool { noAgents || (model.only == nil && noMessages) }
     @State var toEnd = 0
+    #if os(iOS)
+    /// The way to move the chat's list (ChatList.swift).
+    @State var pilot = ChatPilot()
+    #endif
     /// The messages on screen now, by id: what is not among them is scrolled away. Watched by the bubble alone, so
     /// the chat is not drawn again each time a line scrolls in or out.
     @State private var onScreen = OnScreen()
@@ -566,10 +570,90 @@ struct FeedView: View {
         DispatchQueue.main.async { look(0) }
     }
 
+    #if os(iOS)
+    /// The chat, as a list of UIKit's (ChatList.swift): it holds its own place, so nothing here brings it back.
+    var feed: some View {
+        ChatRows(ticker: ticker, chat: chosen, opened: model.chosenWhole, showWhole: model.showWhole, atTop: model.only != nil && noMessages, pilot: pilot,
+            openLive: { showLive(true) },
+            ended: { following, shown in
+                scroll.endShown = shown
+                if atEnd != following { atEnd = following }
+            },
+            byHand: { on in
+                scroll.byHand = on
+                scroll.scrolling = on
+                model.holdForScroll(on)
+            },
+            seen: { ids in if onScreen.ids != ids { onScreen.ids = ids } })
+            .equatable()
+            // while he reads back, the core keeps the chat's first line its first line: nothing leaves the top
+            .onChange(of: atEnd) { _, end in model.desk.readingBack(from: end ? nil : model.view.feed.last?.id) }
+            .onChange(of: chosen) { _, _ in
+                scroll.byHand = false
+                atEnd = true
+                model.desk.readingBack(from: nil)
+            }
+            // He opened a line whole: he reads it from its top, so the chat stays where it is as the line grows
+            // (Latest takes him back to the end).
+            .onChange(of: model.chosenWhole) { was, now in
+                guard now.contains(where: { $0.value && was[$0.key] != true }) else { return }
+                pilot.stay()
+            }
+            .onDisappear { model.holdForScroll(false) }
+            // questions and requests for leave still waiting on him, scrolled away: a bubble under the teams says
+            // how many, and each tap brings the nearest of them into view
+            .overlay(alignment: .top) {
+                NeedsYouAway(onScreen: onScreen) { id in pilot.show(id, top: false, animated: true) }
+            }
+            // The left edge is the swipe's (back from a chat, the drawer from everyone's): a touch that starts there
+            // never reaches the line under it.
+            .overlay(alignment: .leading) {
+                if awayFromAll || (!wide && !model.view.agentsOpen) {
+                    Color.clear.frame(width: Drawer.edge).contentShape(Rectangle()).accessibilityHidden(true)
+                }
+            }
+            // The same recognizer owns the edge through release on both sides of the transition.
+            .gesture(EdgePan(enabled: awayFromAll || (!wide && !model.view.agentsOpen),
+                changed: { distance in
+                    if awayFromAll {
+                        if !back.finishing { backDrag = min(chatWidth, distance) }
+                    } else {
+                        drawerDrag = distance
+                    }
+                },
+                ended: { settleEdgeSwipe(flung: $0, cancelled: $1) }))
+            // opened from a notification: once the chat has it, that message is brought into view
+            .onChange(of: model.view.opening) { _, opening in
+                guard let opening, opening.state == .here else { return }
+                pilot.show(opening.message, top: false, animated: true)
+            }
+            // what he says himself takes him to the end, wherever he was
+            .onChange(of: model.view.latest?.message) { _, now in
+                guard now != nil, model.view.latest?.sending == true else { return }
+                pilot.toEnd(animated: true)
+            }
+            .onChange(of: model.view.takes.count) { was, now in if now > was { pilot.toEnd(animated: true) } }
+            .onChange(of: toEnd) { _, _ in pilot.toEnd(animated: true) }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardVisible = true }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in keyboardVisible = false }
+            #if DEBUG
+            // development only: `-airband.devBehind 1` scrolls back a little, for a screenshot of the chat under the buttons
+            .task {
+                guard Dev.flag("devBehind") else { return }
+                try? await Task.sleep(for: .seconds(max(4, Dev.number("devBehindAfter"))))
+                if let m = model.view.feed.dropLast(5).last { pilot.show(m.id, top: false, animated: false) }
+            }
+            #endif
+    }
+    #else
     var feed: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                // Virtualized with LazyVStack below so only visible rows (plus a small buffer) are laid out.
+                // Every line of the chat is laid out, not only the ones on screen (a plain stack, not a lazy one).
+                // A lazy stack guesses the height of the lines it has not drawn, and each guess put right moved
+                // what he was reading or left him in empty space past the end when a line came or grew. The
+                // chat is a hundred lines at most, and a line is drawn again only when it changed (`.equatable`,
+                // and Screen.swift tells this list only when the chat's own part of the screens changed).
                 FeedRows(ticker: ticker, chat: chosen, opened: model.chosenWhole, showWhole: model.showWhole, openLive: { showLive(true) }).equatable().scrollTargetLayout().readable()
             }
             // it opens at the latest, every time he comes to it: where he had scrolled back to is not kept. Giving a
@@ -738,6 +822,7 @@ struct FeedView: View {
             #endif
         }
     }
+    #endif
 
 }
 
@@ -788,7 +873,8 @@ private struct DrawerStage<Menu: View>: View {
     let pull: DrawerPull
     let open: Bool
     let close: () -> Void
-    @ViewBuilder let menu: Menu
+    /// The list, told whether any of it shows.
+    @ViewBuilder let menu: (Bool) -> Menu
 
     var body: some View {
         let drag = pull.drag
@@ -800,11 +886,15 @@ private struct DrawerStage<Menu: View>: View {
                 if shown > 0 {
                     Color.black.opacity(0.4 * shown / width).ignoresSafeArea()
                         .onTapGesture(perform: close)
-                    menu
-                        .frame(width: width).background(Palette.card.ignoresSafeArea())
-                        .offset(x: shown - width)
-                        .transition(.move(edge: .leading))
                 }
+                // The list stays made while it is closed, off the screen's edge, and is not made again each time
+                // it opens: with many agents, making every row at the start of the swipe held the swipe up. Closed,
+                // it is not drawn again as his computers change (`AgentsMenu.live`), not seen and not touched.
+                menu(shown > 0)
+                    .frame(width: width).background(Palette.card.ignoresSafeArea())
+                    .offset(x: shown - width)
+                    .opacity(shown > 0 ? 1 : 0)
+                    .accessibilityHidden(shown <= 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             // The drawer follows the opening finger. Its rows and backdrop take the next touch.
@@ -872,8 +962,8 @@ private struct EdgePan: UIGestureRecognizerRepresentable {
 extension FeedView {
     /// The list of agents, over the chat, from the left, as far open as it is.
     var drawer: some View {
-        DrawerStage(pull: drawerPull, open: model.view.agentsOpen, close: { withAnimation(.snappy(duration: 0.25)) { model.showAgents(false) } }) {
-            AgentsMenu(place: menuPlace, openSetup: { model.showAgents(false); showSetup = true }).environmentObject(model)
+        DrawerStage(pull: drawerPull, open: model.view.agentsOpen, close: { withAnimation(.snappy(duration: 0.25)) { model.showAgents(false) } }) { live in
+            AgentsMenu(place: menuPlace, openSetup: { model.showAgents(false); showSetup = true }, live: live).environmentObject(model)
                 // a swipe left on it closes it, under his finger. Measured on the screen: the list itself moves
                 // with the finger, and a swipe measured on the list would chase its own move
                 .simultaneousGesture(DragGesture(minimumDistance: 16, coordinateSpace: .global).updating($drawerSwiping) { d, on, _ in
@@ -1151,6 +1241,123 @@ struct ChatRoom: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
+#if os(iOS)
+/// Everything in the chat, top to bottom, as the rows of its list (ChatList.swift): the same lines `FeedRows`
+/// draws in a stack on a Mac. Each row says what it is drawn from, and the list draws again only the rows where
+/// that changed.
+private struct ChatRows: View, Equatable {
+    nonisolated static func == (a: ChatRows, b: ChatRows) -> Bool {
+        a.ticker === b.ticker && a.chat == b.chat && a.opened == b.opened && a.showWhole == b.showWhole && a.atTop == b.atTop && a.pilot === b.pilot
+    }
+    @EnvironmentObject var model: RadioModel
+    let ticker: Ticker
+    let chat: String
+    let opened: [String: Bool]
+    let showWhole: Bool
+    let atTop: Bool
+    let pilot: ChatPilot
+    let openLive: () -> Void
+    let ended: (Bool, Bool) -> Void
+    let byHand: (Bool) -> Void
+    let seen: (Set<String>) -> Void
+
+    /// How close in time two of his messages are for the second to go under the first, in milliseconds.
+    private static let together: UInt64 = 10 * 60 * 1000
+
+    var body: some View {
+        ChatList(chat: chat, items: items, atTop: atTop, pilot: pilot, ended: ended, byHand: byHand, seen: seen)
+    }
+
+    /// A row: its view at the chat's width, with the room above it, and the model its lines read.
+    private func row<V: View>(_ id: String, _ from: [AnyHashable], above: CGFloat, below: CGFloat = 0, @ViewBuilder _ view: () -> V) -> ChatItem {
+        ChatItem(id: id, from: from + [AnyHashable(above)], view: AnyView(
+            view().frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, above).padding(.bottom, below).padding(.horizontal, 8)
+                .readable()
+                .environmentObject(model)))
+    }
+
+    private var items: [ChatItem] {
+        let feed = model.view.feed
+        var following = Set<String>()
+        for (before, m) in zip(feed, feed.dropFirst()) where before.his && m.his && !m.to.isEmpty && m.to == before.to && m.at >= before.at && m.at - before.at < Self.together {
+            following.insert(m.id)
+        }
+        let lookIndex = RowLookIndex(model)
+        let latest = model.view.latest
+        let pickedId = model.picked
+        let whole = model.view.whole
+        let opening = model.view.opening
+        var rows: [ChatItem] = []
+        rows.reserveCapacity(feed.count + 4)
+        // the room above a row: as between the lines of a stack, less above the very first
+        func above() -> CGFloat { rows.isEmpty ? 6 : 14 }
+        // an agent's chat opens on its card: who it is, what it does, how it is doing
+        if let only = model.only, let shown = model.card(of: only), !shown.card.name.isEmpty {
+            rows.append(row("card", [AnyHashable(shown.card), AnyHashable(shown.colour), AnyHashable(shown.state)], above: above(), below: 4) {
+                AgentIDCard(card: shown.card, colour: shown.colour, state: AgentIDCard.state(shown.state))
+            })
+        }
+        for m in feed {
+            let look = lookIndex.of(m)
+            // the message he opened from its notification
+            let lit = opening.map { $0.message == m.id && $0.state == .here } == true
+            let follows = following.contains(m.id)
+            let item: ChatItem
+            if m.his {
+                let delivery = latest?.message == m.id ? latest : nil
+                let full = whole[m.id]
+                item = row("m:" + m.id, [AnyHashable(m), AnyHashable(follows), AnyHashable(delivery), AnyHashable(full), AnyHashable(look), AnyHashable(lit)], above: above() - (follows ? 9 : 0)) {
+                    Mine(m: m, follows: follows, delivery: delivery, fullText: full, look: look).equatable().lined(lit)
+                }
+            // a question once answered is a line like any other: no card, and a tap picks its agent
+            } else if m.needsYou && m.open {
+                let secret = m.secretSend(model)
+                item = row("m:" + m.id, [AnyHashable(m), AnyHashable(pickedId == m.id), AnyHashable(secret), AnyHashable(look), AnyHashable(lit), AnyHashable("question")], above: above()) {
+                    Question(m: m, picked: pickedId == m.id, secret: secret, look: look).equatable().lined(lit)
+                }
+            } else {
+                let full = whole[m.id]
+                item = row("m:" + m.id, [AnyHashable(m), AnyHashable(pickedId == m.id), AnyHashable(opened[m.id]), AnyHashable(showWhole), AnyHashable(full), AnyHashable(look), AnyHashable(lit)], above: above()) {
+                    Report(m: m, picked: pickedId == m.id, chosen: opened[m.id], showWhole: showWhole, full: full, look: look).equatable().lined(lit)
+                }
+            }
+            rows.append(item)
+        }
+        if let opening { rows.append(row("opening", [AnyHashable(opening)], above: above()) { OpeningLine(opening: opening) }) }
+        // what he sent that has not reached the tower yet
+        for o in model.view.sending { rows.append(row("s:" + o.id, [AnyHashable(o)], above: above()) { Unsent(o: o) }) }
+        // what he said aloud that was not heard, or not sent
+        for t in model.view.takes { rows.append(row("t:" + t.id, [AnyHashable(t)], above: above()) { TakeBanner(take: t) }) }
+        // who is at work, where a chat shows who is typing. Its room is kept when nobody is, so the chat above
+        // it never moves as agents start and stop
+        let working = model.view.working
+        let (ticker, openLive) = (ticker, openLive)
+        rows.append(row("working", [AnyHashable(working)], above: above(), below: 25) {
+            ZStack(alignment: .topLeading) {
+                if !working.isEmpty {
+                    WorkingFoot(workers: working, ticker: ticker)
+                        .contentShape(Rectangle()).onTapGesture(perform: openLive)
+                        .accessibilityAddTraits(.isButton).accessibilityAction { openLive() }
+                        .accessibilityIdentifier("working")
+                }
+            }
+            .frame(height: WorkingFoot.height, alignment: .topLeading)
+        })
+        return rows
+    }
+}
+
+private extension View {
+    /// A line of the chat: found by the UI tests as a message, and lit when it is the one he opened from its
+    /// notification.
+    func lined(_ lit: Bool) -> some View {
+        accessibilityIdentifier("message")
+            .background(lit ? Palette.ink.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 18))
+    }
+}
+#endif
+
 /// Everything in the chat, top to bottom. A view of its own, with nothing of the box he types in: a letter typed
 /// there does not lay out the chat again. Equal while it has the same ticker (its closure always does the same),
 /// so the chat around it moving or being drawn again (a swipe back, the bar changing) does not go through every
@@ -1191,7 +1398,7 @@ private struct FeedRows: View, Equatable {
         let lookIndex = RowLookIndex(model)
         let latest = model.view.latest
         let pickedId = model.picked
-        LazyVStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 14) {
             // an agent's chat opens on its card: who it is, what it does, how it is doing
             if let only = model.only, let shown = model.card(of: only), !shown.card.name.isEmpty {
                 AgentIDCard(card: shown.card, colour: shown.colour, state: AgentIDCard.state(shown.state)).padding(.bottom, 4)

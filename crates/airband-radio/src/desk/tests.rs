@@ -587,6 +587,28 @@ fn an_old_line_he_found_is_shown_with_what_was_said_around_it_before_the_newest(
 }
 
 #[test]
+fn while_he_reads_back_no_line_leaves_the_top_of_the_chat() {
+    let lines = (1..=120).map(|n| msg(&format!("m{n}"), n, "shop one", "shop", false)).collect();
+    let desk = desk_of(State { computers: vec![station("mini", 1, &[("shop one", "shop")], lines)], ..State::default() });
+    let ends = |desk: &Desk| {
+        let feed = desk.view().feed;
+        (feed[0].id.to_string(), feed[feed.len() - 1].id.to_string(), feed.len())
+    };
+    assert_eq!(ends(&desk), ("m41".into(), "m120".into(), 80));
+    // he scrolls back, and ten more lines come: they are after the ones he had, which all stay
+    desk.reading_back(Some("m120".into()));
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        state.computers[0].messages.extend((121..=130).map(|n| msg(&format!("m{n}"), n, "shop one", "shop", false)));
+        state.changed();
+    }
+    assert_eq!(ends(&desk), ("m41".into(), "m130".into(), 90));
+    // back at the end, the chat is its newest lines again
+    desk.reading_back(None);
+    assert_eq!(ends(&desk), ("m51".into(), "m130".into(), 80));
+}
+
+#[test]
 fn what_still_waits_on_him_stays_in_the_chat_however_much_was_said_since() {
     // an agent asked, and a hundred lines of another's followed: its question is no longer among the newest
     let mut lines = vec![msg("q1", 1, "shop two", "shop", true)];

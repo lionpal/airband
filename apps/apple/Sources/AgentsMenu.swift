@@ -6,9 +6,11 @@ struct AgentsMenu: View {
     @EnvironmentObject var model: RadioModel
     let place: MenuPlace
     let openSetup: () -> Void
+    /// Some of it is on screen. While none is (the drawer closed), the list is kept as it is and not drawn again.
+    var live = true
 
     var body: some View {
-        AgentsList(model: model, shows: MenuShows(model.view), place: place, openSetup: openSetup).equatable()
+        AgentsList(model: model, shows: MenuShows(model.view), live: live, place: place, openSetup: openSetup).equatable()
             // the page of his agents is opened from the model, which this watches and the list does not
             .sheet(isPresented: $model.showAgentsPage) { AgentsPage().environmentObject(model) }
     }
@@ -29,7 +31,7 @@ struct MenuShows: Equatable {
     let online: Bool
     let demo: Bool
 
-    init(_ view: DeskView) {
+    init(_ view: Screen) {
         (listed, rooms, workers, archived, hidden) = (view.listed, view.rooms, view.workers, view.archived, view.hidden)
         (stations, room, only, online, demo) = (view.stations, view.focus.room, view.focus.agent, view.online, view.demo)
     }
@@ -38,9 +40,11 @@ struct MenuShows: Equatable {
 /// The list itself. It reads the model without watching it: `shows` holds all it draws, and it is the same
 /// list while that is the same.
 private struct AgentsList: View, Equatable {
-    nonisolated static func == (a: AgentsList, b: AgentsList) -> Bool { a.shows == b.shows && a.place === b.place }
+    // off screen it is the same list whatever changed; coming on screen it is drawn once with what there is now
+    nonisolated static func == (a: AgentsList, b: AgentsList) -> Bool { !b.live || (a.live && a.shows == b.shows && a.place === b.place) }
     let model: RadioModel
     let shows: MenuShows
+    let live: Bool
     @Environment(\.dismiss) private var dismiss
     /// Done with the list once he picked from it: on a phone it goes away. On a Mac it is the window's own side,
     /// and dismissing there would close the window itself.

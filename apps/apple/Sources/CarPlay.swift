@@ -115,9 +115,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         }
         Timer.publish(every: 60, tolerance: 5, on: .main, in: .common).autoconnect()
             .sink { [weak self] _ in self?.redraw() }.store(in: &watching)
-        model.$view.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.redraw() }.store(in: &watching)
-        model.$status.combineLatest(model.$view.map(\.mic).removeDuplicates()).receive(on: DispatchQueue.main).sink { [weak self] _ in self?.show() }.store(in: &watching)
-        model.$view.map(\.calling).removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self, weak controller] on in
+        model.view.said.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.redraw() }.store(in: &watching)
+        model.$status.combineLatest(model.view.said.map(\.mic).removeDuplicates()).receive(on: DispatchQueue.main).sink { [weak self] _ in self?.show() }.store(in: &watching)
+        model.view.said.map(\.calling).removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self, weak controller] on in
             guard let self, let controller, self.car === controller else { return }
             if !on { self.close() }
             else if self.launch.rootPresented && self.voiceScreen == nil { self.open() }

@@ -14,6 +14,7 @@ struct NewAgentsSettings: View {
     var body: some View {
         // read on each redraw: as he picks, and as his computers answer
         let _ = drawn
+        let _ = model.view.changes
         let page = model.desk.newAgents()
         Form {
             Section {

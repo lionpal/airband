@@ -535,7 +535,7 @@ private struct ResendMenu: View {
 
 /// What a line's head draws from that is not in its message: scoped to that message's room and agents so an
 /// unrelated agent changing does not invalidate every row in the chat.
-struct RowLook: Equatable {
+struct RowLook: Hashable {
     var computers: [String] = []
     var colour: UInt8?
     var pictures: [String] = []

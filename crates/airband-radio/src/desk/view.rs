@@ -3,6 +3,8 @@ use super::*;
 
 /// How many lines of the feed a view carries.
 const FEED_SHOWN: usize = 80;
+/// How many lines newer than where he scrolled back from a view carries besides, at most.
+const FEED_SINCE: usize = 400;
 /// What he has read: for each agent, by its id, the time of the last thing it said that was on screen in
 /// front of him. Kept on the device in one small file, so it holds across launches. Something said after that
 /// time is unread, wherever he is looking now.
@@ -340,7 +342,25 @@ impl Desk {
         // Walk back from the newest so old messages outside the screen's window are never cloned.
         let opened = |m: &ChatMessage| m.clone().opened(state.is_open(&m.id) && !answering.contains(&m.id));
         let is_shown = |i: usize| shown(&all[i], room.as_ref(), agent.as_ref());
-        let newest: Vec<usize> = (0..all.len()).rev().filter(|&i| is_shown(i)).take(FEED_SHOWN).collect();
+        // While he reads further back ([`Desk::reading_back`]) the lines are counted from the newest there was
+        // when he scrolled away, and what came since is carried after them: the chat's first line stays its
+        // first line, so nothing leaves the top of it and moves what he is reading.
+        let from = state.reading_from.as_deref().and_then(|id| all.iter().position(|m| m.id.as_str() == id)).filter(|&at| is_shown(at));
+        let mut newest: Vec<usize> = Vec::new();
+        let (mut since, mut counted, mut full) = (from.is_some(), 0, false);
+        for i in (0..all.len()).rev().filter(|&i| is_shown(i)) {
+            if since && Some(i) <= from {
+                since = false;
+            }
+            if (since && newest.len() == FEED_SINCE) || (!since && counted == FEED_SHOWN) {
+                full = true;
+                break;
+            }
+            if !since {
+                counted += 1;
+            }
+            newest.push(i);
+        }
         let mut feed: Vec<_> = newest.iter().rev().map(|&i| opened(&all[i])).collect();
         // Older than those and still in the chat, before them and in their order:
         // - what waits on him still (a question, a request for leave, a turn that failed): the number on the icon
@@ -350,7 +370,7 @@ impl Desk {
         // Only when there are older lines at all. Of everything kept, few lines wait on him and one is opened:
         // those are picked out first, and only they are asked whether this chat shows them, so a long history
         // costs a look at each line and no more, every time the screen is drawn again.
-        let before = if newest.len() == FEED_SHOWN { newest.last().copied().unwrap_or(0) } else { 0 };
+        let before = if full { newest.last().copied().unwrap_or(0) } else { 0 };
         let mut older: Vec<usize> = (0..before).filter(|&i| all[i].needs_you && state.is_open(&all[i].id) && !answering.contains(&all[i].id) && is_shown(i)).collect();
         if let Some(at) = state.opening.as_ref().and_then(|o| all[..before].iter().position(|m| m.id == o.message)).filter(|&at| is_shown(at)) {
             let each = airband_core::radio::wire::AroundQuery::EACH_SIDE as usize;

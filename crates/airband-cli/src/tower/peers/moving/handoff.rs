@@ -79,13 +79,13 @@ fn first_words(who: &Subject, from: Option<&str>, note: Option<&str>, said: &[St
     match note {
         Some(note) => {
             // his own words first, exactly as he wrote them: the note is the old session's reading of them
-            let his = if said.is_empty() {
+            let words = if said.is_empty() {
                 String::new()
             } else {
                 let each: Vec<String> = said.iter().enumerate().map(|(n, words)| format!("[{}] {words}", n + 1)).collect();
                 format!("\n\nWhat the user said to that session, word for word, oldest first. These are the instructions: where the note below differs from them, the user's words are right.\n{}", each.join("\n\n"))
             };
-            format!("You are taking over work from {was}, which has ended. {work} What the user asked for and that session's handoff note follow. {carry}{his}\n\nHandoff note from the session before you (the state of the work):\n{note}")
+            format!("You are taking over work from {was}, which has ended. {work} What the user asked for and that session's handoff note follow. {carry}{words}\n\nHandoff note from the session before you (the state of the work):\n{note}")
         }
         None => format!("You are taking over this work from {was}, which ended without writing a handoff note (it may have run out of usage). The earlier conversation is given above. {work} {carry}"),
     }

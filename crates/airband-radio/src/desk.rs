@@ -431,6 +431,8 @@ pub(crate) struct State {
     links_read: bool,
     /// The question whose context is open on his screen, by its message id ([`Desk::context_open`]).
     context: Option<String>,
+    /// He scrolled back in the chat: the newest line it had when he did ([`Desk::reading_back`]).
+    reading_from: Option<String>,
     /// The connection page is open ([`Desk::connection_open`]).
     connection: bool,
     /// Take-overs he asked for that have not been done ([`takeover`]).

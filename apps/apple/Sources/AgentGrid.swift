@@ -98,6 +98,8 @@ private struct GridBox: View {
     private var asking: Bool { agent.state == .asking }
 
     var body: some View {
+        // its lines are asked of the core, not read from the description: asked again whenever that changed
+        let _ = model.view.changes
         let lines = model.desk.recent(agent: agent.id, last: Self.lines)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
