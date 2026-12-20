@@ -1635,6 +1635,30 @@ fn computers_taking_sessions_from_each_other_is_off_until_he_turns_it_on_and_eve
 }
 
 #[test]
+fn allowing_every_request_is_off_until_he_turns_it_on_and_every_computer_is_owed_it() {
+    let dir = std::env::temp_dir().join(format!("airband-approve-all-{}", random_hex(4)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let at = dir.display().to_string();
+    let desk = Desk::alone(&at, Arc::new(Watching(false.into())));
+    desk.shared.state.lock().unwrap().intents = crate::desk::intents::KeptIntents::open(&at);
+    assert!(!desk.approve_all_on() && !desk.view().settings.is_some_and(|s| s.approve_all), "off until he turns it on");
+    assert!(desk.shared.state.lock().unwrap().intents.now.approve_all.is_none(), "no computer is told anything until then");
+    desk.set_approve_all(true);
+    assert!(desk.approve_all_on());
+    let kept = crate::desk::intents::KeptIntents::open(&at).now;
+    assert!(kept.approve_all.as_ref().unwrap().wanted && kept.approve_all.unwrap().owed(&StationId::new("mini")));
+    assert!(kept.peers.is_none() && kept.peers_move.is_none(), "its own setting: the others stay as they were");
+    desk.set_approve_all(false);
+    assert!(!crate::desk::intents::KeptIntents::open(&at).now.approve_all.unwrap().wanted);
+    // leaving every question to its agent is its own switch, told the same way
+    assert!(!desk.your_call_all_on() && !desk.view().settings.is_some_and(|s| s.your_call_all));
+    desk.set_your_call_all(true);
+    let kept = crate::desk::intents::KeptIntents::open(&at).now;
+    assert!(desk.your_call_all_on() && kept.your_call_all.unwrap().owed(&StationId::new("mini")) && !kept.approve_all.unwrap().wanted);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn words_an_agent_did_not_get_stay_where_he_sent_them_with_why_and_the_take_over_when_there_is_one() {
     use airband_core::radio::{Missed, NotReachable, Undelivered};
     let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), |_| Arc::default());
@@ -2786,9 +2810,15 @@ fn the_agents_waiting_on_him_are_counted_by_computer_for_the_icon_badge() {
     assert_eq!(folder.keep_asking(HashMap::from([(macbook.clone(), 3)]), vec![mini.clone(), macbook.clone()]), Some(3));
     desk.shared.state.lock().unwrap().computers[1].answered_at = None;
     desk.use_shared(folder.clone());
-    assert_eq!(desk.view().badge, Some(4));
+    // kept on a thread of its own: the view after has it
+    let badge = || {
+        desk.view();
+        desk.shared_kept();
+        desk.view().badge
+    };
+    assert_eq!(badge(), Some(4));
     desk.shared.state.lock().unwrap().computers[1].answered_at = Some(std::time::Instant::now());
-    assert_eq!(desk.view().badge, Some(1));
+    assert_eq!(badge(), Some(1));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

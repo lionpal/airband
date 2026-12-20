@@ -245,6 +245,12 @@ private fun SettingsList(radio: Radio, open: (Page) -> Unit, scan: () -> Unit, c
                     Line()
                     SwitchRow("Computers can take sessions from each other", settings.peersMove) { radio.desk.setPeersMove(it); radio.refresh() }
                 }
+                Line()
+                // off until he turns it on; on, each computer allows every request with Allow by itself
+                SwitchRow("Approve everything", settings?.approveAll == true) { radio.desk.setApproveAll(it); radio.refresh() }
+                Line()
+                // off until he turns it on; on, each computer answers every question as his YOLO button does
+                SwitchRow("YOLO every question", settings?.yourCallAll == true) { radio.desk.setYourCallAll(it); radio.refresh() }
             }
         }
         settings?.contact?.let { ways ->

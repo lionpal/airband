@@ -105,6 +105,12 @@ struct Report: View, Equatable {
     /// No model could shorten it, so its line is all it wrote, on one line: a long one, or one laid out in
     /// paragraphs, lists or code (`long`), is cut to a few lines all the same, unless he reads everything, and
     /// the button beside it opens all of it as it was laid out.
+    private var unjudged: Bool { m.marks.contains(.unjudged) }
+    /// Its summary has had five seconds: what it wrote is shown without it.
+    @State private var waited = false
+    /// It has just come and its summary is on its way: a mark holds its place (not for a question, a request
+    /// for leave, or a line he opened whole).
+    private var awaiting: Bool { unjudged && !waited && !whole && !m.needsYou && !m.permission && (SummaryWait.left(m) ?? 0) > 0 }
     private var unshortened: Bool { m.marks.contains(.unjudged) && (m.long || m.text.count > Self.unshortenedLong) }
     private static let unshortenedLong = 280
     /// Cut to its first five lines: only what no model shortened (a request for leave, or a line the summary
@@ -131,10 +137,29 @@ struct Report: View, Equatable {
                     } else {
                         // A summary can be much shorter than the opening. Replace them in one
                         // layout pass so the old words cannot fade over the next message.
-                        Prose(text: expanded ? wholeText : m.text, plain: !expanded)
-                            .lineLimit(cut ? (answeredLong ? 3 : 5) : nil)
-                            .transaction { $0.animation = nil }
-                            .clipped()
+                        // What it wrote is not shown the moment it comes, to be swapped for its summary a second
+                        // later: the line jumped taller and shorter again. For five seconds a mark of words on
+                        // their way holds its place; the summary takes it when it comes. After five seconds
+                        // with none, what it wrote is shown, cut to a few lines, and dissolves into the summary.
+                        ZStack(alignment: .topLeading) {
+                            if awaiting {
+                                SummaryComing().transition(.opacity)
+                            } else {
+                                Prose(text: expanded ? wholeText : m.text, plain: !expanded)
+                                    .lineLimit(cut ? (answeredLong ? 3 : 5) : nil)
+                                    .transaction { $0.animation = nil }
+                                    .clipped()
+                                    .id(unjudged)
+                                    .transition(.opacity)
+                            }
+                        }
+                        .animation(.easeInOut(duration: 0.35), value: awaiting)
+                        .animation(.easeInOut(duration: 0.35), value: unjudged)
+                        .task(id: m.id) {
+                            guard unjudged, let left = SummaryWait.left(m), left > 0 else { return }
+                            try? await Task.sleep(for: .seconds(left))
+                            waited = true
+                        }
                     }
                 }
                 .buttonStyle(.plain)
@@ -739,5 +764,43 @@ struct OpeningLine: View {
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity)
         }
+    }
+}
+
+/// How long a line that came without its summary waits for it before what it wrote is shown: five seconds from
+/// when this device first drew it. A line that was already old when first seen does not wait.
+@MainActor enum SummaryWait {
+    static let most: TimeInterval = 5
+    private static var seen: [String: Date] = [:]
+    /// The seconds it still waits; nothing for a line that does not wait.
+    static func left(_ m: ChatMessage) -> TimeInterval? {
+        let now = Date()
+        if seen[m.id] == nil {
+            if seen.count > 2000 { seen.removeAll() }
+            // written long before it was seen here (the app was away): no wait
+            let age = now.timeIntervalSince1970 - Double(m.at) / 1000
+            seen[m.id] = age < most * 3 ? now : .distantPast
+        }
+        let left = most - now.timeIntervalSince(seen[m.id] ?? .distantPast)
+        return left > 0 ? left : nil
+    }
+}
+
+/// Words on their way: three soft bars where the line's summary will be, a light passing over them. Still with
+/// Reduce Motion on.
+struct SummaryComing: View {
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var lit = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            ForEach([0.92, 0.78, 0.5], id: \.self) { share in
+                Capsule().fill(Palette.field).frame(height: 9).frame(maxWidth: .infinity, alignment: .leading)
+                    .scaleEffect(x: share, anchor: .leading)
+            }
+        }
+        .frame(maxWidth: 300, alignment: .leading).padding(.vertical, 4)
+        .opacity(lit ? 1 : 0.45)
+        .onAppear { if !still { withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { lit = true } } }
+        .accessibilityLabel("Its summary is coming")
     }
 }

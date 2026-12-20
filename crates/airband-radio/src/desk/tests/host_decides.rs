@@ -219,7 +219,13 @@ fn the_desk_keeps_the_colours_and_the_tile_in_the_shared_folder_itself_when_they
     assert_eq!(desk.view().tile, DeskTile::default());
     let folder = crate::SharedFolder::new(dir.display().to_string());
     desk.use_shared(folder.clone());
-    let view = desk.view();
+    // kept on a thread of its own: the view after has what became of it
+    let kept = || {
+        desk.view();
+        desk.shared_kept();
+        desk.view()
+    };
+    let view = kept();
     assert_eq!((view.tile.written, view.tile.shown), (1, 1));
     assert_eq!(folder.colours(), view.colours);
     assert!(matches!(folder.tile().small, crate::TileShows::Waiting { .. }));
@@ -227,7 +233,7 @@ fn the_desk_keeps_the_colours_and_the_tile_in_the_shared_folder_itself_when_they
     assert_eq!(desk.view().tile, view.tile);
     // what is waiting changes: written, and drawn again
     desk.shared.state.lock().unwrap().computers[0].agents[0].state = AgentState::Working;
-    let after = desk.view().tile;
+    let after = kept().tile;
     assert_eq!((after.written, after.shown), (2, 2));
     assert!(!matches!(folder.tile().small, crate::TileShows::Waiting { .. }));
     let _ = std::fs::remove_dir_all(&dir);

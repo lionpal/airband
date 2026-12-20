@@ -53,6 +53,12 @@ pub struct DeskSettings {
     /// His computers can take sessions from each other (`airband move`), which ends them where they were:
     /// experimental, off until he turns it on, and shown only while messages between computers are on.
     pub peers_move: bool,
+    /// Every request for leave is allowed by itself, on all his computers: experimental, off until he turns it
+    /// on.
+    pub approve_all: bool,
+    /// Every question an agent asks him is left to that agent, on all his computers: experimental, off until he
+    /// turns it on.
+    pub your_call_all: bool,
     /// The first run, while he is going through it.
     pub first_run: Option<FirstRun>,
 }
@@ -259,6 +265,8 @@ impl Desk {
             peers: self.peers_on(),
             peers_start: self.peers_start_on(),
             peers_move: self.peers_move_on(),
+            approve_all: self.approve_all_on(),
+            your_call_all: self.your_call_all_on(),
         })
     }
 }

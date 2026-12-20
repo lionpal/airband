@@ -199,7 +199,7 @@ sealed partial class SettingsPanel : Grid
     {
         var s = view.Settings;
         var computers = view.Stations;
-        var now = string.Join("|", s?.Jobs.Select(j => j.Job + j.Chosen) ?? [], string.Join(",", s?.Tools ?? []), s?.Peers, s?.PeersStart, s?.PeersMove, ShowWhole.On, view.Demo, view.Paired,
+        var now = string.Join("|", s?.Jobs.Select(j => j.Job + j.Chosen) ?? [], string.Join(",", s?.Tools ?? []), s?.Peers, s?.PeersStart, s?.PeersMove, s?.ApproveAll, s?.YourCallAll, ShowWhole.On, view.Demo, view.Paired,
             view.SeveralComputers, view.MainComputer, string.Join(",", computers.Select(c => c.Id + c.Name + c.Picture)), s?.Contact, Notifications(),
             AccountsShape(), string.Join(",", resumeSaid.Select(r => r.Key + r.Value)), string.Join(",", radio.AccountsProblems.Select(p => p.Key + p.Value)));
         if (now == shape) return;
@@ -266,6 +266,10 @@ sealed partial class SettingsPanel : Grid
             if (s.Peers) body.Children.Add(SettingsKit.Row(Radio.Said.PeersStart, null, SettingsKit.Switch(Radio.Said.PeersStart, s.PeersStart, radio.SetPeersStart), "\uE768"));
             // off until he turns it on; on, a session can be moved from one computer to another
             if (s.Peers) body.Children.Add(SettingsKit.Row(Radio.Said.PeersMove, null, SettingsKit.Switch(Radio.Said.PeersMove, s.PeersMove, radio.SetPeersMove), "\uE8AB"));
+            // off until he turns it on; on, each computer allows every request with Allow by itself
+            body.Children.Add(SettingsKit.Row(Radio.Said.ApproveAll, Radio.Said.ApproveAllNote, SettingsKit.Switch(Radio.Said.ApproveAll, s.ApproveAll, radio.SetApproveAll), "\uE73E"));
+            // off until he turns it on; on, each computer answers every question as his YOLO button does
+            body.Children.Add(SettingsKit.Row(Radio.Said.YourCallAll, Radio.Said.YourCallAllNote, SettingsKit.Switch(Radio.Said.YourCallAll, s.YourCallAll, radio.SetYourCallAll), "\uE945"));
         }
 
         if (s?.Contact is { } ways)

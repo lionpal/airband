@@ -690,7 +690,12 @@ fn ask(app: &Arc<App>, doc: &airband_core::engine::Doc, head: &AgentHead, list: 
         let team = chat.as_deref().and_then(|id| inner.find(id)).map(|s| s.team.clone());
         inner.record(Entry { id: entry.clone(), from: name.to_string(), agent: chat, team, kind: Some(Kind::NeedsYou), short, more: true, options: vec![permit::ALLOW.into(), permit::DENY.into()], permit: Some(permit_id.clone()), leave: Some(request), aloud: Aloud::Waiting, full, ..Entry::default() });
         inner.permits.insert(permit_id.clone(), Permit { always: None, agent_id: String::new(), entry: entry.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: None, multiple: false, until: Some(now + CARD_SECS), asker: Some(name.to_string()) });
-        push::consider(app, &mut inner, &entry);
+        // with his switch for allowing everything on it is allowed as it comes, and nobody is woken
+        if app.cfg().approve_all {
+            inner.allow_waiting();
+        } else {
+            push::consider(app, &mut inner, &entry);
+        }
         inner.tell();
     }
     app.engine.with(|k| k.cards.insert(doc.path.clone(), (digest.to_string(), entry.clone())));

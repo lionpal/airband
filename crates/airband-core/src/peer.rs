@@ -151,6 +151,15 @@ pub enum Change {
     /// takes it, on turning on messages between his computers as it always did, and off changing nothing. A
     /// tower older than the switch refuses it.
     Engine { on: bool },
+    /// His switch for allowing every request for leave by itself (experimental, off until he turns it on): on,
+    /// this computer answers each request that offers Allow with Allow as it comes, and those that already
+    /// wait. A tower that does not know it refuses it, and goes on asking him.
+    Approves { on: bool },
+    /// His switch for leaving every question to the agent that asked it (experimental, off until he turns it
+    /// on): on, this computer answers each question an agent asks him with [`crate::routing::YOUR_CALL`], as
+    /// his YOLO button does. A request for leave is not a question. A tower that does not know it refuses it,
+    /// and goes on asking him.
+    YourCalls { on: bool },
     Introduce(Introduction),
     /// The pair this tower knows by [`pair_of`] is over: both its channels close.
     Stop { pair: String },
@@ -702,6 +711,8 @@ mod tests {
         assert_eq!(serde_json::from_value::<Change>(written).unwrap(), intro);
         assert_eq!(serde_json::from_str::<Change>(r#"{"change":"stop","pair":"0011"}"#).unwrap(), Change::Stop { pair: "0011".into() });
         assert_eq!(serde_json::to_value(Change::Starts { on: true }).unwrap(), serde_json::json!({ "change": "starts", "on": true }));
+        assert_eq!(serde_json::from_str::<Change>(r#"{"change":"approves","on":true}"#).unwrap(), Change::Approves { on: true });
+        assert_eq!(serde_json::from_str::<Change>(r#"{"change":"your_calls","on":true}"#).unwrap(), Change::YourCalls { on: true });
     }
 
     #[test]

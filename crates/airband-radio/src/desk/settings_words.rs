@@ -190,6 +190,12 @@ pub struct SettingsWords {
     pub peers_start: String,
     /// Shown while the first is on: a session can be moved from one of his computers to another.
     pub peers_move: String,
+    /// Every request for leave is allowed by itself, and what that takes in.
+    pub approve_all: String,
+    pub approve_all_note: String,
+    /// Every question is left to the agent that asked it, and what that takes in.
+    pub your_call_all: String,
+    pub your_call_all_note: String,
     /// His computers: the one new agents start on, what it is for, and none chosen yet.
     pub computers: String,
     pub main_computer: String,
@@ -292,6 +298,10 @@ pub fn settings_words(kind: DeviceKind) -> SettingsWords {
         peers: "Agents on your computers can message each other".into(),
         peers_start: "Agents can start agents".into(),
         peers_move: "Computers can take sessions from each other".into(),
+        approve_all: "Approve everything".into(),
+        approve_all_note: "Every request with Allow is allowed at once, on all your computers, secret files included.".into(),
+        your_call_all: "YOLO every question".into(),
+        your_call_all_note: "Every question an agent asks is answered \u{201c}Do whatever you think is best\u{201d} at once, on all your computers.".into(),
         computers: "Computers".into(),
         main_computer: "Default computer".into(),
         main_computer_note: "New chats start here.".into(),

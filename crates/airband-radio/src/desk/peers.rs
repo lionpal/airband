@@ -25,6 +25,14 @@ impl Desk {
     pub(crate) fn peers_move_on(&self) -> bool {
         self.shared.state.lock().unwrap().intents.now.peers_move.as_ref().is_some_and(|i| i.wanted)
     }
+    /// Whether every request for leave is allowed by itself on his computers. Off until he turns it on.
+    pub(crate) fn approve_all_on(&self) -> bool {
+        self.shared.state.lock().unwrap().intents.now.approve_all.as_ref().is_some_and(|i| i.wanted)
+    }
+    /// Whether every question an agent asks him is left to that agent. Off until he turns it on.
+    pub(crate) fn your_call_all_on(&self) -> bool {
+        self.shared.state.lock().unwrap().intents.now.your_call_all.as_ref().is_some_and(|i| i.wanted)
+    }
 }
 
 #[uniffi::export]
@@ -57,6 +65,20 @@ impl Desk {
         self.want(|i| i.want_peers_move(on));
     }
 
+    /// Allow every request for leave by itself on all his computers, or go back to being asked (experimental).
+    /// Every computer is told, now and whenever one is reached: on, each answers what offers Allow with Allow
+    /// as it comes, and what already waits. A computer whose airband is older than the switch goes on asking.
+    pub fn set_approve_all(&self, on: bool) {
+        self.want(|i| i.want_approve_all(on));
+    }
+
+    /// Leave every question an agent asks him to that agent, on all his computers, or go back to being asked
+    /// (experimental). Every computer is told, now and whenever one is reached: on, each answers a question as
+    /// his YOLO button does, as it comes, and those that already wait. A request for leave is not a question.
+    pub fn set_your_call_all(&self, on: bool) {
+        self.want(|i| i.want_your_call_all(on));
+    }
+
 }
 
 /// Tell one computer whether his computers can message each other, if it has not taken it yet; on, introduce
@@ -73,6 +95,14 @@ pub(super) fn tell_peers(shared: &Arc<Shared>, radio: &Arc<Radio>, station: &Sta
     if let Some((rev, on)) = owed(shared, IntentKind::PeersMove, station, epoch, |i| &i.peers_move) {
         let reach = Reach::of(radio.peer(&Change::Moves { on }));
         settle(shared, IntentKind::PeersMove, station, rev, |i| &mut i.peers_move, &reach);
+    }
+    if let Some((rev, on)) = owed(shared, IntentKind::ApproveAll, station, epoch, |i| &i.approve_all) {
+        let reach = Reach::of(radio.peer(&Change::Approves { on }));
+        settle(shared, IntentKind::ApproveAll, station, rev, |i| &mut i.approve_all, &reach);
+    }
+    if let Some((rev, on)) = owed(shared, IntentKind::YourCallAll, station, epoch, |i| &i.your_call_all) {
+        let reach = Reach::of(radio.peer(&Change::YourCalls { on }));
+        settle(shared, IntentKind::YourCallAll, station, rev, |i| &mut i.your_call_all, &reach);
     }
     introduce_owed(shared, station);
 }

@@ -114,8 +114,16 @@ struct SetupView: View {
                             // off until he turns it on; on, a session can be moved from one computer to another
                             Toggle("Computers can take sessions from each other", isOn: Binding(get: { model.settings?.peersMove == true }, set: { model.desk.setPeersMove(on: $0); model.refresh() }))
                         }
+                        // off until he turns it on; on, each computer allows every request with Allow by itself
+                        Toggle("Approve everything", isOn: Binding(get: { model.settings?.approveAll == true }, set: { model.desk.setApproveAll(on: $0); model.refresh() }))
+                            .accessibilityIdentifier("approve-everything")
+                        // off until he turns it on; on, each computer answers every question as his YOLO button does
+                        Toggle("YOLO every question", isOn: Binding(get: { model.settings?.yourCallAll == true }, set: { model.desk.setYourCallAll(on: $0); model.refresh() }))
+                            .accessibilityIdentifier("yolo-every-question")
                     } header: {
                         Text("Experimental")
+                    } footer: {
+                        Text("Approve everything: every request with Allow is allowed at once, on all your computers, secret files included. YOLO every question: every question an agent asks is answered \u{201C}Do whatever you think is best\u{201D} at once.")
                     }
                 }
                 if let ways = model.settings?.contact {

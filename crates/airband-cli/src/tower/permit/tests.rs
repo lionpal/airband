@@ -590,3 +590,40 @@ async fn always_allow_is_offered_where_its_tool_offers_it_and_given_only_there()
     let state = super::state(&app, &asked.id, 0).await;
     assert_eq!((state.state, state.always), (agent::Leave::Deny, false));
 }
+
+/// His switch for allowing everything: a request for leave is allowed as it comes, with no radio there and
+/// nobody woken, and its line says it was allowed. A question of the agent's still waits on him. Turned on,
+/// it allows what already waited. Off, a request waits as ever.
+#[tokio::test(flavor = "multi_thread")]
+async fn with_everything_allowed_a_request_for_leave_is_allowed_as_it_comes() {
+    use airband_core::radio::RequestEnded as How;
+    let phone = config::PairedRadio { name: "phone".into(), secret: airband_core::relay::new_secret().into() };
+    let channel = push::channel_of(&phone).unwrap();
+    let app = super::super::http::tests::app_with("permit-all", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 30, "approve_all": true }));
+    let ask = |question: Option<airband_core::agent::Asked>| PermissionAsk { always: None, question_behavior: None, schema: airband_core::schema::Schema::newest(), agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a1", "test") }, what: "run `make`".into(), detail: String::new(), question, until: None, settled_in: None, call: None };
+    let line_of = |card: &str| app.read().log.iter().find(|e| e.id == card).cloned().unwrap();
+    // no radio is there and no phone can be woken: it is allowed all the same, and the harness has its yes
+    let asked = super::ask(&app, ask(None));
+    assert_eq!(asked.state, agent::Leave::Pending);
+    // answered already, its line no longer names the request: it is the agent's request for leave in the chat
+    let card = app.read().log.iter().rev().find(|e| e.leave.is_some()).map(|e| e.id.clone()).unwrap();
+    assert_eq!(super::state(&app, &asked.id, 1).await.state, agent::Leave::Allow);
+    let line = line_of(&card);
+    assert_eq!((line.leave.as_ref().and_then(|r| r.ended), line.options.is_empty()), (Some(How::Allowed), true));
+    assert!(!app.read().pushed.contains(&card), "nobody is woken for what is allowed by itself");
+    assert!(app.read().find("a1").is_some_and(|s| !s.waiting), "the agent does not wait on him");
+    // a question of the agent's has its own answers: it waits on him
+    push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
+    let question = super::ask(&app, ask(Some(airband_core::agent::Asked { text: "Which one?".into(), choices: vec!["Ship it".into(), "Wait".into()], multiple: false })));
+    assert_eq!(super::state(&app, &question.id, 0).await.state, agent::Leave::Pending);
+    // the switch is kept with his other settings
+    assert!(app.cfg().approve_all);
+
+    // off, a request waits; turned on, what waits is allowed
+    let app = super::super::http::tests::app_with("permit-all-off", serde_json::json!({ "relay": "http://127.0.0.1:9", "pairings": [phone.in_the_clear()], "permission_wait": 30 }));
+    push::register(&app, &channel, airband_core::radio::PushTarget { provider: airband_core::relay::PushService::Apns, token: "ab".repeat(32) });
+    let waits = super::ask(&app, ask(None));
+    assert_eq!(super::state(&app, &waits.id, 0).await.state, agent::Leave::Pending);
+    assert_eq!(app.change().allow_waiting(), 1);
+    assert_eq!(super::state(&app, &waits.id, 0).await.state, agent::Leave::Allow);
+}

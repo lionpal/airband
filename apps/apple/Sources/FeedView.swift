@@ -573,7 +573,7 @@ struct FeedView: View {
     #if os(iOS)
     /// The chat, as a list of UIKit's (ChatList.swift): it holds its own place, so nothing here brings it back.
     var feed: some View {
-        ChatRows(ticker: ticker, chat: chosen, opened: model.chosenWhole, showWhole: model.showWhole, atTop: model.only != nil && noMessages, pilot: pilot,
+        ChatRows(ticker: ticker, chat: chosen, opened: model.chosenWhole, showWhole: model.showWhole, atTop: model.only != nil && noMessages, edge: awayFromAll || (!wide && !model.view.agentsOpen), pilot: pilot,
             openLive: { showLive(true) },
             ended: { following, shown in
                 scroll.endShown = shown
@@ -604,13 +604,6 @@ struct FeedView: View {
             // how many, and each tap brings the nearest of them into view
             .overlay(alignment: .top) {
                 NeedsYouAway(onScreen: onScreen) { id in pilot.show(id, top: false, animated: true) }
-            }
-            // The left edge is the swipe's (back from a chat, the drawer from everyone's): a touch that starts there
-            // never reaches the line under it.
-            .overlay(alignment: .leading) {
-                if awayFromAll || (!wide && !model.view.agentsOpen) {
-                    Color.clear.frame(width: Drawer.edge).contentShape(Rectangle()).accessibilityHidden(true)
-                }
             }
             // The same recognizer owns the edge through release on both sides of the transition.
             .gesture(EdgePan(enabled: awayFromAll || (!wide && !model.view.agentsOpen),
@@ -1247,7 +1240,7 @@ struct ChatRoom: PreferenceKey {
 /// that changed.
 private struct ChatRows: View, Equatable {
     nonisolated static func == (a: ChatRows, b: ChatRows) -> Bool {
-        a.ticker === b.ticker && a.chat == b.chat && a.opened == b.opened && a.showWhole == b.showWhole && a.atTop == b.atTop && a.pilot === b.pilot
+        a.ticker === b.ticker && a.chat == b.chat && a.opened == b.opened && a.showWhole == b.showWhole && a.atTop == b.atTop && a.edge == b.edge && a.pilot === b.pilot
     }
     @EnvironmentObject var model: RadioModel
     let ticker: Ticker
@@ -1255,6 +1248,7 @@ private struct ChatRows: View, Equatable {
     let opened: [String: Bool]
     let showWhole: Bool
     let atTop: Bool
+    let edge: Bool
     let pilot: ChatPilot
     let openLive: () -> Void
     let ended: (Bool, Bool) -> Void
@@ -1265,7 +1259,7 @@ private struct ChatRows: View, Equatable {
     private static let together: UInt64 = 10 * 60 * 1000
 
     var body: some View {
-        ChatList(chat: chat, items: items, atTop: atTop, pilot: pilot, ended: ended, byHand: byHand, seen: seen)
+        ChatList(chat: chat, items: items, atTop: atTop, edge: edge, pilot: pilot, ended: ended, byHand: byHand, seen: seen)
     }
 
     /// A row: its view at the chat's width, with the room above it, and the model its lines read.

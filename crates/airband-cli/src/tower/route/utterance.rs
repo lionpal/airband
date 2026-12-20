@@ -135,6 +135,32 @@ pub(in crate::tower) async fn on_utterance(app: &Arc<App>, radio: &str, text: &s
     kept(app, radio, &to, &said.id, message_id, reached, shown, shown_files)
 }
 
+/// His switch for leaving every question to the agent that asked it (`Config::your_call_all`): each question
+/// that waits on him is answered as his YOLO button answers it, once. A request for leave is not a question
+/// (it has its own switch), and neither is a note that an agent waits at its keyboard, which nothing said here
+/// answers. Looked at every few seconds while the switch is on, and when it is turned on.
+pub(in crate::tower) async fn your_calls(app: &Arc<App>) {
+    if !app.cfg().your_call_all {
+        return;
+    }
+    let waiting: Vec<String> = {
+        let inner = app.read();
+        let open = inner.open_ids();
+        inner.log.iter().filter(|e| open.contains(&e.id) && !e.his && e.leave.is_none() && e.note.is_none() && e.secret_send.is_none()).map(|e| e.id.clone()).collect()
+    };
+    for entry in waiting {
+        // once each: an answer that did not close it (its agent gone) is not given again and again
+        if !YOUR_CALLED.lock().unwrap_or_else(|e| e.into_inner()).insert(entry.clone()) {
+            continue;
+        }
+        log(format!("question {}: left to its agent, as his switch for every question says", short_id(&entry)));
+        let said = airband_core::radio::Utterance { text: airband_core::routing::YOUR_CALL.into(), id: config::random_hex(8).into(), re: Some(entry.into()), act: Some(Act::YourCall), ..airband_core::radio::Utterance::default() };
+        Box::pin(on_utterance(app, "", airband_core::routing::YOUR_CALL, &said)).await;
+    }
+}
+/// The questions `your_calls` has answered, by their line's id.
+static YOUR_CALLED: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+
 /// What an agent is told for a button that stands for words of the tower's own: nothing for any other.
 fn button_words(act: Option<&Act>) -> Option<&'static str> {
     match act {

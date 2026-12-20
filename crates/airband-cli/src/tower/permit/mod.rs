@@ -2,7 +2,9 @@
 //! the request goes into the feed as a question with Allow and Deny, and his answer goes back to the harness.
 //!
 //! What this must never do is decide. The tower passes on his answer and nothing else: there is no default, no
-//! "whatever you think best", and nothing a model says counts as a yes. The line he reads is built from what the
+//! "whatever you think best", and nothing a model says counts as a yes. The one exception is his own: with
+//! his switch for allowing everything on (`Config::approve_all`, experimental), each request that offers Allow
+//! is answered with Allow as it comes (`Inner::allow_waiting`), which is his answer given ahead of time. The line he reads is built from what the
 //! harness sent, word for word, not rewritten, because it is what will run on his computer. If no radio is
 //! there to be asked, the harness is told so at once and asks in its own way.
 //!
@@ -140,8 +142,10 @@ fn put(app: &Arc<App>, ask: &PermissionAsk, watch: Option<crate::adapters::Watch
     if inner.is_hidden(Some(ask.agent.id.as_str())) {
         return Err(NotAsked::Hidden);
     }
+    // every request for leave is allowed by itself: his answer is already given, whether or not a radio is there
+    let allowed = app.cfg().approve_all && ask.question.is_none();
     // no radio is following the chat or on a call, and no phone can be woken to be told: there is nobody to ask
-    if !inner.following() && !inner.connected() && !app.push.can_wake(&app.cfg()) {
+    if !allowed && !inner.following() && !inner.connected() && !app.push.can_wake(&app.cfg()) {
         return Err(NotAsked::NobodyToAsk);
     }
     if inner.check_in(&ask.agent).is_none() {
@@ -215,10 +219,15 @@ fn put(app: &Arc<App>, ask: &PermissionAsk, watch: Option<crate::adapters::Watch
     }
     inner.record(Entry { pictures, files, short: Some(line), more, options, permit: Some(id.clone()), leave: ask.question.is_none().then(|| Request { harness: ask.agent.harness.clone(), call: ask.call.clone().map(airband_core::tool_call::ToolCall::bounded), ..Request::waiting(what) }), aloud: Aloud::Waiting, ..Entry::said(entry_id.clone(), &session, Some(Kind::NeedsYou), detail) });
     inner.permits.insert(id.clone(), Permit { agent_id, entry: entry_id.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question, multiple, until: ask.until, asker: None, always: ask.always.clone().filter(|a| ask.question.is_none() && !a.trim().is_empty()) });
-    // he had the chat open a moment ago and may have put the phone down since: it is woken if so
-    push::consider(app, &mut inner, &entry_id);
+    if allowed {
+        // allowed as it comes: its line says so, nobody is woken, and the harness collects the yes as any other
+        inner.allow_waiting();
+    } else {
+        // he had the chat open a moment ago and may have put the phone down since: it is woken if so
+        push::consider(app, &mut inner, &entry_id);
+    }
     inner.tell();
-    if let Some(watch) = watch {
+    if let Some(watch) = watch.filter(|_| !allowed) {
         watch_settled(app.clone(), id.clone(), entry_id.clone(), watch);
     }
     Ok(PermissionState { id, state: agent::Leave::Pending, wait_seconds: wait_for(app.cfg().permission_wait, ask.until), ..PermissionState::default() })
@@ -380,6 +389,23 @@ impl Request {
 }
 
 impl Inner {
+    /// Every request that waits and offers Allow is allowed, as his switch for allowing everything says
+    /// (`Config::approve_all`): a tool's request for leave, a secret file transfer, an agent's card. A question
+    /// of an agent's, which has its own answers, is left for him. How many were allowed.
+    pub(in crate::tower) fn allow_waiting(&mut self) -> usize {
+        let waiting: Vec<String> = self
+            .permits
+            .iter()
+            .filter(|(_, p)| p.decided.is_none() && p.question.is_none())
+            .filter(|(_, p)| self.log.iter().any(|e| e.id == p.entry && e.options.iter().any(|o| o == ALLOW)))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &waiting {
+            log(format!("request {}: allowed by itself, as his switch for allowing everything says", short_id(id)));
+            self.close_permit(id, Ended::Answered { allow: true, reason: String::new(), picked: Vec::new(), on: None });
+        }
+        waiting.len()
+    }
     /// A request ends: he answered it, the harness stopped waiting and asks at its keyboard, it asked
     /// something newer, or it is gone. This is the one way any of those happens. The line stops offering an
     /// answer (and, unanswered, says where the question went), it leaves the call queue, and the agent is

@@ -183,6 +183,7 @@ final class ChatUITests: DemoTestCase {
         openAgent()
         app.buttons["Type"].tap()
         XCTAssert(box.waitForExistence(timeout: 5), "Type did not open the text box")
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 3) { box.tap() }
         box.typeText("Half a thought")
         let talk = app.buttons["back-to-talking"]
         XCTAssert(talk.waitForExistence(timeout: 5), "there is no way back to talking beside the keyboard")
@@ -1071,9 +1072,17 @@ final class AnswerCardUITests: DemoTestCase {
 /// What waits on him and is scrolled away: a bubble under the teams says how many, and a tap brings the nearest
 /// into view.
 final class NeedsYouBubbleUITests: DemoTestCase {
+    /// The chat may already stand scrolled back (`devBehind`) when the test looks, and a line that is off the
+    /// screen is not there to be found: back to the latest first, where the demo's request for leave is.
+    private func atTheLatest() {
+        let latest = app.buttons["Go to the latest message"]
+        if !app.buttons["Allow"].firstMatch.waitForExistence(timeout: 8), latest.waitForExistence(timeout: 8) { latest.tap() }
+    }
+
     /// The bubble's cross lets every question go at once, after he says so; a request for leave still waits.
     func testTheBubbleLetsEveryQuestionGoAtOnce() throws {
         launch(["-airband.devBehind", "1", "-airband.devLongChat", "YES"])
+        atTheLatest()
         XCTAssert(app.buttons["Allow"].firstMatch.waitForExistence(timeout: 20), "the demo has no request for leave")
         let bubble = app.buttons["needs-you-bubble"]
         let window = app.windows.firstMatch
@@ -1091,13 +1100,16 @@ final class NeedsYouBubbleUITests: DemoTestCase {
         all.tap()
         // the question no longer waits; the request for leave does, with its answers
         XCTAssert(until(40) { waiting() == before - 1 }, "the bubble says \(waiting()) wait, after \(before)")
-        if app.buttons["Latest"].waitForExistence(timeout: 3) { app.buttons["Latest"].tap() }
+        // a line off the screen is not there to be found: back at the end of the chat, where the request is
+        let latest = app.buttons["Go to the latest message"]
+        if latest.waitForExistence(timeout: 3) { latest.tap() }
         XCTAssert(app.buttons["Allow"].firstMatch.waitForExistence(timeout: 5), "the request for leave was let go with them")
     }
 
     func testABubbleTakesHimBackToWhatWaitsOnHim() throws {
         // the demo's chat with its newest lines below the screen, a few seconds after it opens (`devBehind`)
         launch(["-airband.devBehind", "1", "-airband.devLongChat", "YES"])
+        atTheLatest()
         let allow = app.buttons["Allow"].firstMatch
         XCTAssert(allow.waitForExistence(timeout: 20), "the demo has no request for leave")
         let bubble = app.buttons["needs-you-bubble"]
@@ -1396,7 +1408,7 @@ final class EdgeSwipeUITests: DemoTestCase {
         let window = app.windows.firstMatch
         let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.35)).withOffset(CGVector(dx: 17, dy: 0))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 4, dy: window.frame.height * 0.35)))
-        XCTAssertTrue(until(5) { !report.exists || report.frame.midY > y + 40 }, "the conversation must scroll under the finger")
+        XCTAssertTrue(until(10) { !report.exists || report.frame.midY > y + 40 }, "the conversation must scroll under the finger (the report was at \(y), is at \(report.exists ? report.frame.midY : -1))")
         XCTAssertFalse(app.buttons["open-agents-page"].exists)
     }
 

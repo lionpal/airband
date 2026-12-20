@@ -41,7 +41,7 @@ struct MenuShows: Equatable {
 /// list while that is the same.
 private struct AgentsList: View, Equatable {
     // off screen it is the same list whatever changed; coming on screen it is drawn once with what there is now
-    nonisolated static func == (a: AgentsList, b: AgentsList) -> Bool { !b.live || (a.live && a.shows == b.shows && a.place === b.place) }
+    nonisolated static func == (a: AgentsList, b: AgentsList) -> Bool { a.live == b.live && (!b.live || (a.shows == b.shows && a.place === b.place)) }
     let model: RadioModel
     let shows: MenuShows
     let live: Bool
@@ -424,7 +424,8 @@ private struct AgentsList: View, Equatable {
                     }
                     .padding(.leading, 26).frame(minHeight: 52).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).accessibilityLabel("Agents page").accessibilityIdentifier("open-agents-page")
+                // away off the screen's edge while the list is closed, it is nothing to touch or to read out
+                .buttonStyle(.plain).accessibilityLabel("Agents page").accessibilityIdentifier(live ? "open-agents-page" : "agents-page-away").accessibilityHidden(!live)
                 Button(action: openSetup) {
                     HStack(spacing: 10) {
                         Image(systemName: "gearshape").font(.system(size: 17, weight: .medium))

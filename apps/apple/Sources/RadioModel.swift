@@ -454,7 +454,6 @@ import AppKit
     private var blocked: Bool { holding || settling || drawerSliding != 0 }
     /// Askings of the core for the screens, counted; the one last drawn; and one answered while he scrolled, kept
     /// for when he is done.
-    private var askings = 0
     private var drawn = 0
     private var kept: (Int, DeskChange)?
     /// One asking for what his computers changed is under way, or waits its turn; more changed since it began.
@@ -572,15 +571,21 @@ import AppKit
     private static let still: TimeInterval = 0.45
 
     /// What the screens show now, as the core says: nothing in it when nothing changed since it last said.
-    private nonisolated static func asked(_ desk: Desk) -> DeskChange {
+    /// With it, which asking it was: counted where the askings are put in order, so a later number is always
+    /// the newer answer, whichever thread asked. (Counted where the asking was begun, an answer worked out off
+    /// the main thread could be newer than one drawn meanwhile and still have the lower number: it was dropped,
+    /// and the core, having given it, never gave it again.)
+    private nonisolated static func asked(_ desk: Desk) -> (Int, DeskChange) {
         deskQueue.sync {
+            askedCount += 1
             // what the screen shows is in front of him: read, before it is drawn
             desk.shown()
             // the core says whether anything on the screens changed: only then are they drawn again, and the
             // chat is not laid out for nothing
-            return desk.update()
+            return (askedCount, desk.update())
         }
     }
+    private nonisolated(unsafe) static var askedCount = 0
 
     private func updateDesk() {
         #if os(iOS)
@@ -591,9 +596,7 @@ import AppKit
         guard task != .invalid else { return }
         defer { application.endBackgroundTask(task) }
         #endif
-        askings += 1
-        let mine = askings
-        let change = Self.asked(desk)
+        let (mine, change) = Self.asked(desk)
         if change.view != nil {
             // newer than anything asked for before it, drawn or kept
             drawn = mine
@@ -632,11 +635,9 @@ import AppKit
         guard task != .invalid else { return }
         #endif
         (asking, askedAt) = (true, Date())
-        askings += 1
-        let mine = askings
         let core: Desk = self.desk
         DispatchQueue.global(qos: .userInitiated).async {
-            let change = Self.asked(core)
+            let (mine, change) = Self.asked(core)
             DispatchQueue.main.async { [weak self] in
                 #if os(iOS)
                 application.endBackgroundTask(task)
@@ -654,8 +655,15 @@ import AppKit
                         self.draw(change)
                     }
                 } else if change.view == nil, !self.blocked {
-                    // the screens are the same; what is beside them (a device being added, the banners) is looked at
-                    self.draw(change)
+                    if let older = self.kept, older.0 > self.drawn {
+                        // nothing changed since what was kept back while he scrolled: that is the newest there is
+                        self.drawn = older.0
+                        self.kept = nil
+                        self.draw(older.1)
+                    } else {
+                        // the screens are the same; what is beside them (a device being added, the banners) is looked at
+                        self.draw(change)
+                    }
                 }
                 if self.again {
                     self.again = false
@@ -698,6 +706,8 @@ import AppKit
                 let older = (1...max(12, Dev.number("devLongCount"))).map { i -> ChatMessage in
                     var m = first
                     m.id = "dev-older-\(i)"
+                    // short lines of the phone's own making: the core has nothing more of them to fetch
+                    (m.long, m.marks) = (false, [])
                     m.text = "An older report, number \(i), so the chat runs longer than the screen."
                     m.at = first.at > UInt64(i) * 60_000 ? first.at - UInt64(i) * 60_000 : 0
                     return m

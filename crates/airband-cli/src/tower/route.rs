@@ -15,7 +15,7 @@ use understand::*;
 pub(super) use receipt::take;
 #[cfg(test)]
 use receipt::after_stopping;
-pub(super) use utterance::on_utterance;
+pub(super) use utterance::{on_utterance, your_calls};
 
 /// Start the new agent of an idea, as if he had just asked for it from a radio. Its tests run shell commands.
 #[cfg(all(test, unix))]

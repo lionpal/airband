@@ -27,6 +27,25 @@ pub(super) async fn peer_change(State(app): State<Arc<App>>, Sent(change): Sent<
             app.settings.change(|cfg| cfg.peers_move = on).map_err(no)?;
             log(format!("giving sessions to his other computers turned {} from his phone", if on { "on" } else { "off" }));
         }
+        Change::Approves { on } => {
+            app.settings.change(|cfg| cfg.approve_all = on).map_err(no)?;
+            log(format!("allowing every request for leave by itself turned {} from his phone", if on { "on" } else { "off" }));
+            // what already waits is allowed now
+            if on {
+                let mut inner = app.change();
+                if inner.allow_waiting() > 0 {
+                    inner.tell();
+                }
+            }
+        }
+        Change::YourCalls { on } => {
+            app.settings.change(|cfg| cfg.your_call_all = on).map_err(no)?;
+            log(format!("leaving every question to the agent that asked it turned {} from his phone", if on { "on" } else { "off" }));
+            // what already waits is answered now
+            if on {
+                crate::tower::route::your_calls(&app).await;
+            }
+        }
         // off, as it is until he turns it on: not introduced to anything
         Change::Introduce(_) if !app.cfg().peers_on => return Err(No(Shut::PeersOff.refusal())),
         Change::Introduce(intro) => {

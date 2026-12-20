@@ -432,7 +432,12 @@ pub(super) fn ask_him(app: &Arc<App>, a: Asking<'_>) -> (String, u64) {
         inner.record(Entry { id: entry.clone(), from: asker.clone(), agent: Some(a.agent.into()), team: Some(a.team), kind: Some(Kind::NeedsYou), short: Some("Open Airband to review a secret file transfer.".into()), more: true, options: vec![permit::ALLOW.into(), permit::DENY.into()], permit: Some(permit_id.clone()), leave: Some(request), aloud: Aloud::Waiting, full: what, secret_send: Some(card), ..Entry::default() });
         // over when the approval is: the card says so itself, and nothing is sent after
         inner.permits.insert(permit_id.clone(), Permit { always: None, agent_id: String::new(), entry: entry.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question: None, multiple: false, until: Some(expires / 1000), asker: Some(asker) });
-        push::consider(app, &mut inner, &entry);
+        // with his switch for allowing everything on it is allowed as it comes, and nobody is woken
+        if app.cfg().approve_all {
+            inner.allow_waiting();
+        } else {
+            push::consider(app, &mut inner, &entry);
+        }
         inner.tell();
     }
     app.peers.with(|st| st.held.insert(a.task.to_string(), Hold { permit: permit_id, files: a.files.iter().map(|f| f.id.clone()).collect() }));

@@ -36,6 +36,9 @@ struct ChatList: UIViewRepresentable {
     /// A chat shorter than the screen rests at the bottom of it, above the box he types in; this one at the top
     /// (an agent's chat with only its card).
     let atTop: Bool
+    /// The left edge is the swipe's (back from a chat, the drawer from everyone's): a touch that starts there
+    /// scrolls the chat or pulls the edge, and never reaches the line under it.
+    let edge: Bool
     let pilot: ChatPilot
     /// Whether the chat keeps to its end, and whether its end is on screen.
     let ended: (Bool, Bool) -> Void
@@ -77,19 +80,23 @@ struct ChatList: UIViewRepresentable {
         (c.ended, c.byHand, c.seen) = (ended, byHand, seen)
         pilot.list = c
         c.atTop = atTop
+        rows.edge = edge
         c.take(chat: chat, items: items)
     }
 
     /// The collection view: it says when it has been laid out, which is when the chat is kept to its end.
     final class Rows: UICollectionView {
         fileprivate weak var pilot: Coordinator?
+        fileprivate var edge = false
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            let hit = super.hitTest(point, with: event)
+            // at the left edge the touch is the list's own (it scrolls), not the line's (a name there is a button)
+            if edge, hit != nil, convert(point, to: nil).x < Drawer.edge { return self }
+            return hit
+        }
         override func layoutSubviews() {
             super.layoutSubviews()
             pilot?.laidOut()
-        }
-        override func adjustedContentInsetDidChange() {
-            super.adjustedContentInsetDidChange()
-            setNeedsLayout()
         }
     }
 

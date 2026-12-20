@@ -253,6 +253,14 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
         tasks.thread("tidy", every::TIDY, move || app.reap());
     }
     {
+        // his switch for leaving every question to its agent: what waits is answered, looked at every few seconds
+        let app = on(app);
+        tasks.every("your calls", Duration::from_secs(3), move || {
+            let app = app.clone();
+            async move { route::your_calls(&app).await }
+        });
+    }
+    {
         let app = on(app);
         tasks.every("prune", every::PRUNE, move || {
             let app = app.clone();

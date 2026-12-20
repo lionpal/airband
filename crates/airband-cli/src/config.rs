@@ -115,6 +115,17 @@ pub(crate) struct Config {
     /// `airband peers move on|off`, or his switch on the phone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) peers_move: bool,
+    /// Every request for leave is allowed by itself, an experimental setting: on, a request that offers Allow
+    /// (a tool's, a secret file transfer's, an agent's card) is answered with Allow as it comes, with nobody
+    /// asked (`permit`). Off (as on a new install), each waits on him. By his switch on the phone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) approve_all: bool,
+    /// Every question an agent asks him is left to that agent, an experimental setting: on, each is answered
+    /// with the words of his YOLO button as it comes (`route::your_calls`). A request for leave is not a
+    /// question, and has its own switch above. Off (as on a new install), each waits on him. By his switch on
+    /// the phone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) your_call_all: bool,
     /// Whether a coding session he opened himself is given airband's tools (sending him files, and reaching his
     /// other agents while messages between computers are on): on unless he turns it off ([`SESSION_TOOLS`]).
     /// Agents airband runs, and those an agent defined in memory runs in, always have them.

@@ -46,18 +46,20 @@ final class Screen: Observable, @unchecked Sendable {
     /// that part is told.
     subscript<T>(dynamicMember part: WritableKeyPath<DeskView, T>) -> T {
         get {
-            watched.access(self, keyPath: \Screen.[read: part as KeyPath<DeskView, T>])
+            watched.access(self, keyPath: \Screen.[read: part])
             watched.access(self, keyPath: \Screen.rest)
             return now[keyPath: part]
         }
         set {
-            watched.withMutation(of: self, keyPath: \Screen.[read: part as KeyPath<DeskView, T>]) { now[keyPath: part] = newValue }
+            watched.withMutation(of: self, keyPath: \Screen.[read: part]) { now[keyPath: part] = newValue }
             said.send(now)
         }
     }
 
     /// What a part is watched under.
-    private subscript<T>(read part: KeyPath<DeskView, T>) -> T { now[keyPath: part] }
+    // Always by the same kind of key path (a writable one): two paths to one field of different kinds are not
+    // equal, and who read by one would not be told by the other.
+    private subscript<T>(read part: WritableKeyPath<DeskView, T>) -> T { now[keyPath: part] }
 
     /// The whole description, read without watching any of it.
     var all: DeskView { now }
@@ -84,7 +86,7 @@ final class Screen: Observable, @unchecked Sendable {
         return changed.map(\.name)
     }
 
-    private static func part<T: Equatable>(_ name: String, _ path: KeyPath<DeskView, T>) -> Part {
+    private static func part<T: Equatable>(_ name: String, _ path: WritableKeyPath<DeskView, T>) -> Part {
         Part(
             name: name,
             same: { $0[keyPath: path] == $1[keyPath: path] },
