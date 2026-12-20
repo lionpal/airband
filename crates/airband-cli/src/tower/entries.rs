@@ -144,6 +144,10 @@ pub(super) struct Entry {
     /// What started this turn. Like the thread, kept only while the tower runs. Its verdict is kept.
     #[serde(default, skip)]
     pub(super) peer_turn: Option<PeerTurn>,
+    /// A late summary must not restore an internal helper's report. Only an in-flight summary
+    /// needs this flag. The quiet line itself is saved with its kind and short text.
+    #[serde(skip)]
+    pub(super) retired_helper: bool,
 }
 /// Where a line stands, as the `waiting` column keeps it.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -423,6 +427,10 @@ impl Inner {
         // the feed leave routine lines out.
         let answers = j.kind == Kind::Fyi && self.answers_him(id);
         let Some(e) = self.log.iter_mut().find(|e| e.id == id) else { return };
+        // A helper may have been identified and retired while its words were being read.
+        if e.retired_helper {
+            return;
+        }
         let kind = match e.peer_turn {
             // Once it has reported back to him, keep the result in his conversation.
             Some(PeerTurn::AfterReply) if j.kind == Kind::Report => {

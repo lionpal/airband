@@ -364,7 +364,15 @@ fn watch_tools(app: &Arc<App>) {
             }),
             // one the tower runs itself is reported by its own driver, whatever its tool lists
             hooked: Box::new(move |session| hooking.read().find(session).is_some_and(|s| s.hooked)),
-            listed: Box::new(move |harness| having.read().sessions.iter().filter(|s| s.agent.harness == harness && s.listed && s.agent.deliver != Some(Deliver::Held)).map(|s| s.agent.id.clone()).collect()),
+            listed: Box::new(move |harness, all| having.read().external_sessions(harness, all)),
+            forget_children: {
+                let app = app.clone();
+                Box::new(move |harness, ids| {
+                    let mut inner = app.change();
+                    inner.forget_children(harness, ids);
+                    inner.tell();
+                })
+            },
         }
     };
     crate::adapters::watch_all(&tower);

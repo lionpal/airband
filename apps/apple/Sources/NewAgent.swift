@@ -126,7 +126,7 @@ struct NewAgentSheet: View {
                             } words: {
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(s.toolName).foregroundStyle(Palette.ink).lineLimit(1)
-                                    Text(s.label.isEmpty ? "No account in use" : s.label).font(.footnote)
+                                    Text(accountLabel(s)).font(.footnote)
                                         .foregroundStyle(s.label.isEmpty ? Palette.quiet : Palette.soft).lineLimit(1).truncationMode(.middle)
                                 }
                             }
@@ -357,6 +357,17 @@ struct NewAgentSheet: View {
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
     }
 
+    // The Accounts page may still know who was using this tool while the tower checks
+    // again. This label never supplies an account id to the launch request.
+    private func accountLabel(_ start: DeskChatStart) -> String {
+        if !start.label.isEmpty { return start.label }
+        if let cached = model.accountStations.first(where: { $0.station == computer })?.accounts
+            .first(where: { $0.harness == start.tool && $0.live }), !cached.label.isEmpty {
+            return "Last used \(cached.label)"
+        }
+        return "Use current login"
+    }
+
     /// A tool as the card says it: "Claude Code · you@example.com", or its name alone when it has no account in use.
     static func called(_ s: DeskChatStart) -> String {
         s.label.isEmpty ? s.toolName : "\(s.toolName) \u{00B7} \(s.label)"
@@ -372,7 +383,7 @@ struct NewAgentSheet: View {
                         pickStart(s.id)
                         path = []
                     } label: {
-                        ChatStartRow(start: s, chosen: s.id == startPicked).contentShape(Rectangle())
+                        ChatStartRow(start: s, accountLabel: accountLabel(s), chosen: s.id == startPicked).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).listRowBackground(Palette.card)
                     .accessibilityIdentifier("new-agent-start-\(s.tool)")
@@ -751,6 +762,7 @@ struct PickTile<Mark: View, Words: View>: View {
 
 struct ChatStartRow: View {
     let start: DeskChatStart
+    let accountLabel: String
     /// Ticked: the one picked, in the list.
     let chosen: Bool
 
@@ -766,7 +778,7 @@ struct ChatStartRow: View {
                     if !start.maker.isEmpty { Text(start.maker).font(.footnote).foregroundStyle(Palette.quiet) }
                 }
                 .lineLimit(1)
-                Text(start.label.isEmpty ? "No account in use" : start.label).font(.subheadline).foregroundStyle(start.label.isEmpty ? Palette.quiet : Palette.soft)
+                Text(accountLabel).font(.subheadline).foregroundStyle(start.label.isEmpty ? Palette.quiet : Palette.soft)
                     .lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 8)

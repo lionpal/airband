@@ -526,14 +526,21 @@ impl Desk {
         Ok(here.tools.into_iter().map(|t| crate::services::CodingTool { first: first(&t.harness), id: t.harness, name: t.name }).collect())
     }
 
-    /// The ways a new chat can start on a computer: each of its accounts, grouped by tool in the catalogue's
-    /// order with the one in use first, using the account in use for each tool. `computer` as for
+    /// Each tool the computer found or has an account in use for, in catalogue order. `computer` as for
     /// [`Desk::agent_defaults`]. Blocks: call it off the main thread.
     pub fn chat_starts(&self, computer: Option<String>) -> Result<Vec<DeskChatStart>, RadioError> {
         let here = self.here_on(computer.clone(), None)?;
         let (radio, _) = self.station_of(computer.map(StationId::new).as_ref())?;
         match radio.start_accounts()? {
-            Some(accounts) => Ok(chat_starts(&here.tools, &accounts)),
+            Some(answer) => {
+                let mut starts = chat_starts(&here.tools, &answer.accounts);
+                // Local names can come from the last successful check. Show the name,
+                // but never switch a tool back to a cached login when starting a chat.
+                if answer.checked_at == 0 {
+                    for start in &mut starts { start.account = None; }
+                }
+                Ok(starts)
+            }
             None => {
                 // Towers predating the accounts endpoint only know their tools.
                 let found = here.tools.iter().any(|tool| tool.found);
@@ -696,12 +703,18 @@ impl Desk {
     }
 }
 
-/// Each tool with an account in use on this computer, in catalogue order.
+/// A tool can start with its own login while account details are unavailable. Never
+/// select a saved login by position: passing an account id can switch every session.
 pub(crate) fn chat_starts(tools: &[ToolDefaults], accounts: &[airband_core::radio::Account]) -> Vec<DeskChatStart> {
     let catalog = airband_core::catalog::current();
     let mut seen = HashSet::new();
     let mut rows: Vec<_> = accounts.iter().filter(|a| a.live && seen.insert(&a.harness))
         .map(|a| start_row(&a.harness, tools, Some(a))).collect();
+    for tool in tools {
+        if tool.found && seen.insert(&tool.harness) {
+            rows.push(start_row(&tool.harness, tools, None));
+        }
+    }
     rows.sort_by_key(|row| (catalog.tools.iter().position(|t| t.id == row.tool).unwrap_or(usize::MAX), row.tool.clone()));
     rows
 }

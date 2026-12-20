@@ -16,10 +16,8 @@ struct ComputerSection: View {
     }
 
     var body: some View {
-        let accounts = accounts
-        // its coding tools that have an account in use, and how many accounts it has in all
-        let tools = accounts.filter { tool in tool.rows.contains { $0.entry.live } }
-        let count = accounts.reduce(0) { $0 + $1.rows.count }
+        // While an account is being checked, keep its tool in the list by name.
+        let tools = accounts
         Section {
             // first, its icon and name, both his to change: the section has no heading of its own
             NameRow(computer: computer, main: main) { model.setPicture($0, of: computer.id) }
@@ -31,9 +29,7 @@ struct ComputerSection: View {
                     HStack(alignment: .center) {
                         Text("Accounts")
                         Spacer(minLength: 12)
-                        if tools.isEmpty {
-                            if count > 0 { Text("\(count)").foregroundStyle(.secondary) }
-                        } else {
+                        if !tools.isEmpty {
                             VStack(alignment: .trailing, spacing: 3) {
                                 ForEach(tools, id: \.harness) { tool in
                                     HStack(spacing: 5) {

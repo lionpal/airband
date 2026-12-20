@@ -120,19 +120,32 @@ pub(crate) fn terminal_owner(id: &str) -> Option<u32> {
     Some(pid)
 }
 
+/// A new helper can report before its summary exists. Only trust the root when the
+/// environment describes this exact hook, since another conversation may be inherited.
+fn child_hook(id: &str) -> bool {
+    use crate::adapters::env;
+    conversation_id(id) && env("ANTIGRAVITY_CONVERSATION_ID").is_some_and(|current| current.eq_ignore_ascii_case(id))
+        && env("ANTIGRAVITY_ROOT_CONVERSATION_ID").is_some_and(|root| conversation_id(&root) && !root.eq_ignore_ascii_case(id))
+}
+
 fn events(hook: &Value) -> Vec<AgentEvent> {
     let Ok(hook) = Hook::deserialize(hook) else { return Vec::new() };
     if hook.conversation_id.trim().is_empty() {
         return Vec::new();
     }
-    let said = match crate::adapters::hooks::which(HOOKS, Some(&hook.hook_event_name)) {
-        Some(HookEvent::SessionStart) => vec![Event::Checkin],
-        // a turn begins with its first call to the model; the later ones are the same turn going on
-        Some(HookEvent::PreInvocation) if hook.invocation_num == Some(0) => vec![Event::Working],
-        Some(HookEvent::Stop) => vec![ended(&hook)],
-        _ => Vec::new(),
+    let Some(event) = crate::adapters::hooks::which(HOOKS, Some(&hook.hook_event_name)) else { return Vec::new() };
+    if matches!(event, HookEvent::PreInvocation) && hook.invocation_num != Some(0) {
+        return Vec::new();
+    }
+    if child_hook(&hook.conversation_id) || !children(std::slice::from_ref(&hook.conversation_id)).is_empty() {
+        return Vec::new();
+    }
+    let said = match event {
+        HookEvent::SessionStart => Event::Checkin,
+        HookEvent::PreInvocation => Event::Working,
+        HookEvent::Stop => ended(&hook),
     };
-    crate::adapters::hooks::from_agent(Some(agent(&hook.conversation_id, hook.cwd.clone(), hook.model_name.clone())), said)
+    crate::adapters::hooks::from_agent(Some(agent(&hook.conversation_id, hook.cwd, hook.model_name)), vec![said])
 }
 
 /// What a stopped turn came to: its error in its own words, nothing for one he stopped, else its last answer.
@@ -361,6 +374,18 @@ fn folders() -> Vec<(String, String)> {
     read.unwrap_or_default().into_iter().filter(|(folder, id)| !folder.is_empty() && !id.is_empty()).collect()
 }
 
+/// Helpers such as the image generator send Stop hooks of their own. Only a recorded parent
+/// identifies a helper. An older database, an unknown id or a busy writer hides nothing.
+fn children(ids: &[String]) -> Vec<String> {
+    use rusqlite::{Connection, OpenFlags};
+    let path = state().join(crate::adapters::row_says(NAME, Row::Summaries));
+    if ids.is_empty() || !path.is_file() { return Vec::new(); }
+    let Ok(db) = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX) else { return Vec::new() };
+    if db.busy_timeout(std::time::Duration::ZERO).is_err() { return Vec::new(); }
+    let Ok(mut q) = db.prepare("SELECT parent_conversation_id FROM conversation_summaries WHERE conversation_id = ?1") else { return Vec::new() };
+    ids.iter().filter(|id| q.query_row([id], |r| r.get::<_, String>(0)).is_ok_and(|parent| !parent.trim().is_empty() && !parent.trim().eq_ignore_ascii_case(id))).cloned().collect()
+}
+
 /// The folder a conversation works in, by its own record in Antigravity's database of conversations (the
 /// `conversation_summaries` table, its `workspace_uris`: a JSON list of `file://` addresses). A conversation it
 /// records no folder for, or more than one, has no one folder by that record. Opened read-only: Antigravity
@@ -513,6 +538,7 @@ mod usage;
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     usage: Some(usage::read),
     hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: Some("{}"), permission: None }),
+    children: Some(children),
     sessions: Some(&crate::adapters::Sessions { open: |_| open().map(crate::adapters::Listing::whole), worked }),
     acp: Some(&crate::adapters::Acp { prepare: None, login_at_start: false, failure_in_text: None, recover: Some(held_update), leave: Some(acp_leave), record: None, form_question: None }),
     prompts: Some(prompts),
@@ -667,6 +693,67 @@ mod tests {
         forget_all_but(&[]);
         assert!(!READ.lock().unwrap().contains_key(&t));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn only_the_current_hooks_own_root_can_identify_a_helper_before_the_summary_exists() {
+        use crate::adapters::{golden::Scratch, test_env};
+        let _home = Scratch::new(NAME);
+        let root = "11111111-1111-4111-8111-111111111111";
+        let child = "22222222-2222-4222-8222-222222222222";
+        let start = |id: &str| events(&hook("SessionStart", json!({ "conversationId": id })));
+        test_env::set("ANTIGRAVITY_ROOT_CONVERSATION_ID", root);
+        assert_eq!(start(child).len(), 1);
+        test_env::set("ANTIGRAVITY_CONVERSATION_ID", root);
+        assert_eq!(start(root).len(), 1);
+        assert_eq!(start(child).len(), 1);
+        test_env::set("ANTIGRAVITY_CONVERSATION_ID", child);
+        assert!(start(child).is_empty());
+        assert_eq!(start(root).len(), 1);
+        test_env::set("ANTIGRAVITY_ROOT_CONVERSATION_ID", "unknown");
+        assert_eq!(start(child).len(), 1);
+    }
+
+    #[test]
+    fn helpers_never_check_in_and_earlier_hook_only_rows_leave_without_the_parent() {
+        use crate::adapters::{golden::Scratch, Listing, Open, Tower};
+        let _home = Scratch::new(NAME);
+        std::fs::create_dir_all(state()).unwrap();
+        let db = rusqlite::Connection::open(state().join(crate::adapters::row_says(NAME, Row::Summaries))).unwrap();
+        let stop = |id: &str| events(&hook("Stop", json!({ "conversationId": id })));
+        assert_eq!(stop("child").len(), 1);
+        db.execute_batch("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, parent_conversation_id TEXT);
+            INSERT INTO conversation_summaries VALUES ('parent', ''), ('child', 'parent'), ('nested', 'child'), ('held', 'parent'), ('self', ' SELF '), ('empty', ' ');").unwrap();
+        assert!(stop("child").is_empty());
+        assert!(events(&hook("SessionStart", json!({ "conversationId": "nested" }))).is_empty());
+        assert!(events(&hook("PreInvocation", json!({ "conversationId": "child", "invocationNum": 0 }))).is_empty());
+        assert_eq!(stop("parent").len(), 1);
+        assert_eq!(stop("unknown").len(), 1);
+        assert_eq!(stop("self").len(), 1);
+        assert_eq!(stop("empty").len(), 1);
+        let (send, recv) = std::sync::mpsc::channel();
+        let tower = Tower {
+            event: Box::new(|_| unreachable!()),
+            forget_children: Box::new(move |name, ids| {
+                assert_eq!(name, NAME);
+                send.send(ids.to_vec()).unwrap();
+            }),
+            holds: Box::new(|id| id == "held"),
+            hooked: Box::new(|_| true),
+            found: Box::new(|_, _| unreachable!()),
+            listed: Box::new(|_, all| {
+                assert!(all);
+                ["parent", "child", "held", "unknown"].map(String::from).to_vec()
+            }),
+        };
+        let mut listing = Listing::whole(["parent", "nested"].map(|id| Open { agent: agent(id, None, None), idle: true }).to_vec());
+        crate::adapters::skip_children(NAME, ADAPTER.children.unwrap(), Some(&mut listing), &tower, &mut Default::default());
+        assert_eq!(recv.try_iter().collect::<Vec<_>>(), [vec!["child".to_string()]]);
+        assert_eq!(listing.open.len(), 1);
+        assert_eq!(listing.open[0].agent.id, "parent");
+        // Even when no open-session list is available, a late parent record retires a hook-only row.
+        crate::adapters::skip_children(NAME, ADAPTER.children.unwrap(), None, &tower, &mut Default::default());
+        assert_eq!(recv.try_recv().unwrap(), ["child"]);
     }
 
     #[test]

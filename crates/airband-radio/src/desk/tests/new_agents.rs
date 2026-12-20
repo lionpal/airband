@@ -456,8 +456,29 @@ fn a_refused_launch_returns_its_reason_and_an_old_tower_can_still_open_a_chat() 
     desk.stop();
 }
 
-/// The New chat card lists a computer's accounts, grouped by tool in the catalogue's order with the one in use
-/// first. Installed tools without an active account are left out.
+#[test]
+fn a_cached_name_can_label_a_tool_without_switching_it_on_launch() {
+    let dir = temp("chat-cached-account");
+    let (computer, _) = tower("laptop");
+    let desk = desk_with(&dir, vec![(link(1), computer.clone())]);
+    desk.set_links(vec![link(1)]);
+    page(&desk);
+    let start = |checked_at| {
+        computer.answers::<at::Accounts>(&airband_core::radio::Accounts {
+            accounts: vec![account_of("tool", "work", "Work", true)], checked_at, ..Default::default()
+        });
+        desk.chat_starts(Some(station_id(&link(1)).to_string())).unwrap().remove(0)
+    };
+    let cached = start(0);
+    assert_eq!(cached.label, "Work");
+    assert!(cached.account.is_none());
+    let checked = start(123);
+    assert_eq!(checked.id, cached.id);
+    assert_eq!(checked.account.as_deref(), Some("work"));
+    desk.stop();
+}
+
+/// The New chat card keeps installed tools while the computer checks which account is in use.
 #[test]
 fn a_new_chat_starts_with_each_tool_as_the_account_it_uses_now() {
     let tools = [tool_here("codex", true), tool_here("claude-code", true), tool_here("opencode", true), tool_here("gemini", false)];
@@ -468,6 +489,7 @@ fn a_new_chat_starts_with_each_tool_as_the_account_it_uses_now() {
     let mut want = vec![
         ("claude-code", Some("h"), "home@example.com", true),
         ("codex", Some("c"), "c@example.com", true),
+        ("opencode", None, "", false),
     ];
     want.sort_by_key(|w| order(w.0));
     assert_eq!(shown, want);
@@ -475,7 +497,12 @@ fn a_new_chat_starts_with_each_tool_as_the_account_it_uses_now() {
     // one row a tool, named, the account not in use left out
     assert!(starts.iter().all(|s| s.tool_name == format!("{} name", s.tool)));
     let none_live = super::super::new_agents::chat_starts(&tools, &[account_of("codex", "c", "c@example.com", false)]);
-    assert!(none_live.is_empty());
+    assert_eq!(none_live.len(), 3);
+    assert!(none_live.iter().all(|s| !s.live && s.account.is_none() && s.label.is_empty()));
+    let partial = super::super::new_agents::chat_starts(&tools, &[accounts[0].clone(), accounts[2].clone()]);
+    let waiting = partial.iter().find(|s| s.tool == "claude-code").unwrap();
+    assert_eq!(waiting.id, starts.iter().find(|s| s.tool == "claude-code").unwrap().id);
+    assert!(!waiting.live && waiting.account.is_none(), "a saved login must not cause a switch");
     // each says who makes its tool, as the catalogue does
     let maker = |h: &str| airband_core::catalog::current().tools.iter().find(|t| t.id == h).map(|t| t.maker.clone()).unwrap_or_default();
     assert!(starts.iter().all(|s| s.maker == maker(&s.tool)));
@@ -486,9 +513,9 @@ fn a_new_chat_starts_with_each_tool_as_the_account_it_uses_now() {
 }
 
 /// An account for a tool the computer did not say it can start is offered all the same: an account is enough.
-/// An empty account list leaves the picker empty.
+/// With no accounts and no tools found there is nothing to offer.
 #[test]
-fn an_active_account_is_enough_and_empty_accounts_offer_no_tools() {
+fn an_active_account_is_enough_even_if_the_tool_was_not_detected() {
     let starts = super::super::new_agents::chat_starts(&[tool_here("codex", true)], &[account_of("gemini", "g", "g@example.com", true)]);
     assert!(starts.iter().any(|s| s.tool == "gemini" && s.account.as_deref() == Some("g")));
     let older = super::super::new_agents::chat_starts(&[tool_here("codex", false), tool_here("opencode", false)], &[]);

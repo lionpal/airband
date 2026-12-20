@@ -581,7 +581,8 @@ fn demo_accounts() -> airband_core::radio::Accounts {
         accounts.push(account("second", second, "you@example.com", true));
     }
     accounts.push(account("demo", HARNESS, "you@example.com", true));
-    airband_core::radio::Accounts { accounts, ..Default::default() }
+    // The demo already knows the login in use. It has no pending usage check.
+    airband_core::radio::Accounts { accounts, checked_at: now_ms(), ..Default::default() }
 }
 
 fn said(agent: &Agent, id: String, at: u64, text: String) -> Message {
