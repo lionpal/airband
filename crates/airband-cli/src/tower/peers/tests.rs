@@ -1368,3 +1368,31 @@ async fn a_result_survives_an_update_between_completion_and_the_next_poll() {
     assert_eq!(retry.status.message.unwrap().words(), "unique result text");
     assert!(crate::lock::held(&got.0).is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listed_agent_without_a_route_refuses_before_submission() {
+    let (app, ways) = tower("peer-no-connection");
+    agent(&app, "a1", "/w/shop");
+    app.change().session("a1").unwrap().agent.deliver = None;
+    let request = send("shop", 1, WORDS, "no-connection");
+    let t = sent_task(&app, call(Method::Post, "/v1/peer/a2a", request.body.clone())).await;
+    assert_eq!(t.status.state, TaskState::Rejected);
+    assert_eq!(refused_of(&t), Some(Refused::TurnedAway));
+    assert_eq!(sent_task(&app, request).await.id, t.id);
+    assert!(app.peers.look(|s| s.waiting.is_empty() && s.turns.is_empty()));
+    assert!(crate::lock::held(&ways.0).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unrelated_hook_cannot_answer_a_direct_prompt() {
+    let (app, ways) = tower("peer-direct-hook");
+    agent(&app, "a1", "/w/shop");
+    let t = sent_task(&app, send("shop", 1, WORDS, "direct")).await;
+    until(|| !crate::lock::held(&ways.0).is_empty()).await;
+    app.peers.with(|st| st.direct_turns.insert("a1".into()));
+    turn_ended(&app, "a1", TurnEnd::Said("unrelated".into()));
+    assert_eq!(inbound::task_for_test(&app, &pair(), &t.id).status.state, TaskState::Working);
+    complete_turn(&app, "a1", TurnEnd::Said("the answer".into()));
+    let done = inbound::task_for_test(&app, &pair(), &t.id);
+    assert_eq!(done.status.message.unwrap().words(), "the answer");
+}

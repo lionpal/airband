@@ -84,6 +84,9 @@ fn open_now(st: &State) -> Kept {
     let queued: HashSet<_> = st.waiting.iter().filter_map(|p| p.task.as_ref()).collect();
     let recent: HashSet<_> = st.recent.iter().map(|r| &r.id).collect();
     let inbound = st.inbound.iter().filter_map(|(id, t)| {
+        // A one-turn client belongs to this process. After a restart it cannot
+        // answer. Never replay its prompt or accept another turn as its reply.
+        if t.state == TaskState::Working && t.agent.as_ref().is_some_and(|id| st.direct_turns.contains(id)) { return None }
         let open = t.state == TaskState::Working || (t.state == TaskState::Submitted && (t.receipt.is_some() || queued.contains(id)));
         let agent = t.agent.clone().filter(|_| open || recent.contains(id))?;
         Some((id.clone(), KeptIn { pair: t.pair.clone(), thread: t.thread.clone(), from: t.from.clone(), message: t.message.clone(), agent, state: t.state, note: t.note.clone(), receipt: t.receipt.clone(), answer_files: t.answer_files.clone() }))

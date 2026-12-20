@@ -267,6 +267,9 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
     if !allowed(app, pair, &from, agent.as_deref()).await {
         return rejected(denied());
     }
+    if let Some(target) = &agent && !queue::reachable(app, target).await {
+        return rejected(Refused::TurnedAway);
+    }
     let callsign = agent.as_ref().and_then(|a| here_name(&app.read(), a));
     let note = Note { hop: from.hop, agent: callsign, ..Note::default() };
     let t = task_of(&id, &thread, TaskState::Submitted, None, &note);

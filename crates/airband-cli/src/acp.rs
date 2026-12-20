@@ -1036,28 +1036,33 @@ fn listed(commands: &Value) -> Vec<airband_core::commands::Listed> {
 fn ask_leave(held: &Held, params: Value, request: Value, me: Agent) {
     let to_program = held.to_program.clone();
     std::thread::spawn(move || {
-        // read by its tool's own code where it has its own way of saying what it wants to do, else by the protocol's
-        let ask = match adapters::acp_leave(&params, &me) {
-            adapters::AcpLeave::Protocol => leave(&params, me),
-            adapters::AcpLeave::Own(ask) => ask.map(|ask| *ask),
-        };
-        // its own answer for from now on, when it gives one, is offered him too
-        let ask = ask.map(|ask| airband_core::agent::PermissionAsk { always: always(&params), ..ask });
-        let outcome = ask.and_then(|ask| match adapters::ask_him_while(&ask, None) {
-            adapters::Answer::Always => option_of(&params, "allow_always"),
-            adapters::Answer::Said(allow, _) => option(&params, allow),
-            _ => None,
-        });
-        let answer = json!({ "jsonrpc": "2.0", "id": request, "result": { "outcome": match outcome {
-            Some(option) => json!({ "outcome": "selected", "optionId": option }),
-            // No answer chooses nothing: waiting never becomes a yes.
-            None => json!({ "outcome": "cancelled" }),
-        } } });
+        let answer = permission_reply(params, request, me);
         if let Some(to) = crate::lock::held(&to_program).as_mut() {
             use std::io::Write;
             writeln!(to, "{answer}").and_then(|()| to.flush()).ok();
         }
     });
+}
+
+/// Held sessions and a single turn in an existing conversation ask in exactly the same way.
+pub(crate) fn permission_reply(params: Value, request: Value, me: Agent) -> Value {
+    // read by its tool's own code where it has its own way of saying what it wants to do, else by the protocol's
+    let ask = match adapters::acp_leave(&params, &me) {
+        adapters::AcpLeave::Protocol => leave(&params, me),
+        adapters::AcpLeave::Own(ask) => ask.map(|ask| *ask),
+    };
+    // its own answer for from now on, when it gives one, is offered him too
+    let ask = ask.map(|ask| airband_core::agent::PermissionAsk { always: always(&params), ..ask });
+    let outcome = ask.and_then(|ask| match adapters::ask_him_while(&ask, None) {
+        adapters::Answer::Always => option_of(&params, "allow_always"),
+        adapters::Answer::Said(allow, _) => option(&params, allow),
+        _ => None,
+    });
+    json!({ "jsonrpc": "2.0", "id": request, "result": { "outcome": match outcome {
+        Some(option) => json!({ "outcome": "selected", "optionId": option }),
+        // No answer chooses nothing: waiting never becomes a yes.
+        None => json!({ "outcome": "cancelled" }),
+    } } })
 }
 
 /// A request for leave of the agent's, as he is asked it: in its tool's row's words for the protocol's kind of

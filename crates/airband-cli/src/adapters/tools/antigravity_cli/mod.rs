@@ -14,11 +14,13 @@
 //! - no hook that asks leave: its own prompt is not one a hook can answer (`PreToolUse` runs for every tool,
 //!   before Antigravity has decided whether to ask), so its requests for leave stay at its own keyboard;
 //! - on Windows the owner of the conversation lock can be reached at its terminal; elsewhere only a held session takes words;
-//! - no hook when a session ends: one has ended when the lock it holds while open (`presence/`) is let go.
+//! - a terminal holds a lock in `presence/`. A conversation opened through Remote Control can have
+//!   hooks but no terminal of its own. For a peer message it can take one turn by id (`remote`).
 #![cfg_attr(test, allow(clippy::disallowed_macros, reason = "fixtures in the tool's own shapes"))]
 mod keys;
 pub(crate) use keys::Row;
 mod commands;
+pub(crate) mod remote;
 use crate::adapters::hooks::On;
 use airband_core::agent::{Agent, AgentEvent, Event, PermissionAsk};
 use serde::Deserialize;
@@ -437,7 +439,7 @@ fn open() -> Option<Vec<crate::adapters::Open>> {
     for file in files {
         // a lock file is the conversation's id and `.lock`, read as the path's own parts, never by its spelling
         let (Some(id), Some(ext)) = (file.file_stem().and_then(|s| s.to_str()), file.extension()) else { continue };
-        if ext != "lock" {
+        if ext != "lock" || remote::serving(id) {
             continue;
         }
         match airband_io::files::locked(&file) {

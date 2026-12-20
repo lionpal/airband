@@ -205,7 +205,7 @@ fn refused_words(r: &Refused) -> String {
         Refused::OtherVersion => "the other computer's airband does not speak this".into(),
         Refused::NotStarted => "the user did not start an agent there".into(),
         Refused::CannotInterrupt => "Send Now is off for this agent. The user can turn on Can interrupt other agents in its agent menu.".into(),
-        Refused::TurnedAway => "the agent's tool turned it away".into(),
+        Refused::TurnedAway => "the agent's tool could not accept the message".into(),
         Refused::File { file, why: NotShared::TooLarge } => format!("{file} is larger than the {} MB one file may be", airband_core::peer::files::FILE_MOST / (1024 * 1024)),
         Refused::File { file, why: NotShared::TooMany } => format!("{file} is past the {} files a message carries", airband_core::agent::SHARE_MOST),
         Refused::File { file, why } => format!("{file} cannot be sent ({})", serde_json::to_value(why).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default()),

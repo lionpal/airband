@@ -160,6 +160,8 @@ pub(super) struct State {
     limits_out: HashMap<String, Limits>,
     /// For each agent here whose turn a peer's message (or an answer to its own) started, that turn.
     turns: HashMap<String, Turn>,
+    /// An unrelated Stop hook from Remote Control cannot answer this client's prompt.
+    direct_turns: HashSet<String>,
     /// Answers to an agent's own messages its tool said it would let in later, by the tool's receipt: the agent,
     /// and the turn the answer starts once it is let in ([`settle_receipts`]). An answer has no task here to
     /// follow it, so this is how its turn is known to be the peer's.
@@ -419,6 +421,11 @@ pub(super) enum TurnEnd {
 /// An agent here ended a turn. What it said after it took a teammate's message is that message's answer; its
 /// turn is no longer a peer's; and what waited for the turn to end goes to it.
 pub(super) fn turn_ended(app: &Arc<App>, agent: &str, end: TurnEnd) {
+    if app.peers.look(|st| st.direct_turns.contains(agent)) { return }
+    complete_turn(app, agent, end);
+}
+
+fn complete_turn(app: &Arc<App>, agent: &str, end: TurnEnd) {
     settle_receipts(app);
     let cfg = app.cfg();
     let station = config::station(&cfg);
@@ -497,6 +504,7 @@ pub(super) fn turned_off(app: &Arc<App>) {
         let dropped = st.waiting.len() + st.inbound.values().filter(|t| !t.state.ended()).count();
         st.waiting.clear();
         st.turns.clear();
+        st.direct_turns.clear();
         st.replies.clear();
         let rev = st.next_rev();
         for t in st.inbound.values_mut().filter(|t| !t.state.ended()) {
