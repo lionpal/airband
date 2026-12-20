@@ -462,6 +462,8 @@ import AppKit
     private var asking = false
     private var waitingTurn = false
     private var again = false
+    /// Whether he just opened or closed the list of agents, and when: shown at once, before the core answers.
+    var agentsAsked: (open: Bool, at: Date)?
     /// The asking that waits its turn is for something he did himself.
     private var againHis = false
     private var askedAt = Date.distantPast
@@ -683,7 +685,12 @@ import AppKit
 
     /// Draw what the core said the screens show, when it said they changed, and look at what is beside them.
     private func draw(_ change: DeskChange) {
-        if let now = change.view {
+        if var now = change.view {
+            // the list of agents he just opened or closed stays as he put it until the core's answer says the same:
+            // an answer worked out a moment before his tap would slide it back and out again
+            if let asked = agentsAsked {
+                if now.agentsOpen == asked.open || Date().timeIntervalSince(asked.at) > 2 { agentsAsked = nil } else { now.agentsOpen = asked.open }
+            }
             if Timings.on, let newest = now.feed.last?.id, newest != view.feed.last?.id { Timings.mark("newest \(newest)") }
             // the desk wrote the tile's file again: it is given its protection; what it shows changed: drawn again
             if now.tile.written != view.tile.written, let folder = Together.folder { Board.protect(folder.tilePath()) }

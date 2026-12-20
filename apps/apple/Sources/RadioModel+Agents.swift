@@ -116,7 +116,16 @@ extension RadioModel {
         tell("It did not restart.") { try self.desk.restartAgent(agent: id) }
     }
     /// Open or close the list of his agents.
-    func showAgents(_ open: Bool) { desk.showAgents(open: open) }
+    /// It slides at once, in the frame of his tap: the screen is told here, and the core after (it works out the
+    /// list's order, which comes a moment later).
+    func showAgents(_ open: Bool) {
+        if view.agentsOpen != open {
+            agentsAsked = (open, Date())
+            view.agentsOpen = open
+        }
+        desk.showAgents(open: open)
+        refresh()
+    }
 
     /// Change one of an agent's settings, now: `confirmed` once he said yes to the question the menu put first.
     func setSetting(_ agent: String, _ setting: String, _ value: String, confirmed: Bool) {

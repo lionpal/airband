@@ -103,6 +103,8 @@ struct FeedView: View {
     @State private var onScreen = OnScreen()
     /// How tall the chat is between the teams and the bottom of what he can see (above the keyboard, when it is up).
     @State var chatRoom: CGFloat = 400
+    /// How tall the buttons at the bottom are, with all that stands over them: the chat's inset there.
+    @State var footHeight: CGFloat = 0
     @FocusState var typing: Bool
     /// He has just turned reading aloud on: a line says so for a moment.
     @State var joined = false
@@ -402,8 +404,11 @@ struct FeedView: View {
                         foot
                     }
                     .readable()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footHeight = $0 }
                     .background(alignment: .bottom) {
-                        LinearGradient(stops: [.init(color: Palette.ground.opacity(0), location: 0), .init(color: Palette.ground.opacity(typingOpen || !model.tray.isEmpty ? 0.97 : 0.5), location: typingOpen || !model.tray.isEmpty ? 0.12 : 0.4), .init(color: Palette.ground.opacity(typingOpen || !model.tray.isEmpty ? 1 : 0.82), location: 1)], startPoint: .top, endPoint: .bottom)
+                        // the chat shows through, dimmed enough for the buttons to stand out; behind the box he
+                        // types in it is all but hidden, so his words are read against nothing else
+                        LinearGradient(stops: [.init(color: Palette.ground.opacity(0), location: 0), .init(color: Palette.ground.opacity(typingOpen ? 0.97 : 0.3), location: typingOpen ? 0.12 : 0.4), .init(color: Palette.ground.opacity(typingOpen ? 1 : 0.6), location: 1)], startPoint: .top, endPoint: .bottom)
                             .ignoresSafeArea(edges: .bottom).allowsHitTesting(false)
                     }
                 }
@@ -573,7 +578,7 @@ struct FeedView: View {
     #if os(iOS)
     /// The chat, as a list of UIKit's (ChatList.swift): it holds its own place, so nothing here brings it back.
     var feed: some View {
-        ChatRows(ticker: ticker, chat: chosen, opened: model.chosenWhole, showWhole: model.showWhole, atTop: model.only != nil && noMessages, edge: awayFromAll || (!wide && !model.view.agentsOpen), pilot: pilot,
+        ChatRows(ticker: ticker, chat: chosen, opened: model.chosenWhole, showWhole: model.showWhole, atTop: model.only != nil && noMessages, foot: footHeight, edge: awayFromAll || (!wide && !model.view.agentsOpen), pilot: pilot,
             openLive: { showLive(true) },
             ended: { following, shown in
                 scroll.endShown = shown
@@ -1244,7 +1249,7 @@ struct ChatRoom: PreferenceKey {
 /// that changed.
 private struct ChatRows: View, Equatable {
     nonisolated static func == (a: ChatRows, b: ChatRows) -> Bool {
-        a.ticker === b.ticker && a.chat == b.chat && a.opened == b.opened && a.showWhole == b.showWhole && a.atTop == b.atTop && a.edge == b.edge && a.pilot === b.pilot
+        a.ticker === b.ticker && a.chat == b.chat && a.opened == b.opened && a.showWhole == b.showWhole && a.atTop == b.atTop && a.foot == b.foot && a.edge == b.edge && a.pilot === b.pilot
     }
     @EnvironmentObject var model: RadioModel
     let ticker: Ticker
@@ -1252,6 +1257,7 @@ private struct ChatRows: View, Equatable {
     let opened: [String: Bool]
     let showWhole: Bool
     let atTop: Bool
+    let foot: CGFloat
     let edge: Bool
     let pilot: ChatPilot
     let openLive: () -> Void
@@ -1263,7 +1269,7 @@ private struct ChatRows: View, Equatable {
     private static let together: UInt64 = 10 * 60 * 1000
 
     var body: some View {
-        ChatList(chat: chat, items: items, atTop: atTop, edge: edge, pilot: pilot, ended: ended, byHand: byHand, seen: seen)
+        ChatList(chat: chat, items: items, atTop: atTop, foot: foot, edge: edge, pilot: pilot, ended: ended, byHand: byHand, seen: seen)
     }
 
     /// A row: its view at the chat's width, with the room above it, and the model its lines read.

@@ -36,6 +36,9 @@ struct ChatList: UIViewRepresentable {
     /// A chat shorter than the screen rests at the bottom of it, above the box he types in; this one at the top
     /// (an agent's chat with only its card).
     let atTop: Bool
+    /// How tall the buttons over the bottom of the chat are: its end rests above them, and its lines run on
+    /// under them as he scrolls.
+    let foot: CGFloat
     /// The left edge is the swipe's (back from a chat, the drawer from everyone's): a touch that starts there
     /// scrolls the chat or pulls the edge, and never reaches the line under it.
     let edge: Bool
@@ -80,6 +83,10 @@ struct ChatList: UIViewRepresentable {
         (c.ended, c.byHand, c.seen) = (ended, byHand, seen)
         pilot.list = c
         c.atTop = atTop
+        if c.foot != foot {
+            c.foot = foot
+            rows.setNeedsLayout()
+        }
         rows.edge = edge
         c.take(chat: chat, items: items)
     }
@@ -107,6 +114,7 @@ struct ChatList: UIViewRepresentable {
         private var order: [String] = []
         private var chat: String?
         fileprivate var atTop = false
+        fileprivate var foot: CGFloat = 0
         fileprivate var ended: (Bool, Bool) -> Void = { _, _ in }
         fileprivate var byHand: (Bool) -> Void = { _ in }
         fileprivate var seen: (Set<String>) -> Void = { _ in }
@@ -168,7 +176,16 @@ struct ChatList: UIViewRepresentable {
             laying = true
             defer { laying = false }
             let safe = rows.safeAreaInsets
-            let free = rows.bounds.height - safe.top - safe.bottom - rows.contentSize.height
+            // the buttons stand over the bottom of the list: that much of it is inset, with the screen's own
+            // edge below them when the list reaches it (it does not while the keyboard is up)
+            var under = foot
+            if let window = rows.window, window.bounds.height - rows.convert(rows.bounds, to: window).maxY < 1 { under += window.safeAreaInsets.bottom }
+            let more = max(0, under - safe.bottom)
+            if abs(rows.contentInset.bottom - more) > 0.5 {
+                rows.contentInset.bottom = more
+                rows.verticalScrollIndicatorInsets.bottom = more
+            }
+            let free = rows.bounds.height - safe.top - safe.bottom - more - rows.contentSize.height
             let top = atTop ? 0 : max(0, free)
             if abs(rows.contentInset.top - top) > 0.5 { rows.contentInset.top = top }
             if following, !hand, !gliding {
