@@ -535,6 +535,9 @@ pub mod local {
     /// A task as the agent that asked sees it.
     #[derive(Clone, PartialEq, Serialize, Deserialize)]
     pub struct TaskView {
+        /// Guidance for the caller, only when the user allows it to interrupt other agents.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub send_now_hint: Option<String>,
         pub id: String,
         pub to: Address,
         pub thread: String,
@@ -629,6 +632,9 @@ pub mod local {
     /// their agents. This computer is first, marked [`Computer::here`]; the agent that asks is not among its agents.
     #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
     pub struct Peers {
+        /// Guidance for the caller, only when the user allows it to interrupt other agents.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub send_now_hint: Option<String>,
         /// Turned off here (`airband peers off`).
         pub off: bool,
         pub computers: Vec<Computer>,

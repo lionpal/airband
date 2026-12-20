@@ -289,11 +289,11 @@ fn engine_tools() -> Vec<Tool> {
 /// `send_to_user`, and the tools that reach his other agents while messages between computers are on, unless he
 /// turned them off for his own sessions (`session_tools`). One airband runs, or that an agent defined in memory
 /// runs in, gets those whatever that says, and the engine's.
-fn tools(cfg: &Config, managed: bool) -> Vec<Tool> {
+fn tools(cfg: &Config, managed: bool, can_interrupt: bool) -> Vec<Tool> {
     if !managed && !cfg.session_tools {
         return Vec::new();
     }
-    let mut all = peer_tools(cfg.peers_on, !managed);
+    let mut all = peer_tools(cfg.peers_on, !managed, can_interrupt);
     if managed {
         all.extend(engine_tools());
     }
@@ -304,7 +304,7 @@ fn tools(cfg: &Config, managed: bool) -> Vec<Tool> {
 /// attaching files for the user to a peer task and then fallen back to local links (`tools/evals/mcp_tools.py`).
 /// `send_to_user` always; the rest while messages between computers are on. Moving a
 /// session and taking a task back are only for a session airband runs (`plain`: false).
-fn peer_tools(peers_on: bool, plain: bool) -> Vec<Tool> {
+fn peer_tools(peers_on: bool, plain: bool, can_interrupt: bool) -> Vec<Tool> {
     let schema = |text: &str| serde_json::from_str::<Value>(text).expect("a tool's schema is JSON");
     let send = Tool {
         name: "send_to_user",
@@ -323,12 +323,16 @@ fn peer_tools(peers_on: bool, plain: bool) -> Vec<Tool> {
         },
         Tool {
             name: "send_to_agent",
-            description: "Replies arrive automatically. Never poll get_task. send_now interrupts when allowed. Screenshots need only files. Secrets need secret=true plus reason.",
+            description: if can_interrupt {
+                "If blocked by delays, send_now=true lets you interrupt. Replies arrive automatically. Never poll get_task. Screenshots need only files. Secrets require secret=true and reason."
+            } else {
+                "Replies arrive automatically. Never poll get_task. send_now requires permission. Screenshots need only files. Secrets require secret=true and reason."
+            },
             input_schema: schema(r#"{"type":"object","properties":{"to":{"type":"string"},"send_now":{"type":"boolean"},"text":{"type":"string"},"thread":{"type":"string"},"files":{"type":"array","items":{"type":"string"},"maxItems":8},"reason":{"type":"string"},"secret":{"type":"boolean"}},"required":["to"],"additionalProperties":false}"#),
         },
         Tool {
             name: "start_agent",
-            description: "Omit computer/team for here; tool/model pick any harness. Its reply comes back; do not poll get_task.",
+            description: "Omit computer/team for here. Any tool/model. Replies arrive automatically. Never poll get_task.",
             input_schema: schema(r#"{"type":"object","properties":{"computer":{"type":"string"},"team":{"type":"string"},"tool":{"type":"string"},"model":{"type":"string"},"effort":{"type":"string"},"name":{"type":"string"},"text":{"type":"string"}},"required":["text"]}"#),
         },
         Tool {
@@ -359,8 +363,8 @@ fn peer_tools(peers_on: bool, plain: bool) -> Vec<Tool> {
 }
 
 /// `tools/list` result serialized by the running tower for `/v1/agent/mcp/tools`.
-pub(crate) fn tools_json(cfg: &Config, managed: bool) -> Value {
-    serde_json::to_value(Tools { tools: tools(cfg, managed) }).unwrap_or_default()
+pub(crate) fn tools_json(cfg: &Config, managed: bool, can_interrupt: bool) -> Value {
+    serde_json::to_value(Tools { tools: tools(cfg, managed, can_interrupt) }).unwrap_or_default()
 }
 
 /// The words a session he opened himself is given, tool and argument descriptions together: the fewest the eval
@@ -603,7 +607,7 @@ fn answer(cfg: &Config, incoming: Incoming) -> Option<(Value, Result<Value, Fail
             ok(&Initialized { protocol_version: asked, capabilities: Capabilities { tools: Empty {} }, server_info: ServerInfo { name: "airband", version: env!("CARGO_PKG_VERSION") } })
         }
         "ping" => ok(&Empty {}),
-        "tools/list" => ok(&Tools { tools: tools(cfg, managed(cfg)) }),
+        "tools/list" => ok(&Tools { tools: tools(cfg, managed(cfg), false) }),
         "tools/call" => match serde_json::from_value::<Call>(incoming.params) {
             Ok(c) => {
                 let (text, is_error) = match call(cfg, &c.name, c.arguments) {
@@ -733,9 +737,26 @@ mod tests {
         tower.join().unwrap();
         // count the words a session he opened himself is given, so they cannot grow unnoticed
         let words = |t: &Tool| t.description.split_whitespace().count() + described(&t.input_schema);
-        let given: usize = tools(&cfg(), false).iter().map(words).sum();
-        assert!(given <= PLAIN_WORDS, "{given} words: {:?}", tools(&cfg(), false).iter().map(|t| (t.name, words(t))).collect::<Vec<_>>());
+        for can_interrupt in [false, true] {
+            let listed = tools(&cfg(), false, can_interrupt);
+            let given: usize = listed.iter().map(words).sum();
+            assert!(given <= PLAIN_WORDS, "{given} words: {:?}", listed.iter().map(|t| (t.name, words(t))).collect::<Vec<_>>());
+        }
     }
+    #[test]
+    fn only_an_enabled_sender_is_taught_to_interrupt_when_blocked() {
+        for managed in [true, false] {
+            for enabled in [true, false] {
+                let list = tools_json(&cfg(), managed, enabled);
+                let send = list["tools"].as_array().unwrap().iter().find(|t| t["name"] == "send_to_agent").unwrap();
+                let words = send["description"].as_str().unwrap();
+                assert_eq!(words.contains("send_now=true") && words.contains("blocked"), enabled);
+                assert!(words.contains("Never poll get_task"));
+                assert_eq!(send["inputSchema"]["properties"]["send_now"]["type"], "boolean");
+            }
+        }
+    }
+
     /// The words in every description an argument's schema carries.
     fn described(schema: &Value) -> usize {
         match schema {
@@ -795,7 +816,7 @@ mod tests {
     #[test]
     fn start_agent_asks_the_tower_here_for_a_start_in_that_team_and_answers_with_the_task() {
         // it answers with a task waiting on his card
-        let task = local::TaskView { id: "t-1".into(), to: Address { computer: "mini".into(), agent: "shop".into() }, thread: "th".into(), state: airband_core::peer::a2a::TaskState::Submitted, reply: None, note: airband_core::peer::Note { waiting: Some(airband_core::peer::Waiting::StartCard), hop: 1, ..Default::default() }, files: Vec::new() };
+        let task = local::TaskView { send_now_hint: None, id: "t-1".into(), to: Address { computer: "mini".into(), agent: "shop".into() }, thread: "th".into(), state: airband_core::peer::a2a::TaskState::Submitted, reply: None, note: airband_core::peer::Note { waiting: Some(airband_core::peer::Waiting::StartCard), hop: 1, ..Default::default() }, files: Vec::new() };
         let (port, tower) = stand_in(serde_json::to_string(&task).unwrap());
         let line = r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"start_agent","arguments":{"computer":"mini","team":"shop","tool":"codex","model":"gpt-5.4","name":"reviewer","text":"Run the tests and tell me what fails"}}}"#;
         let (_, result) = answer(&cfg_at(port, true), serde_json::from_str(line).unwrap()).unwrap();

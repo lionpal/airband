@@ -125,14 +125,15 @@ pub(super) async fn agent_manage(State(app): State<Arc<App>>, Sent(ask): Sent<ag
 
 /// MCP `tools/list` served by the running tower so long-lived sessions pick up new tools after updates.
 pub(super) async fn agent_mcp_tools(State(app): State<Arc<App>>, Sent(caller): Sent<agent::at::McpTools>) -> Answer<agent::at::McpTools> {
-    let managed = {
+    let (managed, can_interrupt) = {
         let inner = app.read();
-        caller.held.is_some()
-            || super::super::peers::sender(&inner, &caller).is_some_and(|(id, ..)| {
-                inner.defined_as.contains_key(id.as_str()) || inner.find(&id).is_some_and(|s| s.agent.deliver == Some(airband_core::agent::Deliver::Held))
-            })
+        let session = super::super::peers::sender(&inner, &caller).and_then(|(id, ..)| inner.find(&id));
+        let managed = caller.held.is_some() || session.is_some_and(|s| {
+            inner.defined_as.contains_key(s.agent.id.as_str()) || s.agent.deliver == Some(airband_core::agent::Deliver::Held)
+        });
+        (managed, session.is_some_and(|s| s.can_interrupt))
     };
-    Ok(Json(crate::mcp::tools_json(&app.cfg(), managed)))
+    Ok(Json(crate::mcp::tools_json(&app.cfg(), managed, can_interrupt)))
 }
 
 /// MCP `tools/call` executed by the running tower on behalf of the calling session.

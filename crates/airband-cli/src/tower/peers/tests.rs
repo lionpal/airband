@@ -1137,6 +1137,30 @@ async fn allow_interrupt(app: &Arc<App>, value: &str) {
     assert!(now.settings.iter().any(|s| s.id == "airband.send_now" && s.now.as_deref() == Some(value)));
 }
 
+#[tokio::test]
+async fn send_now_guidance_follows_the_sender_switch_even_with_cached_tools() {
+    let (app, _) = tower("peer-guidance");
+    held_agent(&app);
+    agent(&app, "sender", "/w/edit");
+    let sender = as_agent("sender");
+    let send = || send_to(&app, "sender", peer::Address::parse("mac/shop").unwrap(), "ordinary");
+    let before = send().await;
+    assert!(before.note.refused.is_none());
+    assert!(serde_json::to_value(before).unwrap().get("send_now_hint").is_none());
+    allow_interrupt(&app, "on").await;
+    let list = outbound::list(&app, Some(&sender)).await;
+    let hint = list.send_now_hint.unwrap();
+    assert!(hint.contains("send_now=true") && hint.contains("overdue") && hint.contains("--send-now"));
+    assert!(outbound::list(&app, Some(&as_agent("a1"))).await.send_now_hint.is_none());
+    assert!(outbound::list(&app, None).await.send_now_hint.is_none());
+    let receipt = send().await;
+    assert_eq!(receipt.send_now_hint.as_deref(), Some(hint.as_str()));
+    assert!(app.peers.look(|st| st.waiting.iter().all(|p| !p.words.body.contains("send_now"))));
+    allow_interrupt(&app, "off").await;
+    assert!(outbound::list(&app, Some(&sender)).await.send_now_hint.is_none());
+    assert!(send().await.send_now_hint.is_none());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_sender_needs_permission_even_across_computers_and_reporting_lines() {
     let (home, back) = tower_linked("urgent-home", "urgent-home", "urgent-away", "a");
@@ -1154,6 +1178,7 @@ async fn only_the_sender_needs_permission_even_across_computers_and_reporting_li
     ordinary.send_now = false;
     assert_eq!(outbound::send(&home, ordinary).await.state, TaskState::Rejected);
     let task = outbound::send(&home, urgent(&name)).await;
+    assert!(task.send_now_hint.is_none());
     assert_eq!(task.note.refused, None);
     until(|| !crate::lock::held(&ways.0).is_empty()).await;
     let from = away.peers.look(|st| st.inbound[&task.id].from.clone());

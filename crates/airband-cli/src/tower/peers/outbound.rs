@@ -340,8 +340,12 @@ pub(in crate::tower) fn sender(inner: &Inner, from: &Sender) -> Option<(String, 
     from.held.as_deref().and_then(by_id).or_else(|| from.agent.as_deref().and_then(by_id)).or_else(|| from.ancestors.iter().find_map(|pid| inner.sessions.iter().find(|s| s.agent.pid == Some(*pid)).map(|s| (s.agent.id.clone(), s.callsign.text(), s.team.clone()))))
 }
 
+// A running agent may have cached its tools before the user enabled Send Now.
+// Tell the sender on discovery and on an ordinary send, never in the recipient's message.
+const SEND_NOW_HINT: &str = "You can interrupt any other agent. If an overdue reply blocks your work, use send_to_agent with send_now=true for one brief follow-up in the same thread. This can stop the current turn. Don't repeat the task or poll get_task. If send_now is missing, use airband send with --send-now and --thread.";
+
 fn view_of(id: &str, t: &Outbound) -> TaskView {
-    TaskView { id: id.into(), to: t.to.clone(), thread: t.thread.clone(), state: t.state, reply: t.reply.clone(), note: t.note.clone(), files: t.answer_files.iter().map(|k| k.path.display().to_string()).collect() }
+    TaskView { send_now_hint: None, id: id.into(), to: t.to.clone(), thread: t.thread.clone(), state: t.state, reply: t.reply.clone(), note: t.note.clone(), files: t.answer_files.iter().map(|k| k.path.display().to_string()).collect() }
 }
 
 /// `POST /v1/agent/send`: answered at once with the task. A message that names a file from where his secrets
@@ -552,7 +556,12 @@ async fn go(app: &Arc<App>, g: Going, offered: Vec<airband_core::peer::files::Pe
     }
     log(format!("{}: agent {} sent task {} ({} characters, hop {hop}{}): {:?}", tag(&toward.pair()), short_id(asker), short_id(&task.id), text.chars().count(), files::count(&offered), task.status.state));
     let t = Outbound { send_now: *send_now, pair: toward.pair(), to: to.clone(), to_id: to_id.clone(), thread: thread.clone(), asker: asker.clone(), line: Some(message_id.clone()), state: task.status.state, note, reply: None, reply_line: None, reply_from: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 };
-    let view = view_of(&task.id, &t);
+    let mut view = view_of(&task.id, &t);
+    if !send_now && !start && matches!(view.state, TaskState::Submitted | TaskState::Working)
+        && matches!(view.note.waiting, None | Some(Waiting::Queued))
+        && app.read().find(asker).is_some_and(|s| s.can_interrupt) {
+        view.send_now_hint = Some(SEND_NOW_HINT.into());
+    }
     let ended = t.state.ended();
     app.peers.with(|st| st.outbound.insert(task.id.clone(), t));
     if ended {
@@ -1005,7 +1014,11 @@ pub(in crate::tower) async fn list(app: &App, asking: Option<&Sender>) -> PeersL
         };
         computers.push(Computer { name: p.name.clone(), here: false, agents, tools, teams });
     }
-    PeersList { off: !cfg.peers_on, computers }
+    let send_now_hint = if cfg.peers_on && asking.is_some_and(|caller| {
+        let inner = app.read();
+        sender(&inner, caller).is_some_and(|(id, ..)| inner.find(&id).is_some_and(|s| s.can_interrupt))
+    }) { Some(SEND_NOW_HINT.into()) } else { None };
+    PeersList { send_now_hint, off: !cfg.peers_on, computers }
 }
 
 /// `POST /v1/agent/manage`: an agent here asks to stop, end, archive, hide, remove, rename, or restart another agent

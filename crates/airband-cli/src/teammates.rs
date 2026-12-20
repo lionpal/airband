@@ -235,6 +235,9 @@ fn print_task(t: &local::TaskView, json: bool) {
         None => "",
     };
     println!("task {} to {}: {}{waiting}", t.id, t.to, state_word(t.state));
+    if let Some(hint) = &t.send_now_hint {
+        println!("{hint}");
+    }
     if let Some(r) = &t.note.refused {
         println!("{}", refused_words(r));
     }
@@ -333,6 +336,9 @@ pub(crate) fn peers(cfg: Config, args: &[String]) -> Result<(), String> {
             if list.off {
                 println!("{OFF}");
                 return Ok(());
+            }
+            if let Some(hint) = &list.send_now_hint {
+                println!("{hint}");
             }
             if !list.computers.iter().any(|c| !c.here) {
                 println!("No other computer is linked. Your phone links them.");
