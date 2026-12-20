@@ -720,8 +720,8 @@ is not opened without it, and nobody changes it afterwards.
 The relay has no speech service and lends none: what speaks and what listens is a model on the phone or a
 service the phone reaches with a key of his own.
 
-Limits, each answered with 429. Per channel in a minute: 3000 calls and 60 messages left in `queue`;
-from one internet address, twice that across all channels. At most 16 calls wait for an answer on a
+Limits, each answered with 429. Per channel in a minute: 4500 calls and 90 messages left in `queue`;
+from one internet address, twice that across all channels. At most 24 calls wait for an answer on a
 channel at once. No message is larger than 256 KB. New channels: 10 a day from one internet address and 300 an
 hour in all; one refused by either is counted by neither, and an opening that opened nothing is not counted.
 

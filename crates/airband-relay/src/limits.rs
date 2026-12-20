@@ -142,9 +142,9 @@ pub(super) enum Asks {
 /// A phone sending a large file makes many calls quickly, six at a time, so calls are allowed generously; how
 /// many may wait at once (`MAX_IN_FLIGHT`) is what bounds them. Messages to keep are written to the database,
 /// so those are few. An address gets twice a channel's share: a household's phones come from one address.
-pub(super) const CALLS_A_MINUTE: u32 = 3000;
+pub(super) const CALLS_A_MINUTE: u32 = 4500;
 
-pub(super) const KEPT_A_MINUTE: u32 = 60;
+pub(super) const KEPT_A_MINUTE: u32 = 90;
 
 /// Notifications asked for from one address in ten minutes, across its channels (`push::PUSHES` is one channel's).
 pub(super) const PUSHES_AN_ADDRESS: u32 = push::PUSHES * 4;
@@ -185,6 +185,26 @@ impl Limits {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_radio_can_burst_to_its_share_and_a_shared_address_gets_twice_as_much() {
+        let mut limits = Limits::new();
+        let now = Instant::now();
+        let address = Caller::At("198.51.100.2".parse().unwrap());
+        for (asks, most) in [(Asks::Call, 4500), (Asks::Queue, 90)] {
+            for _ in 0..most {
+                assert!(limits.channel(asks, "one", now));
+                assert!(limits.address(asks, &address, now));
+                assert!(limits.address(asks, &address, now));
+            }
+            assert!(!limits.channel(asks, "one", now));
+            assert!(!limits.address(asks, &address, now));
+            assert!(limits.channel(asks, "two", now));
+            let later = now + Duration::from_secs(60);
+            assert!(limits.channel(asks, "one", later));
+            assert!(limits.address(asks, &address, later));
+        }
+    }
 
     #[test]
     fn a_limit_counts_per_key_and_starts_again_when_its_time_is_up() {
