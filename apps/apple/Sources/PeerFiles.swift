@@ -62,18 +62,16 @@ struct TransferLine: View {
                 .foregroundStyle(Palette.ask).padding(.horizontal, 8).padding(.vertical, 3)
                 .background(Palette.ask.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
             } else {
+                // each file by name and size, as plain words: nothing here opens, so nothing looks like a button
                 ForEach(t.files.indices, id: \.self) { i in
                     let f = t.files[i]
-                    HStack(spacing: 10) {
-                        Image(systemName: f.kind == .picture ? "photo" : f.kind == .video ? "film" : "doc").font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(Palette.soft).frame(width: 22)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(f.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.ink).lineLimit(1).truncationMode(.middle)
-                            Text(f.size).font(.system(size: 12)).foregroundStyle(Palette.ink.opacity(0.6))
-                        }
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: f.kind == .picture ? "photo" : f.kind == .video ? "film" : "doc").font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Palette.quiet).frame(width: 14)
+                        Text(f.name).font(.system(size: 13)).foregroundStyle(Palette.soft).lineLimit(1).truncationMode(.middle)
+                        Text(f.size).font(.system(size: 12)).foregroundStyle(Palette.quiet)
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 7).frame(maxWidth: 300, minHeight: 48, alignment: .leading)
-                    .background(Palette.raised, in: RoundedRectangle(cornerRadius: 14))
+                    .padding(.leading, 17)
                     .accessibilityElement(children: .ignore).accessibilityLabel(f.spoken)
                 }
             }
