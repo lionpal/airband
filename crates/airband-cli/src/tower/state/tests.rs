@@ -41,6 +41,59 @@ fn disconnecting_a_tool_removes_only_its_external_sessions() {
 }
 
 #[test]
+fn confirmed_helpers_leave_the_sessions_and_both_saved_lists_together() {
+    let mut inner = Inner::default();
+    for id in ["parent", "child", "old", "hidden", "snapshot", "held", "other"] {
+        joins(&mut inner, &agent(id, "/work", None));
+    }
+    for id in ["old", "snapshot", "parent"] { assert!(inner.archive(id, true)); }
+    assert!(inner.hide("hidden", true));
+    inner.remove("snapshot");
+    inner.session("other").unwrap().agent.harness = "different".into();
+    assert!(inner.external_sessions("test", false).is_empty());
+    let mut candidates = inner.external_sessions("test", true);
+    assert_eq!(candidates, ["child", "held", "hidden", "old", "parent", "snapshot"]);
+    // Ownership could change while the adapter checks its records.
+    inner.session("held").unwrap().agent.deliver = Some(Deliver::Held);
+    candidates.retain(|id| id != "parent");
+    candidates.push("other".into());
+    inner.forget_children("test", &candidates);
+    assert_eq!(inner.external_sessions("test", true), ["parent"]);
+    assert_eq!(inner.archived.len(), 1);
+    assert!(inner.is_archived(Some("parent")));
+    assert!(inner.hidden.is_empty());
+    assert!(inner.find("held").is_some() && inner.find("other").is_some());
+    assert_eq!(inner.sessions.len(), 3);
+}
+
+#[test]
+fn retiring_a_helper_quiets_its_old_report_even_if_a_summary_arrives_later() {
+    let mut inner = Inner::default();
+    for id in ["parent", "child"] { joins(&mut inner, &agent(id, "/work", None)); }
+    let parent = says(&mut inner, "parent", Kind::Report, "Here is the result");
+    let child = says(&mut inner, "child", Kind::Report, "Sent the image back");
+    let direct = says(&mut inner, "child", Kind::Report, "A deliberate message");
+    inner.meant.insert(direct.clone());
+    inner.record(Entry::his("ask".into(), &[inner.find("child").unwrap().clone()], "Anything else?".into()));
+    let answer = says(&mut inner, "child", Kind::Report, "Yes");
+    inner.set_aloud(&child, Aloud::Waiting);
+    let before = inner.entry(&child).unwrap();
+    let rev = before.rev;
+    let late = judge::Judged::unread(&inner.item(before));
+    assert!(inner.hide("child", true));
+    inner.forget_children("test", &["child".into()]);
+    inner.fill(&child, &late);
+    let line = inner.entry(&child).unwrap();
+    assert!(line.rev > rev);
+    assert_eq!(line.full, "Sent the image back");
+    assert_eq!(line.aloud, Aloud::No);
+    assert_eq!(inner.message(line).kind, Some(Kind::Fyi));
+    for id in [parent, direct, answer] {
+        assert_eq!(inner.entry(&id).unwrap().kind, Some(Kind::Report));
+    }
+}
+
+#[test]
 fn archiving_a_hidden_agent_keeps_one_archived_entry_even_after_it_ends() {
     for still_running in [true, false] {
         let mut inner = Inner::default();

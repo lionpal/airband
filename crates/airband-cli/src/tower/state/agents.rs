@@ -40,6 +40,59 @@ impl Inner {
     pub(in crate::tower) fn find(&self, id: &str) -> Option<&Session> {
         self.sessions.iter().find(|s| s.agent.id == id)
     }
+    /// Normally only a previously listed session can disappear from a tool's open list.
+    /// Checking for helpers also covers hooks and snapshots saved by earlier towers.
+    pub(in crate::tower) fn external_sessions(&self, harness: &str, all: bool) -> Vec<String> {
+        let mut ids: Vec<_> = self.sessions.iter().filter(|s| s.agent.harness == harness && (all || s.listed) && s.agent.deliver != Some(Deliver::Held)).map(|s| s.agent.id.clone()).collect();
+        if all {
+            ids.extend(self.archived.iter().chain(&self.hidden).filter(|a| a.harness == harness).map(|a| a.id.clone()));
+            ids.sort_unstable();
+            ids.dedup();
+        }
+        ids
+    }
+
+    /// The adapter identified these as parts of another session. Drop their rows together.
+    /// Recheck ownership because the tool's database was read with the tower unlocked.
+    pub(in crate::tower) fn forget_children(&mut self, harness: &str, ids: &[String]) {
+        let mut removed = HashSet::new();
+        for id in ids {
+            if self.held.iter().any(|k| k.id == *id || k.session.as_ref() == Some(id)) { continue; }
+            if self.defined_as.contains_key(id) { continue; }
+            if let Some(s) = self.find(id) {
+                if s.agent.harness != harness || s.agent.deliver == Some(Deliver::Held) { continue; }
+                self.remove(id);
+            }
+            self.archived.retain(|a| a.id != *id || a.harness != harness);
+            self.hidden.retain(|a| a.id != *id || a.harness != harness);
+            removed.insert(id);
+        }
+        // Once a helper leaves the roster the phone can no longer tell its old
+        // reports came from a hidden row. Retain the text but retire the reports
+        // with the helper. Explicit messages and files for the user stay visible.
+        let mut changed = Vec::new();
+        let mut addressed = HashSet::new();
+        for e in &mut self.log {
+            if e.his {
+                addressed.extend(e.to_agents.iter().cloned());
+                continue;
+            }
+            if !e.agent.as_ref().is_some_and(|id| removed.contains(id) && !addressed.contains(id)) || e.notice
+                || e.permit.is_some() || e.leave.is_some() || e.exchange().is_some()
+                || self.meant.contains(&e.id) || !e.files.is_empty() || !e.pictures.is_empty()
+            {
+                continue;
+            }
+            e.retired_helper = true;
+            e.kind = Some(Kind::Fyi);
+            e.short.get_or_insert_with(|| opening(&e.full));
+            changed.push(e.id.clone());
+        }
+        for id in changed {
+            self.set_aloud(&id, Aloud::No);
+            self.touch(&id);
+        }
+    }
     /// An agent that works for another (a worker in memory, `reports_to`): it answers to its lead, so his words
     /// never reach it by a guess, a group tag or a question of who they are for. Only his pick of it does.
     pub(in crate::tower) fn has_lead(&self, s: &Session) -> bool {

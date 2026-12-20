@@ -45,6 +45,9 @@ use serde_json::Value;
 use std::io::Read;
 use std::time::Duration;
 
+/// Conversations a tool started inside another conversation.
+type Children = fn(&[String]) -> Vec<String>;
+
 /// Finds the command a line of his calls, with the commands the agent listed when it has listed them.
 pub(crate) type Commands = fn(&Agent, Option<&[airband_core::commands::Listed]>) -> Option<commands::Found>;
 /// Puts away a session by its id.
@@ -68,6 +71,8 @@ pub(crate) struct Harness {
     pub(crate) watch: Option<fn(Tower)>,
     /// For a tool that keeps a record of its sessions: which are open now, and where it has worked.
     pub(crate) sessions: Option<&'static Sessions>,
+    /// Which conversations belong to another conversation and have no session of their own.
+    pub(crate) children: Option<Children>,
     /// For a tool that takes his words into one of its open sessions in a way of its own (`Deliver::Harness`).
     pub(crate) reach: Option<&'static Reach>,
     /// For a tool whose sessions take his words on a socket of their own (`Deliver::Socket`).
@@ -126,7 +131,7 @@ pub(crate) fn terminal_access(agent: &Agent) -> Option<(&'static TerminalAccess,
 impl Harness {
     /// A tool known by its id and nothing else: every ability is added to what this returns.
     pub(crate) const fn named(name: &'static str) -> Harness {
-        Harness { name, hooks: None, watch: None, sessions: None, reach: None, socket: None, glance: None, prompts: None, record: None, acp: None, ran: None, access: None, usage: None, history: None, moves: None, commands: None, mcp: None, advice: None, terminal_plugin: None, row: &[] }
+        Harness { name, hooks: None, watch: None, sessions: None, children: None, reach: None, socket: None, glance: None, prompts: None, record: None, acp: None, ran: None, access: None, usage: None, history: None, moves: None, commands: None, mcp: None, advice: None, terminal_plugin: None, row: &[] }
     }
 }
 
@@ -485,8 +490,11 @@ pub(crate) struct Worked {
     pub(crate) at: u64,
 }
 
-/// Asks the tower which sessions of a harness it has that their tool has listed.
-pub(crate) type Listed = Box<dyn Fn(&str) -> Vec<String> + Send>;
+/// Sessions on the radio outside a holder, including those heard only through hooks when asked.
+pub(crate) type Listed = Box<dyn Fn(&str, bool) -> Vec<String> + Send>;
+
+/// Forget a batch of helpers the tool identified, including their archived or hidden rows.
+type ForgetChildren = Box<dyn Fn(&str, &[String]) + Send>;
 
 /// What a watcher is given of the tower it runs in.
 pub(crate) struct Tower {
@@ -497,9 +505,10 @@ pub(crate) struct Tower {
     /// A session its tool lists as open. The tower puts it on the radio if it is not there, and marks it as
     /// one its tool lists. False when it was not taken: it should be offered again.
     pub(crate) found: Box<dyn Fn(Agent, bool) -> bool + Send>,
-    /// The sessions of a harness on the tower's roster that its tool has listed as open, now or before the
-    /// tower last stopped. One of these the tool no longer lists has gone.
+    /// Sessions listed as open now or before the tower last stopped. Pass true to include hook-only
+    /// and put-away rows when checking for helpers. Absence from an open list alone means nothing.
     pub(crate) listed: Listed,
+    pub(crate) forget_children: ForgetChildren,
     /// Has this session reported by its tool's hooks? One that has asks for leave by its hook.
     #[cfg_attr(not(unix), allow(dead_code, reason = "asked only by a watcher that runs on unix"))]
     pub(crate) hooked: Box<dyn Fn(&str) -> bool + Send>,
@@ -687,10 +696,35 @@ pub(crate) fn find_all(tower: Tower, follows: impl Fn(&str) -> bool) {
     loop {
         for h in HARNESSES.iter().copied().filter(|h| follows(h.name)) {
             if let Some(sessions) = h.sessions {
-                look(h.name, (sessions.open)(&(tower.listed)(h.name)), &tower, &mut told);
+                let mut listing = (sessions.open)(&(tower.listed)(h.name, false));
+                if let Some(children) = h.children {
+                    skip_children(h.name, children, listing.as_mut(), &tower, &mut told);
+                }
+                look(h.name, listing, &tower, &mut told);
             }
         }
         std::thread::sleep(FIND_ALL_EVERY);
+    }
+}
+
+/// A hook may arrive before the tool records a helper's parent. Check again on each scan, including
+/// sessions that never had an open file. Removing a row leaves the parent and its work alone.
+fn skip_children(name: &str, children: Children, listing: Option<&mut Listing>, tower: &Tower, told: &mut std::collections::HashMap<String, Value>) {
+    let mut ids = (tower.listed)(name, true);
+    let on_radio = ids.len();
+    if let Some(l) = &listing {
+        ids.extend(l.open.iter().map(|o| o.agent.id.clone()));
+    }
+    let helpers = children(&ids);
+    if helpers.is_empty() { return; }
+    if let Some(l) = listing {
+        l.open.retain(|o| !helpers.contains(&o.agent.id));
+    }
+    ids.truncate(on_radio);
+    ids.retain(|id| helpers.contains(id) && !(tower.holds)(id));
+    if !ids.is_empty() {
+        (tower.forget_children)(name, &ids);
+        for id in ids { told.remove(&id); }
     }
 }
 
@@ -702,7 +736,7 @@ fn look(name: &str, listing: Option<Listing>, tower: &Tower, told: &mut std::col
     // two would be handed over by turns on every look, renaming it each time
     let mut seen = std::collections::HashSet::new();
     let open: Vec<Open> = open.into_iter().filter(|o| !(tower.holds)(&o.agent.id) && seen.insert(o.agent.id.clone())).collect();
-    let listed = (tower.listed)(name);
+    let listed = (tower.listed)(name, false);
     for o in &open {
         let now = serde_json::to_value(&o.agent).expect("an agent writes");
         if (!listed.contains(&o.agent.id) || told.get(&o.agent.id) != Some(&now)) && (tower.found)(o.agent.clone(), o.idle) {
@@ -1024,7 +1058,8 @@ mod finding {
                     marks.lock().unwrap().push(agent.id);
                     true
                 }),
-                listed: Box::new(move |_| listed.lock().unwrap().clone()),
+                forget_children: Box::new(|_, _| unreachable!()),
+                listed: Box::new(move |_, _| listed.lock().unwrap().clone()),
             }
         };
         let tool = Lists(Mutex::new(Some(vec!["a", "b", "held"])), Mutex::new(true));
@@ -1071,7 +1106,8 @@ mod finding {
                     marks.lock().unwrap().push(agent.id);
                     true
                 }),
-                listed: Box::new(move |_| listed.lock().unwrap().clone()),
+                forget_children: Box::new(|_, _| unreachable!()),
+                listed: Box::new(move |_, _| listed.lock().unwrap().clone()),
             }
         };
         let named = |title: &str| Open { agent: airband_core::agent::Agent { cwd: Some("/x/shop".into()), title: Some(title.into()), ..crate::adapters::agent_with("a", "lists") }, idle: true };

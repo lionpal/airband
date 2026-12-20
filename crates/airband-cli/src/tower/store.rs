@@ -474,6 +474,7 @@ impl Store {
             transfer: None,
             secret_send: None,
             peer_turn: None,
+            retired_helper: false,
         })
     }
 
