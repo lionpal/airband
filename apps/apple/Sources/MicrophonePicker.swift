@@ -82,6 +82,25 @@ final class MicRoute: ObservableObject {
 
     @Published private(set) var inCar = false
     @Published private(set) var active: Input?
+    /// Something besides the phone itself is connected for sound: a car, Bluetooth, a headset, AirPlay. Only then
+    /// is there a microphone to choose between, and only then is the button shown.
+    @Published private(set) var several = MicRoute.severalNow()
+
+    init() {
+        NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            let now = MicRoute.severalNow()
+            if self?.several != now { self?.several = now }
+        }
+    }
+
+    /// Whether the phone's sound goes or can go anywhere but its own speaker and microphone, as it stands now.
+    static func severalNow() -> Bool {
+        let session = AVAudioSession.sharedInstance()
+        let own: Set<AVAudioSession.Port> = [.builtInMic, .builtInSpeaker, .builtInReceiver]
+        let route = session.currentRoute
+        return (route.inputs + route.outputs).contains { !own.contains($0.portType) }
+            || (session.availableInputs ?? []).contains { !own.contains($0.portType) }
+    }
 
     func update(car: Bool, input: AVAudioSessionPortDescription?) {
         let current = input.map(Input.init)
@@ -99,9 +118,14 @@ struct MicrophonePicker: View {
     @State private var changed: MicChoice?
 
     var body: some View {
+        // with only the phone's own microphone there is nothing to choose: no button
+        if route.inCar || route.several { picker }
+    }
+
+    private var picker: some View {
         let choice = saved.available(inCar: route.inCar)
         let next = choice.next(inCar: route.inCar)
-        Menu {
+        return Menu {
             if let active = route.active { Text("Recording with \(active.name)") }
             Picker("Next microphone", selection: Binding(get: { choice }, set: { saved = $0 })) {
                 ForEach(MicChoice.allCases.filter { $0.available(inCar: route.inCar) == $0 }, id: \.self) { mic in
