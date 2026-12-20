@@ -686,12 +686,15 @@ impl State {
             .computers
             .iter()
             .flat_map(|s| {
+                // the computer's own, the same for each of its lines: worked out once
+                let station = several.then(|| s.id().to_string());
+                let computer_name = several.then(|| self.computer_name(&s.id()));
                 // a line he deleted on this phone is not shown, whichever computer has it
                 s.messages.iter().filter(|m| !self.removed.has(&m.id)).map(move |m| {
                     let mut line = ChatMessage {
                         answer_apart: apart(m),
-                        station: several.then(|| s.id().to_string()),
-                        computer_name: several.then(|| self.computer_name(&s.id())),
+                        station: station.clone(),
+                        computer_name: computer_name.clone(),
                         colour: self.colours.of(&m.room),
                         // who said it and who it went to, by what each is called now
                         from: m.agent.as_ref().and_then(called).unwrap_or_else(|| m.from.clone()),

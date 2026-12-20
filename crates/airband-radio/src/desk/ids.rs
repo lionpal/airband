@@ -14,8 +14,19 @@ fn station_key(link: &str) -> Option<String> {
 /// What a computer is known by in the rooms of his screen: its relay channel (what a notification from it
 /// names), the same marked as reached on its network for a link straight to it, or for a plain direct
 /// pairing, a hash of its link (the link holds a token, and a room's id is kept on disk).
+///
+/// Worked out once for each link and kept: it is asked for with every line of the chat each time the screens
+/// are drawn, and working it out derives keys from the link's secret. Worked out each time, a chat of a few
+/// hundred lines on several computers took the better part of a second, with the desk's state held throughout.
 pub(crate) fn station_id(link: &str) -> StationId {
-    StationId::new(station_key(link).unwrap_or_else(|| airband_core::relay::token_hash(link)))
+    static KNOWN: std::sync::OnceLock<Mutex<HashMap<String, StationId>>> = std::sync::OnceLock::new();
+    let known = KNOWN.get_or_init(Default::default);
+    if let Some(id) = known.lock().unwrap_or_else(|e| e.into_inner()).get(link) {
+        return id.clone();
+    }
+    let id = StationId::new(station_key(link).unwrap_or_else(|| airband_core::relay::token_hash(link)));
+    known.lock().unwrap_or_else(|e| e.into_inner()).insert(link.to_string(), id.clone());
+    id
 }
 /// How a computer came to be in his list.
 #[derive(Clone)]
