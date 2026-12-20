@@ -598,6 +598,23 @@ struct FeedView: View {
                 scroll.keeping = false
                 keepEnd(proxy)
             }
+            // He opened a line whole: he reads it from its top. At the end of the chat, the chat would hold on to
+            // its end while the line grew, and throw him past all of it, onto a screen with nothing drawn. So the
+            // chat stops holding its end (Latest takes him back), and the line's top is brought into view, now
+            // and again once all of it has come from his computer.
+            .onChange(of: model.chosenWhole) { was, now in
+                guard let opened = now.first(where: { $0.value && was[$0.key] != true })?.key else { return }
+                scroll.watch += 1
+                scroll.keeping = false
+                atEnd = false
+                let watch = scroll.watch
+                for wait in [0.0, 0.35] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+                        guard watch == scroll.watch, !scroll.byHand else { return }
+                        proxy.scrollTo(opened, anchor: .top)
+                    }
+                }
+            }
             // whether the end of the chat is on screen: when it is not, a bar offers the way back to it
             .onScrollGeometryChange(for: Bool.self) { ScrollMemory.atEnd($0) } action: { _, end in
                 scroll.endShown = end
