@@ -111,9 +111,8 @@ struct NewAgentSheet: View {
                             } words: {
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(t.name).foregroundStyle(Palette.ink).lineLimit(1)
-                                    if let label = uses[t.id], !label.isEmpty {
-                                        Text(label).font(.footnote).foregroundStyle(Palette.soft).lineLimit(1).truncationMode(.middle)
-                                    }
+                                    // shown only: the tool is picked whether or not its login is known
+                                    Text(accountLabel(tool: t.id, label: uses[t.id] ?? "")).font(.footnote).foregroundStyle(Palette.soft).lineLimit(1).truncationMode(.middle)
                                 }
                             }
                         }
@@ -359,10 +358,11 @@ struct NewAgentSheet: View {
 
     // The Accounts page may still know who was using this tool while the tower checks
     // again. This label never supplies an account id to the launch request.
-    private func accountLabel(_ start: DeskChatStart) -> String {
-        if !start.label.isEmpty { return start.label }
+    private func accountLabel(_ start: DeskChatStart) -> String { accountLabel(tool: start.tool, label: start.label) }
+    private func accountLabel(tool: String, label: String) -> String {
+        if !label.isEmpty { return label }
         if let cached = model.accountStations.first(where: { $0.station == computer })?.accounts
-            .first(where: { $0.harness == start.tool && $0.live }), !cached.label.isEmpty {
+            .first(where: { $0.harness == tool && $0.live }), !cached.label.isEmpty {
             return "Last used \(cached.label)"
         }
         return "Use current login"
