@@ -507,7 +507,7 @@ private struct AgentsList: View, Equatable {
                 // when there are several; then what it is doing in what room is left
                 VStack(alignment: .leading, spacing: 0) {
                     // a long name goes onto a second line before it is cut: agents named alike differ at the end
-                    Text(title).font(.system(size: strong ? 17 : 16, weight: strong ? .semibold : .regular)).lineLimit(2).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    Text(title).font(.system(size: strong ? 17 : 16, weight: strong ? .semibold : .regular).leading(.tight)).lineLimit(2).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     if !lead.isEmpty || !engine.isEmpty || doing != nil {
                         // one line, always: the model stays, and while it works what follows gives way to what it
                         // is doing, in green, and comes back when it stops. This line never changes the row's height.
@@ -527,7 +527,8 @@ private struct AgentsList: View, Equatable {
                 if on { Image(systemName: "checkmark").font(.system(size: 14, weight: .bold)).foregroundStyle(Palette.signal) }
             }
             // `reserve`: room kept at the end for marks laid over the row, so the name stops short of them
-            .padding(.leading, 14 + inset).padding(.trailing, 14 + reserve)
+            // (room above and below, so a name on two lines does not touch the rows next to it)
+            .padding(.leading, 14 + inset).padding(.trailing, 14 + reserve).padding(.vertical, 6)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .background(on ? Palette.card : .clear, in: RoundedRectangle(cornerRadius: 14))
             .contentShape(RoundedRectangle(cornerRadius: 14))
