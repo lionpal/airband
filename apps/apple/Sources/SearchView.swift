@@ -141,6 +141,9 @@ struct FoundRow: View {
                 }
                 (Text(FoundWhen.lead(line.before)) + Text(line.found).fontWeight(.bold).foregroundColor(Palette.signal) + Text(line.after))
                     .font(.system(size: 15)).foregroundStyle(Palette.ink.opacity(line.ended ? 0.75 : 1)).lineLimit(3).multilineTextAlignment(.leading)
+                    // what he said himself sits in a bubble, as it does in the chat; what an agent said is plain
+                    .padding(.horizontal, line.his ? 10 : 0).padding(.vertical, line.his ? 6 : 0)
+                    .background { if line.his { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Palette.field) } }
                 if !line.computerName.isEmpty {
                     Text(line.computerName).font(.system(size: 12)).foregroundStyle(Palette.quiet).lineLimit(1)
                 }

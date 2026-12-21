@@ -423,7 +423,8 @@ mod tests {
         store.finish(first);
         let kept = waiting(&Store::open(path, None));
         assert_eq!(kept.iter().map(|(_, text)| text.as_str()).collect::<Vec<_>>(), ["first", "second"]);
-        std::fs::remove_dir_all(dir).unwrap();
+        // the chat's writer may still be writing there: what is left is the system's to clear
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

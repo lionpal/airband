@@ -509,6 +509,8 @@ impl Store {
 
     /// The kept lines that have `words` in them, newest first, `most` at the most: in what was said in full, or
     /// in its short version, in any case. Agents that have gone since are among them: the table keeps their lines.
+    /// Only what he said and what agents said to him: a line between agents, and one not worth his attention,
+    /// is left out (there are many of them, and they are not what he looks for).
     pub(super) fn search(&self, words: &str, most: u32) -> Vec<Entry> {
         let words = words.trim();
         if words.is_empty() {
@@ -516,7 +518,7 @@ impl Store {
         }
         // what he typed is looked for as it is written: the marks `like` reads as "anything" are escaped
         let like = format!("%{}%", words.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
-        let sql = format!("select {} from messages where full like ?1 escape '\\' or short like ?1 escape '\\' order by seq desc limit ?2", MESSAGE_COLUMNS.map(|(name, ..)| name).join(", "));
+        let sql = format!("select {} from messages where (full like ?1 escape '\\' or short like ?1 escape '\\') and (his = 1 or ((kind is null or kind != 'fyi') and (to_agents is null or to_agents = '[]'))) order by seq desc limit ?2", MESSAGE_COLUMNS.map(|(name, ..)| name).join(", "));
         self.lines("searching messages", &sql, &[&like, &(most as i64)])
     }
 
@@ -983,6 +985,14 @@ mod tests {
         assert_eq!(s.search("deploy", 1).iter().map(|e| e.seq).collect::<Vec<_>>(), [2]);
         assert_eq!(s.search("100%", 10).iter().map(|e| e.seq).collect::<Vec<_>>(), [3], "a percent sign is a percent sign");
         assert!(s.search("  ", 10).is_empty() && s.search("absent", 10).is_empty());
+        // only his own lines and what agents said to him: not what one agent said to another, nor a line not for him
+        s.put_messages(&[
+            Entry { seq: 5, id: "l5".into(), his: true, to_agents: vec!["here".into()], full: "Ship the rocket.".into(), ..Entry::default() },
+            Entry { seq: 6, id: "l6".into(), agent: Some("here".into()), to_agents: vec!["gone".into()], full: "The rocket is yours.".into(), ..Entry::default() },
+            Entry { seq: 7, id: "l7".into(), kind: Some(Kind::Fyi), full: "Rocket talk between computers.".into(), ..Entry::default() },
+            line(8, "here", "The rocket shipped.", None),
+        ]);
+        assert_eq!(s.search("rocket", 10).iter().map(|e| e.seq).collect::<Vec<_>>(), [8, 5]);
         let _ = std::fs::remove_file(path);
     }
 

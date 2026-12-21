@@ -1,7 +1,8 @@
 //! Search: the lines of every computer's chat that have his words in them, newest first, and opening one of
 //! them. Each computer looks through everything it keeps, so what agents that have since gone said is found too;
 //! a computer that cannot be asked (not answering, or an airband from before search) is looked through in what
-//! the phone keeps of it.
+//! the phone keeps of it. Only what he said and what agents said to him is found: not what one agent said to
+//! another, of which there is far more.
 use super::*;
 
 /// How many found lines a search shows.
@@ -88,6 +89,11 @@ fn who(m: &ChatMessage) -> String {
     if m.his && !m.to.is_empty() { format!("You → {}", m.to.join(", ")) } else { m.from.clone() }
 }
 
+/// He said it, or an agent said it to him: not a line between agents, nor one not worth his attention.
+fn for_him(m: &ChatMessage) -> bool {
+    m.his || (!m.fyi && m.peer.is_none() && m.to_agents.is_empty())
+}
+
 /// A computer to search: its id, what it is called, its radio, whether it answers now, and who is on it now.
 type Asked = (String, String, Arc<Radio>, bool, HashSet<String>);
 
@@ -115,6 +121,8 @@ impl Desk {
                         lines
                             .into_iter()
                             .map(crate::chat::chat)
+                            // a computer whose airband is older sends the lines between agents too
+                            .filter(for_him)
                             .map(|m| {
                                 let agent = m.agent.clone().or_else(|| m.to_agents.first().cloned());
                                 let (before, found, after) = parts(&m.text, words);
@@ -184,7 +192,17 @@ impl Desk {
 
 #[cfg(test)]
 mod tests {
-    use super::parts;
+    use super::{for_him, parts};
+    use crate::desk::tests::msg;
+
+    #[test]
+    fn only_his_lines_and_what_agents_said_to_him_are_found() {
+        let to_him = msg("m1", 1, "shop", "team", false);
+        let his = crate::ChatMessage { his: true, to_agents: vec!["a".into()], ..to_him.clone() };
+        let between = crate::ChatMessage { to_agents: vec!["b".into()], ..to_him.clone() };
+        let aside = crate::ChatMessage { fyi: true, ..to_him.clone() };
+        assert!(for_him(&his) && for_him(&to_him) && !for_him(&between) && !for_him(&aside));
+    }
 
     #[test]
     fn a_line_is_cut_where_his_words_are_in_any_case() {
