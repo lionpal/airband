@@ -53,8 +53,8 @@ pub enum DeskMenuItem {
     TakeOver,
     /// Hand a session the tower runs back to a terminal of his own: its computer answers with the command to run.
     GiveBack,
-    /// Pin it to the top of the view of everyone ([`Desk::pin`]), or unpin it. Not in this menu any more (the
-    /// agents list pins); kept for hosts that still draw it.
+    /// Pin it to the top of the view of everyone ([`Desk::pin`]), or unpin it when he has it pinned. Just above
+    /// Rename. The agents list pins too.
     Pin,
     Unpin,
     /// Put it away: ended first when its computer runs it.
@@ -117,8 +117,9 @@ fn note(changes: Changes, online: bool) -> Option<String> {
     }
 }
 
-/// The menu for `agent`, from what its computer says of it and its settings as last fetched.
-pub(super) fn menu(agent: &ChatAgent, can_stop: bool, settings: Option<&AgentSettings>, online: bool) -> DeskAgentMenu {
+/// The menu for `agent`, from what its computer says of it, its settings as last fetched and whether he pinned
+/// it.
+pub(super) fn menu(agent: &ChatAgent, can_stop: bool, settings: Option<&AgentSettings>, online: bool, pinned: bool) -> DeskAgentMenu {
     if agent.hidden {
         let mut items = vec![DeskMenuItem::Show];
         if online {
@@ -162,6 +163,8 @@ pub(super) fn menu(agent: &ChatAgent, can_stop: bool, settings: Option<&AgentSet
         let now = s.shown.clone().unwrap_or_else(|| airband_core::settings::NOT_KNOWN.into());
         items.push(DeskMenuItem::Setting { setting: DeskSetting { id: s.id.clone(), name: s.name.clone(), now, choices, editable, note } });
     }
+    // pins are kept on this device, so this one works while its computer is away too
+    items.push(if pinned { DeskMenuItem::Unpin } else { DeskMenuItem::Pin });
     if agent.renames && online {
         items.push(DeskMenuItem::Rename);
     }
@@ -191,7 +194,7 @@ impl State {
         let computer = self.with_agent(id)?;
         let agent = computer.agents.iter().find(|a| a.id == *id)?;
         let can_stop = rooms.iter().flat_map(|r| r.members.iter()).any(|m| m.id == *id && m.can_stop);
-        Some(menu(agent, can_stop, self.fetched.0.get(id).map(|(_, s)| s), computer.online))
+        Some(menu(agent, can_stop, self.fetched.0.get(id).map(|(_, s)| s), computer.online, self.pins.has(id)))
     }
 }
 
@@ -245,7 +248,7 @@ impl Desk {
         let state = self.shared.state.lock().unwrap();
         let computer = state.with_agent(&agent)?;
         let a = computer.agents.iter().find(|a| a.id == agent && a.hidden)?;
-        Some(menu(a, false, None, computer.online))
+        Some(menu(a, false, None, computer.online, false))
     }
 
     /// Change one of an agent's settings, now, the widest too: he is never asked first (`confirmed` is no longer
@@ -368,8 +371,8 @@ mod tests {
 
     #[test]
     fn a_held_agents_menu_is_stop_create_agent_its_settings_rename_archive_and_end_and_nothing_asks_first() {
-        let m = menu(&agent(false), true, Some(&settings(Changes::Live)), true);
-        assert!(matches!(m.items.as_slice(), [DeskMenuItem::Stop, DeskMenuItem::CreateAgent, DeskMenuItem::Setting { .. }, DeskMenuItem::Setting { .. }, DeskMenuItem::Rename, DeskMenuItem::Archive, DeskMenuItem::Hide, DeskMenuItem::End]));
+        let m = menu(&agent(false), true, Some(&settings(Changes::Live)), true, false);
+        assert!(matches!(m.items.as_slice(), [DeskMenuItem::Stop, DeskMenuItem::CreateAgent, DeskMenuItem::Setting { .. }, DeskMenuItem::Setting { .. }, DeskMenuItem::Pin, DeskMenuItem::Rename, DeskMenuItem::Archive, DeskMenuItem::Hide, DeskMenuItem::End]));
         let DeskMenuItem::Setting { setting: model } = &m.items[2] else { unreachable!() };
         assert_eq!((model.now.as_str(), model.editable, model.note.as_deref()), ("Big", true, None));
         assert_eq!(model.choices.iter().map(|c| c.chosen).collect::<Vec<_>>(), [true, false]);
@@ -379,18 +382,18 @@ mod tests {
         // the widest too is made as he taps it
         assert_eq!(asks, [None, None]);
         // one that cannot be stopped now has no Stop
-        let idle = menu(&agent(false), false, None, true);
-        assert!(matches!(idle.items.as_slice(), [DeskMenuItem::CreateAgent, DeskMenuItem::Rename, DeskMenuItem::Archive, DeskMenuItem::Hide, DeskMenuItem::End]));
+        let idle = menu(&agent(false), false, None, true, false);
+        assert!(matches!(idle.items.as_slice(), [DeskMenuItem::CreateAgent, DeskMenuItem::Pin, DeskMenuItem::Rename, DeskMenuItem::Archive, DeskMenuItem::Hide, DeskMenuItem::End]));
         // one whose computer is too old to rename it has no Rename
-        let old = menu(&ChatAgent { renames: false, ..agent(false) }, false, None, true);
-        assert!(matches!(old.items.as_slice(), [DeskMenuItem::CreateAgent, DeskMenuItem::Archive, DeskMenuItem::Hide, DeskMenuItem::End]));
+        let old = menu(&ChatAgent { renames: false, ..agent(false) }, false, None, true, false);
+        assert!(matches!(old.items.as_slice(), [DeskMenuItem::CreateAgent, DeskMenuItem::Pin, DeskMenuItem::Archive, DeskMenuItem::Hide, DeskMenuItem::End]));
     }
 
     #[test]
     fn restart_requires_an_online_resumable_chat() {
         let live = agent(false);
         let settings = AgentSettings { restarts: true, ..settings(Changes::Live) };
-        let offers = |a: &ChatAgent, online| menu(a, false, Some(&settings), online).items.contains(&DeskMenuItem::Restart);
+        let offers = |a: &ChatAgent, online| menu(a, false, Some(&settings), online, false).items.contains(&DeskMenuItem::Restart);
         assert!(offers(&live, true));
         assert!(!offers(&live, false));
         assert!(!offers(&ChatAgent { held: false, ..live.clone() }, true));
@@ -402,44 +405,48 @@ mod tests {
     #[test]
     fn one_taken_over_from_a_terminal_can_be_given_back_from_its_menu() {
         let given = ChatAgent { gives_back: true, ..agent(false) };
-        assert!(matches!(menu(&given, false, None, true).items.as_slice(), [DeskMenuItem::CreateAgent, DeskMenuItem::Rename, DeskMenuItem::GiveBack, DeskMenuItem::Archive, DeskMenuItem::Hide, DeskMenuItem::End]));
+        assert!(matches!(menu(&given, false, None, true, false).items.as_slice(), [DeskMenuItem::CreateAgent, DeskMenuItem::Pin, DeskMenuItem::Rename, DeskMenuItem::GiveBack, DeskMenuItem::Archive, DeskMenuItem::Hide, DeskMenuItem::End]));
         // not while its computer is offline
-        assert!(!menu(&given, false, None, false).items.contains(&DeskMenuItem::GiveBack));
+        assert!(!menu(&given, false, None, false, false).items.contains(&DeskMenuItem::GiveBack));
     }
 
     #[test]
     fn a_watched_agents_settings_are_shown_and_changed_by_taking_it_over() {
         let watched = ChatAgent { held: false, ends: false, take_over: true, ..agent(false) };
-        let m = menu(&watched, false, Some(&settings(Changes::TakeOver)), true);
-        assert!(matches!(m.items.as_slice(), [DeskMenuItem::CreateAgent, DeskMenuItem::Setting { .. }, DeskMenuItem::Setting { .. }, DeskMenuItem::Rename, DeskMenuItem::TakeOver, DeskMenuItem::Archive, DeskMenuItem::Hide]));
+        let m = menu(&watched, false, Some(&settings(Changes::TakeOver)), true, false);
+        assert!(matches!(m.items.as_slice(), [DeskMenuItem::CreateAgent, DeskMenuItem::Setting { .. }, DeskMenuItem::Setting { .. }, DeskMenuItem::Pin, DeskMenuItem::Rename, DeskMenuItem::TakeOver, DeskMenuItem::Archive, DeskMenuItem::Hide]));
         let DeskMenuItem::Setting { setting } = &m.items[1] else { unreachable!() };
         assert_eq!((setting.editable, setting.note.as_deref()), (false, Some("Take over to change")));
     }
 
     #[test]
-    fn while_its_computer_is_away_the_values_are_shown_as_last_read_and_nothing_can_be_done() {
-        let m = menu(&agent(false), true, Some(&settings(Changes::Live)), false);
-        assert!(m.items.iter().all(|i| matches!(i, DeskMenuItem::Setting { setting } if !setting.editable && setting.note.as_deref() == Some("Offline"))));
-        assert_eq!(m.items.len(), 2);
+    fn while_its_computer_is_away_the_values_are_shown_as_last_read_and_only_pinning_can_be_done() {
+        let m = menu(&agent(false), true, Some(&settings(Changes::Live)), false, false);
+        // but pin it, which this device keeps
+        assert!(m.items.iter().all(|i| matches!(i, DeskMenuItem::Pin) || matches!(i, DeskMenuItem::Setting { setting } if !setting.editable && setting.note.as_deref() == Some("Offline"))));
+        assert_eq!(m.items.len(), 3);
+        // one he pinned is unpinned from the same place
+        let pinned = menu(&agent(false), false, None, true, true);
+        assert!(matches!(pinned.items.as_slice(), [DeskMenuItem::CreateAgent, DeskMenuItem::Unpin, DeskMenuItem::Rename, ..]));
     }
 
     #[test]
     fn an_archived_agents_menu_brings_it_back_and_nothing_else() {
-        let m = menu(&agent(true), true, Some(&settings(Changes::Live)), true);
+        let m = menu(&agent(true), true, Some(&settings(Changes::Live)), true, false);
         assert_eq!((m.items, m.archived, m.hidden), (vec![DeskMenuItem::Unarchive, DeskMenuItem::Remove], true, false));
     }
 
     #[test]
     fn a_hidden_agents_menu_can_archive_and_end_it_when_supported() {
-        let m = menu(&ChatAgent { hidden: true, ..agent(false) }, true, Some(&settings(Changes::Live)), true);
+        let m = menu(&ChatAgent { hidden: true, ..agent(false) }, true, Some(&settings(Changes::Live)), true, false);
         assert_eq!((m.items, m.archived, m.hidden), (vec![DeskMenuItem::Show, DeskMenuItem::Archive, DeskMenuItem::End, DeskMenuItem::Remove], false, true));
     }
 
     #[test]
     fn hidden_agents_keep_their_online_and_end_capability_checks() {
         let a = ChatAgent { hidden: true, ends: false, ..agent(false) };
-        assert_eq!(menu(&a, false, None, true).items, [DeskMenuItem::Show, DeskMenuItem::Archive, DeskMenuItem::Remove]);
-        assert_eq!(menu(&a, false, None, false).items, [DeskMenuItem::Show]);
+        assert_eq!(menu(&a, false, None, true, false).items, [DeskMenuItem::Show, DeskMenuItem::Archive, DeskMenuItem::Remove]);
+        assert_eq!(menu(&a, false, None, false, false).items, [DeskMenuItem::Show]);
     }
 
     /// He took over one he had started in a terminal: its settings were fetched as one he only watched ("Take
