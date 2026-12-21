@@ -329,6 +329,8 @@ mod tests {
         }
         // readable again: the next change is made to what it holds, and it is saved
         store.change(|s| s.rev = 9);
+        // (the chat is written by its own thread, a moment later: wait for it)
+        store.settle();
         let _ = paint.see(["garden".to_string()]).map(|s| s.write(crate::engines::DeviceKind::Phone));
         let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&chat).unwrap()).unwrap();
         let painted = (paint.of("shop"), paint.of("garden").is_some());
