@@ -35,7 +35,7 @@ never = ["promises a date", { says = "sends email itself", deny = ["mcp__gmail"]
 model = "sonnet"
 
 [[when]]
-every = 120                       # or cron = "0 9 * * 1-5", at = "2026-12-08 09:00", on = "run.failed"
+every = 120                       # or cron = "0 9 * * 1-5", at = "2026-12-08 09:00", on = "shops.new-list"
 gate = "scripts/anything-new.sh"  # optional: exit 0 wakes it with what it printed, 1 means nothing to do
 prompt = "Check on research and replies."
 
@@ -128,9 +128,10 @@ different session.
 
 ## 3. Events: a light bus across every computer
 
-An event is a topic and words. The tower publishes `run.done` (with what the agent said), `run.failed` (with
-why) and `agent.allowed`. Agents publish with `publish_event`, and scripts with `airband engine event <topic>
-<words>`. Every computer with the engine on gets every event and keeps it three days, so one that was away
+An event is a topic and words. The tower publishes `run.done` (with what the agent said), and
+`agent.allowed`. Stopping a run skips it. Failures stay in local history as `run.failed`. Only a worker’s lead
+gets an alert through `needs.<lead>`. Agents publish with `publish_event`, and scripts with `airband engine event <topic>
+<words>`. Every computer with the engine on gets each shared event and keeps it three days, so one that was away
 catches up. A worker exchanges agent-authored events with its direct lead and its own workers. Reports and requests for help go to its lead. These checks also apply to wildcard subscriptions. Paired towers that understand these checks exchange agent-authored events directly. A tower from before the checks can still exchange script and system events. An event never wakes the agent that caused it. Events that arrive while an agent's run is open wait
 for the next run, which gets them all.
 
