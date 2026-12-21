@@ -214,12 +214,17 @@ const INPUT_OCCUPIED: &str = "its input is occupied; the message was not typed";
 pub(crate) const SEND_ERRORS: &[(i32, &str)] = &[
     (20, INPUT_CLOSED),
     (21, INPUT_OCCUPIED),
-    (22, "the conversation is no longer open there"),
+    (22, UNVERIFIED_TERMINAL),
     (23, "its terminal is no longer taking chat input"),
     (24, "the whole message could not be pasted"),
-    (25, "the session ended before the message could be submitted"),
+    (25, NOT_SUBMITTED),
     (26, "the message cannot be pasted into its terminal"),
 ];
+
+#[cfg(windows)]
+const UNVERIFIED_TERMINAL: &str = "could not verify which terminal has this conversation open";
+#[cfg(windows)]
+const NOT_SUBMITTED: &str = "the message was pasted but its terminal could not be verified for submission";
 
 /// A redraw can briefly leave the composer incomplete. Only retry looking at it,
 /// before any keys have been written. A visible draft ends the attempt immediately.
@@ -336,18 +341,20 @@ mod console {
 
     /// Paste into an empty Antigravity composer. A menu or a partly typed prompt stays untouched.
     pub(super) fn send_agy(pid: u32, id: &str, words: &str) -> Result<(), String> {
-        // Discovery can briefly hold a second handle on the presence record. Require the
-        // same owner again before submitting, allowing that read to finish.
+        // A short race with discovery can clear on a second look. A single
+        // Windows query can itself take seconds on a busy machine.
         let owns = || {
+            let start = std::time::Instant::now();
             for _ in 0..6 {
                 match crate::adapters::agy_owner(id) {
                     Some(owner) => return owner == pid,
+                    None if start.elapsed() >= std::time::Duration::from_secs(2) => return false,
                     None => std::thread::sleep(std::time::Duration::from_millis(25)),
                 }
             }
             false
         };
-        if !owns() { return Err("the conversation is no longer open there".into()); }
+        if !owns() { return Err(super::UNVERIFIED_TERMINAL.into()); }
         let _one = airband_io::files::lock(&crate::config::dir().join("terminal-input").join(id)).map_err(|e| e.to_string())?;
         let input = super::input_of(crate::adapters::tools::antigravity_cli::NAME).ok_or("its row does not say how its chat input looks")?;
         if words.trim().is_empty() || words.chars().any(|c| c.is_control() && !matches!(c, '\r' | '\n' | '\t')) {
@@ -367,7 +374,7 @@ mod console {
         if unsafe { WriteConsoleInputW(input.0, keys.as_ptr(), keys.len() as u32, &mut written) } == 0 || written as usize != keys.len() {
             return Err("the whole message could not be pasted".into());
         }
-        if !owns() { return Err("the session ended before the message could be submitted".into()); }
+        if crate::adapters::agy_owner(id) != Some(pid) { return Err(super::NOT_SUBMITTED.into()); }
         press(pid, "Enter", 1)
     }
 

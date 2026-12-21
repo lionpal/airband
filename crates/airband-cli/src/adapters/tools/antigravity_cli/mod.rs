@@ -116,10 +116,38 @@ pub(crate) fn terminal_owner(id: &str) -> Option<u32> {
     }
     let path = state().join(crate::adapters::row_says(NAME, Row::Presence)).join(format!("{id}.lock"));
     if !airband_io::files::locked(&path).ok().flatten()? { return None; }
-    let pid = crate::win::agy_using(&path)?;
+    let (pid, shared) = crate::win::agy_using(&path)?;
     let args = crate::win::process_args(pid)?;
-    if args.iter().any(|arg| matches!(arg.as_str(), "acp" | "-p" | "--print" | "remote-control") || arg.starts_with("--print=")) { return None; }
+    if !terminal_args(id, &args, shared) || !airband_io::files::locked(&path).ok().flatten()? { return None; }
     Some(pid)
+}
+
+/// With another reader present, require independent confirmation from the
+/// process itself that it resumed this exact conversation.
+#[cfg(any(windows, test))]
+fn terminal_args(id: &str, args: &[String], shared: bool) -> bool {
+    if args.iter().any(|arg| matches!(arg.as_str(), "acp" | "-p" | "--print" | "remote-control") || arg.starts_with("--print=")) { return false; }
+    if !shared { return true; }
+    let mut resumed = args.iter().enumerate().filter_map(|(i, arg)| {
+        match arg.as_str() {
+            "--resume" | "--conversation" => Some(args.get(i + 1).map_or("", String::as_str)),
+            _ => arg.strip_prefix("--resume=").or_else(|| arg.strip_prefix("--conversation=")),
+        }
+    });
+    resumed.next() == Some(id) && resumed.next().is_none()
+}
+
+#[test]
+fn a_shared_presence_file_needs_the_exact_resumed_terminal() {
+    let accepts = |args: &str, shared| terminal_args("one", &args.split_whitespace().map(String::from).collect::<Vec<_>>(), shared);
+    assert!(accepts("--remote-control --resume one", true));
+    assert!(accepts("--resume=one", true));
+    assert!(accepts("--conversation one", true));
+    assert!(!accepts("--resume one --conversation two", true));
+    assert!(accepts("", false));
+    for args in ["", "--resume", "--resume two", "--resume one --resume two", "acp --resume one", "remote-control --resume one", "--print --resume one"] {
+        assert!(!accepts(args, true), "{args}");
+    }
 }
 
 /// A new helper can report before its summary exists. Only trust the root when the

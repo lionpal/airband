@@ -457,12 +457,11 @@ pub(crate) fn ends_with_me(pid: u32) -> Result<(), String> {
     Ok(())
 }
 
-/// The sole other process using this file, when it is an Antigravity executable.
-/// A conversation holds its private presence file open for its lifetime.
-pub(crate) fn agy_using(path: &std::path::Path) -> Option<u32> {
+/// Windows reports readers too, including the tower while it checks which
+/// conversations are open. Keep track of those separately from the CLI.
+pub(crate) fn agy_using(path: &std::path::Path) -> Option<(u32, bool)> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Wdk::Storage::FileSystem::{FileProcessIdsUsingFileInformation, NtQueryInformationFile};
-    use windows_sys::Win32::System::Threading::QueryFullProcessImageNameW;
 
     let file = airband_io::files::for_reading(path).ok()?;
     // A ULONG count followed by pointer-aligned ULONG_PTR process ids.
@@ -473,9 +472,28 @@ pub(crate) fn agy_using(path: &std::path::Path) -> Option<u32> {
         NtQueryInformationFile(file.as_raw_handle(), &mut io, users.as_mut_ptr().cast(), std::mem::size_of_val(&users) as u32, FileProcessIdsUsingFileInformation)
     };
     if status < 0 { return None; }
-    let mut owners = users.get(1..)?.get(..users[0])?.iter().copied().filter(|&p| p != std::process::id() as usize);
-    let pid = u32::try_from(owners.next()?).ok()?;
-    if owners.next().is_some() { return None; }
+    let count = users[0] & u32::MAX as usize;
+    let others = users.get(1..)?.get(..count)?.iter().copied().filter(|&p| p != std::process::id() as usize);
+    agy_process(others, is_agy)
+}
+
+fn agy_process(users: impl Iterator<Item = usize>, identify: impl Fn(u32) -> Option<bool>) -> Option<(u32, bool)> {
+    let mut owner = None;
+    let mut shared = false;
+    for user in users {
+        let pid = u32::try_from(user).ok()?;
+        if identify(pid)? {
+            if owner.is_some_and(|other| other != pid) { return None; }
+            owner = Some(pid);
+        } else {
+            shared = true;
+        }
+    }
+    owner.map(|pid| (pid, shared))
+}
+
+fn is_agy(pid: u32) -> Option<bool> {
+    use windows_sys::Win32::System::Threading::QueryFullProcessImageNameW;
     let mut image = [0u16; 1024];
     let mut len = image.len() as u32;
     // SAFETY: the handle is checked and closed here, and the name buffer holds len wide characters.
@@ -486,8 +504,24 @@ pub(crate) fn agy_using(path: &std::path::Path) -> Option<u32> {
         CloseHandle(process);
         found
     };
-    let image = String::from_utf16_lossy(&image[..len as usize]);
-    (found != 0 && std::path::Path::new(&image).file_name()?.eq_ignore_ascii_case("agy.exe")).then_some(pid)
+    if found == 0 { return None; }
+    let image = OsString::from_wide(&image[..len as usize]);
+    Some(std::path::Path::new(&image).file_name()?.eq_ignore_ascii_case("agy.exe"))
+}
+
+#[test]
+fn a_presence_reader_is_not_a_second_cli() {
+    let owner = |pids: &[usize]| agy_process(pids.iter().copied(), |pid| match pid {
+        1 | 2 => Some(true),
+        3 => Some(false),
+        _ => None,
+    });
+    assert_eq!(owner(&[1]), Some((1, false)));
+    assert_eq!(owner(&[3, 1, 1]), Some((1, true)));
+    assert_eq!(owner(&[1, 3]), Some((1, true)));
+    assert_eq!(owner(&[3]), None);
+    assert_eq!(owner(&[1, 2]), None);
+    assert_eq!(owner(&[1, 4]), None);
 }
 
 /// Arguments of the running process. The kernel copies its counted command line into our buffer.
