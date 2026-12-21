@@ -709,13 +709,14 @@ extension RadioModel {
         await talk(re: message?.id)
     }
     /// The same, about a message known by its id: what he says answers it. The core says whether the
-    /// microphone opens or closes; the phone's audio follows it.
-    @MainActor func talk(re message: String?, fromCar: Bool = false) async {
+    /// microphone opens or closes; the phone's audio follows it. Returns what the core said, nothing when it
+    /// was not asked: the screen hears of it a moment later, so a caller that must know now goes by this.
+    @MainActor @discardableResult func talk(re message: String?, fromCar: Bool = false) async -> MicTap? {
         // Not while the core says it stays shut: the listening model he chose is getting ready and no backup can
         // hear him meanwhile. Closing it is always let through.
-        if view.mic == .shut, !micOpens { explainMicWait(); return }
+        if view.mic == .shut, !micOpens { explainMicWait(); return nil }
         if view.mic == .shut {
-            guard await micAllowed(), !Task.isCancelled, view.mic == .shut else { return }
+            guard await micAllowed(), !Task.isCancelled, view.mic == .shut else { return nil }
         }
         #if os(iOS)
         // The core can start recording before talk returns.
@@ -723,7 +724,9 @@ extension RadioModel {
         #endif
         // `message`: he is looking at something of one agent's (a picture, say) and this is about that
         // the message he picked, when he names none: the core's
-        follow(desk.talk(re: message, room: room, agent: only), fromCar: fromCar)
+        let tap = desk.talk(re: message, room: room, agent: only)
+        follow(tap, fromCar: fromCar)
+        return tap
     }
 
     func explainMicWait() {

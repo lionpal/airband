@@ -487,8 +487,9 @@ struct ContextView: View {
         .task {
             // Closing the sheet or switching to text cancels a pending permission request's start.
             guard reply == .talking, !model.listening else { return }
-            await model.talk(re: m.id)
-            if !Task.isCancelled, !model.listening, reply == .talking { resetReply() }
+            // by what the core answered, not by the screen, which hears that the microphone opened a moment later
+            let tap = await model.talk(re: m.id)
+            if !Task.isCancelled, tap != .opened, !model.listening, reply == .talking { resetReply() }
         }
     }
 
