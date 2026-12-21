@@ -221,7 +221,7 @@ async fn an_agent_in_memory_runs_only_once_he_allows_it_and_its_run_ends_with_th
     until(|| app.schedules.with(|k| k.open.get(&run.id).filter(|r| r.state == RunState::Running).cloned())).await;
     // its turn ends, as the tool reports it: between turns again
     app.change().session("a1").unwrap().waiting = true;
-    schedules::turn_ended(&app, "a1", Some("Both drafted."), None);
+    schedules::turn_ended(&app, "a1", Some("Both drafted."), None, false);
     let done = until(|| futures_now(app.db(|s| bus::newest(s, 5))).into_iter().find(|e| e.topic == "run.done")).await;
     assert!(done.text.contains("Both drafted.") && done.from.ends_with("/inbox"), "{done:?}");
 
@@ -324,6 +324,47 @@ async fn a_run_whose_agent_stays_busy_is_skipped_before_its_gate_looks_and_fails
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!futures_now(app.db(|s| bus::newest(s, 20))).iter().any(|e| e.topic == airband_core::engine::RUN_FAILED), "a busy agent is not a failure");
     assert!(!app.read().log.iter().any(|e| e.full.contains("failed")), "nor a line telling him one");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_a_run_skips_it_without_a_failure_or_a_result() {
+    use airband_core::agent::{AgentEvent, Event, TurnEnded};
+    let (app, _) = tower("engine-stopped", serde_json::json!({}));
+    let callsign = agent(&app, "a1");
+    write(&app, "agents/inbox.md", &file("inbox", &callsign, "", "Draft replies.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "inbox", AgentState::Here).await;
+    let Ran::Started { run } = run_now(&app, RunNow { name: "inbox".into(), prompt: None, from: None }).await else { panic!("not run") };
+    until(|| app.schedules.with(|k| k.open.get(&run.id).filter(|r| r.state == RunState::Running).cloned())).await;
+    let target = app.read().find("a1").unwrap().agent.clone();
+    let event = Event::Stopped { why: None, ended: Some(TurnEnded::Interrupted), failure: None, resets: None };
+    crate::tower::intake::take(&app, AgentEvent::new(target, event)).unwrap();
+    let skipped = until(|| futures_now(list(&app)).agents.into_iter().flat_map(|a| a.triggers).flat_map(|t| t.runs)
+        .find(|r| r.id == run.id && r.state == RunState::Skipped)).await;
+    assert!(skipped.why.unwrap().contains("interrupted"));
+    assert!(!app.db(|s| bus::newest(s, 20)).await.iter().any(|e| e.topic.starts_with("run.")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unrelated_subscription_never_gets_a_runs_failure() {
+    let (app, _) = tower("engine-private-failure", serde_json::json!({}));
+    let station = config::station(&app.cfg());
+    let listener = airband_core::peer::Family { name: Some("listener".into()), ..Default::default() };
+    let failure = Event { id: "failure".into(), topic: airband_core::engine::RUN_FAILED.into(), text: "a failed check".into(),
+        from: format!("{station}/inbox"), author: Some(airband_core::peer::Family { name: Some("inbox".into()), ..Default::default() }), at: now_secs() };
+    assert!(!bus::may_deliver(&app, &failure, Some(&listener)));
+    let remote = Event { from: "away/inbox".into(), ..failure.clone() };
+    assert!(!bus::may_deliver(&app, &remote, Some(&listener)));
+    let ordinary = Event { id: "event".into(), topic: "shops.new-list".into(), ..failure.clone() };
+    assert!(bus::may_deliver(&app, &ordinary, Some(&listener)));
+    app.db(move |s| {
+        assert!(bus::insert(s, &failure));
+        assert!(bus::insert(s, &ordinary));
+        let (first, cursor, more) = bus::since(s, 0, "away", 1);
+        assert!(first.is_empty() && cursor > 0 && more);
+        let (next, _, _) = bus::since(s, cursor, "away", 1);
+        assert_eq!(next[0].item.id, "event");
+    }).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

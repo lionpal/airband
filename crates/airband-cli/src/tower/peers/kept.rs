@@ -86,7 +86,7 @@ fn open_now(st: &State) -> Kept {
     let inbound = st.inbound.iter().filter_map(|(id, t)| {
         // A one-turn client belongs to this process. After a restart it cannot
         // answer. Never replay its prompt or accept another turn as its reply.
-        if t.state == TaskState::Working && t.agent.as_ref().is_some_and(|id| st.direct_turns.contains(id)) { return None }
+        if t.state == TaskState::Working && t.agent.as_ref().is_none_or(|agent| st.direct_turns.contains(agent) || st.answering(agent).map(|(key, _)| key) != Some(id)) { return None }
         let open = t.state == TaskState::Working || (t.state == TaskState::Submitted && (t.receipt.is_some() || queued.contains(id)));
         let agent = t.agent.clone().filter(|_| open || recent.contains(id))?;
         Some((id.clone(), KeptIn { pair: t.pair.clone(), thread: t.thread.clone(), from: t.from.clone(), message: t.message.clone(), agent, state: t.state, note: t.note.clone(), receipt: t.receipt.clone(), answer_files: t.answer_files.clone() }))
@@ -146,7 +146,7 @@ pub(in crate::tower) fn restore(app: &Arc<App>) {
                 reply => reply.flatten(),
             };
             if k.state == TaskState::Working {
-                st.turns.insert(k.agent.clone(), Turn::of(&k.from, &k.thread));
+                st.turns.insert(k.agent.clone(), Turn { task: Some(id.clone()), ..Turn::of(&k.from, &k.thread) });
             }
             st.inbound.insert(id, Inbound { pair: k.pair, thread: k.thread, from: k.from, message: k.message, agent: Some(k.agent), state: k.state, note: k.note, reply, receipt: k.receipt, permit: None, answer_files: k.answer_files, rev: 0 });
         }

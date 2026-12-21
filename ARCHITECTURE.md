@@ -154,7 +154,8 @@ or changed version to the user on a card, and only that version, once allowed, r
   change is a version, and the newest version of a file wins on every computer. Searched with SQLite's full-text
   search (`recall`).
 - **Events** (`tower/engine/bus.rs`): a topic and words, from the tower (`run.done`, `run.failed`), an agent
-  (`publish_event`) or a script (`airband engine event`); kept three days on every computer.
+  (`publish_event`) or a script (`airband engine event`); kept three days. Agent failures stay local. A worker’s
+  failure reaches its lead once through `needs.<lead>`.
 - **Agents** (`tower/engine/agents.rs`): each held by one computer at a time, its home or, while that one is
   away, the next in its list that is there, by a lease renewed every minute; given back when its home returns.
 - **Between computers** (`tower/engine/sync.rs`): memory, events, the user's allows and leases on each pair's

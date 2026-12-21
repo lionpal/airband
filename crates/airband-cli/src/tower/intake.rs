@@ -53,8 +53,14 @@ fn finish_event(app: &Arc<App>, ev: AgentEvent, fragment: Option<String>) -> Res
     // its turn is over, with or without words
     let ended = matches!(ev.event, Event::Said { .. } | Event::Stopped { .. }).then(|| ev.agent.id.clone());
     // how it ended, for a message from another computer that it was answering
-    let interrupted = matches!(ev.event, Event::Stopped { ended: Some(airband_core::agent::TurnEnded::Interrupted | airband_core::agent::TurnEnded::Disconnected), .. })
-        || ended.is_some() && app.read().find(&ev.agent.id).is_some_and(|s| s.interrupting);
+    use airband_core::agent::TurnEnded;
+    let stopping = ended.is_some() && app.read().find(&ev.agent.id).is_some_and(|s| s.interrupting);
+    let cancelled = match &ev.event {
+        Event::Stopped { ended: Some(TurnEnded::Failed | TurnEnded::Disconnected), .. } => false,
+        Event::Stopped { ended: Some(TurnEnded::Interrupted), .. } => true,
+        _ => stopping,
+    };
+    let interrupted = cancelled || stopping || matches!(ev.event, Event::Stopped { ended: Some(TurnEnded::Disconnected), .. });
     let turn_end = match &ev.event {
         _ if interrupted => Some(peers::TurnEnd::Stopped { failed: true }),
         Event::Said { text, .. } => Some(peers::TurnEnd::Said(text.clone())),
@@ -63,6 +69,9 @@ fn finish_event(app: &Arc<App>, ev: AgentEvent, fragment: Option<String>) -> Res
     };
     // and for a schedule's run it started
     let (said, failed_why) = match &ev.event {
+        Event::Stopped { why, ended: Some(TurnEnded::Failed | TurnEnded::Disconnected), .. } => {
+            (None, Some(why.clone().filter(|w| !w.trim().is_empty()).unwrap_or_else(|| "The turn failed or disconnected.".into())))
+        }
         _ if interrupted => (None, Some("The turn was interrupted.".to_string())),
         Event::Said { text, .. } => (Some(text.clone()), None),
         Event::Stopped { why, .. } => (None, why.clone().filter(|w| !w.trim().is_empty())),
@@ -125,7 +134,7 @@ fn finish_event(app: &Arc<App>, ev: AgentEvent, fragment: Option<String>) -> Res
         app.tasks.now("words that waited for an agent taken back", async move { held::pass_on(&app2, &agent).await });
     }
     if let (Some(id), Some(end)) = (&ended, turn_end) {
-        schedules::turn_ended(app, id, said.as_deref(), failed_why.as_deref());
+        schedules::turn_ended(app, id, said.as_deref(), failed_why.as_deref(), cancelled);
         peers::turn_ended(app, id, end);
     }
     if let Some(id) = reported.filter(|id| app.read().find(id).is_some_and(|s| place::due(s.reports))) {

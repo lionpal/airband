@@ -29,6 +29,29 @@ pub(in crate::tower) struct AgentWays(pub(in crate::tower) Arc<App>);
 /// How long a way other than one the tower holds has to take his words.
 const TAKES_WITHIN: Duration = Duration::from_secs(30);
 
+fn delivery_timeout(_how: &Deliver) -> Duration {
+    // Before pasting, at the console and before pressing Enter, the helper
+    // asks Windows which process has the conversation open.
+    #[cfg(windows)]
+    if let Deliver::Command { argv } = _how
+        && matches!(argv.as_slice(), [_, screen, send, _, _] if screen == "screen" && send == "send-agy")
+    {
+        return Duration::from_secs(90);
+    }
+    TAKES_WITHIN
+}
+
+#[cfg(windows)]
+#[test]
+fn only_the_terminal_send_gets_time_for_three_owner_checks() {
+    let command = |send: &str| Deliver::Command {
+        argv: ["airband", "screen", send, "123", "conversation"].map(String::from).to_vec(),
+    };
+    assert_eq!(delivery_timeout(&command("send-agy")), Duration::from_secs(90));
+    assert_eq!(delivery_timeout(&command("read")), TAKES_WITHIN);
+    assert_eq!(delivery_timeout(&Deliver::Held), TAKES_WITHIN);
+}
+
 impl Deliverer for AgentWays {
     fn deliver<'a>(&'a self, how: &'a Deliver, agent: &'a str, words: &'a str, lines: &'a [String]) -> Boxed<'a, Result<Took, String>> {
         Box::pin(async move {
@@ -40,9 +63,10 @@ impl Deliverer for AgentWays {
                 let (app, agent, words, lines) = (app.clone(), agent.to_string(), words.to_string(), lines.to_vec());
                 return tokio::spawn(async move { held::tell(&app, &agent, &words, &lines).await }).await.map_err(|e| e.to_string())?.map(|()| Took::Has);
             }
-            tokio::time::timeout(TAKES_WITHIN, other_way(app, how, agent, words, lines))
+            let within = delivery_timeout(how);
+            tokio::time::timeout(within, other_way(app, how, agent, words, lines))
                 .await
-                .map_err(|_| format!("it did not take the message within {} seconds", TAKES_WITHIN.as_secs()))?
+                .map_err(|_| format!("it did not take the message within {} seconds", within.as_secs()))?
         })
     }
 }

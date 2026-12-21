@@ -511,7 +511,7 @@ pub(in crate::tower) async fn answer_files(app: &Arc<App>, ask: AnswerFiles) -> 
         outbound::sender(&inner, &ask.from).map(|(id, _, _)| (id.clone(), inner.find(&id).and_then(|s| s.agent.cwd.clone())))
     };
     let Some((agent, cwd)) = found else { return AnswerTaken::UnknownSender };
-    let task = app.peers.look(|st| st.inbound.iter().filter(|(_, t)| t.agent.as_deref() == Some(agent.as_str()) && t.state == TaskState::Working).max_by_key(|(_, t)| t.rev).map(|(id, t)| (id.clone(), t.pair.clone(), t.answer_files.len(), t.answer_files.iter().map(|f| f.bytes).sum::<u64>())));
+    let task = app.peers.look(|st| st.answering(&agent).map(|(id, t)| (id.clone(), t.pair.clone(), t.answer_files.len(), t.answer_files.iter().map(|f| f.bytes).sum::<u64>())));
     let Some((task, pair, already, mut total)) = task else { return AnswerTaken::NoTask };
     let mut outcomes = Vec::new();
     let mut offered = Vec::new();
@@ -550,12 +550,11 @@ pub(in crate::tower) async fn answer_files(app: &Arc<App>, ask: AnswerFiles) -> 
             Err(why) => ShareOutcome::Refused { why },
         });
     }
-    let kept = app.peers.with(|st| match st.inbound.get_mut(&task).filter(|t| t.state == TaskState::Working) {
-        Some(t) => {
-            t.answer_files.extend(offered.iter().cloned());
-            true
-        }
-        None => false,
+    let kept = app.peers.with(|st| {
+        if st.answering(&agent).map(|(id, _)| id) != Some(&task) { return false }
+        let Some(t) = st.inbound.get_mut(&task) else { return false };
+        t.answer_files.extend(offered.iter().cloned());
+        true
     });
     // its turn ended meanwhile: nothing goes
     if !kept {

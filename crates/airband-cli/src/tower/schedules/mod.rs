@@ -419,8 +419,9 @@ pub(super) async fn run_agent(app: &Arc<App>, file: &str, prompt: String, sender
     start_run(app, s, now, now).await.ok_or_else(|| "it could not be run".to_string())
 }
 
-/// An agent here ended a turn: a run that is its turn is over, done, or failed with the reason its tool gave.
-pub(super) fn turn_ended(app: &Arc<App>, agent: &str, said: Option<&str>, failed_why: Option<&str>) {
+/// Stopping a run to send another message is a skip. Keep the reason in
+/// its history without raising an alarm or publishing a result.
+pub(super) fn turn_ended(app: &Arc<App>, agent: &str, said: Option<&str>, failed_why: Option<&str>, cancelled: bool) {
     let run = app.schedules.with(|k| {
         let id = k.open.values().find(|r| r.state == RunState::Running && r.agent.as_deref() == Some(agent))?.id.clone();
         k.open.remove(&id)
@@ -430,7 +431,7 @@ pub(super) fn turn_ended(app: &Arc<App>, agent: &str, said: Option<&str>, failed
     run.said = said.map(|s| airband_core::prose::clip(s.trim(), SAID_KEPT)).filter(|s| !s.is_empty());
     match failed_why {
         Some(why) => {
-            run.state = RunState::Failed;
+            run.state = if cancelled { RunState::Skipped } else { RunState::Failed };
             run.why = Some(airband_core::prose::clip(why, SAID_KEPT));
         }
         None => run.state = RunState::Done,

@@ -31,7 +31,14 @@ pub(in crate::tower) fn since(store: &Store, n: u64, not_from: &str, most: usize
     let more = rows.len() > most;
     let rows: Vec<Numbered<Event>> = rows.into_iter().take(most).collect();
     let upto = rows.last().map_or(n, |r| r.n);
-    (rows.into_iter().filter(|r| station_of(&r.item.from) != not_from).collect(), upto, more)
+    (rows.into_iter().filter(|r| station_of(&r.item.from) != not_from && !local_failure(&r.item)).collect(), upto, more)
+}
+
+/// The failure belongs in local history. Its agent's lead gets a separate
+/// addressed request for help. Older towers would broadcast the generic
+/// event to everyone watching the topic, so skip it on the way out too.
+fn local_failure(e: &Event) -> bool {
+    e.topic == airband_core::engine::RUN_FAILED && e.author.is_some()
 }
 
 /// The computer an event came from: what is before the `/` of who published it.
@@ -81,6 +88,7 @@ pub(in crate::tower) fn schedule_family(app: &App, s: &Schedule) -> Option<Famil
 
 /// A display name grants no access. Reports and requests for help address the worker's actual lead.
 pub(in crate::tower) fn may_deliver(app: &App, e: &Event, to: Option<&Family>) -> bool {
+    if local_failure(e) { return false }
     let Some((station, label)) = e.from.split_once('/') else { return e.author.is_none() };
     let (Some(author), Some(to)) = (&e.author, to) else { return false };
     if author.name.as_deref().is_some_and(|name| name != label || (e.topic != airband_core::engine::ASKED && Some(name) == to.name.as_deref())) || (author.parent.is_some() && !author.worker) {
@@ -91,10 +99,6 @@ pub(in crate::tower) fn may_deliver(app: &App, e: &Event, to: Option<&Family>) -
         if to.name.as_deref() != Some(lead) || (e.topic != airband_core::engine::needs_topic(lead) && e.topic != airband_core::engine::reports_topic(lead)) {
             return false;
         }
-    }
-    // a worker's failed run reaches its lead once, as what it needs (`schedules::ended_with`), not again as run.failed
-    if e.topic == airband_core::engine::RUN_FAILED && author.worker && author.parent.is_some() && author.parent == to.name {
-        return false;
     }
     if station != config::station(&app.cfg()) {
         return peers::remote_allowed(app, to, station, Some(author));

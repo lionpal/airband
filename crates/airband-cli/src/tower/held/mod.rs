@@ -392,11 +392,13 @@ async fn stop_turn(app: &Arc<App>, id: &str, queued: Option<&str>, peer: Option<
         // A question accepted by an older adapter may still await an answer after this turn is interrupted.
         // Snapshot only the requests that already existed before sending Stop.
         let questions = inner.permits.iter().filter(|(_, p)| p.agent_id == id && p.question.is_some() && p.decided.is_none()).map(|(key, _)| key.clone()).collect::<Vec<_>>();
-        // An ACP holder acknowledges the stop before its turn actually ends.
-        // Keep the phone queue here until it reports that end.
-        let reports_end = matches!(app.cfg().launchers.get(&kept.launcher).and_then(|l| l.held.as_ref()), Some(config::Held::Acp { .. }));
+        // Claude Code's line driver acknowledges writing the interrupt.
+        // Its Interrupt hook, like ACP's turn end, arrives later. Releasing
+        // the phone queue now would let that late stop release the next turn.
+        let reports_end = s.agent.harness == crate::adapters::tools::claude_code::HARNESS
+            || matches!(app.cfg().launchers.get(&kept.launcher).and_then(|l| l.held.as_ref()), Some(config::Held::Acp { .. }));
         if reports_end && let Some(s) = inner.session(id) {
-            if s.interrupting && queued.is_some() { return Ok(()) }
+            if s.interrupting { return Ok(()) }
             s.interrupting = true;
         }
         (kept, questions, reports_end)
