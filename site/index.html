@@ -107,6 +107,7 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
 .wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 .wires path { fill: none; stroke: var(--dim); stroke-width: 1.5; stroke-dasharray: 2 7; stroke-linecap: round; opacity: 0.55; transition: stroke 0.25s, opacity 0.25s; }
 .wires path.live { stroke: var(--ink); opacity: 0.9; }
+.wires path.peer { stroke: var(--signal); stroke-width: 1.8; stroke-dasharray: none; opacity: 0.85; }
 .wires circle { opacity: 0; }
 
 .term { position: relative; min-width: 0; border-radius: 10px; background: var(--term); border: 1px solid #232526; display: flex; flex-direction: column; overflow: hidden; transition: border-color 0.3s; }
@@ -137,6 +138,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 .lines .wall { white-space: normal; color: var(--soft); margin: 4px 0; }
 .lines .you { color: var(--ink); font-weight: 600; margin-top: 4px; }
 .lines .ok { color: var(--soft); }
+.lines .peer { color: var(--signal); }
 .cursor::after { content: "▍"; color: var(--quiet); animation: blink 1s steps(2) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
 
@@ -150,14 +152,20 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 .ab-report .pics { display: flex; gap: 7px; margin-top: 7px; }
 .ab-report .pics svg { display: block; }
 .link { display: inline-flex; align-items: center; gap: 6px; margin-top: 7px; min-height: 32px; padding: 0 13px; border-radius: 999px; background: var(--art); font-size: 12.5px; font-weight: 600; color: #fff; }
-.sys { align-self: center; font-size: 11px; font-weight: 500; color: var(--quiet); }
+.sys { align-self: center; font-size: 11px; font-weight: 500; color: var(--quiet); text-align: center; }
+.sys.spawn { color: var(--signal); font-weight: 600; }
+.ab-report.peer { background: rgba(61, 220, 151, 0.06); box-shadow: inset 0 0 0 1px rgba(61, 220, 151, 0.22); }
+.ab-report.peer .ab-who { flex-wrap: wrap; gap: 4px; color: var(--soft); }
+.ab-report.peer .arrow { color: var(--signal); font-weight: 700; }
 .ab-card .shot { width: 46px; height: 82px; border-radius: 8px; background: linear-gradient(#1D2A24, #121514); border: 1px solid #2A2C2D; position: relative; }
 .ab-card .shot::before { content: ""; position: absolute; left: 7px; right: 7px; top: 14px; height: 5px; border-radius: 3px; background: var(--ink); box-shadow: 0 12px 0 -1px var(--dim), 0 21px 0 -1px var(--dim), 0 30px 0 -1px var(--dim); }
 .ab-card .shots { display: flex; gap: 8px; }
 .ab-card .shot.b::before { top: 22px; box-shadow: none; }
 .ab-card .shot::after { content: ""; position: absolute; left: 7px; right: 7px; bottom: 8px; height: 10px; border-radius: 5px; background: var(--signal); }
 .term.hit { animation: hit 0.75s ease-out; }
+.term.peer-hit { animation: peerhit 0.85s ease-out; }
 @keyframes hit { 0% { box-shadow: 0 0 0 0 rgba(244, 244, 240, 0.6); border-color: var(--ink); } 100% { box-shadow: 0 0 0 16px rgba(244, 244, 240, 0); } }
+@keyframes peerhit { 0% { box-shadow: 0 0 0 0 rgba(61, 220, 151, 0.55); border-color: var(--signal); } 100% { box-shadow: 0 0 0 14px rgba(61, 220, 151, 0); } }
 /* A picture opened to look at properly. It covers the feed and nothing else: the talk button stays where it is,
    so he can say what he thinks of it while he is looking. */
 .look { position: absolute; left: 0; right: 0; top: 0; bottom: 142px; background: rgba(5, 5, 6, 0.96); display: flex; align-items: center; justify-content: center; opacity: 0; transform: scale(0.96); transition: opacity 0.22s, transform 0.22s; pointer-events: none; border-radius: 46px 46px 0 0; z-index: 4; }
@@ -512,7 +520,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   .cp { left: 3%; top: 36%; width: 94%; bottom: 4%; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cursor::after, .mic.live::before, .mic.live::after, .wash::before, .me small.read, .tap.go, .eq i, .dot, .term.hit, .me p,
+  .cursor::after, .mic.live::before, .mic.live::after, .wash::before, .me small.read, .tap.go, .eq i, .dot, .term.hit, .term.peer-hit, .me p,
   .viz-scroll, .viz-hl, .viz-peel, .viz-card, .viz-btn, .vz-s1, .vz-s2, .vz-s3, .vz-s4, .vz-b1, .vz-b2, .vz-b3, .vz-n1, .vz-n2, .vz-n3, .vz-hit, .orch-go, .orch-back, .orch-c { animation: none; }
   .viz-peel, .vz-s1, .vz-s2, .vz-s3, .vz-s4, .vz-b1, .vz-b2, .vz-b3, .orch-go, .orch-back { stroke-dashoffset: 0; opacity: 1; }
   .viz-card, .vz-n1, .vz-n2, .vz-n3, .vz-hit, .orch-c { opacity: 1; transform: none; }
@@ -581,7 +589,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     <li><b>Use your existing plans.</b><span>Your agents use your Claude, ChatGPT, or Gemini subscription. airband adds no subscription of its own.</span></li>
   </ul>
   </div>
-  <div class="stage" id="stage" role="img" aria-label="Five terminals on two computers, a MacBook Pro and a Mac mini, with agents running GPT-6.3 Astra, Claude Fable 5.2 and Gemini Helium, beside one phone, and one empty place. Saying what you want starts a new agent in the empty place. When one of them needs a decision, its long message arrives on the phone as one sentence with the answers as buttons. A tap or a spoken reply goes back to the terminal that asked, and it carries on.">
+  <div class="stage" id="stage" role="img" aria-label="Six agent slots across two computers, a MacBook Pro and a Windows PC, running Claude Fable 5.2, GPT-6.3 Astra and Gemini Helium beside one phone. You tell your coordinator by voice to spin up two named GPT-6.3 Astra agents to divide and conquer across Mac and PC; they start up, message each other directly across computers and providers, send screenshots, and report back to the coordinator for one-tap or spoken decisions.">
     <svg class="wires" id="wires" aria-hidden="true"></svg>
     <div class="phonewrap" id="pw">
     <div class="phone ab-phone" id="phone">
@@ -1011,52 +1019,49 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   }
   const beat = async (ms) => { await wait(ms); while (document.hidden || !stageOn) await wait(400); };
 
-  // One company: a marketplace that sells parts. A room for each side of the business, a few agents in each, every
-  // one named for the job it is on, and one empty place for the next idea. `work` is what scrolls past while one is busy.
-  // `name` is the whole callsign, which its badge's letters come from; `short` is what the app calls it: its own
-  // name alone when no other agent has it, and a numbered one keeps its team's name.
+  // One company: a parts marketplace run across a MacBook Pro and a Windows PC. A coordinator orchestrates the
+  // incident, spins up two named GPT-6.3 Astra agents across both computers to divide and conquer, and lets agents
+  // message each other directly across computers and providers.
   const agents = [
-    { id: "orders", area: "a", provider: "openai", name: "orders refunds", short: "refunds", room: "orders", work: [
-      "● Read(orders/payments/webhook.ts)", "● Update(orders/payments/webhook.ts)", "  ⎿ 9 additions, 4 removals", "● Bash(npm test -- payments)",
-      "  ⎿ 63 passed", "● Bash(./scripts/duplicate-charges --since yesterday)", "  ⎿ 14 customers, $1,246.00", "● Read(orders/payments/refund.ts)", "● Bash(npm run deploy)", "  ⎿ Live in 41s" ] },
-    { id: "page", area: "b", provider: "claude", name: "catalog part page", short: "part page", room: "catalog", work: [
-      "● Update(web/parts/PartPage.tsx)", "  ⎿ 38 additions, 9 removals", "● Write(web/parts/PartPageB.tsx)", "● Bash(npm run build)", "  ⎿ Compiled in 8.2s", "● Bash(npx playwright screenshot /parts/brake-pad-7741)",
-      "● Read(part-page-a.png)", "● Read(part-page-b.png)", "● Bash(npm test -- parts)", "  ⎿ 31 passed" ] },
-    { id: "import", area: "c", provider: "gemini", name: "catalog import", short: "import", room: "catalog", subs: 3, work: [
-      "● Agent(map the Northway columns)", "● Agent(map the Delco columns)", "● Agent(find duplicate part numbers)", "  ⎿ 3 subagents running", "● Read(suppliers/northway.csv)", "● Update(catalog/import/map_columns.py)", "● Bash(python -m catalog.import --dry-run)", "  ⎿ 1,240 parts, 18 duplicates skipped", "● Bash(pytest catalog/tests -q)",
-      "  ⎿ 74 passed", "● Update(catalog/import/dedupe.py)", "  ⎿ 16 additions, 2 removals", "● Bash(python -m catalog.import)", "  ⎿ 1,240 parts imported" ] },
-    { id: "payouts", area: "d", provider: "claude", name: "payouts schedule", short: "schedule", room: "payouts", work: [
-      "● Read(payouts/schedule.py)", "● Write(payouts/emails/weekly_summary.py)", "● Write(payouts/emails/weekly_summary.html)", "● Bash(./scripts/payout-volume --last 7d)",
-      "  ⎿ 312 sellers, $46,600 paid", "● Bash(pytest payouts/emails -q)", "  ⎿ 19 passed", "● Bash(./scripts/preview-email weekly_summary --seller 88)", "  ⎿ Rendered, totals match" ] },
-    { id: "rates", area: "e", provider: "openai", name: "logistics rates", short: "rates", room: "logistics", work: [
-      "● Read(logistics/carriers/rates.json)", "● Bash(./scripts/fetch-carrier-rates)", "  ⎿ 3 carriers updated", "● Update(logistics/quote.py)", "● Bash(pytest logistics -q)",
-      "  ⎿ 96 passed", "● Bash(./bench quote_ground)", "  ⎿ avg $8.12 (was $8.64)", "● Update(logistics/carriers/fallback.py)" ] },
-    // not running yet: he starts this one by saying his idea
-    { id: "restock", area: "f", provider: "gemini", name: "logistics two", short: "logistics two", room: "logistics", empty: true, work: [
-      "● Read(inventory/stock_levels.py)", "● Search(\"sales_velocity\")", "  ⎿ 5 matches in 2 files", "● Write(logistics/alerts/low_stock.py)", "● Write(logistics/alerts/test_low_stock.py)",
-      "● Bash(pytest logistics/alerts -q)", "  ⎿ 11 passed", "● Bash(./scripts/simulate-low-stock --part 7741)", "  ⎿ alert sent to #warehouse" ] },
+    { id: "coord", area: "a", provider: "claude", name: "ops coordinator", short: "coordinator", room: "ops", work: [
+      "● Read(ops/incidents/checkout-p99.md)", "● Bash(./scripts/trace-latency --last 30m)", "  ⎿ p99 4.8s (API retries + webhook locks)",
+      "● Read(orders/deploy/changelog.md)", "● Bash(gh pr list --state merged -L 5)", "  ⎿ #418 retry middleware, #419 webhook queue",
+      "● Read(ops/runbooks/refunds.md)", "● Bash(./scripts/failed-checkouts --since 1h)", "  ⎿ 14 customers, $1,246.00" ] },
+    { id: "checkout", area: "b", provider: "gemini", name: "catalog checkout", short: "checkout", room: "catalog", work: [
+      "● Update(ios/Checkout/PaySheet.swift)", "  ⎿ 28 additions, 7 removals", "● Bash(xcodebuild test -scheme Checkout)",
+      "  ⎿ 42 passed", "● Bash(./scripts/snap-ios CheckoutSheet)", "● Read(checkout-sheet-a.png)", "● Read(checkout-sheet-b.png)",
+      "● Update(ios/Checkout/PayButton.swift)" ] },
+    // spun up by coordinator as named GPT-6.3 Astra agents across Mac and PC
+    { id: "api", area: "c", provider: "openai", name: "orders api", short: "api", room: "orders", empty: true, work: [
+      "● Read(orders/api/retry.ts)", "● Update(orders/api/retry.ts)", "  ⎿ cap backoff at 2 attempts, add jitter",
+      "● Bash(npm test -- api/retry)", "  ⎿ 63 passed", "● Bash(./scripts/canary-deploy orders-api)", "  ⎿ Canary p99 180ms" ] },
+    { id: "webhooks", area: "d", provider: "openai", name: "orders webhooks", short: "webhooks", room: "orders", empty: true, work: [
+      "● Read(orders/webhooks/lock.rs)", "● Update(orders/webhooks/lock.rs)", "  ⎿ release row lock before HTTP callback",
+      "● Bash(cargo test -p webhooks)", "  ⎿ 48 passed", "● Bash(./scripts/replay-dead-letter --dry-run)", "  ⎿ 0 deadlocks in 2,400 events" ] },
+    { id: "import", area: "e", provider: "gemini", name: "catalog import", short: "import", room: "catalog", subs: 3, work: [
+      "● Agent(map the Northway columns)", "● Agent(map the Delco columns)", "● Agent(find duplicate part numbers)", "  ⎿ 3 subagents running",
+      "● Read(suppliers/northway.csv)", "● Update(catalog/import/map_columns.py)", "● Bash(python -m catalog.import --dry-run)",
+      "  ⎿ 1,240 parts, 18 duplicates skipped", "● Bash(pytest catalog/tests -q)", "  ⎿ 74 passed" ] },
+    { id: "ledger", area: "f", provider: "claude", name: "payouts ledger", short: "ledger", room: "payouts", work: [
+      "● Read(payouts/schedule.py)", "● Write(payouts/emails/weekly_summary.py)", "● Bash(./scripts/payout-volume --last 7d)",
+      "  ⎿ 312 sellers, $46,600 paid", "● Bash(pytest payouts/emails -q)", "  ⎿ 19 passed",
+      "● Bash(./scripts/preview-email weekly_summary --seller 88)", "  ⎿ Rendered, totals match" ] },
   ];
   const by = Object.fromEntries(agents.map((a) => [a.id, a]));
 
   // What each one writes when it stops, and the one sentence that reaches the phone.
-  // The decisions are the kinds an owner really gets asked: approve what goes to customers, set a price or a
-  // policy, choose how a new thing should behave, pick the one he likes.
   const asks = {
-    orders: { wall: "The duplicate charge bug is fixed and deployed: the retry in the payment webhook no longer creates a second charge. Last night it hit 14 customers, $1,246 in total. I have refunded nobody yet. This is the email I would send with each refund: \"Hi {name}, last night a bug on our side charged you twice for your order. We have refunded the second charge in full and it should show in 3-5 days. Sorry for the trouble. Reply here if anything looks wrong.\" Send it and issue the refunds?",
-      say: "Refunds and an apology email for 14 double-charged customers are ready. Send?", options: ["Send", "Show me first"], rec: 0 },
-    payouts: { wall: "The weekly payout summary email for sellers is built: what they earned, the fees, and the date the money lands. I checked it against last week's numbers for all 312 sellers and it matches. The only thing left is when it goes out. Mondays line up with the start of their week. Fridays go out right after the payout run, so the numbers are final and the money is already moving. I can schedule either one. Mondays or Fridays?",
+    coord: { wall: "Both Astra agents finished and verified each other's work: webhooks released the row lock on the PC, api capped retry storms on the Mac, and checkout's iOS suite is green at 180ms p99. Fourteen customers failed during the spike ($1,246 total) and have not been refunded yet. I can ship both fixes to production now and issue the 14 refunds with an apology email, or ship the fixes first and hold refunds for review. Which way?",
+      say: "Both Astra fixes pass and iOS checkout is green. Ship to prod and refund 14 failed orders?", options: ["Ship & refund", "Ship only"], rec: 0 },
+    ledger: { wall: "The weekly payout summary email for sellers is built: what they earned, the fees, and the date the money lands. I checked it against last week's numbers for all 312 sellers and it matches. The only thing left is when it goes out. Mondays line up with the start of their week. Fridays go out right after the payout run, so the numbers are final and the money is already moving. Mondays or Fridays?",
       say: "The payout summary email for sellers is ready. Send it Mondays or Fridays?", options: ["Mondays", "Fridays"], rec: -1 },
-    restock: { wall: "The low-stock alert is working: when a part crosses the line it posts to the warehouse channel with the part, what is left and the supplier. I tested it on brake pad 7741. The open question is where the line is. A fixed count is simple: warn at 10 units left. But a part that sells 30 a day and one that sells 1 a week should not get the same warning, so the other way is days of stock: warn when what is left covers less than 7 days at the rate it is selling. I would use days of stock. Which one?",
-      say: "Low-stock alert works. Warn at 10 units left, or at 7 days of stock?", options: ["10 units", "7 days"], rec: 1 },
-    page: { wall: "Both layouts for the part page are built; screenshots attached. A keeps the photo on the left with fitment and price beside it, as it is today. B puts fitment first, above the photo, because the support log says a third of returns are parts that did not fit. Both pass the tests and load in under a second on a phone. I can ship either today. Which one?",
-      say: "Two part page layouts are built. Ship A or B?", options: ["A", "B"], rec: -1, shot: true },
   };
 
-  // ---- the computers the terminals are on: his laptop and the one left running at home ----
+  // ---- the computers the terminals are on: MacBook Pro and Windows PC ----
   const ICON = (inner, side) => '<svg width="' + side + '" height="' + side + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + "</svg>";
   const COMPUTERS = {
-    ga: { name: "MacBook Pro", rows: "1 / 5", icon: '<path d="M4.5 4.5l4 3a8 8 0 0 1 7 0l4-3v8a7.5 7.5 0 0 1-15 0z"/><path d="M9.5 12.5h.01M14.5 12.5h.01M10.5 16c1 .8 2 .8 3 0"/>' },
-    gb: { name: "Mac mini", rows: "5 / 9", icon: '<rect x="3" y="8.5" width="18" height="7.5" rx="2.2"/><path d="M7 12.5h.01"/>' },
+    ga: { name: "MacBook Pro", rows: "1 / 5", icon: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/>' },
+    gb: { name: "Windows PC", rows: "5 / 9", icon: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>' },
   };
   const computerOf = (a) => COMPUTERS["abc".includes(a.area) ? "ga" : "gb"];
   const ON = (a) => '<span class="on">' + ICON(computerOf(a).icon, 13) + "</span>";
@@ -1075,7 +1080,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     el.className = "term";
     el.style.gridArea = a.area;
     const model = P.providerMark(a.provider, "model-mark") + $(a.provider + "-model").textContent;
-    el.innerHTML = '<header><b>' + a.short + '</b><em>working</em><span>' + model + '</span></header><div class="lines"></div><div class="slot">+ your next idea</div>';
+    el.innerHTML = '<header><b>' + a.short + '</b><em>working</em><span>' + model + '</span></header><div class="lines"></div><div class="slot">+ ready to spin up</div>';
     stage.insertBefore(el, $("pw"));
     a.el = el; a.lines = el.querySelector(".lines"); a.status = el.querySelector("em"); a.at = Math.floor(Math.random() * a.work.length);
     a.state = a.empty ? "empty" : "working";
@@ -1162,6 +1167,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   const PIC = '<div class="pics">' + SHOTS.join("") + "</div>";
   const LINK = (label) => '<div class="link">' + label + '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M9 7h8v8"/></svg></div>';
   const row = (a, text, step, quiet, pic, link) => post("ab-report" + (step ? " step" : ""), '<div class="ab-who">' + badge(a.name) + a.short + ON(a) + EQ + "</div><p>" + words(text) + "</p>" + (pic ? PIC : "") + (link ? LINK(link) : ""), quiet);
+  const peerRow = (from, to, text, quiet) => post("ab-report peer", '<div class="ab-who">' + badge(from.name) + from.short + ON(from) + '<span class="arrow">→</span>' + badge(to.name) + to.short + ON(to) + "</div><p>" + words(text) + "</p>", quiet);
   const mine = (text, to) => { const a = to && agents.find((x) => x.short === to); return post("ab-me pop", (to ? "<small>to " + (a ? badge(a.name) : "") + to + (a ? ON(a) : "") + "</small>" : "") + "<p>" + text + "</p>"); };
   function card(a) {
     const q = asks[a.id];
@@ -1267,6 +1273,46 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
       })(t0);
     });
   }
+  // direct agent-to-agent arc along the gutter between terminals (for spawning workers and peer messages)
+  function peerFly(from, to, color = "#3DDC97") {
+    return new Promise((resolve) => {
+      const s = stage.getBoundingClientRect(), f = from.el.getBoundingClientRect(), t = to.el.getBoundingClientRect();
+      const x1 = f.right - s.left, y1 = f.top + f.height / 2 - s.top;
+      const x2 = t.right - s.left, y2 = t.top + t.height / 2 - s.top;
+      const bow = Math.min(13, Math.max(8, Math.abs(y2 - y1) * 0.09));
+      const cx = Math.max(x1, x2) + bow;
+      const p = document.createElementNS(NS, "path");
+      p.setAttribute("class", "peer");
+      p.setAttribute("d", "M" + x1 + "," + y1 + " C" + cx + "," + y1 + " " + cx + "," + y2 + " " + x2 + "," + y2);
+      const trail = [];
+      wires.append(p);
+      for (let i = 0; i < 5; i++) {
+        const c = document.createElementNS(NS, "circle");
+        c.setAttribute("r", String(4.2 - i * 0.6));
+        c.setAttribute("fill", color);
+        wires.append(c);
+        trail.push(c);
+      }
+      const len = p.getTotalLength(), t0 = performance.now(), ms = 540;
+      (function step(now) {
+        const k = Math.min(1, (now - t0) / ms), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+        trail.forEach((d, i) => {
+          const at = Math.max(0, e - i * 0.055), pt = p.getPointAtLength(len * at);
+          d.setAttribute("cx", pt.x); d.setAttribute("cy", pt.y);
+          d.style.opacity = i ? 0.6 * (1 - i / trail.length) : 1;
+        });
+        if (k < 1) return requestAnimationFrame(step);
+        p.remove();
+        trail.forEach((d) => d.remove());
+        resolve();
+      })(t0);
+    });
+  }
+  function flash(a, cls) {
+    a.el.classList.remove(cls);
+    void a.el.offsetWidth;
+    a.el.classList.add(cls);
+  }
 
   // ---- what happens ----
   async function ask(a) {
@@ -1359,19 +1405,40 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     await wait(350);
     await reply(a, text, a.short);
   }
-  // he says an idea and a new agent starts on it, in the team it belongs to
-  async function launch(a, text, task) {
-    await listen(text);
-    mine(text);
-    await wait(500);
-    await fly(a, false, "#F4F4F0", true);
-    a.lines.innerHTML = "";
-    a.at = 0;
-    setState(a, "working");
-    a.el.classList.remove("hit"); void a.el.offsetWidth; a.el.classList.add("hit");
-    line(a, "› " + task, "you");
-    post("sys", a.short + " started");
-    await wait(900);
+  // he tells a named coordinator to spin up named worker agents across his computers
+  async function spinUp(lead, targets, voiceText) {
+    await listen(voiceText, lead.short);
+    const said = mine(voiceText, lead.short);
+    await wait(360);
+    await fly(lead, false, "#F4F4F0", true);
+    flash(lead, "hit");
+    if (said) said.insertAdjacentHTML("beforeend", P.readReceipt());
+    line(lead, "› " + voiceText, "you");
+    await wait(320);
+    for (const t of targets) {
+      line(lead, '● start_agent("' + t.agent.short + '", "GPT-6.3 Astra", "' + computerOf(t.agent).name + '")', "peer");
+    }
+    await wait(280);
+    await Promise.all(targets.map(async (t, i) => {
+      await wait(i * 180);
+      await peerFly(lead, t.agent, "#3DDC97");
+      t.agent.lines.innerHTML = "";
+      t.agent.at = 0;
+      setState(t.agent, "working");
+      flash(t.agent, "peer-hit");
+      line(t.agent, "← " + lead.short + ": " + t.task, "peer");
+    }));
+    post("sys spawn", lead.short + " started " + targets.map((t) => t.agent.short).join(" & ") + " · GPT-6.3 Astra");
+    await wait(850);
+  }
+  // one agent messages another directly across computers or providers, and the message shows up in the feed
+  async function peerMsg(from, to, feedText, note) {
+    line(from, '● send_to_agent("' + to.short + '", "' + (note || feedText) + '")', "peer");
+    await peerFly(from, to, "#3DDC97");
+    flash(to, "peer-hit");
+    line(to, "← " + from.short + ": " + (note || feedText), "peer");
+    peerRow(from, to, feedText, false);
+    await wait(1100);
   }
   // Quick messages: six things everyone says all the time, and one of his own. The label is two words; what the
   // agent gets is the whole instruction.
@@ -1445,7 +1512,9 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   async function report(a, text, step, pic, link) {
     line(a, (step ? "● " : "● Done. ") + text, "ok");
     await fly(a, true, "#8E8E93");
-    await say(a, row(a, text, step, false, pic, link), "report");
+    const el = row(a, text, step, false, pic, link);
+    await say(a, el, "report");
+    return el;
   }
 
   // every agent that is working keeps working, each at its own pace
@@ -1462,12 +1531,12 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   // What one of the working agents is doing now, typed out over its own badge at the foot of the chat, one at a
   // time. In the app these are each agent's own words for its latest step.
   const DOING = {
-    orders: ["Running the payments tests", "Checking yesterday's duplicate charges", "Deploying the fix"],
-    page: ["Building the part page", "Taking two screenshots"],
-    import: ["Mapping the Northway columns", "Importing 1,240 parts"],
-    payouts: ["Writing the weekly summary email", "Checking the totals against last week"],
-    rates: ["Updating the carrier rates", "Running the rates tests"],
-    restock: ["Reading the stock levels", "Writing the low-stock alert"],
+    coord: ["Tracking checkout p99", "Checking 14 failed orders", "Coordinating api & webhooks"],
+    checkout: ["Building the iOS pay sheet", "Running Checkout UI tests"],
+    api: ["Capping retry backoff", "Deploying orders-api canary"],
+    webhooks: ["Fixing row lock on PC", "Replaying 2,400 webhook events"],
+    import: ["Mapping 3 supplier feeds", "Importing 1,240 parts"],
+    ledger: ["Writing the seller summary", "Checking 312 seller totals"],
   };
   const doing = document.createElement("div");
   doing.className = "doing";
@@ -1493,68 +1562,76 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     }
   })();
   // the feed is never empty: this is what came in before he looked
-  row(by.rates, "Rates pulled from all three carriers.", true, true);
-  const firstShots = row(by.page, "Part page B is built. Two screenshots.", false, true, true);
-  row(by.orders, "Found the double charge: the webhook retried.", false, true);
+  row(by.import, "Mapped 3 supplier feeds across 3 subagents.", true, true);
+  let latestShots = row(by.checkout, "New checkout sheet built. Two screenshots.", false, true, true);
+  row(by.coord, "Checkout latency spiked after deploy: API retries and webhook locks both backed up.", false, true);
 
   if (still) {
-    // no motion: show the middle of the story, at rest
-    for (const id of ["orders", "payouts"]) { const a = by[id]; setState(a, "waiting"); line(a, asks[id].wall, "wall"); card(a).classList.remove("in"); }
+    // no motion: show the full multi-computer team, a peer message, and two decisions at rest
+    for (const id of ["api", "webhooks"]) { setState(by[id], "working"); for (let i = 0; i < 6; i++) line(by[id], by[id].work[i % by[id].work.length]); }
+    peerRow(by.webhooks, by.api, "Webhook lock fixed on PC. Handing off to api for the end-to-end test.", true);
+    for (const id of ["coord", "ledger"]) { const a = by[id]; setState(a, "waiting"); line(a, asks[id].wall, "wall"); card(a).classList.remove("in"); }
     return;
   }
 
   (async function story() {
     for (;;) {
-      // first he opens a screenshot that is waiting for him and says what he thinks of it
-      await beat(1400);
-      await look(by.page, firstShots, "make the add to cart button bigger");
-      // then a new idea: he says it, and a Claude starts on it
+      // 1. talk to the named coordinator -> spin up two named GPT-6.3 Astra agents across Mac and PC
       await beat(1300);
-      await launch(by.restock, "new idea: when a part's about to sell out, tell the warehouse so they can reorder", "when a part's about to sell out, tell the warehouse so they can reorder");
-      await beat(800);
-      await quick(by.restock, 6);
-      await beat(900);
-      await report(by.import, "Northway columns mapped. Two suppliers to go.", true);
-      await beat(900);
-      await ask(by.orders);
-      await beat(1300);
-      await ask(by.payouts);
-      await beat(1500);
-      await tap(by.orders, 0);
-      await beat(1300);
-      await speak(by.payouts, "Fridays, right after payouts go out");
-      await beat(900);
-      await report(by.import, "1,240 parts imported from the new supplier.");
+      await spinUp(
+        by.coord,
+        [
+          { agent: by.api, task: "cap retry storms in orders-api and canary deploy" },
+          { agent: by.webhooks, task: "fix webhook row lock contention on Windows PC" },
+        ],
+        "Coordinator, spin up two Astra agents to divide and conquer: api on Mac and webhooks on PC"
+      );
+      // 2. open a waiting screenshot and speak design feedback while viewing it
+      await beat(1100);
+      await look(by.checkout, latestShots, "make the pay button full width");
+      // 3. agents message each other directly across PC -> Mac and across providers (Astra -> Gemini)
+      await beat(1100);
+      await peerMsg(by.webhooks, by.api, "Webhook lock fixed on PC. Handing off to api for the end-to-end test.", "Lock fixed. Ready for e2e.");
       await beat(1000);
-      // the new one comes back with its first real question
-      await ask(by.restock);
+      await peerMsg(by.api, by.checkout, "API retry cap is live on canary. Run the iOS checkout suite on Mac?", "Canary live. Run iOS suite?");
+      await beat(1000);
+      // 4. workers report back up to the coordinator, which rolls it up into one tap-ready decision card
+      await Promise.all([peerFly(by.api, by.coord), peerFly(by.checkout, by.coord)]);
+      flash(by.coord, "peer-hit");
+      line(by.coord, "← api & checkout: canary 180ms p99, 42 iOS tests green", "peer");
+      await beat(650);
+      await ask(by.coord);
       await beat(1200);
-      await report(by.orders, "14 refunds sent. Emails are out.");
-      await beat(1100);
-      await tap(by.restock, 1);
-      await beat(900);
-      await stall(by.rates, "Two carriers are updated. I'll do the third one next.");
-      await beat(1300);
-      await poke(by.rates);
-      await beat(900);
-      await ask(by.page);
-      await beat(1800);
-      await tap(by.page, "yolo");
-      await beat(1100);
-      // he asks to see it, and the picture comes back in the feed like any other report
-      await quick(by.page, 0);
+      await ask(by.ledger);
+      await beat(1400);
+      await tap(by.coord, 0);
+      await beat(1200);
+      // natural voice reply with auto-routing to ledger
+      await speak(by.ledger, "Fridays, right after payouts go out");
+      await beat(950);
+      // 5. stalled agent (+3 subagents) + one-tap Poke
+      await stall(by.import, "Two suppliers imported. I'll merge the third next.");
+      await beat(1200);
+      await poke(by.import);
+      await beat(950);
+      // 6. quick message (+) -> Screenshot -> updated iPhone capture
+      await quick(by.checkout, 0);
       await beat(500);
-      line(by.page, "● Bash(npx playwright screenshot /parts/brake-pad-7741 --device phone)");
-      await beat(1300);
-      await report(by.page, "Part page B again, on a small phone.", false, true);
+      line(by.checkout, "● Bash(./scripts/snap-ios CheckoutSheet --device iphone)");
       await beat(1200);
-      await report(by.payouts, "The seller email goes out Fridays. Here is what they will get.", false, false, "artifact");
-      await beat(1200);
-      await report(by.rates, "Carrier rates updated. Ground shipping is 6% cheaper.");
-      await beat(3200);
-      // and round again: the feed carries on, and the place for the next idea opens up
-      by.restock.lines.innerHTML = "";
-      setState(by.restock, "empty");
+      latestShots = await report(by.checkout, "Full-width pay button on iPhone.", false, true);
+      await beat(1100);
+      // 7. coordinator ships + artifact link, ledger confirms
+      await report(by.coord, "Shipped to prod and issued 14 refunds. Post-mortem attached.", false, false, "artifact");
+      await beat(1100);
+      await report(by.ledger, "Seller payout email scheduled for Fridays.");
+      await beat(3000);
+      // reset the spun-up Astra slots for the next pass
+      for (const id of ["api", "webhooks"]) {
+        by[id].lines.innerHTML = "";
+        setState(by[id], "empty");
+      }
+      await report(by.coord, "Checkout latency spiked after deploy: API retries and webhook locks both backed up.", true);
     }
   })();
 })();
