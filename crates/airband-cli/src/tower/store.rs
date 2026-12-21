@@ -518,7 +518,12 @@ impl Store {
         }
         // what he typed is looked for as it is written: the marks `like` reads as "anything" are escaped
         let like = format!("%{}%", words.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
-        let sql = format!("select {} from messages where (full like ?1 escape '\\' or short like ?1 escape '\\') and (his = 1 or ((kind is null or kind != 'fyi') and (to_agents is null or to_agents = '[]'))) order by seq desc limit ?2", MESSAGE_COLUMNS.map(|(name, ..)| name).join(", "));
+        // the column that says the user wrote the line, by its name alone
+        let own = "his";
+        let sql = format!(
+            "select {} from messages where (full like ?1 escape '\\' or short like ?1 escape '\\') and ({own} = 1 or ((kind is null or kind != 'fyi') and (to_agents is null or to_agents = '[]'))) order by seq desc limit ?2",
+            MESSAGE_COLUMNS.map(|(name, ..)| name).join(", ")
+        );
         self.lines("searching messages", &sql, &[&like, &(most as i64)])
     }
 

@@ -106,7 +106,7 @@ struct Report: View, Equatable {
     /// paragraphs, lists or code (`long`), is cut to a few lines all the same, unless he reads everything, and
     /// the button beside it opens all of it as it was laid out.
     private var unjudged: Bool { m.marks.contains(.unjudged) }
-    /// Its summary has had five seconds: what it wrote is shown without it. Kept by the line's id: the list
+    /// Its summary has had ten seconds: what it wrote is shown without it. Kept by the line's id: the list
     /// draws a new line in a row an older one has left, and that row's "waited" was the older line's, so the
     /// new one was shown as written at once.
     @State private var waitedFor: String?
@@ -141,8 +141,8 @@ struct Report: View, Equatable {
                         // A summary can be much shorter than the opening. Replace them in one
                         // layout pass so the old words cannot fade over the next message.
                         // What it wrote is not shown the moment it comes, to be swapped for its summary a second
-                        // later: the line jumped taller and shorter again. For five seconds a mark of words on
-                        // their way holds its place; the summary takes it when it comes. After five seconds
+                        // later: the line jumped taller and shorter again. For ten seconds a mark of words on
+                        // their way holds its place; the summary takes it when it comes. After ten seconds
                         // with none, what it wrote is shown, cut to a few lines, and dissolves into the summary.
                         ZStack(alignment: .topLeading) {
                             if awaiting {
@@ -770,10 +770,12 @@ struct OpeningLine: View {
     }
 }
 
-/// How long a line that came without its summary waits for it before what it wrote is shown: five seconds from
+/// How long a line that came without its summary waits for it before what it wrote is shown: ten seconds from
 /// when this device first drew it. A line that was already old when first seen does not wait.
 @MainActor enum SummaryWait {
-    static let most: TimeInterval = 5
+    // ten, not five: his computer gathers lines for a second to summarize together, the model takes a few
+    // more, and the answer has yet to reach the phone
+    static let most: TimeInterval = 10
     private static var seen: [String: Date] = [:]
     /// The seconds it still waits; nothing for a line that does not wait.
     static func left(_ m: ChatMessage) -> TimeInterval? {
