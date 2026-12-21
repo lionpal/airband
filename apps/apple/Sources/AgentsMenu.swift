@@ -506,10 +506,11 @@ private struct AgentsList: View, Equatable {
                 // the name, with the model and thinking level it runs on small underneath, and the computer it is on
                 // when there are several; then what it is doing in what room is left
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(title).font(.system(size: 17, weight: strong ? .semibold : .regular)).lineLimit(1)
+                    // a long name goes onto a second line before it is cut: agents named alike differ at the end
+                    Text(title).font(.system(size: strong ? 17 : 16, weight: strong ? .semibold : .regular)).lineLimit(2).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     if !lead.isEmpty || !engine.isEmpty || doing != nil {
                         // one line, always: the model stays, and while it works what follows gives way to what it
-                        // is doing, in green, and comes back when it stops. The row never changes height.
+                        // is doing, in green, and comes back when it stops. This line never changes the row's height.
                         HStack(spacing: 0) {
                             if !lead.isEmpty { Text(lead + " \u{b7} ").foregroundStyle(Palette.quiet) }
                             ZStack(alignment: .leading) {
