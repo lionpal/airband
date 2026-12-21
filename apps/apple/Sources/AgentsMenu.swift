@@ -117,7 +117,7 @@ private struct AgentsList: View, Equatable {
             guard !asked.isEmpty else { said = []; return }
             try? await Task.sleep(for: .milliseconds(200))
             if Task.isCancelled { return }
-            let desk = model.desk
+            guard let desk = model.desk else { return }
             let got = await Task.detached(priority: .userInitiated) { desk.agentsSaying(words: asked) }.value
             if !Task.isCancelled { said = got }
         }
@@ -129,7 +129,7 @@ private struct AgentsList: View, Equatable {
         let asked = asked
         let all = model.view.listed.flatMap { room in room.members.map { (room.colour, $0) } }
         let named = all.filter { $0.1.callsign.localizedCaseInsensitiveContains(asked) }
-        let told: [(UInt8, DeskMember, DeskAgentSaid)] = said.compactMap { line in
+        let told: [(UInt8, DeskMember, DeskAgentSaid)] = said.compactMap { line -> (UInt8, DeskMember, DeskAgentSaid)? in
             guard !named.contains(where: { $0.1.id == line.agent }), let m = all.first(where: { $0.1.id == line.agent }) else { return nil }
             return (m.0, m.1, line)
         }
