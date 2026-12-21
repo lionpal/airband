@@ -531,6 +531,18 @@ impl Radio {
         saved.history.iter().rev().filter(|m| !words.is_empty() && m.text.to_lowercase().contains(&words)).take(wire::SearchQuery::MOST as usize).cloned().collect()
     }
 
+    /// When each agent last said something or was told something by him, from what the phone keeps of this
+    /// computer's chat: the later of that and what `into` already has for it.
+    pub(crate) fn newest_of(&self, into: &mut std::collections::HashMap<String, u64>) {
+        let saved = self.store.saved.lock().unwrap();
+        for m in &saved.history {
+            for agent in m.agent.iter().map(|a| a.to_string()).chain(m.to_agents.iter().cloned()) {
+                let at = into.entry(agent).or_default();
+                *at = (*at).max(m.at);
+            }
+        }
+    }
+
     /// The lines on either side of one line in its agent's chat, asked of its computer, oldest first. Blocks.
     pub(crate) fn lines_around(&self, id: &str) -> Result<Vec<airband_core::radio::Message>, RadioError> {
         Ok(self.link.call::<at::Around>(None, &wire::AroundQuery { id: id.into() }, &Nothing {})?.messages)

@@ -35,12 +35,19 @@ struct SearchView: View {
         if !found.isEmpty, searched == Self.asked(words) { keep(searched) }
     }
 
-    /// The agents whose names have his words in them, as the list of agents has them, with their team's colour.
+    /// The agents whose names have his words in them, with their team's colour: the one whose chat last had
+    /// something in it first, once the core has said which that is (`order`), and as the list of agents has
+    /// them until then.
     private var named: [(colour: UInt8?, agent: DeskMember)] {
         let asked = Self.asked(words)
         guard !asked.isEmpty else { return [] }
-        return model.view.listed.flatMap { room in room.members.filter { $0.callsign.localizedCaseInsensitiveContains(asked) }.map { (room.colour, $0) } }
+        let all = model.view.listed.flatMap { room in room.members.filter { $0.callsign.localizedCaseInsensitiveContains(asked) }.map { (colour: room.colour, agent: $0) } }
+        let place = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        let ranked: [(Int, (colour: UInt8?, agent: DeskMember))] = all.enumerated().map { i, found in (place[found.agent.id] ?? order.count + i, found) }
+        return ranked.sorted { $0.0 < $1.0 }.map { $0.1 }
     }
+    /// The agents found by name, by id, newest first: asked of the core as he types.
+    @State private var order: [String] = []
 
     /// The agents found by name, in a row he can swipe: each a small chip with its badge and name.
     @ViewBuilder private var namedRow: some View {
@@ -145,6 +152,12 @@ struct SearchView: View {
             }
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled, let desk = model.desk else { return }
+            let ids = named.map(\.agent.id)
+            if ids.count > 1 {
+                let newest = await Task.detached(priority: .userInitiated) { desk.newestFirst(agents: ids) }.value
+                guard !Task.isCancelled else { return }
+                order = newest
+            }
             searching = true
             let got = await Task.detached(priority: .userInitiated) { desk.search(words: asked) }.value
             guard !Task.isCancelled else { return }

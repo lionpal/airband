@@ -125,6 +125,12 @@ fn said(lines: impl Iterator<Item = ChatMessage>, live: &HashSet<String>, words:
     into.sort_by_key(|s| std::cmp::Reverse(s.at));
 }
 
+/// `agents` with the one last heard of first, by when each was (`at`); the rest after, as they were given.
+fn by_newest(mut agents: Vec<String>, at: &std::collections::HashMap<String, u64>) -> Vec<String> {
+    agents.sort_by_key(|a| std::cmp::Reverse(at.get(a).copied().unwrap_or(0)));
+    agents
+}
+
 /// A computer to search: its id, what it is called, its radio, whether it answers now, and who is on it now.
 type Asked = (String, String, Arc<Radio>, bool, HashSet<String>);
 
@@ -200,6 +206,17 @@ impl Desk {
         found
     }
 
+    /// These agents, by id, the one whose chat last had a line first: for agents found by name. Goes by what the
+    /// phone keeps, so it asks no computer. One with no line kept comes last, in the order given.
+    pub fn newest_first(&self, agents: Vec<String>) -> Vec<String> {
+        let radios: Vec<Arc<Radio>> = self.shared.state.lock().unwrap().computers.iter().map(|c| c.radio.clone()).collect();
+        let mut at = std::collections::HashMap::new();
+        for radio in &radios {
+            radio.newest_of(&mut at);
+        }
+        by_newest(agents, &at)
+    }
+
     /// What was said around a found line in its agent's chat, oldest first, the line among them: to read where
     /// he searched, for an agent that has gone. Blocks. Nothing when its computer cannot give it.
     pub fn found_lines(&self, id: String, computer: String) -> Vec<DeskFoundLine> {
@@ -269,6 +286,13 @@ mod tests {
         let mut found = Vec::new();
         said(lines.into_iter(), &live, "deploy", &mut found);
         assert_eq!(found.iter().map(|s| (s.agent.as_str(), s.at, s.found.as_str())).collect::<Vec<_>>(), [("b", 6, "deploy"), ("a", 3, "deploy")]);
+    }
+
+    #[test]
+    fn found_agents_come_newest_first_and_those_never_heard_of_last_as_given() {
+        let at = [("a".to_string(), 5), ("b".to_string(), 9)].into();
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(super::by_newest(ids(&["x", "a", "y", "b"]), &at), ids(&["b", "a", "x", "y"]));
     }
 
     #[test]
