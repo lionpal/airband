@@ -136,18 +136,22 @@ pub(super) struct Pending {
 pub(super) struct Turn {
     hop: u8,
     thread: String,
+    /// Set only when this turn was claimed by a particular request. Queued
+    /// and restored messages already carry the id in their own records.
+    #[serde(skip)]
+    task: Option<String>,
 }
 
 impl Turn {
     /// The turn a message from another computer starts.
     fn of(from: &Teammate, thread: &str) -> Turn {
-        Turn { hop: from.hop, thread: thread.into() }
+        Turn { hop: from.hop, thread: thread.into(), task: None }
     }
     /// The turn an answer to a message of `hop` starts in the agent that asked: the turn it asked from again, so
     /// a conversation of asking and being answered never climbs by itself, and a loop of agents passing a message
     /// on still does.
     fn back(hop: u8, thread: &str) -> Turn {
-        Turn { hop: hop.saturating_sub(1), thread: thread.into() }
+        Turn { hop: hop.saturating_sub(1), thread: thread.into(), task: None }
     }
 }
 
@@ -192,6 +196,14 @@ pub(super) struct State {
 }
 
 impl State {
+    /// Only the request that started the current turn can receive its
+    /// words or files. An older working task is not evidence of ownership.
+    fn answering(&self, agent: &str) -> Option<(&String, &Inbound)> {
+        let id = self.turns.get(agent)?.task.as_ref()?;
+        let task = self.inbound.get(id)?;
+        (task.agent.as_deref() == Some(agent) && task.state == TaskState::Working).then_some((id, task))
+    }
+
     fn next_rev(&mut self) -> u64 {
         self.rev += 1;
         self.rev
@@ -401,7 +413,7 @@ fn settle_receipts(app: &App) {
                     t.state = state;
                     // let in: the turn it starts is the peer's
                     if let Some(agent) = t.agent.clone() {
-                        let turn = Turn::of(&t.from, &t.thread);
+                        let turn = Turn { task: Some(id), ..Turn::of(&t.from, &t.thread) };
                         st.turns.insert(agent, turn);
                     }
                 }
@@ -429,7 +441,7 @@ fn complete_turn(app: &Arc<App>, agent: &str, end: TurnEnd) {
     settle_receipts(app);
     let cfg = app.cfg();
     let station = config::station(&cfg);
-    let current = app.peers.look(|st| st.inbound.iter().filter(|(_, t)| t.agent.as_deref() == Some(agent) && t.state == TaskState::Working).max_by_key(|(_, t)| t.rev).map(|(id, t)| (id.clone(), t.pair.clone(), t.from.clone())));
+    let current = app.peers.look(|st| st.answering(agent).map(|(id, t)| (id.clone(), t.pair.clone(), t.from.clone())));
     let local = family(&app.read(), agent);
     let permitted = current.as_ref().is_some_and(|(_, pair, from)| {
         if from.send_now {
@@ -444,6 +456,7 @@ fn complete_turn(app: &Arc<App>, agent: &str, end: TurnEnd) {
     });
     let name = here_name(&app.read(), agent).unwrap_or_default();
     let answered = app.peers.with(|st| {
+        if st.answering(agent).map(|(id, _)| id) != current.as_ref().map(|(id, _, _)| id) { return None; }
         st.turns.remove(agent);
         let rev = st.next_rev();
         let (id, _, _) = current.as_ref()?;
@@ -477,7 +490,7 @@ fn complete_turn(app: &Arc<App>, agent: &str, end: TurnEnd) {
     });
     if let Some((id, state, reply, from, thread, files)) = answered {
         log(format!("{}: task {} {state:?}{}{}", short_id(agent), short_id(&id), reply.as_ref().map(|r| format!(", answered in {} characters", r.words().chars().count())).unwrap_or_default(), files::count(&files)));
-        if !permitted {
+        if reply.is_none() && !files.is_empty() {
             files::take_back(app, &files);
         }
         if let Some(reply) = reply {
@@ -595,7 +608,7 @@ pub(in crate::tower) struct ToolsTold {
 pub(super) fn answering(app: &App, agent: &str) -> Option<PeerTurn> {
     settle_receipts(app);
     app.peers.look(|st| {
-        if st.inbound.values().any(|t| t.agent.as_deref() == Some(agent) && t.state == TaskState::Working) {
+        if st.answering(agent).is_some() {
             return Some(PeerTurn::Between);
         }
         st.turns.get(agent).map(|turn| if turn.hop == 0 { PeerTurn::AfterReply } else { PeerTurn::Between })
@@ -631,7 +644,23 @@ fn settle_replies(app: &App) {
 
 /// His radio's own words started a turn of this agent's: that turn is not a peer's.
 pub(super) fn his_turn(app: &App, agent: &str) {
-    app.peers.with(|st| st.turns.remove(agent));
+    let files = app.peers.with(|st| {
+        st.turns.remove(agent);
+        // A delayed receipt must not put an earlier request back in charge
+        // of the user's turn. Leave requests still in the queue alone.
+        let rev = st.next_rev();
+        let mut files = Vec::new();
+        for t in st.inbound.values_mut().filter(|t| t.agent.as_deref() == Some(agent)) {
+            if t.state == TaskState::Working || (t.state == TaskState::Submitted && t.receipt.is_some()) {
+                t.state = TaskState::Failed;
+                t.rev = rev;
+                t.note.waiting = None;
+                files.append(&mut t.answer_files);
+            }
+        }
+        files
+    });
+    if !files.is_empty() { files::take_back(app, &files); }
 }
 
 /// How this tower's calls to each computer linked to it go, for the feed: one for each, called or not yet.

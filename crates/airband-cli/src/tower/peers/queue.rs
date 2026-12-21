@@ -114,10 +114,11 @@ pub(super) async fn drain(app: &Arc<App>, agent: &str) {
     let lock = app.peers.sending.one_at_a_time(agent);
     let _one = lock.lock().await;
     loop {
-        let Some(p) = app.peers.look(|st| {
+        let Some(mut p) = app.peers.look(|st| {
             if st.turns.contains_key(agent) { return None }
             st.waiting.iter().find(|p| p.agent == agent).cloned()
         }) else { return };
+        p.turn.task.clone_from(&p.task);
         let (how, existing) = {
             let inner = app.read();
             let target = inner.find(agent);

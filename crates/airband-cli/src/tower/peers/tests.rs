@@ -203,7 +203,7 @@ async fn an_agent_the_tower_does_not_know_cannot_send_and_one_past_the_hops_is_s
     agent(&app, "a1", "/w/shop");
     assert_eq!(send_local(&app, "nobody").await.note.refused, Some(Refused::UnknownSender));
     // a turn a third-hop message started: what it sends would be the fourth
-    app.peers.with(|st| st.turns.insert("a1".into(), Turn { hop: peer::HOP_MOST, thread: "t".into() }));
+    app.peers.with(|st| st.turns.insert("a1".into(), Turn { hop: peer::HOP_MOST, thread: "t".into(), task: None }));
     assert_eq!(send_local(&app, "a1").await.note.refused, Some(Refused::HopLimit { hop: peer::HOP_MOST + 1 }));
 }
 
@@ -1193,6 +1193,16 @@ async fn only_the_sender_needs_permission_even_across_computers_and_reporting_li
 
 #[tokio::test]
 async fn urgent_peer_sends_one_real_stop_and_runs_before_ordinary_mail() {
+    check_stop(false).await;
+}
+
+#[tokio::test]
+async fn claude_writing_the_interrupt_does_not_yet_release_the_phone_or_the_next_peer() {
+    check_stop(true).await;
+}
+
+async fn check_stop(claude: bool) {
+    use airband_core::agent::{AgentEvent, Event, TurnEnded};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let ways = Arc::new(FakeWays::default());
     let cfg = serde_json::json!({
@@ -1200,13 +1210,18 @@ async fn urgent_peer_sends_one_real_stop_and_runs_before_ordinary_mail() {
         "peers":[{"name":"windows","side":"a","secret":SECRET}],
         "launchers":{"test":{"harness":"test","argv":["true"],"held":{"by":"lines","fresh":[],"resume":[],"line":"{text}","stop":"{id}"}}}
     });
-    let app = app_on("peer-stop", cfg, Arc::new(edges::procs::SystemProcs), Some(ways.clone()));
+    let app = app_on(if claude { "phone-stop" } else { "peer-stop" }, cfg, Arc::new(edges::procs::SystemProcs), Some(ways.clone()));
     let id = held::new_id();
     agent(&app, &id, "/w/shop");
     agent(&app, "sender", "/w/send");
     {
         let mut inner = app.change();
-        inner.session(&id).unwrap().agent.deliver = Some(Deliver::Held);
+        let s = inner.session(&id).unwrap();
+        s.agent.deliver = Some(Deliver::Held);
+        if claude {
+            s.agent.harness = crate::adapters::tools::claude_code::HARNESS.into();
+            s.queue.push(Queued { line: "phone".into(), words: "private question".into() });
+        }
         inner.held.push(held::Kept { id: id.clone(), cwd: "/w/shop".into(), launcher: "test".into(), ..Default::default() });
     }
     allow_interrupt(&app, "on").await;
@@ -1227,9 +1242,30 @@ async fn urgent_peer_sends_one_real_stop_and_runs_before_ordinary_mail() {
         conn.read_line(&mut line).await.unwrap();
         assert_eq!(line.trim(), crate::hold::Tell::SendNow.line());
         conn.get_mut().write_all(b"{\"answer\":\"taken\"}\n").await.unwrap();
-        until(|| !crate::lock::held(&ways.0).is_empty()).await;
+        if !claude { until(|| !crate::lock::held(&ways.0).is_empty()).await; }
     };
     let second = sent_task(&app, send("shop", 1, "ordinary", "th")).await;
+    if claude {
+        let ((), result) = tokio::join!(holder, held::stop(&app, &id, Some("phone")));
+        result.unwrap();
+        #[cfg(unix)]
+        std::fs::remove_file(path).unwrap();
+        assert!(app.read().find(&id).unwrap().interrupting);
+        assert!(crate::lock::held(&ways.0).is_empty());
+        let agent = app.read().find(&id).unwrap().agent.clone();
+        let report = |event| crate::tower::intake::take(&app, AgentEvent::new(agent.clone(), event)).unwrap();
+        report(Event::Stopped { why: None, ended: Some(TurnEnded::Interrupted), failure: None, resets: None });
+        until(|| !crate::lock::held(&ways.0).is_empty()).await;
+        assert_eq!(crate::lock::held(&ways.0)[0].1, "private question");
+        assert_eq!(inbound::task_for_test(&app, &pair(), &second.id).status.state, TaskState::Submitted);
+        report(Event::Said { text: "private answer".into(), kind: None, turn: Some("user".into()) });
+        until(|| crate::lock::held(&ways.0).len() == 2).await;
+        assert!(app.read().log.iter().any(|e| e.full == "private answer" && e.peer_turn.is_none()));
+        assert!(inbound::task_for_test(&app, &pair(), &second.id).status.message.is_none());
+        report(Event::Said { text: "peer answer".into(), kind: None, turn: Some("peer".into()) });
+        assert_eq!(inbound::task_for_test(&app, &pair(), &second.id).status.message.unwrap().words(), "peer answer");
+        return;
+    }
     let now = outbound::send(&app, urgent("mac/shop")).await;
     assert_eq!(now.note.refused, None);
     tokio::time::timeout(std::time::Duration::from_secs(5), holder).await.unwrap();
@@ -1237,6 +1273,24 @@ async fn urgent_peer_sends_one_real_stop_and_runs_before_ordinary_mail() {
     std::fs::remove_file(path).unwrap();
     assert!(crate::lock::held(&ways.0)[0].1.ends_with("change direction"));
     assert_eq!(inbound::task_for_test(&app, &pair(), &second.id).status.state, TaskState::Submitted);
+}
+
+#[tokio::test]
+async fn a_task_that_lost_its_turn_cannot_receive_the_users_answer() {
+    use airband_core::peer::files::{AnswerFiles, AnswerTaken};
+    let (app, ways) = tower("peer-lost-turn");
+    agent(&app, "a1", "/w/shop");
+    let task = sent_task(&app, send("shop", 1, "peer question", "th")).await;
+    until(|| !crate::lock::held(&ways.0).is_empty()).await;
+    assert_eq!(answering(&app, "a1"), Some(PeerTurn::Between));
+    app.peers.with(|st| st.turns.remove("a1"));
+    assert!(answering(&app, "a1").is_none());
+    let offer = AnswerFiles { from: as_agent("a1"), files: vec!["private.txt".into()] };
+    assert!(matches!(files::answer_files(&app, offer).await, AnswerTaken::NoTask));
+    turn_ended(&app, "a1", TurnEnd::Said("private answer".into()));
+    assert!(inbound::task_for_test(&app, &pair(), &task.id).status.message.is_none());
+    his_turn(&app, "a1");
+    assert_eq!(inbound::task_for_test(&app, &pair(), &task.id).status.state, TaskState::Failed);
 }
 
 #[tokio::test]
