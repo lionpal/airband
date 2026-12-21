@@ -129,7 +129,7 @@ private struct AgentsList: View, Equatable {
         let asked = asked
         let all = model.view.listed.flatMap { room in room.members.map { (room.colour, $0) } }
         let named = all.filter { $0.1.callsign.localizedCaseInsensitiveContains(asked) }
-        let told: [(UInt8, DeskMember, DeskAgentSaid)] = said.compactMap { line -> (UInt8, DeskMember, DeskAgentSaid)? in
+        let told: [(UInt8?, DeskMember, DeskAgentSaid)] = said.compactMap { line -> (UInt8?, DeskMember, DeskAgentSaid)? in
             guard !named.contains(where: { $0.1.id == line.agent }), let m = all.first(where: { $0.1.id == line.agent }) else { return nil }
             return (m.0, m.1, line)
         }
