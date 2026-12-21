@@ -209,6 +209,7 @@ struct FeedView: View {
         // that ended after the first run closed, the new device come to an invitation he left to send): a sheet of
         // its own until it is over
         .joinSheet(free: !onboarding && !showSetup && !showScan)
+        .sheet(item: $model.contextAsked) { ask in ContextView(m: ask.m).environmentObject(model).windowButtons() }
         .sheet(item: $model.newAgentAsk) { ask in NewAgentSheet(room: ask.room, helper: ask.helper).joinSheet().environmentObject(model).windowButtons() }
         .sheet(item: $model.handoffAsk) { ask in HandoffSheet(agent: ask.agent).joinSheet().environmentObject(model).windowButtons() }
         .conversationSheet(model)

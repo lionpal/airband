@@ -36,6 +36,9 @@ import AppKit
     var onlyName: String? { only.flatMap { member($0)?.agent.callsign } }
     /// The New agent card, while it is open: the team it was opened from, if any ([`askNewAgent`]).
     @Published var newAgentAsk: NewAgentAsk?
+    /// The message or question he opened to read whole with what came before it. One for the whole app, shown
+    /// by the screen itself and not by its row in the chat, which comes and goes under it as the chat changes.
+    @Published var contextAsked: ContextAsk?
     /// The Hand off card, while it is open: the agent whose work is handed to a new session.
     @Published var handoffAsk: HandoffAsk?
     /// The lines he opened (true) or folded (false) himself, by id: his choice stands over how a line starts.

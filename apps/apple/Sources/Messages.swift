@@ -256,7 +256,6 @@ struct Question: View, Equatable {
     /// The card of a request to send secret files, while it is open.
     let secret: DeskSecretSend?
     let look: RowLook
-    @State private var showContext = false
     /// A request for leave whose command is taller than `leaveCap` is drawn cut to it until he opens it.
     @State private var tall = false
     @State private var opened = false
@@ -301,7 +300,7 @@ struct Question: View, Equatable {
                 Button {
                     // a long command opens and closes under his finger; Allow and Deny are buttons of their own below
                     if m.permission && m.open && tall && m.shownCall == nil { withAnimation(.snappy(duration: 0.25)) { opened.toggle() } }
-                    else if m.open { model.pick(picked ? nil : m.id) } else { showContext = true }
+                    else if m.open { model.pick(picked ? nil : m.id) } else { model.contextAsked = ContextAsk(m: m) }
                 } label: {
                     Group {
                         if let call = m.shownCall {
@@ -359,7 +358,7 @@ struct Question: View, Equatable {
                 // more about it, and to its right the way to let it go unanswered. Each has its own touch area,
                 // with a gap between, so one is not hit for the other
                 HStack(spacing: 2) {
-                    Button { showContext = true } label: {
+                    Button { model.contextAsked = ContextAsk(m: m) } label: {
                         RoundIcon("arrow.up.left.and.arrow.down.right", side: 28, glyph: 12, weight: .bold).foregroundStyle(Palette.soft)
                             .frame(width: 38, height: 44)
                     }
@@ -374,12 +373,11 @@ struct Question: View, Equatable {
             }
         }
         .contextMenu { LineMenu(m: m) }
-        .sheet(isPresented: $showContext) { ContextView(m: m).environmentObject(model).windowButtons() }
         #if DEBUG
         // development only: `-airband.devContext <callsign>` opens that agent's question, for a screenshot,
         // and `-airband.devPick <callsign>` picks it, as a tap on the sentence would
         .onAppear {
-            if Dev.text("devContext") == m.from { showContext = true }
+            if Dev.text("devContext") == m.from { model.contextAsked = ContextAsk(m: m) }
             if Dev.text("devPick") == m.from, m.open { model.pick(m.id) }
         }
         #endif

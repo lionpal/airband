@@ -317,8 +317,16 @@ struct Answers: View {
         }
     }
 }
+/// A message opened to read whole ([`RadioModel.contextAsked`]).
+struct ContextAsk: Identifiable {
+    let m: ChatMessage
+    var id: String { m.id }
+}
+
 /// Everything behind one question: what he and the agent said just before, exactly what the agent wrote, and the
 /// same answers, or his own words.
+/// Whether he is talking is the app's one state, not this page's: opened while the microphone is open it shows
+/// him talking, and closing it leaves the microphone as it is, for the chat's own buttons to carry on with.
 struct ContextView: View {
     private enum Reply { case none, talking, typing }
 
@@ -328,7 +336,16 @@ struct ContextView: View {
     @State private var reply: Reply = .none
     @State private var draft = ""
     @State private var sendingVoice = false
+    /// He began talking on this page, so what he says answers this message. Begun elsewhere, it goes where it
+    /// was going.
+    @State private var begunHere = false
     @FocusState private var focused: Bool
+
+    /// Away with the page. Asked of the model too, which is what shows it.
+    private func close() {
+        model.contextAsked = nil
+        dismiss()
+    }
 
     /// The last few things between him and this agent before the question, as the core says while this is open.
     private var before: [ChatMessage] { model.view.context ?? [] }
@@ -337,11 +354,11 @@ struct ContextView: View {
         page
             #if os(iOS)
             // away with the thumb: a swipe in from either edge
-            .swipeInToClose { dismiss() }
+            .swipeInToClose { close() }
             #else
             // on a Mac, Escape
             .closesOnEscape {
-                if reply == .none { dismiss() } else { cancelReply() }
+                if reply == .none { close() } else { cancelReply() }
             }
             #endif
     }
@@ -352,7 +369,7 @@ struct ContextView: View {
                 LineHead(m: m, size: 20, weight: .bold, colour: Palette.ink, badge: 28)
                     .accessibilityElement(children: .ignore).accessibilityLabel(LineHead.spoken(m, model))
                 Spacer()
-                Button { dismiss() } label: {
+                Button { close() } label: {
                     RoundIcon("xmark", side: 34, glyph: 14, weight: .bold)
                 }
                 .buttonStyle(.plain).accessibilityLabel("Close").tip("Close")
@@ -385,7 +402,7 @@ struct ContextView: View {
                 case .none:
                     // tapping a choice answers and closes; talking or typing stays right here so the card remains
                     // readable and scrollable until the reply is actually sent
-                    Answers(m: m, after: { dismiss() }, onTalk: beginTalking, onType: beginTyping)
+                    Answers(m: m, after: { close() }, onTalk: beginTalking, onType: beginTyping)
                 case .talking:
                     talkingBar
                 case .typing:
@@ -400,14 +417,21 @@ struct ContextView: View {
             }
         }
         .darkPage()
-        .onAppear { model.loadFull(m); model.desk.contextOpen(message: m.id); model.refresh() }
+        .onAppear {
+            model.loadFull(m); model.desk.contextOpen(message: m.id); model.refresh()
+            // already talking as he opened it: this page shows it too
+            if model.listening { reply = .talking }
+        }
         .onDisappear {
-            if reply != .none, !sendingVoice { cancelReply() }
+            // the microphone stays as it is: what he is saying is not lost by closing a page
+            if reply == .typing { cancelReply() }
             model.desk.contextOpen(message: nil)
             model.refresh()
         }
         .onChange(of: model.listening) { was, now in
             if was, !now, reply == .talking, !sendingVoice { resetReply() }
+            // opened from anywhere (the car, a shortcut): shown here
+            if !was, now, reply != .talking { withAnimation(.snappy(duration: 0.2)) { reply = .talking } }
         }
         .onChange(of: model.view.composer.intoBox) { _, words in
             guard reply == .typing, let words else { return }
@@ -511,6 +535,7 @@ struct ContextView: View {
         focused = false
         model.pick(m.id)
         sendingVoice = false
+        begunHere = true
         withAnimation(.snappy(duration: 0.2)) { reply = .talking }
     }
 
@@ -523,8 +548,8 @@ struct ContextView: View {
                 resetReply()
                 return
             }
-            await model.talk(re: m.id)
-            dismiss()
+            await model.talk(re: begunHere ? m.id : nil)
+            close()
         }
     }
 
@@ -556,7 +581,7 @@ struct ContextView: View {
             model.backInBox = back
             model.typeNow = true
         }
-        dismiss()
+        close()
     }
 
     private func cancelReply() {
@@ -569,6 +594,7 @@ struct ContextView: View {
     private func resetReply() {
         focused = false
         draft = ""
+        begunHere = false
         if model.picked == m.id { model.pick(nil) }
         withAnimation(.snappy(duration: 0.2)) { reply = .none }
     }
