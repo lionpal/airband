@@ -109,7 +109,7 @@ private struct AgentsList: View, Equatable {
             }
         }
         .padding(.leading, 12).padding(.trailing, words.isEmpty ? 12 : 2).frame(height: 40).background(Palette.field, in: RoundedRectangle(cornerRadius: 12))
-        .padding(.horizontal, 2).padding(.top, 6).padding(.bottom, 2)
+        .padding(.horizontal, 2)
         // the agents that said his words lately, looked for once he stops typing, off the main thread: only
         // what the phone keeps is read, so no computer is asked
         .task(id: asked) {
@@ -256,7 +256,7 @@ private struct AgentsList: View, Equatable {
 
     /// The rows that can be at the top of the list, in order, as it shows them now.
     private var rows: [MenuRow] {
-        var rows: [MenuRow] = [.all]
+        var rows: [MenuRow] = []
         for room in model.view.listed {
             rows.append(.room(room.id))
             rows += room.members.map { .agent($0.id) }
@@ -284,11 +284,6 @@ private struct AgentsList: View, Equatable {
         let workers = Workers(model.view.workers)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                row(dot: nil, title: "all agents", strong: true, on: model.room == nil && model.only == nil, inset: 0) {
-                    model.look()
-                }
-                .id(MenuRow.all)
-                findBox
                 // while he searches, what was found is in the list's place
                 if !asked.isEmpty {
                     foundRows
@@ -476,7 +471,7 @@ private struct AgentsList: View, Equatable {
                 }
                 }
             }
-            .padding(.horizontal, 12).padding(.top, 18).padding(.bottom, 10)
+            .padding(.horizontal, 12).padding(.top, 2).padding(.bottom, 10)
             .scrollTargetLayout()
         }
         // opened again, it is where he left it, put there before its first frame
@@ -484,10 +479,18 @@ private struct AgentsList: View, Equatable {
         .onAppear { if let top = place.opening(in: rows) { position.scrollTo(id: top, anchor: .top) } }
         .onChange(of: position.viewID(type: MenuRow.self)) { _, top in if let top { place.top = top } }
         .onDisappear { place.left(rows) }
-        #if os(iOS)
-        // the strip the clock is in stays the page's own: rows scrolled up go under it, not through the clock
-        .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 0).background(Palette.ground.ignoresSafeArea(edges: .top)) }
-        #endif
+        // "all agents" and the search stay at the top, whatever the list is scrolled to: its rows go under them,
+        // and on a phone under the strip the clock is in
+        .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                row(dot: nil, title: "all agents", strong: true, on: model.room == nil && model.only == nil, inset: 0) {
+                    model.look()
+                }
+                findBox
+            }
+            .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 6)
+            .background(Palette.ground.ignoresSafeArea(edges: .top))
+        }
         // Settings stays at the bottom, whatever the list above it is scrolled to
         .safeAreaInset(edge: .bottom, spacing: 0) {
             // the agents defined in memory, as a tree, beside Settings
