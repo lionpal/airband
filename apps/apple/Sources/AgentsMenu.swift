@@ -86,80 +86,6 @@ private struct AgentsList: View, Equatable {
     @State private var movingTo: ComputerMove?
     /// Where the list is scrolled to, while it is open.
     @State private var position = ScrollPosition(idType: MenuRow.self)
-    /// What he is typing to find an agent, and the agents that said it lately, for those words.
-    @State private var words = ""
-    @State private var said: [DeskAgentSaid] = []
-    @FocusState private var finding: Bool
-    /// His words without the room around them: nothing while he is not searching.
-    private var asked: String { words.trimmingCharacters(in: .whitespaces) }
-
-    /// Where he types to find an agent, under "all agents", with a cross at its end that clears it.
-    private var findBox: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.quiet)
-            TextField("Search agents", text: $words)
-                .focused($finding).submitLabel(.search).autocorrectionDisabled()
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
-                .accessibilityIdentifier("agents-search")
-            if !words.isEmpty {
-                Button { words = ""; said = [] } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 17)).foregroundStyle(Palette.quiet).frame(width: 32, height: 40).contentShape(Rectangle()) }
-                    .buttonStyle(.plain).accessibilityLabel("Clear search")
-            }
-        }
-        .padding(.leading, 12).padding(.trailing, words.isEmpty ? 12 : 2).frame(height: 40)
-        // plain on the page until he is in it or has typed: then it has its own ground
-        .background(finding || !words.isEmpty ? Palette.field : .clear, in: RoundedRectangle(cornerRadius: 12))
-        .contentShape(Rectangle()).onTapGesture { finding = true }
-        .animation(.easeOut(duration: 0.15), value: finding)
-        .padding(.horizontal, 2).padding(.top, 6)
-        // the agents that said his words lately, looked for once he stops typing, off the main thread: only
-        // what the phone keeps is read, so no computer is asked
-        .task(id: asked) {
-            let asked = asked
-            guard !asked.isEmpty else { said = []; return }
-            try? await Task.sleep(for: .milliseconds(200))
-            if Task.isCancelled { return }
-            guard let desk = model.desk else { return }
-            let got = await Task.detached(priority: .userInitiated) { desk.agentsSaying(words: asked) }.value
-            if !Task.isCancelled { said = got }
-        }
-    }
-
-    /// The agents found for his words: those named so first, as the list has them, then those that said so
-    /// lately, the last to say it first, each with the line under its name. Picking one clears the search.
-    @ViewBuilder private var foundRows: some View {
-        let asked = asked
-        let all = model.view.listed.flatMap { room in room.members.map { (room.colour, $0) } }
-        let named = all.filter { $0.1.callsign.localizedCaseInsensitiveContains(asked) }
-        let told: [(UInt8?, DeskMember, DeskAgentSaid)] = said.compactMap { line -> (UInt8?, DeskMember, DeskAgentSaid)? in
-            guard !named.contains(where: { $0.1.id == line.agent }), let m = all.first(where: { $0.1.id == line.agent }) else { return nil }
-            return (m.0, m.1, line)
-        }
-        ForEach(named, id: \.1.id) { colour, agent in
-            row(dot: agent.state, title: agent.callsign, strong: false, on: model.only == agent.id, inset: 0, colour: colour, badge: agent.badge, lead: agent.model, engine: under(agent), doing: agent.takingOverLine ?? agent.doing, avatar: agent.definedAs.map { ($0, agent.avatar) }) {
-                pickFound(agent.id)
-            }
-        }
-        if !told.isEmpty {
-            Text("In messages").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.dim).padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 2)
-        }
-        ForEach(told, id: \.1.id) { colour, agent, line in
-            row(dot: agent.state, title: agent.callsign, strong: false, on: model.only == agent.id, inset: 0, colour: colour, badge: agent.badge, engine: [(FoundWhen.lead(line.before, most: 14) + line.found + line.after).replacingOccurrences(of: "\n", with: " ")], avatar: agent.definedAs.map { ($0, agent.avatar) }) {
-                pickFound(agent.id)
-            }
-        }
-        if named.isEmpty, told.isEmpty {
-            Text("No agent found").font(.system(size: 15)).foregroundStyle(Palette.dim).padding(.horizontal, 14).padding(.top, 14)
-        }
-    }
-
-    /// He picked a found agent: the search is cleared, and he is taken to it.
-    private func pickFound(_ agent: String) {
-        (words, said, finding) = ("", [], false)
-        model.look(agent: agent)
-    }
 
     struct ComputerMove {
         let agent: DeskMember
@@ -288,10 +214,6 @@ private struct AgentsList: View, Equatable {
         let workers = Workers(model.view.workers)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                // while he searches, what was found is in the list's place
-                if !asked.isEmpty {
-                    foundRows
-                } else {
                 ForEach(model.view.listed, id: \.id) { room in
                     row(dot: room.state, title: room.name, strong: true, on: model.room == room.id && model.only == nil, inset: 0, colour: room.colour) {
                         // a second tap on the one he is looking at goes back to everyone
@@ -473,7 +395,6 @@ private struct AgentsList: View, Equatable {
                         removeAll(hidden: true)
                     }
                 }
-                }
             }
             .padding(.horizontal, 12).padding(.top, 2).padding(.bottom, 10)
             .scrollTargetLayout()
@@ -483,16 +404,15 @@ private struct AgentsList: View, Equatable {
         .onAppear { if let top = place.opening(in: rows) { position.scrollTo(id: top, anchor: .top) } }
         .onChange(of: position.viewID(type: MenuRow.self)) { _, top in if let top { place.top = top } }
         .onDisappear { place.left(rows) }
-        // "all agents" and the search stay at the top, whatever the list is scrolled to: its rows go under them,
-        // and on a phone under the strip the clock is in
+        // "all agents" stays at the top, whatever the list is scrolled to: its rows go under it, and on a phone
+        // under the strip the clock is in
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 row(dot: nil, title: "all agents", strong: true, on: model.room == nil && model.only == nil, inset: 0) {
                     model.look()
                 }
-                findBox
             }
-            .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 6)
+            .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 4)
             .background(Palette.ground.ignoresSafeArea(edges: .top))
         }
         // Settings stays at the bottom, whatever the list above it is scrolled to

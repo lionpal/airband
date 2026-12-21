@@ -1,4 +1,5 @@
-// Search: the lines of every computer's chat with his words in them, newest first. A line of an agent that is
+// Search: the agents named with his words, small, and under them the lines of every computer's chat with his
+// words in them, newest first. A tap on an agent goes to it. A line of an agent that is
 // still there opens its chat at that line; one of an agent that has gone is read here, with what was said
 // around it.
 import SwiftUI
@@ -34,12 +35,46 @@ struct SearchView: View {
         if !found.isEmpty, searched == Self.asked(words) { keep(searched) }
     }
 
+    /// The agents whose names have his words in them, as the list of agents has them, with their team's colour.
+    private var named: [(colour: UInt8?, agent: DeskMember)] {
+        let asked = Self.asked(words)
+        guard !asked.isEmpty else { return [] }
+        return model.view.listed.flatMap { room in room.members.filter { $0.callsign.localizedCaseInsensitiveContains(asked) }.map { (room.colour, $0) } }
+    }
+
+    /// The agents found by name, in a row he can swipe: each a small chip with its badge and name.
+    @ViewBuilder private var namedRow: some View {
+        let named = named
+        if !named.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(named, id: \.agent.id) { colour, agent in
+                        Button {
+                            keep(words)
+                            model.look(agent: agent.id)
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 6) {
+                                if let name = agent.definedAs { AgentAvatar(name: name, version: agent.avatar, size: 20, badge: (agent.badge, colour)) } else { Badge(text: agent.badge, colour: colour, size: 20) }
+                                Text(agent.callsign).font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.ink).lineLimit(1)
+                            }
+                            .padding(.horizontal, 10).frame(height: 36).background(Palette.field, in: Capsule())
+                        }
+                        .buttonStyle(.plain).accessibilityIdentifier("found-agent-" + agent.id)
+                    }
+                }
+                .padding(.horizontal, 14)
+            }
+            .padding(.bottom, 8)
+        }
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.quiet)
-                    TextField("Search messages", text: $words)
+                    TextField("Search agents and messages", text: $words)
                         .focused($typing).submitLabel(.search).autocorrectionDisabled()
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
@@ -54,6 +89,7 @@ struct SearchView: View {
                 }
                 .padding(.horizontal, 12).frame(height: 44).background(Palette.field, in: RoundedRectangle(cornerRadius: 12))
                 .padding(.horizontal, 14).padding(.vertical, 10)
+                namedRow
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         // under the empty box, what he searched for lately: a tap searches for it again
@@ -82,7 +118,7 @@ struct SearchView: View {
                                 .accessibilityIdentifier("found-" + line.id)
                             Divider().overlay(Palette.field).padding(.leading, 52)
                         }
-                        if found.isEmpty, !searching, !searched.isEmpty, searched == Self.asked(words) {
+                        if found.isEmpty, named.isEmpty, !searching, !searched.isEmpty, searched == Self.asked(words) {
                             Text("Nothing found").font(.system(size: 15)).foregroundStyle(Palette.quiet).padding(.top, 40)
                         }
                     }
