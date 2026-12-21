@@ -20,11 +20,18 @@ struct SearchView: View {
     @AppStorage("search.recent") private var recent = ""
     private var recents: [String] { recent.split(separator: "\n").map(String.init) }
 
-    /// His words were worth keeping: he sent them, or opened a line they found. The last first, each once.
+    /// His words were worth keeping: he sent them, opened a line they found, or they are the search he ended
+    /// on (he cleared the box or left with it answered). Never what he passed through while typing. The last
+    /// first, each once.
     private func keep(_ words: String) {
         let words = Self.asked(words).replacingOccurrences(of: "\n", with: " ")
         guard !words.isEmpty else { return }
         recent = ([words] + recents.filter { $0.caseInsensitiveCompare(words) != .orderedSame }).prefix(8).joined(separator: "\n")
+    }
+
+    /// The search he ended on is kept: the words in the box, once they were answered with something found.
+    private func keepEnded() {
+        if !found.isEmpty, searched == Self.asked(words) { keep(searched) }
     }
 
     var body: some View {
@@ -41,7 +48,7 @@ struct SearchView: View {
                         .onSubmit { keep(words) }
                     if searching { ProgressView().controlSize(.small) }
                     if !words.isEmpty {
-                        Button { words = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Palette.quiet) }
+                        Button { keepEnded(); words = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Palette.quiet) }
                             .buttonStyle(.plain).accessibilityLabel("Clear")
                     }
                 }
@@ -91,6 +98,7 @@ struct SearchView: View {
             .navigationDestination(item: $reading) { line in FoundLines(line: line, words: searched).environmentObject(model) }
         }
         .onAppear { typing = true }
+        .onDisappear { keepEnded() }
         // asked a moment after he stops typing, and only the newest asking is shown: one for words he has since
         // changed is dropped when it answers
         .task(id: words) {
