@@ -237,7 +237,7 @@ private struct AgentsList: View, Equatable {
         }
         .buttonStyle(.plain)
         .overlay(alignment: .trailing) { PinToggle(agent: agent).padding(.trailing, 6) }
-        .padding(.leading, 22).padding(.vertical, 3)
+        .padding(.leading, 4).padding(.vertical, 3)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
@@ -311,7 +311,7 @@ private struct AgentsList: View, Equatable {
                         if agent.definedAs != nil {
                             namedCard(agent, colour: room.colour)
                         } else {
-                        row(dot: agent.state, title: agent.callsign, strong: false, on: model.only == agent.id, inset: 22, reserve: (agent.station == nil ? 24 : 46) + (list.isEmpty ? 0 : 24) + 24, colour: room.colour, badge: agent.badge, lead: agent.model, engine: under(agent), doing: agent.takingOverLine ?? agent.doing, avatar: agent.definedAs.map { ($0, agent.avatar) }) {
+                        row(dot: agent.state, title: agent.callsign, strong: false, on: model.only == agent.id, inset: 4, reserve: (agent.station == nil ? 24 : 46) + (list.isEmpty ? 0 : 24) + 24, colour: room.colour, badge: agent.badge, lead: agent.model, engine: under(agent), doing: agent.takingOverLine ?? agent.doing, avatar: agent.definedAs.map { ($0, agent.avatar) }) {
                             let was = model.only == agent.id
                             model.look(agent: was ? nil : agent.id)
                         }
@@ -423,7 +423,7 @@ private struct AgentsList: View, Equatable {
                     .accessibilityLabel("Archived, \(model.view.archived.count)")
                     if archivedOpen {
                         ForEach(model.view.archived, id: \.id) { agent in
-                            row(dot: nil, title: agent.callsign, strong: false, on: model.only == agent.id, inset: 22, badge: agent.badge) {
+                            row(dot: nil, title: agent.callsign, strong: false, on: model.only == agent.id, inset: 4, badge: agent.badge) {
                                 model.look(agent: agent.id)
                             }
                             .contextMenu {
@@ -451,7 +451,7 @@ private struct AgentsList: View, Equatable {
                     .accessibilityLabel("Hidden, \(model.view.hidden.count)")
                     if hiddenOpen {
                         ForEach(model.view.hidden, id: \.id) { agent in
-                            row(dot: nil, title: agent.callsign, strong: false, on: model.only == agent.id, inset: 22, badge: agent.badge) {
+                            row(dot: nil, title: agent.callsign, strong: false, on: model.only == agent.id, inset: 4, badge: agent.badge) {
                                 model.look(agent: agent.id)
                             }
                             .contextMenu {
