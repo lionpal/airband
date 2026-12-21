@@ -94,6 +94,37 @@ fn for_him(m: &ChatMessage) -> bool {
     m.his || (!m.fyi && m.peer.is_none() && m.to_agents.is_empty())
 }
 
+/// An agent with his words in a line of its chat that the phone keeps: found for the list of agents.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskAgentSaid {
+    /// The agent, by id: who said the line, or the first agent he said it to.
+    pub agent: String,
+    /// The newest such line: when, in milliseconds since 1970, and its three parts as in [`DeskFound`].
+    pub at: u64,
+    pub before: String,
+    pub found: String,
+    pub after: String,
+}
+
+/// Of `lines` with his words in them, the newest of each agent in `live`, the newest first.
+fn said(lines: impl Iterator<Item = ChatMessage>, live: &HashSet<String>, words: &str, into: &mut Vec<DeskAgentSaid>) {
+    for m in lines.filter(for_him) {
+        let Some(agent) = m.agent.clone().or_else(|| m.to_agents.first().cloned()).filter(|a| live.contains(a)) else { continue };
+        match into.iter_mut().find(|s| s.agent == agent) {
+            Some(have) if have.at >= m.at => {}
+            have => {
+                let (before, found, after) = parts(&m.text, words);
+                let new = DeskAgentSaid { agent, at: m.at, before, found, after };
+                match have {
+                    Some(have) => *have = new,
+                    None => into.push(new),
+                }
+            }
+        }
+    }
+    into.sort_by_key(|s| std::cmp::Reverse(s.at));
+}
+
 /// A computer to search: its id, what it is called, its radio, whether it answers now, and who is on it now.
 type Asked = (String, String, Arc<Radio>, bool, HashSet<String>);
 
@@ -154,6 +185,21 @@ impl Desk {
         found
     }
 
+    /// The agents now on his computers with `words` in a line he said or they said to him, the one that said them
+    /// last first. Looks only through what the phone keeps of each chat, so it asks no computer and is quick
+    /// enough to call as he types, off the main thread. Nothing for no words.
+    pub fn agents_saying(&self, words: String) -> Vec<DeskAgentSaid> {
+        let mut found = Vec::new();
+        if words.trim().is_empty() {
+            return found;
+        }
+        let asked: Vec<(Arc<Radio>, HashSet<String>)> = self.shared.state.lock().unwrap().computers.iter().map(|c| (c.radio.clone(), c.agents.iter().filter(|a| !a.archived && !a.hidden).map(|a| a.id.clone()).collect())).collect();
+        for (radio, live) in &asked {
+            said(radio.kept_with(&words).into_iter().map(crate::chat::chat), live, &words, &mut found);
+        }
+        found
+    }
+
     /// What was said around a found line in its agent's chat, oldest first, the line among them: to read where
     /// he searched, for an agent that has gone. Blocks. Nothing when its computer cannot give it.
     pub fn found_lines(&self, id: String, computer: String) -> Vec<DeskFoundLine> {
@@ -192,7 +238,8 @@ impl Desk {
 
 #[cfg(test)]
 mod tests {
-    use super::{for_him, parts};
+    use super::{for_him, parts, said};
+    use std::collections::HashSet;
     use crate::desk::tests::msg;
 
     #[test]
@@ -202,6 +249,26 @@ mod tests {
         let between = crate::ChatMessage { to_agents: vec!["b".into()], ..to_him.clone() };
         let aside = crate::ChatMessage { fyi: true, ..to_him.clone() };
         assert!(for_him(&his) && for_him(&to_him) && !for_him(&between) && !for_him(&aside));
+    }
+
+    #[test]
+    fn each_live_agent_is_found_once_by_its_newest_line_the_newest_first() {
+        let line = |id: &str, seq: u64, agent: &str, text: &str| crate::ChatMessage { agent: Some(agent.into()), text: text.into(), ..msg(id, seq, "shop", "team", false) };
+        let live: HashSet<String> = ["a".to_string(), "b".to_string()].into();
+        let lines = vec![
+            line("m1", 1, "a", "the deploy began"),
+            line("m2", 2, "b", "Deploy is slow"),
+            line("m3", 3, "a", "deploy done"),
+            // one that has gone is not in the list to go to
+            line("m4", 4, "gone", "deploy"),
+            // nor is a line between agents a reason to find one
+            crate::ChatMessage { to_agents: vec!["b".into()], ..line("m5", 5, "a", "deploy") },
+            // what he said finds the agent he said it to
+            crate::ChatMessage { his: true, agent: None, to_agents: vec!["b".into()], ..line("m6", 6, "b", "redo the deploy") },
+        ];
+        let mut found = Vec::new();
+        said(lines.into_iter(), &live, "deploy", &mut found);
+        assert_eq!(found.iter().map(|s| (s.agent.as_str(), s.at, s.found.as_str())).collect::<Vec<_>>(), [("b", 6, "deploy"), ("a", 3, "deploy")]);
     }
 
     #[test]
