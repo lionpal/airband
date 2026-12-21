@@ -16,6 +16,16 @@ struct SearchView: View {
     /// A found line of an agent that has gone, read here.
     @State private var reading: DeskFound?
     @FocusState private var typing: Bool
+    /// What he searched for lately, the last first, a line each: kept on this device.
+    @AppStorage("search.recent") private var recent = ""
+    private var recents: [String] { recent.split(separator: "\n").map(String.init) }
+
+    /// His words were worth keeping: he sent them, or opened a line they found. The last first, each once.
+    private func keep(_ words: String) {
+        let words = Self.asked(words).replacingOccurrences(of: "\n", with: " ")
+        guard !words.isEmpty else { return }
+        recent = ([words] + recents.filter { $0.caseInsensitiveCompare(words) != .orderedSame }).prefix(8).joined(separator: "\n")
+    }
 
     var body: some View {
         NavigationStack {
@@ -28,6 +38,7 @@ struct SearchView: View {
                         .textInputAutocapitalization(.never)
                         #endif
                         .accessibilityIdentifier("search-words")
+                        .onSubmit { keep(words) }
                     if searching { ProgressView().controlSize(.small) }
                     if !words.isEmpty {
                         Button { words = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Palette.quiet) }
@@ -38,6 +49,26 @@ struct SearchView: View {
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 ScrollView {
                     LazyVStack(spacing: 0) {
+                        // under the empty box, what he searched for lately: a tap searches for it again
+                        if Self.asked(words).isEmpty, !recents.isEmpty {
+                            HStack {
+                                Text("Recent").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.quiet)
+                                Spacer()
+                                Button("Clear") { recent = "" }.font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.quiet).buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 4)
+                            ForEach(recents, id: \.self) { was in
+                                Button { words = was; keep(was) } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: "clock.arrow.circlepath").font(.system(size: 14)).foregroundStyle(Palette.quiet)
+                                        Text(was).font(.system(size: 16)).foregroundStyle(Palette.ink).lineLimit(1)
+                                        Spacer()
+                                    }
+                                    .padding(.horizontal, 16).frame(minHeight: 44).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain).accessibilityIdentifier("recent-" + was)
+                            }
+                        }
                         ForEach(found, id: \.id) { line in
                             Button { open(line) } label: { FoundRow(line: line, opening: opening == line.id) }
                                 .buttonStyle(.plain)
@@ -84,6 +115,7 @@ struct SearchView: View {
     /// around it, here.
     private func open(_ line: DeskFound) {
         guard opening == nil else { return }
+        keep(searched)
         if line.ended {
             reading = line
             return
