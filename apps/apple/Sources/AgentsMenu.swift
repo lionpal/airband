@@ -108,8 +108,12 @@ private struct AgentsList: View, Equatable {
                     .buttonStyle(.plain).accessibilityLabel("Clear search")
             }
         }
-        .padding(.leading, 12).padding(.trailing, words.isEmpty ? 12 : 2).frame(height: 40).background(Palette.field, in: RoundedRectangle(cornerRadius: 12))
-        .padding(.horizontal, 2)
+        .padding(.leading, 12).padding(.trailing, words.isEmpty ? 12 : 2).frame(height: 40)
+        // plain on the page until he is in it or has typed: then it has its own ground
+        .background(finding || !words.isEmpty ? Palette.field : .clear, in: RoundedRectangle(cornerRadius: 12))
+        .contentShape(Rectangle()).onTapGesture { finding = true }
+        .animation(.easeOut(duration: 0.15), value: finding)
+        .padding(.horizontal, 2).padding(.top, 6)
         // the agents that said his words lately, looked for once he stops typing, off the main thread: only
         // what the phone keeps is read, so no computer is asked
         .task(id: asked) {
