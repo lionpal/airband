@@ -59,7 +59,8 @@ struct AskCard: View {
     private func choiceChip(_ choice: DeskChoice) -> some View {
         Button { model.choose(choice) } label: {
             HStack(spacing: 7) {
-                Badge(text: choice.badge, colour: choice.colour, size: 20)
+                // its own picture, when it is an agent defined in memory with one: as everywhere else it is drawn
+                Badge(text: choice.badge, colour: choice.colour, size: 20, agent: choice.id)
                 Text(choice.callsign).font(.system(size: 15, weight: .semibold)).lineLimit(1)
             }
             .padding(.horizontal, 12).frame(minHeight: 44).background(Palette.raised, in: Capsule())

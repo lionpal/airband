@@ -474,7 +474,7 @@ struct Mine: View, Equatable {
                         if let reader = m.reader {
                             LineHead.Who(who: reader, size: 12, weight: .semibold, colour: Palette.quiet, badge: 16)
                         } else {
-                            if !m.badge.isEmpty { Badge(text: m.badge, colour: m.colour, size: 16) }
+                            if !m.badge.isEmpty { Badge(text: m.badge, colour: m.colour, size: 16, agent: m.toAgents.count == 1 ? m.toAgents[0] : nil) }
                             Text(m.to.joined(separator: ", ")).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.quiet)
                         }
                     }
