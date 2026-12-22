@@ -9,6 +9,10 @@ pub(super) struct Changing<'a> {
     app: &'a App,
     inner: std::sync::MutexGuard<'a, Inner>,
     tell: bool,
+    /// Taken to change only what is never written ([`Changing::unkept`]): nobody is woken for it unless asked.
+    quiet: bool,
+    /// Whether a kept table may have changed under this hold: it was taken to change them ([`Changing::deref_mut`]).
+    kept: bool,
     #[expect(dead_code, reason = "kept for its drop, which times the hold")]
     held: Held,
 }
@@ -48,6 +52,14 @@ impl Changing<'_> {
     pub(super) fn tell(&mut self) {
         self.tell = true;
     }
+    /// The state, to change what is never written: where a radio stands, what a call holds. Taken this way, the
+    /// kept tables are not looked through when the hold is let go, which costs more the more agents there are
+    /// and is done for every request a radio makes. A message touched this way is still written at once, and a
+    /// kept table changed this way by mistake is written with the next change.
+    pub(super) fn unkept(&mut self) -> &mut Inner {
+        self.quiet = true;
+        &mut self.inner
+    }
 }
 
 impl std::ops::Deref for Changing<'_> {
@@ -59,18 +71,26 @@ impl std::ops::Deref for Changing<'_> {
 
 impl std::ops::DerefMut for Changing<'_> {
     fn deref_mut(&mut self) -> &mut Inner {
+        self.kept = true;
         &mut self.inner
     }
 }
 
 impl Drop for Changing<'_> {
     fn drop(&mut self) {
-        // handed over while still held, so the saver writes changes in the order they were made
-        self.app.saver.send(self.inner.changes());
+        // handed over while still held, so the saver writes changes in the order they were made; a hold that
+        // changed nothing kept, touched no message and answered nothing has nothing to hand over
+        let hands_over = self.kept || !self.inner.unsaved.borrow().is_empty() || !self.inner.answered.is_empty();
+        if hands_over {
+            self.app.saver.send(self.inner.changes());
+        }
         if self.tell {
             self.app.kick.notify_one();
         }
-        self.app.changed.send_modify(|n| *n = n.wrapping_add(1));
+        // everyone waiting on the tower looks at the state when woken, so nobody is woken for nothing
+        if hands_over || self.tell || !self.quiet {
+            self.app.changed.send_modify(|n| *n = n.wrapping_add(1));
+        }
     }
 }
 
@@ -97,7 +117,7 @@ impl App {
     pub(super) fn change(&self) -> Changing<'_> {
         let (at, asked) = (std::panic::Location::caller(), std::time::Instant::now());
         let inner = self.hold();
-        Changing { app: self, inner, tell: false, held: Held::now(asked, at) }
+        Changing { app: self, inner, tell: false, quiet: false, kept: false, held: Held::now(asked, at) }
     }
     /// The state, held. A holder that panicked part way through a change stops the whole tower (the failure
     /// hook, `serve::stop_whole_on_failure`), which is started again whole; in a test, or while that hook is
@@ -185,6 +205,25 @@ mod tests {
         assert!(procs.asked.load(Ordering::SeqCst), "its process was asked after");
         assert!(!procs.under_the_lock.load(Ordering::SeqCst), "never while the state was held");
         assert!(app.read().find("a").is_none(), "and it was let go, its process having ended");
+    }
+
+    #[tokio::test]
+    async fn only_a_hold_taken_to_change_what_is_kept_looks_through_the_kept_tables() {
+        let app = super::super::http::tests::app("unkept-hold");
+        let agent = airband_core::agent::Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a", "test") };
+        app.change().check_in(&agent).unwrap();
+        let before = app.read().written.clone();
+        // where a radio stands is never written: the tables are not looked through for it
+        let mut changes = app.watch_changes();
+        changes.borrow_and_update();
+        app.change().unkept().call("r1");
+        assert_eq!(app.read().written, before);
+        assert!(!changes.has_changed().unwrap(), "and nobody waiting on the tower is woken for it");
+        // a kept table changed that way is not lost: the next change writes it
+        app.change().unkept().sessions.clear();
+        assert_eq!(app.read().written, before, "not looked through yet");
+        std::ops::DerefMut::deref_mut(&mut app.change());
+        assert_ne!(app.read().written.get("sessions"), before.get("sessions"), "written with the next change");
     }
 
     #[tokio::test]

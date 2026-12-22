@@ -241,8 +241,14 @@ impl Inner {
     }
     /// A radio says where it stands, as it does with every request. One that has just come on a call is free
     /// to be handed something, and what it had when it was last on one is still to be heard.
-    pub(super) fn radio_says(&mut self, radio: &str, said: airband_core::radio::Presence) {
-        if self.call(radio).presence.says(said) {
+    /// A radio says where it stands, as it does with every request. True when it stands differently than it did:
+    /// only then has anyone waiting on the tower something new to look at.
+    pub(super) fn radio_says(&mut self, radio: &str, said: airband_core::radio::Presence) -> bool {
+        let stands = |p: &Presence| (p.there(), p.on_call(), p.showing_chat());
+        let was = stands(&self.call(radio).presence);
+        let joined = self.call(radio).presence.says(said);
+        let moved = was != stands(&self.call(radio).presence);
+        if joined {
             log(format!("{} is on a call", radio_tag(radio)));
             // Drop stale news before marking this radio ready, so pump never hands out an hours-old report
             // only for next_line(joined=true) to drop it stale a moment later.
@@ -251,6 +257,7 @@ impl Inner {
             (call.began, call.ready, call.outbox) = (now_ms(), true, None);
             self.give_back(radio);
         }
+        moved
     }
     /// The agent this radio last heard or spoke to, while it is still on the radio.
     pub(super) fn focused(&self, radio: &str) -> Option<&Session> {

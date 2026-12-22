@@ -189,7 +189,12 @@ async fn presence_said(State(app): State<Arc<App>>, req: Request, next: Next) ->
         && let Some(Some(said)) = said
         && let Some(RadioId(radio)) = req.extensions().get::<RadioId>() {
             app.reached.by(radio);
-            app.change().radio_says(radio, said);
+            // said with every request: the kept tables are not looked through for it, and those waiting on the
+            // tower are woken only when it stands differently
+            let mut hold = app.change();
+            if hold.unkept().radio_says(radio, said) {
+                hold.tell();
+            }
         }
     // and which version of the radio protocol it spoke, so another copy of airband can tell before it takes this
     // tower's place whether it could still talk to it (`reached::unanswered`)
