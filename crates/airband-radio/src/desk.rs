@@ -742,12 +742,15 @@ impl State {
         }
         // one computer paired by two links (one through the relay, one straight to it) is still one computer:
         // each of its messages is shown once. Of a message between agents, the copy a model summed up is the
-        // one shown, over a copy the other computer has as written.
+        // one shown, over a copy the other computer has as written. Before that, the copy with the pictures
+        // sent with it, which only the computer that sent them has: a picture he has seen under a line never
+        // goes away because the other computer's copy was summed up first.
         let as_written = |m: &ChatMessage| m.marks.contains(&LineMark::Unjudged);
+        let better = |m: &ChatMessage| (!m.pictures.is_empty(), !as_written(m));
         let mut shown: HashMap<String, usize> = HashMap::new();
         for (at, m) in all.iter().enumerate() {
             let kept = shown.entry(m.id.clone()).or_insert(at);
-            if as_written(&all[*kept]) && !as_written(m) {
+            if better(m) > better(&all[*kept]) {
                 *kept = at;
             }
         }

@@ -2774,6 +2774,13 @@ fn a_message_between_computers_shows_the_copy_a_model_summed_up() {
         // still in the chat of the agent on each computer
         assert_eq!(everyone.feed[0].peer.as_ref().map(|p| p.agents.len()), Some(2));
     }
+    // the copy with the picture sent with it is the one shown, even while only the other is summed up
+    let picture = crate::ChatPicture { id: "p1".into(), width: 4, height: 3, on_phone: None, seconds: None, sent: None, video: None };
+    let mini = ChatMessage { pictures: vec![picture], ..line("as written on mini", &["shop one"], true) };
+    let win = line("summed up on win", &["web one"], false);
+    let state = State { computers: vec![station("win", 2, &[("web one", "web")], vec![win]), station("mini", 1, &[("shop one", "shop")], vec![mini])], ..State::default() };
+    let everyone = looked(&desk_of(state), None, None);
+    assert_eq!(everyone.feed.iter().map(|m| (m.text.as_str(), m.pictures.len())).collect::<Vec<_>>(), [("as written on mini", 1)]);
 }
 
 /// The icon badge counts the agents waiting on him on each computer that has answered: not working ones, not
