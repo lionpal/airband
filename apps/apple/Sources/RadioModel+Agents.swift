@@ -560,8 +560,9 @@ extension RadioModel {
         guard paired, accountReads[station] == nil, switching?.station != station else { return }
         accountReadProblems[station] = nil
         // A full read may return local names while the tower finishes gathering usage.
-        // Read its cache afterwards without starting another provider check.
-        let cacheDelays = [2, 5, 10, 15]
+        // Read its cache afterwards without starting another provider check: often at first, since a tower
+        // from 0.9.119 on gives each tool's usage as that tool answers, and the list fills in as they come.
+        let cacheDelays = [1, 2, 2, 3, 5, 8, 13]
         func fetchAccounts(namesOnly: Bool, cacheAttempt: Int = 0) {
             let read = UUID()
             accountReads[station] = read

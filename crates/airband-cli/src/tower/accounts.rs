@@ -12,7 +12,35 @@ const FRESH_AFTER: Duration = Duration::from_secs(20);
 pub(super) const LOOK_EVERY: Duration = Duration::from_secs(3 * 3600);
 
 #[derive(Default)]
-pub(super) struct Kept(Arc<tokio::sync::Mutex<Option<(Instant, Accounts)>>>);
+pub(super) struct Kept(Arc<tokio::sync::Mutex<Option<(Instant, Accounts)>>>, Coming);
+
+/// The usage of each tool that has answered the check under way, by tool: what a radio is shown of it while
+/// the other tools are still asked. Emptied as a check starts.
+type Coming = Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<airband_core::radio::Account>>>>;
+
+/// The full check: every tool asked at once, each one's accounts put in `coming` as it answers.
+async fn read_all(coming: Coming) -> Result<Accounts, Accounts> {
+    coming.lock().unwrap().clear();
+    tokio::task::spawn_blocking(move || {
+        crate::adapters::read_accounts_each(false, &|tool, accounts| {
+            coming.lock().unwrap().insert(tool.to_string(), accounts.to_vec());
+        })
+    })
+    .await
+    .map_err(|_| Accounts { schema: airband_core::schema::Schema::newest(), note: Some("The accounts could not be read just now. Try again in a moment.".into()), ..Accounts::default() })
+}
+
+/// The local list with the usage that has come so far put on it: each account of a tool that has answered
+/// takes what was read of it. `checked_at` stays as it was (0 for a local list), so a radio knows more is coming.
+fn with_coming(mut value: Accounts, coming: &Coming) -> Accounts {
+    let coming = coming.lock().unwrap();
+    for a in &mut value.accounts {
+        if let Some(read) = coming.get(&a.harness).and_then(|of| of.iter().find(|r| r.id == a.id)) {
+            (a.limits, a.problem) = (read.limits.clone(), read.problem.clone());
+        }
+    }
+    value
+}
 
 /// The accounts as the tools have them now. `Err` with what to tell him when the reading itself ended without an
 /// answer (its thread failed): that is not an empty list, and is not kept as one.
@@ -27,13 +55,14 @@ pub(super) async fn names(app: &Arc<App>) -> Accounts {
     {
         return value.clone();
     }
-    read(true).await.unwrap_or_else(|told| told)
+    with_coming(read(true).await.unwrap_or_else(|told| told), &app.accounts.1)
 }
 
 /// The accounts, from memory when that is recent enough. Held while it is read, so two radios asking at once
 /// make one check.
 pub(super) async fn list(app: &Arc<App>, fresh: bool) -> Accounts {
-    let got = bounded_list(&app.accounts, fresh, Duration::from_secs(5), || read(false)).await;
+    let coming = app.accounts.1.clone();
+    let got = bounded_list(&app.accounts, fresh, Duration::from_secs(5), || read_all(coming)).await;
     if let Some(value) = got { return value }
     let mut value = names(app).await;
     if value.checked_at == 0 {
@@ -113,6 +142,19 @@ pub(super) async fn switch(app: &Arc<App>, to: UseAccount) -> Result<Accounts, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn usage_that_has_come_is_put_on_the_local_list_tool_by_tool() {
+        use airband_core::radio::{Account, Limit};
+        let account = |tool: &str, id: &str| Account { id: id.into(), harness: tool.into(), ..Default::default() };
+        let coming = Coming::default();
+        let read = Account { limits: vec![Limit::default()], ..account("one", "a") };
+        coming.lock().unwrap().insert("one".into(), vec![read]);
+        let got = with_coming(Accounts { accounts: vec![account("one", "a"), account("one", "b"), account("two", "a")], ..Default::default() }, &coming);
+        // the tool that answered has its usage; the one still asked, and an account it did not read, have none
+        assert_eq!(got.accounts.iter().map(|a| a.limits.len()).collect::<Vec<_>>(), [1, 0, 0]);
+        assert_eq!(got.checked_at, 0);
+    }
 
     #[tokio::test]
     async fn a_slow_usage_check_returns_control_and_still_fills_the_cache_once() {

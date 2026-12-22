@@ -21,9 +21,30 @@ pub(crate) fn accounts() -> Accounts {
 
 /// A first look in Settings reads only local records. The full check also asks the providers.
 pub(crate) fn read_accounts(names_only: bool) -> Accounts {
+    read_accounts_each(names_only, &|_, _| {})
+}
+
+/// The same, telling `done` each tool's accounts as soon as that tool has answered. Every tool is asked at the
+/// same time, so the reading takes as long as the slowest and not as long as all of them; one whose provider
+/// never answers holds back only its own.
+pub(crate) fn read_accounts_each(names_only: bool, done: &(dyn Fn(&str, &[airband_core::radio::Account]) + Sync)) -> Accounts {
+    let tools = super::logins::tools();
+    let read: Vec<(Vec<airband_core::radio::Account>, Option<String>)> = std::thread::scope(|s| {
+        let reading: Vec<_> = tools
+            .iter()
+            .map(|tool| {
+                s.spawn(move || {
+                    let got = super::logins::list(tool, names_only);
+                    done(tool, &got.0);
+                    got
+                })
+            })
+            .collect();
+        // one whose reading failed inside is said, not left off as if it had no accounts
+        reading.into_iter().map(|r| r.join().unwrap_or_else(|_| (Vec::new(), Some("One tool's accounts could not be checked: airband ran into trouble with it.".into())))).collect()
+    });
     let (mut all, mut notes) = (Vec::new(), Vec::new());
-    for tool in super::logins::tools() {
-        let (accounts, note) = super::logins::list(&tool, names_only);
+    for (accounts, note) in read {
         all.extend(accounts);
         notes.extend(note);
     }
