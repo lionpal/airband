@@ -221,8 +221,9 @@ fn unpack(file: &Path, into: &Path) -> Result<(), String> {
 /// Does this binary run, and say it is this version? Tried before it is put in place, so one that cannot start
 /// here at all (another system's, one the system will not run) never takes the tower's place.
 pub(crate) fn runs(exe: &Path, version: &str) -> Result<(), String> {
-    /// Long enough for a cold start of a program the system has not seen, short of one that hangs.
-    const WITHIN: Duration = Duration::from_secs(30);
+    /// Long enough for a cold start of a program the system has not seen, short of one that hangs. On a busy
+    /// Windows computer the first run of a new binary took 51 seconds, while the system looked it over.
+    const WITHIN: Duration = Duration::from_secs(120);
     let mut child = airband_io::child::command(exe).args(["version", "--json"]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().map_err(|e| format!("it does not start here: {e}"))?;
     let until = std::time::Instant::now() + WITHIN;
     loop {
