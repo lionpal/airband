@@ -17,6 +17,8 @@ struct AgentIDCard: View {
     var horizontalInset: CGFloat = 12
     /// Extra room kept at the trailing edge of a compact card for overlaid controls (pin, checkmark).
     var trailingReserve: CGFloat = 0
+    /// The name the small card writes, when a list that already shows its team writes it shorter.
+    var title: String? = nil
     var sessionWorkers: Int = 0
     /// What it is doing right now, as the agents list says it in green: only while it works, never its last event.
     var doing: String? = nil
@@ -76,7 +78,7 @@ struct AgentIDCard: View {
         HStack(spacing: 10) {
             picture(34)
             VStack(alignment: .leading, spacing: 2) {
-                Text(card.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
+                Text(title ?? card.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
                 if let now = doing, !now.isEmpty {
                     Text(now).font(.footnote).foregroundStyle(Palette.signal.opacity(0.9)).lineLimit(1)
                 } else if let line = card.purpose ?? card.workingOn ?? card.lately {
@@ -132,8 +134,8 @@ struct AgentIDCard: View {
 
 extension AgentIDCard {
     /// A listed agent's card, with its state from the chat.
-    init(member: DeskMember, colour: UInt8?, size: Size = .whole, trailingReserve: CGFloat = 0) {
-        self.init(card: member.agentCard, colour: colour, state: Self.state(member.state), size: size, trailingReserve: trailingReserve, sessionWorkers: Int(member.subagents),
+    init(member: DeskMember, colour: UInt8?, size: Size = .whole, trailingReserve: CGFloat = 0, title: String? = nil) {
+        self.init(card: member.agentCard, colour: colour, state: Self.state(member.state), size: size, trailingReserve: trailingReserve, title: title, sessionWorkers: Int(member.subagents),
                   doing: member.state == .working ? member.takingOverLine ?? member.doing : nil)
     }
 

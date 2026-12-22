@@ -152,13 +152,20 @@ private struct AgentsList: View, Equatable {
 
     /// An agent defined in memory, as a compact card row in the agents list; the full card opens in its chat and on
     /// the Agents page.
-    private func namedCard(_ agent: DeskMember, colour: UInt8?) -> some View {
+    /// An agent's name as its team's list shows it: without the team's name in front, which the team's own row
+    /// above already says. A name that does not start with it, or is nothing more than it, is shown whole.
+    static func within(_ team: String, _ name: String) -> String {
+        guard name.count > team.count + 1, name.lowercased().hasPrefix(team.lowercased() + " ") else { return name }
+        return String(name.dropFirst(team.count + 1))
+    }
+
+    private func namedCard(_ agent: DeskMember, colour: UInt8?, team: String) -> some View {
         let on = model.only == agent.id
         return Button {
             model.look(agent: on ? nil : agent.id)
             closeList()
         } label: {
-            AgentIDCard(member: agent, colour: colour, size: .helper, trailingReserve: on ? 50 : 30)
+            AgentIDCard(member: agent, colour: colour, size: .helper, trailingReserve: on ? 50 : 30, title: Self.within(team, agent.agentCard.name))
                 .overlay(alignment: .trailing) { if on { Selected().padding(.trailing, 24) } }
         }
         .buttonStyle(.plain)
@@ -213,27 +220,18 @@ private struct AgentsList: View, Equatable {
     var body: some View {
         let workers = Workers(model.view.workers)
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
+            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                 ForEach(model.view.listed, id: \.id) { room in
-                    row(dot: room.state, title: room.name, strong: true, on: model.room == room.id && model.only == nil, inset: 0, colour: room.colour) {
-                        // a second tap on the one he is looking at goes back to everyone
-                        let was = model.room == room.id && model.only == nil
-                        model.look(room: was ? nil : room.id)
-                    }
-                    .contextMenu { Button { newName = room.name; renaming = room } label: { Label("Rename team", systemImage: "pencil") } }
-                    .overlay { if over == room.id { RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.team(room.colour), lineWidth: 2) } }
-                    // a new agent for this team: the New agent card, filled in as the team has it
-                    .overlay(alignment: .trailing) { NewAgentButton(room: room).padding(.trailing, 6) }
-                    .dropDestination(for: String.self) { ids, _ in drop(ids, on: room.id) } isTargeted: { over = $0 ? room.id : (over == room.id ? nil : over) }
-                    .padding(.top, 4)
-                    .id(MenuRow.room(room.id))
+                    // a team's own row stays at the top while its agents scroll, so each agent is listed by what
+                    // tells it from the others, without the team's name in front
+                    Section {
                     ForEach(room.members, id: \.id) { agent in
                         let list = tasks(of: agent)
                         Group {
                         if agent.definedAs != nil {
-                            namedCard(agent, colour: room.colour)
+                            namedCard(agent, colour: room.colour, team: room.name)
                         } else {
-                        row(dot: agent.state, title: agent.callsign, strong: false, on: model.only == agent.id, inset: 4, reserve: (agent.station == nil ? 24 : 46) + (list.isEmpty ? 0 : 24) + 24, colour: room.colour, badge: agent.badge, lead: agent.model, engine: under(agent), doing: agent.takingOverLine ?? agent.doing, avatar: agent.definedAs.map { ($0, agent.avatar) }) {
+                        row(dot: agent.state, title: Self.within(room.name, agent.callsign), strong: false, on: model.only == agent.id, inset: 4, reserve: (agent.station == nil ? 24 : 46) + (list.isEmpty ? 0 : 24) + 24, colour: room.colour, badge: agent.badge, lead: agent.model, engine: under(agent), doing: agent.takingOverLine ?? agent.doing, avatar: agent.definedAs.map { ($0, agent.avatar) }) {
                             let was = model.only == agent.id
                             model.look(agent: was ? nil : agent.id)
                         }
@@ -307,6 +305,22 @@ private struct AgentsList: View, Equatable {
                         if agent.definedAs == nil {
                             ForEach(workers.byAgent[agent.id] ?? [], id: \.id) { w in workerRow(w, colour: room.colour) }
                         }
+                    }
+                    } header: {
+                    row(dot: room.state, title: room.name, strong: true, on: model.room == room.id && model.only == nil, inset: 0, colour: room.colour) {
+                        // a second tap on the one he is looking at goes back to everyone
+                        let was = model.room == room.id && model.only == nil
+                        model.look(room: was ? nil : room.id)
+                    }
+                    .contextMenu { Button { newName = room.name; renaming = room } label: { Label("Rename team", systemImage: "pencil") } }
+                    .overlay { if over == room.id { RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.team(room.colour), lineWidth: 2) } }
+                    // a new agent for this team: the New agent card, filled in as the team has it
+                    .overlay(alignment: .trailing) { NewAgentButton(room: room).padding(.trailing, 6) }
+                    .dropDestination(for: String.self) { ids, _ in drop(ids, on: room.id) } isTargeted: { over = $0 ? room.id : (over == room.id ? nil : over) }
+                    .padding(.top, 4)
+                    // drawn over the agents that scroll under it while its team is at the top
+                    .background(Palette.ground)
+                    .id(MenuRow.room(room.id))
                     }
                 }
                 if model.view.online {
