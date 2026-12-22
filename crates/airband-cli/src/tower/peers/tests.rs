@@ -901,6 +901,14 @@ async fn list_agents_reports_harness_model_tools_and_teams() {
     assert!(here.teams.iter().any(|t| t == "airband"), "teams: {:?}", here.teams);
     let card = here.agents.as_ref().unwrap().iter().find(|c| c.agent == "a2").unwrap();
     assert_eq!((card.harness.as_deref(), card.model.as_deref()), (Some("codex"), Some("gpt-5.4")));
+    let compact = outbound::list_on(&app, Some(&as_agent("a1")), Some("MAC"), false).await;
+    assert_eq!(compact.computers.len(), 1);
+    let local = &compact.computers[0];
+    assert!(local.here && local.tools.is_empty() && local.teams.is_empty());
+    let visible = local.agents.as_ref().unwrap();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].agent, "a2");
+    assert!(visible[0].family.is_none() && visible[0].model.is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -121,7 +121,10 @@ pub(super) fn find(inner: &Inner, named: &str) -> Found {
     if let Some(id) = inner.engine_names.get(&named).filter(|id| inner.sessions.iter().any(|s| s.agent.id == **id)) {
         return Found::Agent(id.clone());
     }
-    let listed: Vec<Listed> = inner.sessions.iter().map(|s| Listed { id: s.agent.id.clone(), team: s.team.as_str().to_string(), shown: inner.called(s).shown, callsign: s.callsign.clone() }).collect();
+    let roster = inner.names();
+    let listed: Vec<Listed> = inner.sessions.iter().zip(roster.in_order()).map(|(s, name)| Listed {
+        id: s.agent.id.clone(), team: s.team.as_str().to_string(), shown: name.shown.clone(), callsign: s.callsign.clone(),
+    }).collect();
     let names = |ids: &[&Listed]| ids.iter().map(|l| l.shown.clone()).collect::<Vec<_>>();
     match routing::agent_called(&listed, &named) {
         routing::Found::One(id) => return Found::Agent(id),

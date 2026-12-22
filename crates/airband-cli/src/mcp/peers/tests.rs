@@ -1,0 +1,85 @@
+use super::*;
+use serde_json::json;
+
+fn directory() -> local::Peers {
+    let computer = |name: &str, first: usize| local::Computer {
+        name: name.into(),
+        here: first == 0,
+        tools: vec!["codex".into()],
+        teams: vec!["shop".into()],
+        agents: Some((first..first + 81).map(|i| Card {
+            agent: format!("00000000-0000-0000-0000-{i:012}"),
+            callsign: format!("shop build {i}"),
+            working: i % 2 == 0,
+            team: "shop".into(),
+            harness: Some("codex".into()),
+            model: Some("example".into()),
+            can_interrupt: Some(false),
+            family: Some(Default::default()),
+        }).collect()),
+    };
+    local::Peers { computers: vec![computer("desktop", 0), computer("laptop", 81)], ..Default::default() }
+}
+
+fn search(args: Value) -> Value {
+    Search::parse(args).unwrap().result(directory()).unwrap()
+}
+
+#[test]
+fn compact_roster_preserves_every_address_and_full_details_are_opt_in() {
+    let full = search(json!({"details":true}));
+    assert_eq!(full, serde_json::to_value(directory()).unwrap());
+    let compact = search(Value::Null);
+    assert_eq!(compact, search(json!({})));
+    for (c, old) in compact["computers"].as_array().unwrap().iter().zip(full["computers"].as_array().unwrap()) {
+        assert_eq!(c["name"], old["name"]);
+        assert_eq!(c["here"], old["here"]);
+        assert_eq!(c["agents"].as_array().unwrap().len(), 81);
+        for i in 0..81 {
+            let card = &old["agents"][i];
+            assert_eq!(c["agents"][i], json!({"callsign":card["callsign"], "working":card["working"]}));
+        }
+    }
+    let single = search(json!({"computer":" LAPTOP ", "query":"158   BUILD", "team":"Shop", "working":true}));
+    assert_eq!(single, json!({"computers":[{"name":"laptop","agents":[{"callsign":"shop build 158","working":true}]}]}));
+    let (large, small, one) = (full.to_string().len(), compact.to_string().len(), single.to_string().len());
+    println!("162 agents: {large} bytes in full, {small} compact, {one} for one match");
+    assert!(small * 3 < large && one < 128);
+}
+
+#[test]
+fn page_across_computers_after_filtering_and_keep_unreachable_distinct() {
+    let page = search(json!({"working":false,"offset":39,"limit":2}));
+    assert_eq!(page["computers"][0]["agents"][0]["callsign"], "shop build 79");
+    assert_eq!(page["computers"][1]["agents"][0]["callsign"], "shop build 81");
+    assert_eq!(page["total"], 81);
+    assert_eq!(page["next_offset"], 41);
+    let mut list = directory();
+    list.computers[1].agents = None;
+    let page = Search::parse(json!({"team":"elsewhere","limit":1})).unwrap().result(list).unwrap();
+    assert_eq!(page["total"], 0);
+    assert!(page.get("next_offset").is_none());
+    assert_eq!(page["computers"][0]["agents"], json!([]));
+    assert!(page["computers"][1].get("agents").is_none());
+    for bad in [json!({"limit":0}), json!({"offset":-1}), json!({"typo":"something"})] {
+        assert!(Search::parse(bad).is_err());
+    }
+    assert!(Search::default().result(local::Peers {off:true, ..Default::default()}).is_err());
+}
+
+#[test]
+fn only_a_miss_gets_bounded_suggestions() {
+    let names: Vec<_> = (0..100).map(|i| format!("laptop/shop build {i}")).collect();
+    let rejected = |why| {
+        let task = local::TaskView {
+            send_now_hint: None, id: "t-1".into(), to: Address::anywhere("shop build 92"),
+            thread: "th".into(), state: airband_core::peer::a2a::TaskState::Rejected, reply: None,
+            note: airband_core::peer::Note {refused: Some(why), ..Default::default()}, files: Vec::new(),
+        };
+        receipt(task).unwrap_err()
+    };
+    let miss = rejected(Refused::NoSuchAgent {names:names.clone()});
+    assert!(miss.contains("shop build 92") && miss.contains("query"));
+    assert_eq!(miss.matches("laptop/").count(), 5);
+    assert_eq!(rejected(Refused::Several {names}).matches("laptop/").count(), 100);
+}

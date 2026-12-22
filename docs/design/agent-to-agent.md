@@ -62,7 +62,9 @@ that matches several agents is refused with the list, and no model guesses.
 
 | Agent runs | Does |
 |---|---|
-| `airband peers` | Lists this computer (first, marked `here`) and his linked computers, and their agents (callsign, team, folder name, working or waiting). `list_agents` leaves out the agent asking. `send_to_agent` reaches an agent on this computer the same way, delivered by this tower with the same hop, limits, turn queue and chat line; an agent's name alone is looked up on every computer, and a name more than one agent answers to sends nothing and is refused `several` with each as `<computer>/<agent>` |
+| Answering a request | Airband returns the final answer to the original task automatically. No lookup or send is needed. Use `attach_to_answer` for files. A reply needs no acknowledgment. For a new question use its `<computer>/<agent>` address directly. |
+| `list_agents` | Finds unknown recipients. Lists callsigns and working status by computer, leaving out the caller. `query` matches words in a callsign or team, or an exact agent ID. Filter by `computer`, `team` or `working`. A named computer skips queries to other computers. `limit` and `offset` page across matching agents in roster order with `total` and, when there is more, `next_offset`. A missing agents list means unreachable. An empty list means no matches. `details=true` gives the full directory with IDs, models, tools and teams. |
+| `airband peers` | Lists this computer (first, marked `here`) and linked computers with full details. `send_to_agent` reaches local and remote agents with the same hop limits, turn queue and chat line. A name alone is looked up on every computer. If several match, nothing is sent and `several` lists each as `<computer>/<agent>`. |
 | `airband send mac/airband "Package, publish and install 0.9.19"` | `SendMessage`; prints the task id at once |
 | `airband send --wait <task>` / `airband task <task>` | `GetTask`, or held open on `SubscribeToTask`; prints the state and the reply |
 | `airband cancel <task>` | `CancelTask` |

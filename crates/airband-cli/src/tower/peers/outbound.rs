@@ -342,7 +342,7 @@ pub(in crate::tower) fn sender(inner: &Inner, from: &Sender) -> Option<(String, 
 
 // A running agent may have cached its tools before the user enabled Send Now.
 // Tell the sender on discovery and on an ordinary send, never in the recipient's message.
-const SEND_NOW_HINT: &str = "You can interrupt any other agent. If an overdue reply blocks your work, use send_to_agent with send_now=true for one brief follow-up in the same thread. This can stop the current turn. Don't repeat the task or poll get_task. If send_now is missing, use airband send with --send-now and --thread.";
+const SEND_NOW_HINT: &str = "Blocked by an overdue reply? One brief same-thread follow-up with send_now=true can stop the current turn. Don't repeat the task. CLI fallback: airband send --send-now --thread.";
 
 fn view_of(id: &str, t: &Outbound) -> TaskView {
     TaskView { send_now_hint: None, id: id.into(), to: t.to.clone(), thread: t.thread.clone(), state: t.state, reply: t.reply.clone(), note: t.note.clone(), files: t.answer_files.iter().map(|k| k.path.display().to_string()).collect() }
@@ -687,16 +687,19 @@ async fn where_to(app: &Arc<App>, cfg: &config::Config, station: &str, asker: &s
                 found.extend(here_found.into_iter().map(|(id, a)| (Toward::Here, address(station, a), Some(id))));
                 everyone.extend(others.into_iter().map(|a| address(station, a).to_string()));
             }
-            for p in peers {
-                let Some(mut cards) = cards_of(app, p).await else { continue };
-                let origin = family(&app.read(), asker);
-                cards.retain(|c| ask.send_now || remote_allowed(app, &origin, &p.name, c.family.as_ref()));
-                let (there, all) = called(&cards, &agent);
-                if ask.send_now && there.iter().any(|(id, _)| cards.iter().any(|c| c.agent == *id && c.can_interrupt.is_none())) {
-                    return Err((Refused::OtherVersion, false));
+            for pair in peers.chunks(2) {
+                for (&p, doc) in pair.iter().zip(card_pair(app, pair).await) {
+                    let Some(doc) = doc else { continue };
+                    let origin = family(&app.read(), asker);
+                    let cards: Vec<_> = doc.agents.iter().filter_map(peer::Card::of)
+                        .filter(|c| ask.send_now || remote_allowed(app, &origin, &p.name, c.family.as_ref())).collect();
+                    let (there, all) = called(&cards, &agent);
+                    if ask.send_now && there.iter().any(|(id, _)| cards.iter().any(|c| c.agent == *id && c.can_interrupt.is_none())) {
+                        return Err((Refused::OtherVersion, false));
+                    }
+                    found.extend(there.into_iter().map(|(id, a)| (Toward::Peer(p.clone()), address(&p.name, a), Some(id))));
+                    everyone.extend(all.into_iter().map(|a| address(&p.name, a).to_string()));
                 }
-                found.extend(there.into_iter().map(|(id, a)| (Toward::Peer(p.clone()), address(&p.name, a), Some(id))));
-                everyone.extend(all.into_iter().map(|a| address(&p.name, a).to_string()));
             }
             match found.len() {
                 1 => Ok(found.remove(0)),
@@ -708,37 +711,47 @@ async fn where_to(app: &Arc<App>, cfg: &config::Config, station: &str, asker: &s
 }
 
 /// The agents here that `named` (lowercase) finds, but the one asking: the agent defined in memory of that name,
-/// else by callsign: those it names, or else those of the team it names (by their callsigns or the team's name). And every agent here but the one asking.
+/// else by callsign: those it names, or else those of the team it names (by their callsigns or the team's name). Only a miss needs the other names.
 fn here_called(inner: &Inner, named: &str, asker: &str, send_now: bool) -> (Vec<(String, String)>, Vec<String>) {
-    let others: Vec<&Session> = inner.sessions.iter().filter(|s| s.agent.id != asker && (send_now || inner.may_message(asker, &s.agent.id))).collect();
-    let all = others.iter().map(|s| s.callsign.text()).collect();
-    let found = |s: &&Session| (s.agent.id.clone(), s.callsign.text());
-    // an agent defined in memory, by its name there: the session it runs in, whatever that is called
-    if let Some(s) = inner.engine_names.get(named).and_then(|id| others.iter().find(|s| s.agent.id == *id)) {
-        return (vec![found(s)], all);
+    // Compute the short names once for this roster, including the caller.
+    // Filtering before pairing them would give a session its neighbor's name.
+    let roster = inner.names();
+    let others = inner.sessions.iter().zip(roster.in_order())
+        .filter(|(s, _)| s.agent.id != asker && (send_now || inner.may_message(asker, &s.agent.id)));
+    let mut by_name = Vec::new();
+    let mut by_team = Vec::new();
+    let defined = inner.engine_names.get(named);
+    for (s, name) in others.clone() {
+        let found = || (s.agent.id.clone(), s.callsign.text());
+        if defined == Some(&s.agent.id) {
+            return (vec![found()], Vec::new());
+        }
+        if name.shown == named || s.callsign.text() == named {
+            by_name.push(found());
+        } else if by_name.is_empty() && (s.callsign.project == named || inner.team_name(&s.team).is_some_and(|t| t.to_lowercase() == named)) {
+            by_team.push(found());
+        }
     }
-    let by_name: Vec<(String, String)> = others.iter().filter(|s| inner.called(s).shown == named || s.callsign.text() == named).map(found).collect();
-    if !by_name.is_empty() {
-        return (by_name, all);
-    }
-    let in_team = |s: &&&Session| s.callsign.project == named || inner.team_name(&s.team).is_some_and(|t| t.to_lowercase() == named);
-    (others.iter().filter(in_team).map(found).collect(), all)
+    let matches = if by_name.is_empty() { by_team } else { by_name };
+    let suggestions = if matches.is_empty() { others.map(|(s, _)| s.callsign.text()).collect() } else { Vec::new() };
+    (matches, suggestions)
 }
 
 /// The agents on another computer that `named` (lowercase) finds, as its cards say, by callsign: those it names,
-/// or else those of the team it names. And all of them.
+/// or else those of the team it names. Only a miss needs the other names.
 fn called(cards: &[peer::Card], named: &str) -> (Vec<(String, String)>, Vec<String>) {
-    let all = cards.iter().map(|c| c.callsign.clone()).collect();
     let found = |c: &peer::Card| (c.agent.clone(), c.callsign.clone());
     let by_definition: Vec<_> = cards.iter().filter(|c| c.family.as_ref().and_then(|f| f.name.as_deref()).is_some_and(|n| n.eq_ignore_ascii_case(named))).map(found).collect();
     if !by_definition.is_empty() {
-        return (by_definition, all);
+        return (by_definition, Vec::new());
     }
     let by_name: Vec<(String, String)> = cards.iter().filter(|c| c.callsign.to_lowercase() == named).map(found).collect();
     if !by_name.is_empty() {
-        return (by_name, all);
+        return (by_name, Vec::new());
     }
-    (cards.iter().filter(|c| c.team.to_lowercase() == named).map(found).collect(), all)
+    let by_team: Vec<_> = cards.iter().filter(|c| c.team.to_lowercase() == named).map(found).collect();
+    let suggestions = if by_team.is_empty() { cards.iter().map(|c| c.callsign.clone()).collect() } else { Vec::new() };
+    (by_team, suggestions)
 }
 
 /// Another computer's cards document (agents, tools, teams, direct addresses), or nothing when it does not answer.
@@ -749,6 +762,15 @@ async fn cards_doc_of(app: &App, p: &config::Peer) -> Option<peer::Cards> {
         }),
         _ => None,
     }
+}
+
+/// Ask at most two computers at once. Keep configured order even if the
+/// second answers first. A fast match must still wait for possible ambiguity.
+async fn card_pair(app: &App, pair: &[&config::Peer]) -> [Option<peer::Cards>; 2] {
+    let (first, second) = tokio::join!(cards_doc_of(app, pair[0]), async {
+        cards_doc_of(app, pair.get(1)?).await
+    });
+    [first, second]
 }
 
 /// Another computer's agents, as its cards say, or nothing when it does not answer.
@@ -974,50 +996,61 @@ pub(in crate::tower) async fn cancel(app: &Arc<App>, asked: &str) -> Option<Task
 /// does not know asks as nobody of these), then each linked computer and its agents, as its cards say. Off, none
 /// are listed: messages between agents through airband are off, here as between computers.
 pub(in crate::tower) async fn list(app: &App, asking: Option<&Sender>) -> PeersList {
+    list_on(app, asking, None, true).await
+}
+
+pub(in crate::tower) async fn list_on(app: &App, asking: Option<&Sender>, computer: Option<&str>, details: bool) -> PeersList {
     let cfg = app.cfg();
+    let wanted = |name: &str| computer.is_none_or(|c| name.eq_ignore_ascii_case(c));
     let mut computers = Vec::new();
-    if cfg.peers_on {
+    let station = config::station(&cfg);
+    let (can_interrupt, origin) = {
         let inner = app.read();
         let asker = asking.and_then(|s| sender(&inner, s)).map(|(id, _, _)| id);
-        let agents = inner.sessions.iter().filter(|s| asker.as_deref() != Some(s.agent.id.as_str()) && asker.as_deref().is_none_or(|a| inner.find(a).is_some_and(|s| s.can_interrupt) || inner.may_message(a, &s.agent.id))).map(|s| peer::Card {
-            can_interrupt: Some(s.can_interrupt),
-            family: Some(family(&inner, &s.agent.id)),
-            agent: s.agent.id.clone(),
-            callsign: s.callsign.text(),
-            team: inner.team_name(&s.team).unwrap_or_default().to_string(),
-            working: !s.waiting,
-            harness: (!s.agent.harness.is_empty()).then(|| s.agent.harness.clone()),
-            model: s.model.clone().or_else(|| inner.kept_held(&s.agent.id).and_then(|k| k.model)),
-        }).collect();
-        let tools = held::carried_on(&cfg);
-        let mut teams: Vec<String> = inner.teams.keys().filter_map(|id| inner.team_place(id)).map(|p| p.name).collect();
-        teams.sort();
-        teams.dedup();
-        computers.push(Computer { name: config::station(&cfg), here: true, agents: Some(agents), tools, teams });
-    }
-    let origin = asking.and_then(|s| {
-        let inner = app.read();
-        let (id, _, _) = sender(&inner, s)?;
-        (!inner.find(&id)?.can_interrupt).then(|| family(&inner, &id))
-    });
-    for p in &cfg.peers {
-        let (agents, tools, teams) = if cfg.peers_on {
-            match cards_doc_of(app, p).await {
+        let can_interrupt = asker.as_ref().is_some_and(|a| inner.find(a).is_some_and(|s| s.can_interrupt));
+        let origin = asker.as_ref().filter(|_| !can_interrupt).map(|id| family(&inner, id));
+        if cfg.peers_on && wanted(&station) {
+            let agents = inner.sessions.iter()
+                .filter(|s| asker.as_deref().is_none_or(|a| a != s.agent.id && (can_interrupt || inner.may_message(a, &s.agent.id))))
+                .map(|s| {
+                    peer::Card {
+                        agent: s.agent.id.clone(),
+                        callsign: s.callsign.text(),
+                        team: inner.team_name(&s.team).unwrap_or_default().to_string(),
+                        working: !s.waiting,
+                        can_interrupt: details.then_some(s.can_interrupt),
+                        family: details.then(|| family(&inner, &s.agent.id)),
+                        harness: (details && !s.agent.harness.is_empty()).then(|| s.agent.harness.clone()),
+                        model: if details { s.model.clone().or_else(|| inner.kept_held(&s.agent.id).and_then(|k| k.model)) } else { None },
+                    }
+                }).collect();
+            let mut teams = Vec::new();
+            let mut tools = Vec::new();
+            if details {
+                tools = held::carried_on(&cfg);
+                teams.extend(inner.teams.keys().filter_map(|id| inner.team_place(id)).map(|p| p.name));
+                teams.sort();
+                teams.dedup();
+            }
+            computers.push(Computer { name: station, here: true, agents: Some(agents), tools, teams });
+        }
+        (can_interrupt, origin)
+    };
+    let peers: Vec<_> = cfg.peers.iter().filter(|p| wanted(&p.name)).collect();
+    for pair in peers.chunks(2) {
+        let docs = if cfg.peers_on { card_pair(app, pair).await } else { [None, None] };
+        for (&p, doc) in pair.iter().zip(docs) {
+            let (agents, tools, teams) = match doc {
                 Some(doc) => {
                     let agents = doc.agents.iter().filter_map(peer::Card::of).filter(|c| origin.as_ref().is_none_or(|local| remote_allowed(app, local, &p.name, c.family.as_ref()))).collect();
                     (Some(agents), doc.tools, doc.teams)
                 }
                 None => (None, Vec::new(), Vec::new()),
-            }
-        } else {
-            (None, Vec::new(), Vec::new())
-        };
-        computers.push(Computer { name: p.name.clone(), here: false, agents, tools, teams });
+            };
+            computers.push(Computer { name: p.name.clone(), here: false, agents, tools, teams });
+        }
     }
-    let send_now_hint = if cfg.peers_on && asking.is_some_and(|caller| {
-        let inner = app.read();
-        sender(&inner, caller).is_some_and(|(id, ..)| inner.find(&id).is_some_and(|s| s.can_interrupt))
-    }) { Some(SEND_NOW_HINT.into()) } else { None };
+    let send_now_hint = (cfg.peers_on && can_interrupt).then(|| SEND_NOW_HINT.into());
     PeersList { send_now_hint, off: !cfg.peers_on, computers }
 }
 

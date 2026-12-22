@@ -111,8 +111,14 @@ def answer(name, args, sc, state):
     if name == "get_answer":
         return {"id": args.get("id"), "state": "answered", "answer": state["transcript"][-1][1] if state["transcript"] else ""}
     if name == "list_agents":
-        here = [{"agent": NAME, "team": "agents", "state": "working", "here": True}] + [{"agent": a["name"], "team": a.get("team", "agents"), "state": "idle"} for a in sc.get("agents", [])]
-        return {"computers": [{"computer": sc.get("computer", "MacBook"), "here": True, "agents": here}]}
+        here = [{"callsign": a["name"], "working": False, "team": a.get("team", "agents")} for a in sc.get("agents", [])]
+        computer = {"name": sc.get("computer", "MacBook"), "here": True, "agents": here}
+        if args.get("details"):
+            computer["teams"] = sorted({"agents", *(a["team"] for a in here)})
+        else:
+            for agent in here:
+                del agent["team"]
+        return {"computers": [computer]}
     if name == "engine":
         return {"on": True, "memory": state["memory"], "agents": [{"name": a["name"], "state": "here", "purpose": a["purpose"], "reports_to": a.get("reports_to")} for a in sc.get("agents", [])],
                 "reach": sc.get("reach", {}), "events": [], "how": engine_guide()}

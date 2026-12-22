@@ -209,6 +209,11 @@ impl Names {
     pub fn called(&self, c: &Callsign) -> Called {
         self.of.iter().find(|(have, _)| have == c).map(|(_, called)| called.clone()).unwrap_or_else(|| c.whole())
     }
+
+    /// The names in the same order as the callsigns supplied to `new`.
+    pub fn in_order(&self) -> impl Iterator<Item = &Called> + Clone {
+        self.of.iter().map(|(_, called)| called)
+    }
 }
 
 fn norm(t: &str) -> String {

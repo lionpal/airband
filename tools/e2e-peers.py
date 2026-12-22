@@ -372,11 +372,15 @@ with Suite("peers-e2e") as s:
 
     with s.section("An agent asks an agent on its own computer"):
         m2 = agent(mac, "m2", s.folder("mac", "site"))
-        _, listed = mcp_session(mac, "m1", [("tools/call", {"name": "list_agents", "arguments": {}})])
+        _, listed = mcp_session(mac, "m1", [("tools/call", {"name": "list_agents", "arguments": {"details": True}})])
         listed = json.loads(((listed or {}).get("content") or [{}])[0].get("text") or "{}")
         here = next((c for c in listed.get("computers", []) if c.get("here")), {})
         s.check("list_agents lists this computer's agents, marked here, without the one asking", here.get("name") == "mac" and [a["agent"] for a in here.get("agents") or []] == ["m2"], listed)
         mine = here["agents"][0]["callsign"] if here.get("agents") else "?"
+        error, text = tool(mac, "m1", "list_agents", {"computer": "mac", "query": mine.upper()})
+        compact = json.loads(text or "{}") if not error else {}
+        s.check("one local search gives only the matching address and status", compact.get("computers") == [
+            {"name": "mac", "here": True, "agents": [{"callsign": mine, "working": here["agents"][0]["working"]}]}], text)
         _, called = mcp_session(mac, "m1", [("tools/call", {"name": "send_to_agent", "arguments": {"to": "site", "text": "Which site?"}})])
         said = json.loads(((called or {}).get("content") or [{}])[0].get("text") or "{}")
         theirs = next((a["callsign"] for c in listed.get("computers", []) if c["name"] == "win" for a in c.get("agents") or []), "?")

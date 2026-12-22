@@ -18,6 +18,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::{BufRead, Write};
 
+pub(crate) mod peers;
+
 /// The MCP version this answers in, when the tool asks for one this does not know.
 const MCP_VERSION: &str = "2025-06-18";
 
@@ -308,7 +310,7 @@ fn peer_tools(peers_on: bool, plain: bool, can_interrupt: bool) -> Vec<Tool> {
     let schema = |text: &str| serde_json::from_str::<Value>(text).expect("a tool's schema is JSON");
     let send = Tool {
         name: "send_to_user",
-        description: "Attach files for the user, including images and videos. Check each result.",
+        description: "Send user files, images and videos. Check each result.",
         input_schema: schema(r#"{"type":"object","properties":{"files":{"type":"array","items":{"type":"string"},"maxItems":8},"caption":{"type":"string"}},"additionalProperties":false}"#),
     };
     if !peers_on {
@@ -318,21 +320,21 @@ fn peer_tools(peers_on: bool, plain: bool, can_interrupt: bool) -> Vec<Tool> {
         send,
         Tool {
             name: "list_agents",
-            description: "",
-            input_schema: schema(r#"{"type":"object","properties":{}}"#),
+            description: "Search unknown recipients. Reuse known addresses. details=true includes IDs/models.",
+            input_schema: schema(r#"{"type":"object","properties":{"query":{"type":"string"},"computer":{"type":"string"},"team":{"type":"string"},"working":{"type":"boolean"},"details":{"type":"boolean"},"limit":{"type":"integer","minimum":1},"offset":{"type":"integer","minimum":0}},"additionalProperties":false}"#),
         },
         Tool {
             name: "send_to_agent",
             description: if can_interrupt {
-                "If blocked by delays, send_now=true lets you interrupt. Replies arrive automatically. Never poll get_task. Screenshots need only files. Secrets require secret=true and reason."
+                "New messages to computer/agent. Replies automatic. Never poll get_task. If blocked, send_now=true interrupts. Screenshots need only files. Secrets require secret=true and reason."
             } else {
-                "Replies arrive automatically. Never poll get_task. send_now requires permission. Screenshots need only files. Secrets require secret=true and reason."
+                "New messages to computer/agent. Replies automatic. Never poll get_task. send_now requires permission. Screenshots need only files. Secrets require secret=true and reason."
             },
             input_schema: schema(r#"{"type":"object","properties":{"to":{"type":"string"},"send_now":{"type":"boolean"},"text":{"type":"string"},"thread":{"type":"string"},"files":{"type":"array","items":{"type":"string"},"maxItems":8},"reason":{"type":"string"},"secret":{"type":"boolean"}},"required":["to"],"additionalProperties":false}"#),
         },
         Tool {
             name: "start_agent",
-            description: "Omit computer/team for here. Any tool/model. Replies arrive automatically. Never poll get_task.",
+            description: "Omit computer/team for here. Replies automatic.",
             input_schema: schema(r#"{"type":"object","properties":{"computer":{"type":"string"},"team":{"type":"string"},"tool":{"type":"string"},"model":{"type":"string"},"effort":{"type":"string"},"name":{"type":"string"},"text":{"type":"string"}},"required":["text"]}"#),
         },
         Tool {
@@ -342,7 +344,7 @@ fn peer_tools(peers_on: bool, plain: bool, can_interrupt: bool) -> Vec<Tool> {
         },
         Tool {
             name: "attach_to_answer",
-            description: "Agent replies only. For the user, use send_to_user.",
+            description: "Agent replies only. User files need send_to_user.",
             input_schema: schema(r#"{"type":"object","properties":{"files":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":8}},"required":["files"]}"#),
         },
         Tool {
@@ -456,28 +458,10 @@ pub(crate) fn call_as(cfg: &Config, from: &local::Sender, name: &str, args: Valu
         }
         "send_to_user" => send_to_user(cfg, from, args),
         "list_agents" => {
-            let list = teammates::peers_list_as(cfg, from)?;
-            if list.off {
-                return Err(teammates::OFF.into());
-            }
-            serde_json::to_value(list).map_err(|e| e.to_string())
+            peers::Search::parse(args)?.result(teammates::peers_list_as(cfg, from)?)
         }
         "send_to_agent" => {
-            let a: SendArgs = serde_json::from_value(args).map_err(|e| format!("send_to_agent takes to, and text or files: {e}"))?;
-            let to = if a.to.contains('/') { Address::parse(&a.to) } else { Some(Address::anywhere(&a.to)).filter(|t| !t.agent.is_empty()) };
-            let to = to.ok_or("name the agent as <computer>/<agent>, as list_agents names it")?;
-            let files: Vec<String> = a.files.into_iter().filter(|f| !f.trim().is_empty()).collect();
-            if a.text.trim().is_empty() && files.is_empty() {
-                return Err("give text, files, or both".into());
-            }
-            let ask = local::Send { send_now: a.send_now, from: from.clone(), to, text: a.text, thread: a.thread, start: false, start_as: None, files, reason: a.reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty()), secret: a.secret };
-            let sent = teammates::send_with(cfg, ask)?;
-            // refused, nothing was sent: the agent reads why, and whom it could have meant, as data
-            match &sent.note.refused {
-                Some(Refused::File { why: NotShared::Private, .. } | Refused::NeedsReason) => Err(format!("{SECRET_NEEDS_REASON} {}", serde_json::to_string(&sent).map_err(|e| e.to_string())?)),
-                Some(_) => Err(serde_json::to_string(&sent).map_err(|e| e.to_string())?),
-                None => task(sent),
-            }
+            peers::receipt(teammates::send_with(cfg, peers::message(from, args)?)?)
         }
         "attach_to_answer" => {
             let a: AnswerArgs = serde_json::from_value(args).map_err(|e| format!("attach_to_answer takes files, a list of paths: {e}"))?;

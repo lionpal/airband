@@ -157,14 +157,63 @@ pub(super) async fn agent_mcp_tools(State(app): State<Arc<App>>, Sent(caller): S
 
 /// MCP `tools/call` executed by the running tower on behalf of the calling session.
 pub(super) async fn agent_mcp_call(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::McpCall>) -> Answer<agent::at::McpCall> {
+    use crate::mcp::peers as tools;
+    use super::super::peers;
+    use airband_core::peer::local::McpCalled;
     let cfg = app.cfg();
-    let called = tokio::task::spawn_blocking(move || match crate::mcp::call_as(&cfg, &ask.from, &ask.name, ask.arguments) {
-        Ok(v) => airband_core::peer::local::McpCalled { text: v.to_string(), is_error: false },
-        Err(e) => airband_core::peer::local::McpCalled { text: e, is_error: true },
-    })
-    .await
-    .unwrap_or_else(|e| airband_core::peer::local::McpCalled { text: format!("mcp call failed: {e}"), is_error: true });
-    Ok(Json(called))
+    // These tools already have the tower and the original caller. Going back
+    // through localhost would serialize the entire directory before filtering.
+    let result = match ask.name.as_str() {
+        "list_agents" if cfg.peers_on => match tools::Search::parse(ask.arguments) {
+            Ok(search) => {
+                let list = peers::outbound::list_on(&app, Some(&ask.from), search.computer.as_deref(), search.details).await;
+                search.result(list)
+            }
+            Err(e) => Err(e),
+        },
+        "send_to_agent" if cfg.peers_on => match tools::message(&ask.from, ask.arguments) {
+            Ok(send) => tools::receipt(peers::send(&app, send).await),
+            Err(e) => Err(e),
+        },
+        _ => tokio::task::spawn_blocking(move || crate::mcp::call_as(&cfg, &ask.from, &ask.name, ask.arguments))
+            .await.unwrap_or_else(|e| Err(format!("mcp call failed: {e}"))),
+    };
+    Ok(Json(match result {
+        Ok(v) => McpCalled { text: v.to_string(), is_error: false },
+        Err(text) => McpCalled { text, is_error: true },
+    }))
+}
+
+#[tokio::test]
+async fn mcp_directory_and_send_keep_the_callers_reporting_line() {
+    use airband_core::peer::local::{McpCall, Sender};
+    use serde_json::json;
+    // No listening server. Both requests must use this tower directly.
+    let app = super::tests::app_with("mcp-directory", json!({"station":"desk","peers_on":true}));
+    let (lead, hidden) = {
+        let mut inner = app.change();
+        for id in ["worker", "lead", "other"] {
+            inner.check_in(&airband_core::agent::Agent {
+                cwd: Some(format!("/work/{id}")), ..crate::adapters::agent_with(id, "test")
+            }).unwrap();
+        }
+        inner.defined_as.insert("lead".into(), "editor".into());
+        inner.reporting.insert("worker".into(), crate::tower::state::Reporting { worker: "writer".into(), lead: "editor".into() });
+        (inner.find("lead").unwrap().callsign.text(), inner.find("other").unwrap().callsign.text())
+    };
+    let call = |name: &str, arguments| agent_mcp_call(State(app.clone()), Sent(McpCall {
+        from: Sender { agent: Some("worker".into()), held: None, ancestors: vec![] },
+        name: name.into(), arguments,
+    }));
+    let listed = call("list_agents", json!({})).await.unwrap().0;
+    assert!(!listed.is_error);
+    let v: serde_json::Value = serde_json::from_str(&listed.text).unwrap();
+    let agents = v["computers"][0]["agents"].as_array().unwrap();
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0]["callsign"], lead);
+    assert!(agents[0].get("agent").is_none());
+    let miss = call("send_to_agent", json!({"to":"desk/missing","text":"check"})).await.unwrap().0;
+    assert!(miss.is_error && miss.text.contains(&lead) && !miss.text.contains(&hidden), "{}", miss.text);
 }
 
 /// A conversation between agents on his computers, whole, for his phone: gone when this computer has none of it.

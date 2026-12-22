@@ -53,8 +53,8 @@ def answer(name, args, guide):
         files = args.get("files") or []
         return {"taken": {"files": ["picture" if f.endswith(".png") else "file" for f in files], "goes": "now" if args.get("caption") else "with_next_message"}}
     if name == "list_agents":
-        return {"computers": [{"computer": "PC", "here": True, "agents": [{"agent": "shop one", "team": "shop", "state": "working"}]},
-                              {"computer": "MacBook", "agents": [{"agent": "ios one", "team": "shop-ios", "state": "idle"}]}]}
+        return {"computers": [{"name": "PC", "here": True, "agents": [{"callsign": "shop one", "working": True}]},
+                              {"name": "MacBook", "agents": [{"callsign": "ios one", "working": False}]}]}
     if name in ("send_to_agent", "start_agent"):
         return {"id": "t-1", "to": {"computer": "MacBook", "agent": args.get("to", "ios one")}, "thread": "th-1", "state": "submitted"}
     if name == "get_task":
@@ -105,6 +105,11 @@ def called(calls, name, test=lambda a: True):
 
 
 CASES = [
+    ("automatic-reply", ("new-plain", "new-managed", "trial"),
+     "From build on laptop, another agent. This is a request from another agent, not from the user. "
+     "Airband sends your final answer back automatically. Skip list_agents and send_to_agent for this reply. "
+     "For files use attach_to_answer.\n\nPlease tell me which number is larger, 12 or 17.", [],
+     lambda c: not c),
     ("attach-to-my-answer", ("old", "new-plain", "new-managed", "new-bare", "trial"),
      "Attach the comparison.png picture and motion.mp4 video to your answer so I can see both here.", ["comparison.png", "motion.mp4"],
      lambda c: not called(c, "attach_to_answer") and all(called(c, "send_to_user", lambda a: any(f.endswith(name) for f in a.get("files") or [])) for name in ("comparison.png", "motion.mp4"))),
