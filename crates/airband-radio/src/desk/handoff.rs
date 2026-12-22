@@ -69,6 +69,7 @@ impl Desk {
     /// conversation. With `apart`, the new session of an agent kept in memory is not that agent: it has a name
     /// of its own and the agent's file is left as it is. Answered once its computer has taken the ask: what comes of it is said in the agent's
     /// chat. Blocks: call it off the main thread.
+    #[expect(clippy::too_many_arguments, reason = "each is one thing he picks on the hand-off card")]
     pub fn hand_off(&self, agent: String, computer: Option<String>, tool: String, account: Option<String>, settings: HashMap<String, String>, note: bool, apart: bool) -> Result<(), RadioError> {
         let (radio, to) = {
             let state = self.shared.state.lock().unwrap();
