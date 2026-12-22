@@ -152,6 +152,12 @@ private struct AgentsList: View, Equatable {
 
     /// An agent defined in memory, as a compact card row in the agents list; the full card opens in its chat and on
     /// the Agents page.
+    /// What an agent is called under its team's row: its own name, which its computer keeps apart from the
+    /// team's (`number`). One that only has a number keeps its whole name: a number alone is no name.
+    static func own(_ agent: DeskMember) -> String {
+        agent.number.isEmpty || Int(agent.number) != nil ? agent.callsign : agent.number
+    }
+
     private func namedCard(_ agent: DeskMember, colour: UInt8?) -> some View {
         let on = model.only == agent.id
         return Button {
@@ -224,7 +230,7 @@ private struct AgentsList: View, Equatable {
                         if agent.definedAs != nil {
                             namedCard(agent, colour: room.colour)
                         } else {
-                        row(dot: agent.state, title: agent.number.isEmpty ? agent.callsign : agent.number, strong: false, on: model.only == agent.id, inset: 4, reserve: (agent.station == nil ? 24 : 46) + (list.isEmpty ? 0 : 24) + 24, colour: room.colour, badge: agent.badge, lead: agent.model, engine: under(agent), doing: agent.takingOverLine ?? agent.doing, avatar: agent.definedAs.map { ($0, agent.avatar) }) {
+                        row(dot: agent.state, title: Self.own(agent), strong: false, on: model.only == agent.id, inset: 4, reserve: (agent.station == nil ? 24 : 46) + (list.isEmpty ? 0 : 24) + 24, colour: room.colour, badge: agent.badge, lead: agent.model, engine: under(agent), doing: agent.takingOverLine ?? agent.doing, avatar: agent.definedAs.map { ($0, agent.avatar) }) {
                             let was = model.only == agent.id
                             model.look(agent: was ? nil : agent.id)
                         }
