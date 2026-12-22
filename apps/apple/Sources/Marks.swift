@@ -288,7 +288,7 @@ struct TasksButton: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(tasks.filter { $0.status == .done }.count) of \(tasks.count) tasks done")
-            .popover(isPresented: $open) { TaskList(tasks: tasks).presentationCompactAdaptation(.popover).darkPage() }
+            .popover(isPresented: $open) { TaskList(tasks: tasks).presentationCompactAdaptation(.popover).darkPopover() }
         }
     }
 }

@@ -13,8 +13,8 @@
 //!                          Without this setting, or while the secret is not there, nobody can sign in.
 //!
 //! The page, its routes and what they keep are behind the relay's `admin` feature (on by default) and hold their
-//! own state ([`Office`]): the relay's channels know nothing of them. The waiting list it shows was filled by the
-//! homepage's form, which is gone; the relay takes no more addresses.
+//! own state ([`Office`]): the relay's channels know nothing of them. The waiting list it shows is filled by the
+//! homepage's form (admin/signup.rs), where someone leaves an address to be told when airband launches.
 //!
 //! The secret is read at each sign-in, so a new password works at once. A sign-in lasts [`SESSION_DAYS`], and
 //! signing out ends it. Every route but the page and its two files answers 401 without a live sign-in: the
@@ -26,6 +26,8 @@
 //!   POST /admin/sign-out      ends the sign-in and clears the cookie
 //!   GET  /admin/requests      {"requests": [Request]}, newest first
 //!   POST /admin/invites       {"emails": [...]}: sends each one's invite, one at a time; {"results": [Sending]}
+//!   POST /v1/waitlist         the homepage's sign-up: {"email": "…"} (airband.dev only, by CORS); the address and
+//!                             the time are kept, and nothing is sent. OPTIONS answers the browser's question first
 //!
 //! The log says what happened, never an address, a password or a token.
 use super::*;
@@ -36,6 +38,8 @@ use crate::testflight::{Failure, Invites, Outcome};
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::num::NonZeroU32;
+
+mod signup;
 
 /// The cookie. `__Host-` makes the browser keep it only from HTTPS, for this host alone, for every path.
 pub(super) const COOKIE: &str = "__Host-airband-admin";
@@ -127,13 +131,15 @@ pub(crate) struct Office {
     signin: Source,
     tries: Mutex<(Limiter<Caller>, Limiter<()>)>,
     invites: Invites,
+    /// How many sign-ups the homepage's form has been given lately.
+    signups: Mutex<signup::Signups>,
     /// At most [`WRITING_AT_ONCE`] records are being written to the store at any moment.
     writing: tokio::sync::Semaphore,
 }
 
 impl Office {
     pub(crate) fn new(store: Box<dyn AdminStore>, signin: Source, invites: Invites) -> Office {
-        Office { store, signin, tries: Mutex::new((Limiter::new(TRIES_PER_ADDRESS, TRIES_PER_ADDRESS_IN_SECS), Limiter::new(TRIES_IN_ALL, TRIES_IN_ALL_IN_SECS))), invites, writing: tokio::sync::Semaphore::new(WRITING_AT_ONCE) }
+        Office { store, signin, tries: Mutex::new((Limiter::new(TRIES_PER_ADDRESS, TRIES_PER_ADDRESS_IN_SECS), Limiter::new(TRIES_IN_ALL, TRIES_IN_ALL_IN_SECS))), invites, signups: Mutex::default(), writing: tokio::sync::Semaphore::new(WRITING_AT_ONCE) }
     }
     /// Set up as the environment says, with the store the relay keeps its records in and its AWS client, if it
     /// has one. Fails, with the reason, when a secret is named and cannot be read.
@@ -191,6 +197,7 @@ pub(crate) fn routes(office: Arc<Office>) -> Router {
         .route("/admin/sign-out", post(sign_out))
         .route("/admin/requests", get(requests))
         .route("/admin/invites", post(invites))
+        .route("/v1/waitlist", post(signup::sign_up).options(signup::preflight))
         .with_state(office)
 }
 

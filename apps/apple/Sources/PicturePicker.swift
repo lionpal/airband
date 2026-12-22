@@ -24,7 +24,7 @@ struct PicturePicker: View {
                 pick(picture)
                 open = false
             }
-            .presentationCompactAdaptation(.popover)
+            .presentationCompactAdaptation(.popover).darkPopover()
         }
     }
 }

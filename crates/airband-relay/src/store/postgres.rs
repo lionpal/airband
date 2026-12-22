@@ -87,7 +87,6 @@ async fn on_channel<'a>(db: &'a mut Client, channel: &str) -> Result<(tokio_post
 #[cfg(feature = "admin")]
 #[async_trait::async_trait]
 impl AdminStore for Pg {
-    #[cfg(test)]
     async fn join_waitlist(&self, email: &str) -> Result<(), StoreError> {
         let db = self.connect(&self.name).await?;
         db.execute("insert into waitlist (email) values ($1) on conflict (email) do nothing", &[&email]).await.map(|_| ()).map_err(StoreError::failed)

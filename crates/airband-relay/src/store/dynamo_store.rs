@@ -105,7 +105,6 @@ impl Dyn {
 #[cfg(feature = "admin")]
 #[async_trait::async_trait]
 impl AdminStore for Dyn {
-    #[cfg(test)]
     async fn join_waitlist(&self, email: &str) -> Result<(), StoreError> {
         self.put_new(&self.waitlist, "email", json!({ "email": s(email), "joined_at": n(airband_core::clock::now_secs()) })).await
     }

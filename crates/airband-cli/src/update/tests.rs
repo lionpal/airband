@@ -231,14 +231,29 @@ fn with_no_watcher_to_see_it_the_one_running_stays() {
 struct World {
     answers: bool,
     restarted: std::sync::Mutex<Vec<Option<u32>>>,
+    /// Whether the new version's process still runs, and how many more looks it takes to answer once it is
+    /// past its first time limit (never, when none).
+    runs: bool,
+    answers_after: std::sync::Mutex<Option<u32>>,
 }
 
 impl Outside for World {
     fn answers(&self, _: &str) -> bool {
-        self.answers
+        let mut after = self.answers_after.lock().unwrap();
+        match after.as_mut() {
+            Some(0) => true,
+            Some(n) => {
+                *n -= 1;
+                false
+            }
+            None => self.answers,
+        }
     }
     fn restart(&self, pid: Option<u32>) {
         self.restarted.lock().unwrap().push(pid);
+    }
+    fn running(&self, _: u32) -> bool {
+        self.runs
     }
     fn wait(&self, _: Duration) {}
 }
@@ -249,8 +264,8 @@ fn a_new_version_that_comes_up_and_answers_is_kept() {
     let bin = installed(&dir, b"airband 1.0.0");
     install(&dir, &staged(&dir, "1.0.1"), "1.0.0", |_| Ok(())).unwrap();
     on_start(&dir, "1.0.1");
-    let world = World { answers: true, restarted: Default::default() };
-    assert_eq!(watch(&dir, &world, Duration::from_secs(60)), Ok(Turned::Up));
+    let world = World { answers: true, restarted: Default::default(), runs: false, answers_after: Default::default() };
+    assert_eq!(watch(&dir, &world, Duration::from_secs(60), Duration::ZERO), Ok(Turned::Up));
     let s = state(&dir);
     assert_eq!((s.trying, s.last.map(|l| (l.from, l.to, l.turned))), (None, Some(("1.0.0".into(), "1.0.1".into(), Turned::Up))));
     assert!(in_place(&bin).iter().all(|p| p == "airband 1.0.1"));
@@ -265,8 +280,8 @@ fn a_new_version_that_does_not_come_up_is_rolled_back_and_never_tried_again() {
     install(&dir, &staged(&dir, "1.0.1"), "1.0.0", |_| Ok(())).unwrap();
     // it started, and hangs: it never answers
     on_start(&dir, "1.0.1");
-    let world = World { answers: false, restarted: Default::default() };
-    assert_eq!(watch(&dir, &world, Duration::ZERO), Ok(Turned::Back));
+    let world = World { answers: false, restarted: Default::default(), runs: false, answers_after: Default::default() };
+    assert_eq!(watch(&dir, &world, Duration::ZERO, Duration::ZERO), Ok(Turned::Back));
     assert!(in_place(&bin).iter().all(|p| p == "airband 1.0.0"), "the one before is back");
     assert_eq!(*world.restarted.lock().unwrap(), [Some(std::process::id())], "and the one that hung was ended and the tower started again");
     let s = state(&dir);
@@ -276,6 +291,41 @@ fn a_new_version_that_does_not_come_up_is_rolled_back_and_never_tried_again() {
     let here = |v: &str| rules::decide(&rules::Here { version: "1.0.0", agent_writes: 1, radios: &[], bad: &s.bad, pulled: &[], bucket: 0 }, &serde_json::from_slice(&latest(v)).unwrap());
     assert!(matches!(here("1.0.1"), Decision::Stay(rules::Stay::FailedHere(_))));
     assert!(matches!(here("1.0.2"), Decision::Install { .. }));
+}
+
+/// A tower with two hundred agents on a busy computer took four minutes to come up: it was put back after
+/// three while still starting, and then ran on beside the old binary, marked bad.
+#[test]
+fn a_new_version_that_has_started_and_still_runs_is_given_longer_to_answer() {
+    let dir = home("slow-start");
+    let bin = installed(&dir, b"airband 1.0.0");
+    install(&dir, &staged(&dir, "1.0.1"), "1.0.0", |_| Ok(())).unwrap();
+    on_start(&dir, "1.0.1");
+    // past its first limit and still running: waited for, and kept once it answers
+    let world = World { answers: false, restarted: Default::default(), runs: true, answers_after: std::sync::Mutex::new(Some(3)) };
+    assert_eq!(watch(&dir, &world, Duration::ZERO, Duration::from_secs(600)), Ok(Turned::Up));
+    assert!(in_place(&bin).iter().all(|p| p == "airband 1.0.1"));
+    assert!(world.restarted.lock().unwrap().is_empty() && state(&dir).bad.is_empty());
+    assert!(said::any("has started and is not answering yet"));
+}
+
+/// One whose process has ended, or that never started, is not waited on past its first limit; nor is one that
+/// still runs once the longer time is up.
+#[test]
+fn a_new_version_that_is_not_running_or_runs_on_unanswering_is_still_rolled_back() {
+    for (name, runs, started) in [("ended", false, true), ("never-started", true, false), ("hung", true, true)] {
+        let dir = home(name);
+        let bin = installed(&dir, b"airband 1.0.0");
+        install(&dir, &staged(&dir, "1.0.1"), "1.0.0", |_| Ok(())).unwrap();
+        if started {
+            on_start(&dir, "1.0.1");
+        }
+        let world = World { answers: false, restarted: Default::default(), runs, answers_after: Default::default() };
+        // the hung one gets no longer time here, the others are given plenty and do not use it
+        let more = if name == "hung" { Duration::ZERO } else { Duration::from_secs(600) };
+        assert_eq!(watch(&dir, &world, Duration::ZERO, more), Ok(Turned::Back), "{name}");
+        assert!(in_place(&bin).iter().all(|p| p == "airband 1.0.0"), "{name}");
+    }
 }
 
 #[test]

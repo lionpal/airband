@@ -284,10 +284,10 @@ fn an_agent_in_the_demo_is_renamed_from_its_menu_and_a_name_another_has_is_refus
     desk.look(None, Some("demo-shop-1".into()));
     let items = desk.view().agent_menu.map(|m| m.items).unwrap_or_default();
     assert!(items.contains(&crate::desk::agent_menu::DeskMenuItem::Rename) && items.contains(&crate::desk::agent_menu::DeskMenuItem::CreateAgent), "{items:?}");
-    // with its team's name in front, shown as he typed it, at once and on the next look
+    // typed with its team's name in front: shown by its own name, at once and on the next look
     assert_eq!(desk.rename_agent("demo-shop-1".into(), "  Demo Shop Invoices ".into()), Ok("demo shop invoices".into()));
-    assert_eq!((member("demo-shop-1").callsign, member("demo-shop-1").badge), ("demo shop invoices".to_string(), "DI".to_string()));
-    until(&desk, "the roster carries the new name", |v| v.rooms.iter().flat_map(|r| r.members.iter()).any(|m| m.id == "demo-shop-1" && m.callsign == "demo shop invoices"));
+    assert_eq!((member("demo-shop-1").callsign, member("demo-shop-1").badge), ("invoices".to_string(), "I".to_string()));
+    until(&desk, "the roster carries the new name", |v| v.rooms.iter().flat_map(|r| r.members.iter()).any(|m| m.id == "demo-shop-1" && m.callsign == "invoices"));
     // without it, the same name, shown alone
     assert_eq!(desk.rename_agent("demo-shop-1".into(), "invoices".into()), Ok("demo shop invoices".into()));
     until(&desk, "the roster carries the name shown alone", |v| v.rooms.iter().flat_map(|r| r.members.iter()).any(|m| m.id == "demo-shop-1" && m.callsign == "invoices"));

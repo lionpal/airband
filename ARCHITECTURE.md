@@ -475,8 +475,9 @@ alone and refreshes no saved login.
 ## The homepage
 
 `site/index.html` is the whole of airband.dev: one static page (`AirbandSite` in `infra/cdk.mjs`), deployed by
-its own workflow. It links to the app on the App Store. Before that it had a waiting-list form, which posted an
-email address to the relay; the relay keeps the addresses it took, with the time, and takes no more.
+its own workflow. It sends iPhone and iPad users to the app's public TestFlight link, and Mac users to the App
+Store. Its form posts an email address to the relay, for someone who wants to be told when airband launches; the
+relay keeps each address with the time, and sends nothing.
 Charles chooses who of them gets an invite on the admin page the relay serves (relay.airband.dev/admin, which
 airband.dev/admin points to; `admin.rs`): it lists every request and sends the ones he picks, through App Store
 Connect, to the app's external TestFlight group, so Apple emails the invite (`testflight.rs`). Only one address

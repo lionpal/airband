@@ -563,6 +563,9 @@ extension RadioModel {
         // Read its cache afterwards without starting another provider check: often at first, since a tower
         // from 0.9.120 on gives each tool's usage as that tool answers, and the list fills in as they come.
         let cacheDelays = [1, 2, 2, 3, 5, 8, 13]
+        // A read that fails is asked again twice before he is told: a busy computer or a relay that turned one
+        // request away usually answers the next.
+        var failed = 0
         func fetchAccounts(namesOnly: Bool, cacheAttempt: Int = 0) {
             let read = UUID()
             accountReads[station] = read
@@ -600,6 +603,14 @@ extension RadioModel {
                         fetchAccounts(namesOnly: false)
                         return
                     }
+                } else if failed < 2 {
+                    failed += 1
+                    Task { @MainActor [weak self] in
+                        try? await Task.sleep(for: .seconds(3))
+                        guard self?.accountReads[station] == read else { return }
+                        fetchAccounts(namesOnly: namesOnly, cacheAttempt: cacheAttempt)
+                    }
+                    return
                 } else {
                     self.accountReadProblems[station] = wrong
                 }

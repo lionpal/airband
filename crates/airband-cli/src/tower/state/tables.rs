@@ -122,7 +122,8 @@ impl Inner {
             }
         }
         let touched: HashSet<String> = self.unsaved.borrow_mut().drain().collect();
-        let messages = self.log.iter().filter(|e| touched.contains(&e.id)).cloned().collect();
+        // the whole log is walked only when a message was touched
+        let messages = if touched.is_empty() { Vec::new() } else { self.log.iter().filter(|e| touched.contains(&e.id)).cloned().collect() };
         Batch { tables: changed, messages, receipts: std::mem::take(&mut self.answered) }
     }
 }

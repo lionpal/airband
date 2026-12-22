@@ -88,9 +88,21 @@ p.step b { display: inline-grid; place-items: center; width: 22px; height: 22px;
 .apps { display: flex; flex-wrap: wrap; gap: 10px; }
 .store { display: inline-flex; align-items: center; gap: 9px; height: 50px; padding: 0 20px; border: 1px solid #2A2C2D; border-radius: 15px; background: var(--field); color: var(--ink); font: 600 16px var(--sans); text-decoration: none; white-space: nowrap; }
 .store span { font-size: 13px; font-weight: 500; color: var(--quiet); }
+.store .rec { padding: 3px 8px; border-radius: 8px; background: var(--signal); color: var(--ground); font-size: 11px; font-weight: 700; letter-spacing: 0.02em; }
 .store:hover { border-color: #4A4D50; }
 .store.alt { background: transparent; color: var(--soft); }
 .store.alt:hover { color: var(--ink); }
+.join { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; max-width: 100%; margin-top: 12px; }
+.join input { flex: 1 1 200px; min-width: 0; height: 44px; padding: 0 14px; border-radius: 13px; border: 1px solid #2A2C2D; background: var(--field); color: var(--ink); font: 16px var(--sans); }
+.join input::placeholder { color: var(--dim); }
+.join button { height: 44px; padding: 0 16px; border: 1px solid #2A2C2D; border-radius: 13px; background: transparent; color: var(--soft); font: 600 15px var(--sans); cursor: pointer; white-space: nowrap; }
+.join button:hover { color: var(--ink); }
+.join button:disabled { opacity: 0.6; cursor: default; }
+.join input:focus-visible, .join button:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
+.join p { flex-basis: 100%; margin: 0; min-height: 18px; font-size: 14px; color: var(--quiet); }
+.join.done input, .join.done button { display: none; }
+.join.done p { color: var(--ink); }
+.hide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .works li small { font-size: 14px; font-weight: 600; }
 .step .other { margin-left: 8px; color: var(--quiet); font-size: 14px; font-weight: 500; white-space: nowrap; }
 .setup { margin-top: -8px; color: var(--ink); font-size: 17px; font-weight: 600; text-decoration: none; }
@@ -568,9 +580,18 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     </div>
     <p class="step"><b>2</b> <strong>Get the app</strong> to talk from iPhone, iPad, Mac, or Windows</p>
     <div class="apps">
-      <a class="store" href="https://apps.apple.com/app/id6836560813">App Store <span>iOS · iPad · Mac</span></a>
+      <a class="store" href="https://testflight.apple.com/join/YFYhGZ7r">TestFlight <span>iPhone · iPad</span> <span class="rec">Recommended</span></a>
+      <a class="store alt" href="https://apps.apple.com/app/id6836560813">Mac App Store</a>
       <a class="store alt" href="/setup#windows-client">Windows</a>
     </div>
+    <form class="join" id="join" novalidate>
+      <label class="hide" for="email">Your email, to hear when airband launches</label>
+      <input id="email" name="email" type="email" inputmode="email" autocomplete="email" placeholder="Email me at launch">
+      <!-- not for people: a form-filling robot fills this in, and is ignored for it -->
+      <input class="hide" id="company" name="company" type="text" tabindex="-1" autocomplete="off" aria-hidden="true">
+      <button type="submit" id="joinbtn">Notify me</button>
+      <p id="joinmsg" role="status" aria-live="polite"></p>
+    </form>
     <p class="step" style="margin-top:-18px;color:var(--quiet);font-size:14px">Android coming soon.</p>
     <p class="step"><b>3</b> Scan the code your tower prints. Your running agents show up, and you can start new ones from the app.</p>
     <ul class="works" aria-label="Works with">
@@ -992,6 +1013,29 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   document.getElementById("usedirect")?.addEventListener("click", () => {
     choose(false);
     document.getElementById("cmd").closest(".get").scrollIntoView({ behavior: "smooth", block: "center" });
+  });
+  // The sign-up. The address goes to airband's own relay and nowhere else.
+  const form = document.getElementById("join"), input = document.getElementById("email"), button = document.getElementById("joinbtn"), msg = document.getElementById("joinmsg");
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const email = input.value.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      msg.textContent = "That does not look like an email address.";
+      input.focus();
+      return;
+    }
+    button.disabled = true;
+    msg.textContent = "";
+    try {
+      const res = await fetch("https://relay.airband.dev/v1/waitlist", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, company: document.getElementById("company").value }) });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(out.message || "");
+      form.classList.add("done");
+      msg.textContent = out.message || "Thanks. We'll email you when airband launches.";
+    } catch (err) {
+      button.disabled = false;
+      msg.textContent = err.message || "Could not sign you up just now. Try again in a minute.";
+    }
   });
   document.getElementById("copy").addEventListener("click", (e) => {
     navigator.clipboard?.writeText(document.getElementById("cmd").textContent).then(() => {

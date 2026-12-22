@@ -21,6 +21,10 @@ pub(crate) const SITE: &str = "https://airband.dev/releases";
 pub(crate) const RESTART: i32 = 75;
 /// How long the new version has to come up and answer before the one before it is put back.
 pub(crate) const WATCH_FOR: Duration = Duration::from_secs(3 * 60);
+/// How much longer a new version that has started, and is still running, has to answer: a tower with many agents
+/// on a busy computer takes minutes to come up, and one put back while it was still starting was left running
+/// beside the old binary, marked bad.
+pub(crate) const STARTING_FOR: Duration = Duration::from_secs(7 * 60);
 
 /// The system this build is for, as a release names its files.
 #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
@@ -217,8 +221,9 @@ fn unpack(file: &Path, into: &Path) -> Result<(), String> {
 /// Does this binary run, and say it is this version? Tried before it is put in place, so one that cannot start
 /// here at all (another system's, one the system will not run) never takes the tower's place.
 pub(crate) fn runs(exe: &Path, version: &str) -> Result<(), String> {
-    /// Long enough for a cold start of a program the system has not seen, short of one that hangs.
-    const WITHIN: Duration = Duration::from_secs(30);
+    /// Long enough for a cold start of a program the system has not seen, short of one that hangs. On a busy
+    /// Windows computer the first run of a new binary took 51 seconds, while the system looked it over.
+    const WITHIN: Duration = Duration::from_secs(120);
     let mut child = airband_io::child::command(exe).args(["version", "--json"]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().map_err(|e| format!("it does not start here: {e}"))?;
     let until = std::time::Instant::now() + WITHIN;
     loop {
@@ -285,16 +290,21 @@ pub(crate) trait Outside {
     fn answers(&self, version: &str) -> bool;
     /// Start the tower again from what is in place now, ending this process if it is still running.
     fn restart(&self, pid: Option<u32>);
+    /// Is this process still running?
+    fn running(&self, pid: u32) -> bool;
     fn wait(&self, d: Duration) {
         std::thread::sleep(d);
     }
 }
 
-/// Watch an update put in place: the new version has [`WATCH_FOR`] to come up and answer. If it does not, the one
-/// before is put back and started, and the new one kept as bad. What came of it, in a word.
-pub(crate) fn watch(dir: &Path, outside: &dyn Outside, within: Duration) -> Result<rules::Turned, String> {
+/// Watch an update put in place: the new version has `within` ([`WATCH_FOR`]) to come up and answer, and
+/// `starting` more ([`STARTING_FOR`]) while its process has started and is still running. If it does not, the
+/// one before is put back and started, and the new one kept as bad. What came of it, in a word.
+pub(crate) fn watch(dir: &Path, outside: &dyn Outside, within: Duration, starting: Duration) -> Result<rules::Turned, String> {
     let Some(trying) = state(dir).trying else { return Err("no update is being tried".into()) };
-    let until = std::time::Instant::now() + within;
+    let began = std::time::Instant::now();
+    let until = began + within;
+    let mut told = false;
     say(dir, &format!("watching airband {} come up in the place of {}", trying.to, trying.from));
     loop {
         if outside.answers(&trying.to) {
@@ -303,12 +313,22 @@ pub(crate) fn watch(dir: &Path, outside: &dyn Outside, within: Duration) -> Resu
             airband_io::files::remove_folder(&dir.join("update").join(&trying.to)).ok();
             return Ok(rules::Turned::Up);
         }
-        if std::time::Instant::now() >= until {
-            break;
+        let now = std::time::Instant::now();
+        if now >= until {
+            // the new version says which process it is when it starts ([`settle`]): one that started and still
+            // runs is on its way up
+            let on_its_way = now < until + starting && state(dir).trying.and_then(|t| t.pid).is_some_and(|pid| outside.running(pid));
+            if !on_its_way {
+                break;
+            }
+            if !told {
+                told = true;
+                say(dir, &format!("airband {} has started and is not answering yet after {} seconds: given {} more", trying.to, within.as_secs(), starting.as_secs()));
+            }
         }
         outside.wait(Duration::from_secs(2));
     }
-    say(dir, &format!("airband {} did not come up and answer within {} seconds: putting {} back, and {} will not be tried again", trying.to, within.as_secs(), trying.from, trying.to));
+    say(dir, &format!("airband {} did not come up and answer within {} seconds: putting {} back, and {} will not be tried again", trying.to, began.elapsed().as_secs().max(within.as_secs()), trying.from, trying.to));
     put_back(&dir.join("bin"))?;
     let pid = change_state(dir, |s| {
         let pid = s.trying.as_ref().and_then(|t| t.pid);
@@ -331,6 +351,9 @@ impl Outside for System {
         let up = crate::adapters::TowerHere::reached(&reach, Duration::from_secs(5)).status().is_some_and(|s| s.version.as_deref() == Some(version));
         // and the hooks, which run this same binary, run
         up && runs(&self.exe, version).is_ok()
+    }
+    fn running(&self, pid: u32) -> bool {
+        crate::platform::started(pid).is_some()
     }
     fn restart(&self, pid: Option<u32>) {
         #[cfg(target_os = "macos")]
@@ -492,7 +515,7 @@ pub(crate) fn settle(dir: &Path, version: &str, starting: bool) {
     let now = airband_core::clock::now_secs();
     let said = change_state(dir, |s| {
         let t = s.trying.clone()?;
-        let stale = t.at + WATCH_FOR.as_secs() + 120 < now;
+        let stale = t.at + WATCH_FOR.as_secs() + STARTING_FOR.as_secs() + 120 < now;
         if !stale {
             if t.to == version && starting {
                 if let Some(t) = s.trying.as_mut() {
@@ -566,7 +589,7 @@ pub(crate) fn command(args: &[String]) -> Result<(), String> {
         // run by the tower, apart from it, as it starts again: see the new version come up, or put the old one back
         Some("watch") => {
             let exe = dir.join("bin").join(programs()[0]);
-            watch(&dir, &System { exe }, WATCH_FOR).map(drop)
+            watch(&dir, &System { exe }, WATCH_FOR, STARTING_FOR).map(drop)
         }
         _ => Err(format!("airband update takes:\n{USAGE}")),
     }
