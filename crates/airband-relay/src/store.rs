@@ -2,7 +2,7 @@
 //! hash of its radio's token. With the sealed messages kept for
 //! a tower that is away, that is all it ever stores about anyone's traffic ([`ChannelStore`]). With the relay's
 //! `admin` feature it also keeps the admin page's records ([`AdminStore`]): the waiting list (email addresses
-//! people gave the homepage's old form to ask for a TestFlight invite, when each was given and whether its
+//! people gave the homepage's form, to ask for a TestFlight invite or to be told when airband launches, when each was given and whether its
 //! invite was sent, and nothing else about them) and the page's sign-ins, by their hashes. A folder
 //! when run on a machine with a disk (folder.rs); a Postgres database (postgres.rs) or Amazon DynamoDB
 //! (dynamo_store.rs) when run somewhere without one. This file chooses one and hands each job to it.
@@ -148,8 +148,7 @@ pub(super) fn invited_named(name: &str) -> Result<Invited, StoreError> {
 #[async_trait::async_trait]
 pub(crate) trait AdminStore: Send + Sync {
     /// Put an address on the waiting list. Returns only once it is kept; an address already there is left as it
-    /// is. Only tests add to the list: the homepage's form that did is gone.
-    #[cfg(test)]
+    /// is. The homepage's form adds to it (admin/signup.rs).
     async fn join_waitlist(&self, email: &str) -> Result<(), StoreError>;
     /// Record that an address on the waiting list has had its TestFlight invite, at `at` (seconds since 1970).
     /// An address not on the list is [`StoreError::NotOnList`]. Recorded again, the later record stands.

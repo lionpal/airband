@@ -42,6 +42,8 @@
 //!   POST   /v1/channels/{c}/queue       radio: a sealed message to keep for a tower that is away (x-airband-id names it)
 //!   GET    /admin and /admin/…          the admin page, for Charles alone: who asked, and the TestFlight invites he
 //!                                       chooses to send (admin.rs; with the `admin` feature, on by default)
+//!   POST   /v1/waitlist                 the homepage's sign-up: an email address to tell when airband launches,
+//!                                       kept and nothing sent (admin/signup.rs; with the `admin` feature)
 //!   GET    /healthz
 #![warn(clippy::let_underscore_must_use)]
 // test code may touch files and build JSON by hand to stand in for the outside

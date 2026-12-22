@@ -190,7 +190,6 @@ fn write_waitlist(dir: &Path, all: Waitlist) -> Result<(), StoreError> {
     let bytes = airband_io::kept::encode(&WaitlistFile { waitlist: all }).map_err(StoreError::Failed)?;
     airband_io::files::write_private(&file, bytes).map_err(|e| StoreError::Failed(format!("cannot save {}: {e}", file.display())))
 }
-#[cfg(test)]
 pub(super) fn join_waitlist(dir: &Path, email: &str) -> Result<(), StoreError> {
     let _one = held(&LISTS);
     let mut all = read_waitlist(dir)?;
@@ -370,7 +369,6 @@ pub(crate) struct Folder {
 #[cfg(feature = "admin")]
 #[async_trait::async_trait]
 impl AdminStore for Folder {
-    #[cfg(test)]
     async fn join_waitlist(&self, email: &str) -> Result<(), StoreError> {
         admin_records::join_waitlist(&self.dir, email)
     }
