@@ -23,10 +23,10 @@ pub struct Callsign {
     /// where the callsign is made; never worked out from how it reads.
     #[serde(default)]
     pub named: bool,
-    /// He gave the name with its team's name in front ("ff pc" in ff), and it is shown so, whole: never by what
-    /// follows the team's name alone ("pc"). `number` still holds only what follows, so the callsign reads
-    /// "ff pc" once. Set where the name he typed is read ([`Callsign::given`]); never worked out from how it
-    /// reads. New within `airband.radio/9`, left out while false: a reader without it sees a name of its own.
+    /// No longer set or read: it said he gave the name with its team's name in front ("ff pc" in ff), which was
+    /// then shown whole. An agent is now shown by its own name wherever that tells it apart, however the name
+    /// was typed, and its team is shown beside it. Still read from a computer or a record that has it, so those
+    /// are understood. New within `airband.radio/9`, left out while false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub with_team: bool,
 }
@@ -63,8 +63,8 @@ impl Callsign {
     }
     /// The callsign a name he typed for an agent gives it, in its team: what follows the team's name. Typed with
     /// the team's name in front ("shop refunds" in shop) or without ("refunds"), it is shop refunds; the team's
-    /// name alone names it that ("shop", shown once). With the team's name in front it is shown as he typed it,
-    /// whole ([`Callsign::with_team`]); without, by his name alone where that tells it apart. A number alone is a
+    /// name alone names it that ("shop", shown once). Either way it is shown by his name alone where that tells
+    /// it apart. A number alone is a
     /// number ("4" is shop four). The one check every name he types for an agent goes through; `Err` says what a
     /// name must be.
     pub fn given(team: &str, typed: &str) -> Result<Callsign, String> {
@@ -77,7 +77,7 @@ impl Callsign {
             return Err(format!("An agent\u{2019}s name is letters and numbers, {AGENT_NAME_MOST} at most."));
         }
         let named = figure(&number).is_none();
-        Ok(Callsign { project: team.to_string(), number, named, with_team: named && skip > 0 })
+        Ok(Callsign { project: team.to_string(), number, named, with_team: false })
     }
     /// As a screen shows it: a number as a figure ("shop 3"), a name he gave as he gave it ("warehouse
     /// removals").
@@ -159,8 +159,8 @@ fn badge_of(shown: &str) -> String {
 }
 
 /// What each of these agents (every agent he can see, on every computer) is called, in the same order. An agent
-/// with a name of its own goes by that name alone ("airband" for "companies airband airband"), unless he gave it
-/// with its team's name in front ("ff pc": shown so, [`Callsign::with_team`]), and by its whole
+/// with a name of its own goes by that name alone ("airband" for "companies airband airband"), however it was
+/// typed, and by its whole
 /// callsign only when the name alone would not tell it apart: another agent has the same name of its own, or the
 /// name is another team's whole name. One whose name is its team's name says it once ("mcat", never "mcat mcat").
 /// A numbered agent keeps its team's name: a number alone is no name. Worked out from the callsigns alone; the
@@ -172,10 +172,6 @@ pub fn short_names(all: &[Callsign]) -> Vec<Called> {
             let whole = c.whole();
             // a number is no name of its own, even one its tool gave it ("orders two")
             if !c.named || figure(&c.number).is_some() {
-                return whole;
-            }
-            // he gave it with its team's name in front: as he gave it
-            if c.with_team {
                 return whole;
             }
             let own = Called { shown: c.number.clone(), said: c.number.clone(), badge: badge_of(&c.number) };
@@ -304,42 +300,30 @@ mod tests {
         assert!(given("shop", &"a".repeat(AGENT_NAME_MOST)).is_ok());
     }
 
-    /// He named an agent in team ff "ff pc" and saw it everywhere as "pc", badge P: a name he typed with its
-    /// team's in front is shown as he typed it.
+    /// Every Arcady agent read "arcady …" under a row that already said Arcady: a name is shown by its own part
+    /// alone wherever that tells it apart, whether or not it was typed with its team's name in front.
     #[test]
-    fn a_name_he_gives_with_its_team_in_front_is_shown_as_he_gave_it() {
+    fn a_name_is_shown_by_its_own_part_however_it_was_typed() {
         let called = |all: &[Callsign]| short_names(all).into_iter().map(|n| (n.shown, n.said, n.badge)).collect::<Vec<_>>();
         let three = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
         let pc = Callsign::given("ff", "FF PC").unwrap();
-        assert!(pc.named && pc.with_team);
-        // the whole callsign says the team once
-        assert_eq!((pc.text(), pc.shown(), pc.badge()), ("ff pc".to_string(), "ff pc".to_string(), "FP".to_string()));
-        assert_eq!(called(&[pc.clone(), Callsign::next_in("ff", std::slice::from_ref(&pc))]), [three("ff pc", "ff pc", "FP"), three("ff 1", "ff one", "F1")]);
-        // typed without the team's name: his name alone, as before
+        assert!(pc.named && !pc.with_team);
+        // the whole callsign says the team once, and it is shown by its own name
+        assert_eq!((pc.text(), pc.shown()), ("ff pc".to_string(), "ff pc".to_string()));
+        assert_eq!(called(&[pc.clone(), Callsign::next_in("ff", std::slice::from_ref(&pc))]), [three("pc", "pc", "P"), three("ff 1", "ff one", "F1")]);
+        // typed with the team's name or without: the same callsign, shown the same
         let removals = Callsign::given("warehouse", "removals").unwrap();
-        assert!(!removals.with_team);
-        assert_eq!(called(std::slice::from_ref(&removals)), [three("removals", "removals", "R")]);
-        // typed with it: whole
         let whole = Callsign::given("warehouse", "warehouse removals").unwrap();
-        assert!(whole.with_team && whole == removals);
-        assert_eq!(called(std::slice::from_ref(&whole)), [three("warehouse removals", "warehouse removals", "WR")]);
-        assert_eq!(Callsign::given("companies airband", "companies airband login fix").map(|c| c.with_team), Ok(true));
+        assert!(whole == removals && !whole.with_team);
+        assert_eq!(called(std::slice::from_ref(&whole)), [three("removals", "removals", "R")]);
         // a number typed with the team's name is a number, and a tool's title is shortened as before
-        assert_eq!(Callsign::given("shop", "shop 4").map(|c| (c.named, c.with_team)), Ok((false, false)));
+        assert_eq!(Callsign::given("shop", "shop 4").map(|c| c.named), Ok(false));
         let titled = Callsign::titled("companies airband", "/c/companies/airband", "companies airband airband").unwrap();
-        assert!(!titled.with_team);
         assert_eq!(called(&[titled])[0].0, "airband");
-        // kept apart by the roster's memory: the same callsign shown short and shown whole are not one roster
-        let names = Names::new(std::slice::from_ref(&whole));
-        assert!(!names.of_these(std::slice::from_ref(&removals)) && names.of_these(std::slice::from_ref(&whole)));
-        // it goes with the name to another team
-        assert!(pc.moved_to("gg", &[]).is_some_and(|c| c.with_team && c.shown() == "gg pc"));
-        // on the wire: left out while false, and a record from before it is a name of its own, shown short
+        // one a computer or a record still marks as typed with its team's name is shown the same way
+        let marked: Callsign = serde_json::from_str(r#"{"project":"ff","number":"pc","named":true,"with_team":true}"#).unwrap();
+        assert_eq!(called(&[marked]), [three("pc", "pc", "P")]);
         assert!(!serde_json::to_string(&removals).unwrap().contains("with_team"));
-        assert!(serde_json::to_string(&pc).unwrap().contains(r#""with_team":true"#));
-        let old: Callsign = serde_json::from_str(r#"{"project":"ff","number":"pc","named":true}"#).unwrap();
-        assert!(!old.with_team);
-        assert_eq!(called(&[old]), [three("pc", "pc", "P")]);
     }
 
     #[test]

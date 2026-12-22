@@ -206,8 +206,8 @@ pub(super) struct Given {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) title: Option<String>,
     pub(super) at: u64,
-    /// He typed it with its team's name in front ([`Callsign::with_team`]). Left out while false; a record
-    /// from before it has none and is shown as before.
+    /// No longer set or read ([`Callsign::with_team`]): it said he typed the name with its team's name in
+    /// front. Left out while false; a record that has it is still read.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) with_team: bool,
 }
@@ -606,8 +606,8 @@ mod tests {
         assert_eq!((now.text(), now.named), ("shop refunds".to_string(), true));
         assert_eq!(inner.find("a").unwrap().callsign, now);
         assert_ne!(inner.roster_rev(&Default::default()), roster, "every radio is sent the new name");
-        // typed with the team's name in front: shown and said as he typed it
-        assert_eq!(inner.called(inner.find("a").unwrap()).said, "shop refunds");
+        // typed with the team's name in front: shown and said by its own name all the same
+        assert_eq!(inner.called(inner.find("a").unwrap()).said, "refunds");
         // what he says reaches it by the new name; the old one is free, and nobody answers to it
         let live = inner.callsigns();
         let to = |said: &str| airband_core::routing::parse_utterance(said, &live).to.into_iter().map(|i| live[i].text()).collect::<Vec<_>>();
@@ -619,32 +619,27 @@ mod tests {
         assert!(inner.find("a").unwrap().callsign.numbered() && !inner.given.contains_key(&AgentId::new("a")));
     }
 
-    /// He named an agent in team ff "ff pc" and saw "pc", badge P, everywhere.
+    /// A name he gives is shown by its own part, typed with its team's name in front or without, and again when
+    /// the agent comes back.
     #[test]
-    fn a_name_he_gives_is_shown_the_way_he_gave_it_and_again_when_it_comes_back() {
+    fn a_name_he_gives_is_shown_by_its_own_part_and_again_when_it_comes_back() {
         let mut inner = Inner::default();
         let ff = |id: &str| Agent { cwd: Some("/x/ff".into()), ..crate::adapters::agent_with(id, "test") };
         inner.check_in(&ff("a")).unwrap();
         inner.check_in(&ff("b")).unwrap();
         let now = inner.rename_agent("a", "FF PC").unwrap();
-        assert!(now.with_team);
         let called = |inner: &Inner, id: &str| inner.called(inner.find(id).unwrap());
-        assert_eq!((now.text(), called(&inner, "a").shown, called(&inner, "a").badge), ("ff pc".to_string(), "ff pc".to_string(), "FP".to_string()));
+        assert_eq!((now.text(), called(&inner, "a").shown, called(&inner, "a").badge), ("ff pc".to_string(), "pc".to_string(), "P".to_string()));
         let live = inner.callsigns();
         let to = |said: &str| airband_core::routing::parse_utterance(said, &live).to.into_iter().map(|i| live[i].text()).collect::<Vec<_>>();
         assert_eq!((to("@ffpc go"), to("@pc go")), (vec!["ff pc".to_string()], vec!["ff pc".to_string()]));
-        // without the team's name: by his name alone
-        inner.rename_agent("b", "removals").unwrap();
-        assert_eq!((called(&inner, "b").shown, called(&inner, "b").badge), ("removals".to_string(), "R".to_string()));
-        // the same name typed again with the team's in front: whole now, though the callsign reads the same
         inner.rename_agent("b", "ff removals").unwrap();
-        assert_eq!(called(&inner, "b").shown, "ff removals");
-        // it comes back called as he gave it
-        assert!(inner.given.get(&AgentId::new("a")).is_some_and(|g| g.with_team));
+        assert_eq!((called(&inner, "b").shown, called(&inner, "b").badge), ("removals".to_string(), "R".to_string()));
+        // it comes back called the same
         inner.remove("a");
         inner.check_in(&ff("a")).unwrap();
-        assert_eq!(called(&inner, "a").shown, "ff pc");
-        // a record kept from before is shown as before: nothing is guessed
+        assert_eq!(called(&inner, "a").shown, "pc");
+        // a record kept from before reads as it did
         let old: Given = serde_json::from_str(r#"{"name":"pc","at":1}"#).unwrap();
         assert!(!old.with_team);
         assert!(!serde_json::to_string(&Given { with_team: false, ..old }).unwrap().contains("with_team"));
