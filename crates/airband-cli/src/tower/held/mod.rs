@@ -160,7 +160,7 @@ async fn told_under(app: &Arc<App>, id: &str, text: &str, receipt: &str) -> Resu
     let missing = app.read().find(id)
         .filter(|s| s.scheduled_recovery && s.scheduled.is_some() && s.agent.harness == crate::adapters::tools::claude_code::HARNESS)
         .and_then(|s| s.holder_pid).map(|pid| crate::hold::missing_resume(id, pid))
-        .filter(|file| std::fs::read(file).is_ok_and(|v| v == b"missing"));
+        .filter(|file| airband_io::files::read_bytes(file).is_ok_and(|v| v.as_deref() == Some(b"missing".as_slice())));
     if let Some(file) = &missing {
         if !can_reopen(app, &kept).await {
             return Err("Cannot confirm that the previous scheduled session ended.".into());
@@ -656,7 +656,7 @@ async fn close_for_restart(app: &Arc<App>, kept: &Kept) -> Result<(), String> {
         let inner = app.read();
         inner.find(id).is_some_and(|s| stops(&inner, s, &Holding::of(&app.cfg())).is_ok())
     };
-    if can_stop { let _ = tell_holder(kept, crate::hold::Tell::Stop).await; }
+    if can_stop { tell_holder(kept, crate::hold::Tell::Stop).await.ok(); }
     if let Err(why) = close_holder(kept).await {
         let gone = app.read().find(id).is_some_and(|s| s.agent.pid.or(s.holder_pid).is_some()
             && !s.agent.pid.into_iter().chain(s.holder_pid).any(|pid| app.procs.alive(pid)));

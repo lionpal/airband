@@ -197,7 +197,7 @@ pub(in crate::tower) async fn keep_loop(app: Arc<App>) {
     let mut changes = app.peers.watch();
     loop {
         let tower = app.clone();
-        let _ = tokio::task::spawn_blocking(move || save(&tower)).await;
+        tokio::task::spawn_blocking(move || save(&tower)).await.ok();
         if changes.changed().await.is_err() {
             return;
         }
@@ -219,7 +219,7 @@ pub(super) fn save(app: &App) -> bool {
 }
 
 pub(in crate::tower) fn write(app: &App) {
-    if !save(app) { log("could not save peer tasks".to_string()); }
+    if !save(app) { log("could not save peer tasks"); }
 }
 
 /// What a tower kept as it stopped, in the database of the tower started in its place.

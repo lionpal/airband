@@ -47,6 +47,9 @@ use std::time::Duration;
 
 /// Conversations a tool started inside another conversation.
 type Children = fn(&[String]) -> Vec<String>;
+/// The option a launcher takes to carry a chat on under another sign-in, given its name, its command and the
+/// session.
+pub(crate) type AccountResume = fn(&str, &[String], &str) -> Option<&'static str>;
 
 /// Finds the command a line of his calls, with the commands the agent listed when it has listed them.
 pub(crate) type Commands = fn(&Agent, Option<&[airband_core::commands::Listed]>) -> Option<commands::Found>;
@@ -86,7 +89,7 @@ pub(crate) struct Harness {
     /// For a tool held through the Agent Client Protocol that reads some of it in a way of its own.
     pub(crate) acp: Option<&'static Acp>,
     /// A launcher that accepts an explicit account change on a resumed print turn.
-    pub(crate) account_resume: Option<fn(&str, &[String], &str) -> Option<&'static str>>,
+    pub(crate) account_resume: Option<AccountResume>,
     /// What one of its sessions runs with (model, effort, permission mode), as its own typed records say: what a
     /// take-over carries it on with. Blocks: it may read the tool's files or ask its server.
     pub(crate) ran: Option<fn(&Agent) -> Ran>,

@@ -226,7 +226,7 @@ pub(super) async fn spawn_with(app: &Arc<App>, procs: Arc<dyn edges::procs::Proc
     }
     let id = short_id(&kept.id);
     log(format!("agent {id}: starting its holder"));
-    start_process(move || procs.start_apart(holder), &id).await?;
+    start_process(move || procs.start_apart(holder), id).await?;
     log(format!("agent {id}: holder started, waiting for check-in"));
     let called = program.first().cloned().unwrap_or_default();
     // Allow the Windows ACP opening window plus time to start the holder.

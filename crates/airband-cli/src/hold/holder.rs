@@ -124,7 +124,7 @@ fn lines(held: &Held, line: &str, stop: Option<&str>, settings: &LinesSettings) 
             Ok(Msg::Out(out)) => {
                 if held.harness == crate::adapters::tools::claude_code::HARNESS && crate::adapters::tools::claude_code::missing_target(&out, &held.id) {
                     // Keep only the classification. Never write provider output or credentials.
-                    std::fs::write(super::missing_resume(&held.id, std::process::id()), b"missing").ok();
+                    airband_io::files::write_private(&super::missing_resume(&held.id, std::process::id()), b"missing").ok();
                 }
                 read_out(held, settings, &out, &mut asked);
             }

@@ -38,11 +38,11 @@ type Coming = Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<airband
 
 /// Keep saved logins usable and the launcher list current without fetching allowances.
 pub(super) async fn maintain(app: Arc<App>) {
-    let _ = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let local = crate::adapters::read_accounts(true);
         *crate::lock::held(&app.accounts.known) = local.accounts.into_iter().map(|a| a.harness).collect();
         crate::adapters::logins::keep_saved();
-    }).await;
+    }).await.ok();
 }
 
 /// Record each account as it answers, even while others of the same tool are outstanding.

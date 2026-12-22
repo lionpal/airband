@@ -364,7 +364,7 @@ fn keep_saved_in(here: &Here) -> Res<()> {
         if live != Live::Unknown {
             for email in due {
                 if !matches!(&live, Live::Known(current) if current == email) {
-                    let _ = saved_token(here, email, true);
+                    saved_token(here, email, true).ok();
                 }
             }
         }
@@ -373,7 +373,7 @@ fn keep_saved_in(here: &Here) -> Res<()> {
 }
 
 pub(super) fn keep_saved(tool: &str, o: Service) {
-    let _ = keep_saved_in(&Here::this_computer(tool, o));
+    keep_saved_in(&Here::this_computer(tool, o)).ok();
 }
 
 fn list_reporting(here: &Here, done: &(dyn Fn(&Account) + Sync)) -> (Vec<Account>, Option<String>) {
