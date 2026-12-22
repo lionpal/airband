@@ -99,8 +99,11 @@ async fn a_task_the_other_computer_lost_is_told_to_the_agent_that_asked() {
     let t = t2.ask().await;
     // started again with nothing kept, as a tower from before this kept nothing
     t2.restart_pc(false);
-    let back = t2.told_a1("no longer has this task").await;
-    assert!(back.contains(&t2.names.1) && back.contains("Ask again"), "{back}");
+    // the loss is put in the log for the agent that asked, and gives it no turn of its own
+    until(|| t2.mac.read().log.iter().any(|e| e.agent.as_deref() == Some("a1") && e.kind == Some(Kind::Fyi) && e.full.contains("did not confirm completion"))).await;
+    assert!(crate::lock::held(&t2.mac_got.0).is_empty());
     let view = outbound::view(&t2.mac, &t.id, 0).await.unwrap();
     assert_eq!(view.state, TaskState::Failed);
+    let reply = view.reply.unwrap_or_default();
+    assert!(reply.contains("no longer has this task") && reply.contains(&t2.names.1), "{reply}");
 }
