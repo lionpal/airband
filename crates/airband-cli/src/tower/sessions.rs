@@ -19,6 +19,9 @@ pub(super) struct Session {
     /// Available before the native tool's first check-in. It may be a different process.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) holder_pid: Option<u32>,
+    /// When we first saw this native PID. Windows can reuse it after exit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) native_seen: Option<u64>,
     /// The next scheduled delivery should check the previous run's work.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) scheduled_recovery: bool,
@@ -179,10 +182,23 @@ impl From<Queued> for (String, String) {
 }
 
 impl Session {
+    pub(super) fn observed_pid(&self) -> u64 {
+        if self.agent.pid.is_none() { return 0 }
+        // Older saved sessions have no timestamp for the PID itself.
+        self.native_seen.unwrap_or(if self.hooked { self.active_at } else { 0 })
+    }
+
+    /// Missing identity is inconclusive. The caller also checks the holder socket.
+    pub(super) fn processes_gone(&self, app: &App) -> bool {
+        self.agent.pid.or(self.holder_pid).is_some()
+            && !self.agent.pid.is_some_and(|pid| app.procs.alive_since(pid, self.observed_pid()))
+            && !self.holder_pid.is_some_and(|pid| app.procs.alive(pid))
+    }
+
     /// One just met: nothing heard, nothing queued, nothing known of what it is doing.
     pub(super) fn new(agent: Agent, callsign: Callsign, team: TeamId) -> Session {
         let numbered_at = callsign.numbered().then(now_ms);
-        Session { numbered_at, agent, callsign, team, waiting: false, interrupting: false, holder_missing: false, holder_pid: None, scheduled_recovery: false, scheduled: None, turn_ends: 0, can_interrupt: false, recorded: None, last_heard: None, pictures: Vec::new(), sending: Default::default(), subagents: 0, doing: None, commentary: None, model: None, effort: None, moved: None, reports: 0, told_upto: 0, queue: Vec::new(), listed: false, hooked: false, turn: None, tool_commands: None, tool_commands_rev: Count::default(), tasks: Vec::new(), helpers: 0, active_at: 0, helper_at: 0, calling: false, settings_rev: Count::default(), archived: false, at_keyboard: None, handed_at: 0, look_at_screen: 0 }
+        Session { numbered_at, native_seen: agent.pid.map(|_| now_ms()), agent, callsign, team, waiting: false, interrupting: false, holder_missing: false, holder_pid: None, scheduled_recovery: false, scheduled: None, turn_ends: 0, can_interrupt: false, recorded: None, last_heard: None, pictures: Vec::new(), sending: Default::default(), subagents: 0, doing: None, commentary: None, model: None, effort: None, moved: None, reports: 0, told_upto: 0, queue: Vec::new(), listed: false, hooked: false, turn: None, tool_commands: None, tool_commands_rev: Count::default(), tasks: Vec::new(), helpers: 0, active_at: 0, helper_at: 0, calling: false, settings_rev: Count::default(), archived: false, at_keyboard: None, handed_at: 0, look_at_screen: 0 }
     }
     /// It is in the room he was looking at, or he was in none.
     pub(super) fn in_room(&self, room: Option<&str>) -> bool {
@@ -392,6 +408,7 @@ impl Inner {
         }
         if agent.pid.is_some() {
             if s.agent.pid != agent.pid {
+                s.native_seen = Some(now_ms());
                 s.holder_missing = false;
                 s.interrupting = false;
             }

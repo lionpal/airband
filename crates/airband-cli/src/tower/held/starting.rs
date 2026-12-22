@@ -271,7 +271,7 @@ pub(super) async fn reopen(app: &Arc<App>, kept: &Kept, fresh: bool) -> Result<(
     let history = fresh.then(|| recorded::Recorded::read(&inner, &kept.id).whole());
     if let Some(s) = inner.session(&kept.id) {
         if let Some(history) = history { s.recorded = Some(history); }
-        if s.agent.pid.is_some_and(|pid| !app.procs.alive(pid)) { s.agent.pid = None; }
+        if s.agent.pid.is_some_and(|pid| !app.procs.alive_since(pid, s.observed_pid())) { s.agent.pid = None; }
         s.holder_pid = started.pid;
         s.holder_missing = false;
         s.settings_rev.next();

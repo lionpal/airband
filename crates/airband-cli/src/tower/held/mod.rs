@@ -198,8 +198,7 @@ async fn can_reopen(app: &Arc<App>, kept: &Kept) -> bool {
     inner.held.contains(kept) && !inner.restarting.contains(&kept.id)
         && inner.find(&kept.id).is_some_and(|s| {
             !s.interrupting && s.agent.deliver == Some(Deliver::Held)
-                && s.agent.pid.or(s.holder_pid).is_some()
-                && !s.agent.pid.into_iter().chain(s.holder_pid).any(|pid| app.procs.alive(pid))
+                && s.processes_gone(app)
         })
 }
 
@@ -236,21 +235,22 @@ async fn refresh_login(app: &Arc<App>, kept: &Kept, after_limit: bool) -> Result
 pub(super) async fn check_holders(app: &Arc<App>) {
     let candidates: Vec<_> = app.read().sessions.iter()
         .filter(|s| !s.waiting && s.agent.deliver == Some(Deliver::Held))
-        .filter_map(|s| Some((s.agent.id.clone(), s.agent.pid.or(s.holder_pid)?, s.turn_ends, s.holder_missing))).collect();
-    for (id, pid, ends, missing) in candidates {
-        if !missing && app.procs.alive(pid) { continue; }
+        .filter_map(|s| Some((s.agent.id.clone(), s.agent.pid.or(s.holder_pid)?, s.observed_pid(), s.turn_ends, s.holder_missing))).collect();
+    for (id, pid, observed, ends, missing) in candidates {
+        if !missing && app.procs.alive_since(pid, observed) { continue; }
         let lock = app.reviving.one_at_a_time(&id);
         let Ok(_one) = lock.try_lock() else { continue };
         let gone = match edges::holder::reconnected(&id).await {
             Ok(_) => false,
-            Err(edges::holder::Unanswered::NotThere(_)) if !app.procs.alive(pid) && edges::holder::absent(&id).await => true,
+            Err(edges::holder::Unanswered::NotThere(_)) if !app.procs.alive_since(pid, observed) && edges::holder::absent(&id).await => true,
             Err(_) => continue,
         };
         if missing == gone { continue; }
         let mut inner = app.change();
         if let Some(s) = inner.session(&id)
             && !s.waiting && s.agent.deliver == Some(Deliver::Held)
-            && s.agent.pid.or(s.holder_pid) == Some(pid) && s.turn_ends == ends
+            && s.agent.pid.or(s.holder_pid) == Some(pid) && s.observed_pid() == observed && s.turn_ends == ends
+            && (!gone || s.processes_gone(app))
         {
             s.holder_missing = gone;
             if gone {
@@ -658,8 +658,7 @@ async fn close_for_restart(app: &Arc<App>, kept: &Kept) -> Result<(), String> {
     };
     if can_stop { tell_holder(kept, crate::hold::Tell::Stop).await.ok(); }
     if let Err(why) = close_holder(kept).await {
-        let gone = app.read().find(id).is_some_and(|s| s.agent.pid.or(s.holder_pid).is_some()
-            && !s.agent.pid.into_iter().chain(s.holder_pid).any(|pid| app.procs.alive(pid)));
+        let gone = app.read().find(id).is_some_and(|s| s.processes_gone(app));
         if !gone || !edges::holder::absent(id).await {
             return Err(why);
         }

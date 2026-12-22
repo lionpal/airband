@@ -9,6 +9,8 @@ use std::time::Duration;
 pub(in crate::tower) trait Procs: Sync {
     /// Whether a process with this id is running.
     fn alive(&self, pid: u32) -> bool;
+    /// Whether the process observed at this time can still own that PID.
+    fn alive_since(&self, pid: u32, _observed_ms: u64) -> bool { self.alive(pid) }
     /// Ask it to end, so it can finish what it must and pass the word on to its own.
     fn terminate(&self, pid: u32);
     /// Start a program in a session of its own, with nothing to read or write: whatever stops the tower and its
@@ -80,7 +82,27 @@ impl Run {
 /// This computer's own processes.
 pub(in crate::tower) struct SystemProcs;
 
+#[cfg(any(windows, test))]
+fn could_be_same_process(observed_ms: u64, created: Option<u64>) -> bool {
+    // Windows FILETIME counts tenths of a microsecond from 1601.
+    const UNIX_EPOCH: u64 = 116_444_736_000_000_000;
+    observed_ms == 0 || created.is_none_or(|t| t.saturating_sub(UNIX_EPOCH) / 10_000 <= observed_ms)
+}
+
+#[test]
+fn a_recycled_pid_cannot_prove_a_chat_is_alive() {
+    let created = Some(116_444_736_000_000_000 + 15_000_000);
+    assert!(!could_be_same_process(1499, created));
+    assert!(could_be_same_process(1500, created));
+    assert!(could_be_same_process(0, created));
+    assert!(could_be_same_process(1499, None));
+}
+
 impl Procs for SystemProcs {
+    #[cfg(windows)]
+    fn alive_since(&self, pid: u32, observed_ms: u64) -> bool {
+        self.alive(pid) && (observed_ms == 0 || could_be_same_process(observed_ms, crate::win::started(pid)))
+    }
     #[cfg(unix)]
     fn alive(&self, pid: u32) -> bool {
         // signal 0 only asks; "not permitted" still means it exists

@@ -42,8 +42,7 @@ pub(super) fn settle_missing(app: &App, seen: &mut HashSet<String>) {
             Some(s) => s.holder_missing && !s.interrupting && !s.calling && s.helpers == 0
                 && s.subagents == 0 && s.at_keyboard.is_none() && !inner.mail.sending(agent)
                 && !inner.permits.values().any(|p| p.agent_id == agent && p.decided.is_none())
-                && s.agent.pid.or(s.holder_pid).is_some()
-                && !s.agent.pid.into_iter().chain(s.holder_pid).any(|pid| app.procs.alive(pid)),
+                && s.processes_gone(app),
         };
     let mut missing = HashSet::new();
     for (id, agent) in candidates {

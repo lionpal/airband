@@ -32,8 +32,7 @@ fn protected(inner: &Inner, s: &Session) -> bool {
 
 pub(super) fn gone(app: &App, inner: &Inner, id: &str) -> bool {
     inner.find(id).is_some_and(|s| s.holder_missing && !protected(inner, s)
-        && s.agent.pid.or(s.holder_pid).is_some()
-        && !s.agent.pid.into_iter().chain(s.holder_pid).any(|pid| app.procs.alive(pid))
+        && s.processes_gone(app)
         && inner.state_at(s, &inner.open_ids(), now_ms()) == AgentState::Stalled)
 }
 
