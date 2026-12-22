@@ -957,7 +957,9 @@ The rules, all the receiving tower's:
   be recovered. The queue keeps no second copy of the message body.
 - **Hops.** 1 when an agent sends on its own or for him; one more than the message that started its turn when a
   peer's did. The tower knows that from its own deliveries. Past 3 nothing is sent (`hop_limit`).
-- **Limits per pair**: 20 messages a thread and 60 an hour (`paused`), counted by both towers.
+- **Messages per thread.** Each tower counts up to 20 messages per thread in each direction
+  (`paused` with `why: thread`). Local and remote messages have no hourly cap. An older tower can
+  still return `paused` with `why: hour` until it is updated.
 - **Off switch**: as above. Off on the asking computer, the task is `TASK_STATE_REJECTED` (`off`); off on the
   other, its channel is closed and the task is `TASK_STATE_REJECTED` (`unreachable`). A computer that was never
   introduced has no peers. The phone introduces each two computers that have it on once, and keeps which (names

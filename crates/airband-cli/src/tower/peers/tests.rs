@@ -960,18 +960,22 @@ async fn bypass_inheritance_comes_only_from_the_parents_recorded_mode() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn orchestrator_fans_out_parallel_named_workers_past_relay_cap_and_collects_all_answers() {
-    // 1. Rate limits comfortably admit a 60-worker swarm exchanging multiple rounds per hour.
+    // Fill both sides of the local route past the old shared limit before starting more workers.
     let mut swarm_limits = peer::Limits::default();
     for i in 0..60 {
-        for round in 0..3 {
-            assert_eq!(swarm_limits.admit(&format!("worker-{i:02}"), 1_000 + round), Ok(()));
+        for _ in 0..6 {
+            assert_eq!(swarm_limits.admit(&format!("worker-{i:02}")), Ok(()));
         }
     }
 
-    // 2. Local fan-out skips the relay FOLLOWING_MOST semaphore (even if every permit on HERE is held)
+    // Local fan-out skips the relay FOLLOWING_MOST semaphore (even if every permit on HERE is held)
     // and starts parallel named workers with inherited bypass.
     const WORKERS: usize = 3;
     let (app, _ways, folder) = tower_that_starts("peer-swarm-local");
+    app.peers.with(|st| {
+        st.limits_in.insert(outbound::HERE.into(), swarm_limits.clone());
+        st.limits_out.insert(outbound::HERE.into(), swarm_limits);
+    });
     let _exhausted = app.peers.with(|st| st.following(outbound::HERE)).acquire_many_owned(peer::FOLLOWING_MOST as u32).await.unwrap();
     let cwd = folder.display().to_string();
     agent(&app, "lead", &cwd);

@@ -251,7 +251,7 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
     if app.peers.look(|st| st.stopped.contains(&thread)) {
         return rejected(Refused::Stopped);
     }
-    if let Err(why) = app.peers.with(|st| st.limits_in.entry(pair.to_string()).or_default().admit(&thread, now_ms())) {
+    if let Err(why) = app.peers.with(|st| st.limits_in.entry(pair.to_string()).or_default().admit(&thread)) {
         return rejected(Refused::Paused { why });
     }
     let found = if from.start { find_start(&app.read(), &to) } else { find(&app.read(), &to) };

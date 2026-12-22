@@ -429,7 +429,7 @@ pub(in crate::tower) async fn send(app: &Arc<App>, mut ask: Send) -> TaskView {
         };
         return refused(no, &ask.to, Some(&toward));
     }
-    if let Err(why) = app.peers.with(|st| st.limits_out.entry(toward.pair()).or_default().admit(&thread, now_ms())) {
+    if let Err(why) = app.peers.with(|st| st.limits_out.entry(toward.pair()).or_default().admit(&thread)) {
         return refused(Refused::Paused { why }, &ask.to, Some(&toward));
     }
     let offered = match files::offer_all(app, &toward.pair(), &named).await {
