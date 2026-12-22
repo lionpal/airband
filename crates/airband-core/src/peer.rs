@@ -17,7 +17,7 @@
 //! agent's ([`hop_after`]); past [`HOP_MOST`] nothing is sent. Each pair has its limits ([`Limits`]).
 use crate::schema::Speaks;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 
 pub mod a2a;
 pub mod files;
@@ -37,15 +37,12 @@ pub const BINDING: &str = "https://airband.dev/a2a/binding/peer/1";
 pub const TEAMMATE: &str = "https://airband.dev/a2a/ext/teammate/v1";
 /// The most hops a message may be from an agent acting on its own or for him.
 pub const HOP_MOST: u8 = 3;
-/// The most messages one thread may carry between two computers before he is asked.
+/// The most messages one thread may carry in one direction between two computers.
 pub const THREAD_MOST: u32 = 20;
 /// The most tasks on one other computer a tower follows at once, each by a call held open through the relay
 /// until the task changes. Well under the calls a relay lets a channel have open at once, so a new message always
 /// has room to go.
 pub const FOLLOWING_MOST: usize = 8;
-/// The most messages one pair may carry in an hour.
-pub const HOUR_MOST: u32 = 300;
-const HOUR_MS: u64 = 3_600_000;
 
 /// The peer protocol, for a [`crate::schema::Schema`] field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -277,31 +274,24 @@ pub fn hop_allowed(hop: u8) -> bool {
 pub enum Paused {
     /// This thread has carried [`THREAD_MOST`].
     Thread,
-    /// The pair has carried [`HOUR_MOST`] in the last hour.
+    /// Older towers can still return this refusal or have it saved in a task.
     Hour,
 }
 
-/// One pair's limits: messages in the last hour, and per thread.
+/// Each thread has its own count, so a busy pair can still start new conversations.
 #[derive(Debug, Default, Clone)]
 pub struct Limits {
-    hour: VecDeque<u64>,
     threads: HashMap<String, u32>,
 }
 
 impl Limits {
-    /// One more message in `thread`, at `now_ms`, unless a limit is reached: then nothing is counted.
-    pub fn admit(&mut self, thread: &str, now_ms: u64) -> Result<(), Paused> {
-        while self.hour.front().is_some_and(|t| now_ms.saturating_sub(*t) >= HOUR_MS) {
-            self.hour.pop_front();
-        }
-        if self.threads.get(thread).copied().unwrap_or(0) >= THREAD_MOST {
+    /// Count one more message in `thread` unless it has reached its limit.
+    pub fn admit(&mut self, thread: &str) -> Result<(), Paused> {
+        let count = self.threads.entry(thread.to_string()).or_default();
+        if *count >= THREAD_MOST {
             return Err(Paused::Thread);
         }
-        if self.hour.len() >= HOUR_MOST as usize {
-            return Err(Paused::Hour);
-        }
-        self.hour.push_back(now_ms);
-        *self.threads.entry(thread.to_string()).or_default() += 1;
+        *count += 1;
         Ok(())
     }
 }
@@ -693,19 +683,25 @@ mod tests {
     }
 
     #[test]
-    fn a_pair_carries_twenty_in_a_thread_and_sixty_an_hour_and_counts_nothing_it_refuses() {
+    fn only_the_thread_that_reaches_its_limit_is_paused() {
         let mut l = Limits::default();
-        for _ in 0..THREAD_MOST {
-            l.admit("t1", 1_000).unwrap();
+        for n in 0..1_000 {
+            let thread = format!("t{n}");
+            for _ in 0..THREAD_MOST {
+                l.admit(&thread).unwrap();
+            }
+            assert_eq!(l.admit(&thread), Err(Paused::Thread));
         }
-        assert_eq!(l.admit("t1", 1_000), Err(Paused::Thread));
-        // another thread is its own
-        for n in 0..(HOUR_MOST - THREAD_MOST) {
-            l.admit(&format!("t{}", n + 2), 2_000).unwrap();
-        }
-        assert_eq!(l.admit("tx", 3_000), Err(Paused::Hour));
-        // an hour after the first ones, room again
-        assert!(l.admit("tx", 1_000 + HOUR_MS).is_ok());
+        assert_eq!(l.admit("t0"), Err(Paused::Thread));
+        assert_eq!(l.admit("new"), Ok(()));
+    }
+
+    #[test]
+    fn an_older_towers_hourly_refusal_still_round_trips() {
+        let saved = serde_json::json!({"refused": "paused", "why": "hour"});
+        let refusal: Refused = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(refusal, Refused::Paused { why: Paused::Hour });
+        assert_eq!(serde_json::to_value(refusal).unwrap(), saved);
     }
 
     #[test]
