@@ -59,6 +59,12 @@ struct RoundIcon: View {
     }
 }
 extension View {
+    /// What a small pop-up of the app's own holds: one flat raised colour over the whole of it, arrow and all,
+    /// the light ink, and dark whatever the phone is set to. A ground drawn behind the contents alone leaves the
+    /// system's glass showing around them.
+    func darkPopover() -> some View {
+        foregroundStyle(Palette.ink).preferredColorScheme(.dark).presentationBackground(Palette.raised)
+    }
     /// A page of the app's own: the dark ground, the light ink, and dark whatever the phone is set to.
     func darkPage() -> some View {
         background(Palette.ground.ignoresSafeArea()).foregroundStyle(Palette.ink).preferredColorScheme(.dark)

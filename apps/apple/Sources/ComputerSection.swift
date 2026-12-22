@@ -90,7 +90,7 @@ private struct NameRow: View {
                     pick(picture)
                     open = false
                 }
-                .presentationCompactAdaptation(.popover)
+                .presentationCompactAdaptation(.popover).darkPopover()
             }
             TextField(computer.name, text: $name)
                 // a Mac's form puts a field's label beside it: here the field is the whole row

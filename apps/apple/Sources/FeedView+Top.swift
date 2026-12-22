@@ -337,7 +337,7 @@ struct AwaySign: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(model.cannotReach) Try again.")
-            .presentationCompactAdaptation(.popover).darkPage()
+            .presentationCompactAdaptation(.popover).darkPopover()
         }
         // once every computer answers again, or none does and the banner says so, the sign and what it opened go
         .onChange(of: model.view.unreachable) { _, now in if case .someAway = now {} else { open = false } }
