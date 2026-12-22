@@ -41,7 +41,8 @@ your own terminal. The ones you already have running show up.
    - Mac or Linux: `curl -fsSL https://airband.dev/install.sh | sh`
    - Windows (PowerShell): `irm https://airband.dev/install.ps1 | iex`
 2. **Get the app** to talk from:
-   - **iPhone, iPad, or Mac:** [App Store](https://apps.apple.com/app/id6836560813)
+   - **iPhone or iPad:** [TestFlight](https://testflight.apple.com/join/YFYhGZ7r), which has the latest version
+   - **Mac:** [App Store](https://apps.apple.com/app/id6836560813)
    - **Windows:** `irm https://airband.dev/install-client.ps1 | iex` (Android coming soon)
 3. Scan the code your tower prints. Your running agents show up, and you can start new ones from the app.
 
