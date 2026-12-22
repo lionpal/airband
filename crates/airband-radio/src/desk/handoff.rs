@@ -66,9 +66,10 @@ impl Desk {
     /// `tool` as `account` ([`DeskChatStart::account`]), with `settings` (setting id → choice id, an empty one
     /// to pass nothing). With `note` the agent is first asked to save its work and write a handoff note, which
     /// the new session starts from beside what he said word for word; without, the new session is given the
-    /// conversation. Answered once its computer has taken the ask: what comes of it is said in the agent's
+    /// conversation. With `apart`, the new session of an agent kept in memory is not that agent: it has a name
+    /// of its own and the agent's file is left as it is. Answered once its computer has taken the ask: what comes of it is said in the agent's
     /// chat. Blocks: call it off the main thread.
-    pub fn hand_off(&self, agent: String, computer: Option<String>, tool: String, account: Option<String>, settings: HashMap<String, String>, note: bool) -> Result<(), RadioError> {
+    pub fn hand_off(&self, agent: String, computer: Option<String>, tool: String, account: Option<String>, settings: HashMap<String, String>, note: bool, apart: bool) -> Result<(), RadioError> {
         let (radio, to) = {
             let state = self.shared.state.lock().unwrap();
             let on = state.with_agent(&agent).ok_or_else(|| RadioError::gone("agent"))?;
@@ -76,6 +77,6 @@ impl Desk {
             (on.radio.clone(), to)
         };
         let settings = settings.into_iter().map(|(id, value)| (id, Some(value).filter(|v| !v.is_empty()))).collect();
-        radio.hand_off(&airband_core::radio::Handoff { agent, computer: to, tool: Some(tool).filter(|t| !t.is_empty()), account: account.filter(|a| !a.is_empty()), settings, note })
+        radio.hand_off(&airband_core::radio::Handoff { agent, computer: to, tool: Some(tool).filter(|t| !t.is_empty()), account: account.filter(|a| !a.is_empty()), settings, note, apart })
     }
 }

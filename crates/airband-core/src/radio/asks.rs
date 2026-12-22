@@ -258,6 +258,11 @@ pub struct Handoff {
     /// Ask the agent for a note first.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub note: bool,
+    /// For an agent defined in memory: the new session is not that agent. It carries the work on under a name
+    /// of its own, and the agent's file is left as it is. Added within `airband.radio/9`; a tower from before
+    /// 0.9.121 does not read it, and the new session is the agent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub apart: bool,
 }
 
 /// `POST takeover`: have the tower take over an agent he started in a terminal of his own. That terminal's

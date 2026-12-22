@@ -26,6 +26,8 @@ struct HandoffSheet: View {
     @State private var settingsLoading = false
     @State private var picks: [String: String] = [:]
     @State private var note = true
+    /// For an agent kept in memory: the new session becomes that agent. Unticked, it is an agent of its own.
+    @State private var becomes = true
     @State private var path: [String] = []
     @State private var sending = false
     @State private var wrong: String?
@@ -90,6 +92,19 @@ struct HandoffSheet: View {
                         }
                         .buttonStyle(.plain).disabled(!now.canNote).listRowBackground(Palette.card)
                         .accessibilityIdentifier("handoff-note").accessibilityAddTraits(asksNote ? .isSelected : [])
+                        if let name = now.definedAs {
+                            Button { becomes.toggle() } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: becomes ? "checkmark.square.fill" : "square").font(.system(size: 20))
+                                        .foregroundStyle(becomes ? Palette.read : Palette.quiet)
+                                    Text("The new session replaces \(name)").foregroundStyle(Palette.ink)
+                                    Spacer()
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).listRowBackground(Palette.card)
+                            .accessibilityIdentifier("handoff-becomes").accessibilityAddTraits(becomes ? .isSelected : [])
+                        }
                     } footer: {
                         Text(footer(now))
                     }
@@ -122,7 +137,7 @@ struct HandoffSheet: View {
                 ? "It saves its work, pushes its branch and writes a note. The new session gets everything you said, word for word, and the note."
                 : "It stops now. The new session gets the conversation.")
             : now.noNote
-        let file = now.definedAs.map { " \($0)\u{2019}s file is changed to run this way." } ?? ""
+        let file = now.definedAs.map { becomes ? " \($0)\u{2019}s file is changed to run this way." : " The new session is an agent of its own: \($0)\u{2019}s file is left as it is." } ?? ""
         return first + " Uncommitted work goes with it, and this session is archived once the new one runs." + file
     }
 
@@ -260,7 +275,7 @@ struct HandoffSheet: View {
         }
         let (id, to, asks) = (agent, computer == now.computer ? nil : computer, asksNote)
         let (harness, account) = (picked.tool, picked.account)
-        model.ask("It was not handed off.", { try self.model.desk.handOff(agent: id, computer: to, tool: harness, account: account, settings: chosen, note: asks) }) { _, failed in
+        model.ask("It was not handed off.", { try self.model.desk.handOff(agent: id, computer: to, tool: harness, account: account, settings: chosen, note: asks, apart: !becomes) }) { _, failed in
             sending = false
             if let failed { wrong = failed; return }
             dismiss()

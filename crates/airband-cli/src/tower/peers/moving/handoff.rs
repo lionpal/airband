@@ -3,7 +3,8 @@
 //! the old one's note, or from the conversation as the tower recorded it when it could write none. In order,
 //! so that a handoff that fails leaves the old session as it was: check it can begin; ask for the note; start
 //! the new session (on the other computer, with the work in its folder sent as a move sends it); and only then
-//! end the old one and put it away. An agent defined in memory runs in the new session from then on.
+//! end the old one and put it away. An agent defined in memory runs in the new session from then on, unless he
+//! asked for the new session to be apart from it: then it has a name of its own and the agent's file is left.
 use super::*;
 use airband_core::peer::moving::{Arrived, Arriving, Offered, at};
 use airband_core::radio::Handoff;
@@ -93,6 +94,8 @@ fn first_words(who: &Subject, from: Option<&str>, note: Option<&str>, said: &[St
 
 async fn hand_off(app: &Arc<App>, ask: Handoff, who: &Subject, there: Option<config::Peer>, tool: &str, to: &str) -> Result<(), String> {
     let id = who.id.as_str();
+    // the agent in memory the new session is to be: none when he asked for it to be apart
+    let becomes = who.defined.as_deref().filter(|_| !ask.apart);
     say(app, id, if ask.note { format!("Handing off to {to}: asked for a note first.") } else { format!("Handing off to {to}.") });
     let note = if ask.note {
         held::handoff::note_from(app, id, to).await
@@ -113,12 +116,13 @@ async fn hand_off(app: &Arc<App>, ask: Handoff, who: &Subject, there: Option<con
             let fresh = Fresh { cwd: who.cwd.clone(), tool: Some(tool.to_string()), account: ask.account.clone(), settings: ask.settings.clone(), conversation };
             let new = held::handoff::start_fresh(app, fresh).await?;
             held::handoff::put_away(app, id).await;
-            {
+            // apart from the agent in memory the old one was, it keeps the name it started with
+            if who.defined.is_none() || becomes.is_some() {
                 let mut inner = app.change();
                 inner.takes_name(&new, id);
                 inner.tell();
             }
-            defined(app, &new, who.defined.as_deref(), Some(tool), &ask.settings, None).await;
+            defined(app, &new, becomes, Some(tool), &ask.settings, None).await;
             if let Err(why) = held::handoff::begin(app, &new, &first_words(who, None, note.as_deref(), &said, work)).await {
                 say(app, &new, format!("It started, but could not be told to carry on ({}). Tell it to.", why.trim_end_matches('.')));
             }
@@ -144,7 +148,7 @@ async fn hand_off(app: &Arc<App>, ask: Handoff, who: &Subject, there: Option<con
                 st.away.insert(ticket.clone(), Away { pair: peer.pair(), agent: who.id.clone(), made: now_ms(), files: Vec::new(), bundle });
             });
             let conversation = conversation.map(|c| serde_json::to_value(c.newest(moving::CONVERSATION_MOST)).unwrap_or_default());
-            let arriving = Arriving { offered, said, tool: Some(tool.to_string()), account: ask.account.clone(), settings: ask.settings.clone(), note, conversation, defined: who.defined.clone() };
+            let arriving = Arriving { offered, said, tool: Some(tool.to_string()), account: ask.account.clone(), settings: ask.settings.clone(), note, conversation, defined: becomes.map(String::from) };
             let answer = here::call_on::<at::Handoff>(app, &peer, &arriving).await;
             app.peers.with(|st| st.away.remove(&ticket));
             let arrived = serde_json::from_value::<Arrived>(answer?).map_err(|_| format!("airband on {} answered in a way this computer can't read. Update airband on both.", peer.name))?;
