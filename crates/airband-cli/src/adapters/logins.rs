@@ -331,11 +331,19 @@ fn shape_of(tool: &str) -> Result<Shape, String> {
     shape(tool).ok_or_else(|| format!("{} does not say where it keeps its login, so airband cannot keep several.", called(tool).0))
 }
 
+pub(crate) fn keep_saved() {
+    for tool in tools() {
+        if let Some(o) = shape(&tool).and_then(|s| s.oauth) {
+            oauth::keep_saved(&tool, o);
+        }
+    }
+}
+
 /// Every saved login of a tool.
-pub(crate) fn list(tool: &str, names_only: bool) -> (Vec<Account>, Option<String>) {
+pub(crate) fn list(tool: &str, names_only: bool, done: &(dyn Fn(&Account) + Sync)) -> (Vec<Account>, Option<String>) {
     let Ok(shape) = shape_of(tool) else { return (Vec::new(), None) };
     if let Some(o) = shape.oauth {
-        return oauth::list(tool, o, names_only);
+        return oauth::list(tool, o, names_only, done);
     }
     // Another tool's item in the system's store is read only to say which of his saved logins is in use, and
     // only by a command he runs at the computer, with some saved. The tower never reads it: on a Mac, reading it
@@ -372,6 +380,9 @@ pub(crate) fn list(tool: &str, names_only: bool) -> (Vec<Account>, Option<String
             Err(why) => account.problem = Some(why.into()),
             _ => account.problem = Some("No usage windows were reported.".into()),
         }
+    }
+    for account in &accounts {
+        done(account);
     }
     let note = (accounts.is_empty() && held.is_some_and(|places| places.iter().any(Option::is_some)))
         .then(|| format!("{} is signed in to an account airband has not saved: airband accounts --tool {tool} save", called(tool).0));

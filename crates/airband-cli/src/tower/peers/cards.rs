@@ -98,7 +98,7 @@ pub(super) fn start_for(
                 return;
             }
             let opts = opts.unwrap_or_default();
-            match start(&app, &place, &framed.text(), &opts, caller_harness.as_deref()).await {
+            match start(&app, &task, &place, &framed.text(), &opts, caller_harness.as_deref()).await {
                 Ok(Some(agent)) => {
                     if let Some(wanted_name) = opts
                         .name
@@ -128,7 +128,7 @@ pub(super) fn start_for(
                     });
                     hand(
                         &app,
-                        Pending {
+                        Pending { sent_at: None,
                             agent,
                             words: framed,
                             line,
@@ -384,6 +384,7 @@ pub(super) fn build_new(
 /// message as its task (nothing).
 async fn start(
     app: &Arc<App>,
+    task: &str,
     place: &Place,
     framed: &str,
     opts: &StartOptions,
@@ -398,7 +399,9 @@ async fn start(
                 "a start request's settings could not be used: {why}"
             ))
         })?;
-        return held::start(app, &named, &place.folder, new, "", &line)
+        let id = held::new_id();
+        log(format!("task {}: assigned agent {}", short_id(task), short_id(&id)));
+        return held::start_as(app, id, &named, &place.folder, new, "", &line)
             .await
             .map(Some)
             .map_err(|why| log(format!("a start request's agent did not start: {why}")));

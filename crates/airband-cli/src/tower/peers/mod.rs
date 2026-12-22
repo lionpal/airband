@@ -25,7 +25,67 @@ pub(super) mod outbound;
 mod thread;
 mod queue;
 use queue::hand;
-pub(super) use queue::wake;
+pub(super) use queue::{accepted, awaiting, wake};
+
+/// A recipient can disappear while a task waits behind another turn. Confirm
+/// the same missing session twice. Never redirect by callsign or resend a
+/// message whose receipt may have been lost.
+pub(super) fn settle_missing(app: &App, seen: &mut HashSet<String>) {
+    let candidates = app.peers.look(|st| st.inbound.iter().filter_map(|(id, t)| {
+        if !matches!(t.state, TaskState::Submitted | TaskState::Working) { return None }
+        Some((id.clone(), t.agent.clone()?))
+    }).collect::<Vec<_>>());
+    let gone = |inner: &Inner, agent: &str| !inner.restarting.contains(agent)
+        && !held::being_taken_over(inner, agent)
+        && match inner.find(agent) {
+            None => inner.kept_held(agent).is_none(),
+            Some(s) => s.holder_missing && !s.interrupting && !s.calling && s.helpers == 0
+                && s.subagents == 0 && s.at_keyboard.is_none() && !inner.mail.sending(agent)
+                && !inner.permits.values().any(|p| p.agent_id == agent && p.decided.is_none())
+                && s.agent.pid.or(s.holder_pid).is_some()
+                && !s.agent.pid.into_iter().chain(s.holder_pid).any(|pid| app.procs.alive(pid)),
+        };
+    let mut missing = HashSet::new();
+    for (id, agent) in candidates {
+        if !gone(&app.read(), &agent) { continue }
+        if !seen.contains(&id) {
+            missing.insert(id);
+            continue;
+        }
+        let lock = app.reviving.one_at_a_time(&agent);
+        let Ok(_one) = lock.try_lock() else { continue };
+        if !gone(&app.read(), &agent) { continue }
+        app.peers.change_if(|st| {
+            if st.direct_turns.contains(&agent) { return false }
+            let rev = st.next_rev();
+            let Some(t) = st.inbound.get_mut(&id).filter(|t| t.agent.as_ref() == Some(&agent)
+                && matches!(t.state, TaskState::Submitted | TaskState::Working)) else { return false };
+            t.state = TaskState::Failed;
+            t.rev = rev;
+            t.note.waiting = None;
+            t.receipt = None;
+            st.waiting.retain(|p| p.task.as_ref() != Some(&id));
+            st.awaiting.retain(|_, p| p.task.as_ref() != Some(&id));
+            if st.turns.get(&agent).and_then(|v| v.task.as_ref()) == Some(&id) {
+                st.turns.remove(&agent);
+            }
+            st.remember_end(&id);
+            true
+        });
+    }
+    *seen = missing;
+}
+
+/// Snapshot before taking the tower lock. A receipt for another chat cannot clear this one.
+pub(super) fn unconfirmed_since(app: &App) -> std::collections::HashMap<String, u64> {
+    app.peers.look(|st| st.awaiting.values().filter_map(|p| Some((p.agent.clone(), p.sent_at?))).collect())
+}
+
+/// A scheduled wake must not take a turn that belongs to a peer.
+pub(super) fn has_turn_or_delivery(app: &App, id: &str) -> bool {
+    app.peers.look(|st| st.turns.contains_key(id) || st.direct_turns.contains(id)
+        || st.awaiting.values().chain(st.waiting.iter()).any(|p| p.agent == id))
+}
 pub(super) use outbound::{cancel, list, manage, send, sender, view};
 pub(super) use thread::thread;
 
@@ -117,6 +177,9 @@ impl Framed {
 /// What is waiting to be delivered to an agent the tower runs that is mid-turn.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Pending {
+    /// Dispatch time, excluding time waiting behind another turn.
+    #[serde(default)]
+    sent_at: Option<u64>,
     agent: String,
     words: Framed,
     line: String,
@@ -173,6 +236,7 @@ pub(super) struct State {
     /// Threads he stopped.
     stopped: HashSet<String>,
     waiting: Vec<Pending>,
+    awaiting: std::collections::BTreeMap<String, Pending>,
     /// Offers of agents here to his other computers, by ticket ([`moving`]).
     away: HashMap<String, moving::Away>,
     /// The agents whose work is being handed off now, by id: one handoff of each at a time (`moving::handoff`).
@@ -204,6 +268,11 @@ impl State {
         (task.agent.as_deref() == Some(agent) && task.state == TaskState::Working).then_some((id, task))
     }
 
+    fn remember_end(&mut self, id: &str) {
+        self.recent.push_back(kept::Finished::new(id, None));
+        if self.recent.len() > 128 { self.recent.pop_front(); }
+    }
+
     fn next_rev(&mut self) -> u64 {
         self.rev += 1;
         self.rev
@@ -226,13 +295,14 @@ impl State {
 /// The peers' state and its changes. Held only for short sections, never while the tower's own state is held.
 pub(super) struct Peers {
     state: Mutex<State>,
+    saved: Mutex<Option<String>>,
     sending: tasks::PerAgent<()>,
     changed: tokio::sync::watch::Sender<u64>,
 }
 
 impl Default for Peers {
     fn default() -> Peers {
-        Peers { state: Mutex::default(), sending: Default::default(), changed: tokio::sync::watch::channel(0).0 }
+        Peers { saved: Mutex::default(), state: Mutex::default(), sending: Default::default(), changed: tokio::sync::watch::channel(0).0 }
     }
 }
 
@@ -343,7 +413,7 @@ enum Handed {
 fn handed(app: &App, task: &str, how: Handed) {
     app.peers.with(|st| {
         let rev = st.next_rev();
-        let Some(t) = st.inbound.get_mut(task) else { return };
+        let Some(t) = st.inbound.get_mut(task).filter(|t| !t.state.ended()) else { return };
         t.rev = rev;
         match how {
             Handed::Has => {
@@ -366,6 +436,7 @@ fn handed(app: &App, task: &str, how: Handed) {
                 t.note.waiting = None;
                 let words = format!("Not delivered: {}.", why.trim_end_matches('.'));
                 t.reply = Some(a2a::Message { message_id: airband_core::encode::uuid_v4(), context_id: Some(t.thread.clone()), task_id: Some(task.to_string()), role: a2a::Role::Agent, parts: vec![a2a::Part::text(words)], metadata: None, extensions: Vec::new(), reference_task_ids: Vec::new() });
+                st.remember_end(task);
             }
         }
     });
@@ -375,28 +446,35 @@ fn handed(app: &App, task: &str, how: Handed) {
 /// away. Read from the tower's own records of those ids, never from words.
 fn settle_receipts(app: &App) {
     settle_replies(app);
-    let open: Vec<(String, String, String)> = app.peers.look(|st| st.inbound.iter().filter(|(_, t)| t.state == TaskState::Submitted).filter_map(|(id, t)| Some((id.clone(), t.receipt.clone()?, t.message.clone()))).collect());
+    let open: Vec<_> = app.peers.look(|st| st.inbound.iter().filter(|(_, t)| t.state == TaskState::Submitted).filter_map(|(id, t)| Some((id.clone(), t.receipt.clone()?, t.agent.clone()?))).collect());
     if open.is_empty() {
         return;
     }
-    let read: Vec<(String, Option<TaskState>, Option<Waiting>)> = {
+    let read: Vec<_> = {
         let inner = app.read();
-        open.into_iter()
-            .map(|(id, receipt, line)| match inner.handing(&receipt) {
-                Some(true) => (id, None, Some(Waiting::AtKeyboard)),
-                Some(false) => (id, None, None),
+        open.into_iter().map(|(id, receipt, agent)| {
+            let (state, waiting) = match inner.handing(&receipt) {
+                Some(true) => (None, Some(Waiting::AtKeyboard)),
+                Some(false) => (None, None),
                 None => {
-                    let away = inner.settled(&receipt).is_some_and(|s| s.is_err()) || inner.entry(&line).is_some_and(|e| e.held == Some(Held::TurnedAway));
-                    (id, Some(if away { TaskState::Rejected } else { TaskState::Working }), None)
+                    let state = match inner.peer_receipt(&receipt, &agent) {
+                        Some(Ok(())) => TaskState::Working,
+                        Some(Err(_)) => TaskState::Rejected,
+                        None => TaskState::Failed,
+                    };
+                    (Some(state), None)
                 }
-            })
-            .collect()
+            };
+            (id, receipt, agent, state, waiting)
+        }).collect()
     };
+    let mut consumed = Vec::new();
     app.peers.change_if(|st| {
         let mut changed = false;
-        for (id, state, waiting) in read {
+        for (id, receipt, agent, state, waiting) in read {
             let Some(t) = st.inbound.get(&id) else { continue };
-            if t.state != TaskState::Submitted || (state.is_none() && t.note.waiting == waiting) {
+            if t.agent.as_ref() != Some(&agent) || t.receipt.as_ref() != Some(&receipt)
+                || t.state != TaskState::Submitted || (state.is_none() && t.note.waiting == waiting) {
                 continue;
             }
             let rev = st.next_rev();
@@ -404,10 +482,12 @@ fn settle_receipts(app: &App) {
             changed = true;
             t.rev = rev;
             t.note.waiting = waiting;
+            if state.is_some() { consumed.push(receipt); t.receipt = None; }
             match state {
-                Some(TaskState::Rejected) => {
-                    t.state = TaskState::Rejected;
-                    t.note.refused = Some(Refused::TurnedAway);
+                Some(state @ (TaskState::Failed | TaskState::Rejected)) => {
+                    t.state = state;
+                    if state == TaskState::Rejected { t.note.refused = Some(Refused::TurnedAway); }
+                    st.remember_end(&id);
                 }
                 Some(state) => {
                     t.state = state;
@@ -422,6 +502,10 @@ fn settle_receipts(app: &App) {
         }
         changed
     });
+    if !consumed.is_empty() {
+        let mut inner = app.change();
+        for receipt in consumed { inner.unhand(&receipt); }
+    }
 }
 
 /// How an agent's turn ended, as its event said.
@@ -439,6 +523,7 @@ pub(super) fn turn_ended(app: &Arc<App>, agent: &str, end: TurnEnd) {
 
 fn complete_turn(app: &Arc<App>, agent: &str, end: TurnEnd) {
     settle_receipts(app);
+    queue::unconfirmed(app, agent, None, "the turn ended before receipt");
     let cfg = app.cfg();
     let station = config::station(&cfg);
     let current = app.peers.look(|st| st.answering(agent).map(|(id, t)| (id.clone(), t.pair.clone(), t.from.clone())));
@@ -509,13 +594,14 @@ fn complete_turn(app: &Arc<App>, agent: &str, end: TurnEnd) {
 /// delivered, a task from another computer is let go, and each agent here waiting on another computer's answer
 /// is told it is off. Looked at on every look at the settings; nothing to do once all is let go.
 pub(super) fn turned_off(app: &Arc<App>) {
-    let open = app.peers.look(|st| !st.waiting.is_empty() || !st.turns.is_empty() || st.inbound.values().any(|t| !t.state.ended()) || st.outbound.values().any(|t| !t.state.ended()));
+    let open = app.peers.look(|st| !st.awaiting.is_empty() || !st.waiting.is_empty() || !st.turns.is_empty() || st.inbound.values().any(|t| !t.state.ended()) || st.outbound.values().any(|t| !t.state.ended()));
     if !open {
         return;
     }
     let (dropped, asked) = app.peers.with(|st| {
         let dropped = st.waiting.len() + st.inbound.values().filter(|t| !t.state.ended()).count();
         st.waiting.clear();
+        st.awaiting.clear();
         st.turns.clear();
         st.direct_turns.clear();
         st.replies.clear();
@@ -618,46 +704,53 @@ pub(super) fn answering(app: &App, agent: &str) -> Option<PeerTurn> {
 /// The answers to agents' own messages whose tools have said by now whether they let them in: one let in starts
 /// that agent's turn as the peer's; one turned away starts nothing.
 fn settle_replies(app: &App) {
-    let open: Vec<String> = app.peers.look(|st| st.replies.keys().cloned().collect());
+    let open: Vec<_> = app.peers.look(|st| st.replies.iter().map(|(r, (agent, _))| (r.clone(), agent.clone())).collect());
     if open.is_empty() {
         return;
     }
     let settled: Vec<(String, bool)> = {
         let inner = app.read();
-        open.into_iter().filter(|r| inner.handing(r).is_none()).map(|r| {
-            let away = inner.settled(&r).is_some_and(|s| s.is_err());
-            (r, !away)
+        open.into_iter().filter(|(r, _)| inner.handing(r).is_none()).map(|(r, agent)| {
+            let accepted = matches!(inner.peer_receipt(&r, &agent), Some(Ok(())));
+            (r, accepted)
         }).collect()
     };
-    app.peers.change_if(|st| {
-        let mut changed = false;
-        for (receipt, let_in) in settled {
-            let Some((agent, turn)) = st.replies.remove(&receipt) else { continue };
-            changed = true;
-            if let_in {
+    if settled.is_empty() { return }
+    app.peers.with(|st| {
+        for (receipt, let_in) in &settled {
+            let Some((agent, turn)) = st.replies.remove(receipt) else { continue };
+            let pending = st.awaiting.remove(receipt);
+            if *let_in && !st.turns.contains_key(&agent) {
+                if let Some(p) = pending { queue::returned(st, &p); }
                 st.turns.insert(agent, turn);
             }
         }
-        changed
     });
+    let mut inner = app.change();
+    for (receipt, _) in settled { inner.unhand(&receipt); }
 }
 
 /// His radio's own words started a turn of this agent's: that turn is not a peer's.
 pub(super) fn his_turn(app: &App, agent: &str) {
+    queue::unconfirmed(app, agent, None, "a different turn began");
     let files = app.peers.with(|st| {
         st.turns.remove(agent);
         // A delayed receipt must not put an earlier request back in charge
         // of the user's turn. Leave requests still in the queue alone.
         let rev = st.next_rev();
         let mut files = Vec::new();
-        for t in st.inbound.values_mut().filter(|t| t.agent.as_deref() == Some(agent)) {
+        let mut ended = Vec::new();
+        st.replies.retain(|_, (id, _)| id != agent);
+        for (id, t) in st.inbound.iter_mut().filter(|(_, t)| t.agent.as_deref() == Some(agent)) {
             if t.state == TaskState::Working || (t.state == TaskState::Submitted && t.receipt.is_some()) {
                 t.state = TaskState::Failed;
                 t.rev = rev;
                 t.note.waiting = None;
+                ended.push(id.clone());
                 files.append(&mut t.answer_files);
             }
         }
+        for id in ended { st.remember_end(&id); }
         files
     });
     if !files.is_empty() { files::take_back(app, &files); }

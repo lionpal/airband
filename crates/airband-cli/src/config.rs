@@ -3,6 +3,17 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+/// Permission for one saved chat to continue on one sign-in. This stays on
+/// this computer. A shared project name or an agent message is not permission.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AccountResume {
+    pub(crate) launcher: String,
+    pub(crate) cwd: String,
+    pub(crate) account: String,
+    pub(crate) organization: String,
+}
+
 /// The settings. Their `Debug` shows what is plain and leaves every token, key and pairing secret out.
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Config {
@@ -72,6 +83,9 @@ pub(crate) struct Config {
     /// `launcher`.
     #[serde(default, serialize_with = "his_own", skip_serializing_if = "none_his_own")]
     pub(crate) launchers: BTreeMap<String, Launcher>,
+    /// Native session id to the sign-in the owner has approved for its resume.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) account_resumes: BTreeMap<String, AccountResume>,
     /// His usual launcher, when he has one: a new agent is started with it when it can start what he asked for
     /// (`launch::starter`). Set by his answer the first time he is asked which should start one, or by hand.
     #[serde(default, skip_serializing_if = "Option::is_none")]

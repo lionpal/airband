@@ -72,11 +72,11 @@ pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) ->
     let id = request.id.clone();
     let answered = match request.call {
         a2a::Call::SendMessage(sent) => {
-            let sent = sent_message(app, pair, sent.message).await;
+            let sent = durable(app, sent_message(app, pair, sent.message).await).await;
             checked_result(app, pair, sent).await.map(|t| Response::ok(id.clone(), &a2a::SendMessageResponse::Task(t)))
         }
         a2a::Call::GetTask(get) => checked_result(app, pair, task(app, pair, &get.id)).await.map(|t| Response::ok(id.clone(), &t)),
-        a2a::Call::CancelTask(c) => canceled(app, pair, &c.id).map(|t| Response::ok(id.clone(), &t)),
+        a2a::Call::CancelTask(c) => durable(app, canceled(app, pair, &c.id)).await.map(|t| Response::ok(id.clone(), &t)),
         a2a::Call::SubscribeToTask(s) => subscribed(app, pair, &s.id).await.map(|t| Response::ok(id.clone(), &a2a::StreamResponse::Task(t))),
     };
     let answer = answered.unwrap_or_else(|e| Response::failed(id, e));
@@ -88,13 +88,14 @@ fn cards(app: &App) -> peer::Cards {
     let cfg = app.cfg();
     let tower = app.store.tower_id(&crate::vault::machine_digest()).unwrap_or_default();
     let inner = app.read();
+    let open = inner.open_ids();
     let agents = inner.sessions.iter().map(|s| peer::Card {
         can_interrupt: Some(s.can_interrupt),
         family: Some(family(&inner, &s.agent.id)),
         agent: s.agent.id.clone(),
         callsign: s.callsign.text(),
         team: inner.team_name(&s.team).unwrap_or_default().to_string(),
-        working: !s.waiting,
+        working: inner.state_of(s, &open) == airband_core::radio::AgentState::Working,
         harness: (!s.agent.harness.is_empty()).then(|| s.agent.harness.clone()),
         model: s.model.clone().or_else(|| inner.kept_held(&s.agent.id).and_then(|k| k.model)),
     }.a2a(&tower)).collect();
@@ -204,7 +205,20 @@ pub(super) async fn allowed(app: &App, pair: &str, from: &Teammate, agent: Optio
     cards.iter().find(|c| c.agent == from.agent).is_some_and(|c| c.family == from.family && remote_allowed(app, &local, &peer.name, c.family.as_ref()))
 }
 
-/// `SendMessage`: answered at once with the task; it is delivered on a task of its own.
+/// Do not tell a caller its queue change is safe until the chat and the
+/// corresponding task have both reached storage. A retry keeps the same id.
+async fn durable(app: &Arc<App>, result: Result<a2a::Task, RpcError>) -> Result<a2a::Task, RpcError> {
+    let task = result?;
+    if matches!(task.status.state, TaskState::Submitted | TaskState::Canceled) {
+        let tower = app.clone();
+        if !tokio::task::spawn_blocking(move || kept::save(&tower)).await.unwrap_or(false) {
+            return Err(RpcError::new(ErrorCode::Internal, "could not save the peer queue"));
+        }
+    }
+    Ok(task)
+}
+
+/// SendMessage returns a submission. The recipient acknowledges separately.
 async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Result<a2a::Task, RpcError> {
     let Some(from) = message.said_by::<Teammate>(peer::TEAMMATE) else {
         return Err(RpcError::new(ErrorCode::InvalidParams, "a message between the user's computers says who sent it (the teammate extension)"));
@@ -213,8 +227,15 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
     let thread = message.context_id.clone().unwrap_or_else(airband_core::encode::uuid_v4);
     // the same message sent again is the same task
     let existing = |st: &State| st.inbound.iter().find(|(_, t)| t.pair == pair && t.message == message.message_id).map(|(id, _)| id.clone());
+    let retry = |id: &str| {
+        let same = app.peers.look(|st| st.inbound.get(id).is_some_and(|t|
+            t.from.agent == from.agent && t.from.to_id == from.to_id && t.from.to == from.to
+            && message.context_id.as_ref().is_none_or(|thread| t.thread == *thread)));
+        if !same { return Err(RpcError::new(ErrorCode::InvalidParams, "the message id is already in use")) }
+        task(app, pair, id)
+    };
     if let Some(id) = app.peers.look(existing) {
-        return task(app, pair, &id);
+        return retry(&id);
     }
     let id = airband_core::encode::uuid_v4();
     let words = message.words();
@@ -232,7 +253,7 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
         let note = Note { refused: Some(refused), hop: from.hop, ..Note::default() };
         let t = task_of(&id, &thread, TaskState::Rejected, None, &note);
         if let Some(previous) = record(None, TaskState::Rejected, note) {
-            return task(app, pair, &previous);
+            return retry(&previous);
         }
         Ok(t)
     };
@@ -277,7 +298,7 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
     let note = Note { hop: from.hop, agent: callsign, ..Note::default() };
     let t = task_of(&id, &thread, TaskState::Submitted, None, &note);
     if let Some(previous) = record(agent.clone(), TaskState::Submitted, note) {
-        return task(app, pair, &previous);
+        return retry(&previous);
     }
     log(format!("{}: a message from another computer, task {} ({} characters, hop {}{})", tag(pair), short_id(&id), words.chars().count(), from.hop, files::count(&attached)));
     let station = config::station(&app.cfg());
@@ -309,13 +330,13 @@ async fn sent_message(app: &Arc<App>, pair: &str, message: a2a::Message) -> Resu
     match (agent, start) {
         (Some(agent), _) if attached.is_empty() => {
             // Queue before acknowledging, in the same order the requests arrived.
-            hand(app, Pending { agent, words: framed, line: message.message_id, turn: Turn::of(&from, &thread), task: Some(id), reply_to_interrupt: false, reply_from: None });
+            hand(app, Pending { sent_at: None, agent, words: framed, line: message.message_id, turn: Turn::of(&from, &thread), task: Some(id), reply_to_interrupt: false, reply_from: None });
         }
         (Some(agent), _) => {
             app.tasks.now("a message from another computer", async move {
                 // the files it carried are here, each checked, before its words go: the agent is told where
                 let Some(framed) = with_files(&app2, &pair2, &id2, &attached, framed).await else { return };
-                hand(&app2, Pending { agent, words: framed, line: message.message_id.clone(), turn: Turn::of(&from, &thread), task: Some(id2.clone()), reply_to_interrupt: false, reply_from: None });
+                hand(&app2, Pending { sent_at: None, agent, words: framed, line: message.message_id.clone(), turn: Turn::of(&from, &thread), task: Some(id2.clone()), reply_to_interrupt: false, reply_from: None });
             });
         }
         (None, Some((place, team))) if attached.is_empty() => cards::start_for(app, &id, cards::Start { place, team }, &from, &thread, framed, message.message_id.clone()),
@@ -397,8 +418,9 @@ fn canceled(app: &App, pair: &str, id: &str) -> Result<a2a::Task, RpcError> {
         t.state = TaskState::Canceled;
         t.note.waiting = None;
         t.rev = rev;
-        let message = t.message.clone();
-        st.waiting.retain(|p| p.line != message);
+        st.waiting.retain(|p| p.task.as_deref() != Some(id));
+        st.awaiting.retain(|_, p| p.task.as_deref() != Some(id));
+        st.remember_end(id);
         Ok(st.inbound.get(id).and_then(|t| t.permit.clone()))
     })?;
     if let Some(permit) = permit {

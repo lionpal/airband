@@ -77,7 +77,7 @@ pub(super) async fn send(app: &Arc<App>, to: &Addressed, wordless: bool, re: Opt
             Some(how) => deliver(app, how, &t.agent.id, &content, &ids).await.map_err(|e| (NotReachable::Failed, e)),
             None => Err((NotReachable::NoWayIn, NO_WAY_IN.to_string())),
         };
-        {
+        if !queued.contains(&t.agent.id) && !matches!(&outcome, Ok(Took::Saying(_))) {
             let (message, uid, agent, called, how) = (message_id.to_string(), uid.to_string(), t.agent.id.clone(), t.callsign.text(), outcome.clone().map(|_| ()).map_err(|(_, e)| e));
             app.db(move |store| store.delivery(&message, Some(&uid), &agent, &called, &how)).await;
         }
@@ -175,20 +175,35 @@ pub(super) fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_i
     }
     let sent_names: Vec<String> = sent.iter().map(|s| inner.called(s).said).collect();
     let failed_names: Vec<String> = failed.iter().map(|(s, _)| inner.called(s).said).collect();
-    // what came of it, by ids: the one line that says whether it was delivered
-    log(match (sent.is_empty(), failed.is_empty()) {
-        (_, true) => format!("delivered to {}", ids_of(&sent)),
+    let waiting = |s: &&Session| queued.contains(&s.agent.id) || pending.contains(&s.agent.id);
+    let waiting_names: Vec<_> = sent.iter().filter(waiting).map(|s| inner.called(s).said).collect();
+    let delivered: Vec<_> = sent.iter().filter(|s| !waiting(s)).collect();
+    let delivered_ids = delivered.iter().map(|s| short_id(&s.agent.id)).collect::<Vec<_>>().join(", ");
+    let mut report = match (delivered.is_empty(), failed.is_empty()) {
+        (false, true) => format!("delivered to {delivered_ids}"),
         (true, false) => format!("not delivered: {}", missed_of(&failed)),
-        (false, false) => format!("delivered to {}; not delivered: {}", ids_of(&sent), missed_of(&failed)),
-    });
-    let reply = say(if on_choice.is_empty() { Say::SentTo { sent: &sent_names, failed: &failed_names }.said() } else { Say::HeldAtKeyboard { held: &on_choice, failed: &failed_names }.said() });
+        (false, false) => format!("delivered to {delivered_ids}; not delivered: {}", missed_of(&failed)),
+        (true, true) => String::new(),
+    };
+    if !waiting_names.is_empty() {
+        if !report.is_empty() { report.push_str(", "); }
+        report.push_str(&format!("{} queued or pending", waiting_names.len()));
+    }
+    log(report);
+    let reply = say(if !on_choice.is_empty() {
+        Say::HeldAtKeyboard { held: &on_choice, failed: &failed_names }.said()
+    } else if !waiting_names.is_empty() {
+        let mut message = format!("Waiting for {}.", waiting_names.join(", "));
+        if !failed_names.is_empty() { message.push_str(&format!(" Could not reach {}.", failed_names.join(", "))); }
+        message
+    } else { Say::SentTo { sent: &sent_names, failed: &failed_names }.said() });
     // the ones it did not reach, each with why: the radio keeps his words for them
     let undelivered = (!failed.is_empty()).then(|| Box::new(Undelivered::Missed { missed: failed.iter().map(|(s, why)| Missed { agent: s.agent.id.as_str().into(), why: *why }).collect() }));
     // it reached everyone it was for: the words only confirm that
     // the words he was asked "Who is that for?" about reached everyone: the radio lets go of them
     let settles = (failed.is_empty() && !sent.is_empty()).then(|| to.settles.clone()).flatten();
-    let effect = Some(Box::new(Effect::Sent { to: sent.iter().map(|s| s.agent.id.clone()).collect() }));
-    let reply = Reply { came: if failed.is_empty() && !sent_names.is_empty() && on_choice.is_empty() { airband_core::radio::Came::Done } else { airband_core::radio::Came::Told }, undelivered, pending: pending.into_iter().map(Into::into).collect(), settles, effect, ..reply };
+    let effect = (!delivered.is_empty()).then(|| Box::new(Effect::Sent { to: delivered.iter().map(|s| s.agent.id.clone()).collect() }));
+    let reply = Reply { came: if failed.is_empty() && !sent_names.is_empty() && waiting_names.is_empty() { airband_core::radio::Came::Done } else { airband_core::radio::Came::Told }, undelivered, pending: pending.into_iter().map(Into::into).collect(), settles, effect, ..reply };
     inner.due(said, radio, &reply);
     reply
 }

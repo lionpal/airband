@@ -19,6 +19,8 @@ pub(super) struct Inner {
     /// By the id each delivery of his words went out under, the chat lines it carried. The agent's own record
     /// names that id when it takes the words in: that, and nothing about the words, is how a line is marked read.
     pub(super) receipts: HashMap<String, Vec<String>>,
+    /// Waiting phone lines follow the original agent across holder and session replacement.
+    pub(super) mail: held::mail::Mail,
     /// A holder may take a message before the tower has finished recording its chat line.
     pub(super) early_reads: HashMap<String, u64>,
     /// Menus read off agents' screens and put to him as lines with their choices ([`super::loops::not_taken_in`]),

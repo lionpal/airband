@@ -700,13 +700,13 @@ async fn pending_deliveries_do_not_wake_their_own_subscriptions() {
     assert_eq!(task.status.state, TaskState::Submitted);
     assert!(start.elapsed() >= airband_core::HOLD);
     assert!(!changes.has_changed().unwrap());
-    app.change().unhand("r1");
+    app.change().came("r1", airband_core::agent::Came::Delivered);
     settle_receipts(&app);
     assert!(changes.has_changed().unwrap());
     changes.borrow_and_update();
     assert_eq!(inbound::task_for_test(&app, &pair(), "t1").status.state, TaskState::Working);
     assert!(!changes.has_changed().unwrap());
-    app.change().unhand("r2");
+    app.change().came("r2", airband_core::agent::Came::Delivered);
     settle_receipts(&app);
     assert!(changes.has_changed().unwrap());
     assert!(app.peers.look(|st| st.turns.contains_key("a2")));
@@ -723,7 +723,7 @@ async fn a_queued_phone_message_goes_before_peer_replies_when_a_turn_is_stopped(
         s.waiting = true;
         s.queue.push(crate::tower::Queued { line: "phone".into(), words: "please check".into() });
     }
-    let reply = Pending {
+    let reply = Pending { sent_at: None,
         agent: "a1".into(), words: Framed::new(String::new(), "reply".into(), String::new()), line: "peer".into(),
         turn: Turn::back(1, "thread"), task: None, reply_to_interrupt: false, reply_from: None,
     };
@@ -1322,6 +1322,156 @@ async fn a_late_or_withdrawn_interrupt_leaves_the_next_turn_alone() {
     assert!(!app.read().find("a1").unwrap().interrupting);
 }
 
+/// Stop between socket handoff and acknowledgement, without a real process.
+async fn unacknowledged(app: &Arc<App>) -> String {
+    held_agent(app);
+    app.change().session("a1").unwrap().waiting = false;
+    let task = sent_task(app, send("shop", 1, WORDS, "ours")).await;
+    app.peers.with(|st| {
+        let p = st.waiting.pop().unwrap();
+        assert_eq!(p.task.as_ref(), Some(&task.id));
+        st.awaiting.insert("receipt".into(), p);
+    });
+    task.id
+}
+
+#[tokio::test]
+async fn saved_queue_pending_reply_is_not_delivered_back_until_receipted() {
+    let (app, _) = tower("receipt-reply");
+    let id = unacknowledged(&app).await;
+    app.peers.with(|st| {
+        let mut p = st.awaiting.remove("receipt").unwrap();
+        p.task = None;
+        p.turn = Turn::back(1, "our-thread");
+        p.line = "peer-out".into();
+        st.outbound.insert("out".into(), Outbound {
+            send_now: false, pair: pair(), to: peer::Address::parse("windows/airband").unwrap(), to_id: None,
+            thread: "our-thread".into(), asker: "a1".into(), line: None, state: TaskState::Completed,
+            note: Note::default(), reply: None, reply_line: None, reply_from: None, told: false, waiters: 0,
+            back: false, answer_files: Vec::new(), files_failed: false, rev: 0,
+        });
+        st.inbound.remove(&id);
+        st.awaiting.insert("reply".into(), p);
+    });
+    accepted(&app, "a2", "reply");
+    assert!(!app.peers.look(|st| st.outbound["out"].back));
+    accepted(&app, "a1", "reply");
+    assert!(app.peers.look(|st| st.outbound["out"].back));
+    assert_eq!(answering(&app, "a1"), Some(PeerTurn::AfterReply));
+}
+
+#[tokio::test]
+async fn saved_queue_protects_waiting_chat_rows_until_consumed() {
+    let (app, got) = tower("receipt-prune");
+    held_agent(&app);
+    app.change().session("a1").unwrap().waiting = false;
+    let task = sent_task(&app, send("shop", 1, WORDS, "th")).await;
+    let line = app.peers.look(|st| st.inbound[&task.id].message.clone());
+    assert!(kept::save(&app));
+    app.store.put_messages(&[Entry { id: "much-later".into(), seq: 10000, full: "another".into(), ..Entry::default() }]);
+    app.store.prune();
+    assert_eq!(app.store.peer_body(&line).as_deref(), Some(WORDS));
+    app.change().session("a1").unwrap().waiting = true;
+    queue::drain(&app, "a1").await;
+    queue::drain(&app, "a1").await;
+    assert_eq!(crate::lock::held(&got.0).len(), 1);
+    assert!(kept::save(&app));
+    app.store.prune();
+    assert!(app.store.peer_body(&line).is_none());
+}
+
+#[tokio::test]
+async fn saved_queue_awaits_the_exact_recipient_across_restart_without_a_second_send() {
+    let (old, _) = tower("receipt-old");
+    let id = unacknowledged(&old).await;
+    let (app, got) = tower("receipt-new");
+    let agent = held_agent(&app);
+    let text = kept::carried_for_test(&old, &app);
+    assert!(!text.contains(WORDS));
+    kept::restore(&app);
+    queue::drain(&app, "a1").await;
+    assert!(crate::lock::held(&got.0).is_empty());
+    accepted(&app, "other", "receipt");
+    accepted(&app, "a1", "late");
+    assert!(answering(&app, "a1").is_none());
+    assert_eq!(inbound::task_for_test(&app, &pair(), &id).status.state, TaskState::Submitted);
+    crate::tower::intake::take(&app, airband_core::agent::AgentEvent::new(agent,
+        airband_core::agent::Event::Took { receipt: "receipt".into() })).unwrap();
+    assert_eq!(inbound::task_for_test(&app, &pair(), &id).status.state, TaskState::Working);
+    turn_ended(&app, "a1", TurnEnd::Said("verified result".into()));
+    accepted(&app, "a1", "receipt");
+    assert!(answering(&app, "a1").is_none());
+    turn_ended(&app, "a1", TurnEnd::Said("private".into()));
+    assert_eq!(inbound::task_for_test(&app, &pair(), &id).status.message.unwrap().words(), "verified result");
+}
+
+#[tokio::test]
+async fn saved_queue_a_missing_peer_receipt_warns_once_and_keeps_the_request() {
+    let (app, _) = tower("peer-receipt-warning");
+    let id = unacknowledged(&app).await;
+    let sent = now_ms();
+    app.peers.with(|st| st.awaiting.get_mut("receipt").unwrap().sent_at = Some(sent));
+    let (next, _) = tower("peer-receipt-warning-restored");
+    kept::carried_for_test(&app, &next);
+    kept::restore(&next);
+    held_agent(&next);
+    let count = || next.read().log.iter().filter(|e| e.notice && e.full.contains("has not confirmed a message")).count();
+    loops::warn_quiet(&next, sent + 299_999);
+    assert_eq!(count(), 0);
+    loops::warn_quiet(&next, sent + 300_000);
+    loops::warn_quiet(&next, sent + 301_000);
+    assert_eq!(count(), 1);
+    assert!(awaiting(&next, "a1", "receipt"));
+    accepted(&next, "a1", "receipt");
+    assert_eq!(inbound::task_for_test(&next, &pair(), &id).status.state, TaskState::Working);
+}
+
+#[tokio::test]
+async fn saved_queue_unconfirmed_stop_cannot_claim_a_later_answer() {
+    let (app, _) = tower("receipt-stop");
+    let id = unacknowledged(&app).await;
+    turn_ended(&app, "a1", TurnEnd::Stopped { failed: false });
+    accepted(&app, "a1", "receipt");
+    turn_ended(&app, "a1", TurnEnd::Said("unrelated".into()));
+    let (next, _) = tower("receipt-stopped");
+    kept::carried_for_test(&app, &next);
+    kept::restore(&next);
+    let task = inbound::task_for_test(&next, &pair(), &id);
+    assert_eq!(task.status.state, TaskState::Failed);
+    assert!(task.status.message.is_none());
+}
+
+#[tokio::test]
+async fn saved_queue_cancel_is_scoped_to_one_peer_task_and_rejects_late_receipts() {
+    let (app, _) = tower("receipt-cancel");
+    let id = unacknowledged(&app).await;
+    app.peers.with(|st| {
+        let mut other = st.awaiting["receipt"].clone();
+        other.task = Some("another".into());
+        st.waiting.push(other);
+    });
+    let cancel = a2a::Request::new("cancel", a2a::Call::CancelTask(a2a::TaskIdRequest { id: id.clone() }));
+    inbound::answer(&app, &pair(), &call(Method::Post, "/v1/peer/a2a", serde_json::to_value(cancel).unwrap())).await;
+    accepted(&app, "a1", "receipt");
+    assert!(answering(&app, "a1").is_none());
+    assert!(app.peers.look(|st| st.awaiting.is_empty() && st.waiting.len() == 1));
+    assert_eq!(inbound::task_for_test(&app, &pair(), &id).status.state, TaskState::Canceled);
+}
+
+#[tokio::test]
+async fn saved_queue_missing_socket_receipt_is_not_an_acknowledgement() {
+    let (app, _) = tower("receipt-vanished");
+    let id = unacknowledged(&app).await;
+    app.peers.with(|st| {
+        st.awaiting.clear();
+        st.inbound.get_mut(&id).unwrap().receipt = Some("missing".into());
+        st.replies.insert("missing-back".into(), ("a2".into(), Turn::back(1, "back")));
+    });
+    settle_receipts(&app);
+    assert_eq!(inbound::task_for_test(&app, &pair(), &id).status.state, TaskState::Failed);
+    assert!(app.peers.look(|st| st.turns.is_empty()));
+}
+
 fn held_agent(app: &App) -> Agent {
     agent(app, "a1", "/w/shop");
     let mut inner = app.change();
@@ -1329,6 +1479,65 @@ fn held_agent(app: &App) -> Agent {
     s.agent.deliver = Some(Deliver::Held);
     s.waiting = true;
     s.agent.clone()
+}
+
+#[tokio::test]
+async fn restored_failure_status_never_starts_a_turn_or_hides_a_real_reply() {
+    let (old, _) = tower("peer-old-failure");
+    held_agent(&old);
+    old.change().session("a1").unwrap().waiting = false;
+    let tail = "It did not get to it (TASK_STATE_FAILED).";
+    for (line, body) in [("peer-failure", ""), ("peer-reply", "actual reply")] {
+        old.change().record(Entry { id: line.into(), full: body.into(), ..Entry::default() });
+        hand(&old, Pending { sent_at: None, agent: "a1".into(), line: line.into(), task: None,
+            words: Framed::new(String::new(), body.into(), tail.into()),
+            turn: Turn::back(1, "thread"), reply_to_interrupt: false, reply_from: None });
+    }
+    let (app, _) = tower("peer-restored-failure");
+    held_agent(&app);
+    app.change().session("a1").unwrap().waiting = false;
+    kept::carried_for_test(&old, &app);
+    kept::restore(&app);
+    assert_eq!(app.peers.look(|st| st.waiting.iter().map(|p| p.line.clone()).collect::<Vec<_>>()), ["peer-reply"]);
+    assert!(app.read().log.iter().any(|e| e.full.contains("without confirmed results: 1")));
+}
+
+#[tokio::test]
+async fn a_missing_receiver_fails_only_its_queued_request_after_two_checks() {
+    let (app, ways) = tower("recipient-went-away");
+    held_agent(&app);
+    app.change().session("a1").unwrap().waiting = false;
+    let task = sent_task(&app, send("shop", 1, WORDS, "one")).await;
+    until(|| app.peers.look(|st| st.waiting.len() == 1)).await;
+    let mut seen = HashSet::new();
+    settle_missing(&app, &mut seen);
+    assert!(seen.is_empty());
+    app.change().remove("a1");
+    settle_missing(&app, &mut seen);
+    assert_eq!(inbound::task_for_test(&app, &pair(), &task.id).status.state, TaskState::Submitted);
+    settle_missing(&app, &mut seen);
+    assert_eq!(inbound::task_for_test(&app, &pair(), &task.id).status.state, TaskState::Failed);
+    assert!(app.peers.look(|st| st.waiting.is_empty()));
+    assert!(crate::lock::held(&ways.0).is_empty());
+}
+
+#[tokio::test]
+async fn a_delivery_failure_is_a_notice_once_and_never_a_turn_for_the_sender() {
+    let (app, ways) = tower("peer-no-bounce");
+    held_agent(&app);
+    app.peers.with(|st| st.outbound.insert("dropped".into(), Outbound {
+        send_now: false, pair: pair(), to: peer::Address::parse("windows/shop").unwrap(),
+        to_id: None, thread: "thread".into(), asker: "a1".into(), line: None,
+        state: TaskState::Failed, note: Note::default(), reply: None, reply_line: None,
+        reply_from: None, told: false, waiters: 0, back: false, answer_files: Vec::new(),
+        files_failed: false, rev: 0,
+    }));
+    outbound::finish(&app, "dropped").await;
+    outbound::finish(&app, "dropped").await;
+    assert!(app.peers.look(|st| st.outbound["dropped"].told && st.waiting.is_empty() && st.turns.is_empty()));
+    assert!(app.read().free_for_turn("a1"));
+    assert_eq!(app.read().log.iter().filter(|e| e.full.contains("did not confirm completion")).count(), 1);
+    assert!(crate::lock::held(&ways.0).is_empty());
 }
 
 #[tokio::test]
@@ -1404,7 +1613,7 @@ async fn a_missing_line_fails_closed_and_does_not_strand_a_waiting_reply() {
     until(|| old.peers.look(|st| st.waiting.len() == 1)).await;
     old.change().record(Entry { id: "back".into(), full: "the answer".into(), ..Entry::default() });
     let words = Framed::new("Reply from shop: ".into(), "the answer".into(), " (files)".into());
-    hand(&old, Pending { agent: "a1".into(), words, line: "back".into(), turn: Turn::back(1, "other"), task: None, reply_to_interrupt: false, reply_from: None });
+    hand(&old, Pending { sent_at: None, agent: "a1".into(), words, line: "back".into(), turn: Turn::back(1, "other"), task: None, reply_to_interrupt: false, reply_from: None });
     let (app, got) = tower("peer-queue-skip");
     held_agent(&app);
     let saved = kept::carried_for_test(&old, &app);
@@ -1461,4 +1670,43 @@ async fn an_unrelated_hook_cannot_answer_a_direct_prompt() {
     complete_turn(&app, "a1", TurnEnd::Said("the answer".into()));
     let done = inbound::task_for_test(&app, &pair(), &t.id);
     assert_eq!(done.status.message.unwrap().words(), "the answer");
+}
+
+#[tokio::test]
+async fn terminal_record_queue_writes_do_not_make_a_failed_turn_working() {
+    use airband_core::agent::{Agent, AgentEvent, Event, TurnEnded};
+    use crate::tower::{intake, loops};
+
+    let (app, _) = tower("peer-queued-after-limit");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/adapters/tools/claude_code/fixtures/turns/queued-after-limit.jsonl");
+    let meta = serde_json::Map::from_iter([("transcript".to_string(), Value::String(path.display().to_string()))]);
+    let target = Agent { cwd: Some("/w/airband".into()), meta, ..crate::adapters::agent_with("a2", "claude-code") };
+    let take = |event| intake::take(&app, AgentEvent::new(target.clone(), event)).unwrap();
+    take(Event::Checkin);
+    take(Event::Working);
+    app.change().session("a2").unwrap().active_at = 1;
+    loops::hear_records(&app).await;
+    let working = async || {
+        let listed = outbound::list_on(&app, None, Some("mac"), false).await;
+        listed.computers[0].agents.as_ref().unwrap().iter().find(|c| c.agent == "a2").unwrap().working
+    };
+    assert!(!working().await, "an enqueue is not a turn");
+    assert!(!app.read().free_for_turn("a2"), "listing idle does not release a reservation");
+    let mut seen = std::collections::HashMap::new();
+    loops::settle(&app, &mut seen).await;
+    loops::settle(&app, &mut seen).await;
+    assert!(app.read().free_for_turn("a2"));
+    assert!(app.read().log.iter().any(|e| e.account == Some(airband_core::failure::AccountProblem::UsageLimit)));
+    assert!(!working().await);
+    take(Event::Working);
+    assert!(working().await, "a real new turn counts immediately");
+    take(Event::Stopped { why: None, ended: Some(TurnEnded::Interrupted), failure: None, resets: None });
+    assert!(!working().await, "an intentional stop stays stopped");
+    {
+        let mut inner = app.change();
+        let s = inner.session("a2").unwrap();
+        s.helpers = 1;
+        s.helper_at = now_ms();
+    }
+    assert!(working().await, "a live background helper is still work");
 }

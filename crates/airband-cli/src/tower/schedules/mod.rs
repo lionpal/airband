@@ -17,6 +17,8 @@ use airband_core::schedule::{Listed, Run, RunState, Schedule, ScheduleState, Whe
 
 mod ask;
 mod fire;
+mod watch;
+pub(super) use watch::Watch;
 pub(super) use ask::{ask, asked};
 
 /// How often the tower looks for a schedule whose time has come, and at runs that have gone on too long.
@@ -250,6 +252,8 @@ async fn save_run(app: &Arc<App>, r: Run) {
 /// One look: each schedule whose time has come is run, and a run that has gone on past its time fails.
 pub(super) async fn tick(app: &Arc<App>) {
     load(app).await;
+    reconcile_runs(app).await;
+    watch::supervise(app).await;
     let now = now_secs();
     let due: Vec<(Schedule, u64)> = app.schedules.with(|k| {
         let ids: Vec<String> = k.schedules.keys().cloned().collect();
@@ -411,12 +415,64 @@ pub(super) async fn run_agent(app: &Arc<App>, file: &str, prompt: String, sender
     if !bus::may_deliver(app, &asked, bus::schedule_family(app, &s).as_ref()) {
         return Err("Only a worker and its direct parent can exchange requests.".into());
     }
+    reconcile_runs(app).await;
     if running(app, file) {
         return Err("its last run has not ended".into());
     }
     app.schedules.with(|k| k.pending.insert(s.id.clone(), (vec![asked], 0)));
     let now = now_secs();
     start_run(app, s, now, now).await.ok_or_else(|| "it could not be run".to_string())
+}
+
+/// A session can disappear while a run still owns its trigger. Release only
+/// that run. The next due turn uses the current binding and the normal launch
+/// lock. Never send the interrupted prompt again.
+async fn reconcile_runs(app: &Arc<App>) {
+    let candidates: Vec<_> = app.schedules.with(|k| k.open.values().filter_map(|r| {
+        let s = k.schedules.get(&r.schedule)?;
+        if r.state != RunState::Running || s.fresh || s.state != ScheduleState::On || s.agent_file.is_none() {
+            return None;
+        }
+        Some((r.id.clone(), r.agent.clone()?, s.agent.clone()?))
+    }).collect());
+    for (run, old, owner) in candidates {
+        let lock = app.reviving.one_at_a_time(&old);
+        let Ok(_one) = lock.try_lock() else { continue };
+        let eligible = |inner: &Inner| {
+            if inner.restarting.contains(&old) || held::being_taken_over(inner, &old) { return false; }
+            if old != owner {
+                // A handoff already chose the successor. A matching name alone
+                // cannot authorize a transfer or a second writer.
+                return inner.find(&old).is_none() && inner.kept_held(&old).is_none()
+                    && inner.find(&owner).is_some_and(|s| !s.archived);
+            }
+            watch::gone(app, inner, &old)
+        };
+        if !eligible(&app.read()) || !edges::holder::absent(&old).await { continue; }
+        if old == owner && peers::has_turn_or_delivery(app, &old) { continue; }
+        if !eligible(&app.read()) { continue; }
+        let removed = app.schedules.with(|k| {
+            let r = k.open.get(&run)?;
+            let s = k.schedules.get(&r.schedule)?;
+            if r.state != RunState::Running || r.agent.as_ref() != Some(&old)
+                || s.agent.as_ref() != Some(&owner) || s.fresh || s.state != ScheduleState::On { return None; }
+            k.next.remove(&r.schedule);
+            k.open.remove(&run)
+        });
+        let Some(interrupted) = removed else { continue };
+        if old == owner && !app.schedules.with(|k| k.open.values().any(|r|
+            r.state == RunState::Running && r.agent.as_ref() == Some(&old))) {
+            let mut inner = app.change();
+            if eligible(&inner) && let Some(s) = inner.session(&old) {
+                s.waiting = true;
+                s.holder_missing = false;
+                s.scheduled = None;
+                s.scheduled_recovery = true;
+                inner.tell();
+            }
+        }
+        finish_turn(app, interrupted, None, Some("The scheduled session ended without a result."), true);
+    }
 }
 
 /// Stopping a run to send another message is a skip. Keep the reason in
@@ -426,7 +482,24 @@ pub(super) fn turn_ended(app: &Arc<App>, agent: &str, said: Option<&str>, failed
         let id = k.open.values().find(|r| r.state == RunState::Running && r.agent.as_deref() == Some(agent))?.id.clone();
         k.open.remove(&id)
     });
-    let Some(mut run) = run else { return };
+    if let Some(run) = run {
+        finish_turn(app, run, said, failed_why, cancelled);
+    }
+}
+
+/// He ended the session explicitly and its holder is already gone. Older towers
+/// could leave more than one run assigned to that same holder. None can answer.
+pub(super) fn session_ended(app: &Arc<App>, agent: &str) {
+    let runs = app.schedules.with(|k| {
+        let ids: Vec<_> = k.open.values().filter(|r| r.state == RunState::Running && r.agent.as_deref() == Some(agent)).map(|r| r.id.clone()).collect();
+        ids.into_iter().filter_map(|id| k.open.remove(&id)).collect::<Vec<_>>()
+    });
+    for run in runs {
+        finish_turn(app, run, None, Some("The session was ended."), true);
+    }
+}
+
+fn finish_turn(app: &Arc<App>, mut run: Run, said: Option<&str>, failed_why: Option<&str>, cancelled: bool) {
     run.ended = Some(now_secs());
     run.said = said.map(|s| airband_core::prose::clip(s.trim(), SAID_KEPT)).filter(|s| !s.is_empty());
     match failed_why {

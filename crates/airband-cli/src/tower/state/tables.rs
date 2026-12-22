@@ -31,6 +31,8 @@ impl Team {
 pub(crate) struct Saved {
     pub(in crate::tower) sessions: Vec<Session>,
     #[serde(default)]
+    pub(in crate::tower) mail: held::mail::Mail,
+    #[serde(default)]
     pub(in crate::tower) teams: BTreeMap<TeamId, Team>,
     #[serde(default)]
     pub(in crate::tower) held: Vec<held::Kept>,
@@ -57,7 +59,7 @@ pub(crate) struct Saved {
 /// The tables kept from one run to the next, each under its own key in the database's state table, so one that
 /// cannot be read is set aside alone and a change to one writes only that one.
 #[cfg(test)]
-pub(in crate::tower) const KEPT: [&str; 12] = ["sessions", "teams", "held", "menus", "tools", "placed", "links", "archived", "hidden", "given", "team_choices", "elsewhere"];
+pub(in crate::tower) const KEPT: [&str; 13] = ["sessions", "queued_mail", "teams", "held", "menus", "tools", "placed", "links", "archived", "hidden", "given", "team_choices", "elsewhere"];
 
 /// What is to be written after a change to the state: the kept tables whose contents changed, and the messages
 /// that are new or changed. Made while the state is held, written by the saver after it is let go.
@@ -94,6 +96,7 @@ impl Inner {
     pub(in crate::tower) fn changes(&mut self) -> Batch {
         let tables = [
             ("sessions", serde_json::to_string(&self.sessions)),
+            ("queued_mail", serde_json::to_string(&self.mail)),
             ("teams", serde_json::to_string(&self.teams)),
             ("held", serde_json::to_string(&self.held)),
             ("menus", serde_json::to_string(&self.menus)),

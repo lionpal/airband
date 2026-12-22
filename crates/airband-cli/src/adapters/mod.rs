@@ -85,6 +85,8 @@ pub(crate) struct Harness {
     pub(crate) record: Option<&'static Record>,
     /// For a tool held through the Agent Client Protocol that reads some of it in a way of its own.
     pub(crate) acp: Option<&'static Acp>,
+    /// A launcher that accepts an explicit account change on a resumed print turn.
+    pub(crate) account_resume: Option<fn(&str, &[String], &str) -> Option<&'static str>>,
     /// What one of its sessions runs with (model, effort, permission mode), as its own typed records say: what a
     /// take-over carries it on with. Blocks: it may read the tool's files or ask its server.
     pub(crate) ran: Option<fn(&Agent) -> Ran>,
@@ -131,7 +133,7 @@ pub(crate) fn terminal_access(agent: &Agent) -> Option<(&'static TerminalAccess,
 impl Harness {
     /// A tool known by its id and nothing else: every ability is added to what this returns.
     pub(crate) const fn named(name: &'static str) -> Harness {
-        Harness { name, hooks: None, watch: None, sessions: None, children: None, reach: None, socket: None, glance: None, prompts: None, record: None, acp: None, ran: None, access: None, usage: None, history: None, moves: None, commands: None, mcp: None, advice: None, terminal_plugin: None, row: &[] }
+        Harness { name, hooks: None, watch: None, sessions: None, children: None, reach: None, socket: None, glance: None, prompts: None, record: None, acp: None, account_resume: None, ran: None, access: None, usage: None, history: None, moves: None, commands: None, mcp: None, advice: None, terminal_plugin: None, row: &[] }
     }
 }
 
@@ -1218,6 +1220,10 @@ mod named_only_in_their_folders {
         assert!(!files.is_empty());
         assert!(named.is_empty(), "a coding tool named in shared code:\n{}", named.join("\n"));
     }
+}
+
+pub(crate) fn slow_opening(tool: &str) -> bool {
+    cfg!(windows) && tool == tools::antigravity_cli::NAME
 }
 
 #[cfg(windows)]

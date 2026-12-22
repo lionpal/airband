@@ -121,6 +121,25 @@ A run is a record from when it fires to the end of the turn it started. The miss
 while the computer slept by longer than a run may take is skipped and written down. An agent mid-turn is waited
 for up to 30 minutes. One whose session ended is carried on, held, with its whole conversation.
 
+If a handoff has replaced the session and the previous one has gone, the tower closes the old
+run before checking what is due. If the same session lost both its process and its connection,
+the tower can release the failed turn once there are no open calls, helpers, stops, questions
+or deliveries to settle. The next scheduled turn opens the saved session. The tower keeps
+the interrupted run in its history and never repeats its prompt automatically.
+
+The tower records the holder's process at startup, before the tool can report its own.
+For a named agent that keeps its session, it follows the scheduled turn even after the run
+times out. After an hour without progress it checks again a minute later. If the same
+holder still owns the turn, no call or helper is active and no message, question or stop
+needs attention, the tower asks that holder to end once. It checks the process on the
+connection that receives the request. A slow connection alone cannot authorize a restart.
+
+After a confirmed loss, the next scheduled delivery includes the charter and a reminder to
+check local history, files and jobs for unfinished work. If Claude Code specifically reports
+that the requested conversation is missing before running a turn, the tower can start fresh
+under the same Airband identity with the conversation Airband recorded. This needs no
+summary from the failed process. A sign-in error or usage limit cannot authorize this fallback.
+
 A cron waiting for a busy agent uses the latest approved charter and prompt when the agent becomes free.
 Editing those words keeps the same tick and run history. A proposed or refused edit leaves the approved
 words in effect. A paused or removed trigger cannot wake the agent, and a waiting turn cannot move to a

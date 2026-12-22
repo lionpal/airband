@@ -257,7 +257,8 @@ pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run, mut events: 
         if events.is_empty() && matches!(s.when, When::On { .. }) {
             return save_run(app, end(run, RunState::Skipped, Some("The event no longer addresses this agent.".into()))).await;
         }
-        let tell = charter.as_ref().filter(|(_, digest)| new_session || app.schedules.with(|k| s.agent_file.as_ref().and_then(|f| k.told.get(f)) != Some(digest)));
+        let recovering = app.read().find(&agent).is_some_and(|a| a.scheduled_recovery);
+        let tell = charter.as_ref().filter(|(_, digest)| new_session || recovering || app.schedules.with(|k| s.agent_file.as_ref().and_then(|f| k.told.get(f)) != Some(digest)));
         // a worker's memory is kept by the lead it reports to
         let lead = app.read().reporting.get(&agent).map(|r| r.lead.clone());
         let mut words = words(&s, &run.id, tell.map(|(c, _)| c.as_str()), &events, let_go, gated.as_deref(), (&app.engine.dir().to_string_lossy(), lead.as_deref()));
@@ -328,6 +329,10 @@ async fn start_fresh(app: &Arc<App>, s: &Schedule, agent: String, run: &mut Run,
     }
     // an agent in memory that keeps its session runs in this one from now on
     if !s.fresh {
+        if s.agent_file.is_some() && let Some(a) = app.change().session(&agent)
+            && !a.waiting && a.turn_ends == 0 && a.scheduled.is_none() {
+            a.scheduled = Some(Watch::new(&s.id, &run.id, now_ms()));
+        }
         crate::tower::engine::agents::bind(app, &s.callsign, &agent).await;
         let file = s.agent_file.clone();
         app.schedules.with(|k| {
@@ -364,28 +369,45 @@ async fn free(app: &Arc<App>, agent: &str) -> Result<(), String> {
     Ok(())
 }
 
-enum Delivery {
+/// A second trigger must see the holder the first started and the turn it claimed.
+/// Release the lock before sleeping or delivering, since delivery needs it too.
+async fn reserve(app: &Arc<App>, agent: &str, carry: impl std::future::Future<Output = Result<(), String>>) -> Result<Option<Deliver>, String> {
+    let lock = app.reviving.one_at_a_time(agent);
+    let _one = lock.lock().await;
+    if app.schedules.with(|k| k.open.values().any(|r| r.state == RunState::Running && r.agent.as_deref() == Some(agent))) {
+        return Ok(None);
+    }
+    held::take_back(app, agent).await;
+    if gone_or(app, agent).is_none() {
+        carry.await?;
+    }
+    let mut inner = app.change();
+    let how = inner.find(agent).and_then(|a| a.agent.deliver.clone()).ok_or("its agent cannot be sent words")?;
+    Ok(inner.claim_turn(agent).then_some(how))
+}
+
+pub(super) enum Delivery {
     Sent,
     Changed,
 }
 
 /// Its agent, once it is between turns: carried on first, held, when its session has ended.
-async fn to_its_agent(app: &Arc<App>, s: &Schedule, run: &mut Run, words: &str) -> Result<Delivery, String> {
+pub(super) async fn to_its_agent(app: &Arc<App>, s: &Schedule, run: &mut Run, words: &str) -> Result<Delivery, String> {
     let agent = s.agent.clone().ok_or("it names no agent")?;
     let until = Instant::now() + BUSY_WAIT;
-    held::take_back(app, &agent).await;
     let how = loop {
-        match gone_or(app, &agent).map(|a| a.agent.deliver) {
-            Some(Some(how)) if app.change().claim_turn(&agent) => break how,
-            Some(None) => return Err("its agent cannot be sent words".into()),
-            Some(_) if Instant::now() < until => tokio::time::sleep(BUSY_LOOK).await,
-            Some(_) => return Err(format!("its agent was busy for {} minutes", BUSY_WAIT.as_secs() / 60)),
-            None => {
-                carry_on(app, s, &agent).await?;
-                // on the radio now, between turns
-                continue;
-            }
+        if current(app, s).is_none() { return Ok(Delivery::Changed); }
+        let carry = async {
+            if current(app, s).is_none() { return Err("The scheduled session changed before startup.".into()); }
+            carry_on(app, s, &agent).await
+        };
+        if let Some(how) = reserve(app, &agent, carry).await? {
+            break how;
         }
+        if Instant::now() >= until {
+            return Err(format!("its agent was busy for {} minutes", BUSY_WAIT.as_secs() / 60));
+        }
+        tokio::time::sleep(BUSY_LOOK).await;
     };
     if app.schedules.with(|k| k.schedules.get(&s.id) != Some(s)) {
         release_failed(app, &agent);
@@ -396,16 +418,35 @@ async fn to_its_agent(app: &Arc<App>, s: &Schedule, run: &mut Run, words: &str) 
         k.deny = s.deny.clone();
     }
     let team = app.read().find(&agent).map(|a| a.team.clone());
+    let recovery = if how == Deliver::Held && s.agent_file.is_some() && !s.fresh {
+        let mut inner = app.change();
+        let a = inner.session(&agent).ok_or("the scheduled agent left")?;
+        a.scheduled = Some(Watch::new(&s.id, &run.id, now_ms()));
+        a.scheduled_recovery
+    } else { false };
+    let recovering;
+    let words = if recovery {
+        recovering = format!("The previous scheduled session stopped without confirming completion. Check local chat history, memory, recent files and running jobs for missed work. Verify existing results and avoid repeating completed or active work.\n\n{words}");
+        &recovering
+    } else { words };
     let line = line(app, s, team, Some(&agent), words);
     // the run is the agent's turn before its words go: one quick enough ends it before delivery returns
     run.state = RunState::Running;
     save_run(app, run.clone()).await;
     match deliver::deliver(app, &how, &agent, words, std::slice::from_ref(&line)).await {
         Ok(_) => {
+            if recovery && let Some(a) = app.change().session(&agent)
+                && a.scheduled.as_ref().is_some_and(|w| w.run == run.id) {
+                a.scheduled_recovery = false;
+            }
             log(format!("trigger {}: delivered to {} ({} characters)", short_id(&s.id), short_id(&agent), words.chars().count()));
             Ok(Delivery::Sent)
         }
         Err(e) => {
+            if let Some(a) = app.change().session(&agent)
+                && a.scheduled.as_ref().is_some_and(|w| w.run == run.id) {
+                a.scheduled = None;
+            }
             app.schedules.with(|k| k.open.remove(&run.id));
             release_failed(app, &agent);
             Err(format!("its words could not be delivered ({})", airband_core::prose::clip(&e, 160)))
@@ -441,4 +482,31 @@ async fn carry_on(app: &Arc<App>, s: &Schedule, agent: &str) -> Result<(), Strin
     };
     let kept = held::Kept { id: agent.to_string(), cwd: s.cwd.clone(), launcher: launcher.as_str().to_string(), model: new.model, effort: new.effort, mode: new.mode, deny: s.deny.clone(), ..held::Kept::default() };
     held::carry_on_moved(app, kept, &s.harness).await.map_err(|e| format!("its agent has ended and could not be carried on: {e}"))
+}
+
+#[tokio::test]
+async fn terminal_record_two_triggers_share_one_replacement_and_reserve_separate_turns() {
+    let app = crate::tower::http::tests::app("two-triggers-one-resume");
+    let starts = std::cell::Cell::new(0);
+    let carry = async || {
+        starts.set(starts.get() + 1);
+        tokio::task::yield_now().await;
+        let mut inner = app.change();
+        let a = agent::Agent { cwd: Some("/w/shop".into()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with("gone", "test") };
+        inner.held.push(held::Kept { id: "gone".into(), ..held::Kept::default() });
+        inner.check_in(&a).unwrap();
+        inner.session("gone").unwrap().waiting = true;
+        Ok(())
+    };
+    let (first, second) = tokio::join!(reserve(&app, "gone", carry()), reserve(&app, "gone", carry()));
+    assert_ne!(first.unwrap().is_some(), second.unwrap().is_some());
+    assert_eq!(starts.get(), 1);
+    app.change().session("gone").unwrap().waiting = true;
+    app.schedules.with(|k| {
+        k.open.insert("first".into(), Run { id: "first".into(), schedule: "s1".into(), at: 1, state: RunState::Running, ended: None, agent: Some("gone".into()), said: None, why: None });
+    });
+    assert!(reserve(&app, "gone", carry()).await.unwrap().is_none());
+    app.schedules.with(|k| { k.open.remove("first"); });
+    assert_eq!(reserve(&app, "gone", carry()).await.unwrap(), Some(Deliver::Held));
+    assert_eq!(starts.get(), 1);
 }

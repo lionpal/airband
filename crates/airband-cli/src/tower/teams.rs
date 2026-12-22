@@ -363,6 +363,7 @@ impl Inner {
                 }
                 None => {
                     log(format!("a kept agent ({}) is let go: its team is gone and it has no folder to give it one", short_id(&id)));
+                    self.park_queue(&id);
                     self.sessions.retain(|s| s.agent.id != id);
                 }
             }

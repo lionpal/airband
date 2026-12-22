@@ -29,8 +29,20 @@
 //! What the two say to each other is here, the same on every system; the holder itself is in `holder.rs`. It
 //! listens on a socket file only this user can open on unix, and on a named pipe only this account can open on
 //! Windows.
+pub(crate) const SIGN_IN: &str = "Sign in to the agent's tool on this computer, then retry. The tool requires authentication.";
+pub(crate) const CHECK_ACCOUNT: &str = "Resume blocked. Check the approved folder, account and organization for this conversation.";
+pub(crate) const WRONG_SESSION: &str = "Resume blocked. The tool returned a different conversation.";
+
 mod holder;
 pub(crate) use holder::{Held, Msg, SET_WAIT, run};
+
+/// A tool may fail after the socket was ready and before its first hook.
+/// Only the holder of this session can report that its resume target was missing.
+pub(crate) fn missing_resume(id: &str, holder: u32) -> std::path::PathBuf {
+    use sha2::{Digest, Sha256};
+    let key = airband_core::encode::hex(&Sha256::digest(id.as_bytes())[..16]);
+    crate::config::dir().join(format!("missing-resume-{key}-{holder}"))
+}
 
 /// What the tower says to a holder.
 pub(crate) enum Tell {

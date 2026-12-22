@@ -2,6 +2,35 @@
 //! this account's security id, a named pipe only this account can open, the moment a process started, ending one
 //! outright, and a job that ends a holder's programs with it.
 #![cfg(windows)]
+
+/// Give a newly started tool a chance to answer its opening request on a
+/// busy computer. Keep the child handle until we restore its priority.
+pub(crate) fn opening_priority(child: &std::process::Child) -> impl Drop + '_ {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Threading::{ABOVE_NORMAL_PRIORITY_CLASS, GetPriorityClass, NORMAL_PRIORITY_CLASS, SetPriorityClass};
+
+    struct Restore<'a>(Option<&'a std::process::Child>);
+    impl Drop for Restore<'_> {
+        fn drop(&mut self) {
+            if let Some(child) = self.0 {
+                // SAFETY: this is the same borrowed child, even if its PID has been reused.
+                unsafe {
+                    let handle = child.as_raw_handle();
+                    if GetPriorityClass(handle) == ABOVE_NORMAL_PRIORITY_CLASS {
+                        SetPriorityClass(handle, NORMAL_PRIORITY_CLASS);
+                    }
+                }
+            }
+        }
+    }
+    // SAFETY: Child owns the process handle for the lifetime of the guard.
+    let changed = unsafe {
+        let handle = child.as_raw_handle();
+        GetPriorityClass(handle) == NORMAL_PRIORITY_CLASS && SetPriorityClass(handle, ABOVE_NORMAL_PRIORITY_CLASS) != 0
+    };
+    Restore(changed.then_some(child))
+}
+
 use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::{FromRawHandle, RawHandle};

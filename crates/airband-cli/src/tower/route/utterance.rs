@@ -817,6 +817,25 @@ mod tests {
         assert_eq!((reply.say.as_str(), (reply.came == airband_core::radio::Came::Done), reply.undelivered), ("Sent to shop one.", true, None));
     }
 
+    #[tokio::test]
+    async fn saved_queue_does_not_report_delivery_to_a_busy_holder() {
+        let ways = Arc::new(crate::tower::edges::deliver::FakeWays::default());
+        let app = crate::tower::http::tests::app_on("receipt-phone", serde_json::json!({}), Arc::new(crate::tower::edges::procs::FakeProcs::ending_after(Some(0))), Some(ways.clone()));
+        let a = airband_core::agent::Agent { cwd: Some("/x/shop".into()), deliver: Some(airband_core::agent::Deliver::Held), ..crate::adapters::agent_with("a", "test") };
+        app.change().check_in(&a).unwrap();
+        let u = airband_core::radio::Utterance { text: "check the result".into(), id: "phone1".into(), to: vec!["a".into()], ..Default::default() };
+        let reply = on_utterance(&app, "radio", &u.text, &u).await;
+        assert_eq!(reply.came, airband_core::radio::Came::Told);
+        assert!(reply.effect.is_none());
+        assert!(ways.0.lock().unwrap().is_empty());
+        let inner = app.read();
+        assert_eq!(inner.entry("phone1").unwrap().held, Some(Held::Queued));
+        assert!(inner.entry("phone1").unwrap().seen.is_none());
+        drop(inner);
+        let ok: i64 = app.store.hold().query_row("select count(*) from deliveries where ok = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(ok, 0);
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn what_reached_agents_says_which_by_their_ids() {
         let ways = Arc::new(crate::tower::edges::deliver::FakeWays::default());

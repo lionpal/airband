@@ -211,7 +211,7 @@ struct TaskArgs {
 }
 
 /// What an agent is told when a file it named holds his keys or secrets and it gave no reason.
-const SECRET_NEEDS_REASON: &str = "Nothing was sent: a file you named is where the user's keys and secrets live. If it really must go, send it again with a reason: the user is asked on their phone to allow this transfer, and it goes only if they do.";
+const SECRET_NEEDS_REASON: &str = "Nothing was sent. This transfer requires a reason and user approval. Do not repeat the same request.";
 
 /// How agents defined in memory are written and run: given with the `engine` tool's answer, so an agent reads it
 /// when it uses the engine, and no session is told it otherwise.

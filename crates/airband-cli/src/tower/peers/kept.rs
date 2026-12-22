@@ -19,6 +19,8 @@ pub(super) struct Kept {
     #[serde(default)]
     waiting: Vec<Pending>,
     #[serde(default)]
+    awaiting: BTreeMap<String, Pending>,
+    #[serde(default)]
     inbound: BTreeMap<String, KeptIn>,
     #[serde(default)]
     outbound: BTreeMap<String, KeptOut>,
@@ -81,7 +83,7 @@ struct KeptOut {
 
 /// What is open now and can be carried on after a restart.
 fn open_now(st: &State) -> Kept {
-    let queued: HashSet<_> = st.waiting.iter().filter_map(|p| p.task.as_ref()).collect();
+    let queued: HashSet<_> = st.waiting.iter().chain(st.awaiting.values()).filter_map(|p| p.task.as_ref()).collect();
     let recent: HashSet<_> = st.recent.iter().map(|r| &r.id).collect();
     let inbound = st.inbound.iter().filter_map(|(id, t)| {
         // A one-turn client belongs to this process. After a restart it cannot
@@ -96,7 +98,7 @@ fn open_now(st: &State) -> Kept {
         let line = t.line.clone().filter(|_| t.note.waiting != Some(Waiting::Approval))?;
         Some((id.clone(), KeptOut { send_now: t.send_now, pair: t.pair.clone(), to: t.to.clone(), to_id: t.to_id.clone(), thread: t.thread.clone(), asker: t.asker.clone(), line, state: t.state, note: t.note.clone() }))
     });
-    Kept { recent: st.recent.clone(), waiting: st.waiting.clone(), inbound: inbound.collect(), outbound: outbound.collect() }
+    Kept { awaiting: st.awaiting.clone(), recent: st.recent.clone(), waiting: st.waiting.clone(), inbound: inbound.collect(), outbound: outbound.collect() }
 }
 
 /// What was open when the tower last stopped, back in the peers' state: each message an agent here has is its
@@ -123,7 +125,15 @@ pub(in crate::tower) fn restore(app: &Arc<App>) {
     // even for an older request, and never substitute another line's words.
     let mut missing = Vec::new();
     let mut wake_up = HashSet::new();
+    let mut failures = HashMap::<String, usize>::new();
     let waiting = kept.waiting.into_iter().filter_map(|mut p| {
+        // Older towers queued the tower's own failure status as if it were
+        // a reply. Only this exact, unsent, bodyless status is a notice.
+        if p.task.is_none() && p.sent_at.is_none() && p.words.digest.is_none()
+            && p.line.starts_with("peer-") && p.words.tail == "It did not get to it (TASK_STATE_FAILED)." {
+            *failures.entry(p.agent).or_default() += 1;
+            return None;
+        }
         if let Some(digest) = p.words.digest {
             let Some(body) = body(app, &p.line, digest) else {
                 log(format!("cannot recover queued peer line {} from chat", short_id(&p.line)));
@@ -135,6 +145,16 @@ pub(in crate::tower) fn restore(app: &Arc<App>) {
         wake_up.insert(p.agent.clone());
         Some(p)
     }).collect();
+    if !failures.is_empty() {
+        let mut inner = app.change();
+        for (id, count) in failures {
+            if inner.find(&id).is_some() {
+                let notice = format!("Peer tasks without confirmed results: {count}. Check their history before sending more work.");
+                intake::enqueue(&mut inner, &id, true, notice, Some(Kind::Fyi), Vec::new(), None);
+            }
+        }
+        inner.tell();
+    }
     let follow: Vec<String> = app.peers.with(|st| {
         st.recent = kept.recent;
         for (id, mut k) in kept.inbound {
@@ -151,6 +171,7 @@ pub(in crate::tower) fn restore(app: &Arc<App>) {
             st.inbound.insert(id, Inbound { pair: k.pair, thread: k.thread, from: k.from, message: k.message, agent: Some(k.agent), state: k.state, note: k.note, reply, receipt: k.receipt, permit: None, answer_files: k.answer_files, rev: 0 });
         }
         st.waiting = waiting;
+        st.awaiting = kept.awaiting;
         kept.outbound.into_iter().map(|(id, k)| {
             st.outbound.insert(id.clone(), Outbound { send_now: k.send_now, pair: k.pair, to: k.to, to_id: k.to_id, thread: k.thread, asker: k.asker, line: Some(k.line), state: k.state, note: k.note, reply: None, reply_line: None, reply_from: None, told: false, waiters: 0, back: false, answer_files: Vec::new(), files_failed: false, rev: 0 });
             id
@@ -174,9 +195,9 @@ pub(in crate::tower) fn restore(app: &Arc<App>) {
 /// Write what is open whenever it changes, and once more when the tower stops ([`write`]).
 pub(in crate::tower) async fn keep_loop(app: Arc<App>) {
     let mut changes = app.peers.watch();
-    let mut last = None;
     loop {
-        write_if_changed(&app, &mut last);
+        let tower = app.clone();
+        let _ = tokio::task::spawn_blocking(move || save(&tower)).await;
         if changes.changed().await.is_err() {
             return;
         }
@@ -185,17 +206,20 @@ pub(in crate::tower) async fn keep_loop(app: Arc<App>) {
     }
 }
 
-fn write_if_changed(app: &App, last: &mut Option<String>) {
-    let text = serde_json::to_string(&app.peers.look(open_now)).unwrap_or_default();
-    if last.as_deref() != Some(text.as_str()) {
-        app.store.keep_text(KEY, &text);
-        *last = Some(text);
-    }
+/// Write the chat first. The queue stores a digest, so a snapshot ahead of
+/// its chat can make a valid message impossible to restore. Serialize with
+/// the pre-dispatch save so an older snapshot cannot resurrect a delivery.
+pub(super) fn save(app: &App) -> bool {
+    let mut last = crate::lock::held(&app.peers.saved);
+    let Ok(text) = serde_json::to_string(&app.peers.look(open_now)) else { return false };
+    if last.as_deref() == Some(text.as_str()) { return true }
+    if !app.saver.flush() || !app.store.keep_text(KEY, &text) { return false }
+    *last = Some(text);
+    true
 }
 
-/// What is open, written as the tower stops.
 pub(in crate::tower) fn write(app: &App) {
-    write_if_changed(app, &mut None);
+    if !save(app) { log("could not save peer tasks".to_string()); }
 }
 
 /// What a tower kept as it stopped, in the database of the tower started in its place.

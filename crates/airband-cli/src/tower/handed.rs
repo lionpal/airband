@@ -59,6 +59,17 @@ impl Inner {
         self.handed.get(receipt).and_then(|h| h.ended)
     }
 
+    pub(super) fn peer_receipt(&self, receipt: &str, agent: &str) -> Option<Result<(), TurnedAway>> {
+        self.handed.get(receipt).filter(|h| h.agent == agent)?;
+        self.settled(receipt)
+    }
+
+    pub(super) fn took_from(&mut self, agent: &str, receipt: &str, at: u64) {
+        if self.handed.get(receipt).is_some_and(|h| h.agent != agent) { return }
+        self.accept_mail(agent, receipt, at);
+        self.took(receipt, at);
+    }
+
     /// It never went: nothing will be said about it.
     pub(super) fn unhand(&mut self, receipt: &str) {
         self.handed.remove(receipt);
@@ -104,6 +115,7 @@ impl Inner {
     /// What came of the message under `receipt`, as its tool says, or as the agent's own record shows.
     pub(super) fn came(&mut self, receipt: &str, came: Came) {
         let Some(h) = self.handed.get_mut(receipt) else { return };
+        if h.ended.is_some() { return }
         match came {
             Came::Held => {
                 h.held = true;

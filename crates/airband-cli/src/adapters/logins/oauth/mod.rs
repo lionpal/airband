@@ -353,7 +353,30 @@ fn account(tool: &str, email: String, identity: airband_core::identity::AccountI
     Account { id: email.clone(), harness: tool.into(), label: email, identity, live, limits, problem }
 }
 
-fn list_in(here: &Here) -> (Vec<Account>, Option<String>) {
+// An unused saved login may need a new token. This never asks about usage.
+// Ask who is signed in only if a saved login actually needs attention.
+fn keep_saved_in(here: &Here) -> Res<()> {
+    locked(here, || {
+        let emails = saved::index(here)?;
+        let due: Vec<_> = emails.iter().filter(|email| matches!(saved_token(here, email, false), Err(Trouble::MayBeInUse(_)))).collect();
+        if due.is_empty() { return Ok(()) }
+        let live = live::who(here, &emails)?;
+        if live != Live::Unknown {
+            for email in due {
+                if !matches!(&live, Live::Known(current) if current == email) {
+                    let _ = saved_token(here, email, true);
+                }
+            }
+        }
+        Ok(())
+    })?
+}
+
+pub(super) fn keep_saved(tool: &str, o: Service) {
+    let _ = keep_saved_in(&Here::this_computer(tool, o));
+}
+
+fn list_reporting(here: &Here, done: &(dyn Fn(&Account) + Sync)) -> (Vec<Account>, Option<String>) {
     let listed = locked(here, || {
         let mut notes: Vec<String> = Vec::new();
         let mut emails = saved::index(here).unwrap_or_else(|e| {
@@ -375,15 +398,17 @@ fn list_in(here: &Here) -> (Vec<Account>, Option<String>) {
             emails.insert(0, l.clone());
         }
         let may_refresh = live != Live::Unknown;
-        // each account is asked about at the same time; a saved login is only ever refreshed here, under the lock
-        let accounts: Vec<Account> = std::thread::scope(|s| {
+        // Take the identity and access token together. A saved login is only
+        // refreshed under this lock, never after it might have gone live.
+        let accounts: Vec<_> = std::thread::scope(|s| {
             let checks: Vec<_> = emails
                 .into_iter()
                 .map(|e| {
                     let is_live = live == Live::Known(e.clone());
                     s.spawn(move || {
                         let token = if is_live { live::token(here).ok_or_else(|| Trouble::Said(format!("{} is not signed in.", here.tool()))) } else { saved_token(here, &e, may_refresh) };
-                        account(&here.tool, e.clone(), identity(here, &e, is_live), is_live, token.and_then(|t| service::usage(here, &t)))
+                        let who = identity(here, &e, is_live);
+                        (e, who, is_live, token)
                     })
                 })
                 .collect();
@@ -396,9 +421,25 @@ fn list_in(here: &Here) -> (Vec<Account>, Option<String>) {
             (_, 1) => notes.push("To add another account, on the computer: airband accounts add".into()),
             _ => {}
         }
-        (accounts, (!notes.is_empty()).then(|| notes.join(" ")))
+        (accounts, notes)
     });
-    listed.unwrap_or_else(|why| (Vec::new(), Some(why.said())))
+    let (ready, mut notes) = match listed {
+        Ok(got) => got,
+        Err(why) => return (Vec::new(), Some(why.said())),
+    };
+    // Reading allowances changes no credentials. A switch can go ahead
+    // while a usage service is slow or unreachable.
+    let accounts = std::thread::scope(|s| {
+        let checks: Vec<_> = ready.into_iter().map(|(email, who, is_live, token)| {
+            s.spawn(move || {
+                let row = account(&here.tool, email, who, is_live, token.and_then(|t| service::usage(here, &t)));
+                done(&row);
+                row
+            })
+        }).collect();
+        checks.into_iter().filter_map(|h| h.join().map_err(|_| notes.push("One saved account could not be checked: airband ran into trouble with it.".into())).ok()).collect()
+    });
+    (accounts, (!notes.is_empty()).then(|| notes.join(" ")))
 }
 
 /// What a login in use that nothing could name turned out to be, once asked for itself.
@@ -565,9 +606,9 @@ fn same_account(file: Option<&Value>, acct: &Value, field: &str) -> bool {
 // ── what the rest of airband calls ──
 
 /// Every account, with its allowances, and anything he should know about the list.
-pub(crate) fn list(tool: &str, o: Service, names_only: bool) -> (Vec<Account>, Option<String>) {
+pub(crate) fn list(tool: &str, o: Service, names_only: bool, done: &(dyn Fn(&Account) + Sync)) -> (Vec<Account>, Option<String>) {
     let here = Here::this_computer(tool, o);
-    if names_only { local_accounts(&here) } else { list_in(&here) }
+    if names_only { local_accounts(&here) } else { list_reporting(&here, done) }
 }
 
 /// Keep just the account id beside the saved names, independently of the allowance cache.

@@ -35,10 +35,11 @@ pub(crate) fn run(cfg: Config) -> Result<(), String> {
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| e.to_string())?;
     rt.block_on(async move {
         let router = http::router(app.clone());
-        jobs(&app, &router, local_model).await;
+        let local = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e} (is airband already running?)"))?;
+        jobs(&app, &router, local_model, local).await;
         let writer = app.clone();
         tokio::select! {
-            served = serve(app, router, port) => served,
+            served = serve(app, port) => served,
             code = stop_asked() => {
                 // what changed in the last moment is written before the tower goes
                 peers::kept::write(&writer);
@@ -152,7 +153,7 @@ static SAVER: std::sync::OnceLock<saver::Flusher> = std::sync::OnceLock::new();
 /// Everything the tower keeps doing while it runs, started in one place: each job by its name, with how often it
 /// runs ([`tasks::every`]). `local_model`: the model on this computer that reads, started now so it is ready when
 /// the first message comes (until it is, a message is given as written).
-async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, String)>) {
+async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, String)>, local: tokio::net::TcpListener) {
     use tasks::every;
     let tasks = &app.tasks;
     let on = |app: &Arc<App>| app.clone();
@@ -189,7 +190,7 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
         let app = on(app);
         tasks.every("accounts", accounts::LOOK_EVERY, move || {
             let app = app.clone();
-            async move { drop(accounts::list(&app, true).await) }
+            accounts::maintain(app)
         });
     }
     {
@@ -210,7 +211,20 @@ async fn jobs(app: &Arc<App>, router: &Router, local_model: Option<(String, Stri
     tasks.run("defaults for new agents", peers::defaults::share_loop(on(app)));
     tasks.run("engine: telling the other computers", engine::sync::share_loop(on(app)));
     tasks.run("engine: memory backed up to git", engine::backup::backup_loop(on(app)));
-    held::carry_on(app).await;
+    listen_then_recover(app, router.clone(), local, held::carry_on(app)).await;
+    // A stop may have been saved just before the previous tower could
+    // flush the queue. Resume only holders already waiting for input.
+    let ready: Vec<_> = app.read().sessions.iter()
+        .filter(|s| s.waiting && !s.interrupting && s.agent.deliver == Some(Deliver::Held))
+        .map(|s| (s.agent.id.clone(), !s.queue.is_empty())).collect();
+    for (id, queued) in ready {
+        if queued {
+            let tower = on(app);
+            app.tasks.now("restored phone queue", async move { held::flush(&tower, &id).await });
+        } else {
+            peers::wake(app, &id);
+        }
+    }
     {
         let app2 = on(app);
         app.tasks.now("agents the computer's restart ended, carried on", async move { held::carry_on_ended_by_restart(&app2).await });
@@ -312,6 +326,7 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
     let (saved, entries) = store.load(LOG_KEEP)?;
     let (seq, rev) = store.last_counts()?;
     let mut inner = Inner::default();
+    inner.mail = saved.mail;
     (inner.sessions, inner.teams, inner.here, inner.held, inner.menus, inner.tools, inner.placed, inner.log, inner.archived, inner.hidden, inner.given, inner.team_choices, inner.elsewhere) = (saved.sessions, saved.teams, config::station(&cfg), saved.held, saved.menus, saved.tools, saved.placed, entries, saved.archived, saved.hidden, saved.given, saved.team_choices, saved.elsewhere);
     engine::ownership::restore(&store, &mut inner)?;
     inner.numbers_from_before();
@@ -429,17 +444,37 @@ fn drain_spool(app: &Arc<App>, runtime: &tokio::runtime::Handle) {
     });
 }
 
-/// Serve this computer's own address, then every private-network address, and the local network's when that is
-/// allowed (`airband lan`), as they come up or change. This computer's own address serves every route, each opened
-/// by a token, and the sealed one; an address on a network, private or local, serves only a paired radio's sealed
-/// requests: nothing there is trusted with a token (`relay_link::on_a_network`).
-async fn serve(app: Arc<App>, router: Router, port: u16) -> Result<(), String> {
-    let local = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e} (is airband already running?)"))?;
-    log(format!("listening on 127.0.0.1:{port}"));
-    {
-        let router = relay_link::at_this_computer(app.clone(), router);
-        app.tasks.run("listening on this computer", async move { drop(axum::serve(local, router).await) });
+/// Local tools and the updater must be able to reach the tower while old holders come back.
+/// Peer state is restored first. Schedules and remote listeners still wait for recovery.
+async fn listen_then_recover(app: &Arc<App>, router: Router, local: tokio::net::TcpListener, recovery: impl std::future::Future<Output = ()>) {
+    let router = relay_link::at_this_computer(app.clone(), router);
+    if let Ok(addr) = local.local_addr() {
+        log(format!("listening on {addr}"));
     }
+    app.tasks.run("listening on this computer", async move { drop(axum::serve(local, router).await) });
+    recovery.await;
+}
+
+#[tokio::test]
+async fn startup_answers_before_recovery_finishes() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let app = crate::tower::http::tests::app_with("startup-listen", serde_json::json!({}));
+    let local = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let addr = local.local_addr().unwrap();
+    let router = Router::new().route("/ready", axum::routing::get(|| async { "ready" }));
+    let probe = async {
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        stream.write_all(b"GET /ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").await.unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await.unwrap();
+        assert!(response.ends_with("ready"), "{response}");
+    };
+    tokio::time::timeout(Duration::from_secs(5), listen_then_recover(&app, router, local, probe)).await.unwrap();
+    app.tasks.stop();
+}
+
+/// Network addresses only serve paired radios' sealed requests.
+async fn serve(app: Arc<App>, port: u16) -> Result<(), String> {
     // read once: `airband lan` says a restart is needed, and the feed tells radios only what is bound here
     let lan = app.cfg().lan;
     // The end-to-end suite that times opening the app (tools/e2e-reopen.py) has the phone given an address of

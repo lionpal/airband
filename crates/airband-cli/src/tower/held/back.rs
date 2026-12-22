@@ -112,38 +112,21 @@ pub(in crate::tower) fn say_back(inner: &mut Inner, id: &str) {
 /// end: it goes to his terminal's session instead, in the way that session takes words, once that way is known.
 /// Until then it waits, as it did, and is tried again on the session's next report.
 pub(in crate::tower) async fn pass_on(app: &Arc<App>, id: &str) {
-    let (how, called, waiting) = {
-        let mut inner = app.change();
-        let Some(s) = inner.session(id).filter(|s| !s.queue.is_empty()) else { return };
-        let Some(how) = s.agent.deliver.clone().filter(|how| *how != Deliver::Held) else { return };
-        (how, s.callsign.text(), std::mem::take(&mut s.queue))
-    };
-    for Queued { line, words } in waiting {
-        // as from his phone, the way any other words to a session of his terminal go, unless its own tool takes
-        // them as his turn
-        let content = match how {
-            Deliver::Harness { .. } => words.clone(),
-            _ => format!("{}\n\n{words}", deliver::FROM_PHONE),
-        };
-        let outcome = deliver::deliver(app, &how, id, &content, std::slice::from_ref(&line)).await.map(|_| ());
-        {
-            let (message, agent, called, how) = (line.clone(), id.to_string(), called.clone(), outcome.clone());
-            app.db(move |store| store.delivery(&message, None, &agent, &called, &how)).await;
-        }
+    loop {
+        let receipt = deliver::receipt();
+        let Some((how, line, content)) = app.change().reserve_terminal(id, &receipt) else { return };
+        let tower = app.clone();
+        let saved = tokio::task::spawn_blocking(move || tower.saver.flush()).await.unwrap_or(false);
+        let outcome = if saved {
+            deliver::deliver(app, &how, id, &content, std::slice::from_ref(&line)).await
+        } else { Err("could not save the queued message".into()) };
         let mut inner = app.change();
         match outcome {
-            Ok(()) => {
-                if let Some(e) = inner.log.iter_mut().find(|e| e.id == line && e.held == Some(Held::Queued)) {
-                    e.held = None;
-                }
-                inner.touch(&line);
-            }
-            // not lost: it waits for the session's next report
-            Err(e) => {
-                log(format!("could not pass on to {} in his terminal what waited for it: {e}", short_id(id)));
-                if let Some(s) = inner.session(id) {
-                    s.queue.push(Queued { line, words });
-                }
+            Ok(result) => inner.terminal_result(id, &receipt, result),
+            Err(why) => {
+                log(format!("{}: could not pass on queued words to the terminal: {why}", short_id(id)));
+                inner.return_mail(id, &receipt);
+                return;
             }
         }
     }

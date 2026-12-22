@@ -168,7 +168,7 @@ impl Inner {
     }
     /// What an agent is doing, now.
     pub(in crate::tower) fn state_of(&self, s: &Session, open: &HashSet<String>) -> AgentState {
-        self.state_at(s, open, now_ms())
+        self.roster_state(s, open, now_ms())
     }
     /// How many subagents of its own an agent has at work at `now`, from what every tool reports alike: the ones
     /// it is waiting on in its turn (`Event::Subagent`), and the ones it set going in the background while one
@@ -208,8 +208,17 @@ impl Inner {
         if self.stuck_on_a_closed_request(s) {
             return AgentState::Stalled;
         }
-        if s.at_keyboard.is_some() || self.pending_transfer(&s.agent.id, open).is_some() {
+        if s.at_keyboard.is_some() || self.pending_transfer(&s.agent.id, open).is_some()
+            || (!s.waiting && !open.is_empty() && self.last_said(&s.agent.id).is_some_and(|e| {
+                // Account errors belong to the turn that ended. A retry can
+                // start before the old notification is dismissed.
+                !e.background && e.account.is_none() && e.kind == Some(Kind::NeedsYou) && open.contains(&e.id)
+            }))
+        {
             return AgentState::Asking;
+        }
+        if !s.waiting && s.holder_missing && s.agent.deliver == Some(Deliver::Held) {
+            return if s.helpers > 0 && lately(s.helper_at) { AgentState::Working } else { AgentState::Stalled };
         }
         if !s.waiting {
             // the tower runs the turn of one it holds, so it knows the turn is going until the turn says it is over
@@ -287,10 +296,24 @@ impl Inner {
         // never 0: that is what a radio sends before it has seen one
         h.finish() | 1
     }
+    /// An open turn is still busy for delivery and permissions. Warn on the
+    /// roster without making a quiet build eligible for a group poke.
+    pub(in crate::tower) fn quiet_turn(&self, s: &Session, open: &HashSet<String>, now: u64) -> bool {
+        let heard = s.active_at.max(s.helper_at);
+        !s.waiting && s.agent.deliver == Some(Deliver::Held)
+            && heard != 0 && now.saturating_sub(heard) >= 60 * 60 * 1000
+            && !self.restarting.contains(&s.agent.id)
+            && self.state_at(s, open, now) == AgentState::Working
+            && (open.is_empty() || !self.log.iter().rev().any(|e| e.agent.as_deref() == Some(&s.agent.id) && open.contains(&e.id)))
+    }
+    fn roster_state(&self, s: &Session, open: &HashSet<String>, now: u64) -> AgentState {
+        if !s.calling && self.quiet_turn(s, open, now) { AgentState::Stalled } else { self.state_at(s, open, now) }
+    }
     /// The agents that have stopped without finishing or asking: the ones a poke is for.
     pub(in crate::tower) fn stalled(&self) -> Vec<Session> {
         let open = self.open_ids();
-        self.sessions.iter().filter(|s| self.state_of(s, &open) == AgentState::Stalled).cloned().collect()
+        let now = now_ms();
+        self.sessions.iter().filter(|s| !s.interrupting && !s.holder_missing && self.state_at(s, &open, now) == AgentState::Stalled).cloned().collect()
     }
     /// The agents waiting on him, as the roster says it (`AgentState::Asking`), each by its id with the line it
     /// asks in: what his phone's icon badge counts. One he put away is left out, as the phone leaves it out.
@@ -312,7 +335,8 @@ impl Inner {
         };
         // Older radios send a queued End as soon as held becomes true. Publish it once End can run.
         let handing_off = |s: &Session| crate::tower::held::being_taken_over(self, &s.agent.id);
-        self.sessions.iter().map(|s| (s, self.state_of(s, &open))).map(|(s, state)| RosterEntry { reach: reach(s), id: s.agent.id.as_str().into(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), waiting: s.waiting, state, subagents: self.subagents_at(s, state, now_ms()), doing: s.doing.clone().filter(|_| state == AgentState::Working), held: s.agent.deliver == Some(Deliver::Held) && !handing_off(s), terminal: matches!(s.agent.deliver, Some(Deliver::Keys { .. } | Deliver::Socket { .. })), ends: !handing_off(s) && match &s.agent.deliver { Some(Deliver::Held) => true, Some(Deliver::Harness { name, .. }) => crate::adapters::puts_away(name), _ => false }, model: s.model.clone(), effort: s.effort.clone(), commands: s.tool_commands_rev.now(), tasks: s.tasks.clone(), stops: Some(crate::tower::held::stops(self, s, holding).is_ok()), taking_over: self.taking_over.get(&s.agent.id).cloned(), gives_back: Some(crate::tower::held::gives_back(self, holding, s)), settings: s.settings_rev.now(), archived: s.archived, hidden: self.is_hidden(Some(&s.agent.id)), renames: Some(true), takes_over: Some(s.agent.deliver.is_some() && crate::tower::held::can_take_over(self, s, &holding.carried)), team_key: self.key_of(&s.team).cloned(), folder_key: s.agent.cwd.as_deref().and_then(|c| self.disk.project_key(c)), team_colour: self.colour_of(&s.team), active_at: Some(s.active_at.max(s.helper_at) / 60_000 * 60_000).filter(|at| *at > 0), numbered_at: s.callsign.numbered().then_some(s.numbered_at).flatten(), reports_to: self.reporting.get(s.agent.id.as_str()).map(|r| r.lead.clone()), defined_as: self.defined_as.get(s.agent.id.as_str()).cloned(), builder_for: (!s.archived).then(|| self.builder_for.get(s.agent.id.as_str()).cloned()).flatten() })
+        let now = now_ms();
+        self.sessions.iter().map(|s| (s, self.roster_state(s, &open, now))).map(|(s, state)| RosterEntry { reach: reach(s), id: s.agent.id.as_str().into(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), waiting: s.waiting, state, subagents: self.subagents_at(s, state, now_ms()), doing: s.doing.clone().filter(|_| state == AgentState::Working), held: s.agent.deliver == Some(Deliver::Held) && !handing_off(s), terminal: matches!(s.agent.deliver, Some(Deliver::Keys { .. } | Deliver::Socket { .. })), ends: !handing_off(s) && match &s.agent.deliver { Some(Deliver::Held) => true, Some(Deliver::Harness { name, .. }) => crate::adapters::puts_away(name), _ => false }, model: s.model.clone(), effort: s.effort.clone(), commands: s.tool_commands_rev.now(), tasks: s.tasks.clone(), stops: Some(crate::tower::held::stops(self, s, holding).is_ok()), taking_over: self.taking_over.get(&s.agent.id).cloned(), gives_back: Some(crate::tower::held::gives_back(self, holding, s)), settings: s.settings_rev.now(), archived: s.archived, hidden: self.is_hidden(Some(&s.agent.id)), renames: Some(true), takes_over: Some(s.agent.deliver.is_some() && crate::tower::held::can_take_over(self, s, &holding.carried)), team_key: self.key_of(&s.team).cloned(), folder_key: s.agent.cwd.as_deref().and_then(|c| self.disk.project_key(c)), team_colour: self.colour_of(&s.team), active_at: Some(s.active_at.max(s.helper_at) / 60_000 * 60_000).filter(|at| *at > 0), numbered_at: s.callsign.numbered().then_some(s.numbered_at).flatten(), reports_to: self.reporting.get(s.agent.id.as_str()).map(|r| r.lead.clone()), defined_as: self.defined_as.get(s.agent.id.as_str()).cloned(), builder_for: (!s.archived).then(|| self.builder_for.get(s.agent.id.as_str()).cloned()).flatten() })
             // and the ones he put away that have ended since: listed for him to find, and nothing more
             .chain(self.archived.iter().filter(|a| self.find(&a.id).is_none()).map(|a| RosterEntry { reach: Reach::NoWayIn { take_over: false }, id: a.id.as_str().into(), callsign: a.callsign.clone(), team: a.team.clone(), harness: a.harness.clone(), waiting: false, state: AgentState::Idle, subagents: 0, doing: None, held: false, terminal: false, ends: false, model: a.model.clone(), effort: None, commands: 0, tasks: Vec::new(), stops: Some(false), taking_over: None, gives_back: Some(false), settings: 0, archived: true, hidden: false, renames: Some(false), takes_over: None, team_key: self.key_of(&a.team).cloned(), folder_key: None, team_colour: self.colour_of(&a.team), active_at: None, numbered_at: None, reports_to: self.named_parent(&a.id).map(str::to_owned), defined_as: self.defined_as.get(&a.id).cloned(), builder_for: None }))
             // and the ones he hid that have ended since: listed so he can follow them again

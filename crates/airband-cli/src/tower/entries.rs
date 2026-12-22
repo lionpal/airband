@@ -330,7 +330,7 @@ impl Inner {
         // What the tower passed on, now taken in by the agent: the agent's record names the id the delivery went
         // under, and the lines that delivery carried are marked read. Nothing is told from the words.
         for t in told.iter().filter(|t| !t.his) {
-            self.took(&t.id, t.at);
+            self.took_from(agent_id, &t.id, t.at);
         }
         for (t, pictures) in told.into_iter().zip(pictures.into_iter().chain(std::iter::repeat_with(Vec::new))).filter(|(t, _)| t.his && t.at >= oldest) {
             // the harness's own id for it, so the same words are never added twice; one without an id is not
@@ -359,7 +359,9 @@ impl Inner {
     }
     /// Add a line that was said at a time already past: it takes its place among the others by that time.
     pub(super) fn record_at(&mut self, mut e: Entry, at: u64) {
-        if e.his && let Some(seen) = self.early_reads.remove(&e.id) {
+        if e.his && let Some(seen) = self.early_reads.remove(&e.id)
+            && !self.mail.waiting(&e.id) && !self.sessions.iter().any(|s| s.queue.iter().any(|q| q.line == e.id)) {
+            if e.held == Some(Held::Queued) { e.held = None; }
             e.seen = Some(seen);
         }
         e.seq = self.next_seq();

@@ -4,6 +4,7 @@ use super::*;
 
 /// An agent that is there: what its tool calls its session, and what it said a session can be set to.
 pub(super) struct Started {
+    pub(super) pid: Option<u32>,
     pub(super) session: Option<String>,
     pub(super) offers: airband_core::tools::Offers,
 }
@@ -78,7 +79,7 @@ const ASKED_EVERY: Duration = Duration::from_millis(150);
 /// from the tower, so the agent goes on when the tower is restarted. Returns once the agent is there (the
 /// holder says so), with what its tool calls its session; or with why it is not.
 pub(super) async fn spawn(app: &Arc<App>, kept: &Kept, fresh: bool) -> Result<Started, NotStarted> {
-    spawn_with(app, &*app.procs, kept, fresh).await
+    spawn_with(app, app.procs.clone(), kept, fresh).await
 }
 
 /// Why an agent is not carried on in a permission mode its launcher does not list.
@@ -96,7 +97,7 @@ pub(super) fn holder_run(cfg: &config::Config, me: std::path::PathBuf, sock: &st
     holder.set.extend(crate::adapters::own_env(&launcher.harness));
     holder.arg("hold").arg("--sock").arg(sock).arg("--cwd").arg(&kept.cwd).arg("--id").arg(&kept.id).arg("--harness").arg(&launcher.harness);
     holder.arg("--by").arg(crate::hold::By::of(held).word());
-    let program: Vec<String> = match held {
+    let mut program: Vec<String> = match held {
         config::Held::Lines { fresh: new, resume, line, stop, settings } => {
             holder.arg("--line").arg(line);
             if let Some(stop) = stop {
@@ -147,6 +148,25 @@ pub(super) fn holder_run(cfg: &config::Config, me: std::path::PathBuf, sock: &st
             program.iter().chain(starts_with.into_iter().flatten()).cloned().collect()
         }
     };
+    // A line-driven agent resumes with the native id substituted above.
+    // A fresh launch never inherits permission from a previous session.
+    if !fresh && matches!(held, config::Held::Lines { .. })
+        && let Some(grant) = cfg.account_resumes.get(&kept.id)
+        && grant.launcher == kept.launcher
+    {
+        if grant.cwd != kept.cwd || kept.cwd.is_empty() || kept.id.is_empty()
+            || grant.account.trim().is_empty() || grant.organization.trim().is_empty()
+        {
+            return Err(crate::hold::CHECK_ACCOUNT.into());
+        }
+        let option = crate::adapters::account_resume_option(&launcher.harness, &kept.launcher, &program, &kept.id)
+            .ok_or(crate::hold::CHECK_ACCOUNT)?;
+        let target = airband_core::identity::AccountIdentity::Id { id: grant.account.clone(), org: Some(grant.organization.clone()) };
+        // Only a fingerprint goes to the holder. It checks the local sign-in
+        // immediately before starting the tool, even after a slow process start.
+        holder.arg("--resume-account").arg(crate::adapters::login_fingerprint(&launcher.harness, &target).ok_or(crate::hold::CHECK_ACCOUNT)?);
+        program.push(option.into());
+    }
     holder.arg("--");
     for a in &program {
         holder.arg(a);
@@ -161,10 +181,42 @@ pub(super) fn holder_run(cfg: &config::Config, me: std::path::PathBuf, sock: &st
     Ok((holder, program))
 }
 
-pub(super) async fn spawn_with(app: &Arc<App>, procs: &dyn edges::procs::Procs, kept: &Kept, fresh: bool) -> Result<Started, NotStarted> {
+/// Creating a process can block under load. Keep serving other requests, but never
+/// abandon or retry the launch: the original process may yet appear.
+async fn start_process(launch: impl FnOnce() -> Result<(), String> + Send + 'static, id: &str) -> Result<(), String> {
+    let mut started = tokio::task::spawn_blocking(launch);
+    let result = tokio::select! {
+        done = &mut started => done,
+        _ = tokio::time::sleep(Duration::from_secs(10)) => {
+            log(format!("agent {id}: still waiting for the system to start its holder"));
+            started.await
+        }
+    };
+    result.map_err(|_| "holder launch interrupted".to_string())?.map_err(|e| format!("its holder did not start: {e}"))
+}
+
+#[tokio::test]
+async fn startup_blocked_process_keeps_runtime_responsive() {
+    let (send, recv) = std::sync::mpsc::channel();
+    let launch = start_process(move || recv.recv_timeout(Duration::from_secs(4)).map_err(|e| e.to_string()), "test");
+    let resume = async { tokio::task::yield_now().await; send.send(()).unwrap(); };
+    let (result, ()) = tokio::join!(launch, resume);
+    result.unwrap();
+    let failed = start_process(|| Err("unavailable".into()), "test").await.unwrap_err();
+    assert!(failed.contains("unavailable"));
+}
+
+pub(super) fn start_failure(why: String) -> NotStarted {
+    match why.as_str() {
+        crate::hold::CHECK_ACCOUNT | crate::hold::SIGN_IN | crate::hold::WRONG_SESSION => NotStarted::Told(why),
+        _ => NotStarted::Failed(why),
+    }
+}
+
+pub(super) async fn spawn_with(app: &Arc<App>, procs: Arc<dyn edges::procs::Procs + Send>, kept: &Kept, fresh: bool) -> Result<Started, NotStarted> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let sock = socket(&kept.id);
-    let (holder, program) = holder_run(&app.cfg(), me, &sock, kept, fresh)?;
+    let (holder, program) = holder_run(&app.cfg(), me, &sock, kept, fresh).map_err(start_failure)?;
     #[cfg(unix)]
     {
         if let Some(dir) = sock.parent() {
@@ -172,15 +224,21 @@ pub(super) async fn spawn_with(app: &Arc<App>, procs: &dyn edges::procs::Procs, 
         }
         airband_io::files::remove(&sock).ok();
     }
-    procs.start_apart(holder).map_err(|e| format!("its holder did not start: {e}"))?;
+    let id = short_id(&kept.id);
+    log(format!("agent {id}: starting its holder"));
+    start_process(move || procs.start_apart(holder), &id).await?;
+    log(format!("agent {id}: holder started, waiting for check-in"));
     let called = program.first().cloned().unwrap_or_default();
-    let until = Instant::now() + STARTS_WITHIN;
+    // Allow the Windows ACP opening window plus time to start the holder.
+    let slow_start = app.cfg().launchers.get(&kept.launcher).is_some_and(|l| crate::adapters::slow_opening(&l.harness));
+    let within = if slow_start { Duration::from_secs(300) } else { STARTS_WITHIN };
+    let until = Instant::now() + within;
     let mut listening = false;
     while Instant::now() < until {
-        match status(&kept.id).await {
-            Ok(crate::hold::State::Ready { session, offers, .. }) => return Ok(Started { session, offers }),
-            Ok(crate::hold::State::Failed { why }) => return Err(NotStarted::Failed(why)),
-            Ok(crate::hold::State::NoSuch(no)) => return Err(NotStarted::NoSuch(no)),
+        match edges::holder::identified(&kept.id).await {
+            Ok((crate::hold::State::Ready { session, offers, .. }, pid)) => return Ok(Started { session, offers, pid }),
+            Ok((crate::hold::State::Failed { why }, _)) => return Err(start_failure(why)),
+            Ok((crate::hold::State::NoSuch(no), _)) => return Err(NotStarted::NoSuch(no)),
             Ok(_) => listening = true,
             // it is there and reads no version this tower speaks: it never will, and he is told which to update
             Err(edges::holder::Unanswered::OtherVersion(older)) => return Err(NotStarted::OtherVersion(older)),
@@ -195,18 +253,29 @@ pub(super) async fn spawn_with(app: &Arc<App>, procs: &dyn edges::procs::Procs, 
     if let Err(e) = say(&kept.id, format!("{}\n", crate::hold::Tell::End.line()).as_bytes()).await {
         log(format!("{called} was late and could not be told to end ({e}); it may still start"));
     }
-    Err(format!("{called} had not started after {} seconds", STARTS_WITHIN.as_secs()).into())
+    Err(format!("{called} had not started after {} seconds", within.as_secs()).into())
 }
 
 /// Carry on a held agent whose holder has gone, and remember what its session is called now.
 pub(super) async fn revive(app: &Arc<App>, kept: &Kept) -> Result<(), String> {
-    let started = spawn(app, kept, false).await.map_err(|e| e.to_string())?;
+    reopen(app, kept, false).await
+}
+
+pub(super) async fn reopen(app: &Arc<App>, kept: &Kept, fresh: bool) -> Result<(), String> {
+    let started = spawn(app, kept, fresh).await.map_err(|e| e.to_string())?;
     let mut inner = app.change();
     if let Some(k) = inner.held.iter_mut().find(|k| k.id == kept.id) {
         k.session = started.session.or(k.session.take());
     }
     learn(app, &mut inner, &kept.launcher, started.offers);
-    if let Some(s) = inner.session(&kept.id) { s.settings_rev.next(); }
+    let history = fresh.then(|| recorded::Recorded::read(&inner, &kept.id).whole());
+    if let Some(s) = inner.session(&kept.id) {
+        if let Some(history) = history { s.recorded = Some(history); }
+        if s.agent.pid.is_some_and(|pid| !app.procs.alive(pid)) { s.agent.pid = None; }
+        s.holder_pid = started.pid;
+        s.holder_missing = false;
+        s.settings_rev.next();
+    }
     inner.tell();
     Ok(())
 }
@@ -218,6 +287,7 @@ pub(super) async fn revive(app: &Arc<App>, kept: &Kept) -> Result<(), String> {
 /// (`defaults::for_launcher`); nothing passes nothing.
 /// `line` is the chat line the task is written as, so the agent taking it in marks that line seen.
 /// Why it did not start is [`NotStarted`]: what he is told, and what only the log is.
+#[cfg(test)]
 pub(in crate::tower) async fn start(app: &Arc<App>, launcher: &str, cwd: &str, new: New, task: &str, line: &str) -> Result<String, NotStarted> {
     start_as(app, new_id(), launcher, cwd, new, task, line).await
 }
@@ -245,9 +315,11 @@ pub(in crate::tower) async fn start_as(app: &Arc<App>, id: String, launcher: &st
         let mut inner = app.change();
         learn(app, &mut inner, launcher, started.offers);
         inner.held.push(kept.clone());
-        let taken = task.is_empty().then(|| inner.check_in(&Agent { id: kept.id.clone(), harness, cwd: Some(cwd.to_string()), name: None, title: None, pid: None, deliver: Some(Deliver::Held), meta: Default::default() }));
+        let taken = inner.find(&kept.id).is_none().then(|| inner.check_in(&Agent { id: kept.id.clone(), harness, cwd: Some(cwd.to_string()), name: None, title: None, pid: None, deliver: Some(Deliver::Held), meta: Default::default() }));
         if let Some(s) = inner.session(&kept.id) {
-            s.waiting = true;
+            s.holder_pid = started.pid;
+            // A launch with a first task owns that turn before the first hook.
+            s.waiting = task.is_empty();
         }
         taken
     };

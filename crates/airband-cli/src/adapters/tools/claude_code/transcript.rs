@@ -364,13 +364,25 @@ pub(crate) fn heard(agent: &Agent) -> crate::adapters::Heard {
     let row = crate::adapters::row_says(HARNESS, Row::SubagentTranscript);
     let helpers = std::path::Path::new(&row).parent().map(|folder| main.with_extension("").join(folder));
     let helpers = helpers.and_then(|folder| airband_io::files::entries(&folder).ok()).unwrap_or_default().iter().filter_map(|p| crate::adapters::written(p)).max();
-    crate::adapters::Heard { written: crate::adapters::written(&main), helpers, calling: tail_of(agent, LATELY_READ).is_some_and(|tail| calling_in(&tail)) }
+    let written = crate::adapters::written(&main);
+    let tail = tail_of(agent, LATELY_READ);
+    let (written, calling) = tail.as_deref().map_or((written, false), |tail| activity_in(tail, written));
+    crate::adapters::Heard { written, helpers, calling }
 }
 
 /// Whether a call the session made in `tail` has no result yet: one it made since its turn last ended whose
 /// result is not written. Its subagents' records are left out (a subagent run in the foreground is the session's
 /// own call, open until the subagent is done).
 pub(super) fn calling_in(tail: &str) -> bool {
+    activity_in(tail, None).1
+}
+
+/// A queued prompt can be written long after an error, without a turn ever starting.
+/// Keep the time of the last actual turn record until the tool takes up work again.
+fn activity_in(tail: &str, written: Option<u64>) -> (Option<u64>, bool) {
+    // Only fall back to the file time for an actual, undated response.
+    let mut queued = true;
+    let mut last = None;
     let mut open: Vec<String> = Vec::new();
     for line in tail.lines() {
         let Ok(entry) = serde_json::from_str::<Value>(line) else { continue };
@@ -378,7 +390,18 @@ pub(super) fn calling_in(tail: &str) -> bool {
             continue;
         }
         let parts = entry["message"]["content"].as_array().map(Vec::as_slice).unwrap_or_default();
+        // User input, a synthetic acknowledgement or a metadata rewrite
+        // cannot advance the time of the last model or tool activity.
+        let response = entry["type"] == "assistant" && entry["message"]["model"] != "<synthetic>";
+        let result = entry["type"] == "user" && parts.iter().any(|p| p["type"] == "tool_result");
+        if response || result {
+            queued = false;
+            last = entry["timestamp"].as_str().and_then(airband_core::clock::parse_rfc3339);
+        } else if entry["type"] == "user" || entry["type"] == "assistant" {
+            queued = true;
+        }
         match entry["type"].as_str() {
+            Some("queue-operation") => queued = true,
             // the turn is over: nothing it made is still open
             Some("system") if entry["subtype"] == "turn_duration" => open.clear(),
             Some("history-suppression") if taken(&entry) => open.clear(),
@@ -392,7 +415,14 @@ pub(super) fn calling_in(tail: &str) -> bool {
             _ => {}
         }
     }
-    !open.is_empty()
+    // A clock ahead of this machine must not keep a turn active indefinitely.
+    // A later file write still cannot move a dated model event forward.
+    let activity = match (last, written) {
+        (Some(at), Some(file)) => Some(at.min(file)),
+        (None, file) if !queued => file,
+        _ => last,
+    };
+    (activity, !open.is_empty())
 }
 
 /// Where the latest turn stands, by the newest record in `tail` that says, its helpers' records left out:
@@ -423,9 +453,48 @@ fn taken(entry: &Value) -> bool {
     serde_json::from_value::<Suppressed>(entry["cause"].clone()).is_ok()
 }
 
+/// Claude may still send the prompt after cancelling a hook. Only the
+/// main turn can establish the outcome, including a later provider error.
+fn submission_cancelled(tail: &str) -> bool {
+    if !tail.contains("\"hook_cancelled\"") {
+        return false;
+    }
+    let mut cancelled = false;
+    for line in tail.lines().rev() {
+        let Ok(entry) = serde_json::from_str::<Value>(line) else { continue };
+        if entry["isSidechain"] == true {
+            continue;
+        }
+        match entry["type"].as_str() {
+            Some("attachment") => {
+                let hook = &entry["attachment"];
+                if hook["type"] == "hook_cancelled" && hook["hookEvent"].as_str().or_else(|| hook["hookName"].as_str()) == Some("UserPromptSubmit") {
+                    cancelled = true;
+                }
+            }
+            Some("user") => {
+                let content = &entry["message"]["content"];
+                let prompt = content.is_string() || content.as_array().is_some_and(|parts| parts.iter().any(|p| p["type"] == "text" || p["type"] == "image"));
+                return cancelled && prompt && entry["isMeta"] != true && !calling_in(tail);
+            }
+            Some("assistant" | "api-request") => return false,
+            Some("system") if entry["subtype"] == "turn_duration" => return false,
+            Some("history-suppression") if taken(&entry) => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
 pub(super) fn turn_in(tail: &str) -> crate::adapters::Turn {
     use crate::adapters::Turn;
     use airband_core::agent::TurnEnded;
+    if submission_cancelled(tail) {
+        return Turn::Unsaid;
+    }
+    if placeholder_in(tail) {
+        return Turn::Unsaid;
+    }
     for line in tail.lines().rev() {
         let Ok(entry) = serde_json::from_str::<Value>(line) else { continue };
         if entry["isSidechain"] == true {
@@ -449,6 +518,28 @@ pub(super) fn turn_in(tail: &str) -> crate::adapters::Turn {
         return said;
     }
     Turn::Unsaid
+}
+
+/// A stop can write a synthetic assistant row even while a new input is
+/// waiting. A duration or queued line does not turn it into a model answer.
+fn placeholder_in(tail: &str) -> bool {
+    if !tail.contains("<synthetic>") { return false; }
+    for line in tail.lines().rev() {
+        let Ok(row) = serde_json::from_str::<Value>(line) else { continue };
+        if row["isSidechain"] == true { continue; }
+        match row["type"].as_str() {
+            Some("assistant") => return row["message"]["model"] == "<synthetic>"
+                && row["message"]["stop_reason"] == "stop_sequence" && row["isApiErrorMessage"] != true,
+            Some("user") => return false,
+            Some("history-suppression") if taken(&row) => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+pub(super) fn placeholder(agent: &Agent) -> bool {
+    tail_of(agent, LATELY_READ).is_some_and(|tail| placeholder_in(&tail))
 }
 
 /// One answer of the model's as the transcript keeps it. Claude Code writes an answer a part at a time, each
@@ -475,11 +566,15 @@ pub(crate) fn failed(agent: &Agent) -> crate::adapters::Failed {
     tail_of(agent, LATELY_READ).map(|tail| failed_in(&tail)).unwrap_or_default()
 }
 
+/// A cancelled submission has its own explanation and no provider code or reset time.
 /// Why the turn `tail` ends with failed, when it ends with an error the API gave (`isApiErrorMessage`): the words
 /// Claude Code showed him for it ("You've hit your limit Â· resets 3pm", "Claude AI usage limit reached|<moment>"),
 /// with when it resets read out of them, and the code it wrote with them (`error`), both read by its row. Nothing for a turn that ended any other way, or is
 /// going. Its helpers' records are left out.
 pub(super) fn failed_in(tail: &str) -> crate::adapters::Failed {
+    if submission_cancelled(tail) {
+        return crate::adapters::Failed { words: Some("Claude Code cancelled the UserPromptSubmit hook.".into()), ..Default::default() };
+    }
     for line in tail.lines().rev() {
         let Ok(entry) = serde_json::from_str::<Value>(line) else { continue };
         if entry["isSidechain"] == true {
@@ -696,5 +791,77 @@ mod tests {
         assert_eq!(new_lines(transcript.to_str().unwrap(), "s1", "json", FirstLook::FromStart, |_, _| seen += 1), None);
         assert_eq!((seen, std::fs::read_to_string(&note).unwrap().as_str()), (0, newer));
         let _ = std::fs::remove_dir_all(&home);
+    }
+}
+
+#[cfg(test)]
+mod synthetic_stop_tests {
+    use super::*;
+
+    #[test]
+    fn a_placeholder_after_stop_is_not_a_completed_reply_or_fresh_activity() {
+        assert_eq!(activity_in(r#"{"type":"system","subtype":"turn_duration"}"#, Some(42)), (None, false));
+        let first = r#"{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"model":"opus","stop_reason":"end_turn"}}"#;
+        let placeholder = r#"{"type":"assistant","timestamp":"2026-01-01T00:30:00Z","message":{"model":"<synthetic>","stop_reason":"stop_sequence","content":[{"type":"text","text":"No response requested."}]}}"#;
+        let tail = format!("{first}\n{placeholder}\n{{\"type\":\"queue-operation\"}}");
+        assert_eq!(activity_in(&tail, Some(u64::MAX)).0, airband_core::clock::parse_rfc3339("2026-01-01T00:00:00Z"));
+        assert_eq!(turn_in(&tail), crate::adapters::Turn::Unsaid);
+        assert!(closing_in(&tail).is_none());
+        let answered = r#"{"type":"assistant","message":{"model":"opus","stop_reason":"end_turn","content":[{"type":"text","text":"Task complete."}]}}"#;
+        let next = format!("{tail}\n{{\"type\":\"user\"}}\n{answered}");
+        assert!(!placeholder_in(&next));
+        assert_eq!(closing_in(&next).unwrap().text, "Task complete.");
+    }
+}
+
+#[cfg(test)]
+mod cancelled_submit {
+    use super::*;
+    use crate::adapters::Turn;
+    use airband_core::agent::TurnEnded;
+
+    const LIMIT: &str = r#"{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","message":{"model":"<synthetic>","content":[{"type":"text","text":"You've hit your limit"}]}}"#;
+    const INPUT: &str = r#"{"type":"user","message":{"content":"Next request"}}"#;
+    const CANCEL: &str = r#"{"type":"attachment","attachment":{"type":"hook_cancelled","hookEvent":"UserPromptSubmit"}}"#;
+    const CALL: &str = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"job"}]}}"#;
+
+    #[test]
+    fn cancelled_input_does_not_replay_the_previous_limit() {
+        let tail = format!("{LIMIT}\n{INPUT}\n{CANCEL}");
+        for suffix in ["", r#"{"type":"queue-operation","operation":"enqueue"}"#, r#"{"type":"assistant","isSidechain":true,"message":{"stop_reason":"end_turn"}}"#] {
+            let piece = format!("{tail}\n{suffix}");
+            assert_eq!(turn_in(&piece), Turn::Unsaid);
+            let failed = failed_in(&piece);
+            assert!(failed.failure.is_none() && failed.resets.is_none());
+            assert_eq!(failed.words.as_deref(), Some("Claude Code cancelled the UserPromptSubmit hook."));
+            assert!(closing_in(&piece).is_none());
+        }
+    }
+
+    #[test]
+    fn a_hook_timeout_does_not_end_a_slow_request() {
+        let tail = format!("{INPUT}\n{CANCEL}\n{{\"type\":\"api-request-route\"}}");
+        assert_eq!(turn_in(&tail), Turn::Unsaid);
+        let sent = format!("{tail}\n{{\"type\":\"api-request\"}}");
+        assert_eq!(turn_in(&sent), Turn::Going);
+        assert_eq!(turn_in(&format!("{sent}\n{CALL}")), Turn::Going);
+        assert_eq!(turn_in(&format!("{sent}\n{LIMIT}")), Turn::Ended(TurnEnded::Failed));
+    }
+
+    #[test]
+    fn only_the_main_prompt_can_be_cancelled() {
+        for other in [CANCEL.replace("UserPromptSubmit", "PreToolUse"), CANCEL.replacen('{', r#"{"isSidechain":true,"#, 1)] {
+            assert_eq!(turn_in(&format!("{INPUT}\n{other}")), Turn::Going);
+        }
+        let tail = format!("{INPUT}\n{CANCEL}");
+        assert_eq!(turn_in(&format!("{CALL}\n{tail}")), Turn::Going);
+        assert_eq!(turn_in(&format!("{tail}\n{CALL}")), Turn::Going);
+        assert_eq!(turn_in(&format!("{tail}\n{INPUT}")), Turn::Going);
+        let answer = r#"{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"Done"}]}}"#;
+        let done = format!("{tail}\n{answer}");
+        assert_eq!(turn_in(&done), Turn::Ended(TurnEnded::Unsaid));
+        assert_eq!(closing_in(&done).unwrap().text, "Done");
+        let stopped = format!("{tail}\n{{\"type\":\"system\",\"subtype\":\"turn_duration\"}}");
+        assert_eq!(turn_in(&stopped), Turn::Ended(TurnEnded::Unsaid));
     }
 }

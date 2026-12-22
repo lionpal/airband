@@ -46,19 +46,19 @@ fn logins_are_kept_switched_and_forgotten_as_the_row_says() {
     // signed in to another in Codex itself, and saved
     std::fs::write(h.join(".codex").join("auth.json"), codex_login("bo@example.com", "u-bo", 1)).unwrap();
     assert_eq!(save("codex").unwrap(), "bo@example.com");
-    let (all, _) = list("codex", true);
+    let (all, _) = list("codex", true, &|_| {});
     assert_eq!(all.iter().map(|a| (a.label.as_str(), a.live)).collect::<Vec<_>>(), [("ada@example.com", false), ("bo@example.com", true)]);
     // Codex refreshed bo's login since it was saved
     std::fs::write(h.join(".codex").join("auth.json"), codex_login("bo@example.com", "u-bo", 2)).unwrap();
     switch("codex", "ada@example.com").unwrap();
     assert_eq!(live(&h), codex_login("ada@example.com", "u-ada", 1));
-    assert!(list("codex", true).0.iter().any(|a| a.label == "ada@example.com" && a.live));
+    assert!(list("codex", true, &|_| {}).0.iter().any(|a| a.label == "ada@example.com" && a.live));
     // switching back gives bo's login as Codex last had it, not as it was first saved
     switch("codex", "2").unwrap();
     assert_eq!(live(&h), codex_login("bo@example.com", "u-bo", 2));
     // forgetting ada leaves bo in use
     assert_eq!(forget("codex", "ada@example.com").unwrap(), "ada@example.com");
-    let (all, _) = list("codex", true);
+    let (all, _) = list("codex", true, &|_| {});
     assert_eq!(all.iter().map(|a| (a.label.as_str(), a.live)).collect::<Vec<_>>(), [("bo@example.com", true)]);
     assert_eq!(live(&h), codex_login("bo@example.com", "u-bo", 2));
     // saved logins are kept where only he can read them, under airband's folder
@@ -80,7 +80,7 @@ fn a_login_signed_in_here_that_is_not_kept_is_found_and_attached_once() {
     std::fs::write(h.join(".codex").join("auth.json"), codex_login("dee@example.com", "u-dee", 2)).unwrap();
     assert_eq!(attach(found.remove(0)).unwrap(), "dee@example.com");
     assert!(unattached_of(codex()).is_empty(), "kept now");
-    assert_eq!(list("codex", true).0.iter().map(|a| (a.label.as_str(), a.live)).collect::<Vec<_>>(), [("dee@example.com", true)]);
+    assert_eq!(list("codex", true, &|_| {}).0.iter().map(|a| (a.label.as_str(), a.live)).collect::<Vec<_>>(), [("dee@example.com", true)]);
 }
 
 /// One not saved yet is said so; nothing signed in is said so too.
@@ -90,7 +90,7 @@ fn a_login_in_use_that_is_not_saved_is_said() {
     assert!(save("codex").is_err(), "nothing signed in");
     airband_io::files::make_folder(&h.join(".codex")).unwrap();
     std::fs::write(h.join(".codex").join("auth.json"), codex_login("cy@example.com", "u-cy", 1)).unwrap();
-    let (all, note) = list("codex", true);
+    let (all, note) = list("codex", true, &|_| {});
     assert!(all.is_empty());
     assert!(note.is_some_and(|n| n.contains("save")));
 }
@@ -101,7 +101,7 @@ fn credential_store_accounts_can_be_listed_with_only_saved_metadata() {
     let tool = "antigravity-cli";
     let about = About { label: "saved account".into(), ..Default::default() };
     write_saved(tool, "one", &[], &about).unwrap();
-    let (names, note) = list(tool, true);
+    let (names, note) = list(tool, true, &|_| {});
     assert_eq!(names.len(), 1);
     assert_eq!(names[0].label, "saved account");
     assert!(note.is_none());
@@ -147,7 +147,7 @@ fn the_tower_lists_logins_kept_in_the_system_store_without_reading_it() {
     write_saved(tool, "one", &[Some(b"saved".to_vec())], &about).unwrap();
     airband_io::files::write_private(&put_in_use_at(tool), "one").unwrap();
     QUIET.store(true, std::sync::atomic::Ordering::SeqCst);
-    let (all, _) = list(tool, false);
+    let (all, _) = list(tool, false, &|_| {});
     QUIET.store(false, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(all.iter().map(|a| (a.label.as_str(), a.live)).collect::<Vec<_>>(), [("him@example.com", true)]);
     airband_io::files::remove_folder(&h).ok();

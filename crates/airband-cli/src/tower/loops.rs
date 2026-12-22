@@ -31,6 +31,9 @@ pub(super) async fn activity_loop(app: Arc<App>) {
         else {
             continue;
         };
+        for ((told, _, _), id, _) in &typed {
+            for t in told.iter().filter(|t| !t.his) { peers::accepted(&app, id, &t.id); }
+        }
         let mut inner = app.change();
         for ((told, pictures, upto), id, _) in typed {
             inner.told(&id, told, pictures, upto);
@@ -171,11 +174,15 @@ pub(super) async fn not_taken_in(app: &Arc<App>) {
 /// at work is read for where its turn stands ([`crate::adapters::turn`]).
 pub(super) async fn settle_loop(app: Arc<App>) {
     let mut seen = HashMap::new();
+    let mut missing = HashSet::new();
     let mut states = Vec::new();
     loop {
         tokio::time::sleep(super::tasks::every::SETTLE).await;
         hear_records(&app).await;
+        held::check_holders(&app).await;
+        peers::settle_missing(&app, &mut missing);
         settle(&app, &mut seen).await;
+        warn_quiet(&app, now_ms());
         // one that has not been heard from in a while is no longer at work, with nothing else changing: a radio
         // that is looking is told
         let now = {
@@ -190,36 +197,76 @@ pub(super) async fn settle_loop(app: Arc<App>) {
     }
 }
 
+const QUIET_TURN: &str = "No activity recorded for an hour. This turn may be stuck. Check for running jobs before restarting the chat.";
+
+/// Reuse the activity and helper records we just checked. One notice per
+/// quiet spell, even if the tower restarts. Never send the task again.
+const NO_RECEIPT: &str = "The agent has not confirmed a message for five minutes. It may already have it. Check the conversation before sending again.";
+
+pub(super) fn warn_quiet(app: &Arc<App>, now: u64) {
+    let peer = peers::unconfirmed_since(app);
+    let mut inner = app.change();
+    let open = inner.open_ids();
+    let pending: Vec<_> = inner.sessions.iter().filter_map(|s| {
+        let id = &s.agent.id;
+        let sent = inner.mail.unconfirmed_since(id).or_else(|| peer.get(id).copied())?;
+        (!s.archived && !s.interrupting && !s.holder_missing && !inner.is_hidden(Some(id))
+            && now.saturating_sub(sent) >= 5 * 60 * 1000
+            && !inner.log.iter().rev().any(|e| e.notice && e.at >= sent && e.agent.as_deref() == Some(id) && e.full == NO_RECEIPT))
+            .then(|| id.clone())
+    }).collect();
+    if !pending.is_empty() {
+        for id in pending {
+            intake::enqueue(&mut inner, &id, true, NO_RECEIPT.into(), Some(Kind::Fyi), Vec::new(), None);
+        }
+        inner.tell();
+    }
+    let quiet: Vec<_> = inner.sessions.iter().filter(|s| {
+        !s.archived && !inner.is_hidden(Some(&s.agent.id)) && inner.quiet_turn(s, &open, now)
+            && !inner.log.iter().rev().any(|e| e.notice && e.agent.as_deref() == Some(&s.agent.id)
+                && e.at >= s.active_at.max(s.helper_at) && e.full == QUIET_TURN)
+    }).map(|s| s.agent.id.clone()).collect();
+    if !quiet.is_empty() {
+        for id in quiet {
+            intake::enqueue(&mut inner, &id, true, QUIET_TURN.into(), Some(Kind::Fyi), Vec::new(), None);
+        }
+        inner.tell();
+    }
+}
+
 /// What the record of each agent that could be at work says of whether it is doing anything: when it and its
 /// helpers' records were last written, and whether a tool call in it is open ([`crate::adapters::heard`]).
 pub(super) async fn hear_records(app: &Arc<App>) {
     let looked_at: Vec<agent::Agent> = app.read().sessions.iter().filter(|s| !s.waiting || s.helpers > 0).map(|s| s.agent.clone()).collect();
-    let read = tokio::task::spawn_blocking(move || looked_at.into_iter().map(|a| (crate::adapters::heard(&a), a.id)).collect::<Vec<_>>()).await.unwrap_or_default();
+    let read = tokio::task::spawn_blocking(move || looked_at.into_iter().map(|a| (crate::adapters::heard(&a), a.id, a.pid)).collect::<Vec<_>>()).await.unwrap_or_default();
     let mut inner = app.change();
-    for (heard, id) in read {
-        let Some(s) = inner.session(&id) else { continue };
+    for (heard, id, pid) in read {
+        let Some(s) = inner.session(&id).filter(|s| s.agent.pid == pid) else { continue };
         s.active_at = s.active_at.max(heard.written.unwrap_or_default()).max(heard.helpers.unwrap_or_default());
         s.helper_at = s.helper_at.max(heard.helpers.unwrap_or_default());
         s.calling = heard.calling;
     }
 }
 
+/// A transcript ending must belong to the same process and uninterrupted turn at both looks.
+pub(super) type TurnLook = (crate::adapters::Turn, Option<u32>, u64, u64);
+
 /// One look at the agents at work, `seen` holding what the look before found. One whose record said its turn
 /// ended at both looks, and that is at work still, has its turn ended as its record says: a minute is long
 /// enough for any word its tool was still to send. One with a tool call still running never reads ended, however
 /// long the call runs.
-pub(super) async fn settle(app: &Arc<App>, seen: &mut HashMap<String, crate::adapters::Turn>) {
-    let working: Vec<agent::Agent> = app.read().sessions.iter().filter(|s| !s.waiting).map(|s| s.agent.clone()).collect();
-    seen.retain(|id, _| working.iter().any(|a| &a.id == id));
-    let read = tokio::task::spawn_blocking(move || working.into_iter().map(|a| (crate::adapters::turn(&a), a)).collect::<Vec<_>>()).await.unwrap_or_default();
-    for (turn, agent) in read {
-        let before = seen.insert(agent.id.clone(), turn);
-        let crate::adapters::Turn::Ended(ended) = turn else { continue };
-        if before != Some(turn) || !app.read().find(&agent.id).is_some_and(|s| !s.waiting) {
-            continue;
-        }
+pub(super) async fn settle(app: &Arc<App>, seen: &mut HashMap<String, TurnLook>) {
+    let working: Vec<_> = app.read().sessions.iter().filter(|s| !s.waiting && !s.holder_missing)
+        .map(|s| (s.agent.clone(), s.turn_ends, s.active_at)).collect();
+    seen.retain(|id, _| working.iter().any(|(a, _, _)| &a.id == id));
+    let read = tokio::task::spawn_blocking(move || working.into_iter().map(|(a, ends, active)| {
+        ((crate::adapters::turn(&a), a.pid, ends, active), a)
+    }).collect::<Vec<_>>()).await.unwrap_or_default();
+    for (look, agent) in read {
+        let before = seen.insert(agent.id.clone(), look);
+        let (crate::adapters::Turn::Ended(ended), pid, ends, active) = look else { continue };
+        if before != Some(look) { continue; }
         seen.remove(&agent.id);
-        log(format!("{}: its turn ended with no word from its tool ({ended:?})", short_id(&agent.id)));
         // what it said as it ended is in its record: he hears it as he would have from its tool. The record's
         // id for the answer goes with it, so its tool's own word of that turn, coming late, is not a second one.
         let read = agent.clone();
@@ -234,6 +281,11 @@ pub(super) async fn settle(app: &Arc<App>, seen: &mut HashMap<String, crate::ada
             }
             None => agent::Event::Stopped { why: None, ended: Some(ended), failure: None, resets: None },
         };
+        if !app.read().find(&agent.id).is_some_and(|s| !s.waiting && !s.holder_missing
+            && s.agent.pid == pid && s.turn_ends == ends && s.active_at == active) {
+            continue;
+        }
+        log(format!("{}: its turn ended with no word from its tool ({ended:?})", short_id(&agent.id)));
         if let Err(e) = intake::take(app, agent::AgentEvent::new(agent, event)) {
             log(format!("its ended turn was not taken: {e:?}"));
         }
@@ -341,6 +393,19 @@ mod tests {
         assert!(!waiting(&app, "done"), "it read ended once since it went back to work");
     }
 
+    #[tokio::test]
+    async fn terminal_record_a_new_turn_needs_two_observations_of_its_own() {
+        let app = crate::tower::http::tests::app("turn-look");
+        let a = at_work(&app, "switch", "api-error.jsonl");
+        let mut seen = HashMap::new();
+        settle(&app, &mut seen).await;
+        intake::take(&app, ev(&a, Event::Stopped { why: None, ended: Some(TurnEnded::Interrupted), failure: None, resets: None })).unwrap();
+        intake::take(&app, ev(&a, Event::Working)).unwrap();
+        settle(&app, &mut seen).await;
+        assert!(!waiting(&app, "switch"));
+        assert!(said(&app, "switch").is_empty());
+    }
+
     /// What an agent has said to him, oldest first.
     fn said(app: &Arc<App>, id: &str) -> Vec<String> {
         app.read().log.iter().filter(|e| !e.his && e.agent.as_deref() == Some(id)).map(|e| e.full.clone()).collect()
@@ -438,6 +503,107 @@ mod tests {
         intake::take(&app, ev(&agent, Event::Checkin)).unwrap();
         intake::take(&app, ev(&agent, Event::Model { name: "Opus".into(), effort: None })).unwrap();
         assert_eq!(state_at(&app, "a", now_ms()), AgentState::Idle);
+    }
+
+    #[tokio::test]
+    async fn unconfirmed_mail_warns_once_without_resending_or_claiming_success() {
+        let app = crate::tower::http::tests::app("unconfirmed-chat");
+        let agent = agent::Agent { cwd: Some("/x/shop".into()), deliver: Some(agent::Deliver::Held), ..crate::adapters::agent_with("h", "test") };
+        intake::take(&app, ev(&agent, Event::Checkin)).unwrap();
+        let sent = {
+            let mut inner = app.change();
+            let session = inner.session("h").unwrap();
+            session.waiting = true;
+            session.queue.push(Queued { line: "line".into(), words: "Check the result.".into() });
+            inner.reserve_mail("h", "receipt").unwrap();
+            inner.mail.unconfirmed_since("h").unwrap()
+        };
+        let count = || app.read().log.iter().filter(|e| e.notice && e.full == NO_RECEIPT).count();
+        warn_quiet(&app, sent + 5 * MINUTE - 1);
+        assert_eq!(count(), 0);
+        warn_quiet(&app, sent + 5 * MINUTE);
+        warn_quiet(&app, sent + 6 * MINUTE);
+        assert_eq!(count(), 1);
+        let mut inner = app.change();
+        assert!(inner.reserve_mail("h", "retry").is_none());
+        assert!(!inner.accept_mail("other", "receipt", sent + 7 * MINUTE));
+        assert!(inner.accept_mail("h", "receipt", sent + 7 * MINUTE));
+    }
+
+    #[tokio::test]
+    async fn a_managed_worker_needs_sign_in_then_finishes_on_the_same_session() {
+        use airband_core::failure::{AccountProblem, Failure};
+        let app = crate::tower::http::tests::app("worker-sign-in");
+        let worker = agent::Agent { cwd: Some("/x/shop".into()), deliver: Some(agent::Deliver::Held), ..crate::adapters::agent_with("w", "test") };
+        let take = |event| intake::take(&app, ev(&worker, event)).unwrap();
+        take(Event::Checkin);
+        app.change().reporting.insert("w".into(), crate::tower::state::Reporting { worker: "worker".into(), lead: "lead".into() });
+        take(Event::Working);
+        take(Event::Stopped { why: Some(crate::hold::SIGN_IN.into()), ended: Some(TurnEnded::Failed), failure: Some(Failure::SignIn), resets: None });
+        {
+            let inner = app.read();
+            let s = inner.find("w").unwrap();
+            assert!(s.waiting);
+            assert_eq!(inner.state_of(s, &inner.open_ids()), AgentState::Asking);
+            assert_eq!(inner.last_said("w").unwrap().account, Some(AccountProblem::SignIn));
+        }
+        // The owner explicitly retries. A fresh check-in by itself is not a result.
+        take(Event::Checkin);
+        take(Event::Working);
+        take(Event::Said { text: "Task complete.".into(), kind: None, turn: Some("second".into()) });
+        let inner = app.read();
+        assert_eq!(inner.reporting["w"].lead, "lead");
+        assert!(inner.find("w").unwrap().waiting);
+        assert_eq!(inner.log.iter().filter(|e| e.agent.as_deref() == Some("w") && e.full == "Task complete.").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_worker_with_an_open_question_is_asking_even_during_a_turn() {
+        let app = crate::tower::http::tests::app("open-worker-question");
+        let agent = agent::Agent { cwd: Some("/x/shop".into()), deliver: Some(agent::Deliver::Held), ..crate::adapters::agent_with("h", "claude-code") };
+        intake::take(&app, ev(&agent, Event::Checkin)).unwrap();
+        intake::take(&app, ev(&agent, Event::Working)).unwrap();
+        let mut inner = app.change();
+        let id = intake::enqueue_with(&mut inner, "h", true, "Which account?".into(), Some(Kind::NeedsYou), Vec::new(), Vec::new(), None).unwrap();
+        let s = inner.find("h").unwrap();
+        assert!(!s.waiting);
+        let open = inner.open_ids();
+        assert!(open.contains(&id));
+        assert_eq!(inner.state_of(s, &open), AgentState::Asking);
+        assert_eq!(inner.state_of(s, &Default::default()), AgentState::Working);
+    }
+
+    #[tokio::test]
+    async fn silence_warns_once_without_releasing_the_turn_or_replaying_work() {
+        let app = crate::tower::http::tests::app("quiet-held");
+        let agent = agent::Agent { cwd: Some("/x/shop".into()), deliver: Some(agent::Deliver::Held), ..crate::adapters::agent_with("h", "claude-code") };
+        intake::take(&app, ev(&agent, Event::Checkin)).unwrap();
+        intake::take(&app, ev(&agent, Event::Working)).unwrap();
+        let now = now_ms();
+        let hour = 60 * MINUTE;
+        app.change().session("h").unwrap().active_at = now - hour;
+        let count = || app.read().log.iter().filter(|e| e.notice && e.full == QUIET_TURN).count();
+        warn_quiet(&app, now - 1);
+        assert_eq!(count(), 0);
+        app.change().session("h").unwrap().helper_at = now;
+        warn_quiet(&app, now);
+        assert_eq!(count(), 0);
+        app.change().session("h").unwrap().helper_at = 0;
+        warn_quiet(&app, now);
+        warn_quiet(&app, now + MINUTE);
+        assert_eq!(count(), 1);
+        assert!(app.read().stalled().is_empty());
+        assert!(!app.read().find("h").unwrap().waiting);
+        let roster = || {
+            let inner = app.read();
+            inner.roster_entries(&held::Holding::of(&app.cfg())).into_iter().find(|r| r.id.as_str() == "h").unwrap().state
+        };
+        assert_eq!(roster(), AgentState::Stalled);
+        app.change().session("h").unwrap().calling = true;
+        assert_eq!(roster(), AgentState::Working);
+        app.change().session("h").unwrap().calling = false;
+        intake::take(&app, ev(&agent, Event::Activity { commentary: false, text: "Testing".into() })).unwrap();
+        assert_eq!(roster(), AgentState::Working);
     }
 
     /// A turn the tower runs itself is going until it says it is over, however quiet it is.

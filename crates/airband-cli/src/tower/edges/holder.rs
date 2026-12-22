@@ -73,6 +73,16 @@ async fn connect(id: &str) -> Result<tokio::net::windows::named_pipe::NamedPipeC
     Ok(pipe)
 }
 
+/// A timeout or a busy pipe can mean the holder is still running. Only a missing
+/// endpoint (including a stale Unix socket) lets a restart skip closing it.
+pub(in crate::tower) async fn absent(id: &str) -> bool {
+    #[cfg(unix)]
+    let result = tokio::net::UnixStream::connect(socket(id)).await;
+    #[cfg(windows)]
+    let result = tokio::net::windows::named_pipe::ClientOptions::new().open(socket(id));
+    matches!(result, Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused))
+}
+
 /// Why a holder gave no state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::tower) enum Unanswered {
@@ -101,17 +111,36 @@ pub(in crate::tower) async fn status(id: &str) -> Result<crate::hold::State, Una
 }
 /// When a tower reconnects, the OS identifies the process on the same socket that answered.
 pub(in crate::tower) async fn reconnected(id: &str) -> Result<Option<u32>, Unanswered> {
+    identified(id).await.map(|(_, pid)| pid)
+}
+
+#[cfg(unix)]
+fn server_pid(stream: &tokio::net::UnixStream) -> Option<u32> {
+    stream.peer_cred().ok()?.pid().and_then(|pid| u32::try_from(pid).ok())
+}
+
+#[cfg(windows)]
+fn server_pid(stream: &tokio::net::windows::named_pipe::NamedPipeClient) -> Option<u32> {
+    use std::os::windows::io::AsRawHandle;
+    crate::win::pipe_server_pid(stream.as_raw_handle())
+}
+
+/// Read the identity on the very connection that answered the startup check.
+pub(in crate::tower) async fn identified(id: &str) -> Result<(crate::hold::State, Option<u32>), Unanswered> {
     let stream = connect(id).await.map_err(Unanswered::NotThere)?;
-    #[cfg(unix)]
-    let pid = stream.peer_cred().ok().and_then(|cred| cred.pid()).and_then(|pid| u32::try_from(pid).ok());
-    #[cfg(windows)]
-    let pid = {
-        use std::os::windows::io::AsRawHandle;
-        crate::win::pipe_server_pid(stream.as_raw_handle())
-    };
+    let pid = server_pid(&stream);
     let answer = exchange(stream, format!("{}\n", crate::hold::status_line()).as_bytes(), ANSWERS_WITHIN).await.map_err(Unanswered::NotThere)?;
-    state(&answer)?;
-    Ok(pid.filter(|pid| *pid > 1))
+    Ok((state(&answer)?, pid.filter(|pid| *pid > 1)))
+}
+
+/// End only the holder that was observed on this turn. Never signal a PID.
+pub(in crate::tower) async fn retire(id: &str, pid: u32, current: impl FnOnce() -> bool) -> Result<(), String> {
+    let stream = connect(id).await?;
+    if server_pid(&stream) != Some(pid) || !current() {
+        return Err("the scheduled turn changed".into());
+    }
+    let answer = exchange(stream, format!("{}\n", crate::hold::Tell::End.line()).as_bytes(), ANSWERS_WITHIN).await?;
+    taken(&answer)
 }
 /// A holder's answer to a status ask: a [`crate::hold::State`], in a version this tower reads (one from a holder
 /// from before versions says none, and is read as 1); or that the two speak no version in common.
@@ -143,6 +172,22 @@ pub(in crate::tower) async fn tell(id: &str, tell: crate::hold::Tell) -> Result<
     let answer = say(id, format!("{}\n", tell.line()).as_bytes()).await?;
     taken(&answer)
 }
+/// An error before writing is safe to retry. Once bytes may have gone out,
+/// losing the answer cannot tell us whether the holder saw the line.
+pub(in crate::tower) async fn queued(id: &str, tell: crate::hold::Tell, current: impl FnOnce() -> bool) -> Result<Option<()>, String> {
+    let stream = connect(id).await?;
+    if !current() { return Err("the delivery was withdrawn".into()) }
+    let Ok(answer) = exchange(stream, format!("{}\n", tell.line()).as_bytes(), ANSWERS_WITHIN).await else { return Ok(None) };
+    if taken(&answer).is_ok() { return Ok(Some(())) }
+    match serde_json::from_str::<crate::hold::Line<crate::hold::Answer>>(answer.trim()) {
+        Ok(line) => match line.said {
+            crate::hold::Answer::Refused { why } => Err(why),
+            _ => Ok(None),
+        },
+        Err(_) => Ok(None),
+    }
+}
+
 /// Whether a holder's answer says it took what it was told: only a typed `taken` counts.
 pub(in crate::tower) fn taken(answer: &str) -> Result<(), String> {
     use crate::hold::{Answer, Line};

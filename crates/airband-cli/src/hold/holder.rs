@@ -19,6 +19,11 @@ impl Answer {
     }
 }
 
+fn resume_matches(tool: &str, expected: &str, identity: &airband_core::identity::AccountIdentity) -> bool {
+    matches!(identity, airband_core::identity::AccountIdentity::Id { org: Some(_), .. })
+        && crate::adapters::login_fingerprint(tool, identity).as_deref() == Some(expected)
+}
+
 pub(crate) enum Msg {
     Tell(Tell),
     /// A line the program printed (only passed on to a driver that reads them).
@@ -94,6 +99,12 @@ fn lines(held: &Held, line: &str, stop: Option<&str>, settings: &LinesSettings) 
     let mut made = 0usize;
     loop {
         match held.rx.recv() {
+            // End owns this child. Leave the driver so end() can enforce its
+            // grace period even if the tool ignores EOF.
+            Ok(Msg::Tell(Tell::End)) => {
+                held.close_input();
+                return Ok(());
+            }
             Ok(Msg::Tell(tell)) => {
                 given = true;
                 told(held, tell, line, stop);
@@ -110,7 +121,13 @@ fn lines(held: &Held, line: &str, stop: Option<&str>, settings: &LinesSettings) 
                     asked.push((id, setting, value, reply));
                 }
             },
-            Ok(Msg::Out(out)) => read_out(held, settings, &out, &mut asked),
+            Ok(Msg::Out(out)) => {
+                if held.harness == crate::adapters::tools::claude_code::HARNESS && crate::adapters::tools::claude_code::missing_target(&out, &held.id) {
+                    // Keep only the classification. Never write provider output or credentials.
+                    std::fs::write(super::missing_resume(&held.id, std::process::id()), b"missing").ok();
+                }
+                read_out(held, settings, &out, &mut asked);
+            }
             Ok(Msg::Changed) => {}
             Ok(Msg::Gone) | Err(_) if !given => return Err(held.why("it ended before it was given anything")),
             Ok(Msg::Gone) | Err(_) => return Ok(()),
@@ -186,7 +203,7 @@ impl By {
 /// Run a coding tool's program held for the tower (`airband hold --sock … --by … -- program args`), driving it
 /// as `--by` says until it ends.
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
-    let read = crate::words("hold", args, &["--sock", "--cwd", "--id", "--harness", "--by", "--line", "--stop", "--session", "--mode", "--model", "--effort", "--settings"], &["--menu"])?;
+    let read = crate::words("hold", args, &["--sock", "--cwd", "--id", "--harness", "--by", "--line", "--stop", "--session", "--mode", "--model", "--effort", "--settings", "--resume-account"], &["--menu"])?;
     let (named, argv) = (|flag: &str| read.flag(flag).map(String::from), &read.after);
     if let Some(word) = read.rest.first() {
         return Err(format!("airband hold does not take \"{word}\""));
@@ -243,22 +260,28 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     };
     let errors = Arc::new(Mutex::new(String::new()));
     let login = crate::adapters::launch_login(&harness);
-    let spawned = match spawn_with(&launch_program, &launch_args) {
-        Ok(child) => Ok(child),
-        Err(_) if launch_program != *program => spawn_with(program, rest),
-        Err(e) => Err(e),
+    let spawned = if read.flag("resume-account").is_some_and(|expected| !resume_matches(&harness, expected, &crate::adapters::local_identity(&harness))) {
+        Err(NotStarted::Told(super::CHECK_ACCOUNT.into()))
+    } else {
+        match spawn_with(&launch_program, &launch_args) {
+            Err(_) if launch_program != *program => spawn_with(program, rest),
+            result => result,
+        }.map_err(|e| NotStarted::Failed(format!("{program} did not start: {e}")))
     };
     let outcome = match spawned {
-        Err(e) => Err(NotStarted::Failed(format!("{program} did not start: {e}"))),
+        Err(why) => Err(why),
         Ok(mut child) => {
-            pass_output(&mut child, tx.clone(), by == By::Acp || !settings.is_empty());
+            if harness == crate::adapters::tools::claude_code::HARNESS {
+                airband_io::files::remove(&super::missing_resume(&id, std::process::id())).ok();
+            }
+            pass_output(&mut child, tx.clone(), by == By::Acp || !settings.is_empty() || harness == crate::adapters::tools::claude_code::HARNESS);
             keep_errors(&mut child, errors.clone());
             let held = Held { id, harness, login, cwd, rx, tx, to_program: Arc::new(Mutex::new(child.stdin.take())), state: state.clone(), errors };
             // a line to write is what a program driven by lines has, and only that
             let done = match &line {
                 Some(line) => lines(&held, line, read.flag("stop"), &settings).map_err(NotStarted::Failed),
                 None if menu => crate::acp::menu(&held).map_err(NotStarted::Failed),
-                None => crate::acp::run(&held, named("session"), read.flag("mode"), crate::acp::Asked { model: named("model"), effort: named("effort") }),
+                None => crate::acp::run(&held, named("session"), read.flag("mode"), crate::acp::Asked { model: named("model"), effort: named("effort") }, &child),
             };
             held.close_input();
             end(&mut child);
@@ -595,6 +618,34 @@ mod lines_tests {
         let (tx, rx) = mpsc::channel();
         let held = Held { id: "a".into(), login: None, harness: "some-tool".into(), cwd: "/x".into(), rx, tx: tx.clone(), to_program: Arc::new(Mutex::new(None)), state: Arc::new(Mutex::new(State::Starting)), errors: Arc::new(Mutex::new("not signed in\n".into())) };
         (held, tx)
+    }
+
+    #[test]
+    fn a_resume_is_bound_to_the_login_and_organization_at_process_start() {
+        use airband_core::identity::AccountIdentity;
+        let who = |user: &str, org: &str| AccountIdentity::Id { id: user.into(), org: Some(org.into()) };
+        let target = crate::adapters::login_fingerprint("tool", &who("a", "work")).unwrap();
+        assert!(resume_matches("tool", &target, &who("a", "work")));
+        assert!(!resume_matches("tool", &target, &who("a", "other")));
+        assert!(!resume_matches("tool", &target, &who("b", "work")));
+        assert!(!resume_matches("tool", &target, &AccountIdentity::None));
+    }
+
+    #[test]
+    fn ending_a_line_driver_does_not_wait_for_the_child_to_exit() {
+        let (held, tx) = held();
+        tx.send(Msg::Tell(Tell::End)).unwrap();
+        tx.send(Msg::Gone).unwrap();
+        lines(&held, "", None, &Default::default()).unwrap();
+        assert!(matches!(held.rx.try_recv(), Ok(Msg::Gone)));
+    }
+
+    #[test]
+    fn an_end_while_opening_cancels_before_the_tool_finishes_loading() {
+        let (held, tx) = held();
+        tx.send(Msg::Tell(Tell::End)).unwrap();
+        tx.send(Msg::Gone).unwrap();
+        assert_eq!(crate::acp::menu(&held).unwrap_err(), "the start was cancelled");
     }
 
     #[test]

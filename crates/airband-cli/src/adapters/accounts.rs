@@ -8,10 +8,21 @@ use airband_core::identity::{AccountIdentity, IdSource, Place, Under};
 /// refresh leaves the person and workspace unchanged. Never send the login itself.
 pub(crate) fn launch_login(tool: &str) -> Option<String> {
     if !harness(tool)?.acp?.login_at_start { return None; }
+    login_fingerprint(tool, &local_identity(tool))
+}
+
+pub(crate) fn login_fingerprint(tool: &str, identity: &AccountIdentity) -> Option<String> {
+    if matches!(identity, AccountIdentity::None) { return None; }
+    Some(airband_core::identity::fingerprint(tool, &serde_json::to_string(identity).ok()?))
+}
+
+pub(crate) fn local_identity(tool: &str) -> AccountIdentity {
     let at = Looking { tool_home: tool_home(tool), user_home: config::home(), env: &|_| None, keychain: &|_| None };
-    let identity = identity_of(tool, &at);
-    if identity == AccountIdentity::None { return None; }
-    Some(airband_core::identity::fingerprint(tool, &serde_json::to_string(&identity).ok()?))
+    identity_of(tool, &at)
+}
+
+pub(crate) fn account_resume_option(tool: &str, launcher: &str, argv: &[String], session: &str) -> Option<&'static str> {
+    harness(tool)?.account_resume?(launcher, argv, session)
 }
 
 /// Every account of every tool whose row says where it keeps its login.
@@ -21,23 +32,17 @@ pub(crate) fn accounts() -> Accounts {
 
 /// A first look in Settings reads only local records. The full check also asks the providers.
 pub(crate) fn read_accounts(names_only: bool) -> Accounts {
-    read_accounts_each(names_only, &|_, _| {})
+    read_accounts_each(names_only, &|_| {})
 }
 
-/// The same, telling `done` each tool's accounts as soon as that tool has answered. Every tool is asked at the
-/// same time, so the reading takes as long as the slowest and not as long as all of them; one whose provider
-/// never answers holds back only its own.
-pub(crate) fn read_accounts_each(names_only: bool, done: &(dyn Fn(&str, &[airband_core::radio::Account]) + Sync)) -> Accounts {
+/// Tools run together. Each account can answer before the rest of its tool.
+pub(crate) fn read_accounts_each(names_only: bool, done: &(dyn Fn(&airband_core::radio::Account) + Sync)) -> Accounts {
     let tools = super::logins::tools();
     let read: Vec<(Vec<airband_core::radio::Account>, Option<String>)> = std::thread::scope(|s| {
         let reading: Vec<_> = tools
             .iter()
             .map(|tool| {
-                s.spawn(move || {
-                    let got = super::logins::list(tool, names_only);
-                    done(tool, &got.0);
-                    got
-                })
+                s.spawn(move || super::logins::list(tool, names_only, done))
             })
             .collect();
         // one whose reading failed inside is said, not left off as if it had no accounts
@@ -250,7 +255,9 @@ fn tool_with(named: Option<&str>, account: &str) -> Result<String, String> {
     if let Some(named) = named {
         return which_tool(Some(named));
     }
-    let all = accounts();
+    // Resolving a name needs only the saved list. Checking every allowance here
+    // would hold up the switch before the tower even hears about it.
+    let all = read_accounts(true);
     let of: Vec<&str> = all.accounts.iter().filter(|a| a.id == account || a.label.eq_ignore_ascii_case(account)).map(|a| a.harness.as_str()).collect();
     match of.as_slice() {
         [one] => Ok(one.to_string()),
@@ -313,7 +320,7 @@ pub(crate) fn accounts_command(cfg: &config::Config, args: &[String]) -> Result<
                 ByTower::Said(now) => show(&now?),
                 ByTower::NotRunning => {
                     use_account(&harness, id)?.join().map_err(|_| "The switch ran into trouble partway; check which account is in use: airband accounts".to_string())?;
-                    show(&accounts());
+                    show(&read_accounts(true));
                 }
             }
         }

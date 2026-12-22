@@ -7,6 +7,13 @@ examples are changed; the shapes are as captured.
 
 ## Claude Code
 
+After a stop, Claude Code can write a synthetic “No response requested.” before the
+next turn starts. The adapter checks the model and stop reason, so a real answer
+with the same words still counts. Queue entries, user input and metadata writes
+alone do not show progress. Look for a model response or a tool result on the main
+thread. A cancelled submit hook can still be followed by a model request, so
+the hook alone cannot end the turn.
+
 A pull request the session opened: one line in the session's transcript, written as soon as `gh pr create`
 comes back (it is written twice). This is what Claude Code's own screen shows "PR #194" from.
 

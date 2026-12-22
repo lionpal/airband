@@ -81,5 +81,9 @@ fn only_a_miss_gets_bounded_suggestions() {
     let miss = rejected(Refused::NoSuchAgent {names:names.clone()});
     assert!(miss.contains("shop build 92") && miss.contains("query"));
     assert_eq!(miss.matches("laptop/").count(), 5);
+    assert!(rejected(Refused::NoSuchAgent { names: Vec::new() }).contains("Do not retry"));
+    let blocked = rejected(Refused::File { file: "video.mp4".into(), why: NotShared::Private });
+    assert!(blocked.contains("Do not retry") && !blocked.contains(SECRET_NEEDS_REASON));
+    assert!(rejected(Refused::NeedsReason).contains(SECRET_NEEDS_REASON));
     assert_eq!(rejected(Refused::Several {names}).matches("laptop/").count(), 100);
 }

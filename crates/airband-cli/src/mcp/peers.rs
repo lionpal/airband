@@ -122,8 +122,7 @@ pub(crate) fn message(from: &local::Sender, args: Value) -> Result<local::Send, 
 pub(crate) fn receipt(mut sent: local::TaskView) -> Result<Value, String> {
     // A typo used to put every accessible agent in the error. Offer a few
     // relevant names, without ever choosing a recipient on the caller's behalf.
-    if let Some(Refused::NoSuchAgent { names }) = &mut sent.note.refused
-        && names.len() > 5 {
+    if let Some(Refused::NoSuchAgent { names }) = &mut sent.note.refused {
         let query = sent.to.agent.to_lowercase();
         let words: Vec<_> = query.split_whitespace().collect();
         names.sort_by_cached_key(|n| {
@@ -132,15 +131,17 @@ pub(crate) fn receipt(mut sent: local::TaskView) -> Result<Value, String> {
         });
         names.truncate(5);
         let mut error = serde_json::to_value(&sent).map_err(|e| e.to_string())?;
-        error["hint"] = "Suggestions only. Use list_agents with query to narrow the search.".into();
+        error["hint"] = "No matching recipient. Nothing was sent. Do not retry this address or poll. Use list_agents with query only to verify a different address.".into();
         return Err(error.to_string());
     }
     if sent.note.agent.as_deref() == Some(sent.to.agent.as_str()) {
         sent.note.agent = None;
     }
     match &sent.note.refused {
-        Some(Refused::File { why: NotShared::Private, .. } | Refused::NeedsReason) => Err(format!("{SECRET_NEEDS_REASON} {}", serde_json::to_string(&sent).map_err(|e| e.to_string())?)),
+        Some(Refused::File { why: NotShared::Private, .. }) => Err(format!("Nothing was sent. This file is blocked even with a reason. Do not retry it. Continue independently or send a text-only message if useful. {}", serde_json::to_string(&sent).map_err(|e| e.to_string())?)),
+        Some(Refused::NeedsReason) => Err(format!("{SECRET_NEEDS_REASON} {}", serde_json::to_string(&sent).map_err(|e| e.to_string())?)),
         Some(_) => Err(serde_json::to_string(&sent).map_err(|e| e.to_string())?),
+        None if sent.state == airband_core::peer::a2a::TaskState::Failed => Err(format!("The task failed. Delivery is uncertain. Do not resend or poll automatically. {}", serde_json::to_string(&sent).map_err(|e| e.to_string())?)),
         None => serde_json::to_value(sent).map_err(|e| e.to_string()),
     }
 }

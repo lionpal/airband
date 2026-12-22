@@ -901,7 +901,27 @@ pub(super) async fn finish(app: &Arc<App>, id: &str) {
         let transfer = files::transfer(&writer, &reader, &came, true);
         line_with(&mut inner, reply_line, team, reply, peer_line(&turn.thread, Some(&asker), false, writer, reader), transfer, Vec::new());
     }
-    if told || (t_state == TaskState::Rejected && matches!(refused, Some(Refused::NoSuchAgent { .. }))) {
+    if told {
+        return;
+    }
+    // A delivery failure isn't a message from the recipient. Feeding it back
+    // as another turn can interrupt the sender and start a chain of resends.
+    if reply_line.is_none() && (t_state == TaskState::Failed
+        || (t_state == TaskState::Rejected && matches!(refused, Some(Refused::NoSuchAgent { .. })))) {
+        let first = app.peers.with(|st| {
+            let Some(t) = st.outbound.get_mut(id).filter(|t| !t.told && t.waiters == 0) else { return false };
+            t.told = true;
+            true
+        });
+        if first {
+            let mut inner = app.change();
+            if inner.find(&asker).is_some() {
+                let reason = if t_state == TaskState::Failed { "did not confirm completion" } else { "is no longer available" };
+                let notice = format!("{} {reason} (task {}). Check its history before sending more work.", to.agent, short_id(id));
+                intake::enqueue(&mut inner, &asker, true, notice, Some(Kind::Fyi), Vec::new(), None);
+                inner.tell();
+            }
+        }
         return;
     }
     let head = airband_core::template::filled(deliver::REPLY_FROM_TEAMMATE, &[("callsign", &to.agent), ("computer", &to.computer), ("task", id)]);
@@ -922,13 +942,7 @@ pub(super) async fn finish(app: &Arc<App>, id: &str) {
     };
     let line = reply_line.unwrap_or_else(|| format!("peer-{id}"));
     let (reply_from, reply_to_interrupt) = app.peers.look(|st| st.outbound.get(id).map(|t| (t.reply_from.clone().map(|from| (pair, from)), t.send_now))).unwrap_or_default();
-    if hand(app, Pending { agent: asker, words, line, turn, task: None, reply_from, reply_to_interrupt }) {
-        app.peers.with(|st| {
-            if let Some(t) = st.outbound.get_mut(id) {
-                t.back = true;
-            }
-        });
-    }
+    hand(app, Pending { sent_at: None, agent: asker, words, line, turn, task: None, reply_from, reply_to_interrupt });
 }
 
 /// Why a task ended without an answer, for the agent that asked: the state and the typed reason, as data
@@ -1010,6 +1024,7 @@ pub(in crate::tower) async fn list_on(app: &App, asking: Option<&Sender>, comput
         let can_interrupt = asker.as_ref().is_some_and(|a| inner.find(a).is_some_and(|s| s.can_interrupt));
         let origin = asker.as_ref().filter(|_| !can_interrupt).map(|id| family(&inner, id));
         if cfg.peers_on && wanted(&station) {
+            let open = inner.open_ids();
             let agents = inner.sessions.iter()
                 .filter(|s| asker.as_deref().is_none_or(|a| a != s.agent.id && (can_interrupt || inner.may_message(a, &s.agent.id))))
                 .map(|s| {
@@ -1017,7 +1032,7 @@ pub(in crate::tower) async fn list_on(app: &App, asking: Option<&Sender>, comput
                         agent: s.agent.id.clone(),
                         callsign: s.callsign.text(),
                         team: inner.team_name(&s.team).unwrap_or_default().to_string(),
-                        working: !s.waiting,
+                        working: inner.state_of(s, &open) == airband_core::radio::AgentState::Working,
                         can_interrupt: details.then_some(s.can_interrupt),
                         family: details.then(|| family(&inner, &s.agent.id)),
                         harness: (details && !s.agent.harness.is_empty()).then(|| s.agent.harness.clone()),

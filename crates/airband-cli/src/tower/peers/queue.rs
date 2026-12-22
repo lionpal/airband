@@ -108,6 +108,121 @@ async fn permitted(app: &App, p: &Pending) -> bool {
     app.cfg().peers_on && linked && inbound::allowed(app, &pair, &from, Some(&p.agent)).await
 }
 
+/// A reservation survives replacement but grants no right to the next answer.
+/// Only the original recipient's record can promote this exact request.
+pub(in crate::tower) fn awaiting(app: &App, agent: &str, receipt: &str) -> bool {
+    app.peers.look(|st| st.awaiting.get(receipt).is_some_and(|p| p.agent == agent))
+}
+
+pub(super) fn returned(st: &mut State, p: &Pending) {
+    if p.task.is_some() { return }
+    for (id, t) in &mut st.outbound {
+        if t.asker == p.agent && t.thread == p.turn.thread
+            && t.reply_line.as_ref().map_or_else(|| p.line == format!("peer-{id}"), |line| *line == p.line)
+            && p.reply_from.as_ref().is_none_or(|(pair, from)| *pair == t.pair && t.reply_from.as_ref() == Some(from)) {
+            t.back = true;
+            break;
+        }
+    }
+}
+
+pub(in crate::tower) fn accepted(app: &App, agent: &str, receipt: &str) {
+    app.peers.change_if(|st| {
+        let Some(p) = st.awaiting.get(receipt).filter(|p| p.agent == agent) else { return false };
+        if st.turns.contains_key(agent) || st.replies.contains_key(receipt) { return false }
+        if let Some(id) = &p.task {
+            let Some(t) = st.inbound.get(id) else { return false };
+            if t.state != TaskState::Submitted || t.agent.as_deref() != Some(agent)
+                || t.thread != p.turn.thread || t.message != p.line || t.receipt.is_some() { return false }
+        }
+        let Some(mut p) = st.awaiting.remove(receipt) else { return false };
+        let rev = st.next_rev();
+        if let Some(t) = p.task.as_ref().and_then(|id| st.inbound.get_mut(id)) {
+            t.state = TaskState::Working;
+            t.note.waiting = None;
+            t.rev = rev;
+        }
+        returned(st, &p);
+        p.turn.task = p.task;
+        st.turns.insert(agent.into(), p.turn);
+        true
+    });
+}
+
+/// A stop or a user's own turn cannot answer a still unacknowledged request.
+pub(super) fn unconfirmed(app: &App, agent: &str, receipt: Option<&str>, why: &str) {
+    app.peers.change_if(|st| {
+        let Some(key) = st.awaiting.iter().find(|(r, p)| p.agent == agent && receipt.is_none_or(|s| s == r.as_str())).map(|(r, _)| r.clone()) else { return false };
+        let Some(p) = st.awaiting.remove(&key) else { return false };
+        st.replies.remove(&key);
+        log(format!("{}: peer line {} unconfirmed: {why}", short_id(agent), short_id(&p.line)));
+        let rev = st.next_rev();
+        if let Some(id) = p.task && let Some(t) = st.inbound.get_mut(&id).filter(|t| t.state == TaskState::Submitted) {
+            t.state = TaskState::Failed;
+            t.note.waiting = None;
+            t.rev = rev;
+            st.remember_end(&id);
+        }
+        true
+    });
+}
+
+async fn dispatch(app: &Arc<App>, p: &Pending, receipt: &str, how: Option<Deliver>, direct: Option<airband_core::agent::Agent>) -> bool {
+    let agent = &p.agent;
+    let tower = app.clone();
+    let saved = tokio::task::spawn_blocking(move || kept::save(&tower)).await.unwrap_or(false);
+    if !saved {
+        // Nothing was sent. Put the exact item back, unless withdrawn meanwhile.
+        app.peers.with(|st| {
+            if let Some(p) = st.awaiting.remove(receipt) { st.waiting.insert(0, p); }
+        });
+        log(format!("{}: could not save peer queue, leaving it waiting", short_id(agent)));
+        held::release(app, agent);
+        return true;
+    }
+    if !awaiting(app, agent, receipt) { return false }
+    if let Some(target) = direct {
+        direct_turn(app, p, target, receipt).await;
+        return false;
+    }
+    if how != Some(Deliver::Held) {
+        match give(app, p, how).await {
+            Handed::Has => accepted(app, agent, receipt),
+            Handed::Failed(why) => {
+                unconfirmed(app, agent, Some(receipt), &why);
+                return false;
+            }
+            Handed::Saying(socket) => {
+                app.peers.with(|st| {
+                    let Some(p) = st.awaiting.remove(receipt) else { return };
+                    if let Some(id) = &p.task {
+                        let rev = st.next_rev();
+                        if let Some(t) = st.inbound.get_mut(id).filter(|t| t.state == TaskState::Submitted) {
+                            t.receipt = Some(socket);
+                            t.note.waiting = None;
+                            t.rev = rev;
+                        }
+                    } else {
+                        st.replies.insert(socket.clone(), (p.agent.clone(), p.turn.clone()));
+                        st.awaiting.insert(socket, p);
+                    }
+                });
+                settle_receipts(app);
+            }
+        }
+        return true;
+    }
+    match held::send_queued(app, agent, &p.words.text(), receipt, std::slice::from_ref(&p.line)).await {
+        Ok(true) => accepted(app, agent, receipt),
+        Ok(false) => {}
+        Err(why) => {
+            unconfirmed(app, agent, Some(receipt), &why);
+            return false;
+        }
+    }
+    true
+}
+
 /// One drain per agent. Leave the head in the queue during permission checks.
 /// A canceled, refused or failed item must not strand the rest of the queue.
 pub(super) async fn drain(app: &Arc<App>, agent: &str) {
@@ -115,13 +230,16 @@ pub(super) async fn drain(app: &Arc<App>, agent: &str) {
     let _one = lock.lock().await;
     loop {
         let Some(mut p) = app.peers.look(|st| {
-            if st.turns.contains_key(agent) { return None }
+            if st.turns.contains_key(agent) || st.awaiting.values().any(|p| p.agent == agent)
+                || st.inbound.values().any(|t| t.agent.as_deref() == Some(agent) && t.state == TaskState::Submitted && t.receipt.is_some())
+                || st.replies.values().any(|(a, _)| a == agent) { return None }
             st.waiting.iter().find(|p| p.agent == agent).cloned()
         }) else { return };
         p.turn.task.clone_from(&p.task);
         let (how, existing) = {
             let inner = app.read();
             let target = inner.find(agent);
+            if target.is_none() || inner.restarting.contains(agent) { return }
             let existing = target.filter(|s| direct(&inner, s)).map(|s| s.agent.clone());
             if existing.is_some() && !inner.free_for_turn(agent) { return }
             (target.and_then(|s| s.agent.deliver.clone()), existing)
@@ -135,6 +253,7 @@ pub(super) async fn drain(app: &Arc<App>, agent: &str) {
         if claim && !app.change().claim_turn(agent) {
             return;
         }
+        let receipt = deliver::receipt();
         let ready = app.peers.with(|st| {
             let Some(at) = st.waiting.iter().position(|q| q.agent == agent && q.line == p.line && q.task == p.task) else { return false };
             st.waiting.remove(at);
@@ -148,48 +267,33 @@ pub(super) async fn drain(app: &Arc<App>, agent: &str) {
                     t.note.refused = Some(Refused::NoSuchAgent { names: Vec::new() });
                     return false;
                 }
-                t.state = TaskState::Working;
+                t.note.waiting = Some(Waiting::Queued);
             }
             if !allowed { return false }
-            if existing.is_some() { st.direct_turns.insert(agent.to_string()); }
-            st.turns.insert(agent.to_string(), p.turn.clone());
+            let mut sent = p.clone();
+            sent.sent_at = Some(now_ms());
+            st.awaiting.insert(receipt.clone(), sent);
             true
         });
-        if ready {
-            let direct_client = existing.is_some();
-            let result = if let Some(target) = existing {
-                direct_turn(app, &p, target).await
-            } else {
-                give(app, &p, how).await
-            };
-            let delivered = !matches!(result, Handed::Failed(_));
-            if let Some(id) = &p.task {
-                handed(app, id, result);
-            }
-            if delivered && !direct_client { return }
-        }
+        if ready && dispatch(app, &p, &receipt, how, existing).await { return }
         if claim { held::release(app, agent); }
     }
 }
 
 /// A dedicated client loads the existing conversation. Recheck after loading,
 /// before sending any words. Ordinary hooks can fire while a client is opening.
-async fn direct_turn(app: &Arc<App>, p: &Pending, target: airband_core::agent::Agent) -> Handed {
+async fn direct_turn(app: &Arc<App>, p: &Pending, target: airband_core::agent::Agent, receipt: &str) {
     let id = &p.agent;
     let fail = |why: &str| {
-        app.peers.with(|st| {
-            st.direct_turns.remove(id);
-            st.turns.remove(id);
-        });
-        Handed::Failed(why.into())
+        app.peers.with(|st| st.direct_turns.remove(id));
+        unconfirmed(app, id, Some(receipt), why);
     };
+    app.peers.with(|st| st.direct_turns.insert(id.clone()));
     let client = match remote::load(target.clone()).await {
         Ok(client) => client,
         Err(why) => return fail(why),
     };
-    let current = || app.peers.look(|st| st.direct_turns.contains(id) && st.turns.get(id) == Some(&p.turn)
-        && p.task.as_ref().is_none_or(|key| st.inbound.get(key).is_some_and(|t| t.state == TaskState::Working)));
-    if !permitted(app, p).await || !current() { return fail("the request is no longer allowed") }
+    if !permitted(app, p).await || !awaiting(app, id, receipt) { return fail("the request is no longer allowed") }
     let ready = {
         let inner = app.read();
         inner.free_for_turn(id) && inner.find(id).is_some_and(|s| direct(&inner, s) && s.agent.cwd == target.cwd)
@@ -197,23 +301,21 @@ async fn direct_turn(app: &Arc<App>, p: &Pending, target: airband_core::agent::A
     if !ready { return fail("the conversation is no longer available") }
     let report = |event| intake::record_and_take(app, AgentEvent::new(target.clone(), event));
     if report(Event::Working).is_err() { return fail("could not record the turn") }
+    if !awaiting(app, id, receipt) { return fail("the request was withdrawn") }
     let result = client.prompt(&p.words.text()).await;
+    if result.is_ok() { accepted(app, id, receipt); }
+    else { unconfirmed(app, id, Some(receipt), "the client could not take the prompt"); }
     let (event, end) = match result {
         Ok(text) if !text.is_empty() => (Event::Said { text: text.clone(), kind: None, turn: None }, TurnEnd::Said(text)),
         other => (Event::Stopped { why: other.as_ref().err().map(|e| e.to_string()), ended: None, failure: None, resets: None }, TurnEnd::Stopped { failed: other.is_err() }),
     };
     if report(event).is_err() { log(format!("{}: could not record the end of a peer turn", short_id(id))); }
-    if current() { complete_turn(app, id, end); }
-    app.peers.with(|st| {
-        st.direct_turns.remove(id);
-        st.turns.remove(id);
-    });
-    Handed::Has
+    if app.peers.look(|st| st.direct_turns.contains(id) && st.turns.get(id) == Some(&p.turn)) { complete_turn(app, id, end); }
+    app.peers.with(|st| { st.direct_turns.remove(id); });
 }
 
 async fn give(app: &Arc<App>, p: &Pending, how: Option<Deliver>) -> Handed {
     let Some(how) = how else {
-        app.peers.with(|st| st.turns.remove(&p.agent));
         let why = if app.read().find(&p.agent).is_some() {
             "the agent is listed but has no connection for receiving messages"
         } else { "the agent it was for is no longer on this computer" };
@@ -227,19 +329,8 @@ async fn give(app: &Arc<App>, p: &Pending, how: Option<Deliver>) -> Handed {
             Handed::Has
         }
         // its tool says later whether it lets it in: the turn is the peer's only once it has
-        Ok(Took::Saying(receipt)) => {
-            app.peers.with(|st| {
-                st.turns.remove(&p.agent);
-                // an answer to its own message: its turn is the peer's once the tool lets it in
-                if p.task.is_none() {
-                    st.replies.insert(receipt.clone(), (p.agent.clone(), p.turn.clone()));
-                }
-            });
-            app.change().stands(&receipt, &format!("peer {receipt}"));
-            Handed::Saying(receipt)
-        }
+        Ok(Took::Saying(receipt)) => Handed::Saying(receipt),
         Err(e) => {
-            app.peers.with(|st| st.turns.remove(&p.agent));
             log(format!("agent {}: a message from another computer could not be delivered: {}", short_id(&p.agent), airband_core::prose::clip(&e, 120)));
             Handed::Failed(airband_core::prose::clip(&e, 80))
         }

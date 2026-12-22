@@ -1,0 +1,228 @@
+//! A phone line belongs to the addressed session even while that session has no holder.
+//! Keep the batch separately while a holder may have it. A lost response is not permission
+//! to send it twice.
+use super::*;
+use std::collections::BTreeMap;
+
+#[derive(Default, Serialize, Deserialize)]
+pub(in crate::tower) struct Mail {
+    #[serde(default)]
+    parked: BTreeMap<String, Vec<Queued>>,
+    #[serde(default)]
+    sending: BTreeMap<String, Batch>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Batch {
+    #[serde(default)]
+    sent_at: u64,
+    receipt: String,
+    lines: Vec<Queued>,
+}
+
+impl Mail {
+    pub(in crate::tower) fn unconfirmed_since(&self, id: &str) -> Option<u64> {
+        self.sending.get(id).map(|b| b.sent_at).filter(|at| *at != 0)
+    }
+
+    pub(in crate::tower) fn restore(&mut self, session: &mut Session) {
+        if let Some(lines) = self.parked.remove(&session.agent.id) {
+            session.queue.splice(0..0, lines);
+        }
+    }
+
+    pub(super) fn withdraw(&mut self, line: &str, held_by: &mut Vec<String>) {
+        self.parked.retain(|id, lines| {
+            let before = lines.len();
+            lines.retain(|q| q.line != line);
+            if before != lines.len() { held_by.push(id.clone()); }
+            !lines.is_empty()
+        });
+    }
+
+    pub(super) fn matches(&self, id: &str, receipt: &str) -> bool {
+        self.sending.get(id).is_some_and(|b| b.receipt == receipt)
+    }
+
+    pub(in crate::tower) fn sending(&self, id: &str) -> bool {
+        self.sending.contains_key(id)
+    }
+
+    pub(in crate::tower) fn waiting(&self, line: &str) -> bool {
+        self.parked.values().chain(self.sending.values().map(|b| &b.lines))
+            .any(|lines| lines.iter().any(|q| q.line == line))
+    }
+}
+
+impl Inner {
+    pub(in crate::tower) fn park_queue(&mut self, id: &str) {
+        if let Some(s) = self.session(id).filter(|s| !s.queue.is_empty()) {
+            let lines = std::mem::take(&mut s.queue);
+            self.mail.parked.entry(id.to_string()).or_default().extend(lines);
+        }
+    }
+
+    pub(super) fn reserve_terminal(&mut self, id: &str, receipt: &str) -> Option<(Deliver, String, String)> {
+        if self.mail.sending(id) || self.restarting.contains(id) { return None }
+        let s = self.session(id).filter(|s| !s.queue.is_empty() && s.at_keyboard.is_none())?;
+        let how = s.agent.deliver.clone().filter(|how| *how != Deliver::Held)?;
+        let first = s.queue.remove(0);
+        let content = match how {
+            Deliver::Harness { .. } => first.words.clone(),
+            _ => format!("{}\n\n{}", deliver::FROM_PHONE, first.words),
+        };
+        let line = first.line.clone();
+        self.mail.sending.insert(id.into(), Batch { sent_at: now_ms(), receipt: receipt.into(), lines: vec![first] });
+        Some((how, line, content))
+    }
+
+    pub(super) fn terminal_result(&mut self, id: &str, receipt: &str, result: deliver::Took) {
+        let Some(batch) = self.matching_mail(id, receipt) else { return };
+        let held = match result {
+            deliver::Took::Has => None,
+            deliver::Took::Saying(r) => {
+                if !self.handed.contains_key(&r) { Some(Held::TurnedAway) }
+                else {
+                    match self.stands(&r, &format!("terminal {r}")) {
+                        handed::Stands::Has => None,
+                        handed::Stands::TurnedAway => Some(Held::TurnedAway),
+                        handed::Stands::Pending { .. } => Some(Held::There),
+                    }
+                }
+            }
+        };
+        for q in batch.lines { self.finish_line(&q.line, held, None); }
+    }
+
+    pub(in crate::tower) fn reserve_mail(&mut self, id: &str, receipt: &str) -> Option<(String, Vec<String>)> {
+        if self.restarting.contains(id) || self.mail.sending(id) { return None }
+        let s = self.session(id).filter(|s| s.agent.deliver == Some(Deliver::Held) && s.waiting && !s.interrupting && !s.queue.is_empty())?;
+        s.waiting = false;
+        let take = next_turn(&s.queue);
+        let lines: Vec<_> = s.queue.drain(..take).collect();
+        let words = lines.iter().map(|q| q.words.as_str()).collect::<Vec<_>>().join("\n\n");
+        let ids = lines.iter().map(|q| q.line.clone()).collect();
+        self.mail.sending.insert(id.into(), Batch { sent_at: now_ms(), receipt: receipt.into(), lines });
+        self.no_longer_waiting(id);
+        Some((words, ids))
+    }
+
+    pub(super) fn return_mail(&mut self, id: &str, receipt: &str) {
+        let Some(batch) = self.matching_mail(id, receipt) else { return };
+        if let Some(s) = self.session(id) {
+            if s.agent.deliver == Some(Deliver::Held) { s.waiting = true; }
+            s.queue.splice(0..0, batch.lines);
+        } else {
+            self.mail.parked.entry(id.into()).or_default().splice(0..0, batch.lines);
+        }
+    }
+
+    fn matching_mail(&mut self, id: &str, receipt: &str) -> Option<Batch> {
+        self.mail.sending.get(id).filter(|b| b.receipt == receipt)?;
+        self.mail.sending.remove(id)
+    }
+
+    /// A stop before acknowledgement leaves the line unconfirmed. Never use the
+    /// next turn's answer, or the mere disappearance of a receipt, as proof.
+    pub(in crate::tower) fn end_mail(&mut self, id: &str) {
+        if let Some(batch) = self.mail.sending.remove(id) {
+            log(format!("{}: {} queued lines ended without acknowledgement", short_id(id), batch.lines.len()));
+            for q in batch.lines {
+                self.finish_line(&q.line, Some(Held::TurnedAway), None);
+            }
+        }
+    }
+
+    pub(in crate::tower) fn accept_mail(&mut self, id: &str, receipt: &str, at: u64) -> bool {
+        let Some(batch) = self.matching_mail(id, receipt) else { return false };
+        for q in batch.lines { self.finish_line(&q.line, None, Some(at)); }
+        true
+    }
+
+    fn finish_line(&mut self, line: &str, outcome: Option<Held>, at: Option<u64>) {
+        let still_waiting = self.mail.waiting(line) || self.sessions.iter().any(|s| s.queue.iter().any(|q| q.line == line));
+        if let Some(e) = self.log.iter_mut().find(|e| e.id == line) {
+            if matches!(e.held, Some(Held::Cancelled | Held::TurnedAway)) { return }
+            if outcome.is_some() || !still_waiting { e.held = outcome; }
+            if !still_waiting && e.seen.is_none() { e.seen = at; }
+            self.touch(line);
+        } else if let Some(at) = at.filter(|_| !still_waiting) && self.early_reads.len() < LOG_KEEP {
+            self.early_reads.entry(line.into()).or_insert(at);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn addressed() -> (Arc<App>, Agent) {
+        let app = crate::tower::http::tests::app(&format!("queued-mail-{}", config::random_hex(4)));
+        let agent = Agent { cwd: Some("/w/shop".into()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with("recipient", "test") };
+        {
+            let mut inner = app.change();
+            inner.check_in(&agent).unwrap();
+            let s = inner.session("recipient").unwrap();
+            s.waiting = true;
+            s.queue.push(Queued { line: "line".into(), words: "verify this".into() });
+            inner.record(Entry { id: "line".into(), full: "verify this".into(), his: true, to_agents: vec!["recipient".into()], held: Some(Held::Queued), ..Entry::default() });
+        }
+        (app, agent)
+    }
+
+    #[tokio::test]
+    async fn saved_queue_follows_only_the_same_session_and_is_consumed_once() {
+        let (app, agent) = addressed();
+        let mut inner = app.change();
+        inner.remove("recipient");
+        inner.mail = serde_json::from_slice(&serde_json::to_vec(&inner.mail).unwrap()).unwrap();
+        inner.check_in(&Agent { id: "replacement".into(), ..agent.clone() }).unwrap();
+        assert!(inner.find("replacement").unwrap().queue.is_empty());
+        inner.check_in(&agent).unwrap();
+        inner.session("recipient").unwrap().waiting = true;
+        let (words, _) = inner.reserve_mail("recipient", "claim").unwrap();
+        assert_eq!(words, "verify this");
+        inner.mail = serde_json::from_slice(&serde_json::to_vec(&inner.mail).unwrap()).unwrap();
+        inner.session("recipient").unwrap().waiting = true;
+        assert!(inner.reserve_mail("recipient", "again").is_none());
+        assert!(!inner.accept_mail("replacement", "claim", 10));
+        assert!(!inner.accept_mail("recipient", "other", 11));
+        assert_eq!(inner.entry("line").unwrap().held, Some(Held::Queued));
+        assert!(inner.entry("line").unwrap().seen.is_none());
+        assert!(inner.accept_mail("recipient", "claim", 12));
+        assert!(!inner.accept_mail("recipient", "claim", 13));
+        assert_eq!(inner.entry("line").unwrap().seen, Some(12));
+        assert_eq!(inner.entry("line").unwrap().held, None);
+    }
+
+    #[tokio::test]
+    async fn saved_queue_failed_handoff_can_be_withdrawn_in_the_replacement_gap() {
+        let (app, agent) = addressed();
+        {
+            let mut inner = app.change();
+            inner.reserve_mail("recipient", "claim").unwrap();
+            inner.remove("recipient");
+            inner.return_mail("recipient", "claim");
+        }
+        unsend(&app, "line").unwrap();
+        let mut inner = app.change();
+        inner.check_in(&agent).unwrap();
+        assert!(inner.find("recipient").unwrap().queue.is_empty());
+        assert!(!inner.accept_mail("recipient", "claim", 10));
+        assert_eq!(inner.entry("line").unwrap().held, Some(Held::Cancelled));
+        assert!(inner.entry("line").unwrap().seen.is_none());
+    }
+
+    #[tokio::test]
+    async fn saved_queue_stopped_before_receipt_keeps_the_unread_line() {
+        let (app, _) = addressed();
+        app.change().reserve_mail("recipient", "claim").unwrap();
+        release(&app, "recipient");
+        let mut inner = app.change();
+        assert!(!inner.accept_mail("recipient", "claim", 10));
+        let line = inner.entry("line").unwrap();
+        assert_eq!(line.held, Some(Held::TurnedAway));
+        assert!(line.seen.is_none());
+        assert_eq!(line.full, "verify this");
+    }
+}

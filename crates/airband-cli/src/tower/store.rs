@@ -417,6 +417,7 @@ impl Store {
         let db = crate::lock::held(&self.db);
         let saved = Saved {
             sessions: Self::kept(&db, "sessions")?,
+            mail: Self::kept(&db, "queued_mail")?,
             teams: Self::kept(&db, "teams")?,
             held: Self::kept(&db, "held")?,
             menus: Self::kept(&db, "menus")?,
@@ -630,7 +631,12 @@ impl Store {
         }
         let events_before = (now_ms() / 1000).saturating_sub(airband_core::engine::EVENTS_KEPT_SECS) as i64;
         Self::warn("dropping old events", db.execute("delete from bus where at < ?1", params![events_before]));
-        Self::warn("dropping old messages", db.execute(&format!("delete from messages where seq <= (select max(seq) from messages) - {MESSAGES_KEPT}"), []));
+        // The chat is the only copy of a waiting peer message's body.
+        Self::warn("dropping old messages", db.execute(&format!("delete from messages where seq <= (select max(seq) from messages) - {MESSAGES_KEPT}
+            and id not in (select json_extract(p.value, '$.line') from state s, json_each(s.value, '$.waiting') p
+                where s.key = 'peer_tasks' and json_valid(s.value) and json_extract(p.value, '$.line') is not null
+                union select json_extract(p.value, '$.line') from state s, json_each(s.value, '$.awaiting') p
+                where s.key = 'peer_tasks' and json_valid(s.value) and json_extract(p.value, '$.line') is not null)"), []));
     }
 
     /// The record of what an agent's harness reported, as it arrived: the event and what the agent said of
@@ -827,8 +833,8 @@ impl Store {
     }
 
     /// Write the serialized value under its key.
-    pub(super) fn keep_text(&self, key: &str, text: &str) {
-        Self::warn("writing state", crate::lock::held(&self.db).execute(KEEP_UNDER, params![key, text]));
+    pub(super) fn keep_text(&self, key: &str, text: &str) -> bool {
+        Self::warn("writing state", crate::lock::held(&self.db).execute(KEEP_UNDER, params![key, text])).is_some()
     }
 
     /// The database, for a part of the tower that keeps tables of its own (`schedules`): held only for one

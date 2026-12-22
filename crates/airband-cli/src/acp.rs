@@ -96,7 +96,9 @@ fn no_such(setting: crate::hold::SettingKind, said: &str, has: Option<&Setting>)
 
 /// Open a session (a new one, or `session` carried on), set it to what he asked for, say the agent is ready,
 /// and drive it until it ends. An error is the agent never having started.
-pub(crate) fn run(held: &Held, session: Option<String>, mode: Option<&str>, asked: Asked) -> Result<(), crate::hold::NotStarted> {
+pub(crate) fn run(held: &Held, session: Option<String>, mode: Option<&str>, asked: Asked, _child: &std::process::Child) -> Result<(), crate::hold::NotStarted> {
+    #[cfg(windows)]
+    let startup = adapters::slow_opening(&held.harness).then(|| crate::win::opening_priority(_child));
     let mut opening = Opening { held, early: VecDeque::new(), commands: None };
     let (session, made) = opening.open(session, mode)?;
     // If a tool filters inherited variables, its MCP server and shell commands still
@@ -105,6 +107,8 @@ pub(crate) fn run(held: &Held, session: Option<String>, mode: Option<&str>, aske
     // What it can be set to, as it opens. Then what he asked for.
     let offered = offers(&made["configOptions"]);
     let settings = opening.set_asked(&session, made["configOptions"].clone(), &asked)?;
+    #[cfg(windows)]
+    drop(startup);
     held.ready(Some(session.clone()), offered);
     let modes = made["modes"].clone();
     held.settings(held_settings(&settings, &modes));
@@ -155,12 +159,17 @@ struct Opening<'a> {
 impl Opening<'_> {
     /// The answer to one of this driver's own requests.
     fn answer_to(&mut self, wanted: u64) -> Result<Value, String> {
+        // On Windows this tool runs several Git commands before it answers.
+        // Give those a bounded window even on a busy computer.
+        let slow_start = adapters::slow_opening(&self.held.harness);
+        let within = if slow_start { Duration::from_secs(240) } else { OPENING };
         loop {
-            match self.held.rx.recv_timeout(OPENING) {
+            match self.held.rx.recv_timeout(within) {
                 Ok(Msg::Out(line)) => {
                     let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
                     if v["id"].as_u64() == Some(wanted) && v.get("method").is_none() {
                         return match v.get("error") {
+                            Some(e) if needs_login(e) => Err(crate::hold::SIGN_IN.into()),
                             Some(e) => Err(e["message"].as_str().unwrap_or("the agent refused").to_string()),
                             None => Ok(v["result"].clone()),
                         };
@@ -171,6 +180,9 @@ impl Opening<'_> {
                         self.commands = Some(v["params"]["update"]["availableCommands"].clone());
                     }
                 }
+                // The tower has given up on this launch. Do not finish opening
+                // the session and briefly put it on the roster after a retry.
+                Ok(Msg::Tell(Tell::End)) => return Err("the start was cancelled".into()),
                 Ok(Msg::Tell(tell)) => self.early.push_back(tell),
                 // nothing is changed while it opens
                 Ok(Msg::Set(_, _, reply)) => {
@@ -179,7 +191,7 @@ impl Opening<'_> {
                 // nothing is watched while it opens
                 Ok(Msg::Changed) => {}
                 Ok(Msg::Gone) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err(self.held.why("it ended before it had started")),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return Err(self.held.why("it did not answer in two minutes")),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return Err(self.held.why(if slow_start { "it did not answer in four minutes" } else { "it did not answer in two minutes" })),
             }
         }
     }
@@ -197,7 +209,8 @@ impl Opening<'_> {
                     return Err("this agent cannot carry a session on".into());
                 }
                 send(held, json!({ "jsonrpc": "2.0", "id": 2, "method": "session/load", "params": { "sessionId": session, "cwd": held.cwd, "mcpServers": [] } }));
-                let loaded = self.answer_to(2).map_err(|e| format!("its session could not be carried on: {e}"))?;
+                let loaded = self.answer_to(2).map_err(|e| if e == crate::hold::SIGN_IN { e } else { format!("its session could not be carried on: {e}") })?;
+                check_loaded(&session, &loaded)?;
                 (session, loaded)
             }
             None => {
@@ -209,7 +222,7 @@ impl Opening<'_> {
         // the mode its launcher asks for, when the agent does not open in it: refused, it is not an agent he asked for
         if let Some(mode) = mode.filter(|m| made["modes"]["currentModeId"] != **m) {
             send(held, json!({ "jsonrpc": "2.0", "id": 4, "method": "session/set_mode", "params": { "sessionId": session, "modeId": mode } }));
-            self.answer_to(4).map_err(|e| format!("it would not be put in its \"{mode}\" mode: {e}"))?;
+            self.answer_to(4).map_err(|e| if e == crate::hold::SIGN_IN { e } else { format!("it would not be put in its \"{mode}\" mode: {e}") })?;
         }
         Ok((session, made))
     }
@@ -227,7 +240,7 @@ impl Opening<'_> {
             };
             if s.now.as_deref() != Some(choice.id.as_str()) {
                 send(self.held, json!({ "jsonrpc": "2.0", "id": request, "method": "session/set_config_option", "params": { "sessionId": session, "configId": s.id, "value": choice.id } }));
-                let set = self.answer_to(request).map_err(|e| format!("it would not be set to {}: {e}", choice.id))?;
+                let set = self.answer_to(request).map_err(|e| if e == crate::hold::SIGN_IN { e } else { format!("it would not be set to {}: {e}", choice.id) })?;
                 if !set["configOptions"].is_array() {
                     return Err(format!("it did not say whether it was set to {}", choice.id).into());
                 }
@@ -505,7 +518,12 @@ fn drive(held: &Held, session: &str, me: &Agent, early: VecDeque<Tell>, mut sett
                         let text = said.take();
                         // An ACP server can resolve the prior prompt or cancel slightly before its executor finishes
                         // draining the previous input. Re-queue the prompt with short backoff instead of dropping it.
-                        if text.trim().is_empty()
+                        if v.get("error").is_some_and(needs_login) {
+                            // A progress message before an authentication failure
+                            // is not a completed reply to the worker's owner.
+                            mark = None;
+                            post(me, sign_in_required());
+                        } else if text.trim().is_empty()
                             && let Some(e) = v.get("error")
                             && let Some(why) = e["message"].as_str()
                             && previous_input_pending(why)
@@ -631,6 +649,23 @@ fn cancel_retry(at: &mut Option<std::time::Instant>, waiting: &mut VecDeque<Prom
     }
     waiting.pop_front();
     true
+}
+
+/// A load normally returns just settings. If it does name a session, it
+/// must be the one requested. Never silently create a replacement.
+fn check_loaded(session: &str, loaded: &Value) -> Result<(), String> {
+    if loaded.get("sessionId").is_some_and(|id| id.as_str() != Some(session)) {
+        return Err(crate::hold::WRONG_SESSION.into());
+    }
+    Ok(())
+}
+
+fn needs_login(error: &Value) -> bool {
+    error["code"].as_i64() == Some(-32000) || error["code"] == "auth_required"
+}
+
+fn sign_in_required() -> Event {
+    Event::Stopped { why: Some(crate::hold::SIGN_IN.into()), ended: Some(airband_core::agent::TurnEnded::Failed), failure: Some(airband_core::failure::Failure::SignIn), resets: None }
 }
 
 /// Whether an ACP `session/prompt` error indicates the previous input has not been processed yet.
@@ -1622,6 +1657,16 @@ mod tests {
         assert!(at.is_none());
         assert!(!cancel_retry(&mut at, &mut queue));
         assert_eq!(queue, [Prompt::new("next".into(), "second".into())]);
+    }
+
+    #[test]
+    fn an_account_block_is_a_failed_turn_and_load_cannot_change_session() {
+        assert!(needs_login(&json!({"code": -32000, "message": "private account details"})));
+        assert!(!needs_login(&json!({"code": -32601})));
+        assert!(matches!(sign_in_required(), Event::Stopped { why: Some(reason), ended: Some(airband_core::agent::TurnEnded::Failed), failure: Some(airband_core::failure::Failure::SignIn), .. } if reason == crate::hold::SIGN_IN));
+        assert!(check_loaded("old", &json!({})).is_ok());
+        assert!(check_loaded("old", &json!({"sessionId":"old"})).is_ok());
+        assert_eq!(check_loaded("old", &json!({"sessionId":"new"})).unwrap_err(), crate::hold::WRONG_SESSION);
     }
 
     #[test]

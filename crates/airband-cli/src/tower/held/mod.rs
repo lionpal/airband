@@ -18,6 +18,7 @@ use edges::holder::{say, socket, status};
 mod back;
 mod carry;
 mod keyboard;
+pub(super) mod mail;
 pub(super) mod history;
 pub(super) mod handoff;
 pub(super) mod recorded;
@@ -26,13 +27,15 @@ mod starting;
 use carry::*;
 use starting::*;
 pub(super) use carry::{being_taken_over, can_take_over, carried_as, carried_on, carry_on, carry_on_ended_by_restart, carry_on_moved, holder_for, kept_for_take_over, take_over};
-pub(super) use starting::{New, ask_menu, start, start_as};
+pub(super) use starting::{New, ask_menu, start_as};
+#[cfg(test)]
+pub(super) use starting::start;
 pub(super) use keyboard::{after_keyboard, kept_at_keyboard};
 pub(super) use back::{Report, end_copies, give_back, gives_back, pass_on, say_back, sorted};
 pub(super) use crate::hold::NotStarted;
 
 /// One held agent, as remembered across restarts.
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Kept {
     /// Its session's id, which is also its agent id.
     pub(super) id: String,
@@ -154,16 +157,50 @@ async fn told_under(app: &Arc<App>, id: &str, text: &str, receipt: &str) -> Resu
     take_back(app, id).await;
     let kept = app.read().kept_held(id).ok_or_else(|| Say::NoLongerHeld.said())?;
     refresh_login(app, &kept, false).await?;
+    let missing = app.read().find(id)
+        .filter(|s| s.scheduled_recovery && s.scheduled.is_some() && s.agent.harness == crate::adapters::tools::claude_code::HARNESS)
+        .and_then(|s| s.holder_pid).map(|pid| crate::hold::missing_resume(id, pid))
+        .filter(|file| std::fs::read(file).is_ok_and(|v| v == b"missing"));
+    if let Some(file) = &missing {
+        if !can_reopen(app, &kept).await {
+            return Err("Cannot confirm that the previous scheduled session ended.".into());
+        }
+        // No native conversation to resume. Use the same Airband id, launcher
+        // and settings, supplying the recorded history without a summary turn.
+        starting::reopen(app, &kept, true).await?;
+        airband_io::files::remove(file).ok();
+    }
     let context = app.read().find(id).and_then(|s| s.recorded.as_ref()).and_then(|r| r.first_message(text));
     let words = || crate::hold::Tell::Say(context.as_deref().unwrap_or(text).to_owned(), receipt.to_owned());
-    if tell_holder(&kept, words()).await.is_err() {
-        revive(app, &kept).await?;
-        tell_holder(&kept, words()).await?;
+    // Once a byte may have reached the tool, a missing answer is not
+    // permission to start another copy and send the same task again.
+    let result = match edges::holder::queued(id, words(), || true).await {
+        Err(_) if missing.is_none() && can_reopen(app, &kept).await => {
+            revive(app, &kept).await?;
+            edges::holder::queued(id, words(), || true).await?
+        }
+        result => result?,
+    };
+    if result.is_none() {
+        return Err("The handoff was not confirmed. Check the conversation before retrying.".into());
     }
     if context.is_some() && let Some(recorded) = app.change().session(id).and_then(|s| s.recorded.as_mut()) {
         recorded.delivered();
     }
     Ok(())
+}
+
+/// Under the session's launch lock. A slow connection, a pending stop,
+/// or a live recorded process is never a reason to start another holder.
+async fn can_reopen(app: &Arc<App>, kept: &Kept) -> bool {
+    if !edges::holder::absent(&kept.id).await { return false; }
+    let inner = app.read();
+    inner.held.contains(kept) && !inner.restarting.contains(&kept.id)
+        && inner.find(&kept.id).is_some_and(|s| {
+            !s.interrupting && s.agent.deliver == Some(Deliver::Held)
+                && s.agent.pid.or(s.holder_pid).is_some()
+                && !s.agent.pid.into_iter().chain(s.holder_pid).any(|pid| app.procs.alive(pid))
+        })
 }
 
 /// The tower has reserved this turn and holds the same lock as a manual restart.
@@ -190,6 +227,44 @@ async fn refresh_login(app: &Arc<App>, kept: &Kept, after_limit: bool) -> Result
         Err(edges::holder::Unanswered::NotThere(_)) => Ok(false),
         Err(e) => Err(e.to_string()),
         _ => Err("Could not confirm the open conversation before sending.".into()),
+    }
+}
+
+/// A missing process by itself is inconclusive: an older tower may have recorded
+/// a different process. Ask the holder too. This only changes what is shown,
+/// never the queue, a pending stop, the reservation or the process itself.
+pub(super) async fn check_holders(app: &Arc<App>) {
+    let candidates: Vec<_> = app.read().sessions.iter()
+        .filter(|s| !s.waiting && s.agent.deliver == Some(Deliver::Held))
+        .filter_map(|s| Some((s.agent.id.clone(), s.agent.pid.or(s.holder_pid)?, s.turn_ends, s.holder_missing))).collect();
+    for (id, pid, ends, missing) in candidates {
+        if !missing && app.procs.alive(pid) { continue; }
+        let lock = app.reviving.one_at_a_time(&id);
+        let Ok(_one) = lock.try_lock() else { continue };
+        let gone = match edges::holder::reconnected(&id).await {
+            Ok(_) => false,
+            Err(edges::holder::Unanswered::NotThere(_)) if !app.procs.alive(pid) && edges::holder::absent(&id).await => true,
+            Err(_) => continue,
+        };
+        if missing == gone { continue; }
+        let mut inner = app.change();
+        if let Some(s) = inner.session(&id)
+            && !s.waiting && s.agent.deliver == Some(Deliver::Held)
+            && s.agent.pid.or(s.holder_pid) == Some(pid) && s.turn_ends == ends
+        {
+            s.holder_missing = gone;
+            if gone {
+                let why = if s.interrupting {
+                    "The agent disappeared while stopping. The stop stands. Check pending messages before restarting."
+                } else if s.scheduled.is_some() {
+                    "The scheduled agent disappeared before reporting a result. After pending work is settled, the next scheduled turn can reopen it and check local history."
+                } else {
+                    "The agent process and its connection are gone. Restart to reopen the saved conversation. Check which messages were received."
+                };
+                intake::enqueue(&mut inner, &id, true, why.into(), Some(Kind::Fyi), Vec::new(), None);
+            }
+            inner.tell();
+        }
     }
 }
 
@@ -251,6 +326,7 @@ impl Inner {
     /// Waiting for a permission is different from waiting for the next turn.
     pub(super) fn free_for_turn(&self, id: &str) -> bool {
         self.find(id).is_some_and(|s| s.waiting && !s.interrupting && s.queue.is_empty())
+            && !self.mail.sending(id)
             && !self.restarting.contains(id)
             && !self.permits.values().any(|p| p.agent_id == id && p.decided.is_none() && p.question != Some(airband_core::agent::QuestionBehavior::Nonblocking))
     }
@@ -260,6 +336,7 @@ impl Inner {
     pub(super) fn claim_turn(&mut self, id: &str) -> bool {
         if !self.free_for_turn(id) { return false }
         let Some(s) = self.session(id) else { return false };
+        s.scheduled = None;
         s.waiting = false;
         self.no_longer_waiting(id);
         true
@@ -271,6 +348,7 @@ impl Inner {
 pub(super) fn release(app: &Arc<App>, id: &str) {
     let queued = {
         let mut inner = app.change();
+        inner.end_mail(id);
         let Some(s) = inner.session(id).filter(|s| s.agent.deliver == Some(Deliver::Held)) else { return };
         s.waiting = true;
         let queued = !s.queue.is_empty();
@@ -283,45 +361,61 @@ pub(super) fn release(app: &Arc<App>, id: &str) {
     }
 }
 
-/// A held agent has stopped (it finished its turn, or he stopped it): everything he said to it meanwhile, and
-/// did not take back, goes to it now as one turn, in the order he said it. One of its tool's commands (a turn
-/// that starts with "/", as the tool reads it) goes as a turn of its own: joined to other words it would be read
-/// as words. What comes after it waits for the stop after that turn.
-pub(super) async fn flush(app: &Arc<App>, id: &str) {
-    let waiting: Vec<Queued> = {
-        let mut inner = app.change();
-        if inner.restarting.contains(id) { return }
-        let Some(s) = inner.session(id).filter(|s| s.waiting && !s.queue.is_empty()) else { return };
-        s.waiting = false;
-        let take = next_turn(&s.queue);
-        let waiting: Vec<Queued> = s.queue.drain(..take).collect();
-        inner.no_longer_waiting(id);
-        waiting
+/// Persist a queued delivery before entering the holder. Only the session's
+/// record of the receipt acknowledges it. The test transport can acknowledge
+/// synchronously as well.
+pub(in crate::tower) async fn send_queued(app: &Arc<App>, id: &str, words: &str, receipt: &str, lines: &[String]) -> Result<bool, String> {
+    if app.deliverer.is_some() {
+        return deliver::deliver(app, &Deliver::Held, id, words, lines).await.map(|r| r == deliver::Took::Has);
+    }
+    let lock = app.reviving.one_at_a_time(id);
+    let _one = lock.lock().await;
+    take_back(app, id).await;
+    let kept = app.read().kept_held(id).ok_or_else(|| Say::NoLongerHeld.said())?;
+    refresh_login(app, &kept, false).await?;
+    let context = app.read().find(id).and_then(|s| s.recorded.as_ref()).and_then(|r| r.first_message(words));
+    let tell = || crate::hold::Tell::Say(context.as_deref().unwrap_or(words).to_owned(), receipt.to_owned());
+    let current = || {
+        let phone = app.read().mail.matches(id, receipt);
+        phone || peers::awaiting(app, id, receipt)
     };
-    let words = waiting.iter().map(|q| q.words.as_str()).collect::<Vec<_>>().join("\n\n");
-    // through the tower's ways in, as his words to a held agent go when it is not busy ([`tell`] here)
-    let told = deliver::deliver(app, &Deliver::Held, id, &words, &waiting.iter().map(|q| q.line.clone()).collect::<Vec<_>>()).await;
-    let mut inner = app.change();
-    match told {
-        Ok(_) => {
-            for Queued { line, .. } in &waiting {
-                // a line said to several waits until the last of them has it
-                if inner.sessions.iter().any(|s| s.queue.iter().any(|q| q.line == *line)) {
-                    continue;
-                }
-                if let Some(e) = inner.log.iter_mut().find(|e| e.id == *line && e.held == Some(Held::Queued)) {
-                    e.held = None;
-                }
-                inner.touch(line);
+    let result = match edges::holder::queued(&kept.id, tell(), current).await {
+        Err(_) if current() && can_reopen(app, &kept).await => {
+            revive(app, &kept).await?;
+            edges::holder::queued(&kept.id, tell(), current).await?
+        }
+        result => result?,
+    };
+    match result {
+        Some(()) => {
+            if context.is_some() && let Some(recorded) = app.change().session(id).and_then(|s| s.recorded.as_mut()) {
+                recorded.delivered();
             }
         }
-        Err(e) => {
-            // not lost: they wait for its next stop
-            log(format!("could not pass on what was waiting for a held agent: {e}"));
-            if let Some(s) = inner.session(id) {
-                s.waiting = true;
-                s.queue.splice(0..0, waiting);
-            }
+        None => log(format!("{}: uncertain handoff, waiting for the original receipt", short_id(id))),
+    }
+    Ok(false)
+}
+
+/// Save the claim separately from the replaceable session before the first
+/// possible handoff. A failed write leaves the original batch in front.
+pub(super) async fn flush(app: &Arc<App>, id: &str) {
+    let receipt = deliver::receipt();
+    let Some((words, lines)) = app.change().reserve_mail(id, &receipt) else { return };
+    let tower = app.clone();
+    let saved = tokio::task::spawn_blocking(move || tower.saver.flush()).await.unwrap_or(false);
+    let result = if saved {
+        send_queued(app, id, &words, &receipt, &lines).await
+    } else {
+        Err("the queue could not be saved".into())
+    };
+    let mut inner = app.change();
+    match result {
+        Ok(true) => { inner.accept_mail(id, &receipt, now_ms()); }
+        Ok(false) => {}
+        Err(why) => {
+            log(format!("{}: could not pass on queued words: {why}", short_id(id)));
+            inner.return_mail(id, &receipt);
         }
     }
     inner.tell();
@@ -420,6 +514,7 @@ async fn stop_turn(app: &Arc<App>, id: &str, queued: Option<&str>, peer: Option<
             }
         }
         if !reports_end && let Some(s) = inner.session(id) {
+            s.scheduled = None;
             s.turn_ends += 1;
             s.waiting = true;
             s.doing = None;
@@ -455,8 +550,9 @@ pub(super) fn unsend(app: &Arc<App>, line: &str) -> Result<(), String> {
             held_by.push(s.agent.id.clone());
         }
     }
+    inner.mail.withdraw(line, &mut held_by);
     if held_by.is_empty() {
-        return Err("It has already been delivered.".into());
+        return Err("This line is no longer waiting in the queue.".into());
     }
     // taken back from the ones still waiting for it; one said to others too stands as said to them
     if let Some(e) = inner.log.iter_mut().find(|e| e.id == line) {
@@ -508,17 +604,23 @@ pub(super) async fn restart(app: &Arc<App>, id: &str) -> Result<(), String> {
     let id = id.to_string();
     // Once confirmed, finish replacing the holder even if the requesting radio disconnects.
     tokio::spawn(async move {
-        {
+        let expected = {
             let mut inner = app.change();
-            if restartable(&inner, &app.cfg(), &id).is_none() { return Err("This chat cannot be resumed.".into()); }
+            let kept = restartable(&inner, &app.cfg(), &id).ok_or("This chat cannot be resumed.")?;
+            let owner = inner.find(&id).map(|s| (s.agent.pid, s.turn_ends));
             if !inner.restarting.insert(id.clone()) { return Err("The chat is already restarting.".into()); }
-        }
+            (kept, owner)
+        };
         let lock = app.reviving.one_at_a_time(&id);
         let one = lock.lock().await;
-        let kept = restartable(&app.read(), &app.cfg(), &id);
+        let kept = {
+            let inner = app.read();
+            let owner = inner.find(&id).map(|s| (s.agent.pid, s.turn_ends));
+            restartable(&inner, &app.cfg(), &id).filter(|k| k == &expected.0 && owner == expected.1)
+        };
         let result = match kept {
             Some(kept) => replace_holder(&app, &kept).await,
-            None => Err("This chat cannot be resumed.".into()),
+            None => Err("The chat changed while waiting to restart. Check the current turn.".into()),
         };
         {
             let mut inner = app.change();
@@ -526,8 +628,10 @@ pub(super) async fn restart(app: &Arc<App>, id: &str) -> Result<(), String> {
             inner.tell();
         }
         drop(one); // delivering queued words takes this lock too
-        flush(&app, &id).await;
-        peers::wake(&app, &id);
+        if result.is_ok() {
+            flush(&app, &id).await;
+            peers::wake(&app, &id);
+        }
         result
     }).await.map_err(|_| "The chat could not be restarted.".to_string())?
 }
@@ -537,21 +641,35 @@ async fn close_holder(kept: &Kept) -> Result<(), String> {
     tell_holder(kept, crate::hold::Tell::End).await?;
     let until = Instant::now() + Duration::from_secs(15);
     loop {
-        if matches!(edges::holder::reconnected(id).await, Err(edges::holder::Unanswered::NotThere(_))) { break; }
+        if edges::holder::absent(id).await { break; }
         if Instant::now() >= until { return Err("The chat is still closing.".into()); }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     Ok(())
 }
 
-async fn replace_holder(app: &Arc<App>, kept: &Kept) -> Result<(), String> {
+/// A crashed holder cannot acknowledge Stop or End. A slow one may still
+/// own the conversation, so never start a second copy on a timeout.
+async fn close_for_restart(app: &Arc<App>, kept: &Kept) -> Result<(), String> {
     let id = &kept.id;
     let can_stop = {
         let inner = app.read();
         inner.find(id).is_some_and(|s| stops(&inner, s, &Holding::of(&app.cfg())).is_ok())
     };
-    if can_stop { tell_holder(kept, crate::hold::Tell::Stop).await?; }
-    close_holder(kept).await?;
+    if can_stop { let _ = tell_holder(kept, crate::hold::Tell::Stop).await; }
+    if let Err(why) = close_holder(kept).await {
+        let gone = app.read().find(id).is_some_and(|s| s.agent.pid.or(s.holder_pid).is_some()
+            && !s.agent.pid.into_iter().chain(s.holder_pid).any(|pid| app.procs.alive(pid)));
+        if !gone || !edges::holder::absent(id).await {
+            return Err(why);
+        }
+    }
+    Ok(())
+}
+
+async fn replace_holder(app: &Arc<App>, kept: &Kept) -> Result<(), String> {
+    let id = &kept.id;
+    close_for_restart(app, kept).await?;
     // The interrupted process cannot finish its turn or answer its outstanding requests.
     let interrupted = {
         let mut inner = app.change();
@@ -566,6 +684,9 @@ async fn replace_holder(app: &Arc<App>, kept: &Kept) -> Result<(), String> {
         let event = Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted), failure: None, resets: None };
         intake::take(app, AgentEvent::new(agent, event)).map_err(|_| "The interrupted turn could not be closed.")?;
     }
+    // An older tower could attach multiple runs to one dead process.
+    // Only the confirmed end closes those runs. Waiting triggers stay queued.
+    schedules::session_ended(app, id);
     revive(app, kept).await?;
     if let Some(s) = app.change().session(id) { s.waiting = true; }
     Ok(())
@@ -595,11 +716,18 @@ pub(super) async fn end_agent(app: &Arc<App>, id: &str) -> Result<(), String> {
     match reached {
         None => Err(Say::NotRunning.said()),
         Some(Some(Deliver::Held)) => {
+            let lock = app.reviving.one_at_a_time(id);
+            let _one = lock.lock().await;
             let kept = app.read().kept_held(id);
             let reached = match &kept {
                 Some(kept) => tell_holder(kept, crate::hold::Tell::End).await.is_ok(),
                 None => false,
             };
+            if !reached && (!edges::holder::absent(id).await
+                || app.read().find(id).is_some_and(|s| s.agent.pid.into_iter().chain(s.holder_pid).any(|pid| app.procs.alive(pid))))
+            {
+                return Err("The agent did not confirm it ended. Its saved chat has been kept.".into());
+            }
             let cleanup = kept.as_ref().and_then(|k| {
                 let cfg = app.cfg();
                 let launcher = cfg.launchers.get(&k.launcher)?;
@@ -610,11 +738,18 @@ pub(super) async fn end_agent(app: &Arc<App>, id: &str) -> Result<(), String> {
             }
             let mut inner = app.change();
             inner.held.retain(|k| k.id != id);
+            if let Some(s) = inner.session(id) {
+                s.scheduled = None;
+                s.scheduled_recovery = false;
+            }
             // its process has gone, so nothing will sign it off: it is taken off here, as it would have been
             if !reached {
                 log(format!("{}: ended; its process had already gone", short_id(id)));
                 inner.remove(id);
                 inner.tell();
+                drop(inner);
+                // The holder cannot report the interruption. Waiting runs own no turn.
+                schedules::session_ended(app, id);
             }
             Ok(())
         }
@@ -723,7 +858,7 @@ pub(in crate::tower) async fn signed_off(app: &Arc<App>, id: &str) {
     let reviving = app.reviving.one_at_a_time(id);
     let _one = reviving.lock().await;
     match edges::holder::reconnected(id).await {
-        Err(edges::holder::Unanswered::NotThere(_)) => {}
+        Err(edges::holder::Unanswered::NotThere(_)) if edges::holder::absent(id).await => {}
         Ok(_) => {
             log(format!("{}: signed off, but its holder runs on, so it is held still", short_id(id)));
             return;
@@ -731,6 +866,7 @@ pub(in crate::tower) async fn signed_off(app: &Arc<App>, id: &str) {
         Err(_) => return,
     }
     let mut inner = app.change();
+    if inner.find(id).is_some_and(|s| s.scheduled.is_some() || s.scheduled_recovery) { return; }
     inner.held.retain(|k| k.id != id);
     if inner.find(id).is_some_and(|s| s.agent.deliver == Some(Deliver::Held)) {
         inner.remove(id);
@@ -892,15 +1028,36 @@ mod tests {
         assert!(check(acp, Some("native")));
     }
 
+    #[tokio::test]
+    async fn restarting_after_a_crash_needs_both_the_process_and_its_socket_gone() {
+        let app = crate::tower::http::tests::app("restart-gone");
+        let id = new_id();
+        let agent = Agent { cwd: Some("/w/shop".into()), deliver: Some(Deliver::Held), pid: None, ..crate::adapters::agent_with(&id, "fixture") };
+        app.change().check_in(&agent).unwrap();
+        let saved = kept(&id, "/w/shop");
+        assert!(close_for_restart(&app, &saved).await.is_err(), "unknown process");
+        app.change().session(&id).unwrap().agent.pid = Some(std::process::id());
+        assert!(close_for_restart(&app, &saved).await.is_err(), "still running");
+        app.change().session(&id).unwrap().agent.pid = Some(4_000_001);
+        close_for_restart(&app, &saved).await.unwrap();
+    }
+
     /// He ended a held agent whose process had already gone: nothing would ever sign it off, so it is taken off
     /// at once, and not left on his radio as one he cannot end.
     #[tokio::test]
-    async fn ending_an_agent_whose_process_has_gone_takes_it_off() {
+    async fn terminal_record_ending_an_agent_whose_process_has_gone_takes_it_off() {
         let app = crate::tower::http::tests::app("end-gone");
         let agent = airband_core::agent::Agent { cwd: Some("/w/shop".into()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with("h-gone", "test") };
         app.change().check_in(&agent).expect("taken in");
         app.change().held.push(Kept { id: "h-gone".into(), cwd: "/w/shop".into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None, deny: Vec::new() });
+        use airband_core::schedule::{Run, RunState};
+        app.schedules.with(|k| {
+            for (id, state) in [("active", RunState::Running), ("duplicate", RunState::Running), ("pending", RunState::Waiting)] {
+                k.open.insert(id.into(), Run { id: id.into(), schedule: id.into(), at: 1, state, ended: None, agent: Some("h-gone".into()), said: None, why: None });
+            }
+        });
         assert_eq!(end_agent(&app, "h-gone").await, Ok(()));
+        assert!(app.schedules.with(|k| k.open.len() == 1 && k.open.contains_key("pending")));
         assert!(app.read().find("h-gone").is_none());
         assert!(app.read().kept_held("h-gone").is_none());
         // and one that is not there is said as that
@@ -948,7 +1105,7 @@ mod tests {
             Box::pin(async move {
                 match &self.fails {
                     Some(why) => Err(why.clone().into()),
-                    None => Ok(Started { session: None, offers: Default::default() }),
+                    None => Ok(Started { pid: None, session: None, offers: Default::default() }),
                 }
             })
         }
@@ -981,6 +1138,47 @@ mod tests {
         fn run_here(&self, _run: edges::procs::Run) -> bool {
             true
         }
+    }
+
+    #[tokio::test]
+    async fn terminal_record_missing_holder_is_stalled_without_replaying_a_stop() {
+        use std::sync::atomic::Ordering;
+        let procs = Arc::new(Slow::default());
+        let app = terminal_agent("missing-holder-state", procs.clone(), None);
+        let id = config::random_hex(16);
+        let old = Agent { cwd: Some("/w/shop".into()), pid: Some(42), deliver: Some(Deliver::Held), ..crate::adapters::agent_with(&id, "test") };
+        app.change().check_in(&old).unwrap();
+        {
+            let mut inner = app.change();
+            let s = inner.session(&id).unwrap();
+            s.waiting = false;
+            s.interrupting = true;
+        }
+        let state = || {
+            let inner = app.read();
+            inner.state_of(inner.find(&id).unwrap(), &inner.open_ids())
+        };
+        check_holders(&app).await;
+        assert_eq!(state(), AgentState::Working);
+        procs.gone.store(true, Ordering::SeqCst);
+        check_holders(&app).await;
+        assert_eq!(state(), AgentState::Stalled);
+        check_holders(&app).await;
+        assert_eq!(app.read().log.iter().filter(|e| e.notice && e.full.contains("stop stands")).count(), 1);
+        assert!(!app.read().free_for_turn(&id));
+        assert!(!procs.asked.load(Ordering::SeqCst));
+
+        let saved = kept(&id, "/w/shop");
+        app.change().held.push(saved.clone());
+        assert!(!can_reopen(&app, &saved).await);
+        app.change().session(&id).unwrap().interrupting = false;
+        assert!(can_reopen(&app, &saved).await);
+
+        let replacement = Agent { pid: Some(43), ..old.clone() };
+        intake::take(&app, AgentEvent::new(replacement, Event::Working)).unwrap();
+        intake::take(&app, AgentEvent::new(old, Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted), failure: None, resets: None })).unwrap();
+        assert_eq!(state(), AgentState::Working);
+        assert_eq!(app.read().find(&id).unwrap().agent.pid, Some(43));
     }
 
     /// A tower whose launcher "held" carries on agents of the test tool, with these processes and ways in, and
@@ -1261,6 +1459,32 @@ mod tests {
     }
 
     #[test]
+    fn only_the_approved_print_resume_receives_the_account_option() {
+        let mut cfg: config::Config = serde_json::from_str(r#"{"token":"own","radio_token":"radio",
+            "account_resumes":{"native":{"launcher":"claude-held","cwd":"/work/shop","account":"person-1","organization":"org-1"}}}"#).unwrap();
+        let launcher = airband_core::catalog::built().tools.iter().flat_map(|t| &t.launchers).find(|l| l.name == "claude-held").unwrap().clone();
+        cfg.launchers.insert(launcher.name.clone(), launcher);
+        let agent = Kept { launcher: "claude-held".into(), ..kept("native", "/work/shop") };
+        let start = |agent: &Kept, fresh| holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/a.sock"), agent, fresh);
+        let (holder, argv) = start(&agent, false).unwrap();
+        assert_eq!(&argv[..2], ["claude", "-p"]);
+        assert_eq!(&argv[argv.len() - 3..], ["--resume", "native", "--allow-account-switch"]);
+        assert!(holder.words().iter().any(|w| w == "--resume-account"));
+        assert!(!holder.words().iter().any(|w| w.contains("person-1") || w.contains("org-1")));
+        assert!(holder.set.contains(&("AIRBAND_HELD_ID".into(), "native".into())));
+        let (_, fresh) = start(&agent, true).unwrap();
+        assert_eq!(&fresh[fresh.len() - 2..], ["--session-id", "native"]);
+        assert!(!fresh.iter().any(|a| a == "--allow-account-switch" || a == "--resume"));
+        let other = Kept { id: "unrelated".into(), ..agent.clone() };
+        assert!(!start(&other, false).unwrap().1.iter().any(|a| a == "--allow-account-switch"));
+        let elsewhere = Kept { cwd: "/work/other".into(), ..agent.clone() };
+        assert!(matches!(start(&elsewhere, false), Err(why) if why == crate::hold::CHECK_ACCOUNT));
+        let terminal = back::in_terminal(&cfg.launchers, &agent).unwrap();
+        assert_eq!(terminal.argv, ["claude", "--resume", "native"]);
+        assert_eq!(start_failure(crate::hold::SIGN_IN.into()).said(), crate::hold::SIGN_IN);
+    }
+
+    #[test]
     fn only_held_agents_whose_folder_is_still_there_are_carried_on() {
         let disk = FakeFolders(vec!["/work/shop".into()]);
         let carried = to_carry_on(vec![kept("a", "/work/shop"), kept("b", "/work/gone")], &disk);
@@ -1479,7 +1703,7 @@ mod tests {
         let app = crate::tower::http::tests::app_with("holder-newer", serde_json::json!({ "launchers": { "l": { "harness": "tool-one", "argv": ["true"], "held": held } } }));
         let procs = NewerHolder(edges::procs::FakeProcs::ending_after(None));
         let began = Instant::now();
-        let started = spawn_with(&app, &procs, &kept(&new_id(), "/work/shop"), true).await;
+        let started = spawn_with(&app, Arc::new(procs), &kept(&new_id(), "/work/shop"), true).await;
         assert_eq!(started.err(), Some(NotStarted::OtherVersion(airband_core::schema::Older::Asker)));
         assert!(began.elapsed() < Duration::from_secs(10), "told at once, not after {} seconds", STARTS_WITHIN.as_secs());
     }

@@ -47,6 +47,15 @@ fn take_with_fragment(app: &Arc<App>, mut ev: AgentEvent, fragment: Option<Strin
 }
 
 fn finish_event(app: &Arc<App>, ev: AgentEvent, fragment: Option<String>) -> Result<(), Refused> {
+    // A delayed terminal report belongs to its original holder. A replacement
+    // may already own a different scheduled turn under the same session id.
+    if ev.agent.deliver == Some(Deliver::Held)
+        && matches!(ev.event, Event::Stopped { .. } | Event::Said { .. } | Event::Signoff)
+        && let Some(pid) = ev.agent.pid
+        && app.read().find(&ev.agent.id).is_some_and(|s| s.agent.deliver == Some(Deliver::Held) && s.agent.pid.is_some_and(|current| current != pid))
+    {
+        return Ok(());
+    }
     // on some of an agent's reports the tower looks at whether it is in the right team
     let reported = matches!(ev.event, Event::Said { .. }).then(|| ev.agent.id.clone());
     let spoke = matches!(ev.event, Event::Said { .. } | Event::Notice { .. }).then(|| ev.agent.id.clone());
@@ -290,6 +299,10 @@ fn on_event_with_fragment(app: &Arc<App>, mut ev: AgentEvent, fragment: Option<S
     // disk, before anything is locked
     let kept = pictures_of(&ev);
     let typed = typed_at_keyboard(app, &ev);
+    if let Event::Took { receipt } = &ev.event { peers::accepted(app, &ev.agent.id, receipt); }
+    if let Some((told, _, _)) = &typed {
+        for t in told.iter().filter(|t| !t.his) { peers::accepted(app, &ev.agent.id, &t.id); }
+    }
     if let Some(cwd) = &ev.agent.cwd {
         let disk = app.read().disk.clone();
         disk.real(cwd);
@@ -333,6 +346,7 @@ fn on_event_with_fragment(app: &Arc<App>, mut ev: AgentEvent, fragment: Option<S
         && let Some(s) = inner.session(&id)
     {
         s.active_at = now_ms();
+        s.holder_missing = false;
     }
     // a step, or its turn ending, shows it is past a choice it was on at its keyboard
     if moved_on(&ev.event) {
@@ -394,6 +408,7 @@ fn on_event_with_fragment(app: &Arc<App>, mut ev: AgentEvent, fragment: Option<S
             }
             // Release held agents only after settling the previous owner of the turn.
             s.waiting = s.agent.deliver != Some(Deliver::Held);
+            s.scheduled = None;
             s.turn_ends += 1;
             s.interrupting = false;
             s.doing = None;
@@ -467,6 +482,7 @@ fn on_event_with_fragment(app: &Arc<App>, mut ev: AgentEvent, fragment: Option<S
             let Some(s) = inner.session(&id) else { return Err(Refused::Unplaced) };
             // Release held agents only after settling the previous owner of the turn.
             s.waiting = s.agent.deliver != Some(Deliver::Held);
+            s.scheduled = None;
             s.turn_ends += 1;
             s.interrupting = false;
             s.doing = None;
@@ -500,7 +516,7 @@ fn on_event_with_fragment(app: &Arc<App>, mut ev: AgentEvent, fragment: Option<S
             }
         }
         Event::Took { receipt } => {
-            inner.took(&receipt, now_ms());
+            inner.took_from(&id, &receipt, now_ms());
             return Ok(());
         }
         Event::Checkin | Event::Signoff => {}

@@ -9,6 +9,25 @@ use airband_core::agent::{Agent, AgentEvent, Deliver, Event, PermissionAsk};
 use serde::Deserialize;
 use serde_json::Value;
 
+/// A zero-turn resume failure for this exact native conversation.
+pub(crate) fn missing_target(out: &str, id: &str) -> bool {
+    if !out.contains("resume_target_not_found") { return false }
+    serde_json::from_str::<Value>(out).is_ok_and(|v| {
+        v["type"] == "result" && v["is_error"] == true && v["num_turns"] == 0
+            && v["session_id"] == id && v["startup_failure_reason"] == "resume_target_not_found"
+    })
+}
+
+#[test]
+fn only_a_matching_zero_turn_missing_target_allows_a_fresh_start() {
+    let line = r#"{"type":"result","is_error":true,"num_turns":0,"session_id":"abc","startup_failure_reason":"resume_target_not_found"}"#;
+    assert!(missing_target(line, "abc"));
+    assert!(!missing_target(line, "xyz"));
+    assert!(!missing_target(&line.replace("not_found", "account_changed"), "abc"));
+    assert!(!missing_target(&line.replace(":0", ":1"), "abc"));
+    assert!(!missing_target(&line.replace("result", "assistant"), "abc"));
+}
+
 mod keys;
 pub(crate) use keys::Row;
 mod commands;
@@ -392,7 +411,10 @@ pub(crate) fn events(hook: &Value) -> Vec<AgentEvent> {
     });
     // a turn that ends with helpers of its own still running in the background is still at work
     let events = match kind {
-        Some(Hook::Stop) => events.into_iter().map(|event| by_its_record(event, hook)).chain(helpers(hook, None).map(|running| Event::Helpers { running })).collect(),
+        Some(Hook::Stop) => events.into_iter()
+            .filter(|e| !matches!(e, Event::Said { text, .. } if text.trim().trim_end_matches('.') == "No response requested"
+                && agent_of(hook).is_some_and(|agent| transcript::placeholder(&agent))))
+            .map(|event| by_its_record(event, hook)).chain(helpers(hook, None).map(|running| Event::Helpers { running })).collect(),
         _ => events,
     };
     // what its turn made that Claude Code wrote down itself comes first, so it goes with what the turn said
@@ -624,10 +646,25 @@ impl crate::adapters::hooks::Kind for Hook {
 }
 
 
+fn account_resume(launcher: &str, argv: &[String], session: &str) -> Option<&'static str> {
+    // The terminal has its own account chooser. Only the built-in print
+    // launcher can take this option, with the original id, never a fork.
+    // A provider or key selected in the environment can take precedence
+    // over the saved account. In that case its local id proves nothing.
+    let override_login = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL",
+        "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"].iter().any(|name| env(name).is_some());
+    (!override_login && launcher == "claude-held" && argv.first()?.as_str() == "claude"
+        && argv.get(1)?.as_str() == "-p"
+        && argv.ends_with(&["--resume".to_string(), session.to_string()])
+        && !argv.iter().any(|a| matches!(a.as_str(), "--fork-session" | "--allow-account-switch")))
+        .then_some("--allow-account-switch")
+}
+
 /// What Claude Code can do: report through hooks, put its permission prompts to him and see them settled at
 /// its keyboard, list its open sessions and take his words on their sockets, keep a transcript of each, switch
 /// between logins, and move a session to another of his computers.
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
+    account_resume: Some(account_resume),
     history: Some(&history::HISTORY),
     hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: Some(questions), settled: Some(settled), runs_for: PERMISSION_HOOK_RUNS }) }),
     sessions: Some(&crate::adapters::Sessions { open: |_| open_in(&claude_home(), &running), worked: || worked_in(&claude_home()) }),
@@ -726,6 +763,21 @@ fn inbound_advice(settings: &Value, here: Option<&[u32]>, path: &std::path::Path
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_override_or_a_terminal_cannot_use_a_saved_account_grant() {
+        use crate::adapters::test_env;
+        let print = ["claude", "-p", "--resume", "one"].map(String::from);
+        let terminal = ["claude", "--resume", "one"].map(String::from);
+        test_env::clear();
+        assert!(account_resume("claude-held", &terminal, "one").is_none());
+        assert!(account_resume("claude-held", &print, "two").is_none());
+        assert!(account_resume("other", &print, "one").is_none());
+        test_env::set("ANTHROPIC_API_KEY", "fake");
+        assert!(account_resume("claude-held", &print, "one").is_none());
+        test_env::clear();
+        assert!(account_resume("claude-held", &print, "one").is_some());
+    }
 
     /// Its own "don't ask again" offers, said in words; and his Always allow hands them back as what it keeps.
     #[test]

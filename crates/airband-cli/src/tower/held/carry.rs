@@ -9,8 +9,11 @@ pub(in crate::tower) async fn carry_on(app: &Arc<App>) {
     // gone is finished, and nothing of it is kept
     let off: Vec<String> = app.read().held_off_the_radio();
     for id in off {
-        if edges::holder::reconnected(&id).await.is_err() {
-            app.change().held.retain(|k| k.id != id);
+        if edges::holder::reconnected(&id).await.is_err() && edges::holder::absent(&id).await {
+            let mut inner = app.change();
+            if inner.find(&id).is_none() {
+                inner.held.retain(|k| k.id != id);
+            }
         }
     }
     let kept: Vec<Kept> = app.read().held.clone();
@@ -21,6 +24,10 @@ pub(in crate::tower) async fn carry_on(app: &Arc<App>) {
         let _one = reviving.lock().await;
         // its holder outlived the last tower, or a delivery started it: it is running, and there is nothing to do
         let holder = edges::holder::reconnected(&k.id).await;
+        // A local request may have ended or replaced it while another holder was starting.
+        if !app.read().held.contains(&k) {
+            continue;
+        }
         // one he took back to his terminal is never carried on here: a copy still running is ended once it is
         // between turns, and one gone is let go
         if k.back.is_some() {
@@ -37,9 +44,14 @@ pub(in crate::tower) async fn carry_on(app: &Arc<App>) {
             // Older holders did not supply an id to child tools or report their PID.
             if let Some(pid) = pid
                 && let Some(s) = app.change().session(&k.id)
-                && s.agent.deliver == Some(Deliver::Held) && s.agent.pid.is_none() {
-                s.agent.pid = Some(pid);
+                && s.agent.deliver == Some(Deliver::Held) {
+                s.holder_pid = Some(pid);
             }
+            continue;
+        }
+        if app.read().find(&k.id).is_some_and(|s| s.scheduled_recovery || s.scheduled.is_some()) { continue; }
+        if !can_reopen(app, &k).await {
+            log(format!("{}: unable to confirm a safe restart, keeping the saved chat", short_id(&k.id)));
             continue;
         }
         if let Err(e) = revive(app, &k).await {
@@ -479,6 +491,7 @@ pub(super) async fn carry_over(app: &Arc<App>, plan: &Plan, carrier: Arc<dyn Car
             if let Some(s) = inner.session(id) {
                 s.agent.deliver = Some(Deliver::Held);
                 s.agent.pid = None;
+                s.holder_pid = started.pid;
                 s.waiting = true;
             }
             inner.tell();
@@ -513,6 +526,7 @@ pub(in crate::tower) async fn carry_on_moved(app: &Arc<App>, mut kept: Kept, har
         let agent = Agent { id: kept.id.clone(), harness: harness.into(), cwd: Some(kept.cwd.clone()), name: None, title: None, pid: None, deliver: Some(Deliver::Held), meta: Default::default() };
         let taken = inner.check_in(&agent).is_some();
         if let Some(s) = inner.session(&kept.id) {
+            s.holder_pid = started.pid;
             s.waiting = true;
         }
         inner.tell();

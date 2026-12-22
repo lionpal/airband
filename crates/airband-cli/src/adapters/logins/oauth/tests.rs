@@ -5,6 +5,10 @@ use vault::Item;
 
 /// What the one row that keeps its logins this way says of them: every test reads logins the way it says.
 const TOOL: &str = "claude-code";
+fn list_in(here: &Here) -> (Vec<Account>, Option<String>) {
+    list_reporting(here, &|_| {})
+}
+
 fn row() -> super::Service {
     crate::adapters::logins::shape(TOOL).and_then(|s| s.oauth).expect("a row keeps its logins by an account service")
 }
@@ -29,6 +33,8 @@ struct Service {
     usage: Option<(u16, String)>,
     /// Every path asked for, in order.
     asked: Vec<String>,
+    /// Hold one usage response until the test releases it.
+    pause_usage: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
 }
 
 fn serve(service: Arc<Mutex<Service>>) -> u16 {
@@ -71,6 +77,13 @@ fn serve(service: Arc<Mutex<Service>>) -> u16 {
                         },
                     }
                 };
+                if path.contains("usage") {
+                    let pause = service.lock().unwrap().pause_usage.take();
+                    if let Some((started, finish)) = pause {
+                        let _ = started.send(());
+                        let _ = finish.recv_timeout(Duration::from_secs(15));
+                    }
+                }
                 let mut out = stream;
                 let _ = write!(out, "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}", answer.len());
             });
@@ -218,6 +231,51 @@ fn a_refresh_the_service_could_not_do_just_now_is_not_told_as_sign_in_again() {
     // a refusal of the refresh token itself is
     let b = bench(Service { refresh: Some((400, json!({ "error": "invalid_grant" }).to_string())), ..Default::default() });
     assert_eq!(service::refresh(&b.here, &login("old", "r1", false)).unwrap_err(), Trouble::SignInAgain);
+}
+
+#[test]
+fn keeping_saved_logins_never_checks_usage() {
+    let b = bench(Service { tokens: HashMap::from([("one".into(), "a@x".into())]), ..Default::default() });
+    put_live(&b, login("one", "r1", true));
+    put_saved(&b, "a@x", login("one", "r1", true));
+    keep_saved_in(&b.here).unwrap();
+    assert!(b.service.lock().unwrap().asked.is_empty());
+    put_saved(&b, "a@x", login("one", "r1", false));
+    put_saved(&b, "b@x", login("two", "r2", false));
+    keep_saved_in(&b.here).unwrap();
+    assert_eq!(refreshes(&b), 1);
+    assert!(b.service.lock().unwrap().asked.iter().all(|p| !p.contains("usage")));
+}
+
+#[test]
+fn a_switch_can_finish_while_a_usage_answer_is_still_outstanding() {
+    let (started, checking) = std::sync::mpsc::channel();
+    let (finish, waiting) = std::sync::mpsc::channel();
+    let b = bench(Service {
+        tokens: HashMap::from([("one".into(), "a@x".into()), ("two".into(), "b@x".into())]),
+        pause_usage: Some((started, waiting)),
+        ..Default::default()
+    });
+    put_live(&b, login("one", "r1", true));
+    put_saved(&b, "a@x", login("one", "r1", true));
+    put_saved(&b, "b@x", login("two", "r2", true));
+    std::thread::scope(|s| {
+        let (sent, rows) = std::sync::mpsc::channel();
+        let here = &b.here;
+        let reading = s.spawn(move || list_reporting(here, &|row| sent.send(row.id.clone()).unwrap()));
+        checking.recv_timeout(Duration::from_secs(10)).unwrap();
+        let first = rows.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(rows.try_recv().is_err());
+        let holding = switch_in(&b.here, "b@x").unwrap();
+        assert!(!reading.is_finished());
+        let live = || local_accounts(&b.here).0.into_iter().find(|a| a.live).unwrap().id;
+        assert_eq!(live(), "b@x");
+        finish.send(()).unwrap();
+        reading.join().unwrap();
+        assert_ne!(first, rows.recv().unwrap());
+        assert_eq!(live(), "b@x");
+        holding.join().unwrap();
+    });
 }
 
 #[test]
