@@ -250,6 +250,29 @@ pub fn working_words(callsigns: Vec<String>, subagents: u32) -> String {
     }
 }
 
+/// Count each working chat once. Managed workers and tool-reported subagents both go after
+/// the plus. When only workers are busy, say so without suggesting the lead is working.
+#[uniffi::export]
+pub fn working_summary(workers: Vec<DeskWorker>) -> String {
+    summary(&workers)
+}
+
+fn summary(workers: &[DeskWorker]) -> String {
+    let mut parents = Vec::new();
+    let mut helpers = 0u32;
+    for w in workers {
+        if !w.managed {
+            parents.push(w.callsign.clone());
+        }
+        helpers = helpers.saturating_add(u32::from(w.managed)).saturating_add(w.subagents);
+    }
+    match (parents.is_empty(), helpers) {
+        (true, 1) => "1 active worker".into(),
+        (true, n) if n > 1 => format!("{n} active workers"),
+        _ => working_words(parents, helpers),
+    }
+}
+
 /// The voice screen state to show for where the conversation is.
 #[uniffi::export]
 pub fn car_voice_kind(status: RadioStatus, mic: MicState) -> CarVoiceKind {
@@ -437,9 +460,7 @@ fn voice(view: &DeskView) -> CarVoice {
         .map(|(r, m)| CarFace { agent: m.id.clone(), callsign: m.callsign.clone(), badge: m.badge.clone(), colour: r.colour, working: m.state == AgentState::Working })
         .collect();
     faces.sort_by_key(|f| !f.working);
-    let working: Vec<&str> = faces.iter().filter(|f| f.working).map(|f| f.callsign.as_str()).collect();
-    let subagents = view.working.iter().map(|w| w.subagents).sum();
-    let busy = if working.is_empty() { String::new() } else { format!("{}\u{2026}", working_words(working.iter().map(|w| w.to_string()).collect(), subagents)) };
+    let busy = if view.working.is_empty() { String::new() } else { format!("{}\u{2026}", summary(&view.working)) };
     faces.truncate(CAR_FACES);
     let with = member.map(|m| m.callsign.clone());
     let button = |action, title: &str, symbol: &str| CarVoiceButton { action, title: title.into(), symbol: symbol.into() };
@@ -464,6 +485,21 @@ fn voice(view: &DeskView) -> CarVoice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_number_counts_only_working_parents() {
+        let mut workers: Vec<_> = (0..70).map(|i| DeskWorker {
+            id: i.to_string(), callsign: format!("chat {i}"), badge: String::new(),
+            colour: None, doing: None, managed: i >= 60, subagents: 0,
+        }).collect();
+        assert_eq!(summary(&workers), "60+10 agents are working");
+        workers[0].subagents = 1;
+        workers[60].subagents = 2;
+        assert_eq!(summary(&workers), "60+13 agents are working");
+        assert_eq!(summary(&workers[60..]), "12 active workers");
+        assert_eq!(summary(&workers[69..]), "1 active worker");
+        assert_eq!(summary(&[]), "");
+    }
 
     #[test]
     fn who_is_working_says_their_subagents_after_a_plus() {

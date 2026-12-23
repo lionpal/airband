@@ -54,6 +54,8 @@ pub struct DeskWorker {
     pub doing: Option<String>,
     /// How many subagents it has running, as its computer last said.
     pub subagents: u32,
+    /// A worker reporting to a lead, counted after the plus.
+    pub managed: bool,
 }
 
 /// One agent, as a row in a list of them.

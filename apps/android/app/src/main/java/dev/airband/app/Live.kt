@@ -77,7 +77,7 @@ import kotlinx.coroutines.launch
 import uniffi.airband_radio.DeskWorker
 import uniffi.airband_radio.LiveItem
 import uniffi.airband_radio.LiveKind
-import uniffi.airband_radio.workingWords
+import uniffi.airband_radio.workingSummary
 
 /// Shows what the agents at work are doing, one at a time: picks one, types its latest step out quickly, holds it
 /// for a moment, takes it away, and moves on. Nothing here is kept or read aloud.
@@ -184,7 +184,7 @@ private fun LivePanel(radio: Radio, modifier: Modifier, close: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(Modifier.size(36.dp, 5.dp).background(Palette.dim, CircleShape))
-            Text(workingWords(view.working.map { it.callsign }, view.working.fold(0u) { a, w -> a + w.subagents }), color = Palette.soft, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(workingSummary(view.working), color = Palette.soft, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
         LiveLines(radio, view.live, close)
     }

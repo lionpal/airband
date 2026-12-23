@@ -126,7 +126,7 @@ sealed class LivePanel : Grid
     public void Draw(DeskView view)
     {
         if (!IsOpen) return;
-        who.Text = AirbandRadioMethods.WorkingWords(view.Working.Select(w => w.Callsign).ToArray(), (uint)view.Working.Sum(w => w.Subagents));
+        who.Text = AirbandRadioMethods.WorkingSummary(view.Working);
         var keep = view.Live.Select(i => i.Id).ToHashSet();
         foreach (var gone in drawn.Keys.Where(k => !keep.Contains(k)).ToList())
         {

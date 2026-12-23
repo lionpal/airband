@@ -414,13 +414,6 @@ impl Desk {
         let archived: Vec<DeskArchived> = archived.iter().map(|a| DeskArchived { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone() }).collect();
         let hidden: Vec<DeskArchived> = hidden.iter().map(|a| DeskArchived { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone() }).collect();
         let mut reported = reports(&agents, &workers, &state.leads);
-        // each worker's card, as a listed agent's
-        for w in reported.iter_mut() {
-            if let Some(a) = workers.iter().find(|a| a.id == w.id) {
-                w.agent_card = card_of(&state, a, &all);
-            }
-        }
-        let workers = reported;
         // the agents in what he is looking at that are in this state, each with its team's colour
         let in_state = |state: AgentState, one: Option<&String>| -> Vec<DeskWorker> {
             rooms
@@ -428,10 +421,28 @@ impl Desk {
                 .filter(|r| room.as_ref().is_none_or(|x| r.id == *x))
                 .flat_map(|r| r.members.iter().map(move |m| (r.colour, m)))
                 .filter(|(_, m)| m.state == state && one.is_none_or(|a| m.id == *a))
-                .map(|(colour, m)| DeskWorker { id: m.id.clone(), callsign: m.callsign.clone(), badge: m.badge.clone(), colour, doing: m.doing.clone(), subagents: m.subagents })
+                .map(|(colour, m)| DeskWorker { id: m.id.clone(), callsign: m.callsign.clone(), badge: m.badge.clone(), colour, doing: m.doing.clone(), subagents: m.subagents, managed: false })
                 .collect()
         };
-        let working = in_state(AgentState::Working, agent.as_ref());
+        let mut working = in_state(AgentState::Working, agent.as_ref());
+        // The reports list already places each worker once, even a worker of a worker.
+        // Count it with its lead's team even when the lead is idle. In its own chat show just it.
+        for report in &mut reported {
+            let Some(a) = workers.iter().find(|a| a.id == report.id) else { continue };
+            report.agent_card = card_of(&state, a, &all);
+            if report.state != AgentState::Working {
+                continue;
+            }
+            let team = report.under.as_ref().and_then(|id| agents.iter().find(|lead| lead.id == *id)).map_or(&a.room, |lead| &lead.room);
+            let here = match agent.as_ref() {
+                Some(id) => id == &a.id || report.under.as_ref() == Some(id),
+                None => room.as_ref().is_none_or(|r| r == team),
+            };
+            if here {
+                working.push(DeskWorker { id: a.id.clone(), callsign: a.callsign.clone(), badge: a.badge.clone(), colour: state.colour(team), doing: a.doing.clone(), subagents: a.subagents, managed: true });
+            }
+        }
+        let workers = reported;
         // a poke goes to the whole room, as the tower sends it: every agent in it that stopped without finishing
         let poked = in_state(AgentState::Stalled, None);
         // the same quick messages from every computer, each once

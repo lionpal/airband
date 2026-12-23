@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.PI
 import kotlin.math.sin
 import uniffi.airband_radio.DeskWorker
-import uniffi.airband_radio.workingWords
+import uniffi.airband_radio.workingSummary
 
 /// The room the line takes, whether anyone is at work or not, so the chat above it never moves: the bubble's room,
 /// the badges' line under it, and the room between and above them.
@@ -59,7 +59,7 @@ fun WorkingFoot(workers: List<DeskWorker>, ticker: Ticker? = null, modifier: Mod
             }
             Row(Modifier.height(24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 BadgePile(workers, most = most, step = step)
-                Text(workingWords(workers.map { it.callsign }, workers.fold(0u) { a, w -> a + w.subagents }), color = Palette.quiet, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                Text(workingSummary(workers), color = Palette.quiet, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                 Dots()
             }
         }

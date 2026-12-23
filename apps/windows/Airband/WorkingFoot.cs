@@ -108,13 +108,13 @@ sealed class WorkingFoot : Grid
     {
         workers = now;
         Wake();
-        var shown = string.Join("\u0001", now.Select(w => w.Id + w.Badge + w.Colour + w.Subagents + w.Callsign));
+        var shown = string.Join("\u0001", now.Select(w => w.Id + w.Badge + w.Colour + w.Subagents + w.Managed + w.Callsign));
         press.Visibility = now.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (shown == shape) return;
         shape = shown;
         pile.Children.Clear();
         pile.Children.Add(Pile(now, Most, Step, 22, Palette.Ground));
-        words.Text = now.Length == 0 ? "" : AirbandRadioMethods.WorkingWords(now.Select(w => w.Callsign).ToArray(), (uint)now.Sum(w => w.Subagents));
+        words.Text = AirbandRadioMethods.WorkingSummary(now);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(press, words.Text);
     }
 

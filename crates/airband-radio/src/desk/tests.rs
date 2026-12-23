@@ -2208,6 +2208,31 @@ fn the_foot_of_the_chat_names_who_is_at_work_in_what_he_is_looking_at() {
 }
 
 #[test]
+fn active_workers_count_with_their_lead_even_when_it_is_idle() {
+    let mut state = two();
+    let shop = room(&state, "shop");
+    state.computers[0].agents[0].defined_as = Some("director".into());
+    state.computers[0].agents[1].reports_to = Some("director".into());
+    state.computers[1].agents[0].reports_to = Some("backoffice login fix".into());
+    let desk = desk_of(state);
+    let view = desk.view();
+    assert_eq!(working_summary(view.working), "shop two+2 is working");
+    desk.look(Some(shop.clone()), None);
+    assert_eq!(working_summary(desk.view().working), "shop two+2 is working");
+    desk.look(None, Some("ff one".into()));
+    assert_eq!(working_summary(desk.view().working), "1 active worker");
+
+    desk.shared.state.lock().unwrap().computers[0].agents[0].state = AgentState::Idle;
+    desk.look(Some(shop), Some("shop two".into()));
+    assert_eq!(working_summary(desk.view().working), "2 active workers");
+    desk.shared.state.lock().unwrap().computers[0].agents[1].state = AgentState::Stalled;
+    assert_eq!(working_summary(desk.view().working), "1 active worker");
+    assert!(desk.view().poked.is_empty());
+    desk.shared.state.lock().unwrap().computers[1].agents[0].hidden = true;
+    assert!(desk.view().working.is_empty());
+}
+
+#[test]
 fn the_poke_button_shows_whoever_a_poke_would_set_going_in_the_room_he_is_looking_at() {
     let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), |_| Arc::default());
     let mut computer = station("studio", 1, &[("shop 1", "shop"), ("shop 2", "shop"), ("back 1", "back")], Vec::new());
