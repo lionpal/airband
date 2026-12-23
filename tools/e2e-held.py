@@ -27,6 +27,10 @@ def running(pattern):
     return subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True).stdout.split()
 
 
+def holder(ident):
+    return running("hold --sock .* --id " + ident)
+
+
 # A stand-in for OpenCode's server: the few calls the tower's watcher makes, answered from what the test sets.
 class Fake:
     sessions, messages, pending, replies, prompts, unauthorised = [], {}, {}, [], [], 0
@@ -283,8 +287,11 @@ with Suite("held") as s:
             last = Claude.lines[-1] if Claude.lines else []
             # his words end the turn, as he said them, after the line that says who they are from
             return len(last) == 2 and last[0] == {"type": "auth", "token": "claude-socket-token"} and last[1]["type"] == "user" and last[1]["message"]["role"] == "user" and last[1]["message"]["content"].rsplit("\n\n", 1)[-1] == "are you there"
+        _, told = say("@barn1 are you there")
+        s.check("until the session answers, only that session is pending",
+                told.get("pending") == [claude_id] and not told.get("effect") and not told.get("undelivered"), told)
         s.check("his words reach the Claude Code session through its own socket, with its token first, as they are",
-                effect("@barn1 are you there") == sent(claude_id) and until(through_socket), Claude.lines)
+                until(through_socket), Claude.lines)
         s.check("and the Codex session through Codex's own queue, as one argument", effect("@loft1 what is in the loft") == sent(codex_id) and
                 until(lambda: queued()[-1:] == [["queue", "--thread", "thread-open-before", "--resume", "--message", "what is in the loft"]]), queued())
         claude_record(name="barn removals", nameSource="user")
@@ -567,7 +574,6 @@ with Suite("held") as s:
         s.check("one it lists and will not take is refused in words", wire.refusal(put("mode", "locked")) == "told" and of(settings(), "access")["now"] == "build", settings())
         put("model", "stand-in-1")
         # its holder goes (the computer was restarted): the next thing he says carries the same session on
-        holder = lambda ident: running("hold --sock .* --id " + ident)
         for pid in holder(acp["id"]): os.kill(int(pid), signal.SIGKILL)
         until(lambda: not holder(acp["id"]), 5)
         s.check("with its holder gone, his next words carry on the session it had, by the agent's own name for it", effect(at + "say back again") == sent(acp["id"]) and until(lambda: "load ses-stand-in" in noted() and [m for m in from_acp() if m["text"] == "back again"], 10), noted())

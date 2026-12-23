@@ -25,7 +25,8 @@ def turn(mid, sid, text):
     if text in ("busy", "began then failed") and not os.path.exists(sys.argv[1] + ".ready"):
         if text == "began then failed":
             out({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "tool_call", "toolCallId": "step", "title": "Working"}}})
-        return out({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "Failed to send user message: executor has not processed the previous input yet"}})
+        # -32000 asks for sign-in. A busy executor is an ordinary request error.
+        return out({"jsonrpc": "2.0", "id": mid, "error": {"code": -32603, "message": "Failed to send user message: executor has not processed the previous input yet"}})
     if text == "limit after switch":
         for _ in range(300):
             if os.path.exists(sys.argv[1] + ".switched"):
@@ -36,7 +37,7 @@ def turn(mid, sid, text):
         chunk(sid, "resumed after limit")
     elif text == "busy": chunk(sid, "accepted once ready")
     elif text.startswith("say "): chunk(sid, text[4:])
-    elif text == "fail": return out({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "the model refused the request"}})
+    elif text == "fail": return out({"jsonrpc": "2.0", "id": mid, "error": {"code": -32603, "message": "the model refused the request"}})
     elif text == "ask":
         asked[900] = (mid, sid)
         return out({"jsonrpc": "2.0", "id": 900, "method": "session/request_permission", "params": {"sessionId": sid, "toolCall": {"toolCallId": "c1", "title": "Deploy the shop", "kind": "execute", "rawInput": {"command": "make deploy"}},

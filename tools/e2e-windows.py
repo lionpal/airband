@@ -122,7 +122,8 @@ with Suite("windows") as s:
         told = tower.utter(words, to=[session["id"]])
         handed = until(lambda: heard and turns(heard[-1]), 15) or []
         user = next((l for l in handed if l.get("type") == "user"), {})
-        s.check("his words go to it", sent_to(told, session["id"]), told)
+        s.check("until the session answers, only that session is pending",
+                (told or {}).get("pending") == [session["id"]] and not told.get("effect") and not told.get("undelivered"), told)
         s.check("and reach its inbox pipe, its token first, as his line", handed[:1] == [{"type": "auth", "token": "claude-pipe-token"}] and user.get("message", {}).get("content", "").splitlines()[-1:] == [words], handed)
 
     with s.section("What the session says came of his words"):
