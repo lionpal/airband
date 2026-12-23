@@ -50,6 +50,8 @@ def held(bin, ident, cwd, got):
                 stop.set()
                 continue
             if "text" in m:
+                if m.get("receipt"):
+                    report("took", m["receipt"])
                 with more:
                     turns.append(m["text"])
                     more.notify()

@@ -126,6 +126,16 @@ pub(super) fn returned(st: &mut State, p: &Pending) {
     }
 }
 
+/// A delivery script may call send or attach_to_answer while reading its
+/// request. Give it the matching turn before EOF lets it start that work.
+/// Only the exact peer line is eligible, never phone input or a held prompt.
+pub(in crate::tower) fn command_written(app: &App, agent: &str, lines: &[String]) {
+    let [line] = lines else { return };
+    let receipt = app.peers.look(|st| st.awaiting.iter().find_map(|(key, p)|
+        (p.agent == agent && p.line == *line && p.task.is_some()).then(|| key.clone())));
+    if let Some(receipt) = receipt { accepted(app, agent, &receipt); }
+}
+
 pub(in crate::tower) fn accepted(app: &App, agent: &str, receipt: &str) {
     app.peers.change_if(|st| {
         let Some(p) = st.awaiting.get(receipt).filter(|p| p.agent == agent) else { return false };
@@ -186,10 +196,14 @@ async fn dispatch(app: &Arc<App>, p: &Pending, receipt: &str, how: Option<Delive
         return false;
     }
     if how != Some(Deliver::Held) {
+        let command = matches!(how, Some(Deliver::Command { .. }));
         match give(app, p, how).await {
             Handed::Has => accepted(app, agent, receipt),
             Handed::Failed(why) => {
                 unconfirmed(app, agent, Some(receipt), &why);
+                if command && p.task.is_some() && app.peers.look(|st| st.turns.get(agent) == Some(&p.turn)) {
+                    complete_turn(app, agent, TurnEnd::Stopped { failed: true });
+                }
                 return false;
             }
             Handed::Saying(socket) => {

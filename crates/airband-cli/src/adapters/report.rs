@@ -90,6 +90,7 @@ pub(crate) fn run(args: &[String]) -> Result<Answer, String> {
     let event = match rest.first().map(String::as_str) {
         Some("checkin") => Event::Checkin,
         Some("working") => Event::Working,
+        Some("took") => Event::Took { receipt: body()? },
         Some("said") => Event::Said { text: body()?, kind: None, turn: None },
         Some("asked") => Event::Said { text: body()?, kind: Some(airband_core::agent::Attention::NeedsYou), turn: None },
         Some("notice") => Event::Notice { text: body()?, leave: false },
@@ -101,7 +102,7 @@ pub(crate) fn run(args: &[String]) -> Result<Answer, String> {
         // what it runs on: `model "<its name>" high`; the effort is left off where the harness has none
         Some("model") => Event::Model { name: rest.get(1).ok_or("give the model's name")?.clone(), effort: rest.get(2).cloned() },
         Some("signoff") => Event::Signoff,
-        _ => return Err("expected one of: checkin, working, doing <text>, model <name> [effort], said <text>, asked <text>, notice <text>, show <picture file>, picture <picture file>, made <address> [title], signoff".into()),
+        _ => return Err("expected one of: checkin, took <receipt>, working, doing <text>, model <name> [effort], said <text>, asked <text>, notice <text>, show <picture file>, picture <picture file>, made <address> [title], signoff".into()),
     };
     said(post(&AgentEvent::new(agent, event))).map(|()| Answer::Done)
 }

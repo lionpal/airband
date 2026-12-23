@@ -110,6 +110,10 @@ async fn other_way(app: &Arc<App>, how: &Deliver, agent: &str, words: &str, line
                 .map_err(|e| format!("cannot start {program}: {e}"))?;
             let mut stdin = child.stdin.take().ok_or("it gave no way to write to it")?;
             stdin.write_all(words.as_bytes()).await.map_err(|e| e.to_string())?;
+            // The terminal helper still has to check which chat is open.
+            if !matches!(args, [screen, ..] if screen == "screen") {
+                peers::command_written(app, agent, lines);
+            }
             drop(stdin);
             let status = child.wait().await.map_err(|e| e.to_string())?;
             #[cfg(windows)]

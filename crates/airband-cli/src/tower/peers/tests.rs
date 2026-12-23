@@ -1336,6 +1336,23 @@ async fn unacknowledged(app: &Arc<App>) -> String {
 }
 
 #[tokio::test]
+async fn a_script_can_forward_and_attach_before_its_delivery_command_exits() {
+    let (app, _) = tower("nested-command");
+    let id = unacknowledged(&app).await;
+    let line = app.peers.look(|st| st.awaiting["receipt"].line.clone());
+    command_written(&app, "a1", &["phone".into()]);
+    command_written(&app, "another", std::slice::from_ref(&line));
+    assert!(awaiting(&app, "a1", "receipt"));
+    command_written(&app, "a1", &[line]);
+    assert_eq!(app.peers.look(|st| st.hop_for("a1")), 2);
+    assert_eq!(app.peers.look(|st| st.answering("a1").unwrap().0.clone()), id);
+    turn_ended(&app, "a1", TurnEnd::Said("complete".into()));
+    accepted(&app, "a1", "receipt");
+    assert_eq!(app.peers.look(|st| st.inbound[&id].state), TaskState::Completed);
+    assert_eq!(app.peers.look(|st| st.hop_for("a1")), 1);
+}
+
+#[tokio::test]
 async fn saved_queue_pending_reply_is_not_delivered_back_until_receipted() {
     let (app, _) = tower("receipt-reply");
     let id = unacknowledged(&app).await;

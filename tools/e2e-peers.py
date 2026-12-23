@@ -120,7 +120,7 @@ with Suite("peers-e2e") as s:
     # an agent started on his say-so is the stand-in, held by the tower, never a real coding tool
     win = s.tower("win", station="win", relay=relay.base, launcher="stand-in", launchers={
         "stand-in": {"argv": [sys.executable, AGENT, "held", BIN, "{id}", "{cwd}", started_got],
-                     "held": {"by": "lines", "fresh": [], "resume": [], "line": '{"text":{text}}', "stop": '{"stop":"{id}"}'}}})
+                     "held": {"by": "lines", "fresh": [], "resume": [], "line": '{"text":{text},"receipt":{receipt}}', "stop": '{"stop":"{id}"}'}}})
     seed(win)
     win.start()
 

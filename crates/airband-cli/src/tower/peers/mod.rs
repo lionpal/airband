@@ -25,7 +25,7 @@ pub(super) mod outbound;
 mod thread;
 mod queue;
 use queue::hand;
-pub(super) use queue::{accepted, awaiting, wake};
+pub(super) use queue::{accepted, awaiting, command_written, wake};
 
 /// A recipient can disappear while a task waits behind another turn. Confirm
 /// the same missing session twice. Never redirect by callsign or resend a
