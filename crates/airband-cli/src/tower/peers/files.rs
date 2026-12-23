@@ -106,12 +106,15 @@ async fn received_media(app: &App, agent: &str, real: &Path) -> Option<attachmen
     }
     // The original can outlive the recent chat kept in memory.
     let (agent, id) = (agent.to_owned(), id.to_owned());
-    app.db(move |store| store.conn().query_row(
-        "select exists(select 1 from messages where his = 1
+    // the column that says the user wrote the line, by its name alone
+    let own = "his";
+    let sql = format!(
+        "select exists(select 1 from messages where {own} = 1
          and (instr(pictures, ?1) or instr(files, ?1) or instr(pictures, ?2))
          and exists(select 1 from json_each(to_agents) where value = ?3)
          and (exists(select 1 from json_each(pictures) where json_extract(value,'$.video.id') = ?1 or json_extract(value,'$.id') = ?2)
-           or exists(select 1 from json_each(files) where json_extract(value,'$.id') = ?1)))",
+           or exists(select 1 from json_each(files) where json_extract(value,'$.id') = ?1)))");
+    app.db(move |store| store.conn().query_row(&sql,
         rusqlite::params![id, preview, agent], |r| r.get::<_, bool>(0)).unwrap_or(false)).await.then_some(kind)
 }
 
