@@ -707,19 +707,28 @@ pub(super) async fn end(app: &Arc<App>, id: &str) -> bool {
 /// He ended an agent: one the tower runs is ended by its holder; a session of a tool's own is put away by that
 /// tool, and the tower then sees it is no longer open. Err is what he is told.
 pub(super) async fn end_agent(app: &Arc<App>, id: &str) -> Result<(), String> {
-    let reached = {
+    let owner = |s: &Session| (s.agent.pid, s.holder_pid);
+    let (reached, before) = {
         let inner = app.read();
         if being_taken_over(&inner, id) { return Err("The session is being taken over. Wait for the handoff to finish.".into()); }
-        inner.find(id).map(|s| s.agent.deliver.clone())
+        (inner.find(id).map(|s| s.agent.deliver.clone()), inner.find(id).map(owner))
     };
     match reached {
         None => Err(Say::NotRunning.said()),
         Some(Some(Deliver::Held)) => {
             let lock = app.reviving.one_at_a_time(id);
             let _one = lock.lock().await;
-            let kept = app.read().kept_held(id);
+            let same = |inner: &Inner| !being_taken_over(inner, id)
+                && inner.find(id).filter(|s| s.agent.deliver == Some(Deliver::Held)).map(owner) == before;
+            let kept = {
+                let inner = app.read();
+                if !same(&inner) { return Err("The chat changed while waiting to end it.".into()); }
+                inner.kept_held(id)
+            };
+            // A holder can accept End, then close its child before a final
+            // signoff gets through. Wait for its pipe to go away as on Restart.
             let reached = match &kept {
-                Some(kept) => tell_holder(kept, crate::hold::Tell::End).await.is_ok(),
+                Some(kept) => close_holder(kept).await.is_ok(),
                 None => false,
             };
             if !reached && (!edges::holder::absent(id).await
@@ -727,6 +736,7 @@ pub(super) async fn end_agent(app: &Arc<App>, id: &str) -> Result<(), String> {
             {
                 return Err("The agent did not confirm it ended. Its saved chat has been kept.".into());
             }
+            if !same(&app.read()) { return Err("The chat changed while ending it.".into()); }
             let cleanup = kept.as_ref().and_then(|k| {
                 let cfg = app.cfg();
                 let launcher = cfg.launchers.get(&k.launcher)?;
@@ -735,21 +745,15 @@ pub(super) async fn end_agent(app: &Arc<App>, id: &str) -> Result<(), String> {
             if let Some((finish, session)) = cleanup {
                 tokio::task::spawn_blocking(move || finish(&session)).await.map_err(|_| "The native session could not be put away.".to_string())??;
             }
-            let mut inner = app.change();
-            inner.held.retain(|k| k.id != id);
-            if let Some(s) = inner.session(id) {
-                s.scheduled = None;
-                s.scheduled_recovery = false;
-            }
-            // its process has gone, so nothing will sign it off: it is taken off here, as it would have been
-            if !reached {
-                log(format!("{}: ended; its process had already gone", short_id(id)));
+            {
+                let mut inner = app.change();
+                if !same(&inner) { return Err("The chat changed while ending it.".into()); }
+                inner.held.retain(|k| k.id != id);
                 inner.remove(id);
                 inner.tell();
-                drop(inner);
-                // The holder cannot report the interruption. Waiting runs own no turn.
-                schedules::session_ended(app, id);
             }
+            schedules::session_ended(app, id);
+            peers::turn_ended(app, id, peers::TurnEnd::Stopped { failed: true });
             Ok(())
         }
         Some(Some(Deliver::Harness { name, session })) => {
@@ -1039,6 +1043,46 @@ mod tests {
         assert!(close_for_restart(&app, &saved).await.is_err(), "still running");
         app.change().session(&id).unwrap().agent.pid = Some(4_000_001);
         close_for_restart(&app, &saved).await.unwrap();
+    }
+
+    // The holder takes End and exits. Its tool never sends a signoff.
+    #[cfg(any(unix, windows))]
+    #[tokio::test]
+    async fn end_removes_a_confirmed_closed_holder_even_without_signoff() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let app = crate::tower::http::tests::app("end-no-signoff");
+        let id = new_id();
+        let agent = airband_core::agent::Agent { cwd: Some("/w/shop".into()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with(&id, "test") };
+        app.change().check_in(&agent).unwrap();
+        app.change().held.push(kept(&id, "/w/shop"));
+        let path = socket(&id);
+        #[cfg(unix)]
+        let listener = {
+            airband_io::files::private_folder(path.parent().unwrap()).unwrap();
+            tokio::net::UnixListener::bind(&path).unwrap()
+        };
+        #[cfg(windows)]
+        let listener = tokio::net::windows::named_pipe::ServerOptions::new().first_pipe_instance(true).create(&path).unwrap();
+        let holder = async move {
+            #[cfg(unix)]
+            let mut stream = listener.accept().await.unwrap().0;
+            #[cfg(windows)]
+            let mut stream = {
+                listener.connect().await.unwrap();
+                listener
+            };
+            let mut command = String::new();
+            BufReader::new(&mut stream).read_line(&mut command).await.unwrap();
+            assert_eq!(command.trim(), crate::hold::Tell::End.line());
+            stream.write_all(b"{\"answer\":\"taken\"}\n").await.unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        let ((), result) = tokio::join!(holder, end_agent(&app, &id));
+        #[cfg(unix)]
+        std::fs::remove_file(path).unwrap();
+        result.unwrap();
+        assert!(app.read().find(&id).is_none());
+        assert!(app.read().kept_held(&id).is_none());
     }
 
     /// He ended a held agent whose process had already gone: nothing would ever sign it off, so it is taken off

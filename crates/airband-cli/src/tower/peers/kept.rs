@@ -168,6 +168,9 @@ pub(in crate::tower) fn restore(app: &Arc<App>) {
             if k.state == TaskState::Working {
                 st.turns.insert(k.agent.clone(), Turn { task: Some(id.clone()), ..Turn::of(&k.from, &k.thread) });
             }
+            if matches!(k.state, TaskState::Working | TaskState::Completed) {
+                files::restore_answer(st, &k.pair, &k.answer_files, reply.as_ref());
+            }
             st.inbound.insert(id, Inbound { pair: k.pair, thread: k.thread, from: k.from, message: k.message, agent: Some(k.agent), state: k.state, note: k.note, reply, receipt: k.receipt, permit: None, answer_files: k.answer_files, rev: 0 });
         }
         st.waiting = waiting;

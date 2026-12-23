@@ -52,6 +52,7 @@ pub(in crate::tower) struct Offered {
     path: PathBuf,
     secret: bool,
     held: bool,
+    check: Option<(u64, String)>,
 }
 
 /// A file an agent named, found fit to go: as it named it, its real path, whether it goes in a secret transfer,
@@ -227,7 +228,7 @@ async fn offer(app: &App, pair: &str, n: &Named) -> Result<PeerFile, NotShared> 
         attachments::What::Video => FileKind::Video,
         attachments::What::Other => FileKind::File,
     };
-    app.peers.with(|st| st.offered.insert(id.clone(), Offered { pair: pair.into(), path: to, secret, held: secret }));
+    app.peers.with(|st| st.offered.insert(id.clone(), Offered { pair: pair.into(), path: to, secret, held: secret, check: None }));
     Ok(PeerFile { id, name, bytes, sha256, kind, secret, approval: None })
 }
 
@@ -275,10 +276,60 @@ fn copy_hashing(from: &Path, to: &Path, secret: bool) -> std::io::Result<(u64, S
     Ok((at, airband_core::encode::hex(&hash.finalize())))
 }
 
+/// Only a file this tower put on its own answer can be offered again.
+/// Requests from a peer, secret transfers and pending approvals are never restored.
+pub(super) fn restore_answer(st: &mut State, pair: &str, pending: &[PeerFile], reply: Option<&a2a::Message>) {
+    let sent = reply.and_then(|m| m.said_by::<Attached>(FILES));
+    for f in pending.iter().chain(sent.iter().flat_map(|a| &a.files)) {
+        if f.secret || f.approval.is_some() || f.bytes > MOST || f.id.len() != 24
+            || !f.id.bytes().all(|b| b.is_ascii_hexdigit()) || attachments::safe(&f.name) != f.name {
+            continue;
+        }
+        st.offered.entry(f.id.clone()).or_insert_with(|| Offered {
+            pair: pair.into(), path: outgoing().join(&f.id).join(&f.name), secret: false, held: false,
+            check: Some((f.bytes, f.sha256.clone())),
+        });
+    }
+}
+
+/// Check the staged copy on first use, off the tower's main loop. A restart
+/// must not extend its life, follow a redirected path or offer changed bytes.
+fn unchanged(path: &Path, bytes: u64, digest: &str) -> Option<()> {
+    use airband_io::files::{age, for_reading, real_path};
+    use std::io::Read;
+    let relative = path.strip_prefix(config::dir()).ok()?;
+    if real_path(path).ok()? != real_path(&config::dir()).ok()?.join(relative) || age(path)? >= OFFERED_FOR {
+        return None;
+    }
+    let mut file = for_reading(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() != bytes { return None }
+    let mut hash = Sha256::new();
+    let mut buffer = vec![0; 64 * 1024];
+    let mut left = bytes;
+    loop {
+        let read = file.read(&mut buffer).ok()?;
+        if read == 0 { break }
+        left = left.checked_sub(read as u64)?;
+        hash.update(&buffer[..read]);
+    }
+    (left == 0 && airband_core::encode::hex(&hash.finalize()) == digest).then_some(())
+}
+
 /// `POST /v1/peer/file`: one part of a file this computer offered the pair asking, and no other. A secret one is
 /// given only once he allowed it; its copy is cleared once all of it was given.
-pub(super) fn serve(app: &App, pair: &str, ask: &FilePartAsk) -> Result<PicturePart, Refusal> {
-    let (path, secret) = app.peers.look(|st| st.offered.get(&ask.id).filter(|o| o.pair == pair && !o.held).map(|o| (o.path.clone(), o.secret))).ok_or(Refusal::Gone)?;
+pub(super) async fn serve(app: &App, pair: &str, ask: &FilePartAsk) -> Result<PicturePart, Refusal> {
+    let (path, secret, check) = app.peers.look(|st| st.offered.get(&ask.id).filter(|o| o.pair == pair && !o.held)
+        .map(|o| (o.path.clone(), o.secret, o.check.clone()))).ok_or(Refusal::Gone)?;
+    if let Some((bytes, digest)) = check {
+        let copy = path.clone();
+        tokio::task::spawn_blocking(move || unchanged(&copy, bytes, &digest)).await.ok().flatten().ok_or(Refusal::Gone)?;
+        app.peers.with(|st| {
+            let o = st.offered.get_mut(&ask.id).filter(|o| o.pair == pair && o.path == path && !o.held && !o.secret)?;
+            o.check = None;
+            Some(())
+        }).ok_or(Refusal::Gone)?;
+    }
     let from = usize::try_from(ask.from).map_err(|_| Refusal::Gone)?;
     let part = pictures::part_of(&path, from, Say::FileUnread)?;
     if part.done && secret {
@@ -299,7 +350,7 @@ async fn part_from(app: &Arc<App>, pair: &str, id: &str, from: u64) -> Result<Pi
         if !app.cfg().peers_on {
             return Err("messages between agents are off".into());
         }
-        return serve(app, outbound::HERE, &ask).map_err(|no| format!("{no:?}"));
+        return serve(app, outbound::HERE, &ask).await.map_err(|no| format!("{no:?}"));
     }
     let (method, path) = (<peer::at::File as Endpoint>::METHOD, <peer::at::File as Endpoint>::PATH);
     let to = app.cfg().peers.iter().find(|p| p.pair() == pair).cloned().ok_or("that computer is no longer linked")?;

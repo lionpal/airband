@@ -57,7 +57,7 @@ pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) ->
     // a part of a file this computer offered the one asking, and nothing else
     if route == file_route {
         let Ok(ask) = serde_json::from_value::<airband_core::peer::files::FilePartAsk>(call.body.clone()) else { return refused(Refusal::Gone) };
-        return match files::serve(app, pair, &ask) {
+        return match files::serve(app, pair, &ask).await {
             Ok(part) => (200, serde_json::to_value(part).unwrap_or_default()),
             Err(no) => refused(no),
         };

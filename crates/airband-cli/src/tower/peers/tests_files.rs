@@ -128,6 +128,40 @@ async fn only_the_receiving_chat_can_forward_a_complete_image_or_video() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_restarted_tower_still_serves_the_files_it_put_on_an_answer() {
+    let t = two("restart-media");
+    let task = t.send("Check the clip.", &[], None).await;
+    until(|| !t.delivered("b1", &t.pc_got).is_empty()).await;
+    let bytes = b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom";
+    std::fs::write(t.there.join("clip.mp4"), bytes).unwrap();
+    let taken = files::answer_files(&t.pc, AnswerFiles { from: as_agent("b1"), files: vec!["clip.mp4".into()] }).await;
+    assert_eq!(taken, AnswerTaken::Taken { files: vec![ShareOutcome::Video] });
+    let id = t.pc.peers.look(|st| st.inbound[&task.id].answer_files[0].id.clone());
+    let ask = FilePartAsk { id: id.clone(), from: 0 };
+    let restart = |old: &App, name: &str| {
+        let (pc, _) = tower_linked(name, &t.pc_name, &t.mac_name, "b");
+        agent(&pc, "b1", &t.there.display().to_string());
+        kept::carried_for_test(old, &pc);
+        kept::restore(&pc);
+        pc
+    };
+    let working = restart(&t.pc, "restart-media-working");
+    assert_eq!(files::serve(&working, "a different peer", &ask).await.err(), Some(Refusal::Gone));
+    outbound::in_process::link(&t.pc_name, &working);
+    t.pc.peers.with(|st| st.inbound.values_mut().for_each(|v| v.rev += 1));
+    turn_ended(&working, "b1", TurnEnd::Said("Reviewed.".into()));
+    until(|| !t.delivered("a1", &t.mac_got).is_empty()).await;
+    let back = t.delivered("a1", &t.mac_got);
+    assert_eq!(back.len(), 1);
+    assert_eq!(std::fs::read(&paths_in(&back[0])[0]).unwrap(), bytes);
+    let done = restart(&working, "restart-media-done");
+    assert!(files::serve(&done, &pair(), &ask).await.is_ok());
+    let changed = restart(&done, "restart-media-changed");
+    std::fs::write(config::dir().join("outgoing").join(id).join("clip.mp4"), vec![1; bytes.len()]).unwrap();
+    assert_eq!(files::serve(&changed, &pair(), &ask).await.err(), Some(Refusal::Gone));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_ordinary_screenshot_goes_without_a_secret_approval() {
     let t2 = two("screen");
     let image = b"\x89PNG\r\n\x1a\nexample";
@@ -269,7 +303,7 @@ async fn a_secret_goes_once_he_allows_it_kept_only_for_its_owner_and_his_approva
     assert_eq!(t2.mac.read().asking().get("a1"), Some(&card.id));
     // until he answers, nothing of it can be had, and nothing is delivered
     let offered: Vec<String> = t2.mac.peers.look(|st| st.offered.keys().cloned().collect());
-    assert_eq!(files::serve(&t2.mac, &pair(), &FilePartAsk { id: offered[0].clone(), from: 0 }).err(), Some(Refusal::Gone));
+    assert_eq!(files::serve(&t2.mac, &pair(), &FilePartAsk { id: offered[0].clone(), from: 0 }).await.err(), Some(Refusal::Gone));
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(crate::lock::held(&t2.pc_got.0).is_empty());
 
