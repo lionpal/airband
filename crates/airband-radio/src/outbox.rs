@@ -424,7 +424,7 @@ pub(crate) fn not_delivered_why(o: &Outgoing, named: &dyn Fn(&str) -> String) ->
         NotDelivered::AwayTooLong => "Your computer was away for over a week.".into(),
         NotDelivered::Refused { why } => why.clone(),
         NotDelivered::Agents { why: Undelivered::NobodyRunning } => "No agents are running.".into(),
-        NotDelivered::Agents { why: Undelivered::Files } => "Your files hadn\u{2019}t arrived.".into(),
+        NotDelivered::Agents { why: Undelivered::Files } => "Too many files at once, or one hadn\u{2019}t arrived.".into(),
         NotDelivered::Agents { why: Undelivered::TeamGone } => "That team isn\u{2019}t on your computer anymore.".into(),
         NotDelivered::Agents { why: Undelivered::Missed { missed } } => {
             // a sentence for each reason, naming the agents it holds for

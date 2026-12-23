@@ -9,7 +9,9 @@ const PHOTO_LONG_SIDE: u32 = 4096;
 /// How a photo is kept: JPEG at this quality, from 0 to 1.
 const PHOTO_QUALITY: f64 = 0.92;
 /// How many he can pick from his whole library at once, and from the row of recent ones.
-const MOST_AT_ONCE: u32 = 6;
+const MOST_AT_ONCE: u32 = 30;
+/// The most one message carries, as his computer takes them.
+const MOST_IN_MESSAGE: u32 = 100;
 const RECENT_AT_ONCE: u32 = 1;
 /// The small picture of each in the tray: square, this many pixels on a side. A video's is made from a frame
 /// taken no larger than this.
@@ -48,6 +50,8 @@ pub struct AttachRules {
     /// How many he picks at once from his whole library, and from the row of recent ones.
     pub most_at_once: u32,
     pub recent_at_once: u32,
+    /// How many the tray holds for one message: one more is not taken, and he is told.
+    pub most_in_message: u32,
     /// The small picture in the tray, square, this many pixels on a side; a video's frame for it taken no
     /// larger than `frame_side`.
     pub thumb_side: u32,
@@ -60,7 +64,7 @@ pub struct AttachRules {
 /// How what he attaches is made ready to send.
 #[uniffi::export]
 pub fn attach_rules() -> AttachRules {
-    AttachRules { kinds: vec![AttachKind::Photo, AttachKind::Video], photo_long_side: PHOTO_LONG_SIDE, photo_quality: PHOTO_QUALITY, video_size: VideoSize::Qhd960x540, most_at_once: MOST_AT_ONCE, recent_at_once: RECENT_AT_ONCE, thumb_side: THUMB_SIDE, frame_side: FRAME_SIDE, most_bytes: airband_core::radio::rules::ATTACHMENT_MOST }
+    AttachRules { kinds: vec![AttachKind::Photo, AttachKind::Video], photo_long_side: PHOTO_LONG_SIDE, photo_quality: PHOTO_QUALITY, video_size: VideoSize::Qhd960x540, most_at_once: MOST_AT_ONCE, recent_at_once: RECENT_AT_ONCE, most_in_message: MOST_IN_MESSAGE, thumb_side: THUMB_SIDE, frame_side: FRAME_SIDE, most_bytes: airband_core::radio::rules::ATTACHMENT_MOST }
 }
 
 /// Why a file of `bytes` cannot be attached, in words for him: it is larger than his computer takes. Nothing when

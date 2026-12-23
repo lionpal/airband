@@ -402,8 +402,9 @@ pub(super) struct Described {
     pub(super) files: Vec<airband_core::radio::SentFile>,
 }
 
-/// The most files one message can carry.
-const MOST_AT_ONCE: usize = 8;
+/// The most files one message can carry: far more than he would send, so that a count is never why his words
+/// did not go. Each is still held to its own size.
+const MOST_AT_ONCE: usize = 100;
 
 /// Old attachments are cleared when the tower starts.
 pub(super) fn prune() {

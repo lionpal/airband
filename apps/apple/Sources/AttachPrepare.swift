@@ -287,7 +287,7 @@ extension RadioModel {
 
     /// He picked these from his photos: each appears in the tray at once, is made ready on the phone, then sent.
     func attach(_ picked: [PhotosPickerItem]) {
-        for pick in picked {
+        for pick in picked.prefix(room(for: picked.count)) {
             let item = newItem(video: pick.supportedContentTypes.contains { $0.conforms(to: .movie) })
             Task {
                 if item.video, let movie = try? await pick.loadTransferable(type: PickedMovie.self) {
@@ -305,7 +305,7 @@ extension RadioModel {
     /// folder; a photo or a video then goes the way one from his photos does, when the phone can make it ready,
     /// and anything else is sent as it is, under its own name.
     func attach(files picked: [URL]) {
-        for url in picked.prefix(Int(Prepare.rules.mostAtOnce)) {
+        for url in picked.prefix(room(for: picked.count)) {
             let scoped = url.startAccessingSecurityScopedResource()
             let values = try? url.resourceValues(forKeys: [.contentTypeKey, .fileSizeKey])
             if scoped { url.stopAccessingSecurityScopedResource() }
@@ -443,6 +443,15 @@ extension RadioModel {
         tray[i].video = false
         tray[i].file = Picked(name: copy.lastPathComponent, bytes: Prepare.bytes(copy) ?? 0)
         prepared(item, .success((copy, copy.lastPathComponent, nil)), source: nil, making: tray[i].making)
+    }
+
+    /// How many of `asked` the tray still takes for this message. Said when it is fewer: the rest are not left
+    /// out without a word.
+    private func room(for asked: Int) -> Int {
+        let most = Int(Prepare.rules.mostInMessage)
+        let room = max(0, most - tray.count)
+        if asked > room { notice = .error("One message takes up to \(most) files. Send the rest in the next one.") }
+        return room
     }
 
     /// A new item in the tray, shown at once while it is made ready.
