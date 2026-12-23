@@ -86,6 +86,8 @@ private struct AgentsList: View, Equatable {
     @State private var movingTo: ComputerMove?
     /// Where the list is scrolled to, while it is open.
     @State private var position = ScrollPosition(idType: MenuRow.self)
+    /// The list is moving, under his finger or after it: nothing else moves it then.
+    @State private var scrolling = false
 
     struct ComputerMove {
         let agent: DeskMember
@@ -188,6 +190,28 @@ private struct AgentsList: View, Equatable {
         guard let agent = ids.first.flatMap({ model.member($0)?.agent }) else { return false }
         model.moveAgent(agent, to: .room(room: room)) { notMoved = $0 }
         return true
+    }
+
+    /// Every row the list draws under its teams, in order, the ones for what an agent's helpers are doing
+    /// included: these come and go by themselves while his agents work.
+    private var drawn: [MenuRow] {
+        let workers = Workers(model.view.workers)
+        var rows: [MenuRow] = []
+        for room in model.view.listed {
+            rows.append(.room(room.id))
+            for agent in room.members {
+                rows.append(.agent(agent.id))
+                rows += (workers.byAgent[agent.id] ?? []).map { .agent($0.id) }
+            }
+        }
+        return rows
+    }
+    /// Rows came or went above the one at the top of the list: the list stays on that row, and is not pushed up
+    /// or down by them. A row that has itself gone gives its place to the nearest one before it.
+    private func stay(_ old: [MenuRow], _ new: [MenuRow]) {
+        guard !scrolling, let top = place.top, let was = old.firstIndex(of: top) else { return }
+        guard let keep = old[...was].last(where: { new.contains($0) }), let now = new.firstIndex(of: keep) else { return }
+        if keep != top || old[..<was] != new[..<now] { position.scrollTo(id: keep, anchor: .top) }
     }
 
     /// The rows that can be at the top of the list, in order, as it shows them now.
@@ -417,6 +441,8 @@ private struct AgentsList: View, Equatable {
         .scrollPosition($position, anchor: .top)
         .onAppear { if let top = place.opening(in: rows) { position.scrollTo(id: top, anchor: .top) } }
         .onChange(of: position.viewID(type: MenuRow.self)) { _, top in if let top { place.top = top } }
+        .onChange(of: drawn) { old, new in stay(old, new) }
+        .onScrollPhaseChange { _, phase in scrolling = phase != .idle }
         .onDisappear { place.left(rows) }
         // "all agents" stays at the top, whatever the list is scrolled to: its rows go under it, and on a phone
         // under the strip the clock is in
