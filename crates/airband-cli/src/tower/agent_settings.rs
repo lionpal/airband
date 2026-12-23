@@ -18,7 +18,9 @@ pub(super) enum Refused {
 struct Of {
     harness: String,
     held: bool,
+    sleeping: bool,
     takes_over: bool,
+    launcher_name: Option<String>,
     launcher: Option<config::Launcher>,
     model: Option<String>,
     effort: Option<String>,
@@ -116,6 +118,8 @@ fn of_agent(app: &Arc<App>, agent: &str) -> Result<Of, String> {
     let s = inner.find(agent).ok_or_else(|| Say::NotRunning.said())?;
     let held = s.agent.deliver == Some(Deliver::Held);
     let kept = if held { Some(inner.kept_held(agent).ok_or_else(|| Say::NoLongerHeld.said())?) } else { None };
+    let sleeping = kept.as_ref().is_some_and(|k| k.sleeping);
+    let launcher_name = kept.as_ref().map(|k| k.launcher.clone());
     let launcher = match &kept {
         Some(k) => cfg.launchers.get(&k.launcher).cloned(),
         None => None,
@@ -123,7 +127,7 @@ fn of_agent(app: &Arc<App>, agent: &str) -> Result<Of, String> {
     let takes_over = held::can_take_over(&inner, s, &held::Holding::of(&cfg).carried);
     use airband_core::settings::Role;
     let started = kept.map(|k| vec![(Role::Model, k.model), (Role::Effort, k.effort), (Role::Access, k.mode)]).unwrap_or_default();
-    Ok(Of { harness: s.agent.harness.clone(), held, takes_over, launcher, model: s.model.clone(), effort: s.effort.clone(), watched: s.agent.clone(), started })
+    Ok(Of { harness: s.agent.harness.clone(), held, sleeping, takes_over, launcher_name, launcher, model: s.model.clone(), effort: s.effort.clone(), watched: s.agent.clone(), started })
 }
 
 /// Owned by the tower, independent of the tool's own permissions and defaults.
@@ -147,6 +151,7 @@ pub(super) async fn of(app: &Arc<App>, agent: &str) -> Result<AgentSettings, Str
         match edges::holder::settings(agent).await {
             Ok(list) => Some(list),
             Err(edges::holder::Unanswered::OtherVersion(_)) => None,
+            Err(edges::holder::Unanswered::NotThere(_)) if of.sleeping => Some(sleeping_settings(&app.read(), &rows, &of)),
             Err(why) => {
                 log(format!("setting: {} could not be read ({why})", short_id(agent)));
                 return Err("Its settings could not be read just now.".into());
@@ -247,6 +252,18 @@ pub(super) async fn set(app: &Arc<App>, ask: SetSetting) -> Result<AgentSettings
     }
     let key = holder_key(row, of.launcher.as_ref()).to_string();
     let was = setting.now.clone().unwrap_or_else(|| "?".into());
+    if of.sleeping && edges::holder::absent(&agent).await {
+        if !kept_takes(row.role, &ask.value, of.launcher.as_ref()) {
+            return Err(Refused::Told("Send a message to wake this agent before changing that setting.".into()));
+        }
+        log(format!("setting: {} {} {was}\u{2192}{} (radio, asleep)", short_id(&agent), setting.id, ask.value));
+        {
+            let mut inner = app.change();
+            changed(&mut inner, &agent, row.role, &ask.value, of.launcher.as_ref());
+            inner.tell();
+        }
+        return of_after(app, &agent).await;
+    }
     match edges::holder::set(&agent, &key, &ask.value).await {
         SetAnswer::Taken => {}
         SetAnswer::NotSet(why) => {
@@ -280,6 +297,35 @@ async fn of_after(app: &Arc<App>, agent: &str) -> Result<AgentSettings, Refused>
     of(app, agent).await.map_err(Refused::Told)
 }
 
+/// What a sleeping held agent's settings look like while its holder is closed: its saved values and the
+/// launcher's known choices, so he can still read and change them before its next turn revives it.
+fn sleeping_settings(inner: &state::Inner, rows: &[RowSetting], of: &Of) -> Vec<crate::hold::HeldSetting> {
+    let launcher = of.launcher.as_ref();
+    let offers = of.launcher_name.as_deref()
+        .and_then(|name| launcher.map(|l| held::offers(inner, name, l)))
+        .unwrap_or_default();
+    rows.iter()
+        .filter(|row| tool_takes(row, launcher))
+        .map(|row| {
+            let now = of.started.iter().find(|(r, _)| *r == row.role).and_then(|(_, v)| v.clone());
+            crate::hold::HeldSetting {
+                id: holder_key(row, launcher).to_string(),
+                now,
+                choices: listed(row, None, offers.clone()),
+            }
+        })
+        .collect()
+}
+
+fn kept_takes(role: airband_core::settings::Role, value: &str, launcher: Option<&config::Launcher>) -> bool {
+    use airband_core::settings::Role;
+    match role {
+        Role::Model | Role::Effort => true,
+        Role::Access => launcher.is_some_and(|l| l.in_mode(value).is_ok()),
+        _ => false,
+    }
+}
+
 /// A setting of a held agent changed: it is carried on with it from now on, and a radio that holds its
 /// settings is told to ask again.
 fn changed(inner: &mut state::Inner, agent: &str, role: airband_core::settings::Role, value: &str, launcher: Option<&config::Launcher>) {
@@ -311,7 +357,8 @@ mod tests {
         config::Launcher { name: "l".into(), harness: "some-tool".into(), models: [("big".to_string(), "model-big".to_string())].into(), held: Some(config::Held::Lines { fresh: Vec::new(), resume: Vec::new(), line: "{text}".into(), stop: None, settings }), ..Default::default() }
     }
     fn agent(held: bool, takes_over: bool, launcher: Option<config::Launcher>) -> Of {
-        Of { harness: "some-tool".into(), held, takes_over, launcher, model: Some("Big".into()), effort: None, watched: crate::adapters::agent_with("a1", "some-tool"), started: Vec::new() }
+        let launcher_name = launcher.as_ref().map(|l| l.name.clone());
+        Of { harness: "some-tool".into(), held, sleeping: false, takes_over, launcher_name, launcher, model: Some("Big".into()), effort: None, watched: crate::adapters::agent_with("a1", "some-tool"), started: Vec::new() }
     }
     fn held_said(id: &str, now: &str) -> crate::hold::HeldSetting {
         crate::hold::HeldSetting { id: id.into(), now: Some(now.into()), choices: Vec::new() }
@@ -414,7 +461,7 @@ mod tests {
         let mut inner = state::Inner::default();
         let a = airband_core::agent::Agent { cwd: Some("/w/shop".into()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with("a1", "some-tool") };
         inner.check_in(&a).expect("taken in");
-        inner.held = vec![held::Kept { id: "a1".into(), cwd: "/w/shop".into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None, deny: Vec::new() }];
+        inner.held = vec![held::Kept { id: "a1".into(), cwd: "/w/shop".into(), launcher: "l".into(), ..held::Kept::default() }];
         let launcher = config::Launcher { with_mode: [("plan".to_string(), vec!["--plan".to_string()])].into(), ..lines_launcher(&["mode"]) };
         let count = |inner: &state::Inner| inner.roster_entries(&held::Holding::default())[0].settings;
         assert_eq!(count(&inner), 0);

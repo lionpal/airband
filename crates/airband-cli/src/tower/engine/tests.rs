@@ -1020,6 +1020,7 @@ async fn create_agent_from_matches_open_agents_tool_folder_and_settings() {
             session: None,
             back: None,
             deny: Vec::new(),
+            sleeping: false,
         });
     }
     let ask = airband_core::engine::NewAgent { from: Some("open-1".into()), ..Default::default() };

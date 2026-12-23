@@ -266,6 +266,7 @@ pub(super) async fn reopen(app: &Arc<App>, kept: &Kept, fresh: bool) -> Result<(
     let mut inner = app.change();
     if let Some(k) = inner.held.iter_mut().find(|k| k.id == kept.id) {
         k.session = started.session.or(k.session.take());
+        k.sleeping = false;
     }
     learn(app, &mut inner, &kept.launcher, started.offers);
     let history = fresh.then(|| recorded::Recorded::read(&inner, &kept.id).whole());
@@ -300,7 +301,7 @@ pub(in crate::tower) async fn start_as(app: &Arc<App>, id: String, launcher: &st
     if !a_team_can_hold(&app.read(), cwd) {
         return Err(NotStarted::Told("That folder has no name a team could have.".into()));
     }
-    let mut kept = Kept { id, cwd: cwd.to_string(), launcher: launcher.to_string(), model, effort, session: None, mode, back: None, deny };
+    let mut kept = Kept { id, cwd: cwd.to_string(), launcher: launcher.to_string(), model, effort, session: None, mode, back: None, deny, sleeping: false };
     let started = spawn(app, &kept, true).await?;
     kept.session = started.session;
     // the rest of what it starts with, set through its holder before it is given anything to do; one its tool
