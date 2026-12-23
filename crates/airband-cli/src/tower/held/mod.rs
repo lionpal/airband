@@ -1819,6 +1819,9 @@ mod tests {
         assert!(s.waiting && !s.interrupting, "the turn its process left is over, so his words reach it");
         let said = inner.roster_entries(&Holding::of(&app.cfg()));
         assert!(said.iter().any(|r| r.id.as_str() == id && r.unstarted && r.was_working), "a radio is told it is not started, and that it was working");
+        // and he is told once that work stopped, in a line that deserves a notification
+        let told: Vec<&Entry> = inner.log.iter().filter(|e| e.agent.as_deref() == Some(id.as_str()) && e.kind == Some(Kind::Report) && e.full.contains("restarted while this chat was working")).collect();
+        assert_eq!(told.len(), 1, "{:?}", inner.log.iter().map(|e| &e.full).collect::<Vec<_>>());
     }
 
     #[test]

@@ -49,8 +49,8 @@ struct UnstartedSheet: View {
 
     private var shown: DeskUnstarted? { model.view.unstarted.first { $0.computer == computer } }
     private var agents: [DeskUnstartedAgent] { shown?.agents ?? [] }
-    private var working: [DeskUnstartedAgent] { agents.filter(\.working) }
-    private var idle: [DeskUnstartedAgent] { agents.filter { !$0.working } }
+    private var working: [DeskUnstartedAgent] { agents.filter(\.active) }
+    private var idle: [DeskUnstartedAgent] { agents.filter { !$0.active } }
 
     private func pick(_ agent: DeskUnstartedAgent) -> some View {
         Button { if !chosen.insert(agent.id).inserted { chosen.remove(agent.id) } } label: { row(agent) }
@@ -75,13 +75,13 @@ struct UnstartedSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                // the ones that were at work when the computer restarted, then the idle ones, folded away: there
+                // the ones he was using when the computer restarted, ticked; then the idle ones, folded away: there
                 // can be dozens of those
                 if !working.isEmpty {
                     Section {
                         ForEach(working, id: \.id) { pick($0) }
                     } header: {
-                        heading("Were working", working)
+                        heading("Active", working)
                     }
                 }
                 if !idle.isEmpty {
@@ -125,7 +125,7 @@ struct UnstartedSheet: View {
         .onAppear {
             if !opened {
                 opened = true
-                chosen = Set(agents.filter(\.working).map(\.id))
+                chosen = Set(agents.filter(\.active).map(\.id))
             }
         }
     }
@@ -138,18 +138,32 @@ struct UnstartedSheet: View {
                 Text(agent.name).font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.ink).lineLimit(1)
                 Text(detail(agent)).font(.footnote).foregroundStyle(Palette.soft).lineLimit(1)
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: 8)
+            // how long ago it last worked, short enough to read down the list: "5m", "3h", "2d"
+            if let at = agent.activeAt {
+                Text(Self.ago(at)).font(.system(size: 15, weight: .medium).monospacedDigit()).foregroundStyle(agent.active ? Palette.ink : Palette.quiet)
+            }
         }
         .frame(minHeight: 44).contentShape(Rectangle())
     }
 
-    /// "ff photo · Antigravity · 3 hours ago".
+    /// "ff photo · Antigravity", and that it was working when it was.
     private func detail(_ agent: DeskUnstartedAgent) -> String {
         var parts = [agent.team, agent.tool].filter { !$0.isEmpty }
-        if let at = agent.activeAt {
-            parts.append(RelativeDateTimeFormatter().localizedString(for: Date(timeIntervalSince1970: Double(at) / 1000), relativeTo: Date()))
-        }
+        if agent.working { parts.append("was working") }
         return parts.joined(separator: " \u{00B7} ")
+    }
+
+    /// How long ago a moment was, in the fewest characters: "now", "5m", "3h", "2d", "4w".
+    static func ago(_ ms: UInt64, now: Date = Date()) -> String {
+        let minutes = max(0, Int(now.timeIntervalSince1970 - Double(ms) / 1000)) / 60
+        switch minutes {
+        case 0: return "now"
+        case ..<60: return "\(minutes)m"
+        case ..<(60 * 24): return "\(minutes / 60)h"
+        case ..<(60 * 24 * 14): return "\(minutes / (60 * 24))d"
+        default: return "\(minutes / (60 * 24 * 7))w"
+        }
     }
 
     private var go: some View {

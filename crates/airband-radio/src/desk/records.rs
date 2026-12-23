@@ -501,8 +501,11 @@ pub struct DeskUnstartedAgent {
     pub tool: String,
     /// When its computer last saw it working, in milliseconds since 1970, when that is known.
     pub active_at: Option<u64>,
-    /// It was in the middle of work when its computer restarted: chosen to start unless he says otherwise.
+    /// It was in the middle of work when its computer restarted.
     pub working: bool,
+    /// It was at work then, or worked in the two hours before the latest of them did: taken as one he is using,
+    /// listed first and chosen to start unless he says otherwise. The rest are taken as idle.
+    pub active: bool,
 }
 /// An agent his words cannot reach, as the place he types says so.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]

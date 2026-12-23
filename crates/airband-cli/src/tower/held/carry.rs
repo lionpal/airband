@@ -18,6 +18,8 @@ pub(in crate::tower) async fn carry_on(app: &Arc<App>) {
     }
     let kept: Vec<Kept> = app.read().held.clone();
     let disk = app.read().disk.clone();
+    // the ones found in the middle of a turn with nothing left to run it
+    let mut cut: Vec<String> = Vec::new();
     for k in to_carry_on(kept, &*disk) {
         // one at a time with a delivery that may be starting it too
         let reviving = app.reviving.one_at_a_time(&k.id);
@@ -70,9 +72,31 @@ pub(in crate::tower) async fn carry_on(app: &Arc<App>) {
         if let Some(s) = app.change().session(&k.id).filter(|s| s.agent.deliver == Some(Deliver::Held)) {
             s.unstarted = true;
             s.cut_short |= cut_short;
+            if cut_short && !s.archived {
+                cut.push(k.id.clone());
+            }
         }
     }
+    say_cut_short(app, &cut);
     end_copies(app).await;
+}
+
+/// Work stopped without a word when the computer restarted: he is told once, by the agent among them that
+/// worked latest, in a line that reaches his phone as a notification. Agents that were idle are not news.
+fn say_cut_short(app: &Arc<App>, cut: &[String]) {
+    let mut inner = app.change();
+    let Some(latest) = cut.iter().filter_map(|id| inner.find(id).filter(|_| !inner.is_hidden(Some(id))).map(|s| (s.active_at, id))).max().map(|(_, id)| id.clone()) else { return };
+    let others = cut.len() - 1;
+    let station = config::station(&app.cfg());
+    let said = match others {
+        0 => format!("{station} restarted while this chat was working. It is stopped. Message it, or choose what to start in airband."),
+        1 => format!("{station} restarted while this chat and 1 other were working. They are stopped. Choose which to start in airband."),
+        n => format!("{station} restarted while this chat and {n} others were working. They are stopped. Choose which to start in airband."),
+    };
+    if let Some(line) = intake::enqueue_with(&mut inner, &latest, true, said, Some(Kind::Report), Vec::new(), Vec::new(), None) {
+        push::consider(app, &mut inner, &line);
+    }
+    inner.tell();
 }
 
 /// The process that ran a held agent's turn is gone, or was replaced: the turn is over, what it asked him is
