@@ -167,7 +167,7 @@ extension FeedView {
                         // the one he is looking at opens its own menu (Stop, its settings, Rename, Move to, Take over,
                         // Archive, End), as the core builds it; the team's chip is the way back to all of them
                         if model.only == agent.id, let menu = model.view.agentMenu, menu.agent == agent.id {
-                            AgentMenuButton(menu: menu) {
+                            AgentMenuButton(menu: menu, chip: "\(short) \(agent.state) \(agent.badge) \(String(describing: team.colour)) \(agent.unread)") {
                                 chip(short, on: true, dot: agent.state, badge: (agent.badge, team.colour), agent: agent.id, unread: agent.unread, opens: true)
                             }
                             .id("agent:" + agent.id)
@@ -181,7 +181,7 @@ extension FeedView {
                 } else if let apart {
                     // one he put away or hid: its own chip, opening its menu (Unarchive, Show, and the rest)
                     if let menu = model.view.agentMenu, menu.agent == apart.id {
-                        AgentMenuButton(menu: menu) {
+                        AgentMenuButton(menu: menu, chip: "\(apart.callsign) \(apart.badge)") {
                             chip(apart.callsign, on: true, badge: (apart.badge, nil), agent: apart.id, opens: true)
                         }
                         .id("agent:" + apart.id)

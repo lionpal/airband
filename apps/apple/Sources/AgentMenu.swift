@@ -2,11 +2,54 @@
 // `DeskAgentMenu`, which decides what is in it, what can be picked and what asks him first.
 import SwiftUI
 
+/// What the menu shows beyond the core's `DeskAgentMenu`, read from the model once for each drawing of the chat's
+/// top. The menu is drawn again only when this or the menu changes: an open menu that is drawn again goes back
+/// to its top, and the model changes many times a second while an agent works.
+struct AgentMenuShown: Equatable {
+    var callsign: String
+    var builder: DeskBuilder?
+    var held: Bool
+    /// The teams it can move to, as (id, name), and why it cannot move when it cannot.
+    var rooms: [[String]]
+    var cannotMove: String
+    var ending: Bool
+    var endMode: DeskEndMode?
+    var endUnavailable: String?
+    /// What its chip is drawn from, so the chip changes with it.
+    var chip: String
+}
+
 struct AgentMenuButton<Look: View>: View {
     @EnvironmentObject var model: RadioModel
     let menu: DeskAgentMenu
+    /// What the chip is drawn from, as words: the chip is drawn again when these change.
+    var chip: String = ""
     /// What opens it: the chip of the agent he is looking at, so it is plain whose menu it is.
     @ViewBuilder var look: () -> Look
+
+    var body: some View {
+        let agent = model.member(menu.agent)?.agent
+        let ending = model.endingAgents.contains(menu.agent)
+        let shown = AgentMenuShown(
+            callsign: agent?.callsign ?? model.view.hidden.first { $0.id == menu.agent }?.callsign ?? menu.agent,
+            builder: model.view.builder,
+            held: agent?.held == true,
+            rooms: agent.map { agent in model.view.rooms.filter { agent.moveTo.contains($0.id) }.map { [$0.id, $0.name] } } ?? [],
+            cannotMove: agent?.cannotMove ?? "",
+            ending: ending,
+            endMode: ending ? nil : model.desk?.endMode(agent: menu.agent),
+            endUnavailable: ending ? nil : model.desk?.endUnavailable(agent: menu.agent),
+            chip: chip)
+        AgentMenuDrawn(model: model, menu: menu, shown: shown, look: look()).equatable()
+    }
+}
+
+/// The menu itself. It does not follow the model: it is given what it shows, and asks the model only to act.
+struct AgentMenuDrawn<Look: View>: View, Equatable {
+    let model: RadioModel
+    let menu: DeskAgentMenu
+    let shown: AgentMenuShown
+    let look: Look
     /// A choice that asks him first, until he answers.
     @State private var ending: EndSessionChoice?
     @State private var history = false
@@ -21,7 +64,9 @@ struct AgentMenuButton<Look: View>: View {
     /// He chose Restart chat: the core's question, asked first, as it ends the chat's process and starts it again.
     @State private var restarting: DeskRestartQuestion?
 
-    private var callsign: String { model.member(menu.agent)?.agent.callsign ?? model.view.hidden.first { $0.id == menu.agent }?.callsign ?? menu.agent }
+    private var callsign: String { shown.callsign }
+
+    static func == (a: Self, b: Self) -> Bool { a.menu == b.menu && a.shown == b.shown }
 
     var body: some View {
         Menu {
@@ -35,7 +80,7 @@ struct AgentMenuButton<Look: View>: View {
                 switch item {
                 case .stop: EmptyView()
                 case .createAgent:
-                    if let builder = model.view.builder {
+                    if let builder = shown.builder {
                         if builder.ready, let id = builder.agent {
                             Button { model.look(agent: id) } label: { Label("Open Agent Builder", systemImage: "wand.and.stars") }
                         } else {
@@ -69,12 +114,10 @@ struct AgentMenuButton<Look: View>: View {
                     Button { newName = callsign; renaming = true } label: { Label("Rename", systemImage: "pencil") }
                 case .move:
                     Menu {
-                        if let agent = model.member(menu.agent)?.agent {
-                            ForEach(model.view.rooms.filter { agent.moveTo.contains($0.id) }, id: \.id) { other in
-                                Button(other.name) { model.moveAgent(agent, to: .room(room: other.id)) }
-                            }
-                            if !agent.cannotMove.isEmpty { Text(agent.cannotMove) }
+                        ForEach(shown.rooms, id: \.self) { other in
+                            Button(other[1]) { if let agent = model.member(menu.agent)?.agent { model.moveAgent(agent, to: .room(room: other[0])) } }
                         }
+                        if !shown.cannotMove.isEmpty { Text(shown.cannotMove) }
                         Button { newTeam = ""; founding = true } label: { Label("New team", systemImage: "plus") }
                     } label: {
                         Label("Move to", systemImage: "arrow.right.square")
@@ -104,12 +147,18 @@ struct AgentMenuButton<Look: View>: View {
                 }
             }
             // its work to a new session: another tool, other settings, another computer, or a fresh context
-            if model.member(menu.agent)?.agent.held == true {
+            if shown.held {
                 Button { model.handoffAsk = HandoffAsk(agent: menu.agent) } label: { Label("Hand off\u{2026}", systemImage: "arrow.triangle.branch") }
             }
-            EndSessionButton(id: menu.agent, name: callsign, choice: $ending)
+            if shown.ending {
+                Button {} label: { Label("Ending…", systemImage: "hourglass") }.disabled(true)
+            } else if let mode = shown.endMode {
+                Button(role: .destructive) { ending = EndSessionChoice(id: menu.agent, name: callsign, mode: mode) } label: { Label("End", systemImage: "xmark.circle") }
+            } else if let why = shown.endUnavailable {
+                Button { model.notice = .warning(why) } label: { Label("Why can’t I end this?", systemImage: "questionmark.circle") }
+            }
         } label: {
-            look()
+            look
         }
         .buttonStyle(.plain)
         .accessibilityLabel(callsign).accessibilityHint("Its menu")
