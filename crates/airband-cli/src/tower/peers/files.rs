@@ -61,6 +61,7 @@ pub(super) struct Named {
     real: PathBuf,
     secret: bool,
     found: bool,
+    original: Option<attachments::What>,
 }
 
 /// A file that came here, where it is kept, and what it was said to be.
@@ -76,11 +77,48 @@ pub(in crate::tower) struct Hold {
     files: Vec<String>,
 }
 
+/// Only an original delivered to this chat can leave the attachment store.
+/// A preview, partial upload or a different chat's file is not authority to send.
+async fn received_media(app: &App, agent: &str, real: &Path) -> Option<attachments::What> {
+    let own = config::dir();
+    let root = airband_io::files::real_path(&own).ok()?.join("attachments");
+    let dir = real.parent()?;
+    let id = dir.file_name()?.to_str()?;
+    if dir.parent()? != root || !attachments::hex(id) {
+        return None;
+    }
+    let name = airband_io::files::read_text(&dir.join(".whole")).ok()??;
+    let path = own.join("attachments").join(id).join(&name);
+    if attachments::safe(&name) != name || dir.join(&name) != real || airband_io::files::real_path(&path).ok()? != real {
+        return None;
+    }
+    let kind = attachments::what(real);
+    let preview = match kind {
+        attachments::What::Image => pictures::copy_id(&path),
+        attachments::What::Video => None,
+        attachments::What::Other => return None,
+    };
+    if app.read().log.iter().rev().any(|e| e.his && e.to_agents.iter().any(|a| a == agent)
+        && (e.pictures.iter().any(|p| p.video.as_ref().is_some_and(|v| v.id == id) || Some(&p.id) == preview.as_ref())
+            || e.files.iter().any(|f| f.id.as_deref() == Some(id)))) {
+        return Some(kind);
+    }
+    // The original can outlive the recent chat kept in memory.
+    let (agent, id) = (agent.to_owned(), id.to_owned());
+    app.db(move |store| store.conn().query_row(
+        "select exists(select 1 from messages where his = 1
+         and (instr(pictures, ?1) or instr(files, ?1) or instr(pictures, ?2))
+         and exists(select 1 from json_each(to_agents) where value = ?3)
+         and (exists(select 1 from json_each(pictures) where json_extract(value,'$.video.id') = ?1 or json_extract(value,'$.id') = ?2)
+           or exists(select 1 from json_each(files) where json_extract(value,'$.id') = ?1)))",
+        rusqlite::params![id, preview, agent], |r| r.get::<_, bool>(0)).unwrap_or(false)).await.then_some(kind)
+}
+
 /// Look at the files an agent named for a message: each must be there, be no larger than [`FILE_MOST`], and not
-/// be airband's own, and all of them together no more than [`TRANSFER_MOST`]. The first that cannot go says why,
+/// be private tower data, and all of them together no more than [`TRANSFER_MOST`]. The first that cannot go says why,
 /// and nothing goes. One from where his secrets live, or `marked` by the agent, makes it a secret transfer: every
 /// file of it is then marked secret.
-pub(super) fn named(cwd: Option<&Path>, files: &[String], marked: bool) -> Result<Vec<Named>, Refused> {
+pub(super) async fn named(app: &App, agent: &str, cwd: Option<&Path>, files: &[String], marked: bool) -> Result<Vec<Named>, Refused> {
     if let Some(past) = files.get(SHARE_MOST) {
         return Err(Refused::File { file: past.clone(), why: NotShared::TooMany });
     }
@@ -88,17 +126,21 @@ pub(super) fn named(cwd: Option<&Path>, files: &[String], marked: bool) -> Resul
     let (mut found, mut total) = (Vec::new(), 0u64);
     for file in files.iter().map(|f| f.trim()) {
         let no = |why: NotShared| Refused::File { file: file.to_string(), why };
+        let mut original = None;
         let (real, secret) = match sent::look(Path::new(file), cwd, &home, &own).map_err(no)? {
             sent::Looked::Plain(real) => (real, false),
             sent::Looked::Secret(real) => (real, true),
-            sent::Looked::Ours => return Err(no(NotShared::Private)),
+            sent::Looked::Ours(real) => {
+                original = Some(received_media(app, agent, &real).await.ok_or_else(|| no(NotShared::Private))?);
+                (real, false)
+            }
         };
         let bytes = airband_io::files::metadata(&real).map_err(|_| no(NotShared::Unreadable))?.len();
         if bytes > MOST {
             return Err(no(NotShared::TooLarge));
         }
         total += bytes;
-        found.push(Named { as_named: file.to_string(), real, secret, found: secret });
+        found.push(Named { as_named: file.to_string(), real, secret, found: secret, original });
     }
     if total > TRANSFER_MOST {
         return Err(Refused::TooMuch { bytes: total, most: TRANSFER_MOST });
@@ -172,6 +214,10 @@ async fn offer(app: &App, pair: &str, n: &Named) -> Result<PeerFile, NotShared> 
             return Err(NotShared::Unreadable);
         }
     };
+    if n.original.is_some_and(|kind| kind != what) {
+        airband_io::files::remove_folder(&dir).ok();
+        return Err(NotShared::Private);
+    }
     if bytes > MOST {
         airband_io::files::remove_folder(&dir).ok();
         return Err(NotShared::TooLarge);
@@ -520,7 +566,7 @@ pub(in crate::tower) async fn answer_files(app: &Arc<App>, ask: AnswerFiles) -> 
             outcomes.push(ShareOutcome::Refused { why: NotShared::TooMany });
             continue;
         }
-        let one = match named(cwd.as_deref().map(Path::new), std::slice::from_ref(file), false) {
+        let one = match named(app, &agent, cwd.as_deref().map(Path::new), std::slice::from_ref(file), false).await {
             Ok(n) if first_secret(&n).is_some() => Err(NotShared::Private),
             Ok(n) => offer_all(app, &pair, &n).await.map_err(why_of),
             Err(no) => Err(why_of(no)),

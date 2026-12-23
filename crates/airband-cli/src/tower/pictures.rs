@@ -45,13 +45,18 @@ fn file(id: &str) -> Option<PathBuf> {
 /// Keep a copy of the picture at `path`. Nothing if it is not there, not a picture, or too large. Slow (it
 /// decodes and shrinks the picture): not for a thread that others wait on.
 pub(super) fn keep(path: &Path) -> Option<Picture> {
+    keep_as(copy_id(path)?, || airband_io::files::read_bytes(path).ok().flatten())
+}
+
+/// The id saved in the chat for this original, without decoding the picture again.
+pub(super) fn copy_id(path: &Path) -> Option<String> {
     let meta = airband_io::files::metadata(path).ok().filter(|m| m.is_file() && m.len() <= TOO_LARGE)?;
     let modified = crate::adapters::written(path)?;
     let digest = Sha256::digest(format!("{MADE_AS}
 {}
 {}
 {modified}", path.display(), meta.len()));
-    keep_as(airband_core::encode::hex(&digest[..12]), || airband_io::files::read_bytes(path).ok().flatten())
+    Some(airband_core::encode::hex(&digest[..12]))
 }
 
 /// The pictures he pasted in with each thing he typed at an agent's keyboard, kept: one list per thing typed,

@@ -23,7 +23,7 @@ const NAME_LONGEST: usize = 80;
 fn root() -> PathBuf {
     config::dir().join("attachments")
 }
-fn hex(id: &str) -> bool {
+pub(super) fn hex(id: &str) -> bool {
     airband_core::encode::is_hex(id, 8..=40)
 }
 /// A file name that cannot leave its folder or surprise a shell: letters, digits, dot, dash and underscore.
@@ -326,6 +326,7 @@ impl Attachments {
                 return Err(if ids.len() == 1 { "Your file had not arrived. Send it again.".into() } else { "One of your files had not arrived. Send them again.".into() });
             };
             let size = if a.bytes >= 1024 * 1024 { format!("{:.1} MB", a.bytes as f64 / 1_048_576.0) } else { format!("{} KB", a.bytes.div_ceil(1024)) };
+            let before = pictures.len();
             match a.what {
                 What::Image => {
                     lines.push(format!("- {} (an image, {size})", a.path.display()));
@@ -347,13 +348,16 @@ impl Attachments {
                         with if with.is_empty() => format!("- {} (a video, {size}). You cannot watch it: pull frames out of it to look at.", a.path.display()),
                         with => format!("- {} (a video, {size}). You cannot watch it: pull frames out of it to look at, with {with} if it is installed.", a.path.display()),
                     });
-                    files.push(a.sent());
                 }
                 // any other kind: the agent opens it by its path, and his line shows it by name and size
                 What::Other => {
                     lines.push(format!("- {} (a file, {size})", a.path.display()));
                     files.push(a.sent());
                 }
+            }
+            // With no preview the file record identifies the original instead.
+            if a.what != What::Other && pictures.len() == before {
+                files.push(airband_core::radio::SentFile { id: Some(id.clone()), ..a.sent() });
             }
         }
         if lines.is_empty() {

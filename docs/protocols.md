@@ -254,7 +254,9 @@ his Library or AppData, a keychain, `*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`, 
 phone for the whole transfer (`Message::secret_send`): each file's name, size and SHA-256, the agent sending
 them, the computer and agent they go to, the reason, and whether the agent marked them. Only his Allow on that
 card lets them go: once, those bytes in that order, to that agent, within 10 minutes. Denied or over, the task
-ends `TASK_STATE_REJECTED` with `refused: "not_approved"`. airband's own folder never goes. An answer's files
+ends `TASK_STATE_REJECTED` with `refused: "not_approved"`. An agent may forward an original image or video the user
+attached to that chat, once the upload is complete. The tower checks the recipient, the original file and its
+media type. Other files in airband's own folder remain private. An answer's files
 (`answer-files`) are never secret.
 
 The agent the message is for is given each file's path on its computer, in a folder of the task's own

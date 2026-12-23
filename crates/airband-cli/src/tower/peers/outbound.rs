@@ -414,7 +414,7 @@ pub(in crate::tower) async fn send(app: &Arc<App>, mut ask: Send) -> TaskView {
     }
     // the files it names, by the rule for what an agent may send him: before anything is counted or sent
     let cwd = app.read().find(&asker_id).and_then(|s| s.agent.cwd.clone());
-    let named = match files::named(cwd.as_deref().map(std::path::Path::new), &ask.files, ask.secret && !ask.files.is_empty()) {
+    let named = match files::named(app, &asker_id, cwd.as_deref().map(std::path::Path::new), &ask.files, ask.secret && !ask.files.is_empty()).await {
         Ok(named) => named,
         Err(no) => return refused(no, &ask.to, Some(&toward)),
     };

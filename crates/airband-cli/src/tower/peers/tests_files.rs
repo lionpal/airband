@@ -87,6 +87,47 @@ fn nothing_has_the_secret(app: &App, log: &[String]) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn only_the_receiving_chat_can_forward_a_complete_image_or_video() {
+    let t = two("forward");
+    let id = config::random_hex(12);
+    let photo = config::random_hex(12);
+    let root = config::dir().join("attachments");
+    let dir = root.join(&id);
+    let pic = root.join(&photo);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(&pic).unwrap();
+    let bytes = b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom";
+    let clip = dir.join("clip.mp4");
+    let png = pic.join("photo.png");
+    std::fs::write(&clip, bytes).unwrap();
+    image::RgbImage::new(2, 2).save(&png).unwrap();
+    let path = clip.to_str().unwrap();
+    let blocked = Some(Refused::File { file: path.into(), why: NotShared::Private });
+    assert_eq!(t.send("", &[path], None).await.note.refused, blocked);
+    std::fs::write(dir.join(".whole"), "clip.mp4").unwrap();
+    std::fs::write(dir.join(".ready"), "").unwrap();
+    std::fs::write(pic.join(".whole"), "photo.png").unwrap();
+    let got = t.mac.attachments.describe(&[id.clone(), photo]).await.unwrap();
+    assert_eq!(got.files[0].id.as_ref(), Some(&id));
+    assert_eq!(got.pictures.len(), 1);
+    let mut line = Entry { seq: 1, id: "upload".into(), his: true, to_agents: vec!["other".into()], pictures: got.pictures, files: got.files, ..Entry::default() };
+    t.mac.change().record(line.clone());
+    assert_eq!(t.send("", &[path], Some("watch")).await.note.refused, blocked);
+    line.to_agents = vec!["a1".into()];
+    line.seq = 2;
+    line.id = "delivered".into();
+    t.mac.db(move |s| s.put_messages(&[line])).await;
+    let sent = t.send("", &[path, png.to_str().unwrap()], None).await;
+    assert_eq!(sent.state, TaskState::Submitted, "{sent:?}");
+    until(|| !t.delivered("b1", &t.pc_got).is_empty()).await;
+    let files = paths_in(&t.delivered("b1", &t.pc_got)[0]);
+    assert_eq!(std::fs::read(&files[0]).unwrap(), bytes);
+    assert_eq!(std::fs::read(&files[1]).unwrap(), std::fs::read(&png).unwrap());
+    std::fs::write(&clip, b"not a movie").unwrap();
+    assert_eq!(t.send("", &[path], None).await.note.refused, blocked);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_ordinary_screenshot_goes_without_a_secret_approval() {
     let t2 = two("screen");
     let image = b"\x89PNG\r\n\x1a\nexample";

@@ -38,18 +38,18 @@ impl Sending {
 pub(super) fn fit(named: &Path, cwd: Option<&Path>, home: &Path, own: &Path) -> Result<PathBuf, NotShared> {
     match look(named, cwd, home, own)? {
         Looked::Plain(real) => Ok(real),
-        Looked::Secret(_) | Looked::Ours => Err(NotShared::Private),
+        Looked::Secret(_) | Looked::Ours(_) => Err(NotShared::Private),
     }
 }
 
 /// What a file an agent named is, by the one rule [`fit`] keeps: one that may go, one from where his keys and
 /// secrets live (which goes to another agent only with his approval, `peers::files`), or one of airband's own,
-/// which never goes anywhere: its keys are what let his radio, and only his radio, approve anything.
+/// which only peers may check for a received media attachment: its keys are what let his radio, and only his radio, approve anything.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Looked {
     Plain(PathBuf),
     Secret(PathBuf),
-    Ours,
+    Ours(PathBuf),
 }
 
 /// Look at the file an agent named ([`Looked`]). One that is not there, or is a folder, is [`NotShared::NotThere`]
@@ -65,7 +65,7 @@ pub(super) fn look(named: &Path, cwd: Option<&Path>, home: &Path, own: &Path) ->
     };
     let real_or_as_is = |p: &Path| airband_io::files::real_path(p).unwrap_or_else(|_| p.to_path_buf());
     if real.starts_with(real_or_as_is(own)) {
-        return Ok(Looked::Ours);
+        return Ok(Looked::Ours(real));
     }
     if dotted(&path) || private(&real, home, own, &pictures::temporary_folders()) { Ok(Looked::Secret(real)) } else { Ok(Looked::Plain(real)) }
 }
@@ -300,7 +300,7 @@ pub(super) mod tests {
         assert_eq!(look(Path::new(".env"), Some(&project), &home, &own), Ok(Looked::Secret(env.clone())));
         assert_eq!(look(&key, Some(&project), &home, &own), Ok(Looked::Secret(key.clone())));
         assert_eq!(look(&keys[0], None, &home, &own), Ok(Looked::Secret(keys[0].clone())));
-        assert_eq!(look(&config, Some(&project), &home, &own), Ok(Looked::Ours));
+        assert_eq!(look(&config, Some(&project), &home, &own), Ok(Looked::Ours(airband_io::files::real_path(&config).unwrap())));
         assert_eq!(look(Path::new("out/chart.png"), Some(&project), &home, &own), Ok(Looked::Plain(chart.clone())));
         assert_eq!(look(Path::new(".missing"), Some(&project), &home, &own), Err(NotShared::Private));
         assert_eq!(fit(Path::new("../../.ssh/id_ed25519"), Some(&project)), Err(NotShared::Private), "out by ..");
