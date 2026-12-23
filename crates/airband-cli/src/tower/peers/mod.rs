@@ -39,7 +39,12 @@ pub(super) fn settle_missing(app: &App, seen: &mut HashSet<String>) {
         && !held::being_taken_over(inner, agent)
         && match inner.find(agent) {
             None => inner.kept_held(agent).is_none(),
-            Some(s) => s.holder_missing && !s.interrupting && !s.calling && s.helpers == 0
+            // A stop can outlive the holder it was waiting for. Once the saved
+            // launcher is also gone, no stop callback can finish these requests.
+            // Leave the stop in place. Only settle the tasks for that exact id.
+            Some(s) => s.holder_missing
+                && (!s.interrupting || (s.agent.deliver == Some(Deliver::Held) && !inner.held.iter().any(|k| k.id == agent)))
+                && !s.calling && s.helpers == 0
                 && s.subagents == 0 && s.at_keyboard.is_none() && !inner.mail.sending(agent)
                 && !inner.permits.values().any(|p| p.agent_id == agent && p.decided.is_none())
                 && s.processes_gone(app),

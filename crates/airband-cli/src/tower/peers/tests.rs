@@ -1555,6 +1555,57 @@ async fn restored_failure_status_never_starts_a_turn_or_hides_a_real_reply() {
 }
 
 #[tokio::test]
+async fn a_retired_holder_stopped_mid_turn_settles_its_work_and_backlog_without_replay() {
+    let ways = Arc::new(FakeWays::default());
+    let procs = Arc::new(edges::procs::FakeProcs::ending_after(Some(0)));
+    let settings = serde_json::json!({ "station": "mac", "peers_on": true, "peers": [{ "name": "windows", "side": "a", "secret": SECRET }] });
+    let app = app_on("retired-holder", settings, procs.clone(), Some(ways.clone()));
+    let first = unacknowledged(&app).await;
+    accepted(&app, "a1", "receipt");
+    let second = sent_task(&app, send("shop", 1, "another request", "second")).await.id;
+    until(|| app.peers.look(|st| st.waiting.len() == 1)).await;
+    {
+        let mut inner = app.change();
+        let s = inner.session("a1").unwrap();
+        s.agent.pid = Some(42);
+        s.holder_missing = true;
+        s.interrupting = true;
+        s.native_seen = None;
+    }
+    let mut seen = HashSet::new();
+    let state = |id: &str| inbound::task_for_test(&app, &pair(), id).status.state;
+    // A live PID, an outstanding stop on a saved holder, and a restart all protect it.
+    settle_missing(&app, &mut seen);
+    assert!(seen.is_empty());
+    procs.asked_to_end.store(true, std::sync::atomic::Ordering::SeqCst);
+    app.change().held.push(held::Kept { id: "a1".into(), cwd: "/w/shop".into(), launcher: "test".into(), ..Default::default() });
+    settle_missing(&app, &mut seen);
+    assert!(seen.is_empty());
+    app.change().held.clear();
+    app.change().permits.insert("p".into(), Permit { always: None, agent_id: "a1".into(), entry: "q".into(), decided: None, asked: Instant::now(), polled: Instant::now(), question: None, multiple: false, until: None, asker: None });
+    settle_missing(&app, &mut seen);
+    assert!(seen.is_empty());
+    app.change().permits.remove("p");
+    settle_missing(&app, &mut seen);
+    assert_eq!(seen.len(), 2);
+    app.change().restarting.insert("a1".into());
+    settle_missing(&app, &mut seen);
+    assert!(seen.is_empty());
+    app.change().restarting.remove("a1");
+    settle_missing(&app, &mut seen);
+    assert_eq!(state(&first), TaskState::Working);
+    assert_eq!(state(&second), TaskState::Submitted);
+    settle_missing(&app, &mut seen);
+    accepted(&app, "a1", "receipt");
+    assert_eq!(state(&first), TaskState::Failed);
+    assert_eq!(state(&second), TaskState::Failed);
+    assert!(app.peers.look(|st| st.turns.is_empty() && st.waiting.is_empty() && st.awaiting.is_empty()));
+    assert!(app.read().find("a1").unwrap().interrupting);
+    assert!(crate::lock::held(&ways.0).is_empty());
+    assert!(crate::lock::held(&procs.started).is_empty());
+}
+
+#[tokio::test]
 async fn a_missing_receiver_fails_only_its_queued_request_after_two_checks() {
     let (app, ways) = tower("recipient-went-away");
     held_agent(&app);

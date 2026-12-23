@@ -201,6 +201,7 @@ const QUIET_TURN: &str = "No activity recorded for an hour. This turn may be stu
 
 /// Reuse the activity and helper records we just checked. One notice per
 /// quiet spell, even if the tower restarts. Never send the task again.
+const PREVIOUS_ANSWER: &str = "The last answer belongs to the previous turn. No new activity for five minutes. Check the chat before sending again.";
 const NO_RECEIPT: &str = "The agent has not confirmed a message for five minutes. It may already have it. Check the conversation before sending again.";
 
 pub(super) fn warn_quiet(app: &Arc<App>, now: u64) {
@@ -212,7 +213,7 @@ pub(super) fn warn_quiet(app: &Arc<App>, now: u64) {
         let sent = inner.mail.unconfirmed_since(id).or_else(|| peer.get(id).copied())?;
         (!s.archived && !s.interrupting && !s.holder_missing && !inner.is_hidden(Some(id))
             && now.saturating_sub(sent) >= 5 * 60 * 1000
-            && !inner.log.iter().rev().any(|e| e.notice && e.at >= sent && e.agent.as_deref() == Some(id) && e.full == NO_RECEIPT))
+            && !inner.log.iter().rev().any(|e| e.notice && e.at >= sent && e.agent.as_deref() == Some(id) && matches!(e.full.as_str(), NO_RECEIPT | PREVIOUS_ANSWER)))
             .then(|| id.clone())
     }).collect();
     if !pending.is_empty() {
@@ -224,7 +225,7 @@ pub(super) fn warn_quiet(app: &Arc<App>, now: u64) {
     let quiet: Vec<_> = inner.sessions.iter().filter(|s| {
         !s.archived && !inner.is_hidden(Some(&s.agent.id)) && inner.quiet_turn(s, &open, now)
             && !inner.log.iter().rev().any(|e| e.notice && e.agent.as_deref() == Some(&s.agent.id)
-                && e.at >= s.active_at.max(s.helper_at) && e.full == QUIET_TURN)
+                && e.at >= s.active_at.max(s.helper_at) && (e.full == QUIET_TURN || e.full == PREVIOUS_ANSWER))
     }).map(|s| s.agent.id.clone()).collect();
     if !quiet.is_empty() {
         for id in quiet {
@@ -284,6 +285,27 @@ pub(super) async fn settle(app: &Arc<App>, seen: &mut HashMap<String, TurnLook>)
         if !app.read().find(&agent.id).is_some_and(|s| !s.waiting && !s.holder_missing
             && s.agent.pid == pid && s.turn_ends == ends && s.active_at == active) {
             continue;
+        }
+        // A transcript can still end at the answer we already took while the
+        // next prompt waits. Never describe that old answer as a new ending.
+        if let agent::Event::Said { turn: Some(turn), .. } = &event {
+            let mut inner = app.change();
+            let Some(s) = inner.find(&agent.id) else { continue };
+            if s.turn.as_ref() == Some(turn) {
+                let last = s.active_at.max(s.helper_at);
+                if s.agent.deliver == Some(Deliver::Held) && !s.waiting && !s.interrupting && !s.holder_missing
+                    && !s.archived && !s.calling && s.helpers == 0 && s.subagents == 0 && s.at_keyboard.is_none()
+                    && !inner.is_hidden(Some(&agent.id)) && !inner.restarting.contains(&agent.id)
+                    && last != 0 && now_ms().saturating_sub(last) >= 5 * 60 * 1000
+                    && inner.state_of(s, &inner.open_ids()) == AgentState::Working
+                    && !inner.log.iter().rev().any(|e| e.notice && e.agent.as_ref() == Some(&agent.id)
+                        && e.at >= last && matches!(e.full.as_str(), PREVIOUS_ANSWER | NO_RECEIPT | QUIET_TURN))
+                {
+                    intake::enqueue(&mut inner, &agent.id, true, PREVIOUS_ANSWER.into(), Some(Kind::Fyi), Vec::new(), None);
+                    inner.tell();
+                }
+                continue;
+            }
         }
         log(format!("{}: its turn ended with no word from its tool ({ended:?})", short_id(&agent.id)));
         if let Err(e) = intake::take(app, agent::AgentEvent::new(agent, event)) {
@@ -433,6 +455,33 @@ mod tests {
         intake::take(&app, ev(&agent, Event::Working)).unwrap();
         intake::take(&app, stop("msg_02next", "Shipped.")).unwrap();
         assert_eq!(said(&app, "late").len(), 2);
+    }
+
+    #[tokio::test]
+    async fn terminal_record_previous_answer_never_ends_the_next_held_turn_or_repeats_its_warning() {
+        let app = crate::tower::http::tests::app("previous-answer");
+        let a = at_work(&app, "busy", "said.jsonl");
+        let mut seen = HashMap::new();
+        settle(&app, &mut seen).await;
+        settle(&app, &mut seen).await;
+        assert!(waiting(&app, "busy"));
+        intake::take(&app, ev(&a, Event::Working)).unwrap();
+        {
+            let mut inner = app.change();
+            let s = inner.session("busy").unwrap();
+            s.agent.deliver = Some(Deliver::Held);
+            s.active_at = now_ms() - 6 * MINUTE;
+            s.helper_at = 0;
+            s.interrupting = true;
+        }
+        for _ in 0..4 { settle(&app, &mut seen).await; }
+        assert!(!waiting(&app, "busy"));
+        assert_eq!(said(&app, "busy").len(), 1);
+        app.change().session("busy").unwrap().interrupting = false;
+        for _ in 0..6 { settle(&app, &mut seen).await; }
+        assert_eq!(said(&app, "busy").iter().filter(|s| *s == PREVIOUS_ANSWER).count(), 1);
+        assert!(!waiting(&app, "busy"));
+        assert_eq!(app.read().find("busy").unwrap().turn_ends, 1);
     }
 
     /// What the roster says of one agent at `at` (milliseconds since 1970).
