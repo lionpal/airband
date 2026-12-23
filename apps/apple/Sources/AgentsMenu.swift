@@ -88,6 +88,8 @@ private struct AgentsList: View, Equatable {
     @State private var position = ScrollPosition(idType: MenuRow.self)
     /// The list is moving, under his finger or after it: nothing else moves it then.
     @State private var scrolling = false
+    /// How far down the list is, and until when it is put back there if it moves by itself.
+    @State private var hold = MenuHold()
 
     struct ComputerMove {
         let agent: DeskMember
@@ -209,9 +211,28 @@ private struct AgentsList: View, Equatable {
     /// Rows came or went above the one at the top of the list: the list stays on that row, and is not pushed up
     /// or down by them. A row that has itself gone gives its place to the nearest one before it.
     private func stay(_ old: [MenuRow], _ new: [MenuRow]) {
-        guard !scrolling, let top = place.top, let was = old.firstIndex(of: top) else { return }
-        guard let keep = old[...was].last(where: { new.contains($0) }), let now = new.firstIndex(of: keep) else { return }
-        if keep != top || old[..<was] != new[..<now] { position.scrollTo(id: keep, anchor: .top) }
+        guard !scrolling else { return }
+        if let top = place.top {
+            guard let was = old.firstIndex(of: top) else { return }
+            guard let keep = old[...was].last(where: { new.contains($0) }), let now = new.firstIndex(of: keep) else { return }
+            if keep != top || old[..<was] != new[..<now] {
+                hold.until = nil
+                position.scrollTo(id: keep, anchor: .top)
+                return
+            }
+        }
+        // nothing above the top row changed (an agent below it ended, say): the list is as far down as it was,
+        // and is put back there if drawing the rows again moves it
+        hold.until = Date().addingTimeInterval(0.8)
+    }
+    /// The list is `y` down now. Moved by nothing he did, just after its rows changed below the top one, it goes
+    /// back to where it was.
+    private func moved(to y: CGFloat) {
+        if !scrolling, let until = hold.until, Date() < until, abs(y - hold.y) > 1 {
+            position.scrollTo(y: hold.y)
+        } else {
+            hold.y = y
+        }
     }
 
     /// The rows that can be at the top of the list, in order, as it shows them now.
@@ -442,7 +463,8 @@ private struct AgentsList: View, Equatable {
         .onAppear { if let top = place.opening(in: rows) { position.scrollTo(id: top, anchor: .top) } }
         .onChange(of: position.viewID(type: MenuRow.self)) { _, top in if let top { place.top = top } }
         .onChange(of: drawn) { old, new in stay(old, new) }
-        .onScrollPhaseChange { _, phase in scrolling = phase != .idle }
+        .onScrollPhaseChange { _, phase in scrolling = phase != .idle; if scrolling { hold.until = nil } }
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in moved(to: y) }
         .onDisappear { place.left(rows) }
         // "all agents" stays at the top, whatever the list is scrolled to: its rows go under it, and on a phone
         // under the strip the clock is in
@@ -605,6 +627,13 @@ enum MenuRow: Hashable {
     case all
     case room(String)
     case agent(String)
+}
+
+/// How far down the list of agents is scrolled, kept without drawing anything again as it changes.
+private final class MenuHold {
+    var y: CGFloat = 0
+    /// Until then, a move of the list that he did not make is undone.
+    var until: Date?
 }
 
 /// Where the list of agents was scrolled to, kept while the app runs by the screen that opens it: the list is made
