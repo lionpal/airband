@@ -85,6 +85,12 @@ pub(super) fn unconfirmed_since(app: &App) -> std::collections::HashMap<String, 
     app.peers.look(|st| st.awaiting.values().filter_map(|p| Some((p.agent.clone(), p.sent_at?))).collect())
 }
 
+/// The turn this agent is in, or about to start, is another agent's: what it says in it goes to that agent.
+/// The user's own words are never given to it within such a turn.
+pub(super) fn owns_turn(app: &App, id: &str) -> bool {
+    app.peers.look(|st| st.turns.contains_key(id) || st.direct_turns.contains(id) || st.awaiting.values().any(|p| p.agent == id))
+}
+
 /// A scheduled wake must not take a turn that belongs to a peer.
 pub(super) fn has_turn_or_delivery(app: &App, id: &str) -> bool {
     app.peers.look(|st| st.turns.contains_key(id) || st.direct_turns.contains(id)

@@ -551,7 +551,8 @@ async fn say_within_turn(app: &Arc<App>, id: &str, line: &str) -> Option<Result<
         let mut inner = app.change();
         let reads = inner.find(id).is_some_and(|s| s.agent.harness == crate::adapters::tools::claude_code::HARNESS)
             && inner.kept_held(id).is_some_and(|k| matches!(app.cfg().launchers.get(&k.launcher).and_then(|l| l.held.as_ref()), Some(config::Held::Lines { .. })));
-        if !reads { return None }
+        // within another agent's turn his words would be answered to that agent: that turn is stopped instead
+        if !reads || peers::owns_turn(app, id) { return None }
         inner.reserve_within_turn(id, line, &receipt)?
     };
     let lines: Vec<String> = claimed.iter().map(|q| q.line.clone()).collect();

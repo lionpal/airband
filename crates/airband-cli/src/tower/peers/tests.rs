@@ -1208,15 +1208,20 @@ async fn only_the_sender_needs_permission_even_across_computers_and_reporting_li
 
 #[tokio::test]
 async fn urgent_peer_sends_one_real_stop_and_runs_before_ordinary_mail() {
-    check_stop(false).await;
+    check_stop(false, false).await;
 }
 
 #[tokio::test]
 async fn claude_writing_the_interrupt_does_not_yet_release_the_phone_or_the_next_peer() {
-    check_stop(true).await;
+    check_stop(true, false).await;
 }
 
-async fn check_stop(claude: bool) {
+#[tokio::test]
+async fn send_now_gives_his_words_to_his_own_turn_and_stops_nothing() {
+    check_stop(true, true).await;
+}
+
+async fn check_stop(claude: bool, within: bool) {
     use airband_core::agent::{AgentEvent, Event, TurnEnded};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let ways = Arc::new(FakeWays::default());
@@ -1260,9 +1265,24 @@ async fn check_stop(claude: bool) {
         if !claude { until(|| !crate::lock::held(&ways.0).is_empty()).await; }
     };
     let second = sent_task(&app, send("shop", 1, "ordinary", "th")).await;
+    if claude && within {
+        // the turn it is in is his own: his words are given to it within the turn, and nothing is stopped
+        held::stop(&app, &id, Some("phone")).await.unwrap();
+        drop(holder);
+        #[cfg(unix)]
+        std::fs::remove_file(path).unwrap();
+        assert!(!app.read().find(&id).unwrap().interrupting);
+        assert_eq!(crate::lock::held(&ways.0)[0].1, "private question");
+        assert!(app.read().find(&id).unwrap().queue.is_empty());
+        assert_eq!(inbound::task_for_test(&app, &pair(), &second.id).status.state, TaskState::Submitted);
+        return;
+    }
     if claude {
+        // the turn it is in is another agent's: that turn is stopped, and his words start the next
+        app.peers.with(|st| { st.direct_turns.insert(id.clone()); });
         let ((), result) = tokio::join!(holder, held::stop(&app, &id, Some("phone")));
         result.unwrap();
+        app.peers.with(|st| { st.direct_turns.remove(&id); });
         #[cfg(unix)]
         std::fs::remove_file(path).unwrap();
         assert!(app.read().find(&id).unwrap().interrupting);
