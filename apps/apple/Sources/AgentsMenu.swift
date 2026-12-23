@@ -257,6 +257,10 @@ private struct AgentsList: View, Equatable {
                         }
                         .dropDestination(for: String.self) { ids, _ in drop(ids, on: room.id) } isTargeted: { over = $0 ? room.id : (over == room.id ? nil : over) }
                         .contextMenu {
+                            // in the order of the menu at the top of its own chat
+                            if agent.canStop {
+                                Button { model.stopAgent(agent.id) } label: { Label("Stop", systemImage: "stop.fill") }
+                            }
                             Button { model.pin(agent.id, !agent.pinned) } label: { Label(agent.pinned ? "Unpin" : "Pin", systemImage: agent.pinned ? "pin.slash" : "pin") }
                             if agent.renames {
                                 Button { newName = agent.callsign; naming = agent } label: { Label("Rename", systemImage: "pencil") }
@@ -277,19 +281,8 @@ private struct AgentsList: View, Equatable {
                                 }
                                 if !agent.cannotMove.isEmpty { Text(agent.cannotMove) }
                             } label: { Label("Move to", systemImage: "arrow.right.square") }
-                            if agent.held {
-                                // the card opens over the chat, once the list has closed
-                                Button {
-                                    let (radio, id) = (model, agent.id)
-                                    closeList()
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { radio.handoffAsk = HandoffAsk(agent: id) }
-                                } label: { Label("Hand off\u{2026}", systemImage: "arrow.triangle.branch") }
-                            }
                             if agent.takeOver && !agent.beingTakenOver {
                                 Button { taking = agent } label: { Label("Take over from the terminal", systemImage: "arrow.down.to.line") }
-                            }
-                            if agent.canStop {
-                                Button { model.stopAgent(agent.id) } label: { Label("Stop", systemImage: "stop.fill") }
                             }
                             if agent.givesBack {
                                 Button { model.giveBack(agent) { givenBack = $0 } } label: { Label("Give back to the terminal", systemImage: "arrow.up.to.line") }
@@ -297,6 +290,14 @@ private struct AgentsList: View, Equatable {
                             if agent.archives {
                                 Button { model.archive(agent.id, true) } label: { Label("Archive", systemImage: "archivebox") }
                                 Button { model.hide(agent.id, true) } label: { Label("Hide", systemImage: "eye.slash") }
+                            }
+                            if agent.held {
+                                // the card opens over the chat, once the list has closed
+                                Button {
+                                    let (radio, id) = (model, agent.id)
+                                    closeList()
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { radio.handoffAsk = HandoffAsk(agent: id) }
+                                } label: { Label("Hand off\u{2026}", systemImage: "arrow.triangle.branch") }
                             }
                             EndSessionButton(id: agent.id, name: agent.callsign, choice: $ending)
                         }
