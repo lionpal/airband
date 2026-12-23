@@ -7,7 +7,7 @@ import SwiftUI
 /// to its top, and the model changes many times a second while an agent works.
 struct AgentMenuShown: Equatable {
     var callsign: String
-    var builder: DeskBuilder?
+    var builder: DeskBuilderLink?
     var held: Bool
     /// The teams it can move to, as (id, name), and why it cannot move when it cannot.
     var rooms: [[String]]
