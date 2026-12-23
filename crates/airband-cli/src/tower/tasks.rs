@@ -29,6 +29,8 @@ pub(super) mod every {
     pub(in crate::tower) const TAKEN_IN: Duration = Duration::from_secs(15);
     /// The agents he put away or hid are looked at for whether they are gone for good.
     pub(in crate::tower) const GONE: Duration = Duration::from_secs(60);
+    /// Idle held agents are checked for whether their holder can be put to sleep.
+    pub(in crate::tower) const IDLE_HOLDERS: Duration = Duration::from_secs(5 * 60);
     /// The folders his coding tools have had sessions in are read again.
     pub(in crate::tower) const WORKED: Duration = Duration::from_secs(60);
     /// What an agent's tool could not hand over while the tower was away is looked for.

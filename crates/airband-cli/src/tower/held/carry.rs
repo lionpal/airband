@@ -42,6 +42,19 @@ pub(in crate::tower) async fn carry_on(app: &Arc<App>) {
             }
             continue;
         }
+        if k.sleeping {
+            if let Ok(pid) = holder {
+                if let Some(h) = app.change().held.iter_mut().find(|h| h.id == k.id) {
+                    h.sleeping = false;
+                }
+                if let Some(pid) = pid
+                    && let Some(s) = app.change().session(&k.id)
+                    && s.agent.deliver == Some(Deliver::Held) {
+                    s.holder_pid = Some(pid);
+                }
+            }
+            continue;
+        }
         if let Ok(pid) = holder {
             // Older holders did not supply an id to child tools or report their PID.
             if let Some(pid) = pid
@@ -528,7 +541,7 @@ pub(super) async fn carry_over(app: &Arc<App>, plan: &Plan, carrier: Arc<dyn Car
         return Err(TakeOverFailed::DidNotEnd);
     }
     // kept with it, so it is carried on with the same each time, after a restart too
-    let mut kept = Kept { id: id.to_string(), cwd: cwd.clone(), launcher: launcher.clone(), model: carried.model, effort: carried.effort, session: Some(id.to_string()), mode: carried.mode, back: None, deny: Vec::new() };
+    let mut kept = Kept { id: id.to_string(), cwd: cwd.clone(), launcher: launcher.clone(), model: carried.model, effort: carried.effort, session: Some(id.to_string()), mode: carried.mode, back: None, deny: Vec::new(), sleeping: false };
     // ending it signed it off; it reports in again from the new process, under the same id
     let started = match carrier.start(app, &kept).await {
         Ok(started) => started,

@@ -22,11 +22,13 @@ pub(super) mod mail;
 pub(super) mod history;
 pub(super) mod handoff;
 pub(super) mod recorded;
+mod sleep;
 mod starting;
 #[cfg(test)]
 use carry::*;
 use starting::*;
 pub(super) use carry::{being_taken_over, can_take_over, carried_as, carried_on, carry_on, carry_on_ended_by_restart, carry_on_moved, holder_for, kept_for_take_over, take_over};
+pub(in crate::tower) use sleep::sleep_idle;
 pub(super) use starting::{New, ask_menu, start_as};
 #[cfg(test)]
 pub(super) use starting::start;
@@ -64,6 +66,9 @@ pub(crate) struct Kept {
     /// The tools it is kept from, by its tool's own names, whatever its mode: an agent in memory's `never`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(in crate::tower) deny: Vec<String>,
+    /// Its holder was closed while idle: the chat stays on the radio and revives on the next turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(in crate::tower) sleeping: bool,
 }
 
 /// Is this session, as its own tool calls it, an agent the tower holds? Asked by a watcher that sees every
@@ -198,7 +203,7 @@ async fn can_reopen(app: &Arc<App>, kept: &Kept) -> bool {
     inner.held.contains(kept) && !inner.restarting.contains(&kept.id)
         && inner.find(&kept.id).is_some_and(|s| {
             !s.interrupting && s.agent.deliver == Some(Deliver::Held)
-                && s.processes_gone(app)
+                && (kept.sleeping || s.processes_gone(app))
         })
 }
 
@@ -652,6 +657,9 @@ async fn close_holder(kept: &Kept) -> Result<(), String> {
 /// own the conversation, so never start a second copy on a timeout.
 async fn close_for_restart(app: &Arc<App>, kept: &Kept) -> Result<(), String> {
     let id = &kept.id;
+    if kept.sleeping && edges::holder::absent(id).await {
+        return Ok(());
+    }
     let can_stop = {
         let inner = app.read();
         inner.find(id).is_some_and(|s| stops(&inner, s, &Holding::of(&app.cfg())).is_ok())
@@ -732,7 +740,8 @@ pub(super) async fn end_agent(app: &Arc<App>, id: &str) -> Result<(), String> {
                 None => false,
             };
             if !reached && (!edges::holder::absent(id).await
-                || app.read().find(id).is_some_and(|s| s.agent.pid.into_iter().chain(s.holder_pid).any(|pid| app.procs.alive(pid))))
+                || (!kept.as_ref().is_some_and(|k| k.sleeping)
+                    && app.read().find(id).is_some_and(|s| s.agent.pid.into_iter().chain(s.holder_pid).any(|pid| app.procs.alive(pid)))))
             {
                 return Err("The agent did not confirm it ended. Its saved chat has been kept.".into());
             }
@@ -869,6 +878,7 @@ pub(in crate::tower) async fn signed_off(app: &Arc<App>, id: &str) {
         Err(_) => return,
     }
     let mut inner = app.change();
+    if inner.kept_held(id).is_some_and(|k| k.sleeping) { return; }
     if inner.find(id).is_some_and(|s| s.scheduled.is_some() || s.scheduled_recovery) { return; }
     inner.held.retain(|k| k.id != id);
     if inner.find(id).is_some_and(|s| s.agent.deliver == Some(Deliver::Held)) {
@@ -882,7 +892,7 @@ mod tests {
     #[test]
     fn the_held_agents_off_the_radio_are_the_ones_not_checked_in() {
         let mut inner = Inner::default();
-        let kept = |id: &str| Kept { id: id.into(), cwd: "/w".into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None, deny: Vec::new() };
+        let kept = |id: &str| Kept { id: id.into(), cwd: "/w".into(), launcher: "l".into(), ..Kept::default() };
         inner.held = vec![kept("on"), kept("off")];
         let on = airband_core::agent::Agent { cwd: Some("/w/shop".into()), ..crate::adapters::agent_with("on", "test") };
         inner.check_in(&on).expect("taken in");
@@ -1092,7 +1102,7 @@ mod tests {
         let app = crate::tower::http::tests::app("end-gone");
         let agent = airband_core::agent::Agent { cwd: Some("/w/shop".into()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with("h-gone", "test") };
         app.change().check_in(&agent).expect("taken in");
-        app.change().held.push(Kept { id: "h-gone".into(), cwd: "/w/shop".into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None, deny: Vec::new() });
+        app.change().held.push(Kept { id: "h-gone".into(), cwd: "/w/shop".into(), launcher: "l".into(), ..Kept::default() });
         use airband_core::schedule::{Run, RunState};
         app.schedules.with(|k| {
             for (id, state) in [("active", RunState::Running), ("duplicate", RunState::Running), ("pending", RunState::Waiting)] {
@@ -1468,7 +1478,7 @@ mod tests {
                 let deliver = launcher.map(|_| Deliver::Held);
                 inner.check_in(&airband_core::agent::Agent { cwd: Some("/w/shop".into()), deliver, ..crate::adapters::agent_with(id, "test") }).unwrap();
                 if let Some(launcher) = launcher {
-                    inner.held.push(Kept { id: id.into(), cwd: "/w/shop".into(), launcher: launcher.into(), model: None, effort: None, session: None, mode: None, back: None, deny: Vec::new() });
+                    inner.held.push(Kept { id: id.into(), cwd: "/w/shop".into(), launcher: launcher.into(), ..Kept::default() });
                 }
             }
         }
@@ -1498,7 +1508,7 @@ mod tests {
     use edges::folders::FakeFolders;
 
     fn kept(id: &str, cwd: &str) -> Kept {
-        Kept { id: id.into(), cwd: cwd.into(), launcher: "l".into(), model: None, effort: None, session: None, mode: None, back: None, deny: Vec::new() }
+        Kept { id: id.into(), cwd: cwd.into(), launcher: "l".into(), ..Kept::default() }
     }
 
     #[test]

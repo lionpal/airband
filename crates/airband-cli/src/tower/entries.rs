@@ -662,6 +662,7 @@ mod typed_tests {
             mode: None,
             back: None,
             deny: Vec::new(),
+            sleeping: false,
         });
         inner.told(
             "native-1",
