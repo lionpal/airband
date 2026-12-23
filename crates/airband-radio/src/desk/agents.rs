@@ -295,8 +295,9 @@ impl Desk {
         });
         if state.queued_for(&agent, &message_id).is_some() {
             result?;
-            // its computer took the stop: a busy one can be slow to end the turn, and nothing is to be sent again
-            return Err(crate::choices::told("The stop was sent. Your message goes as soon as the agent stops. No need to send it again."));
+            // its computer took it: the agent reads it once the step it is on is over (or once it has stopped,
+            // where its tool reads nothing within a turn), and nothing is to be sent again
+            return Err(crate::choices::told("Sent. The agent reads it after the step it's on. No need to send it again."));
         }
         Ok(())
     }

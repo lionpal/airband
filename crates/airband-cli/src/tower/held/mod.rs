@@ -524,7 +524,42 @@ pub(in crate::tower) fn stops(inner: &Inner, s: &Session, holding: &Holding) -> 
 
 /// Stop what a held agent is doing, now. What he said to it meanwhile is then read together as its next turn.
 pub(super) async fn stop(app: &Arc<App>, id: &str, queued: Option<&str>) -> Result<(), String> {
+    if let Some(line) = queued && let Some(said) = say_within_turn(app, id, line).await {
+        return said;
+    }
     stop_turn(app, id, queued, None).await
+}
+
+/// Send now, for an agent whose tool reads what it is given between the steps of a turn: his message goes into
+/// the turn it is in, and nothing it is running is stopped. None for any other agent, and for a message that
+/// cannot go this way: its turn is then stopped for it, as before.
+async fn say_within_turn(app: &Arc<App>, id: &str, line: &str) -> Option<Result<(), String>> {
+    let receipt = deliver::receipt();
+    let (words, lines) = {
+        let mut inner = app.change();
+        let reads = inner.find(id).is_some_and(|s| s.agent.harness == crate::adapters::tools::claude_code::HARNESS)
+            && inner.kept_held(id).is_some_and(|k| matches!(app.cfg().launchers.get(&k.launcher).and_then(|l| l.held.as_ref()), Some(config::Held::Lines { .. })));
+        if !reads { return None }
+        inner.reserve_within_turn(id, line, &receipt)?
+    };
+    let tower = app.clone();
+    let saved = tokio::task::spawn_blocking(move || tower.saver.flush()).await.unwrap_or(false);
+    let result = if saved { send_queued(app, id, &words, &receipt, &lines).await } else { Err("the queue could not be saved".into()) };
+    let mut inner = app.change();
+    let said = match result {
+        Ok(taken) => {
+            if taken { inner.accept_mail(id, &receipt, now_ms()); }
+            log(format!("{}: send now, {} lines given within its turn", short_id(id), lines.len()));
+            Ok(())
+        }
+        Err(why) => {
+            log(format!("{}: could not give queued words within its turn: {why}", short_id(id)));
+            inner.put_back(id, &receipt);
+            Err("The message is still queued. Try again.".into())
+        }
+    };
+    inner.tell();
+    Some(said)
 }
 
 /// A peer has a separate queue. It can ask for the same stop as Send Now,

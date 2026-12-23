@@ -117,6 +117,30 @@ impl Inner {
         Some((words, ids))
     }
 
+    /// Send now for an agent that reads what it is given between the steps of its turn: the line he chose, and
+    /// those he said before it, are claimed while it works. It is not marked as starting a turn: it is in one.
+    /// None when the line cannot go this way (a command of its tool's, which needs a turn of its own, among them).
+    pub(super) fn reserve_within_turn(&mut self, id: &str, line: &str, receipt: &str) -> Option<(String, Vec<String>)> {
+        if self.restarting.contains(id) || self.mail.sending(id) { return None }
+        let s = self.session(id).filter(|s| s.agent.deliver == Some(Deliver::Held) && !s.waiting && !s.interrupting && s.at_keyboard.is_none())?;
+        let at = s.queue.iter().position(|q| q.line == line)?;
+        if s.queue[..=at].iter().any(|q| q.words.starts_with('/')) { return None }
+        let lines: Vec<_> = s.queue.drain(..=at).collect();
+        let words = lines.iter().map(|q| q.words.as_str()).collect::<Vec<_>>().join("\n\n");
+        let ids = lines.iter().map(|q| q.line.clone()).collect();
+        self.mail.sending.insert(id.into(), Batch { sent_at: now_ms(), receipt: receipt.into(), lines });
+        Some((words, ids))
+    }
+
+    /// What was claimed within a turn did not go: it waits again, in front, and the turn goes on as it was.
+    pub(super) fn put_back(&mut self, id: &str, receipt: &str) {
+        let Some(batch) = self.matching_mail(id, receipt) else { return };
+        match self.session(id) {
+            Some(s) => { s.queue.splice(0..0, batch.lines); }
+            None => { self.mail.parked.entry(id.into()).or_default().splice(0..0, batch.lines); }
+        }
+    }
+
     pub(super) fn return_mail(&mut self, id: &str, receipt: &str) {
         let Some(batch) = self.matching_mail(id, receipt) else { return };
         if let Some(s) = self.session(id) {
@@ -244,6 +268,33 @@ mod tests {
         assert!(!inner.accept_mail("recipient", "claim", 10));
         assert_eq!(inner.entry("line").unwrap().held, Some(Held::Cancelled));
         assert!(inner.entry("line").unwrap().seen.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_line_sent_within_a_turn_is_claimed_without_ending_or_starting_one() {
+        let (app, _) = addressed();
+        let mut inner = app.change();
+        // between turns there is nothing to send it into
+        assert!(inner.reserve_within_turn("recipient", "line", "now").is_none());
+        let s = inner.session("recipient").unwrap();
+        s.waiting = false;
+        s.queue.push(Queued { line: "later".into(), words: "and this".into() });
+        s.queue.push(Queued { line: "command".into(), words: "/compact".into() });
+        // a command of its tool's needs a turn of its own
+        assert!(inner.reserve_within_turn("recipient", "command", "now").is_none());
+        let (words, ids) = inner.reserve_within_turn("recipient", "later", "now").unwrap();
+        assert_eq!((words.as_str(), ids), ("verify this\n\nand this", vec!["line".to_string(), "later".to_string()]));
+        let s = inner.find("recipient").unwrap();
+        assert!(!s.waiting && s.queue.len() == 1);
+        // one claim at a time, and one that did not go waits in front again
+        assert!(inner.reserve_within_turn("recipient", "command", "again").is_none());
+        inner.put_back("recipient", "now");
+        let s = inner.find("recipient").unwrap();
+        assert!(!s.waiting);
+        assert_eq!(s.queue.iter().map(|q| q.line.as_str()).collect::<Vec<_>>(), ["line", "later", "command"]);
+        inner.reserve_within_turn("recipient", "line", "second").unwrap();
+        assert!(inner.accept_mail("recipient", "second", 12));
+        assert_eq!(inner.entry("line").unwrap().seen, Some(12));
     }
 
     #[tokio::test]
