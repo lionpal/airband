@@ -52,6 +52,7 @@ extension FeedView {
             }
             if let ask = model.view.asking { AskCard(ask: ask) }
             if let shut = model.view.noWayIn { NoWayIn(shut: shut) }
+            ForEach(model.view.unstarted.filter(\.card), id: \.computer) { UnstartedCard(shown: $0) }
             let traySends = !model.listening && (!typingOpen || (draft.isBlank && model.view.composer.pasted == nil))
             if !model.tray.isEmpty { Tray(sends: traySends) }
             // what he pasted, to go with what he says next; the tray's arrow sends both when both are there

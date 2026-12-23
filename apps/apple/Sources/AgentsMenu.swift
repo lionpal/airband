@@ -425,6 +425,24 @@ private struct AgentsList: View, Equatable {
                 row(dot: nil, title: "all agents", strong: true, on: model.room == nil && model.only == nil, inset: 0) {
                     model.look()
                 }
+                // a computer that restarted and has agents not started: the way to choose which to start,
+                // here too once he closed the card
+                ForEach(model.view.unstarted, id: \.computer) { shown in
+                    Button {
+                        let (radio, computer) = (model, shown.computer)
+                        closeList()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { radio.unstartedAsk = UnstartedAsk(computer: computer) }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "power").font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.soft)
+                            Text("\(shown.title) \u{00B7} \(shown.agents.count) not running").font(.system(size: 15, weight: .medium)).foregroundStyle(Palette.soft).lineLimit(1)
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundStyle(Palette.quiet)
+                        }
+                        .padding(.horizontal, 12).frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityIdentifier("unstarted-row")
+                }
             }
             .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 4)
             .background(Palette.ground.ignoresSafeArea(edges: .top))

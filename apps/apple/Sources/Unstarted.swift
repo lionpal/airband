@@ -1,0 +1,127 @@
+// The agents a computer runs that it has not started since it restarted: a card above where he types, a row in
+// the list of his agents, and the page both open, where he ticks the ones to start. A computer starts none by
+// itself; each also starts when he messages it.
+import SwiftUI
+
+/// Which computer's agents the page is open for.
+struct UnstartedAsk: Identifiable {
+    let id = UUID()
+    let computer: String
+}
+
+/// Above where he types: that a computer restarted, how many of its agents are not running, the way to choose
+/// which to start, and a way to close it.
+struct UnstartedCard: View {
+    @EnvironmentObject var model: RadioModel
+    let shown: DeskUnstarted
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(shown.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
+                Text(shown.line).font(.footnote).foregroundStyle(Palette.soft).lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Choose") { model.unstartedAsk = UnstartedAsk(computer: shown.computer) }
+                .font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.ground)
+                .padding(.horizontal, 14).frame(minHeight: 36).background(Palette.ink, in: Capsule())
+                .buttonStyle(.plain).accessibilityIdentifier("unstarted-choose")
+            Button { model.desk.closeUnstarted(computer: shown.computer); model.refresh() } label: {
+                RoundIcon("xmark", side: 32, glyph: 12, weight: .bold)
+            }
+            .buttonStyle(.plain).accessibilityLabel("Close")
+        }
+        .padding(.horizontal, 12).padding(.vertical, 9).frosted(RoundedRectangle(cornerRadius: 14)).padding(.horizontal, 8)
+        .accessibilityIdentifier("unstarted-card")
+    }
+}
+
+/// The page: each agent not started, the one that worked latest first, with its team, its tool and when it last
+/// worked. The ones that were at work when the computer restarted are ticked as it opens.
+struct UnstartedSheet: View {
+    @EnvironmentObject var model: RadioModel
+    @Environment(\.dismiss) private var dismiss
+    let computer: String
+    @State private var chosen = Set<String>()
+    @State private var opened = false
+
+    private var shown: DeskUnstarted? { model.view.unstarted.first { $0.computer == computer } }
+    private var agents: [DeskUnstartedAgent] { shown?.agents ?? [] }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(agents, id: \.id) { agent in
+                        Button { if !chosen.insert(agent.id).inserted { chosen.remove(agent.id) } } label: { row(agent) }
+                            .buttonStyle(.plain).listRowBackground(Palette.card)
+                            .accessibilityAddTraits(chosen.contains(agent.id) ? .isSelected : [])
+                    }
+                } header: {
+                    HStack {
+                        Button(chosen.count == agents.count ? "Select none" : "Select all") {
+                            chosen = chosen.count == agents.count ? [] : Set(agents.map(\.id))
+                        }
+                        .font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink).buttonStyle(.plain)
+                        Spacer()
+                    }
+                    .textCase(nil)
+                } footer: {
+                    Text("The ones you leave stay in your list with their chats. Each starts when you message it.")
+                }
+            }
+            .scrollContentBackground(.hidden).background(Palette.ground.ignoresSafeArea())
+            .safeAreaInset(edge: .bottom, spacing: 0) { go }
+            .navigationTitle(shown?.title ?? "Restarted")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(Palette.ground, for: .navigationBar)
+            #endif
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.foregroundStyle(Palette.soft) } }
+        }
+        .preferredColorScheme(.dark)
+        .presentationSizing(.page)
+        .onAppear {
+            if !opened {
+                opened = true
+                chosen = Set(agents.filter(\.working).map(\.id))
+            }
+        }
+    }
+
+    private func row(_ agent: DeskUnstartedAgent) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: chosen.contains(agent.id) ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 22)).foregroundStyle(chosen.contains(agent.id) ? Palette.ink : Palette.quiet)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(agent.name).font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.ink).lineLimit(1)
+                Text(detail(agent)).font(.footnote).foregroundStyle(Palette.soft).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 44).contentShape(Rectangle())
+    }
+
+    /// "ff photo · Antigravity · 3 hours ago", with "was working" when it was at work as the computer restarted.
+    private func detail(_ agent: DeskUnstartedAgent) -> String {
+        var parts = [agent.team, agent.tool].filter { !$0.isEmpty }
+        if let at = agent.activeAt {
+            parts.append(RelativeDateTimeFormatter().localizedString(for: Date(timeIntervalSince1970: Double(at) / 1000), relativeTo: Date()))
+        }
+        if agent.working { parts.append("was working") }
+        return parts.joined(separator: " \u{00B7} ")
+    }
+
+    private var go: some View {
+        Button {
+            model.startUnstarted(Array(chosen))
+            dismiss()
+        } label: {
+            Text(chosen.isEmpty ? "Start" : "Start \(chosen.count)").font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(Palette.goWords(!chosen.isEmpty)).frame(maxWidth: 520, minHeight: 56).frame(maxWidth: .infinity)
+                .background(Palette.goFill(!chosen.isEmpty), in: RoundedRectangle(cornerRadius: 18))
+        }
+        .buttonStyle(.plain).disabled(chosen.isEmpty).padding(.horizontal, 16).padding(.vertical, 10)
+        .background(Palette.ground).accessibilityIdentifier("unstarted-start")
+    }
+}

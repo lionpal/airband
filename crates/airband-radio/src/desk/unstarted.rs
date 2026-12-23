@@ -1,0 +1,47 @@
+//! The agents a computer runs that it has not started since it restarted: a computer starts none by itself,
+//! so he is shown which they are and chooses the ones to start. Each also starts when he messages it.
+use super::*;
+
+/// What is shown of them, for each computer that has any. A card he closed stays closed until its computer
+/// has none left.
+pub(super) fn view(state: &mut State, rooms: &[DeskRoom]) -> Vec<DeskUnstarted> {
+    let shown: Vec<DeskUnstarted> = state.computers.iter().filter_map(|c| {
+        let id = c.id();
+        let mut agents: Vec<DeskUnstartedAgent> = c.agents.iter().filter(|a| a.unstarted && !a.archived && !a.hidden).map(|a| {
+            let listed = rooms.iter().find_map(|r| r.members.iter().find(|m| m.id == a.id).map(|m| (r, m)));
+            DeskUnstartedAgent {
+                id: a.id.clone(),
+                name: listed.map(|(_, m)| if m.number.is_empty() { m.callsign.clone() } else { m.number.clone() }).unwrap_or_else(|| a.callsign.clone()),
+                team: listed.map(|(r, _)| r.name.clone()).unwrap_or_else(|| a.group.clone()),
+                badge: a.badge.clone(),
+                harness: a.harness.clone(),
+                tool: crate::services::tool_name(&a.harness).unwrap_or_default(),
+                active_at: a.active_at,
+                working: !a.waiting,
+            }
+        }).collect();
+        if agents.is_empty() {
+            return None;
+        }
+        agents.sort_by(|a, b| b.active_at.cmp(&a.active_at).then_with(|| a.name.cmp(&b.name)));
+        let n = agents.len();
+        Some(DeskUnstarted {
+            computer: id.to_string(),
+            title: format!("{} restarted", state.computer_name(&id)),
+            line: if n == 1 { "1 chat is not running. It starts when you message it.".into() } else { format!("{n} chats are not running. Each starts when you message it.") },
+            card: !state.unstarted_closed.contains(id.as_str()),
+            agents,
+        })
+    }).collect();
+    state.unstarted_closed.retain(|c| shown.iter().any(|u| u.computer == *c));
+    shown
+}
+
+#[uniffi::export]
+impl Desk {
+    /// He closed the card for a computer's agents not started. The list of agents still offers them.
+    pub fn close_unstarted(&self, computer: String) {
+        self.shared.state.lock().unwrap().unstarted_closed.insert(computer);
+        self.shared.host.changed();
+    }
+}

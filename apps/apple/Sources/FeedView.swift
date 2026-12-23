@@ -212,6 +212,7 @@ struct FeedView: View {
         .sheet(item: $model.contextAsked) { ask in ContextView(m: ask.m).environmentObject(model).windowButtons() }
         .sheet(item: $model.newAgentAsk) { ask in NewAgentSheet(room: ask.room, helper: ask.helper).joinSheet().environmentObject(model).windowButtons() }
         .sheet(item: $model.handoffAsk) { ask in HandoffSheet(agent: ask.agent).joinSheet().environmentObject(model).windowButtons() }
+        .sheet(item: $model.unstartedAsk) { ask in UnstartedSheet(computer: ask.computer).joinSheet().environmentObject(model).windowButtons() }
         .conversationSheet(model)
         #if os(macOS)
         // the menus' New Agent and Settings, while this window is in front (Mac/MacApp.swift)

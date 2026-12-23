@@ -274,6 +274,7 @@ pub(super) async fn reopen(app: &Arc<App>, kept: &Kept, fresh: bool) -> Result<(
         if s.agent.pid.is_some_and(|pid| !app.procs.alive_since(pid, s.observed_pid())) { s.agent.pid = None; }
         s.holder_pid = started.pid;
         s.holder_missing = false;
+        s.unstarted = false;
         s.settings_rev.next();
     }
     inner.tell();

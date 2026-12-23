@@ -115,6 +115,19 @@ extension RadioModel {
         Haptics.tap()
         tell("It did not restart.") { try self.desk.restartAgent(agent: id) }
     }
+    /// Start the agents he chose of those a computer has not started since it restarted, one after another, so
+    /// his computer is never asked to start them all at once.
+    func startUnstarted(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        Haptics.tap()
+        tell("Some did not start.") {
+            var failed: Error?
+            for id in ids {
+                do { try self.desk.restartAgent(agent: id) } catch { failed = error }
+            }
+            if let failed { throw failed }
+        }
+    }
     /// Open or close the list of his agents.
     /// It slides at once, in the frame of his tap: the screen is told here, and the core after (it works out the
     /// list's order, which comes a moment later).

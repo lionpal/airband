@@ -496,6 +496,7 @@ impl Desk {
             },
             quick,
             sending: sending(&state, &self.shared.senses.takes, room.as_deref(), agent.as_deref()),
+            unstarted: Vec::new(),
             no_way_in: agent.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)).filter(|a| !a.reaches).map(|a| DeskNoWayIn { agent: a.id.clone(), line: no_way_in(&a.callsign), take_over: a.take_over }),
             takes: takes_shown(&state, &self.shared.senses.takes),
             stations: state.computers.iter().map(|s| state.shown(s)).collect(),
@@ -524,6 +525,8 @@ impl Desk {
         if keep.is_some() {
             state.listed_as = keep;
         }
+        let mut view = view;
+        view.unstarted = super::unstarted::view(&mut state, &view.rooms);
         view
     }
 }

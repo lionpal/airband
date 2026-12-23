@@ -154,6 +154,7 @@ final class Screen: Observable, @unchecked Sendable {
         part("cannotReach", \.cannotReach),
         part("update", \.update),
         part("noWayIn", \.noWayIn),
+        part("unstarted", \.unstarted),
         part("composer", \.composer),
         part("micReadying", \.micReadying),
         part("micOpens", \.micOpens),

@@ -52,6 +52,9 @@ pub(in crate::tower) async fn carry_on(app: &Arc<App>) {
         // Its holder has gone, with the computer's restart or a crash. Nothing is started for it here: it is kept
         // with its chat, and started when it is next spoken to (`tell`), so a restart never starts every agent he
         // has at once.
+        if let Some(s) = app.change().session(&k.id).filter(|s| s.agent.deliver == Some(Deliver::Held)) {
+            s.unstarted = true;
+        }
     }
     end_copies(app).await;
 }

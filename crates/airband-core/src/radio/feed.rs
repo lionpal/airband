@@ -626,6 +626,12 @@ pub struct RosterEntry {
     /// within `airband.radio/9`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub builder_for: Option<String>,
+    /// The tower runs it and has not started it since the tower itself started: its process ended with the
+    /// computer's restart, or by itself. It is kept with its chat, and started when it is next spoken to or when
+    /// he asks (`POST restart`). Added within `airband.radio/9`; a tower from before it starts every such agent
+    /// as it starts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unstarted: bool,
 }
 
 fn is_zero(n: &u64) -> bool {

@@ -1791,6 +1791,27 @@ mod tests {
         drop(std::fs::remove_file(&at));
     }
 
+    /// What he asked for: after his computer restarted the tower started every chat it ran, dozens at once.
+    #[tokio::test]
+    async fn an_agent_whose_holder_is_gone_when_the_tower_starts_is_kept_and_not_started() {
+        let held = serde_json::json!({ "by": "lines", "fresh": [], "resume": [], "line": "{text}" });
+        let app = crate::tower::http::tests::app_with("left-unstarted", serde_json::json!({ "launchers": { "l": { "harness": "tool-one", "argv": ["true"], "held": held } } }));
+        let id = new_id();
+        // a folder that is there: one whose folder has gone is never carried on
+        let folder = std::env::temp_dir().to_string_lossy().into_owned();
+        {
+            let mut inner = app.change();
+            inner.check_in(&airband_core::agent::Agent { cwd: Some(folder.clone()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with(&id, "tool-one") }).unwrap();
+            inner.held.push(Kept { id: id.to_string(), cwd: folder.clone(), launcher: "l".into(), session: Some(id.to_string()), ..Kept::default() });
+        }
+        carry_on(&app).await;
+        let inner = app.read();
+        assert!(inner.kept_held(&id).is_some(), "kept, with its chat");
+        assert!(inner.find(&id).unwrap().unstarted && inner.find(&id).unwrap().holder_pid.is_none(), "and nothing was started for it");
+        let said = inner.roster_entries(&Holding::of(&app.cfg()));
+        assert!(said.iter().any(|r| r.id.as_str() == id && r.unstarted), "a radio is told it is not started");
+    }
+
     #[test]
     fn a_folder_no_team_could_hold_is_never_one_an_agent_is_started_or_taken_over_in() {
         let inner = Inner::default();

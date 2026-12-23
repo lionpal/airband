@@ -304,6 +304,9 @@ pub struct DeskView {
     /// He is looking at an agent his words cannot reach: said where he types, before he does. What he sends it
     /// anyway is kept in the chat as not delivered.
     pub no_way_in: Option<DeskNoWayIn>,
+    /// For each computer that restarted and has agents it runs still not started: which they are, to choose
+    /// the ones to start. Empty when every computer's agents are running.
+    pub unstarted: Vec<DeskUnstarted>,
     /// Where his next words go, and what the place he types and talks says of it.
     pub composer: DeskComposer,
     /// The listening model he chose is getting ready, and how far it has got: the ring around the microphone
@@ -470,6 +473,36 @@ impl Update {
             Update::Computer => format!("Update airband on {computer}."),
         }
     }
+}
+/// The agents one computer runs that it has not started since it restarted.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskUnstarted {
+    /// The computer, by its [`DeskComputer::id`].
+    pub computer: String,
+    /// "MacBook restarted".
+    pub title: String,
+    /// "12 chats are not running. Each starts when you message it."
+    pub line: String,
+    /// Show the card in the chat. False once he closed it: the list of agents still offers the same choice.
+    pub card: bool,
+    /// The agents, the one that worked latest first.
+    pub agents: Vec<DeskUnstartedAgent>,
+}
+/// One agent a computer has not started since it restarted.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskUnstartedAgent {
+    pub id: String,
+    /// Its name within its team, and its team's name.
+    pub name: String,
+    pub team: String,
+    pub badge: String,
+    /// The coding tool it is: its id, and what it is called.
+    pub harness: String,
+    pub tool: String,
+    /// When its computer last saw it working, in milliseconds since 1970, when that is known.
+    pub active_at: Option<u64>,
+    /// It was in the middle of work when its computer restarted: chosen to start unless he says otherwise.
+    pub working: bool,
 }
 /// An agent his words cannot reach, as the place he types says so.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
