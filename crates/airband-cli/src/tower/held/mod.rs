@@ -1804,12 +1804,21 @@ mod tests {
             inner.check_in(&airband_core::agent::Agent { cwd: Some(folder.clone()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with(&id, "tool-one") }).unwrap();
             inner.held.push(Kept { id: id.to_string(), cwd: folder.clone(), launcher: "l".into(), session: Some(id.to_string()), ..Kept::default() });
         }
+        // it was in the middle of a turn, and he had asked it to stop: the case that left it stuck, since every
+        // word he sent waited for the end of a turn its process was no longer there to end
+        {
+            let mut inner = app.change();
+            let s = inner.session(&id).unwrap();
+            (s.waiting, s.interrupting) = (false, true);
+        }
         carry_on(&app).await;
         let inner = app.read();
         assert!(inner.kept_held(&id).is_some(), "kept, with its chat");
-        assert!(inner.find(&id).unwrap().unstarted && inner.find(&id).unwrap().holder_pid.is_none(), "and nothing was started for it");
+        let s = inner.find(&id).unwrap();
+        assert!(s.unstarted && s.holder_pid.is_none(), "and nothing was started for it");
+        assert!(s.waiting && !s.interrupting, "the turn its process left is over, so his words reach it");
         let said = inner.roster_entries(&Holding::of(&app.cfg()));
-        assert!(said.iter().any(|r| r.id.as_str() == id && r.unstarted), "a radio is told it is not started");
+        assert!(said.iter().any(|r| r.id.as_str() == id && r.unstarted && r.was_working), "a radio is told it is not started, and that it was working");
     }
 
     #[test]

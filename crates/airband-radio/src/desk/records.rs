@@ -481,7 +481,7 @@ pub struct DeskUnstarted {
     pub computer: String,
     /// "MacBook restarted".
     pub title: String,
-    /// "12 chats are not running. Each starts when you message it."
+    /// "12 chats are not running. 3 were working.", or that each starts when he messages it when none was.
     pub line: String,
     /// Show the card in the chat. False once he closed it: the list of agents still offers the same choice.
     pub card: bool,

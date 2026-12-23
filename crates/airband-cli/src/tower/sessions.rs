@@ -20,6 +20,10 @@ pub(super) struct Session {
     /// next spoken to, or when he asks. Found again each time the tower starts.
     #[serde(skip)]
     pub(super) unstarted: bool,
+    /// It was in the middle of a turn when its process ended, as the tower found when it started: that turn
+    /// was ended then. Kept, so a tower started again before he chose still says which they were.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) cut_short: bool,
     /// Available before the native tool's first check-in. It may be a different process.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) holder_pid: Option<u32>,
@@ -202,7 +206,7 @@ impl Session {
     /// One just met: nothing heard, nothing queued, nothing known of what it is doing.
     pub(super) fn new(agent: Agent, callsign: Callsign, team: TeamId) -> Session {
         let numbered_at = callsign.numbered().then(now_ms);
-        Session { numbered_at, native_seen: agent.pid.map(|_| now_ms()), agent, callsign, team, waiting: false, interrupting: false, holder_missing: false, unstarted: false, holder_pid: None, scheduled_recovery: false, scheduled: None, turn_ends: 0, can_interrupt: false, recorded: None, last_heard: None, pictures: Vec::new(), sending: Default::default(), subagents: 0, doing: None, commentary: None, model: None, effort: None, moved: None, reports: 0, told_upto: 0, queue: Vec::new(), listed: false, hooked: false, turn: None, tool_commands: None, tool_commands_rev: Count::default(), tasks: Vec::new(), helpers: 0, active_at: 0, helper_at: 0, calling: false, settings_rev: Count::default(), archived: false, at_keyboard: None, handed_at: 0, look_at_screen: 0 }
+        Session { numbered_at, native_seen: agent.pid.map(|_| now_ms()), agent, callsign, team, waiting: false, interrupting: false, holder_missing: false, unstarted: false, cut_short: false, holder_pid: None, scheduled_recovery: false, scheduled: None, turn_ends: 0, can_interrupt: false, recorded: None, last_heard: None, pictures: Vec::new(), sending: Default::default(), subagents: 0, doing: None, commentary: None, model: None, effort: None, moved: None, reports: 0, told_upto: 0, queue: Vec::new(), listed: false, hooked: false, turn: None, tool_commands: None, tool_commands_rev: Count::default(), tasks: Vec::new(), helpers: 0, active_at: 0, helper_at: 0, calling: false, settings_rev: Count::default(), archived: false, at_keyboard: None, handed_at: 0, look_at_screen: 0 }
     }
     /// It is in the room he was looking at, or he was in none.
     pub(super) fn in_room(&self, room: Option<&str>) -> bool {

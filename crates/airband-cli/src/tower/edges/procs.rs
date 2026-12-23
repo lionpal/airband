@@ -11,6 +11,8 @@ pub(in crate::tower) trait Procs: Sync {
     fn alive(&self, pid: u32) -> bool;
     /// Whether the process observed at this time can still own that PID.
     fn alive_since(&self, pid: u32, _observed_ms: u64) -> bool { self.alive(pid) }
+    /// When the process with this id started, in milliseconds since 1970, when the system says.
+    fn started_ms(&self, _pid: u32) -> Option<u64> { None }
     /// Ask it to end, so it can finish what it must and pass the word on to its own.
     fn terminate(&self, pid: u32);
     /// Start a program in a session of its own, with nothing to read or write: whatever stops the tower and its
@@ -99,6 +101,9 @@ fn a_recycled_pid_cannot_prove_a_chat_is_alive() {
 }
 
 impl Procs for SystemProcs {
+    fn started_ms(&self, pid: u32) -> Option<u64> {
+        crate::platform::started(pid).map(|secs| secs * 1000)
+    }
     #[cfg(windows)]
     fn alive_since(&self, pid: u32, observed_ms: u64) -> bool {
         self.alive(pid) && (observed_ms == 0 || could_be_same_process(observed_ms, crate::win::started(pid)))

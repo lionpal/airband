@@ -275,6 +275,7 @@ pub(super) async fn reopen(app: &Arc<App>, kept: &Kept, fresh: bool) -> Result<(
         s.holder_pid = started.pid;
         s.holder_missing = false;
         s.unstarted = false;
+        s.cut_short = false;
         s.settings_rev.next();
     }
     inner.tell();

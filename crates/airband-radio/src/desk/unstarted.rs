@@ -17,7 +17,7 @@ pub(super) fn view(state: &mut State, rooms: &[DeskRoom]) -> Vec<DeskUnstarted> 
                 harness: a.harness.clone(),
                 tool: crate::services::tool_name(&a.harness).unwrap_or_default(),
                 active_at: a.active_at,
-                working: !a.waiting,
+                working: a.was_working,
             }
         }).collect();
         if agents.is_empty() {
@@ -28,7 +28,13 @@ pub(super) fn view(state: &mut State, rooms: &[DeskRoom]) -> Vec<DeskUnstarted> 
         Some(DeskUnstarted {
             computer: id.to_string(),
             title: format!("{} restarted", state.computer_name(&id)),
-            line: if n == 1 { "1 chat is not running. It starts when you message it.".into() } else { format!("{n} chats are not running. Each starts when you message it.") },
+            line: match (n, agents.iter().filter(|a| a.working).count()) {
+                (1, 0) => "1 chat is not running. It starts when you message it.".into(),
+                (1, _) => "1 chat is not running. It was working.".into(),
+                (_, 0) => format!("{n} chats are not running. Each starts when you message it."),
+                (_, 1) => format!("{n} chats are not running. 1 was working."),
+                (_, w) => format!("{n} chats are not running. {w} were working."),
+            },
             card: !state.unstarted_closed.contains(id.as_str()),
             agents,
         })

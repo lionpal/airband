@@ -632,6 +632,10 @@ pub struct RosterEntry {
     /// as it starts.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unstarted: bool,
+    /// With `unstarted`: it was in the middle of a turn when its process ended. That turn is over; a radio
+    /// offers it first among the ones to start. Added within `airband.radio/9`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub was_working: bool,
 }
 
 fn is_zero(n: &u64) -> bool {

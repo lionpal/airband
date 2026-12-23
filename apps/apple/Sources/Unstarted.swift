@@ -44,30 +44,71 @@ struct UnstartedSheet: View {
     let computer: String
     @State private var chosen = Set<String>()
     @State private var opened = false
+    /// The idle ones are folded away until he opens them.
+    @State private var idleOpen = false
 
     private var shown: DeskUnstarted? { model.view.unstarted.first { $0.computer == computer } }
     private var agents: [DeskUnstartedAgent] { shown?.agents ?? [] }
+    private var working: [DeskUnstartedAgent] { agents.filter(\.working) }
+    private var idle: [DeskUnstartedAgent] { agents.filter { !$0.working } }
+
+    private func pick(_ agent: DeskUnstartedAgent) -> some View {
+        Button { if !chosen.insert(agent.id).inserted { chosen.remove(agent.id) } } label: { row(agent) }
+            .buttonStyle(.plain).listRowBackground(Palette.card)
+            .accessibilityAddTraits(chosen.contains(agent.id) ? .isSelected : [])
+    }
+
+    /// A section's name, with the way to tick all of it or none.
+    private func heading(_ name: String, _ these: [DeskUnstartedAgent]) -> some View {
+        let all = these.allSatisfy { chosen.contains($0.id) }
+        return HStack {
+            Text("\(name) \u{00B7} \(these.count)").font(.footnote.weight(.semibold)).foregroundStyle(Palette.soft)
+            Spacer()
+            Button(all ? "Select none" : "Select all") {
+                if all { chosen.subtract(these.map(\.id)) } else { chosen.formUnion(these.map(\.id)) }
+            }
+            .font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink).buttonStyle(.plain)
+        }
+        .textCase(nil)
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    ForEach(agents, id: \.id) { agent in
-                        Button { if !chosen.insert(agent.id).inserted { chosen.remove(agent.id) } } label: { row(agent) }
-                            .buttonStyle(.plain).listRowBackground(Palette.card)
-                            .accessibilityAddTraits(chosen.contains(agent.id) ? .isSelected : [])
+                // the ones that were at work when the computer restarted, then the idle ones, folded away: there
+                // can be dozens of those
+                if !working.isEmpty {
+                    Section {
+                        ForEach(working, id: \.id) { pick($0) }
+                    } header: {
+                        heading("Were working", working)
                     }
-                } header: {
-                    HStack {
-                        Button(chosen.count == agents.count ? "Select none" : "Select all") {
-                            chosen = chosen.count == agents.count ? [] : Set(agents.map(\.id))
+                }
+                if !idle.isEmpty {
+                    Section {
+                        if idleOpen || working.isEmpty {
+                            ForEach(idle, id: \.id) { pick($0) }
                         }
-                        .font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink).buttonStyle(.plain)
-                        Spacer()
+                    } header: {
+                        HStack {
+                            if working.isEmpty {
+                                heading("Idle", idle)
+                            } else {
+                                Button { withAnimation { idleOpen.toggle() } } label: {
+                                    HStack(spacing: 6) {
+                                        Text("Idle \u{00B7} \(idle.count)").font(.footnote.weight(.semibold)).foregroundStyle(Palette.soft)
+                                        Image(systemName: idleOpen ? "chevron.down" : "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.quiet)
+                                        Spacer()
+                                    }
+                                    .frame(minHeight: 32).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain).accessibilityIdentifier("unstarted-idle")
+                            }
+                        }
+                        .textCase(nil)
+                    } footer: {
+                        Text("The ones you leave stay in your list with their chats. Each starts when you message it.")
                     }
-                    .textCase(nil)
-                } footer: {
-                    Text("The ones you leave stay in your list with their chats. Each starts when you message it.")
                 }
             }
             .scrollContentBackground(.hidden).background(Palette.ground.ignoresSafeArea())
@@ -102,13 +143,12 @@ struct UnstartedSheet: View {
         .frame(minHeight: 44).contentShape(Rectangle())
     }
 
-    /// "ff photo · Antigravity · 3 hours ago", with "was working" when it was at work as the computer restarted.
+    /// "ff photo · Antigravity · 3 hours ago".
     private func detail(_ agent: DeskUnstartedAgent) -> String {
         var parts = [agent.team, agent.tool].filter { !$0.isEmpty }
         if let at = agent.activeAt {
             parts.append(RelativeDateTimeFormatter().localizedString(for: Date(timeIntervalSince1970: Double(at) / 1000), relativeTo: Date()))
         }
-        if agent.working { parts.append("was working") }
         return parts.joined(separator: " \u{00B7} ")
     }
 

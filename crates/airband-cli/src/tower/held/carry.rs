@@ -47,16 +47,61 @@ pub(in crate::tower) async fn carry_on(app: &Arc<App>) {
                 && s.agent.deliver == Some(Deliver::Held) {
                 s.holder_pid = Some(pid);
             }
+            // A tower before 0.9.127 started every agent again after the computer restarted and left the ones
+            // that had been at work marked as still in that turn. A holder started after its agent was last
+            // heard at work cannot be running that turn: it is ended, so his words reach the agent again.
+            let heard = app.read().find(&k.id).filter(|s| !s.waiting && s.agent.deliver == Some(Deliver::Held)).map(|s| s.active_at.max(s.helper_at));
+            if let (Some(heard), Some(pid)) = (heard, pid)
+                && app.procs.started_ms(pid).is_some_and(|started| started > heard + 2_000)
+                && turn_cut_short(app, &k.id)
+            {
+                log(format!("{}: its holder started after it last worked, so the turn it was left in is over", short_id(&k.id)));
+            }
             continue;
         }
         // Its holder has gone, with the computer's restart or a crash. Nothing is started for it here: it is kept
         // with its chat, and started when it is next spoken to (`tell`), so a restart never starts every agent he
         // has at once.
+        // Only when nothing is left of it: a holder that is slow to answer is still there.
+        if !edges::holder::absent(&k.id).await {
+            continue;
+        }
+        let cut_short = turn_cut_short(app, &k.id);
         if let Some(s) = app.change().session(&k.id).filter(|s| s.agent.deliver == Some(Deliver::Held)) {
             s.unstarted = true;
+            s.cut_short |= cut_short;
         }
     }
     end_copies(app).await;
+}
+
+/// The process that ran a held agent's turn is gone, or was replaced: the turn is over, what it asked him is
+/// closed, and a stop he asked for has nothing left to stop. Whether it was in a turn. Without this it stays
+/// marked as at work for good, and everything he sends it waits behind a turn that never ends.
+fn turn_cut_short(app: &Arc<App>, id: &str) -> bool {
+    let interrupted = {
+        let mut inner = app.change();
+        if !inner.find(id).is_some_and(|s| s.agent.deliver == Some(Deliver::Held)) {
+            return false;
+        }
+        inner.close_permits_of(id);
+        inner.drop_asks(id, Dropped::AgentGone);
+        inner.session(id).and_then(|s| {
+            s.at_keyboard = None;
+            s.interrupting = false;
+            (!s.waiting).then(|| s.agent.clone())
+        })
+    };
+    let Some(agent) = interrupted else { return false };
+    let event = Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted), failure: None, resets: None };
+    if intake::take(app, AgentEvent::new(agent, event)).is_err() {
+        log(format!("{}: the turn its process left could not be closed", short_id(id)));
+    }
+    schedules::session_ended(app, id);
+    if let Some(s) = app.change().session(id) {
+        s.waiting = true;
+    }
+    true
 }
 
 /// The held agents worth carrying on: the ones whose folder is still there. One whose folder has gone could
