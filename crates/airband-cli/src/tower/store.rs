@@ -153,15 +153,17 @@ static CREATE_MESSAGES: std::sync::LazyLock<String> = std::sync::LazyLock::new(|
 
 /// The newest messages first, every column by its name.
 /// The newest `?1` messages, and with them the newest `?2` of each agent (what it said, and what he said to it),
-/// newest first: what [`airband_core::radio::rules::keep_chat`] keeps of the whole table.
+/// plus his queued lines, newest first. A queued line can still be withdrawn or receive its receipt.
 static SELECT_MESSAGES: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     format!(
         "with own as (select seq, agent as a from messages where agent is not null \
          union all select m.seq, j.value from messages m, json_each(m.to_agents) j where json_valid(m.to_agents)), \
          ranked as (select seq, row_number() over (partition by a order by seq desc) as n from own) \
          select {} from messages where seq in (select seq from messages order by seq desc limit ?1) \
-         or seq in (select seq from ranked where n <= ?2) order by seq desc",
-        MESSAGE_COLUMNS.map(|(name, ..)| name).join(", ")
+         or seq in (select seq from ranked where n <= ?2) or ({own} = 1 and waiting = 'queued') order by seq desc",
+        MESSAGE_COLUMNS.map(|(name, ..)| name).join(", "),
+        // the column that says the user wrote the line, by its name alone
+        own = "his"
     )
 });
 
@@ -631,9 +633,18 @@ impl Store {
         }
         let events_before = (now_ms() / 1000).saturating_sub(airband_core::engine::EVENTS_KEPT_SECS) as i64;
         Self::warn("dropping old events", db.execute("delete from bus where at < ?1", params![events_before]));
-        // The chat is the only copy of a waiting peer message's body.
+        // The chat is the only copy of a waiting peer message's body. A queued phone line keeps
+        // its words separately but needs the chat row for status and cancellation. Protect only
+        // IDs still held by a session, parked for restart, or waiting for the tool's receipt.
         Self::warn("dropping old messages", db.execute(&format!("delete from messages where seq <= (select max(seq) from messages) - {MESSAGES_KEPT}
-            and id not in (select json_extract(p.value, '$.line') from state s, json_each(s.value, '$.waiting') p
+            and id not in (
+                select json_extract(q.value, '$[0]') from state s, json_each(s.value) a, json_each(a.value, '$.queue') q
+                where s.key = 'sessions' and json_valid(s.value) and q.type = 'array' and json_type(q.value, '$[0]') = 'text'
+                union select json_extract(q.value, '$[0]') from state s, json_each(s.value, '$.parked') a, json_each(a.value) q
+                where s.key = 'queued_mail' and json_valid(s.value) and q.type = 'array' and json_type(q.value, '$[0]') = 'text'
+                union select json_extract(q.value, '$[0]') from state s, json_each(s.value, '$.sending') a, json_each(a.value, '$.lines') q
+                where s.key = 'queued_mail' and json_valid(s.value) and q.type = 'array' and json_type(q.value, '$[0]') = 'text'
+                union select json_extract(p.value, '$.line') from state s, json_each(s.value, '$.waiting') p
                 where s.key = 'peer_tasks' and json_valid(s.value) and json_extract(p.value, '$.line') is not null
                 union select json_extract(p.value, '$.line') from state s, json_each(s.value, '$.awaiting') p
                 where s.key = 'peer_tasks' and json_valid(s.value) and json_extract(p.value, '$.line') is not null)"), []));
@@ -966,6 +977,26 @@ mod tests {
     #[test]
     fn a_message_writes_each_of_its_columns_by_name() {
         assert_eq!(message_values(&Entry::default()).map(|(name, _)| name), MESSAGE_COLUMNS.map(|(name, ..)| name));
+    }
+
+    #[test]
+    fn old_phone_lines_survive_only_while_their_queues_do() {
+        let (s, path) = store("queued-phone");
+        let mut lines: Vec<_> = (1..=4).map(|seq| Entry {
+            seq, id: format!("q{seq}"), his: true, held: Some(Held::Queued), ..Entry::default()
+        }).collect();
+        lines.push(Entry { seq: 10000, id: "new".into(), ..Entry::default() });
+        s.put_messages(&lines);
+        s.hold().execute(KEEP_UNDER, params!["sessions", r#"[{"queue":[["q1","one"]]}]"#]).unwrap();
+        s.hold().execute(KEEP_UNDER, params!["queued_mail", r#"{"parked":{"a":[["q2","two"]]},"sending":{"b":{"lines":[["q3","three"]]}}}"#]).unwrap();
+        s.prune();
+        let loaded = || Store::messages(&s.hold(), 1).into_iter().map(|e| e.seq).collect::<Vec<_>>();
+        assert_eq!(loaded(), [1, 2, 3, 10000]);
+        s.hold().execute("delete from state where key in ('sessions','queued_mail')", []).unwrap();
+        s.prune();
+        assert_eq!(loaded(), [10000]);
+        drop(s);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

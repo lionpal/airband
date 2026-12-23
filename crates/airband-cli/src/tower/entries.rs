@@ -390,7 +390,14 @@ impl Inner {
     /// ([`airband_core::radio::rules::keep_chat`]): a chat he opens has its last words in it however much the
     /// others said since.
     pub(super) fn trim_log(&mut self) {
-        airband_core::radio::rules::keep_chat(&mut self.log, LOG_KEEP, airband_core::radio::rules::EACH_KEEPS, Entry::agents);
+        airband_core::radio::rules::keep_chat(&mut self.log, LOG_KEEP, airband_core::radio::rules::EACH_KEEPS, |e| {
+            let mut ids = e.agents();
+            // As on the phone, each queued line stays until it can no longer be withdrawn.
+            if e.his && e.held == Some(Held::Queued) {
+                ids.push(format!("queued:{}", e.id));
+            }
+            ids
+        });
     }
     /// A logged line changed: every radio should see it again, and it should be written.
     pub(super) fn touch(&mut self, id: &str) {
@@ -634,6 +641,19 @@ impl Inner {
 #[cfg(test)]
 mod typed_tests {
     use super::typed_line_id;
+
+    #[test]
+    fn a_queued_line_stays_in_a_busy_chat_until_it_is_taken_back() {
+        use super::{Entry, Held, Inner, LOG_KEEP};
+        let mut inner = Inner::default();
+        inner.log.push(Entry { id: "queued".into(), his: true, held: Some(Held::Queued), ..Entry::default() });
+        inner.log.extend((0..LOG_KEEP).map(|i| Entry { id: i.to_string(), ..Entry::default() }));
+        inner.trim_log();
+        assert_eq!(inner.log.len(), LOG_KEEP + 1);
+        inner.log[0].held = Some(Held::Cancelled);
+        inner.trim_log();
+        assert_eq!(inner.log.len(), LOG_KEEP);
+    }
 
     #[test]
     fn two_things_the_harness_tells_apart_are_never_one_line() {

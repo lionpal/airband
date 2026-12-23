@@ -25,10 +25,12 @@ pub(crate) const HISTORY_KEEP: usize = 300;
 /// much the others said since.
 ///
 /// `spared` are the lines fetched around a message he found by searching ([`crate::Radio::around`]), by id: they
-/// stay as well, however old, while that message is the one he opened. Each counts as a chat of its own here.
+/// stay as well, however old, while that message is the one he opened. Each counts as a chat of its own here,
+/// as does each of his queued messages while he can still take it back.
 pub(crate) fn trim(history: &mut Vec<airband_core::radio::Message>, spared: &std::collections::HashSet<String>) {
     airband_core::radio::rules::keep_chat(history, HISTORY_KEEP, airband_core::radio::rules::EACH_KEEPS, |m| {
-        let found = spared.contains(m.id.as_str()).then(|| format!("found:{}", m.id));
+        let keep = spared.contains(m.id.as_str()) || (m.his && m.delivery == airband_core::radio::Delivery::Queued);
+        let found = keep.then(|| format!("found:{}", m.id));
         m.agent.iter().map(|a| a.as_str().to_string()).chain(m.to_agents.iter().cloned()).chain(found).collect::<Vec<String>>()
     });
 }
@@ -359,6 +361,16 @@ mod tests {
         let kept: Vec<u64> = history.iter().map(|m| m.seq).collect();
         assert_eq!(&kept[..4], [1, 2, 3, 101], "the quiet agent's lines, then the newest of everyone");
         assert_eq!(kept.len(), 3 + HISTORY_KEEP);
+
+        let mut queued = line(0, None, &["busy"]);
+        queued.his = true;
+        queued.delivery = airband_core::radio::Delivery::Queued;
+        history.insert(0, queued);
+        trim(&mut history, &Default::default());
+        assert_eq!(history[0].seq, 0);
+        history[0].delivery = airband_core::radio::Delivery::Cancelled;
+        trim(&mut history, &Default::default());
+        assert_eq!(history[0].seq, 1);
     }
 
     #[test]

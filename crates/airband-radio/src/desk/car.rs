@@ -460,7 +460,10 @@ fn voice(view: &DeskView) -> CarVoice {
         .map(|(r, m)| CarFace { agent: m.id.clone(), callsign: m.callsign.clone(), badge: m.badge.clone(), colour: r.colour, working: m.state == AgentState::Working })
         .collect();
     faces.sort_by_key(|f| !f.working);
-    let busy = if view.working.is_empty() { String::new() } else { format!("{}\u{2026}", summary(&view.working)) };
+    // as the foot of the chat counts them; a view that lists nobody at work is said by its members' states
+    let named: Vec<String> = faces.iter().filter(|f| f.working).map(|f| f.callsign.clone()).collect();
+    let said = if view.working.is_empty() { working_words(named, 0) } else { summary(&view.working) };
+    let busy = if said.is_empty() { String::new() } else { format!("{said}\u{2026}") };
     faces.truncate(CAR_FACES);
     let with = member.map(|m| m.callsign.clone());
     let button = |action, title: &str, symbol: &str| CarVoiceButton { action, title: title.into(), symbol: symbol.into() };
