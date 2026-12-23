@@ -2,8 +2,8 @@
 use super::*;
 use airband_core::radio::{TakeOverFailed, TakingOver};
 
-/// The tower has started: carry on every agent it was holding, so each is there to be spoken to. One whose
-/// session cannot be carried on is let go.
+/// The tower has started: find the holder of every agent it was holding. One whose holder still runs is there to
+/// be spoken to; one whose holder has gone is kept and started when it is next spoken to.
 pub(in crate::tower) async fn carry_on(app: &Arc<App>) {
     // only the ones still on the radio, or whose holder still runs: one that signed off and whose holder has
     // gone is finished, and nothing of it is kept
@@ -49,14 +49,9 @@ pub(in crate::tower) async fn carry_on(app: &Arc<App>) {
             }
             continue;
         }
-        if app.read().find(&k.id).is_some_and(|s| s.scheduled_recovery || s.scheduled.is_some()) { continue; }
-        if !can_reopen(app, &k).await {
-            log(format!("{}: unable to confirm a safe restart, keeping the saved chat", short_id(&k.id)));
-            continue;
-        }
-        if let Err(e) = revive(app, &k).await {
-            log(format!("could not carry on held agent {}: {e}", short_id(&k.id)));
-        }
+        // Its holder has gone, with the computer's restart or a crash. Nothing is started for it here: it is kept
+        // with its chat, and started when it is next spoken to (`tell`), so a restart never starts every agent he
+        // has at once.
     }
     end_copies(app).await;
 }
