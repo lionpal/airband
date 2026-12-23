@@ -7,7 +7,7 @@
 <p align="center"><a href="https://airband.dev">airband.dev</a> · <a href="https://airband.dev/guide">Guide</a> · <a href="https://airband.dev/setup">Setup</a> · <a href="https://apps.apple.com/app/id6836560813">App Store</a> · <a href="https://wa.me/12245320039">Message Charles on WhatsApp</a></p>
 
 <p align="center">
-  <img src="docs/assets/app.gif" width="360" alt="The feed: agents with short names report one line each, two questions come in with their answers as buttons and one gets answered, and a row of tiles at the bottom shows which agents are working">
+  <img src="docs/assets/app.gif" width="360" alt="The app: he tells a coordinator by voice to start two agents, one on his Mac and one on his PC; they message each other as they work, the coordinator asks one question with its answers as buttons, and he answers it with a tap and the next one by voice">
 </p>
 
 Coding agents work for a while and then stop: with a question, a permission prompt, or a report. Until you look
