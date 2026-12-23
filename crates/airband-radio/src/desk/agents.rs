@@ -277,13 +277,15 @@ impl Desk {
         }
     }
     /// Send now stops a turn only for a message still waiting for that agent. The feed can arrive
-    /// before or after the reply. Wait off the UI thread for both, bounded in case the feed went away.
+    /// before or after the reply. Wait off the UI thread for both, bounded in case the feed went away: a
+    /// message still waiting then is not one that failed, and he is told the stop was taken.
     pub fn send_queued_now(&self, agent: String, message_id: String) -> Result<(), RadioError> {
         let radio = {
             let state = self.shared.state.lock().unwrap();
             let Some(c) = state.queued_for(&agent, &message_id) else { return Ok(()) };
+            // said, not passed over in silence: the button did nothing and he could not tell why
             if !c.agents.iter().any(|a| a.id == agent && a.stops == Some(true)) {
-                return Ok(());
+                return Err(crate::choices::told("This agent can't be stopped in the middle of a turn. Your message goes when it finishes."));
             }
             c.radio.clone()
         };
@@ -293,7 +295,8 @@ impl Desk {
         });
         if state.queued_for(&agent, &message_id).is_some() {
             result?;
-            return Err(crate::choices::told("This message is still showing as queued."));
+            // its computer took the stop: a busy one can be slow to end the turn, and nothing is to be sent again
+            return Err(crate::choices::told("The stop was sent. Your message goes as soon as the agent stops. No need to send it again."));
         }
         Ok(())
     }
