@@ -1047,10 +1047,16 @@ extension FeedView {
             var now = Transaction()
             now.disablesAnimations = true
             withTransaction(now) {
-                // A notification may have redirected the desk while updates were held.
-                resetPull()
-                if chosen == from { model.look() }
+                // A notification may have redirected the desk while updates were held: the pull is over at once.
+                guard chosen == from else { return resetPull() }
+                // The chat stays closed up and unseen until the core has said he is at everyone's (`chosen`
+                // changing ends the pull): shown again in between, it and its chips were seen for a moment
+                // over the page he had gone back to.
+                model.holdForPull(false)
+                model.look()
             }
+            // the core never said so: the pull is over all the same
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { if back.returnID == ticket { resetPull() } }
         }
         withAnimation(motion, completionCriteria: .removed) {
             back.beginReturn(ticket, width: chatWidth)
