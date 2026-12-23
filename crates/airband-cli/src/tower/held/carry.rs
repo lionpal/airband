@@ -67,7 +67,8 @@ pub(in crate::tower) async fn carry_on(app: &Arc<App>) {
             // heard at work cannot be running that turn: it is ended, so his words reach the agent again.
             let heard = app.read().find(&k.id).filter(|s| !s.waiting && s.agent.deliver == Some(Deliver::Held)).map(|s| s.active_at.max(s.helper_at));
             if let (Some(heard), Some(pid)) = (heard, pid)
-                && app.procs.started_ms(pid).is_some_and(|started| started > heard + 2_000)
+                && let Some(started) = app.procs.started_ms(pid)
+                && (started > heard.saturating_add(2_000) || old_startup_write(app, &k.id, pid, started, heard).await)
                 && turn_cut_short(app, &k.id)
             {
                 log(format!("{}: its holder started after it last worked, so the turn it was left in is over", short_id(&k.id)));
@@ -92,6 +93,33 @@ pub(in crate::tower) async fn carry_on(app: &Arc<App>) {
     }
     say_cut_short(app, &cut);
     end_copies(app).await;
+}
+
+/// The old activity time can be the tool's bookkeeping just after a restart.
+/// Only correct that exact write on a quiet chat. Keep the delivery lock and
+/// recheck the same turn after reading its history outside the tower lock.
+async fn old_startup_write(app: &Arc<App>, id: &str, pid: u32, started: u64, active: u64) -> bool {
+    use crate::adapters::tools::claude_code;
+    if active < started || active - started > 3 * 60_000 || airband_core::clock::now_ms().saturating_sub(active) < 60 * 60_000 {
+        return false;
+    }
+    let candidate = || {
+        let inner = app.read();
+        let s = inner.find(id)?;
+        (s.agent.harness == claude_code::HARNESS && s.holder_pid == Some(pid) && s.active_at == active
+            && s.helper_at < started && s.helpers == 0 && s.subagents == 0 && !s.calling && !s.archived
+            && s.scheduled.is_none() && !s.scheduled_recovery && s.handed_at == 0
+            && inner.mail.unconfirmed_since(id).is_none()
+            && !inner.permits.values().any(|p| p.agent_id == id && p.decided.is_none())
+            && inner.quiet_turn(s, &inner.open_ids(), airband_core::clock::now_ms()))
+            .then(|| (s.agent.clone(), s.turn_ends))
+    };
+    let Some((agent, ends)) = candidate() else { return false };
+    let child = agent.pid;
+    tokio::task::spawn_blocking(move || claude_code::startup_write(&agent, active, started)).await.unwrap_or(false)
+        && !peers::unconfirmed_since(app).contains_key(id)
+        && app.procs.started_ms(pid) == Some(started)
+        && candidate().is_some_and(|(now, turns)| now.pid == child && turns == ends)
 }
 
 /// Work stopped without a word when the computer restarted: he is told once, by the agent among them that

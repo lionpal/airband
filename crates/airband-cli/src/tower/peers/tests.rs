@@ -565,7 +565,9 @@ async fn a_message_to_an_agent_here_is_delivered_here_and_its_answer_comes_back(
     let (to, words) = crate::lock::held(&ways.0)[0].clone();
     assert_eq!(to, "a2");
     assert!(words.starts_with(&format!("From {one} on mac, another agent.")) && words.ends_with(WORDS), "{words}");
-    // the turn it starts is the asking agent's message's: what it sends now is one hop further
+    // Seeing the write in the fake transport precedes its receipt. Once
+    // accepted, what it sends now is one hop further.
+    until(|| app.peers.look(|st| st.turns.contains_key("a2"))).await;
     assert_eq!(app.peers.look(|st| st.hop_for("a2")), 2);
     // one line in his chat, the asking agent's
     let line_id = app.peers.look(|st| st.outbound.get(&t.id).and_then(|o| o.line.clone())).unwrap();
@@ -1496,6 +1498,38 @@ fn held_agent(app: &App) -> Agent {
     s.agent.deliver = Some(Deliver::Held);
     s.waiting = true;
     s.agent.clone()
+}
+
+#[tokio::test]
+async fn a_waiting_schedule_can_claim_a_gap_without_losing_the_peer_reply() {
+    let (app, got) = tower("schedule-with-mail");
+    held_agent(&app);
+    schedules::scheduled_turn(&app, "cron", "a1", "a1");
+    app.schedules.with(|k| {
+        let run = k.open.get_mut("cron").unwrap();
+        run.state = airband_core::schedule::RunState::Waiting;
+        run.at = now_secs() - 60;
+    });
+    app.peers.with(|st| st.waiting.push(Pending {
+        sent_at: None, agent: "a1".into(), words: Framed::new(String::new(), "reply".into(), String::new()),
+        line: "peer".into(), turn: Turn::back(1, "thread"), task: None, reply_to_interrupt: false, reply_from: None,
+    }));
+    let drain = queue::drain(&app, "a1");
+    tokio::pin!(drain);
+    tokio::select! {
+        biased;
+        () = &mut drain => panic!("mail took the next turn"),
+        () = std::future::ready(()) => {}
+    }
+    assert!(app.change().claim_turn("a1"));
+    drain.await;
+    assert_eq!(app.peers.look(|st| st.waiting.len()), 1);
+    assert!(crate::lock::held(&got.0).is_empty());
+    app.schedules.with(|k| k.open.clear());
+    app.change().session("a1").unwrap().waiting = true;
+    queue::drain(&app, "a1").await;
+    assert_eq!(crate::lock::held(&got.0).len(), 1);
+    assert_eq!(crate::lock::held(&got.0)[0].1, "reply");
 }
 
 #[tokio::test]

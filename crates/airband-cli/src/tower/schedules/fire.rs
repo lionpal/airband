@@ -13,9 +13,9 @@ pub(super) const BUSY_WAIT: Duration = Duration::from_secs(2);
 pub(super) const RETRY: Duration = Duration::from_secs(2 * 60);
 /// How often it looks meanwhile.
 #[cfg(not(test))]
-const BUSY_LOOK: Duration = Duration::from_secs(5);
+pub(super) const BUSY_LOOK: Duration = Duration::from_secs(5);
 #[cfg(test)]
-const BUSY_LOOK: Duration = Duration::from_millis(50);
+pub(super) const BUSY_LOOK: Duration = Duration::from_millis(50);
 /// How much of what a gate printed goes to the agent.
 const GATE_SAID: usize = 6000;
 /// How much of what a failed gate wrote is kept as the reason.
@@ -271,6 +271,7 @@ pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run, mut events: 
         } else {
             match to_its_agent(app, &s, &mut run, &words).await {
                 Ok(Delivery::Changed) => continue,
+                Ok(Delivery::Ended) => return,
                 result => result.map(|_| ()),
             }
         };
@@ -389,6 +390,7 @@ async fn reserve(app: &Arc<App>, agent: &str, carry: impl std::future::Future<Ou
 pub(super) enum Delivery {
     Sent,
     Changed,
+    Ended,
 }
 
 /// Its agent, once it is between turns: carried on first, held, when its session has ended.
@@ -433,6 +435,10 @@ pub(super) async fn to_its_agent(app: &Arc<App>, s: &Schedule, run: &mut Run, wo
     // the run is the agent's turn before its words go: one quick enough ends it before delivery returns
     run.state = RunState::Running;
     save_run(app, run.clone()).await;
+    // Stop may have closed this turn while the database write waited.
+    if !app.schedules.with(|k| k.open.contains_key(&run.id)) {
+        return Ok(Delivery::Ended);
+    }
     match deliver::deliver(app, &how, &agent, words, std::slice::from_ref(&line)).await {
         Ok(_) => {
             if recovery && let Some(a) = app.change().session(&agent)

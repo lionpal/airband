@@ -241,8 +241,9 @@ async fn dispatch(app: &Arc<App>, p: &Pending, receipt: &str, how: Option<Delive
 /// A canceled, refused or failed item must not strand the rest of the queue.
 pub(super) async fn drain(app: &Arc<App>, agent: &str) {
     let lock = app.peers.sending.one_at_a_time(agent);
-    let _one = lock.lock().await;
+    let mut yielded = false;
     loop {
+        let one = lock.lock().await;
         let Some(mut p) = app.peers.look(|st| {
             if st.turns.contains_key(agent) || st.awaiting.values().any(|p| p.agent == agent)
                 || st.inbound.values().any(|t| t.agent.as_deref() == Some(agent) && t.state == TaskState::Submitted && t.receipt.is_some())
@@ -261,6 +262,16 @@ pub(super) async fn drain(app: &Arc<App>, agent: &str) {
         let held = how == Some(Deliver::Held);
         if held && !app.read().free_for_turn(agent) {
             return;
+        }
+        if held && !yielded && let Some(wait) = schedules::peer_grace(app, agent)
+            && !app.peers.look(|st| p.task.as_ref().and_then(|id| st.inbound.get(id)).is_some_and(|t| t.from.send_now))
+        {
+            // Keep the line queued and release the lock for Send Now. Check
+            // the head, permissions and availability again after the wait.
+            yielded = true;
+            drop(one);
+            tokio::time::sleep(wait).await;
+            continue;
         }
         let allowed = permitted(app, &p).await;
         let claim = allowed && held;

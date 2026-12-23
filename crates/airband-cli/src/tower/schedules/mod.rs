@@ -152,7 +152,12 @@ mod kept {
     }
     pub(super) fn put_run(store: &Store, r: &Run) {
         let doc = serde_json::to_string(r).expect("a run writes");
-        if let Err(e) = store.conn().execute("insert or replace into runs (id, schedule, at, doc) values (?1, ?2, ?3, ?4)", params![r.id, r.schedule, (r.at * 1000) as i64, doc]) {
+        // A fast stop or answer can reach the database before the write
+        // marking its run as started. Never reopen a finished run.
+        let sql = "insert into runs (id, schedule, at, doc) values (?1, ?2, ?3, ?4)
+            on conflict(id) do update set doc = excluded.doc
+            where json_extract(runs.doc, '$.ended') is null";
+        if let Err(e) = store.conn().execute(sql, params![r.id, r.schedule, (r.at * 1000) as i64, doc]) {
             log(format!("schedules: run {} could not be written ({e})", short_id(&r.id)));
         }
     }
@@ -247,6 +252,19 @@ async fn save_run(app: &Arc<App>, r: Run) {
         }
     })
     .await;
+}
+
+/// A waiting trigger checks for a free turn every few seconds. Peer replies
+/// wake on the turn boundary itself and can otherwise take every free turn.
+/// Give a trigger that already waited one poll two chances to claim it.
+pub(super) fn peer_grace(app: &App, agent: &str) -> Option<Duration> {
+    let now = now_secs();
+    app.schedules.with(|k| k.open.values().any(|r| {
+        r.state == RunState::Waiting && r.agent.as_deref() == Some(agent)
+            && now.saturating_sub(r.at) >= fire::BUSY_LOOK.as_secs().max(1)
+            && k.schedules.get(&r.schedule).is_some_and(|s| !s.fresh && s.state == ScheduleState::On
+                && s.agent.as_deref() == Some(agent))
+    })).then_some(fire::BUSY_LOOK * 2)
 }
 
 /// One look: each schedule whose time has come is run, and a run that has gone on past its time fails.
@@ -602,3 +620,5 @@ pub(super) async fn list(app: &Arc<App>) -> Vec<Listed> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(super) use tests::scheduled_turn;

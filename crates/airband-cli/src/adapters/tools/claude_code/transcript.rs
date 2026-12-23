@@ -370,6 +370,59 @@ pub(crate) fn heard(agent: &Agent) -> crate::adapters::Heard {
     crate::adapters::Heard { written, helpers, calling }
 }
 
+/// An older tower used the file time as evidence of work. Claude rewrites
+/// its last prompt and costs on startup even when given no new prompt.
+/// Require an exact match, and a dated prompt from before this holder.
+pub(crate) fn startup_write(agent: &Agent, active: u64, started: u64) -> bool {
+    let Some(path) = agent.meta.get("transcript").and_then(Value::as_str).map(std::path::Path::new) else { return false };
+    let Some(tail) = tail_of(agent, LATELY_READ) else { return false };
+    let record = heard(agent);
+    !record.calling && record.helpers.is_none_or(|at| at < started)
+        && record.written.is_none_or(|at| at < started)
+        && startup_tail(&tail, &agent.id, started)
+        && crate::adapters::written(path) == Some(active)
+}
+
+fn startup_tail(tail: &str, id: &str, started: u64) -> bool {
+    let mut cost = false;
+    let mut prompt = false;
+    for line in tail.lines().rev() {
+        let Ok(e) = serde_json::from_str::<Value>(line) else { return false };
+        if e["sessionId"] != id || e["isSidechain"] == true { return false }
+        match e["type"].as_str() {
+            Some("cost-state") => cost = true,
+            Some("last-prompt") => prompt = true,
+            Some("mode" | "api-request-route" | "data-flow-records") => {}
+            Some("user") => return cost && prompt && e["message"]["content"].is_string()
+                && e["timestamp"].as_str().and_then(airband_core::clock::parse_rfc3339)
+                    .is_some_and(|at| at.saturating_add(2_000) < started),
+            _ => return false,
+        }
+        if !e["timestamp"].is_null() { return false }
+    }
+    false
+}
+
+#[test]
+fn startup_metadata_after_an_old_prompt_is_not_a_new_turn() {
+    let before = r#"{"sessionId":"a","type":"user","timestamp":"2026-01-01T00:00:00Z","message":{"content":"hello"}}"#;
+    let meta = r#"{"sessionId":"a","type":"last-prompt"}
+{"sessionId":"a","type":"mode"}
+{"sessionId":"a","type":"api-request-route"}
+{"sessionId":"a","type":"cost-state"}"#;
+    let started = airband_core::clock::parse_rfc3339("2026-01-01T00:01:00Z").unwrap();
+    let tail = format!("{before}\n{meta}");
+    assert!(startup_tail(&tail, "a", started));
+    assert!(!startup_tail(&tail, "a", started - 60_000));
+    assert!(!startup_tail(&tail, "b", started));
+    assert!(!startup_tail(meta, "a", started));
+    assert!(!startup_tail(before, "a", started));
+    for kind in ["assistant", "queue-operation", "user", "system", "other"] {
+        let extra = serde_json::json!({"sessionId":"a","type":kind});
+        assert!(!startup_tail(&format!("{before}\n{extra}\n{meta}"), "a", started));
+    }
+}
+
 /// Whether a call the session made in `tail` has no result yet: one it made since its turn last ended whose
 /// result is not written. Its subagents' records are left out (a subagent run in the foreground is the session's
 /// own call, open until the subagent is done).

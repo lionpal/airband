@@ -38,6 +38,7 @@ mod sessions;
 mod transcript;
 use inbox::inbox;
 use sessions::*;
+pub(crate) use transcript::startup_write;
 use transcript::*;
 
 /// The value of the variable the row names for `what`; nothing when the row names none.

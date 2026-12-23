@@ -23,7 +23,7 @@ fn agent(app: &App, id: &str) -> String {
     cwd
 }
 
-fn scheduled_turn(app: &App, trigger: &str, owner: &str, previous: &str) {
+pub(in crate::tower) fn scheduled_turn(app: &App, trigger: &str, owner: &str, previous: &str) {
     let schedule = Schedule {
         id: trigger.into(), name: "inbox".into(), when: When::Cron { cron: "*/30 * * * *".into() },
         prompt: String::new(), prompt_file: None, gate: None, agent: Some(owner.into()),
@@ -38,6 +38,37 @@ fn scheduled_turn(app: &App, trigger: &str, owner: &str, previous: &str) {
         k.open.insert(trigger.into(), Run { id: trigger.into(), schedule: trigger.into(), at: now_secs(),
             state: RunState::Running, ended: None, agent: Some(previous.into()), said: None, why: None });
     });
+}
+
+#[tokio::test]
+async fn a_late_running_write_cannot_reopen_a_stopped_turn() {
+    let (app, _) = tower("stopped-before-written");
+    scheduled_turn(&app, "cron", "agent", "agent");
+    let running = app.schedules.with(|k| k.open["cron"].clone());
+    let stopped = Run { state: RunState::Skipped, ended: Some(now_secs()), why: Some("interrupted".into()), ..running.clone() };
+    kept::put_run(&app.store, &stopped);
+    kept::put_run(&app.store, &running);
+    let saved = kept::runs(&app.store, "cron", 2);
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].state, RunState::Skipped);
+    assert_eq!(saved[0].why.as_deref(), Some("interrupted"));
+}
+
+#[tokio::test]
+async fn only_a_waiting_trigger_for_this_same_chat_gets_a_chance_before_peer_mail() {
+    let (app, _) = tower("schedule-peer-order");
+    scheduled_turn(&app, "cron", "agent", "agent");
+    assert_eq!(peer_grace(&app, "agent"), None);
+    app.schedules.with(|k| {
+        let run = k.open.get_mut("cron").unwrap();
+        run.state = RunState::Waiting;
+        run.at = now_secs() - 60;
+    });
+    assert_eq!(peer_grace(&app, "agent"), Some(fire::BUSY_LOOK * 2));
+    assert_eq!(peer_grace(&app, "other"), None);
+    app.schedules.with(|k| k.schedules.get_mut("cron").unwrap().agent = Some("new".into()));
+    assert_eq!(peer_grace(&app, "agent"), None);
+    assert_eq!(peer_grace(&app, "new"), None);
 }
 
 #[tokio::test]
