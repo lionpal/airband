@@ -66,7 +66,7 @@ impl Inner {
 
     pub(super) fn took_from(&mut self, agent: &str, receipt: &str, at: u64) {
         if self.handed.get(receipt).is_some_and(|h| h.agent != agent) { return }
-        self.accept_mail(agent, receipt, at);
+        if !self.accept_mail(agent, receipt, at) { self.late_mail(agent, receipt, at); }
         self.took(receipt, at);
     }
 

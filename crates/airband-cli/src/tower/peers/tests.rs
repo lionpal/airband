@@ -750,6 +750,7 @@ async fn following_a_task_that_has_ended_is_answered_at_once() {
     agent(&app, "a1", "/w/shop");
     let t = sent_task(&app, send("shop", 1, WORDS, "th-end")).await;
     until(|| !crate::lock::held(&ways.0).is_empty()).await;
+    until(|| app.peers.look(|st| st.turns.get("a1").is_some_and(|turn| turn.task.as_ref() == Some(&t.id)))).await;
     turn_ended(&app, "a1", TurnEnd::Said("Shipped".into()));
     let follow = call(Method::Post, "/v1/peer/a2a", serde_json::to_value(a2a::Request::new("r3", a2a::Call::SubscribeToTask(a2a::TaskIdRequest { id: t.id.clone() }))).unwrap());
     let (_, body) = tokio::time::timeout(Duration::from_secs(2), inbound::answer(&app, &pair(), &follow)).await.expect("answered at once, not after a hold");

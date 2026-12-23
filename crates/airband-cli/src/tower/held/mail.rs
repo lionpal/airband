@@ -10,6 +10,16 @@ pub(in crate::tower) struct Mail {
     parked: BTreeMap<String, Vec<Queued>>,
     #[serde(default)]
     sending: BTreeMap<String, Batch>,
+    // IDs only. Nothing here can be dispatched or block the next turn.
+    #[serde(default, skip_serializing_if = "std::collections::VecDeque::is_empty")]
+    late: std::collections::VecDeque<Late>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Late {
+    agent: String,
+    receipt: String,
+    lines: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -127,8 +137,31 @@ impl Inner {
     pub(in crate::tower) fn end_mail(&mut self, id: &str) {
         if let Some(batch) = self.mail.sending.remove(id) {
             log(format!("{}: {} queued lines ended without acknowledgement", short_id(id), batch.lines.len()));
+            self.mail.late.push_back(Late {
+                agent: id.to_string(), receipt: batch.receipt,
+                lines: batch.lines.iter().map(|q| q.line.clone()).collect(),
+            });
+            while self.mail.late.len() > 256 { self.mail.late.pop_front(); }
             for q in batch.lines {
                 self.finish_line(&q.line, Some(Held::TurnedAway), None);
+            }
+        }
+    }
+
+    /// The tool can record the exact receipt after the previous turn ended.
+    /// Reconcile only that line, without claiming or ending the current turn.
+    pub(in crate::tower) fn late_mail(&mut self, id: &str, receipt: &str, at: u64) {
+        let Some(index) = self.mail.late.iter().position(|r| r.agent == id && r.receipt == receipt) else { return };
+        let Some(batch) = self.mail.late.remove(index) else { return };
+        for line in batch.lines {
+            if self.mail.waiting(&line) || self.sessions.iter().any(|s| s.queue.iter().any(|q| q.line == line)) { continue }
+            if let Some(e) = self.log.iter_mut().find(|e| e.id == line)
+                && e.his && e.held == Some(Held::TurnedAway) && e.seen.is_none()
+                && matches!(e.to_agents.as_slice(), [to] if to == id)
+            {
+                e.held = None;
+                e.seen = Some(at);
+                self.touch(&line);
             }
         }
     }
@@ -224,5 +257,47 @@ mod tests {
         assert_eq!(line.held, Some(Held::TurnedAway));
         assert!(line.seen.is_none());
         assert_eq!(line.full, "verify this");
+    }
+
+    #[tokio::test]
+    async fn saved_queue_late_native_receipt_corrects_only_the_old_single_recipient_line() {
+        let (app, _) = addressed();
+        let mut inner = app.change();
+        inner.reserve_mail("recipient", "first").unwrap();
+        inner.end_mail("recipient");
+        let saved = serde_json::to_string(&inner.mail).unwrap();
+        assert!(!saved.contains("verify this"));
+        inner.mail = serde_json::from_str(&saved).unwrap();
+        let s = inner.session("recipient").unwrap();
+        s.waiting = true;
+        s.queue.push(Queued { line: "next".into(), words: "verify this".into() });
+        inner.reserve_mail("recipient", "second").unwrap();
+        inner.took_from("other", "first", 11);
+        inner.took_from("recipient", "unknown", 12);
+        assert_eq!(inner.entry("line").unwrap().held, Some(Held::TurnedAway));
+        inner.took_from("recipient", "first", 13);
+        inner.took_from("recipient", "first", 14);
+        let old = inner.entry("line").unwrap();
+        assert_eq!(old.held, None);
+        assert_eq!(old.seen, Some(13));
+        assert!(inner.mail.matches("recipient", "second"));
+        assert!(!inner.find("recipient").unwrap().waiting);
+        assert!(inner.find("recipient").unwrap().queue.is_empty());
+    }
+
+    #[tokio::test]
+    async fn saved_queue_late_receipt_cannot_clear_a_cancelled_or_shared_line() {
+        for shared in [false, true] {
+            let (app, _) = addressed();
+            let mut inner = app.change();
+            inner.reserve_mail("recipient", "first").unwrap();
+            inner.end_mail("recipient");
+            let old = inner.log.iter_mut().find(|e| e.id == "line").unwrap();
+            if shared { old.to_agents.push("other".into()); } else { old.held = Some(Held::Cancelled); }
+            inner.took_from("recipient", "first", 11);
+            let old = inner.entry("line").unwrap();
+            assert!(old.seen.is_none());
+            assert_eq!(old.held, Some(if shared { Held::TurnedAway } else { Held::Cancelled }));
+        }
     }
 }

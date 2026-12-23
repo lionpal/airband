@@ -112,6 +112,15 @@ with Suite("windows") as s:
     def sent_to(reply, ident):
         return (reply or {}).get("effect") == {"effect": "sent", "to": [ident]}
 
+    def answered(words):
+        # The stand-in logs input before it answers. A restart in that gap
+        # would be a test of an interrupted turn, not delivery after restart.
+        def done():
+            current = agent()
+            return (current and current["state"] != "working" and arrived()[-1:] == [words]
+                    and any(m.get("text") == "Done: " + words for m in tower.messages()))
+        return until(done, 60)
+
     def turns(payload):
         return [json.loads(l) for l in payload.splitlines()]
 
@@ -150,14 +159,14 @@ with Suite("windows") as s:
         s.check("it is started", ((launched or {}).get("effect") or {}).get("effect") == "launching", launched)
         me = s.must("held on a pipe of its own, and reports in", until(agent, 30), tower.roster())
         s.check("its task reaches it as his words", until(lambda: arrived() == ["say hello to the shop"]), arrived())
-        until(lambda: agent() and agent()["state"] != "working")
-        s.check("what he says next reaches it the same way", sent_to(tower.utter("the second thing", to=[me["id"]]), me["id"]) and until(lambda: arrived()[-1:] == ["the second thing"]), arrived())
+        s.must("the launch task was answered", answered("say hello to the shop"))
+        s.check("what he says next reaches it the same way", sent_to(tower.utter("the second thing", to=[me["id"]]), me["id"]) and answered("the second thing"), arrived())
 
     with s.section("Through a restart of the tower"):
         tower.restart()
         s.check("the key file the stopped tower left is taken away by the next", until(lambda: not os.path.exists(key), 10), os.listdir(os.path.join(claude, "sessions")))
         s.check("the agent is still there, under the same id", until(lambda: agent() and agent()["id"] == me["id"], 20), tower.roster())
-        s.check("and his words still reach it", sent_to(tower.utter("after the restart", to=[me["id"]]), me["id"]) and until(lambda: arrived()[-1:] == ["after the restart"]), arrived())
+        s.check("and his words still reach it", sent_to(tower.utter("after the restart", to=[me["id"]]), me["id"]) and answered("after the restart"), arrived())
         s.check("each thing he said reached it once", len(arrived()) == len(set(arrived())), arrived())
         s.check("he can end it, and it leaves the radio", tower.http("POST", wire.path("End"), {"agent": me["id"]})[1] == {} and until(lambda: agent() is None), tower.roster())
         tower.stop()
