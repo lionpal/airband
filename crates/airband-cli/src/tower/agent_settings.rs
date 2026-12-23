@@ -143,8 +143,21 @@ fn interrupt_setting(enabled: bool) -> Setting {
     }
 }
 
+/// A request to check the connection, never a setting passed to the tool.
+const RECHECK: &str = "airband.recheck";
+
+fn connection(agent: &str) -> AgentSettings {
+    let setting = Setting {
+        id: RECHECK.into(), name: "Connection".into(), role: airband_core::settings::Role::Access,
+        changes: Changes::Live, now: None, shown: Some("Unverified".into()),
+        choices: vec![SettingChoice { id: "check".into(), name: "Check again".into(), widest: false }],
+    };
+    AgentSettings { agent: agent.into(), settings: vec![setting], restarts: false, history: false }
+}
+
 /// An agent's settings now. Reads only: it changes nothing.
 pub(super) async fn of(app: &Arc<App>, agent: &str) -> Result<AgentSettings, String> {
+    if held::offers_recheck(app, agent) { return Ok(connection(agent)); }
     let of = of_agent(app, agent)?;
     let rows = declared(&of.harness, of.launcher.as_ref());
     let held = if of.held {
@@ -218,6 +231,11 @@ fn checked<'a>(now: &'a AgentSettings, rows: &'a [RowSetting], ask: &SetSetting)
 pub(super) async fn set(app: &Arc<App>, ask: SetSetting) -> Result<AgentSettings, Refused> {
     let agent = ask.agent.to_string();
     let mut now = of(app, &agent).await.map_err(Refused::Told)?;
+    if ask.setting == RECHECK {
+        checked(&now, &[], &ask)?;
+        held::recheck(app, &agent).await.map_err(Refused::Told)?;
+        return of(app, &agent).await.map_err(Refused::Told);
+    }
     if ask.setting == INTERRUPT {
         checked(&now, &[], &ask)?;
         let enabled = ask.value == "on";
@@ -233,6 +251,33 @@ pub(super) async fn set(app: &Arc<App>, ask: SetSetting) -> Result<AgentSettings
     }
     let of = of_agent(app, &agent).map_err(Refused::Told)?;
     let rows = declared(&of.harness, of.launcher.as_ref());
+    // Bypass is a launch choice. An asleep chat has no process to change.
+    // Save it only with his confirmation, while a wake cannot race the edit.
+    if of.sleeping && of.harness == crate::adapters::tools::claude_code::HARNESS
+        && of.launcher_name.as_deref() == Some("claude-held") && ask.setting == "mode" && ask.value == "bypassPermissions"
+    {
+        let lock = app.reviving.one_at_a_time(&agent);
+        let busy = || Refused::Told("The chat changed. Check its permissions again.".into());
+        let _one = lock.try_lock().map_err(|_| busy())?;
+        let setting = checked(&now, &[], &ask)?;
+        if !ask.confirmed || !needs_confirm(setting, &ask.value)
+            || !kept_takes(setting.role, &ask.value, of.launcher.as_ref()) || !edges::holder::absent(&agent).await {
+            return Err(busy());
+        }
+        {
+            let mut inner = app.change();
+            if !inner.kept_held(&agent).is_some_and(|k| k.sleeping && k.launcher == "claude-held")
+                || !inner.find(&agent).is_some_and(|s| s.agent.harness == of.harness && s.agent.deliver == Some(Deliver::Held)
+                    && s.agent.pid.is_none() && s.holder_pid.is_none() && s.waiting && s.queue.is_empty())
+                || inner.restarting.contains(&agent) {
+                return Err(busy());
+            }
+            changed(&mut inner, &agent, setting.role, &ask.value, of.launcher.as_ref());
+            inner.tell();
+        }
+        log(format!("setting: {} mode chosen for next launch (radio, asleep)", short_id(&agent)));
+        return of_after(app, &agent).await;
+    }
     let setting = checked(&now, &rows, &ask)?;
     let row = rows.iter().find(|r| r.id == setting.id).ok_or_else(|| Refused::BadAsk(format!("it has no setting {}", ask.setting)))?;
     if !of.held {
@@ -348,6 +393,117 @@ fn changed(inner: &mut state::Inner, agent: &str, role: airband_core::settings::
 mod tests {
     use super::*;
     use airband_core::settings::Role;
+
+    fn unverified_chat() -> (Arc<App>, String) {
+        let launcher = airband_core::catalog::built().tools.iter().flat_map(|t| &t.launchers).find(|l| l.name == "claude-held").unwrap().clone();
+        let app = crate::tower::http::tests::app_with("check-holder", serde_json::json!({"launchers": {"claude-held": launcher}}));
+        let id = held::new_id();
+        let mut inner = app.change();
+        inner.check_in(&Agent { cwd: Some("/work/shop".into()), pid: Some(42), deliver: Some(Deliver::Held), ..crate::adapters::agent_with(&id, "claude-code") }).unwrap();
+        let s = inner.session(&id).unwrap();
+        s.waiting = true;
+        s.queue.push(Queued { line: "one".into(), words: "pending".into() });
+        drop(inner);
+        assert!(!held::offers_recheck(&app, &id));
+        schedules::scheduled_turn(&app, "cron", &id, &id);
+        app.schedules.with(|k| {
+            k.schedules.get_mut("cron").unwrap().harness = "claude-code".into();
+            k.open.clear();
+        });
+        (app, id)
+    }
+
+    #[tokio::test]
+    async fn an_unverified_scheduled_chat_offers_only_a_check_and_keeps_the_queue() {
+        let (app, id) = unverified_chat();
+        let now = of(&app, &id).await.unwrap();
+        assert_eq!(now.settings.len(), 1);
+        assert_eq!(now.settings[0].id, RECHECK);
+        assert!(!now.restarts && !now.history);
+        let ask = |value: &str| SetSetting { agent: id.as_str().into(), setting: RECHECK.into(), value: value.into(), confirmed: true };
+        assert!(matches!(set(&app, ask("bypassPermissions")).await, Err(Refused::BadAsk(_))));
+        let lock = app.reviving.one_at_a_time(&id);
+        let one = lock.lock().await;
+        assert!(matches!(set(&app, ask("check")).await, Err(Refused::Told(why)) if why.contains("changing")));
+        drop(one);
+        assert!(matches!(set(&app, ask("check")).await, Err(Refused::Told(why)) if why.contains("computer")));
+        assert!(app.read().kept_held(&id).is_none());
+        let mut inner = app.change();
+        let s = inner.session(&id).unwrap();
+        assert!(s.waiting && s.queue.len() == 1 && s.queue[0].words == "pending");
+        s.interrupting = true;
+        drop(inner);
+        assert!(!held::offers_recheck(&app, &id));
+        app.change().session(&id).unwrap().interrupting = false;
+        app.schedules.with(|k| k.schedules.get_mut("cron").unwrap().agent = Some("replacement".into()));
+        assert!(!held::offers_recheck(&app, &id));
+    }
+
+    #[tokio::test]
+    async fn checking_a_scheduled_chat_restores_the_same_holder_without_a_turn() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+        let (app, id) = unverified_chat();
+        #[cfg(windows)]
+        let mut tool = tokio::process::Command::new("cmd.exe").args(["/d", "/q", "/c", "set /p answer="])
+            .stdin(std::process::Stdio::piped()).creation_flags(0x08000000).kill_on_drop(true).spawn().unwrap();
+        #[cfg(unix)]
+        let mut tool = tokio::process::Command::new("/bin/sleep").arg("30").kill_on_drop(true).spawn().unwrap();
+        let child = tool.id().unwrap();
+        {
+            let mut inner = app.change();
+            let s = inner.session(&id).unwrap();
+            s.agent.pid = Some(child);
+            s.native_seen = Some(now_ms());
+            s.holder_pid = Some(std::process::id());
+        }
+        let at = edges::holder::socket(&id);
+        #[cfg(unix)]
+        let listener = {
+            airband_io::files::private_folder(at.parent().unwrap()).unwrap();
+            tokio::net::UnixListener::bind(&at).unwrap()
+        };
+        #[cfg(windows)]
+        let (pipes, mut listener) = crate::win::Pipes::open(at.to_str().unwrap()).unwrap();
+        let launch = crate::hold::ClaudeLaunch {
+            id: id.clone(), cwd: "/work/shop".into(), child, mode: Some("plan".into()),
+            effort: None, model: None, deny: vec!["Write".into()],
+        };
+        let answer = tokio::spawn(async move {
+            for info in [None, Some(launch.clone()), Some(launch)] {
+                #[cfg(unix)]
+                let (mut conn, _) = listener.accept().await.unwrap();
+                #[cfg(windows)]
+                let mut conn = {
+                    listener.connect().await.unwrap();
+                    std::mem::replace(&mut listener, pipes.next().unwrap())
+                };
+                let mut line = String::new();
+                tokio::io::BufReader::new(&mut conn).read_line(&mut line).await.unwrap();
+                assert!(line.trim() == crate::hold::status_line() || line.trim() == crate::hold::status_line_with_settings());
+                let ready = crate::hold::Line::written(crate::hold::State::Ready {
+                    session: None, login: None, launch: info.map(Box::new), offers: Default::default(), settings: Vec::new(),
+                });
+                conn.write_all(format!("{ready}\n").as_bytes()).await.unwrap();
+                #[cfg(windows)]
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        });
+        let ask = || SetSetting { agent: id.as_str().into(), setting: RECHECK.into(), value: "check".into(), confirmed: true };
+        assert!(set(&app, ask()).await.is_err(), "no launch information");
+        assert!(app.read().kept_held(&id).is_none());
+        let now = set(&app, ask()).await.unwrap();
+        assert!(now.restarts);
+        tokio::time::timeout(std::time::Duration::from_secs(5), answer).await.unwrap().unwrap();
+        tool.kill().await.unwrap();
+        #[cfg(unix)]
+        std::fs::remove_file(at).unwrap();
+        let inner = app.read();
+        let kept = inner.kept_held(&id).unwrap();
+        assert_eq!(kept.session.as_deref(), Some(id.as_str()));
+        assert_eq!(kept.mode.as_deref(), Some("plan"));
+        assert_eq!(kept.deny, ["Write"]);
+        assert_eq!(inner.find(&id).unwrap().queue.len(), 1);
+    }
 
     fn row(id: &str, role: Role, choices: &[&str], widest: &[&str]) -> RowSetting {
         RowSetting { id: id.into(), role, name: id.into(), acp: None, choices: choices.iter().map(|c| airband_core::tools::Choice { id: c.to_string(), name: c.to_string() }).collect(), widest: widest.iter().map(|w| w.to_string()).collect(), not_live: Vec::new(), usual: None }

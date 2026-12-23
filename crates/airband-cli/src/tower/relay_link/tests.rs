@@ -467,7 +467,7 @@ fn stand_in_holder(id: &str) {
     use crate::hold::{HeldSetting, Line, State};
     use std::io::{BufRead, Write};
     let at = crate::tower::edges::holder::socket(id).display().to_string();
-    let ready = Line::written_in(2, State::Ready { session: None, login: None, offers: Default::default(), settings: vec![HeldSetting { id: "mode".into(), now: Some("default".into()), choices: Vec::new() }] });
+    let ready = Line::written_in(2, State::Ready { session: None, login: None, launch: None, offers: Default::default(), settings: vec![HeldSetting { id: "mode".into(), now: Some("default".into()), choices: Vec::new() }] });
     let taken = Line::written_in(2, crate::hold::Answer::Taken);
     #[cfg(unix)]
     let listener = {

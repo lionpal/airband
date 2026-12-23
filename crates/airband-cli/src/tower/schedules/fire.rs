@@ -474,6 +474,16 @@ async fn carry_on(app: &Arc<App>, s: &Schedule, agent: &str) -> Result<(), Strin
     if s.harness.is_empty() {
         return Err("its agent has ended, and airband does not know its tool to carry it on".into());
     }
+    // A surviving holder whose launch settings could not be verified still owns this session.
+    if s.harness == crate::adapters::tools::claude_code::HARNESS && !crate::tower::edges::holder::absent(agent).await {
+        if held::offers_recheck(app, agent) {
+            let mut inner = app.change();
+            if let Some(chat) = inner.session(agent) { chat.settings_rev.next(); }
+            inner.tell();
+            return Err("airband couldn’t verify this chat. In the chat menu, choose Connection, then Check again. No second copy was started.".into());
+        }
+        return Err("airband couldn’t verify this chat. Check the process on its computer. No second copy was started.".into());
+    }
     let launcher = match held::holder_for(&app.cfg(), &s.harness) {
         launch::Starts::This(l) => l,
         _ => return Err(format!("its agent has ended, and no launcher here carries on {} sessions", s.harness)),

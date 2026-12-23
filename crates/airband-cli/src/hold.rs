@@ -183,6 +183,19 @@ pub(crate) fn status_line_with_settings() -> String {
     Line::written_in(SET, ToHolder::Status)
 }
 
+/// The choices the tower gave this Claude process, including later changes
+/// the tool accepted. Tool output alone never supplies a permission grant.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ClaudeLaunch {
+    pub id: String,
+    pub cwd: String,
+    pub child: u32,
+    pub mode: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub deny: Vec<String>,
+}
+
 /// Where a holder has got to with its program.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "state", rename_all = "kebab-case")]
@@ -202,6 +215,8 @@ pub(crate) enum State {
         /// Its settings as it last said them, by id. Read by a tower of 2; one of 1 passes over it.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         settings: Vec<HeldSetting>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        launch: Option<Box<ClaudeLaunch>>,
     },
     /// It did not start, and never will: why, in the program's own words where it had any.
     Failed { why: String },

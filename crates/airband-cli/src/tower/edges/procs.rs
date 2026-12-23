@@ -100,6 +100,69 @@ fn a_recycled_pid_cannot_prove_a_chat_is_alive() {
     assert!(could_be_same_process(1499, None));
 }
 
+/// Only a process that was there when this chat checked in can supply its launch choices.
+/// Ordinary liveness checks may accept an unknown start time. This check must not.
+pub(in crate::tower) async fn same_launch(procs: &dyn Procs, holder: u32, child: u32, observed: u64) -> bool {
+    if holder <= 1 || child <= 1 || holder == child || observed == 0 { return false; }
+    #[cfg(target_os = "macos")]
+    let starts = {
+        let Some((parent, tool)) = mac_process(child) else { return false };
+        if parent != holder { return false; }
+        (mac_process(holder).map(|(_, start)| start), Some(tool))
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let starts = {
+        let times = tokio::task::spawn_blocking(move || crate::platform::started_all(&[holder, child]));
+        let Ok(Ok(times)) = tokio::time::timeout(Duration::from_secs(2), times).await else { return false };
+        let start = |pid| times.get(&pid).and_then(|s| s.checked_mul(1000));
+        (start(holder), start(child))
+    };
+    #[cfg(windows)]
+    let starts = (procs.started_ms(holder), procs.started_ms(child));
+    in_order(starts, observed) && procs.alive_since(holder, observed) && procs.alive_since(child, observed)
+}
+
+fn in_order(starts: (Option<u64>, Option<u64>), observed: u64) -> bool {
+    matches!(starts, (Some(holder), Some(child)) if holder != 0 && holder <= child && child <= observed)
+}
+
+/// The parent and start time in milliseconds, from the same kernel snapshot.
+#[cfg(target_os = "macos")]
+fn mac_process(pid: u32) -> Option<(u32, u64)> {
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
+    let size = i32::try_from(std::mem::size_of::<libc::proc_bsdinfo>()).ok()?;
+    // SAFETY: the buffer has exactly the requested size and is read only after a full result.
+    let info = unsafe {
+        let n = libc::proc_pidinfo(i32::try_from(pid).ok()?, libc::PROC_PIDTBSDINFO, 0, info.as_mut_ptr().cast(), size);
+        if n != size { return None; }
+        info.assume_init()
+    };
+    if info.pbi_pid != pid || info.pbi_start_tvusec >= 1_000_000 { return None; }
+    let start = info.pbi_start_tvsec.checked_mul(1000)?.checked_add(info.pbi_start_tvusec / 1000)?;
+    Some((info.pbi_ppid, start))
+}
+
+#[test]
+fn launch_identity_needs_both_starts_in_order_before_check_in() {
+    assert!(in_order((Some(10), Some(12)), 12));
+    assert!(in_order((Some(12), Some(12)), 13));
+    for pair in [(None, Some(12)), (Some(10), None), (Some(0), Some(12)), (Some(13), Some(12)), (Some(10), Some(13))] {
+        assert!(!in_order(pair, 12));
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn launch_identity_checks_a_real_parent_and_child() {
+    let child = std::process::id();
+    // SAFETY: getppid has no arguments or preconditions.
+    let parent = unsafe { libc::getppid() } as u32;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    assert!(same_launch(&SystemProcs, parent, child, now).await);
+    assert!(!same_launch(&SystemProcs, parent, child, 1).await);
+    assert!(!same_launch(&SystemProcs, child, child, now).await);
+}
+
 impl Procs for SystemProcs {
     fn started_ms(&self, pid: u32) -> Option<u64> {
         crate::platform::started(pid).map(|secs| secs * 1000)

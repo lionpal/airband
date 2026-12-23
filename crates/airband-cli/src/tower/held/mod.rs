@@ -293,28 +293,97 @@ pub(super) async fn resume_after_limit(app: &Arc<App>, agent: &Agent) -> bool {
     tell_holder(&kept, crate::hold::Tell::Say(words.into(), deliver::receipt())).await.is_ok()
 }
 
+/// Only offer a manual check for a listed, scheduled Claude chat missing its saved holder.
+/// Never take over a terminal or a chat that is being stopped, retired or replaced.
+fn recheckable(inner: &Inner, id: &str) -> bool {
+    inner.find(id).is_some_and(|s| s.agent.deliver == Some(Deliver::Held)
+        && s.agent.harness == crate::adapters::tools::claude_code::HARNESS
+        && !s.archived && !s.interrupting && s.observed_pid() != 0 && s.agent.pid.is_some_and(|pid| pid > 1))
+        && !inner.is_archived(Some(id)) && !inner.is_hidden(Some(id)) && !inner.restarting.contains(id) && !being_taken_over(inner, id)
+        && !inner.held.iter().any(|k| k.id == id)
+}
+
+fn scheduled_here(app: &App, id: &str) -> bool {
+    app.schedules.with(|k| k.schedules.values().any(|s| !s.fresh && s.agent.as_deref() == Some(id)
+        && s.harness == crate::adapters::tools::claude_code::HARNESS
+        && s.state == airband_core::schedule::ScheduleState::On))
+}
+
+pub(super) fn offers_recheck(app: &App, id: &str) -> bool {
+    let listed = recheckable(&app.read(), id);
+    listed && scheduled_here(app, id)
+}
+
+pub(super) async fn recheck(app: &Arc<App>, id: &str) -> Result<(), String> {
+    let lock = app.reviving.one_at_a_time(id);
+    let Ok(_one) = lock.try_lock() else { return Err("This chat is changing. Check again shortly.".into()) };
+    if !offers_recheck(app, id) { return Err("The chat changed. Open it again.".into()); }
+    if !recover_holder(app, id, true).await {
+        return Err("airband still can’t verify this chat. Check the running process on its computer. No second copy was started.".into());
+    }
+    Ok(())
+}
+
 /// A held agent the tower still lists but no longer keeps, taken back while its holder still answers: its record was
 /// let go though its program ran on (its tool said its session was over, as at a usage limit, and went on). Kept
 /// again under the launcher that holds its tool, carried on as its own session. True when the tower holds it now;
 /// one whose holder has gone is not taken back, and is carried on as any ended agent is.
 pub(in crate::tower) async fn take_back(app: &Arc<App>, id: &str) -> bool {
-    let listed = {
+    recover_holder(app, id, false).await
+}
+
+async fn recover_holder(app: &Arc<App>, id: &str, manual: bool) -> bool {
+    let listed = |inner: &Inner| inner.find(id).filter(|s| s.agent.deliver == Some(Deliver::Held) && (!manual || recheckable(inner, id)))
+        .map(|s| (s.agent.cwd.clone().unwrap_or_default(), s.agent.harness.clone(), s.agent.pid, s.holder_pid, s.observed_pid()));
+    let before = {
         let inner = app.read();
-        if inner.kept_held(id).is_some() {
-            return true;
-        }
-        inner.find(id).filter(|s| s.agent.deliver == Some(Deliver::Held)).map(|s| (s.agent.cwd.clone().unwrap_or_default(), s.agent.harness.clone()))
+        if inner.kept_held(id).is_some() { return true; }
+        listed(&inner)
     };
-    let Some((cwd, harness)) = listed else { return false };
-    if edges::holder::reconnected(id).await.is_err() {
+    let Some((cwd, harness, child, holder, observed)) = &before else { return false };
+    let Ok((state, pid)) = edges::holder::identified(id).await else { return false };
+    let launch::Starts::This(launcher) = holder_for(&app.cfg(), harness) else { return false };
+    let mut kept = Kept { id: id.to_string(), cwd: cwd.clone(), launcher: launcher.as_str().to_string(), session: Some(id.to_string()), ..Kept::default() };
+    if harness == crate::adapters::tools::claude_code::HARNESS && !matches!(state, crate::hold::State::Ready { .. }) {
         return false;
     }
-    let launch::Starts::This(launcher) = holder_for(&app.cfg(), &harness) else { return false };
-    let mut inner = app.change();
-    if inner.kept_held(id).is_none() {
-        inner.held.push(Kept { id: id.to_string(), cwd, launcher: launcher.as_str().to_string(), session: Some(id.to_string()), ..Kept::default() });
-        log(format!("{}: its holder was still running, so it is held again", short_id(id)));
+    if manual && !matches!(state, crate::hold::State::Ready { launch: Some(_), .. }) { return false; }
+    if let crate::hold::State::Ready { launch: Some(launch), .. } = state {
+        // Never infer access from a transcript, a previous process or another chat.
+        let Some(pid) = pid else { return false };
+        let tool = launch.child;
+        if holder.is_some_and(|old| old != pid) || !restore_launch(&mut kept, harness, *child, *launch)
+            || !edges::procs::same_launch(app.procs.as_ref(), pid, tool, *observed).await
+        {
+            return false;
+        }
     }
+    if manual && !scheduled_here(app, id) { return false; }
+    let mut inner = app.change();
+    if inner.kept_held(id).is_some() { return true; }
+    if listed(&inner) != before || inner.held.iter().any(|k| k.id == id) { return false; }
+    if let Some(s) = inner.session(id) {
+        s.holder_pid = pid.or(s.holder_pid);
+        s.holder_missing = false;
+        s.settings_rev.next();
+    }
+    inner.held.push(kept);
+    inner.tell();
+    log(format!("{}: its holder was still running, so it is held again", short_id(id)));
+    true
+}
+
+fn restore_launch(kept: &mut Kept, harness: &str, child: Option<u32>, launch: crate::hold::ClaudeLaunch) -> bool {
+    if harness != crate::adapters::tools::claude_code::HARNESS || kept.launcher != "claude-held"
+        || launch.child <= 1 || Some(launch.child) != child || launch.id != kept.id
+        || launch.cwd.is_empty() || launch.cwd != kept.cwd
+    {
+        return false;
+    }
+    kept.mode = launch.mode;
+    kept.model = launch.model;
+    kept.effort = launch.effort;
+    kept.deny = launch.deny;
     true
 }
 
@@ -1512,6 +1581,38 @@ mod tests {
     }
 
     #[test]
+    fn a_reattached_claude_holder_resumes_only_its_own_saved_choices() {
+        let mut cfg: config::Config = serde_json::from_str(r#"{"token":"own","radio_token":"radio"}"#).unwrap();
+        let launcher = airband_core::catalog::built().tools.iter().flat_map(|t| &t.launchers).find(|l| l.name == "claude-held").unwrap().clone();
+        cfg.launchers.insert(launcher.name.clone(), launcher);
+        let start = |k: &Kept, fresh| holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/a.sock"), k, fresh).unwrap();
+        for mode in [Some("bypassPermissions"), Some("default"), Some("plan"), None] {
+            let original = Kept {
+                launcher: "claude-held".into(), mode: mode.map(String::from), model: Some("opus".into()),
+                effort: Some("medium".into()), deny: vec!["Bash(git push:*)".into()], ..kept("native", "/work/shop")
+            };
+            let (holder, _) = start(&original, true);
+            let words = holder.words();
+            let value = &words.windows(2).find(|a| a[0] == "--saved-launch").unwrap()[1];
+            let mut launch: crate::hold::ClaudeLaunch = serde_json::from_str(value).unwrap();
+            launch.child = 42;
+            let mut recovered = Kept { launcher: original.launcher.clone(), session: Some("native".into()), ..kept("native", "/work/shop") };
+            for (id, cwd, pid) in [("other", "/work/shop", 42), ("native", "/work/elsewhere", 42), ("native", "/work/shop", 43)] {
+                let wrong = crate::hold::ClaudeLaunch { id: id.into(), cwd: cwd.into(), child: pid, ..launch.clone() };
+                assert!(!restore_launch(&mut recovered, "claude-code", Some(42), wrong));
+                assert!(recovered.mode.is_none());
+            }
+            assert!(restore_launch(&mut recovered, "claude-code", Some(42), launch));
+            let restored: Kept = serde_json::from_slice(&serde_json::to_vec(&recovered).unwrap()).unwrap();
+            assert_eq!(restored.mode, original.mode);
+            let (_, argv) = start(&restored, false);
+            assert_eq!(argv, start(&original, false).1);
+            assert!(argv.ends_with(&["--resume".to_string(), "native".to_string()]));
+            assert_eq!(argv.windows(2).any(|w| w == ["--permission-mode", "bypassPermissions"]), mode == Some("bypassPermissions"));
+        }
+    }
+
+    #[test]
     fn only_the_approved_print_resume_receives_the_account_option() {
         let mut cfg: config::Config = serde_json::from_str(r#"{"token":"own","radio_token":"radio",
             "account_resumes":{"native":{"launcher":"claude-held","cwd":"/work/shop","account":"person-1","organization":"org-1"}}}"#).unwrap();
@@ -1784,7 +1885,7 @@ mod tests {
             for mut stream in listener.incoming().flatten() {
                 let mut asked = [0u8; 4096];
                 drop(stream.read(&mut asked));
-                let ready = crate::hold::Line::written(crate::hold::State::Ready { session: None, login: None, offers: Default::default(), settings: Vec::new() });
+                let ready = crate::hold::Line::written(crate::hold::State::Ready { session: None, login: None, launch: None, offers: Default::default(), settings: Vec::new() });
                 drop(stream.write_all(format!("{ready}\n").as_bytes()));
             }
         });
@@ -1817,7 +1918,7 @@ mod tests {
             for mut stream in listener.incoming().flatten() {
                 let mut asked = [0u8; 4096];
                 drop(stream.read(&mut asked));
-                let ready = crate::hold::Line::written(crate::hold::State::Ready { session: None, login: None, offers: Default::default(), settings: Vec::new() });
+                let ready = crate::hold::Line::written(crate::hold::State::Ready { session: None, login: None, launch: None, offers: Default::default(), settings: Vec::new() });
                 drop(stream.write_all(format!("{ready}\n").as_bytes()));
             }
         });

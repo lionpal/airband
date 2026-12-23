@@ -109,8 +109,14 @@ pub(super) fn holder_run(cfg: &config::Config, me: std::path::PathBuf, sock: &st
             let mut fill = |a: &String| {
                 airband_core::template::filled(a, &[("cwd", &kept.cwd), ("id", &kept.id)])
             };
-            // in the permission mode it ran in when he took it over, or not at all; one started here in what its
-            // tool starts in
+            // The holder keeps his choices if it outlives its record in the tower.
+            if kept.launcher == "claude-held" && launcher.harness == crate::adapters::tools::claude_code::HARNESS {
+                let launch = crate::hold::ClaudeLaunch {
+                    id: kept.id.clone(), cwd: kept.cwd.clone(), child: 0,
+                    mode: kept.mode.clone(), model: kept.model.clone(), effort: kept.effort.clone(), deny: kept.deny.clone(),
+                };
+                holder.arg("--saved-launch").arg(serde_json::to_string(&launch).map_err(|e| e.to_string())?);
+            }
             let mode = match &kept.mode {
                 Some(mode) => launcher.in_mode(mode).map_err(|unknown| not_in_mode(&unknown))?,
                 None => &[],

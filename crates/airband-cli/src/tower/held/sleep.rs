@@ -315,6 +315,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_sleeping_claude_chat_needs_confirmation_for_bypass_on_its_next_resume() {
+        let launcher = airband_core::catalog::built().tools.iter().flat_map(|t| &t.launchers).find(|l| l.name == "claude-held").unwrap().clone();
+        let app = crate::tower::http::tests::app_with("sleep-confirm", serde_json::json!({"launchers": {"claude-held": launcher}}));
+        let id = new_id();
+        let ask = |confirmed| airband_core::settings::SetSetting {
+            agent: id.as_str().into(), setting: "mode".into(), value: "bypassPermissions".into(), confirmed,
+        };
+        {
+            let mut inner = app.change();
+            let agent = Agent { cwd: Some("/w/shop".into()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with(&id, "claude-code") };
+            inner.check_in(&agent).unwrap();
+            inner.session(&id).unwrap().waiting = true;
+            inner.held.push(Kept { id: id.clone(), cwd: "/w/shop".into(), launcher: "claude-held".into(),
+                session: Some(id.clone()), sleeping: true, ..Kept::default() });
+        }
+        assert!(agent_settings::set(&app, ask(false)).await.is_err());
+        let lock = app.reviving.one_at_a_time(&id);
+        let wake = lock.lock().await;
+        assert!(agent_settings::set(&app, ask(true)).await.is_err());
+        drop(wake);
+        assert!(app.read().kept_held(&id).unwrap().mode.is_none());
+        agent_settings::set(&app, ask(true)).await.unwrap();
+        let kept = app.read().kept_held(&id).unwrap();
+        assert!(kept.sleeping);
+        assert_eq!(kept.session.as_ref(), Some(&id));
+        assert_eq!(kept.mode.as_deref(), Some("bypassPermissions"));
+        let (_, argv) = holder_run(&app.cfg(), "/bin/airband".into(), std::path::Path::new("/s/a.sock"), &kept, false).unwrap();
+        assert!(argv.windows(2).any(|pair| pair == ["--permission-mode", "bypassPermissions"]));
+        assert!(argv.windows(2).any(|pair| pair == ["--resume", &id]));
+    }
+
+    #[tokio::test]
     async fn sleeping_agent_settings_can_be_read_and_updated_without_waking() {
         let held = serde_json::json!({
             "by": "lines",

@@ -63,7 +63,7 @@ impl Held {
         *crate::lock::held(&self.to_program) = None;
     }
     pub(crate) fn ready(&self, session: Option<String>, offers: airband_core::tools::Offers) {
-        *crate::lock::held(&self.state) = State::Ready { session, login: self.login.clone(), offers, settings: Vec::new() };
+        *crate::lock::held(&self.state) = State::Ready { session, login: self.login.clone(), launch: None, offers, settings: Vec::new() };
     }
     /// Its settings as its program now says them.
     pub(crate) fn settings(&self, now: Vec<HeldSetting>) {
@@ -90,8 +90,8 @@ impl Held {
 /// is said to be there as soon as it runs with its input open, which is all that is known: what is written to
 /// it waits in its input until it reads it. One that ends before it was given anything did not start, and why
 /// is said in its own words.
-fn lines(held: &Held, line: &str, stop: Option<&str>, settings: &LinesSettings) -> Result<(), String> {
-    held.ready(None, Default::default());
+fn lines(held: &Held, line: &str, stop: Option<&str>, settings: &LinesSettings, launch: Option<Box<super::ClaudeLaunch>>) -> Result<(), String> {
+    *crate::lock::held(&held.state) = State::Ready { session: None, login: held.login.clone(), offers: Default::default(), settings: Vec::new(), launch };
     held.settings(settings.set.keys().chain(settings.reads.keys()).collect::<std::collections::BTreeSet<_>>().into_iter().map(|id| HeldSetting { id: id.clone(), now: None, choices: Vec::new() }).collect());
     let mut given = false;
     // changes written and not yet answered, by the id of the request
@@ -151,6 +151,14 @@ fn read_out(held: &Held, settings: &LinesSettings, out: &str, asked: &mut Vec<(S
         let (_, setting, value, reply) = asked.remove(i);
         if at(&answer.ok).as_deref() == Some(answer.ok_is.as_str()) {
             if let Some(s) = now.iter_mut().find(|s| s.id == setting) {
+                if let State::Ready { launch: Some(launch), .. } = &mut *crate::lock::held(&held.state) {
+                    match setting.as_str() {
+                        "mode" => launch.mode = Some(value.clone()),
+                        "model" => launch.model = Some(value.clone()),
+                        "effort" => launch.effort = Some(value.clone()),
+                        _ => {}
+                    }
+                }
                 s.now = Some(value);
                 moved = true;
             }
@@ -203,7 +211,7 @@ impl By {
 /// Run a coding tool's program held for the tower (`airband hold --sock … --by … -- program args`), driving it
 /// as `--by` says until it ends.
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
-    let read = crate::words("hold", args, &["--sock", "--cwd", "--id", "--harness", "--by", "--line", "--stop", "--session", "--mode", "--model", "--effort", "--settings", "--resume-account"], &["--menu"])?;
+    let read = crate::words("hold", args, &["--sock", "--cwd", "--id", "--harness", "--by", "--line", "--stop", "--session", "--mode", "--model", "--effort", "--settings", "--resume-account", "--saved-launch"], &["--menu"])?;
     let (named, argv) = (|flag: &str| read.flag(flag).map(String::from), &read.after);
     if let Some(word) = read.rest.first() {
         return Err(format!("airband hold does not take \"{word}\""));
@@ -229,6 +237,11 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         Some(json) => serde_json::from_str(json).map_err(|e| format!("airband hold could not read --settings: {e}"))?,
         None => LinesSettings::default(),
     };
+    let mut launch: Option<Box<super::ClaudeLaunch>> = read.flag("saved-launch")
+        .map(serde_json::from_str).transpose().map_err(|_| "invalid saved launch")?;
+    if launch.as_ref().is_some_and(|l| l.id != id || l.cwd != cwd || by != By::Lines || harness != crate::adapters::tools::claude_code::HARNESS) {
+        return Err("the saved launch belongs to another chat".into());
+    }
     let line = match by {
         By::Lines => Some(named("line").ok_or("airband hold --by lines needs --line")?),
         By::Acp => None,
@@ -274,12 +287,13 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             if harness == crate::adapters::tools::claude_code::HARNESS {
                 airband_io::files::remove(&super::missing_resume(&id, std::process::id())).ok();
             }
+            if let Some(l) = &mut launch { l.child = child.id(); }
             pass_output(&mut child, tx.clone(), by == By::Acp || !settings.is_empty() || harness == crate::adapters::tools::claude_code::HARNESS);
             keep_errors(&mut child, errors.clone());
             let held = Held { id, harness, login, cwd, rx, tx, to_program: Arc::new(Mutex::new(child.stdin.take())), state: state.clone(), errors };
             // a line to write is what a program driven by lines has, and only that
             let done = match &line {
-                Some(line) => lines(&held, line, read.flag("stop"), &settings).map_err(NotStarted::Failed),
+                Some(line) => lines(&held, line, read.flag("stop"), &settings, launch).map_err(NotStarted::Failed),
                 None if menu => crate::acp::menu(&held).map_err(NotStarted::Failed),
                 None => crate::acp::run(&held, named("session"), read.flag("mode"), crate::acp::Asked { model: named("model"), effort: named("effort") }, &child),
             };
@@ -636,7 +650,7 @@ mod lines_tests {
         let (held, tx) = held();
         tx.send(Msg::Tell(Tell::End)).unwrap();
         tx.send(Msg::Gone).unwrap();
-        lines(&held, "", None, &Default::default()).unwrap();
+        lines(&held, "", None, &Default::default(), None).unwrap();
         assert!(matches!(held.rx.try_recv(), Ok(Msg::Gone)));
     }
 
@@ -653,12 +667,12 @@ mod lines_tests {
         let (h, tx) = held();
         tx.send(Msg::Gone).unwrap();
         // said to be there with no wait on a clock: what is known is that it runs and its input is open
-        assert_eq!(lines(&h, "{text}", None, &LinesSettings::default()).unwrap_err(), "it ended before it was given anything: not signed in");
+        assert_eq!(lines(&h, "{text}", None, &LinesSettings::default(), None).unwrap_err(), "it ended before it was given anything: not signed in");
         assert!(matches!(*crate::lock::held(&h.state), State::Ready { .. }));
         let (h, tx) = held();
         tx.send(Msg::Tell(Tell::Say("hi".into(), "r1".into()))).unwrap();
         tx.send(Msg::Gone).unwrap();
-        assert!(lines(&h, "{text}", None, &LinesSettings::default()).is_ok(), "one that took his words and then ended ended as an agent does");
+        assert!(lines(&h, "{text}", None, &LinesSettings::default(), None).is_ok(), "one that took his words and then ended ended as an agent does");
     }
 }
 
@@ -696,7 +710,11 @@ mod settings_tests {
         tx.send(Msg::Out(r#"{"type":"system","subtype":"status","permissionMode":"plan"}"#.into())).unwrap();
         tx.send(Msg::Tell(Tell::Say("hi".into(), "r".into()))).unwrap();
         tx.send(Msg::Gone).unwrap();
-        lines(&h, "{text}", None, &settings).unwrap();
+        let launch = super::super::ClaudeLaunch { id: h.id.clone(), cwd: h.cwd.clone(), child: 42, mode: Some("default".into()), model: None, effort: None, deny: vec![] };
+        lines(&h, "{text}", None, &settings, Some(Box::new(launch))).unwrap();
+        let State::Ready { launch: Some(saved), .. } = crate::lock::held(&h.state).clone() else { panic!() };
+        assert_eq!(saved.mode.as_deref(), Some("default"), "neither a refusal nor status output grants access");
+        assert_eq!(saved.model.as_deref(), Some("sonnet"));
         assert_eq!(answered.try_recv().unwrap(), Answer::Taken);
         assert_eq!(refused.try_recv().unwrap(), Answer::NotSet { why: NotSet::ToolRefused });
         assert_eq!(nothing.try_recv().unwrap(), Answer::NotSet { why: NotSet::NoSuchSetting });
