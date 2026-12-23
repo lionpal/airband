@@ -120,24 +120,41 @@ impl Inner {
     /// Send now for an agent that reads what it is given between the steps of its turn: the line he chose, and
     /// those he said before it, are claimed while it works. It is not marked as starting a turn: it is in one.
     /// None when the line cannot go this way (a command of its tool's, which needs a turn of its own, among them).
-    pub(super) fn reserve_within_turn(&mut self, id: &str, line: &str, receipt: &str) -> Option<(String, Vec<String>)> {
+    pub(super) fn reserve_within_turn(&mut self, id: &str, line: &str, receipt: &str) -> Option<(String, Vec<Queued>)> {
         if self.restarting.contains(id) || self.mail.sending(id) { return None }
         let s = self.session(id).filter(|s| s.agent.deliver == Some(Deliver::Held) && !s.waiting && !s.interrupting && s.at_keyboard.is_none())?;
         let at = s.queue.iter().position(|q| q.line == line)?;
         if s.queue[..=at].iter().any(|q| q.words.starts_with('/')) { return None }
         let lines: Vec<_> = s.queue.drain(..=at).collect();
         let words = lines.iter().map(|q| q.words.as_str()).collect::<Vec<_>>().join("\n\n");
-        let ids = lines.iter().map(|q| q.line.clone()).collect();
-        self.mail.sending.insert(id.into(), Batch { sent_at: now_ms(), receipt: receipt.into(), lines });
-        Some((words, ids))
+        self.mail.sending.insert(id.into(), Batch { sent_at: now_ms(), receipt: receipt.into(), lines: lines.clone() });
+        Some((words, lines))
     }
 
-    /// What was claimed within a turn did not go: it waits again, in front, and the turn goes on as it was.
-    pub(super) fn put_back(&mut self, id: &str, receipt: &str) {
-        let Some(batch) = self.matching_mail(id, receipt) else { return };
+    /// What was claimed within a turn was not written to its holder: it waits again, in front, and whether the
+    /// agent is in a turn is left as it is. The turn may have ended meanwhile and closed the claim as turned
+    /// away ([`Inner::end_mail`]): a line known not to have been written is no such thing, and is his queued
+    /// line again, unless he took it back.
+    pub(super) fn put_back(&mut self, id: &str, receipt: &str, claimed: Vec<Queued>) {
+        let lines = match self.matching_mail(id, receipt) {
+            Some(batch) => batch.lines,
+            None => {
+                let Some(at) = self.mail.late.iter().position(|r| r.agent == id && r.receipt == receipt) else { return };
+                self.mail.late.remove(at);
+                let mut back = Vec::new();
+                for q in claimed {
+                    let Some(e) = self.log.iter_mut().find(|e| e.id == q.line) else { continue };
+                    if e.held != Some(Held::TurnedAway) || e.seen.is_some() { continue }
+                    e.held = Some(Held::Queued);
+                    self.touch(&q.line);
+                    back.push(q);
+                }
+                back
+            }
+        };
         match self.session(id) {
-            Some(s) => { s.queue.splice(0..0, batch.lines); }
-            None => { self.mail.parked.entry(id.into()).or_default().splice(0..0, batch.lines); }
+            Some(s) => { s.queue.splice(0..0, lines); }
+            None => { self.mail.parked.entry(id.into()).or_default().splice(0..0, lines); }
         }
     }
 
@@ -282,19 +299,62 @@ mod tests {
         s.queue.push(Queued { line: "command".into(), words: "/compact".into() });
         // a command of its tool's needs a turn of its own
         assert!(inner.reserve_within_turn("recipient", "command", "now").is_none());
-        let (words, ids) = inner.reserve_within_turn("recipient", "later", "now").unwrap();
-        assert_eq!((words.as_str(), ids), ("verify this\n\nand this", vec!["line".to_string(), "later".to_string()]));
+        let (words, claimed) = inner.reserve_within_turn("recipient", "later", "now").unwrap();
+        assert_eq!(words, "verify this\n\nand this");
+        assert_eq!(claimed.iter().map(|q| q.line.as_str()).collect::<Vec<_>>(), ["line", "later"]);
         let s = inner.find("recipient").unwrap();
         assert!(!s.waiting && s.queue.len() == 1);
         // one claim at a time, and one that did not go waits in front again
         assert!(inner.reserve_within_turn("recipient", "command", "again").is_none());
-        inner.put_back("recipient", "now");
+        inner.put_back("recipient", "now", claimed);
         let s = inner.find("recipient").unwrap();
         assert!(!s.waiting);
         assert_eq!(s.queue.iter().map(|q| q.line.as_str()).collect::<Vec<_>>(), ["line", "later", "command"]);
         inner.reserve_within_turn("recipient", "line", "second").unwrap();
         assert!(inner.accept_mail("recipient", "second", 12));
         assert_eq!(inner.entry("line").unwrap().seen, Some(12));
+    }
+
+    #[tokio::test]
+    async fn a_line_claimed_within_a_turn_that_ended_before_it_was_written_is_queued_again() {
+        let (app, _) = addressed();
+        let claimed = {
+            let mut inner = app.change();
+            inner.session("recipient").unwrap().waiting = false;
+            inner.reserve_within_turn("recipient", "line", "now").unwrap().1
+        };
+        // the turn ends before the holder is written to: the claim is closed as turned away
+        release(&app, "recipient");
+        let mut inner = app.change();
+        assert_eq!(inner.entry("line").unwrap().held, Some(Held::TurnedAway));
+        // another claim's failure changes nothing
+        inner.put_back("recipient", "other", claimed.clone());
+        assert_eq!(inner.entry("line").unwrap().held, Some(Held::TurnedAway));
+        inner.put_back("recipient", "now", claimed.clone());
+        assert_eq!(inner.entry("line").unwrap().held, Some(Held::Queued));
+        let s = inner.find("recipient").unwrap();
+        assert!(s.waiting, "the turn's end stands");
+        assert_eq!(s.queue.iter().map(|q| q.line.as_str()).collect::<Vec<_>>(), ["line"]);
+        // only once, and never a line the agent has since said it read
+        inner.put_back("recipient", "now", claimed);
+        assert_eq!(inner.find("recipient").unwrap().queue.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_receipt_for_a_line_given_within_a_turn_counts_even_after_the_turn_ended() {
+        let (app, _) = addressed();
+        {
+            let mut inner = app.change();
+            inner.session("recipient").unwrap().waiting = false;
+            inner.reserve_within_turn("recipient", "line", "now").unwrap();
+        }
+        // written, the answer lost, and the turn over before the tool recorded it
+        release(&app, "recipient");
+        let mut inner = app.change();
+        inner.took_from("recipient", "now", 21);
+        let line = inner.entry("line").unwrap();
+        assert_eq!((line.held, line.seen), (None, Some(21)));
+        assert!(inner.find("recipient").unwrap().queue.is_empty());
     }
 
     #[tokio::test]

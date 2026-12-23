@@ -485,7 +485,7 @@ pub struct DeskUnstarted {
     pub title: String,
     /// "12 chats are not running. 3 were working.", or that each starts when he messages it when none was.
     pub line: String,
-    /// Show the card in the chat. False once he closed it: the list of agents still offers the same choice.
+    /// Show the card in the chat. One he closed is no longer in this list at all.
     pub card: bool,
     /// The agents, the one that worked latest first.
     pub agents: Vec<DeskUnstartedAgent>,

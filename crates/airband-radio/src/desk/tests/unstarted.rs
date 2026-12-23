@@ -1,5 +1,5 @@
 //! The agents a computer has not started since it restarted: shown for that computer alone, the one that worked
-//! latest first, with the ones that were at work ticked, and a card he closed stays closed.
+//! latest first, with the ones that were at work ticked, and the ones he closed the card on are put away.
 use super::*;
 
 #[test]
@@ -20,15 +20,21 @@ fn the_agents_a_computer_has_not_started_are_listed_for_him_to_choose_from() {
     // one that worked within two hours of the latest is taken as in use, though it was between turns
     desk.shared.state.lock().unwrap().computers[0].agents.iter_mut().find(|a| a.callsign == "shop two").unwrap().active_at = Some(4 * HOUR);
     assert!(desk.view().unstarted[0].agents.iter().all(|a| a.active));
-    // closed, the card goes and the list stays for the row in his agents
-    desk.close_unstarted(mini.computer.clone());
-    let closed = desk.view().unstarted;
-    assert!(!closed[0].card && closed[0].agents.len() == 2);
-    // once they are all started nothing is shown, and the card is open again the next time
-    for a in &mut desk.shared.state.lock().unwrap().computers[0].agents {
-        a.unstarted = false;
-    }
+    // closed, they are put away: neither the card nor the row in his agents shows them again
+    let kept = desk.close_unstarted(mini.computer.clone());
+    assert_eq!(kept.len(), 2);
     assert!(desk.view().unstarted.is_empty());
-    desk.shared.state.lock().unwrap().computers[0].agents[0].unstarted = true;
-    assert!(desk.view().unstarted[0].card);
+    // one that has worked since, and is cut short by another restart, is shown again; the other stays put away
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        let again = state.computers[0].agents.iter_mut().find(|a| a.callsign == "shop two").unwrap();
+        again.active_at = Some(9 * HOUR);
+    }
+    let shown = desk.view().unstarted;
+    assert_eq!(shown[0].agents.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["two"]);
+    // what he put away is kept by the app and given back when it opens again
+    desk.shared.state.lock().unwrap().unstarted_closed.clear();
+    assert_eq!(desk.view().unstarted[0].agents.len(), 2);
+    desk.restore_unstarted_closed(kept);
+    assert_eq!(desk.view().unstarted[0].agents.len(), 1);
 }

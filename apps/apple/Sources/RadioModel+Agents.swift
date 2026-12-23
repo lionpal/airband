@@ -115,6 +115,12 @@ extension RadioModel {
         Haptics.tap()
         tell("It did not restart.") { try self.desk.restartAgent(agent: id) }
     }
+    /// He closed the card for a computer's agents not started, or chose which to start: the rest are put away,
+    /// here and for the next time the app opens.
+    func putAwayUnstarted(_ computer: String) {
+        UserDefaults.standard.set(desk.closeUnstarted(computer: computer), forKey: "airband.unstarted.closed")
+        refresh()
+    }
     /// Start the agents he chose of those a computer has not started since it restarted, one after another, so
     /// his computer is never asked to start them all at once.
     func startUnstarted(_ ids: [String]) {

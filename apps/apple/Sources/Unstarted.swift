@@ -26,7 +26,7 @@ struct UnstartedCard: View {
                 .font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.ground)
                 .padding(.horizontal, 14).frame(minHeight: 36).background(Palette.ink, in: Capsule())
                 .buttonStyle(.plain).accessibilityIdentifier("unstarted-choose")
-            Button { model.desk.closeUnstarted(computer: shown.computer); model.refresh() } label: {
+            Button { model.putAwayUnstarted(shown.computer) } label: {
                 RoundIcon("xmark", side: 32, glyph: 12, weight: .bold)
             }
             .buttonStyle(.plain).accessibilityLabel("Close")
@@ -118,7 +118,13 @@ struct UnstartedSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(Palette.ground, for: .navigationBar)
             #endif
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.foregroundStyle(Palette.soft) } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.foregroundStyle(Palette.soft) }
+                // none of them: the card and the row in his agents go, and each still starts when he messages it
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Dismiss") { model.putAwayUnstarted(computer); dismiss() }.foregroundStyle(Palette.soft).accessibilityIdentifier("unstarted-dismiss")
+                }
+            }
         }
         .preferredColorScheme(.dark)
         .presentationSizing(.page)
@@ -169,6 +175,8 @@ struct UnstartedSheet: View {
     private var go: some View {
         Button {
             model.startUnstarted(Array(chosen))
+            // he has chosen: the ones he left are not offered again
+            model.putAwayUnstarted(computer)
             dismiss()
         } label: {
             Text(chosen.isEmpty ? "Start" : "Start \(chosen.count)").font(.system(size: 18, weight: .semibold))

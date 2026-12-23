@@ -442,8 +442,8 @@ pub(crate) struct State {
     /// its new one checking in, and the screen stays on it meanwhile ([`RESTART_WITHIN`]).
     /// Whether it has been off the roster yet: once it has and is back, it is done.
     pub(crate) restarting: HashMap<String, (std::time::Instant, bool)>,
-    /// The computers whose card of agents not started he closed ([`Desk::close_unstarted`]): the card stays
-    /// closed until that computer has none left.
+    /// The agents not started that he put away ([`Desk::close_unstarted`]), each by its id and when it last
+    /// worked: not shown again until it has worked and its computer restarts once more.
     unstarted_closed: HashSet<String>,
     /// The agent he asked to stop, by id, until he says yes or no ([`Desk::ask_stop`]).
     stopping: Option<String>,

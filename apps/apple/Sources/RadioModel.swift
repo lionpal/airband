@@ -169,6 +169,7 @@ import AppKit
         loadCatalog(dir: dir.path)
         Self.protectTakes(dataDir: dir.path)
         desk = Desk.open(dataDir: dir.path, host: self)
+        desk.restoreUnstartedClosed(kept: UserDefaults.standard.stringArray(forKey: "airband.unstarted.closed") ?? [])
         Timings.mark("desk-open")
         #if DEBUG
         // development only: `-airband.devTools '("<a tool id>")'` opens as someone who uses those coding tools, for a screenshot

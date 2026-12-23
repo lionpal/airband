@@ -524,10 +524,22 @@ pub(in crate::tower) fn stops(inner: &Inner, s: &Session, holding: &Holding) -> 
 
 /// Stop what a held agent is doing, now. What he said to it meanwhile is then read together as its next turn.
 pub(super) async fn stop(app: &Arc<App>, id: &str, queued: Option<&str>) -> Result<(), String> {
-    if let Some(line) = queued && let Some(said) = say_within_turn(app, id, line).await {
-        return said;
-    }
-    stop_turn(app, id, queued, None).await
+    // every asking is logged with how it came out: a stop that did nothing was not told from one never asked
+    let started = std::time::Instant::now();
+    let (how, result) = match queued {
+        Some(line) => match say_within_turn(app, id, line).await {
+            Some(said) => ("within its turn", said),
+            None => ("stopping its turn", stop_turn(app, id, queued, None).await),
+        },
+        None => ("stop", stop_turn(app, id, queued, None).await),
+    };
+    let line = queued.map(|l| format!(" for line {}", short_id(l))).unwrap_or_default();
+    let came = match &result {
+        Ok(()) => "taken".to_string(),
+        Err(why) => format!("refused ({why})"),
+    };
+    log(format!("{}: stop asked{line}, {how}: {came}, {} ms", short_id(id), started.elapsed().as_millis()));
+    result
 }
 
 /// Send now, for an agent whose tool reads what it is given between the steps of a turn: his message goes into
@@ -535,30 +547,40 @@ pub(super) async fn stop(app: &Arc<App>, id: &str, queued: Option<&str>) -> Resu
 /// cannot go this way: its turn is then stopped for it, as before.
 async fn say_within_turn(app: &Arc<App>, id: &str, line: &str) -> Option<Result<(), String>> {
     let receipt = deliver::receipt();
-    let (words, lines) = {
+    let (words, claimed) = {
         let mut inner = app.change();
         let reads = inner.find(id).is_some_and(|s| s.agent.harness == crate::adapters::tools::claude_code::HARNESS)
             && inner.kept_held(id).is_some_and(|k| matches!(app.cfg().launchers.get(&k.launcher).and_then(|l| l.held.as_ref()), Some(config::Held::Lines { .. })));
         if !reads { return None }
         inner.reserve_within_turn(id, line, &receipt)?
     };
+    let lines: Vec<String> = claimed.iter().map(|q| q.line.clone()).collect();
     let tower = app.clone();
     let saved = tokio::task::spawn_blocking(move || tower.saver.flush()).await.unwrap_or(false);
     let result = if saved { send_queued(app, id, &words, &receipt, &lines).await } else { Err("the queue could not be saved".into()) };
-    let mut inner = app.change();
-    let said = match result {
-        Ok(taken) => {
-            if taken { inner.accept_mail(id, &receipt, now_ms()); }
-            log(format!("{}: send now, {} lines given within its turn", short_id(id), lines.len()));
-            Ok(())
-        }
-        Err(why) => {
-            log(format!("{}: could not give queued words within its turn: {why}", short_id(id)));
-            inner.put_back(id, &receipt);
-            Err("The message is still queued. Try again.".into())
-        }
+    let said = {
+        let mut inner = app.change();
+        let said = match result {
+            // written, or perhaps written: the claim stands under its receipt until the tool says it read it
+            Ok(taken) => {
+                if taken { inner.accept_mail(id, &receipt, now_ms()); }
+                log(format!("{}: send now, {} lines given within its turn", short_id(id), lines.len()));
+                Ok(())
+            }
+            // an error is said only of what was not written
+            Err(why) => {
+                log(format!("{}: could not give queued words within its turn: {why}", short_id(id)));
+                inner.put_back(id, &receipt, claimed);
+                Err("The message is still queued. Try again.".into())
+            }
+        };
+        inner.tell();
+        said
     };
-    inner.tell();
+    // its turn ended meanwhile: what was put back goes as its next
+    if said.is_err() && app.read().find(id).is_some_and(|s| s.waiting && !s.queue.is_empty()) {
+        flush(app, id).await;
+    }
     Some(said)
 }
 
@@ -582,7 +604,10 @@ async fn stop_turn(app: &Arc<App>, id: &str, queued: Option<&str>, peer: Option<
             return Ok(());
         }
         if let Some(line) = queued {
-            let Some(position) = s.queue.iter().position(|q| q.line == line) else { return Ok(()) };
+            let Some(position) = s.queue.iter().position(|q| q.line == line) else {
+                log(format!("{}: send now did nothing: line {} is no longer in its queue", short_id(id), short_id(line)));
+                return Ok(());
+            };
             if position >= next_turn(&s.queue) {
                 return Err("A command ahead of this message needs its own turn.".into());
             }
@@ -601,7 +626,10 @@ async fn stop_turn(app: &Arc<App>, id: &str, queued: Option<&str>, peer: Option<
         let reports_end = s.agent.harness == crate::adapters::tools::claude_code::HARNESS
             || matches!(app.cfg().launchers.get(&kept.launcher).and_then(|l| l.held.as_ref()), Some(config::Held::Acp { .. }));
         if reports_end && let Some(s) = inner.session(id) {
-            if s.interrupting { return Ok(()) }
+            if s.interrupting {
+                log(format!("{}: stop did nothing: one is already under way", short_id(id)));
+                return Ok(());
+            }
             s.interrupting = true;
         }
         (kept, questions, reports_end)
