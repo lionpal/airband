@@ -2,7 +2,9 @@ import SwiftUI
 
 /// The + on a team's row: the New chat card, filled in as the team has it.
 struct NewAgentButton: View {
-    @EnvironmentObject var model: RadioModel
+    /// The one model, read and not watched: this is drawn again when what it is given changes, not each time
+    /// anything anywhere in the app does. A list of many agents has one of these in every row.
+    private var model: RadioModel { RadioModel.shared }
     let room: DeskRoom
 
     var body: some View {

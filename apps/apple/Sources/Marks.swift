@@ -30,7 +30,9 @@ struct Badge: View {
 }
 /// Two small pictures for an agent: the coding tool it is, and the computer it is on when he has several.
 struct AgentMarks: View {
-    @EnvironmentObject var model: RadioModel
+    /// The one model, read and not watched: this is drawn again when what it is given changes, not each time
+    /// anything anywhere in the app does. A list of many agents has one of these in every row.
+    private var model: RadioModel { RadioModel.shared }
     let agent: DeskMember
 
     var body: some View {
@@ -133,7 +135,9 @@ struct PinnedAgent: View {
 }
 /// The one-tap pin on an agent's row in the list of his agents: pinned, it is at the top of the view of everyone.
 struct PinToggle: View {
-    @EnvironmentObject var model: RadioModel
+    /// The one model, read and not watched: this is drawn again when what it is given changes, not each time
+    /// anything anywhere in the app does. A list of many agents has one of these in every row.
+    private var model: RadioModel { RadioModel.shared }
     let agent: DeskMember
 
     var body: some View {

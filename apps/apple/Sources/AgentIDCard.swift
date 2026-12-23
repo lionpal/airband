@@ -7,7 +7,9 @@ import SwiftUI
 struct AgentIDCard: View {
     enum Size { case whole, helper }
 
-    @EnvironmentObject var model: RadioModel
+    /// The one model, read and not watched: this is drawn again when what it is given changes, not each time
+    /// anything anywhere in the app does. A list of many agents has one of these in every row.
+    private var model: RadioModel { RadioModel.shared }
     let card: DeskAgentCard
     /// Its team's place in the list of team colours: its badge is drawn on it.
     let colour: UInt8?

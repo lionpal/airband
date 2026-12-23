@@ -8,7 +8,9 @@ import SwiftUI
 
 /// Its picture, else its initials, square with round corners. The picture is fetched once per version and kept.
 struct AgentAvatar: View {
-    @EnvironmentObject var model: RadioModel
+    /// The one model, read and not watched: this is drawn again when what it is given changes, not each time
+    /// anything anywhere in the app does. A list of many agents has one of these in every row.
+    private var model: RadioModel { RadioModel.shared }
     let name: String
     let version: String?
     var size: CGFloat = 40
