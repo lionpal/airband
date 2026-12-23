@@ -212,7 +212,9 @@ impl Inner {
             || (!s.waiting && !open.is_empty() && self.last_said(&s.agent.id).is_some_and(|e| {
                 // Account errors belong to the turn that ended. A retry can
                 // start before the old notification is dismissed.
+                // A question that does not hold up its turn leaves it at work.
                 !e.background && e.account.is_none() && e.kind == Some(Kind::NeedsYou) && open.contains(&e.id)
+                    && !self.permits.values().any(|p| p.entry == e.id && p.question == Some(airband_core::agent::QuestionBehavior::Nonblocking))
             }))
         {
             return AgentState::Asking;
