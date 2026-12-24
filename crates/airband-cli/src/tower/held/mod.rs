@@ -614,7 +614,7 @@ async fn stop_turn(app: &Arc<App>, id: &str, queued: Option<&str>, peer: Option<
     let lock = app.reviving.one_at_a_time(id);
     let turn = lock.lock().await;
     if peer.is_some_and(|(_, still_queued)| !still_queued()) { return Ok(()) }
-    let (kept, questions, reports_end) = {
+    let (kept, questions, reports_end, stopping) = {
         let mut inner = app.change();
         let s = inner.find(id).cloned().ok_or_else(|| Say::NotRunning.said())?;
         if let Some((ends, _)) = peer && (s.turn_ends != ends || s.waiting || s.interrupting || !s.queue.is_empty() || inner.restarting.contains(id)) {
@@ -649,9 +649,11 @@ async fn stop_turn(app: &Arc<App>, id: &str, queued: Option<&str>, peer: Option<
             }
             s.interrupting = true;
         }
-        (kept, questions, reports_end.then_some(s.turn_ends))
+        // Only Claude Code's stop is watched for a missing report. An ACP driver keeps trying a prompt its
+        // executor turned away through a stop, and says when the turn ends: its turn is not taken from it.
+        let watched = reports_end && s.agent.harness == crate::adapters::tools::claude_code::HARNESS;
+        (kept, questions, reports_end, watched.then_some(s.turn_ends))
     };
-    let (reports_end, stopping) = (reports_end.is_some(), reports_end);
     let stop = if queued.is_some() || peer.is_some() { crate::hold::Tell::SendNow } else { crate::hold::Tell::Stop };
     if tell_holder(&kept, stop).await.is_err() {
         if let Some(s) = app.change().session(id) {

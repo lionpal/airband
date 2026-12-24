@@ -637,6 +637,27 @@ impl std::fmt::Debug for Event {
     }
 }
 
+/// What came of a message his words went in, as the session it went to says afterwards
+/// ([`Deliver::Socket::replies`]), whatever its tool's own words for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Came {
+    /// It waits at his computer for him to let it in.
+    Held,
+    /// The session has it.
+    Delivered,
+    /// The session will never have it, and why.
+    TurnedAway(TurnedAway),
+}
+
+/// Why a session will never have a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnedAway {
+    Denied,
+    Expired,
+    Refused,
+    Dropped,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -716,25 +737,4 @@ mod tests {
             assert!(serde_json::from_str::<AgentEvent>(odd).is_err(), "{odd}");
         }
     }
-}
-
-/// What came of a message his words went in, as the session it went to says afterwards
-/// ([`Deliver::Socket::replies`]), whatever its tool's own words for it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Came {
-    /// It waits at his computer for him to let it in.
-    Held,
-    /// The session has it.
-    Delivered,
-    /// The session will never have it, and why.
-    TurnedAway(TurnedAway),
-}
-
-/// Why a session will never have a message.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TurnedAway {
-    Denied,
-    Expired,
-    Refused,
-    Dropped,
 }
