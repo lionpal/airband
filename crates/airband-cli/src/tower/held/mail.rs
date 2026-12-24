@@ -58,6 +58,11 @@ impl Mail {
         self.sending.contains_key(id)
     }
 
+    /// Whether this line has been written to this agent and not yet confirmed by it.
+    pub(in crate::tower) fn given(&self, id: &str, line: &str) -> bool {
+        self.sending.get(id).is_some_and(|b| b.lines.iter().any(|q| q.line == line))
+    }
+
     pub(in crate::tower) fn waiting(&self, line: &str) -> bool {
         self.parked.values().chain(self.sending.values().map(|b| &b.lines))
             .any(|lines| lines.iter().any(|q| q.line == line))

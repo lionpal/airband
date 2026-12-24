@@ -542,6 +542,9 @@ pub(super) async fn stop(app: &Arc<App>, id: &str, queued: Option<&str>) -> Resu
     let (how, result) = match queued {
         Some(line) => match say_within_turn(app, id, line).await {
             Some(said) => ("within its turn", said),
+            // asked again for a line already given within its turn and not yet read: it is on a long step, and
+            // he will not wait for it. The turn is stopped, and the tool reads what it was given next.
+            None if app.read().mail.given(id, line) => ("stopping its turn for a line it has not read", stop_turn(app, id, None, None).await),
             None => ("stopping its turn", stop_turn(app, id, queued, None).await),
         },
         None => ("stop", stop_turn(app, id, queued, None).await),
