@@ -463,9 +463,14 @@ struct FeedView: View {
         // (the live panel, the list of agents), so the two are never on screen at once
         .onChange(of: typing) { _, now in
             guard now else { return }
+            // nothing his computers changed is drawn while the keyboard comes up
+            if !keyboardVisible { model.holdWhileKeyboardRises() }
             if liveOpen { showLive(false) }
             if model.view.agentsOpen { withAnimation(.snappy(duration: 0.25)) { model.showAgents(false) } }
         }
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in model.keyboardIsUp() }
+        #endif
         // a question's keyboard button: open the text box, for that question
         .onChange(of: model.backInBox) { _, words in
             guard let words else { return }

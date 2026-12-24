@@ -464,8 +464,8 @@ import AppKit
     private var settling = false
     private var settles = 0
     /// What his computers change is not drawn now: he scrolls or pulls, a scroll has just stopped, or the list of
-    /// agents is sliding.
-    private var blocked: Bool { holding || settling || drawerSliding != 0 }
+    /// agents is sliding, or the keyboard is coming up.
+    private var blocked: Bool { holding || settling || drawerSliding != 0 || keyboardRising != 0 }
     /// Askings of the core for the screens, counted; the one last drawn; and one answered while he scrolled, kept
     /// for when he is done.
     private var drawn = 0
@@ -482,6 +482,7 @@ import AppKit
     private var keptBack = false
     private var drawerPulled = false
     private var drawerSliding = 0
+    private var keyboardRising = 0
     private var holding: Bool { pulled || scrolling || drawerPulled }
     /// The list of agents under his finger, pulled open or closed: what changes on his computers waits, as it
     /// does for a pull back, so each step of the finger moves the list and draws nothing again.
@@ -491,6 +492,27 @@ import AppKit
         #endif
         guard drawerPulled != on else { return }
         drawerPulled = on
+        flushHeld()
+    }
+    /// He tapped the box he types in, and the keyboard is coming up. Until it is up (`keyboardIsUp`), and for
+    /// most of a second at the longest, what his computers say changed waits: the chat drawn again just then
+    /// kept the keyboard's first frame waiting, and the room made for it stood empty. What he does himself is
+    /// drawn at once all the same.
+    func holdWhileKeyboardRises() {
+        #if DEBUG
+        if Dev.flag("devNoHold") { return }
+        #endif
+        keyboardRising += 1
+        let mine = keyboardRising
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            guard let self, self.keyboardRising == mine else { return }
+            self.keyboardIsUp()
+        }
+    }
+    /// The keyboard is up: what was kept back is drawn.
+    func keyboardIsUp() {
+        guard keyboardRising != 0 else { return }
+        keyboardRising = 0
         flushHeld()
     }
     /// The list of agents has just been opened or closed and is sliding into place. For that third of a second
