@@ -235,8 +235,11 @@ async fn refresh_login(app: &Arc<App>, kept: &Kept, after_limit: bool) -> Result
 }
 
 /// A missing process by itself is inconclusive: an older tower may have recorded
-/// a different process. Ask the holder too. This only changes what is shown,
-/// never the queue, a pending stop, the reservation or the process itself.
+/// a different process. Ask the holder too. For a stop under way or a scheduled turn this only changes what is
+/// shown, never the queue, the pending stop, the reservation or the process itself. An ordinary turn whose
+/// process and holder are both gone is closed: nothing is left to end it, and until it ends everything he sends
+/// waits behind it. What he sent that was never given to the agent then reopens the saved conversation; what
+/// was given and not confirmed is not sent again.
 pub(super) async fn check_holders(app: &Arc<App>) {
     let candidates: Vec<_> = app.read().sessions.iter()
         .filter(|s| !s.waiting && s.agent.deliver == Some(Deliver::Held))
@@ -251,6 +254,7 @@ pub(super) async fn check_holders(app: &Arc<App>) {
             Err(_) => continue,
         };
         if missing == gone { continue; }
+        let mut abandoned = false;
         let mut inner = app.change();
         if let Some(s) = inner.session(&id)
             && !s.waiting && s.agent.deliver == Some(Deliver::Held)
@@ -264,11 +268,20 @@ pub(super) async fn check_holders(app: &Arc<App>) {
                 } else if s.scheduled.is_some() {
                     "The scheduled agent disappeared before reporting a result. After pending work is settled, the next scheduled turn can reopen it and check local history."
                 } else {
-                    "The agent process and its connection are gone. Restart to reopen the saved conversation. Check which messages were received."
+                    abandoned = true;
+                    "The agent process and its connection are gone, so its turn is closed. Message it to reopen the saved conversation. Check which messages were received."
                 };
                 intake::enqueue(&mut inner, &id, true, why.into(), Some(Kind::Fyi), Vec::new(), None);
             }
             inner.tell();
+        }
+        drop(inner);
+        if abandoned && carry::turn_cut_short(app, &id) {
+            log(format!("{}: its process and holder are gone, so the turn they left is closed", short_id(&id)));
+            if let Some(s) = app.change().session(&id) {
+                s.holder_missing = false;
+            }
+            release(app, &id);
         }
     }
 }
@@ -1324,6 +1337,25 @@ mod tests {
         fn run_here(&self, _run: edges::procs::Run) -> bool {
             true
         }
+    }
+
+    #[tokio::test]
+    async fn an_ordinary_turn_whose_process_and_holder_are_gone_is_closed_so_what_he_sends_is_not_left_waiting() {
+        use std::sync::atomic::Ordering;
+        let procs = Arc::new(Slow::default());
+        let app = terminal_agent("missing-holder-turn", procs.clone(), None);
+        let id = config::random_hex(16);
+        let old = Agent { cwd: Some("/w/shop".into()), pid: Some(42), deliver: Some(Deliver::Held), ..crate::adapters::agent_with(&id, "test") };
+        app.change().check_in(&old).unwrap();
+        app.change().session(&id).unwrap().waiting = false;
+        check_holders(&app).await;
+        assert!(!app.read().find(&id).unwrap().waiting, "while its process is there, the turn is its own");
+        procs.gone.store(true, Ordering::SeqCst);
+        check_holders(&app).await;
+        let inner = app.read();
+        let s = inner.find(&id).unwrap();
+        assert!(s.waiting && !s.holder_missing && !s.interrupting);
+        assert_eq!(inner.log.iter().filter(|e| e.notice && e.full.contains("its turn is closed")).count(), 1);
     }
 
     #[tokio::test]

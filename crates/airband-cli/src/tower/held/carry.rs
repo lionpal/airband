@@ -143,7 +143,7 @@ fn say_cut_short(app: &Arc<App>, cut: &[String]) {
 /// The process that ran a held agent's turn is gone, or was replaced: the turn is over, what it asked him is
 /// closed, and a stop he asked for has nothing left to stop. Whether it was in a turn. Without this it stays
 /// marked as at work for good, and everything he sends it waits behind a turn that never ends.
-fn turn_cut_short(app: &Arc<App>, id: &str) -> bool {
+pub(super) fn turn_cut_short(app: &Arc<App>, id: &str) -> bool {
     let interrupted = {
         let mut inner = app.change();
         if !inner.find(id).is_some_and(|s| s.agent.deliver == Some(Deliver::Held)) {
