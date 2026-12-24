@@ -362,6 +362,9 @@ impl Desk {
             newest.push(i);
         }
         let mut feed: Vec<_> = newest.iter().rev().map(|&i| opened(&all[i])).collect();
+        if let Some(agent) = agent.as_ref() {
+            where_taken(&mut feed, agent);
+        }
         // Older than those and still in the chat, before them and in their order:
         // - what waits on him still (a question, a request for leave, a turn that failed): the number on the icon
         //   counts its agent for as long as it waits, so he can always get to it and answer it or put it away;
@@ -1109,6 +1112,65 @@ pub(super) fn peer_line(l: &airband_core::radio::PeerLink) -> DeskPeerLine {
         }, true),
     };
     DeskPeerLine { to: l.computer.clone(), line, down }
+}
+
+/// In one agent's chat, what he said to it stands where the agent took it: a line still waiting its turn under
+/// everything the agent has said since, and one it read late under what it said before reading it. In the order
+/// they were written, what an agent says in the turn it was already in reads as its answer to words it has not
+/// seen yet.
+fn where_taken(feed: &mut Vec<ChatMessage>, agent: &str) {
+    let own = |m: &ChatMessage| m.his && m.to_agents.len() == 1 && m.to_agents[0] == agent;
+    // those still waiting go under all there is, in the order he said them
+    let (waiting, mut rest): (Vec<_>, Vec<_>) = std::mem::take(feed).into_iter().partition(|m| own(m) && m.queued);
+    let mut i = 0;
+    while i < rest.len() {
+        let m = &rest[i];
+        // one read late goes as far down as the agent's lines written before it took this one
+        let past = if own(m) {
+            let taken = m.seen.map_or(m.at, |seen| seen.max(m.at));
+            rest[i + 1..].iter().take_while(|n| !n.his && n.at <= taken).count()
+        } else {
+            0
+        };
+        if past > 0 {
+            let line = rest.remove(i);
+            rest.insert(i + past, line);
+        }
+        i += 1;
+    }
+    rest.extend(waiting);
+    *feed = rest;
+}
+
+#[cfg(test)]
+mod where_taken_tests {
+    use super::*;
+    use crate::desk::tests::msg;
+
+    fn his(id: &str, at: u64, queued: bool, seen: Option<u64>) -> ChatMessage {
+        ChatMessage { to_agents: vec!["a".into()], queued, seen, ..msg(id, at, "you", "garden", false) }
+    }
+    fn ids(feed: &[ChatMessage]) -> Vec<&str> {
+        feed.iter().map(|m| m.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_line_waiting_its_turn_stays_under_what_the_agent_says_meanwhile() {
+        let mut feed = vec![msg("before", 1, "a", "garden", false), his("waiting", 2, true, None), msg("meanwhile", 3, "a", "garden", false), his("second", 4, true, None), msg("still", 5, "a", "garden", false)];
+        where_taken(&mut feed, "a");
+        assert_eq!(ids(&feed), ["before", "meanwhile", "still", "waiting", "second"]);
+    }
+
+    #[test]
+    fn a_line_read_late_stands_where_it_was_read_and_one_read_at_once_does_not_move() {
+        let mut feed = vec![his("late", 2, false, Some(6)), msg("meanwhile", 3, "a", "garden", false), msg("more", 5, "a", "garden", false), msg("answer", 7, "a", "garden", false), his("at once", 8, false, Some(8)), msg("next", 9, "a", "garden", false)];
+        where_taken(&mut feed, "a");
+        assert_eq!(ids(&feed), ["meanwhile", "more", "late", "answer", "at once", "next"]);
+        // what he said to another agent, or to several, is left where it is
+        let mut other = vec![ChatMessage { to_agents: vec!["b".into()], ..his("to b", 1, true, None) }, msg("said", 2, "a", "garden", false)];
+        where_taken(&mut other, "a");
+        assert_eq!(ids(&other), ["to b", "said"]);
+    }
 }
 
 #[cfg(test)]
