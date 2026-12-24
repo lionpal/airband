@@ -440,6 +440,8 @@ struct ContextView: View {
             model.inBox(words)
             focused = true
         }
+        // the page swiped away with words in its box: they are not lost
+        .onDisappear { giveBack() }
     }
 
     private var talkingBar: some View {
@@ -554,13 +556,29 @@ struct ContextView: View {
         }
     }
 
+    /// What he had typed in the box under this page comes into the box here, in front of anything typed here
+    /// already, and the one under it is emptied: he goes on with the same words, answering this.
+    private func takeBox() {
+        let typed = UserDefaults.standard.string(forKey: FeedView.keptDraft) ?? ""
+        if !typed.isBlank { draft = draft.isBlank ? typed : typed + "\n" + draft }
+        model.boxTaken += 1
+    }
+    /// What he typed here and did not send goes back to the box under this page.
+    private func giveBack() {
+        guard !draft.isBlank else { return }
+        model.backInBox = draft
+        draft = ""
+    }
+
     private func beginTyping() {
+        takeBox()
         model.pick(m.id)
         withAnimation(.snappy(duration: 0.2)) { reply = .typing }
         DispatchQueue.main.async { focused = true }
     }
 
     private func switchToTyping() {
+        takeBox()
         withAnimation(.snappy(duration: 0.2)) { reply = .typing }
         if model.listening { model.recordToKeyboard() }
         DispatchQueue.main.async { focused = true }
@@ -594,7 +612,7 @@ struct ContextView: View {
 
     private func resetReply() {
         focused = false
-        draft = ""
+        giveBack()
         begunHere = false
         if model.picked == m.id { model.pick(nil) }
         withAnimation(.snappy(duration: 0.2)) { reply = .none }

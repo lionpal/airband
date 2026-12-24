@@ -195,7 +195,12 @@ extension FeedView {
         // the microphone recording: the colours rise behind the buttons, from the foot of the screen
         .background(alignment: .bottom) { if glow.showsWash { RecordingWash().ignoresSafeArea(edges: .bottom).allowsHitTesting(false).transition(.opacity) } }
         .animation(.easeOut(duration: 0.15), value: atEnd)
-        .onChange(of: model.picked) { _, id in if id != nil && typingOpen { typing = true } }
+        // (not while a question is open whole over the chat: the box there is the one he types in then)
+        .onChange(of: model.picked) { _, id in if id != nil && typingOpen && model.contextAsked == nil { typing = true } }
+        .onChange(of: model.boxTaken) { _, _ in
+            typing = false
+            draft = ""
+        }
         // the core reads the box: what it holds, and who it is for, decide the list above it
         .onChange(of: draft) { _, text in
             model.typing(text, for: aimedAgent)

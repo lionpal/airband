@@ -108,6 +108,9 @@ import AppKit
     @Published var caption: Caption?
     /// A question's keyboard button was tapped: the screen opens the text box for it.
     @Published var typeNow = false
+    /// A question opened whole took what he had typed in the box under it into its own (counted): the box
+    /// under it is emptied and lets go of the keyboard. He has one thing he is typing, wherever he types it.
+    @Published var boxTaken = 0
     /// Words of his he took back before they went: the box takes them, to change and send again.
     @Published var backInBox: String?
     /// His Agents page is open.
