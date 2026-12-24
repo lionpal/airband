@@ -903,8 +903,7 @@ one ("update the app"). A secret that is not 64 hex characters is refused as the
 
 ## `airband.peer/1`: tower ↔ tower
 
-Experimental, and off until he turns it on: on his phone (Settings, under Experimental: "Agents on your
-computers can message each other"), which tells each computer (`switch`), or with `airband peers on|off` on one
+Experimental, and off until he turns it on: on his phone (Settings, under Experimental: "Agents can message each other"), which tells each computer (`switch`), or with `airband peers on|off` on one
 computer. Off, which is how a new install and an upgrade start, a tower is introduced to nothing, opens no
 channel toward another, and refuses every request a peer key opens `not_allowed`; an agent that asks is told
 "Messages between computers are off. Turn them on in airband's Settings, under Experimental." Turned off, its
@@ -1004,7 +1003,7 @@ or "Move to <computer>" in an agent's menu on his phone (`POST /v1/radio/move` t
 asks whether its work comes too) brings a session from another of his computers here: its whole conversation carries on here, held by
 the tower, and it ends there. The computer it moves to pulls it; the one it leaves only answers, and only while
 he lets it: **giving sessions away** is off until he turns it on, on his phone (Settings, under Experimental:
-"Computers can take sessions from each other", which tells every computer, `change: "moves"`), or with `airband
+"Computers can take sessions", which tells every computer, `change: "moves"`), or with `airband
 peers move on` on one computer; and messages between computers must be on at both. Off, every offer is refused
 (`off`), and he is told how to turn it on.
 
