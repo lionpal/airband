@@ -210,7 +210,7 @@ struct Report: View, Equatable {
         // picked: a card drawn round it, reaching past its edges, so nothing in it or around it moves or wraps
         // anew when it is picked or let go
         .background { if picked { RoundedRectangle(cornerRadius: 16).fill(Palette.card).padding(.horizontal, -4).padding(.vertical, -8) } }
-        .contextMenu { LineMenu(m: m) }
+        .holdMenu { LineMenu(m: m) }
     }
 }
 /// What a long press on something an agent said offers: its words to copy and, for one that was not read
@@ -372,7 +372,7 @@ struct Question: View, Equatable {
                 .padding(.trailing, 4)
             }
         }
-        .contextMenu { LineMenu(m: m) }
+        .holdMenu { LineMenu(m: m) }
         #if DEBUG
         // development only: `-airband.devContext <callsign>` opens that agent's question, for a screenshot,
         // and `-airband.devPick <callsign>` picks it, as a tap on the sentence would
@@ -512,7 +512,7 @@ struct Mine: View, Equatable {
             .contentShape(Rectangle())
             .accessibilityIdentifier("words")
             // hold it: copy it, or send the same words to someone else
-            .contextMenu {
+            .holdMenu {
                 Button { UIPasteboard.general.string = model.whole(m) } label: { Label("Copy", systemImage: "doc.on.doc") }
                 ResendMenu(m: m)
                 DeleteLine(m: m)
@@ -637,7 +637,7 @@ struct Unsent: View {
                 .contentShape(Rectangle()).onTapGesture { whole.toggle() }
                 .background(Palette.ink.opacity(o.notDelivered == nil ? 0.45 : 0.3), in: RoundedRectangle(cornerRadius: 18))
                 // pressed and held, it can be copied, while it is still being tried as well as once it was not delivered
-                .contextMenu { Button { UIPasteboard.general.string = o.text } label: { Label("Copy", systemImage: "doc.on.doc") } }
+                .holdMenu { Button { UIPasteboard.general.string = o.text } label: { Label("Copy", systemImage: "doc.on.doc") } }
             if let line = o.notDelivered {
                 Text(line).font(.system(size: 13)).foregroundStyle(Palette.ask).multilineTextAlignment(.trailing)
                 HStack(spacing: 18) {
@@ -806,5 +806,21 @@ struct SummaryComing: View {
         .opacity(lit ? 1 : 0.45)
         .onAppear { if !still { withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { lit = true } } }
         .accessibilityLabel("Its summary is coming")
+    }
+}
+
+extension View {
+    /// The menu a line shows when held. On the phone the keyboard is put down a moment into the hold, before
+    /// the menu is up: the menu puts it down anyway, and when that happened under the open menu the chat
+    /// dropped with it and the menu moved from under his finger.
+    func holdMenu<Items: View>(@ViewBuilder _ items: () -> Items) -> some View {
+        #if os(iOS)
+        contextMenu(menuItems: items)
+            .simultaneousGesture(LongPressGesture(minimumDuration: 0.12, maximumDistance: 10).onEnded { _ in
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            })
+        #else
+        contextMenu(menuItems: items)
+        #endif
     }
 }
