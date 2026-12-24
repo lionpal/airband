@@ -642,12 +642,13 @@ async fn stop_turn(app: &Arc<App>, id: &str, queued: Option<&str>, peer: Option<
         if reports_end && let Some(s) = inner.session(id) {
             if s.interrupting {
                 log(format!("{}: stop did nothing: one is already under way", short_id(id)));
-                return Ok(());
+                return Err("It is already stopping.".into());
             }
             s.interrupting = true;
         }
-        (kept, questions, reports_end)
+        (kept, questions, reports_end.then_some(s.turn_ends))
     };
+    let (reports_end, stopping) = (reports_end.is_some(), reports_end);
     let stop = if queued.is_some() || peer.is_some() { crate::hold::Tell::SendNow } else { crate::hold::Tell::Stop };
     if tell_holder(&kept, stop).await.is_err() {
         if let Some(s) = app.change().session(id) {
@@ -676,6 +677,17 @@ async fn stop_turn(app: &Arc<App>, id: &str, queued: Option<&str>, peer: Option<
     // its holder has written the stop to it (it said `taken`), and writes what comes next behind it: the program
     // reads the stop first, so what he said meanwhile can go at once
     drop(turn);
+    if let Some(ends) = stopping {
+        let (app, id, kept) = (app.clone(), id.to_string(), kept.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(STOP_AGAIN).await;
+            if !still_stopping(&app, &id, ends) { return }
+            log(format!("{}: its tool has not reported the stop: asked again", short_id(&id)));
+            tell_holder(&kept, crate::hold::Tell::Stop).await.ok();
+            tokio::time::sleep(STOP_OVERDUE.saturating_sub(STOP_AGAIN)).await;
+            stop_overdue(&app, &id, ends);
+        });
+    }
     if reports_end { return Ok(()) }
     if peer.is_some() {
         peers::turn_ended(app, id, peers::TurnEnd::Stopped { failed: true });
@@ -688,6 +700,29 @@ async fn stop_turn(app: &Arc<App>, id: &str, queued: Option<&str>, peer: Option<
         if waiting { return Err("The message is still queued. Try again.".into()) }
     }
     Ok(())
+}
+
+/// How long after a stop its tool is asked again, and how long until the stop is taken as done without its word.
+const STOP_AGAIN: std::time::Duration = std::time::Duration::from_secs(8);
+const STOP_OVERDUE: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Whether the stop asked of this turn is still waiting for its tool to say the turn ended.
+fn still_stopping(app: &Arc<App>, id: &str, ends: u64) -> bool {
+    app.read().find(id).is_some_and(|s| s.interrupting && !s.waiting && s.turn_ends == ends)
+}
+
+/// A tool that reports the end of a stopped turn did not: the stop was written to it twice and nothing came
+/// back. The turn is taken as stopped, as it is at once for a tool that never reports, so what he said
+/// meanwhile goes to it. Left waiting on that word, the agent stayed at work for good, everything he sent it
+/// stayed queued, and every later Stop and Send now did nothing.
+fn stop_overdue(app: &Arc<App>, id: &str, ends: u64) {
+    if !still_stopping(app, id, ends) { return }
+    let Some(agent) = app.read().find(id).map(|s| s.agent.clone()) else { return };
+    log(format!("{}: its tool did not report the stop in {} s: its turn is taken as stopped", short_id(id), STOP_OVERDUE.as_secs()));
+    let stopped = Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted), failure: None, resets: None };
+    if let Err(e) = intake::take(app, AgentEvent::new(agent, stopped)) {
+        log(format!("{}: its overdue stop was not taken: {e:?}", short_id(id)));
+    }
 }
 
 /// He took back something he said that had not been delivered yet.
@@ -1356,6 +1391,27 @@ mod tests {
         let s = inner.find(&id).unwrap();
         assert!(s.waiting && !s.holder_missing && !s.interrupting);
         assert_eq!(inner.log.iter().filter(|e| e.notice && e.full.contains("its turn is closed")).count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_stop_its_tool_never_reports_is_taken_as_done_so_later_words_and_stops_are_not_left_waiting() {
+        let app = terminal_agent("overdue-stop", Arc::new(Slow::default()), None);
+        let id = config::random_hex(16);
+        let agent = Agent { cwd: Some("/w/shop".into()), pid: Some(42), deliver: Some(Deliver::Held), ..crate::adapters::agent_with(&id, "test") };
+        app.change().check_in(&agent).unwrap();
+        let ends = {
+            let mut inner = app.change();
+            let s = inner.session(&id).unwrap();
+            (s.waiting, s.interrupting) = (false, true);
+            s.turn_ends
+        };
+        // a stop for a turn that has ended since is not this one's
+        stop_overdue(&app, &id, ends + 1);
+        assert!(app.read().find(&id).unwrap().interrupting);
+        stop_overdue(&app, &id, ends);
+        let inner = app.read();
+        let s = inner.find(&id).unwrap();
+        assert!(s.waiting && !s.interrupting && s.turn_ends == ends + 1);
     }
 
     #[tokio::test]
