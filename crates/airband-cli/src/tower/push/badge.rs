@@ -48,11 +48,16 @@ pub(in crate::tower) async fn badge_drops(app: Arc<App>) {
         if !app.push.any() {
             continue;
         }
+        let looked = std::time::Instant::now();
         let behind_now = {
             let inner = app.read();
             !behind(&app, &inner, asking_now(&inner)).is_empty()
         };
         if !behind_now {
+            // Counting looks at every agent with the state held, and this runs at every change. On a loaded
+            // computer with hundreds of agents that kept the state from everything else: the next look is no
+            // sooner than ten times as long as this one took. A drop waits [`SETTLE`] before it is sent anyway.
+            tokio::time::sleep((looked.elapsed() * 10).min(Duration::from_secs(2))).await;
             continue;
         }
         tokio::time::sleep(SETTLE).await;

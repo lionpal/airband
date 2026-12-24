@@ -57,29 +57,41 @@ pub(super) async fn page(app: &Arc<App>, radio: &str, q: wire::FeedQuery) -> Fee
     let holding = crate::tower::held::Holding::of(&app.cfg());
     loop {
         // the lines to send, and the change count this answer is good up to
-        let (hits, upto, roster_same, settled): (Vec<Entry>, u64, bool, bool) = {
+        let changed = *changes.borrow();
+        let (hits, upto, roster_same, settled, look_again): (Vec<Entry>, u64, bool, bool, Option<tokio::time::Instant>) = {
             let inner = app.read();
-            let roster_same = roster_seen.is_none_or(|seen| seen == inner.roster_rev(&holding));
+            // only a radio that has a roster asks whether it is still the one: the first answer carries it anyway
+            let (roster_same, look_again) = match roster_seen {
+                None => (true, None),
+                Some(seen) => {
+                    let (roster, as_now) = inner.roster_seen(&holding, changed);
+                    (seen == roster.rev, (!as_now).then(|| tokio::time::Instant::from_std(roster.again)))
+                }
+            };
             let settled = !inner.settled_for(radio, since).is_empty();
             let team_id = team.clone();
             let wanted = |e: &&Entry| inner.in_view(e, team_id.as_ref(), agent.as_ref().map(|a| a.as_str()));
             match since {
                 Some(0) | None => {
                     let hits: Vec<&Entry> = inner.log.iter().filter(|e| e.seq > after).filter(wanted).collect();
-                    (hits[hits.len().saturating_sub(limit)..].iter().map(|e| (*e).clone()).collect(), inner.rev(), roster_same, settled)
+                    (hits[hits.len().saturating_sub(limit)..].iter().map(|e| (*e).clone()).collect(), inner.rev(), roster_same, settled, look_again)
                 }
                 Some(since) => {
                     let mut hits: Vec<&Entry> = inner.log.iter().filter(|e| e.rev > since).filter(wanted).collect();
                     hits.sort_by_key(|e| e.rev);
                     // more changed than fits: send the earliest, and say only how far that goes
                     let upto = if hits.len() > limit { hits[limit - 1].rev } else { inner.rev() };
-                    (hits.into_iter().take(limit).cloned().collect(), upto, roster_same, settled)
+                    (hits.into_iter().take(limit).cloned().collect(), upto, roster_same, settled, look_again)
                 }
             }
         };
         // nothing new: woken when the state changes, and only then looked at again, until the hold is over
-        if hits.is_empty() && roster_same && !settled && tokio::time::timeout_at(until, changes.changed()).await.is_ok() {
-            continue;
+        // a roster that was not as the state is now is looked at again when it may be made again
+        if hits.is_empty() && roster_same && !settled {
+            let wake = look_again.map_or(until, |again| again.min(until));
+            if tokio::time::timeout_at(wake, changes.changed()).await.is_ok() || wake < until {
+                continue;
+            }
         }
         // Someone is reading, so the short versions are worth making. When this radio has settled answers waiting
         // (e.g. "Sending..." on the phone), never hold the feed behind slow summarization: judge in the background
@@ -122,6 +134,7 @@ pub(super) async fn page(app: &Arc<App>, radio: &str, q: wire::FeedQuery) -> Fee
         let whole = hits.len() < limit || matches!(since, Some(0) | None);
         let upto = if whole && inner.log.iter().filter(|e| e.rev > upto).all(|e| sent.contains(&e.id)) { inner.rev() } else { upto };
         let open = inner.open_ids();
+        let roster = inner.roster_seen(&holding, *changes.borrow()).0;
         let messages: Vec<Message> = hits
             .iter()
             .map(|hit| {
@@ -131,7 +144,7 @@ pub(super) async fn page(app: &Arc<App>, radio: &str, q: wire::FeedQuery) -> Fee
                 m
             })
             .collect();
-        return Feed { schema: airband_core::schema::Schema::newest(), rev: upto, messages, roster: inner.roster_entries(&holding), roster_rev: inner.roster_rev(&holding), reads: { let r = app.settings.reader(); r.offer(crate::providers::Job::Summary).map(|(_, o)| o.label.clone()).unwrap_or_default() }, direct: crate::lock::held(&app.listening).iter().map(|a| config::direct_url(*a, app.cfg().port)).collect(), seq: inner.seq(), open: open.into_iter().collect(), quick: airband_core::radio::quick_defaults().into_iter().chain(app.cfg().quick.iter().cloned()).collect(), station: config::station(&app.cfg()), model: config::model(), reads_failed: app.settings.failed(), reading: Some(judge::reads_now(&app.settings)), answers: inner.settled_for(radio, since), log: inner.log_id.clone(), engine_on: true, links: crate::tower::peers::links(app) };
+        return Feed { schema: airband_core::schema::Schema::newest(), rev: upto, messages, roster: roster.entries.clone(), roster_rev: roster.rev, reads: { let r = app.settings.reader(); r.offer(crate::providers::Job::Summary).map(|(_, o)| o.label.clone()).unwrap_or_default() }, direct: crate::lock::held(&app.listening).iter().map(|a| config::direct_url(*a, app.cfg().port)).collect(), seq: inner.seq(), open: open.into_iter().collect(), quick: airband_core::radio::quick_defaults().into_iter().chain(app.cfg().quick.iter().cloned()).collect(), station: config::station(&app.cfg()), model: config::model(), reads_failed: app.settings.failed(), reading: Some(judge::reads_now(&app.settings)), answers: inner.settled_for(radio, since), log: inner.log_id.clone(), engine_on: true, links: crate::tower::peers::links(app) };
     }
 }
 

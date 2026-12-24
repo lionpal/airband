@@ -114,6 +114,8 @@ pub(super) struct Inner {
     pub(super) offered: HashMap<String, Offering>,
     /// Ids of messages that are new or changed since they were last written to the database.
     pub(super) unsaved: std::cell::RefCell<HashSet<String>>,
+    /// The roster as last made for a radio's feed ([`Inner::roster_seen`]), never written.
+    pub(super) roster_seen: std::cell::RefCell<Option<Arc<agents::RosterSeen>>>,
     /// What each kept table held when it was last handed to be written, as a sum of its writing: a table is
     /// written again only when this differs (see [`Inner::changes`]).
     pub(super) written: HashMap<&'static str, u64>,

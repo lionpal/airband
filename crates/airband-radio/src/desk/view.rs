@@ -328,10 +328,16 @@ impl Desk {
                 // even when the writer's own copy is already shown as its normal answer.
                 let reader = m.reader.as_ref().and_then(|r| r.agent.as_ref());
                 let participants = || p.agents.iter().chain(&m.writer.agent).chain(reader);
+                // What an agent answered another agent is its own line too, and that line is a note kept out
+                // of its chat unless it was a result for him. Its chat then has the answer as this line, so
+                // both sides of the exchange are in the chat of each agent.
+                let answered_here = |a: &String| p.writer.as_ref() == Some(a) && !all.iter().any(|x| {
+                    x.peer.is_none() && !x.his && !x.fyi && x.agent.as_ref() == Some(a) && x.at.abs_diff(m.at) <= OWN_ANSWER_WITHIN
+                });
                 if p.agents.is_empty() {
                     false // the author's own answer is already in its chat
                 } else if let Some(a) = agent {
-                    p.agents.contains(a) || reader == Some(a) || (p.writer.is_none() && m.writer.agent.as_ref() == Some(a))
+                    p.agents.contains(a) || reader == Some(a) || (p.writer.is_none() && m.writer.agent.as_ref() == Some(a)) || answered_here(a)
                 } else {
                     !participants().chain(&p.writer).any(|id| worker_ids.contains(id.as_str()))
                         && room.is_none_or(|r| m.room == *r || agents.iter().any(|x| x.room == *r && participants().any(|a| a == &x.id)))
@@ -1118,6 +1124,9 @@ pub(super) fn peer_line(l: &airband_core::radio::PeerLink) -> DeskPeerLine {
 /// everything the agent has said since, and one it read late under what it said before reading it. In the order
 /// they were written, what an agent says in the turn it was already in reads as its answer to words it has not
 /// seen yet.
+/// How far apart an agent's own line and the line between agents made of the same answer can be, in ms.
+const OWN_ANSWER_WITHIN: u64 = 5_000;
+
 fn where_taken(feed: &mut Vec<ChatMessage>, agent: &str) {
     let own = |m: &ChatMessage| m.his && m.to_agents.len() == 1 && m.to_agents[0] == agent;
     // those still waiting go under all there is, in the order he said them

@@ -2721,6 +2721,26 @@ fn a_message_between_computers_shows_once_in_each_agents_chat_and_opens_its_conv
     assert_eq!(desk.view().thread, None);
 }
 
+/// What an agent answered an agent on another computer is in its own chat too. Its tower's copy says the
+/// answer is its own line, and that line is a note kept out of the chat: the line between them stands for it
+/// there. When its own line is a result for him and so in the chat, the line between them is not added to it.
+#[test]
+fn an_agents_answer_to_another_computers_agent_is_in_its_own_chat_once() {
+    let peer = |agents: &[&str], writer: Option<&str>| Some(ChatPeer { thread: "th".into(), agents: agents.iter().map(|a| a.to_string()).collect(), writer: writer.map(Into::into) });
+    let line = |agents: &[&str], writer: Option<&str>| ChatMessage { agent: None, fyi: true, peer: peer(agents, writer), ..msg("answer", 2, "mini · shop one → win · web one", "shop", false) };
+    for (own_is_a_note, feed) in [(true, vec!["answer"]), (false, vec!["own"])] {
+        let own = ChatMessage { fyi: own_is_a_note, ..msg("own", 1, "shop one", "shop", false) };
+        let state = State {
+            computers: vec![station("mini", 1, &[("shop one", "shop")], vec![own, line(&[], Some("shop one"))]), station("win", 2, &[("web one", "web")], vec![line(&["web one"], None)])],
+            ..State::default()
+        };
+        let desk = desk_of(state);
+        let ids = |v: &DeskView| v.feed.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&looked(&desk, None, Some("shop one".into()))), feed);
+        assert_eq!(ids(&looked(&desk, None, Some("web one".into()))), ["answer"]);
+    }
+}
+
 /// Reports between a worker and its lead stay in their own chats, even when the
 /// two computers each supplied only their own participant for the shared message.
 #[test]

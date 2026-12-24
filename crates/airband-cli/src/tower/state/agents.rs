@@ -298,6 +298,28 @@ impl Inner {
         // never 0: that is what a radio sends before it has seen one
         h.finish() | 1
     }
+    /// The roster for a radio's feed, and whether it is as the state is now. Making it looks at every agent
+    /// with the state held, and every radio asks at every change: with hundreds of agents on a loaded computer
+    /// that kept the state from everything else, his words among it. It is made once for all the radios that
+    /// ask at one change (`changed`, the count of changes), and made again no sooner than ten times as long as
+    /// it last took: on a computer that makes it in no time that is every change, as before. One that is not as
+    /// the state is now is looked at again by its radio when that time is up (`again`).
+    pub(in crate::tower) fn roster_seen(&self, holding: &crate::tower::held::Holding, changed: u64) -> (Arc<RosterSeen>, bool) {
+        let now = std::time::Instant::now();
+        if let Some(seen) = self.roster_seen.borrow().as_ref() {
+            let as_now = seen.changed == changed && now.duration_since(seen.made) < RosterSeen::OLDEST;
+            if as_now || now < seen.again { return (seen.clone(), as_now) }
+        }
+        use std::hash::{Hash, Hasher};
+        let entries = self.roster_entries(holding);
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        serde_json::to_string(&entries).unwrap_or_default().hash(&mut h);
+        let made = std::time::Instant::now();
+        let again = made + (made.duration_since(now) * 10).min(RosterSeen::LONGEST);
+        let seen = Arc::new(RosterSeen { entries, rev: h.finish() | 1, changed, made, again });
+        *self.roster_seen.borrow_mut() = Some(seen.clone());
+        (seen, true)
+    }
     /// An open turn is still busy for delivery and permissions. Warn on the
     /// roster without making a quiet build eligible for a group poke.
     pub(in crate::tower) fn quiet_turn(&self, s: &Session, open: &HashSet<String>, now: u64) -> bool {
@@ -438,4 +460,21 @@ impl Inner {
         let (waiting, working) = (names(&|s| s.waiting), names(&|s| self.state_of(s, &open) == AgentState::Working));
         [(!waiting.is_empty()).then(|| format!("Waiting on you: {waiting}.")), (!working.is_empty()).then(|| format!("Working: {working}."))].into_iter().flatten().collect::<Vec<_>>().join(" ")
     }
+}
+
+/// The roster as it was made for a radio's feed: its entries, the number a radio tells one roster from another
+/// by ([`Inner::roster_rev`]), and when it may be made again.
+pub(in crate::tower) struct RosterSeen {
+    pub(in crate::tower) entries: Vec<RosterEntry>,
+    pub(in crate::tower) rev: u64,
+    changed: u64,
+    made: std::time::Instant,
+    pub(in crate::tower) again: std::time::Instant,
+}
+
+impl RosterSeen {
+    /// What only time changes in a roster (a turn gone quiet) is seen within this, with nothing else changed.
+    const OLDEST: std::time::Duration = std::time::Duration::from_secs(20);
+    /// The longest a radio is shown a roster that is not as the state is now.
+    const LONGEST: std::time::Duration = std::time::Duration::from_secs(2);
 }
