@@ -446,7 +446,11 @@ impl Inner {
                 e.peer_turn = None;
                 Kind::Report
             }
+            // a decision it asked of him in what it wrote to another agent: a card in its own chat. The copy the
+            // other agent was sent stays as quiet as the rest of their exchange.
+            Some(PeerTurn::Between) if j.kind == Kind::NeedsYou && e.peer.is_none() => Kind::NeedsYou,
             Some(_) => Kind::Fyi,
+            None if e.peer.is_some() && j.kind == Kind::NeedsYou => Kind::Fyi,
             None if answers => Kind::Report,
             None => j.kind,
         };
@@ -454,15 +458,14 @@ impl Inner {
         e.short = Some(airband_core::redact::redact(&j.say));
         e.more = j.cut;
         e.whole = j.whole;
-        e.options = j.options.clone();
-        e.recommended = j.recommended;
-        e.read = j.read.clone();
+        (e.options, e.recommended) = if kind == Kind::Fyi { (Vec::new(), None) } else { (j.options.clone(), j.recommended) };
+        e.read = j.read.clone().filter(|_| kind != Kind::Fyi);
         e.background = j.background;
         e.own_session = j.own_session;
         let (is_peer_pair, full_copy, short_copy, more_copy, whole_copy) = (e.peer.is_some() || e.peer_turn == Some(PeerTurn::Between), e.full.clone(), e.short.clone(), e.more, e.whole);
         self.touch(id);
         // A quiet note goes in the live panel and is not read out, and neither is what agents say to each other.
-        if kind == Kind::Fyi && self.log.iter().any(|e| e.id == id && e.aloud.unheard()) {
+        if (kind == Kind::Fyi || is_peer_pair) && self.log.iter().any(|e| e.id == id && e.aloud.unheard()) {
             self.set_aloud(id, Aloud::dropped(Dropped::Routine));
         }
         // A peer reply creates both the worker's own turn (`peer_turn == Between`) and the peer line (`peer.is_some()`)
@@ -478,7 +481,12 @@ impl Inner {
                 .collect();
             for sib in siblings {
                 if let Some(s) = self.log.iter_mut().find(|s| s.id == sib) {
-                    s.kind = Some(if s.peer_turn.is_some() { Kind::Fyi } else { kind });
+                    // the question is a card on the asking agent's own line and on no other
+                    let asks_him = j.kind == Kind::NeedsYou && s.peer.is_none() && s.peer_turn == Some(PeerTurn::Between);
+                    s.kind = Some(if asks_him { Kind::NeedsYou } else if s.peer_turn.is_some() || j.kind == Kind::NeedsYou { Kind::Fyi } else { kind });
+                    if asks_him {
+                        (s.options, s.recommended) = (j.options.clone(), j.recommended);
+                    }
                     s.short = short_copy.clone();
                     s.more = more_copy;
                     s.whole = whole_copy;

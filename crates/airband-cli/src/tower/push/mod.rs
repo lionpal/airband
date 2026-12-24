@@ -281,7 +281,8 @@ pub(super) fn consider(app: &Arc<App>, inner: &mut Inner, id: &str) {
     if !app.push.any() {
         return;
     }
-    let Some(e) = inner.log.iter().find(|e| e.id == id).filter(|e| deserves(e, now_ms())) else { return };
+    // (what agents say to each other wakes nobody, a question for him among it included: it waits in the chat)
+    let Some(e) = inner.log.iter().find(|e| e.id == id).filter(|e| e.peer_turn != Some(PeerTurn::Between) && deserves(e, now_ms())) else { return };
     let rev = e.rev;
     if !inner.pushed.insert(id) {
         return;

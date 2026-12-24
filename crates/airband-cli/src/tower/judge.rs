@@ -367,7 +367,9 @@ fn message_for_reading(item: &Item) -> String {
 /// The user follows the exchange between agents in passing.
 const BETWEEN_AGENTS: &str = "One coding agent wrote the message below to another agent. The user is following their \
      exchange. In \"say\", briefly summarize what the sender asked, decided or reported. Refer to the recipient \
-     as another agent if needed. Leave out which computers the agents run on.\n\n";
+     as another agent if needed. Leave out which computers the agents run on. Use \"needs-you\" only when the \
+     message asks the user to decide something, in words meant for the user and not for the other agent; a \
+     question for the other agent is \"fyi\".\n\n";
 
 /// The agent that asked for help is speaking again. It may have finished work for the user.
 const AFTER_REPLY: &str = "Another agent replied to this agent. Use \"report\" only if this agent now reports a new, \
@@ -399,15 +401,17 @@ fn verdict(item: &Item, o: Answer) -> Judged {
     let whole = o.as_written || summary.chars().count() > item.full.trim().chars().count();
     let say = if whole { spoken(&item.full) } else { summary };
     let cut = !whole || !airband_core::prose::plain_is_whole(&item.full);
-    // Only the original asker can report a result to him after hearing back. Neither end of
-    // the exchange can put a question to him this way, whatever the model made of it.
-    if let Some(peer) = item.peer {
+    // Only the original asker can report a result to him after hearing back. What one agent asks the other
+    // is theirs; a decision it asks of him, in what it wrote to the other, is still put to him (a card in its
+    // own chat, which wakes nobody: [`Inner::fill`]).
+    let asks_him = item.peer == Some(PeerTurn::Between) && judged == Kind::NeedsYou;
+    if let Some(peer) = item.peer.filter(|_| !asks_him) {
         let result = peer == PeerTurn::AfterReply && item.asked.is_some() && judged == Kind::Report && !o.background;
         let kind = if result { Kind::Report } else { Kind::Fyi };
         return Judged { kind, say, cut, options: Vec::new(), recommended: None, read: None, background: false, own_session: false, whole };
     }
     // a harness that knows its agent is blocked outranks the judge
-    let kind = item.kind.unwrap_or(judged);
+    let kind = if asks_him { judged } else { item.kind.unwrap_or(judged) };
     // its answer to him is never routine, whatever the model called it
     let kind = if kind == Kind::Fyi && item.answers { Kind::Report } else { kind };
     // only the writer's own refusal of a passed-on answer: another agent's, which it passes on, is not his to give it
@@ -651,6 +655,19 @@ mod tests {
         assert_eq!((j.kind, j.say.as_str()), (Kind::Report, "Still on the importer."));
         // the same words, not a reply to him, are judged as the model says
         assert_eq!(summarize_by(&FakeModel::answers(Ok(fyi)), &cfg, &asked).await.map(|j| j.kind), Some(Kind::Fyi));
+    }
+
+    #[tokio::test]
+    async fn a_decision_asked_of_the_user_in_a_message_to_another_agent_is_still_a_question_for_the_user() {
+        let item = Item { attachments: Default::default(), notice: false, full: "Ten ideas are written up. Which should I build?".into(), kind: Some(Kind::Fyi), say: None, asked: None, answers: false, peer: Some(PeerTurn::Between) };
+        let asks = Answer { kind: Verdict::NeedsYou, say: "Which should I build?".into(), options: vec!["The first".into(), "All".into()], recommended: Some(0), read: None, background: false, answer_in: AnswerIn::Here, as_written: false };
+        let j = judged(&item, asks);
+        assert_eq!(j.kind, Kind::NeedsYou);
+        assert_eq!(j.options, vec!["The first".to_string(), "All".to_string()]);
+        let tells = Answer { kind: Verdict::Report, say: "Ten ideas are written up.".into(), options: Vec::new(), recommended: None, read: None, background: false, answer_in: AnswerIn::Here, as_written: false };
+        assert_eq!(judged(&item, tells).kind, Kind::Fyi, "anything else between agents stays quiet");
+        let cfg = crate::tower::http::tests::app("asks-him").cfg().as_ref().clone();
+        assert!(reading(&cfg, &item).contains("not for the other agent"));
     }
 
     #[test]

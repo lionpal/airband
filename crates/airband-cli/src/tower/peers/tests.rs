@@ -245,10 +245,36 @@ async fn an_agent_asked_for_by_another_computer_is_started_at_once_with_a_line_t
     let _ = std::fs::remove_dir_all(folder.parent().unwrap());
 }
 
+/// An agent answering another agent ends by asking him, the user, to decide something. Read as that, its own
+/// line is a card in its chat with the answers as buttons, which wakes nobody and is not read out; the copy the
+/// other agent was sent stays a note.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_decision_asked_of_him_in_an_answer_to_another_agent_is_a_quiet_card_in_its_own_chat() {
+    use airband_core::agent::{AgentEvent, Event};
+    let (app, ways) = tower("peer-answer-asks");
+    agent(&app, "a2", "/w/airband");
+    let _t = sent_task(&app, send("airband", 1, "Which rides are ready?", "th1")).await;
+    until(|| !crate::lock::held(&ways.0).is_empty() && answering(&app, "a2") == Some(PeerTurn::Between)).await;
+    let a2 = app.read().find("a2").unwrap().agent.clone();
+    const WORDS: &str = "Ten are written up. Which should I build?";
+    crate::tower::intake::take(&app, AgentEvent { id: "e1".into(), ..AgentEvent::new(a2, Event::Said { text: WORDS.into(), kind: None, turn: None }) }).unwrap();
+    let own = app.read().log.iter().find(|e| e.full == WORDS && e.peer.is_none()).map(|e| e.id.clone()).unwrap();
+    let asks = judge::Judged { kind: Kind::NeedsYou, say: "Which should I build?".into(), cut: true, options: vec!["The first".into(), "All".into()], recommended: Some(0), read: None, background: false, own_session: false, whole: false };
+    app.change().fill(&own, &asks);
+    let inner = app.read();
+    let e = inner.entry(&own).unwrap();
+    assert_eq!((e.kind, e.options.len(), e.recommended), (Some(Kind::NeedsYou), 2, Some(0)));
+    assert!(!e.aloud.unheard(), "it is not read out");
+    for copy in inner.log.iter().filter(|e| e.full == WORDS && e.peer.is_some()) {
+        assert_eq!((copy.kind, copy.options.len()), (Some(Kind::Fyi), 0), "the other agent's copy stays a note");
+    }
+}
+
 /// pc bb airband 2 answering airband 1, the Mac's agent: the words that end its turn go back to airband 1 as its
 /// answer. Its own line in his chat is a note between agents from the start, whatever its tool called it, and
-/// stays one once read: never a question of his, so never something his words are taken to answer. What it says
-/// in the turn after, its own, is an ordinary line to him.
+/// stays one once read as anything but a decision asked of him: what one agent asks the other is never a
+/// question of his, so never something his words are taken to answer. What it says in the turn after, its own,
+/// is an ordinary line to him.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agents_answer_to_another_computers_agent_is_a_note_never_a_question_to_him() {
     use airband_core::agent::{AgentEvent, Attention, Event};
@@ -264,7 +290,7 @@ async fn an_agents_answer_to_another_computers_agent_is_a_note_never_a_question_
     assert_eq!((kind, between), (Some(Kind::Fyi), true));
     assert!(!app.read().open_ids().contains(&id), "not a question of his");
     // what is made of it is a note, as a message between agents is
-    let read = judge::Judged { kind: Kind::NeedsYou, say: "Publish?".into(), cut: false, options: vec!["Yes".into(), "No".into()], recommended: None, read: None, background: false, own_session: false, whole: false };
+    let read = judge::Judged { kind: Kind::Report, say: "The build passed.".into(), cut: false, options: Vec::new(), recommended: None, read: None, background: false, own_session: false, whole: false };
     app.change().fill(&id, &read);
     assert_eq!(line("Build passed. Want me to publish it?").0, Some(Kind::Fyi));
     {
