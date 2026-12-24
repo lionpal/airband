@@ -40,7 +40,9 @@ pub(crate) struct Config {
     pub(crate) lan: bool,
     /// Bring back the chats in his terminals that a restart of the computer ended: the tower carries each on,
     /// held, with the same session and name, once it starts after the restart. Off unless he turns it on
-    /// (`airband resume on`). The agents and chats airband runs itself always come back.
+    /// (`airband resume on`). The agents and chats airband runs itself are kept with their chats and started
+    /// when he next speaks to them. While this is off nothing else starts one of those either: not its
+    /// schedule, and not a message from another agent. On, they do, as before 0.9.136.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) resume_terminal_chats: bool,
     /// Whether the tower starts each time he logs in: his answer when `airband start` asked, a flag, or `airband

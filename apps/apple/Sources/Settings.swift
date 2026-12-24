@@ -57,7 +57,6 @@ struct SetupView: View {
                         }
                     }
                         .accessibilityIdentifier("settings-new-agents")
-                    ResumeSwitch(computers: model.view.demo ? [] : model.computers.map(\.id))
                 } header: {
                     Text("Coding agents")
                 }
@@ -107,6 +106,8 @@ struct SetupView: View {
                 }
                 if !model.computers.isEmpty && !model.view.demo {
                     Section {
+                        // off until he turns it on; on, a computer that restarts starts chats again by itself
+                        ResumeSwitch(computers: model.computers.map(\.id))
                         // off until he turns it on; on, his computers are introduced to each other
                         Toggle("Agents on your computers can message each other", isOn: Binding(get: { model.settings?.peers == true }, set: { model.desk.setPeers(on: $0); model.refresh() }))
                         // agents start agents without a card now (0.9.37): there is no switch for it
@@ -123,7 +124,7 @@ struct SetupView: View {
                     } header: {
                         Text("Experimental")
                     } footer: {
-                        Text("Approve everything: every request with Allow is allowed at once, on all your computers, secret files included. YOLO every question: every question an agent asks is answered \u{201C}Do whatever you think is best\u{201D} at once.")
+                        Text("Restart chats by themselves: after a computer restarts, its schedules and other agents may start chats again without you, and chats that were open in its terminals come back. Off, nothing starts until you message it. Approve everything: every request with Allow is allowed at once, on all your computers, secret files included. YOLO every question: every question an agent asks is answered \u{201C}Do whatever you think is best\u{201D} at once.")
                     }
                 }
                 if let ways = model.settings?.contact {
@@ -309,7 +310,8 @@ private struct PasteRow: View {
     }
 }
 
-/// "Bring back terminal chats after a restart", one switch for all his computers: on when every computer that
+/// "Restart chats by themselves after a computer restarts" (terminal chats come back, and schedules and other
+/// agents may start the chats airband runs), one switch for all his computers: on when every computer that
 /// says has it on, and set on all of them at once. Not shown when none of them is new enough to say.
 private struct ResumeSwitch: View {
     @EnvironmentObject var model: RadioModel
@@ -320,21 +322,29 @@ private struct ResumeSwitch: View {
     var body: some View {
         Group {
             if !said.isEmpty {
-                Toggle("Bring back terminal chats after a restart", isOn: Binding(get: { said.values.allSatisfy { $0 } }, set: { set($0) }))
+                Toggle("Restart chats by themselves after a computer restarts", isOn: Binding(get: { said.values.allSatisfy { $0 } }, set: { set($0) }))
                     .tint(Palette.signal).accessibilityIdentifier("resume")
             }
         }
         .task(id: computers) {
             for computer in computers {
                 model.ask("", { try self.model.desk.terminalChatsComeBack(station: computer, on: nil) }) { now, _ in
-                    if let now { said[computer] = now }
+                    guard let now else { return }
+                    said[computer] = now
+                    // what he chose here is for every computer: one that was away when he chose, or was added
+                    // since, is set to it when it answers
+                    if let want = UserDefaults.standard.object(forKey: Self.chosen) as? Bool, want != now { set(want, on: [computer]) }
                 }
             }
         }
     }
 
-    private func set(_ want: Bool) {
-        for computer in said.keys {
+    /// What he last chose with this switch, kept on the phone.
+    private static let chosen = "restart-chats-chosen"
+
+    private func set(_ want: Bool, on some: [String]? = nil) {
+        if some == nil { UserDefaults.standard.set(want, forKey: Self.chosen) }
+        for computer in some ?? Array(said.keys) {
             said[computer] = want
             model.ask("It was not changed.", { try self.model.desk.terminalChatsComeBack(station: computer, on: want) }) { now, wrong in
                 said[computer] = now ?? !want

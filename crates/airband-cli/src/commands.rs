@@ -152,7 +152,7 @@ pub(crate) fn resume(cfg: Config, args: &[String]) -> Result<(), String> {
         _ => return Err("airband resume takes on or off".into()),
     };
     let Some(on) = on else {
-        println!("{}", if cfg.resume_terminal_chats { "On: after this computer restarts, the chats that were open in your terminals come back, run by airband." } else { "Off: after this computer restarts, the chats that were open in your terminals stay ended. airband's own always come back." });
+        println!("{}", if cfg.resume_terminal_chats { "On: after this computer restarts, the chats that were open in your terminals come back, run by airband, and schedules and other agents can start airband's own chats again." } else { "Off: after this computer restarts, nothing starts by itself. The chats that were open in your terminals stay ended, and airband's own start when you message them." });
         println!("Change it:  airband resume on  |  airband resume off");
         return Ok(());
     };

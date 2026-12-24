@@ -141,6 +141,16 @@ pub(super) fn new_id() -> String {
     airband_core::encode::uuid_v4()
 }
 
+/// Whether this agent is one the computer's restart ended that only he starts again: nothing a schedule or
+/// another agent sends it starts it. So unless he has turned on bringing chats back after a restart
+/// (`airband resume on`): a computer that restarted because it was overloaded would otherwise start every chat
+/// a schedule or another agent has words for, at once, and go down again.
+pub(in crate::tower) fn waits_for_him(app: &App, id: &str) -> bool {
+    !app.cfg().resume_terminal_chats && app.read().find(id).is_some_and(|s| s.unstarted && s.agent.deliver == Some(Deliver::Held))
+}
+/// What is said of one that [`waits_for_him`], to whatever had words for it.
+pub(in crate::tower) const WAITS_FOR_HIM: &str = "its chat has not been started since its computer restarted, and only the user starts it";
+
 /// Give a held agent one message of his as its next turn. One whose process has gone (the computer restarted,
 /// or it crashed) is carried on first.
 pub(super) async fn tell(app: &Arc<App>, id: &str, text: &str, lines: &[String]) -> Result<(), String> {
@@ -2134,6 +2144,15 @@ mod tests {
         // and he is told once that work stopped, in a line that deserves a notification
         let told: Vec<&Entry> = inner.log.iter().filter(|e| e.agent.as_deref() == Some(id.as_str()) && e.kind == Some(Kind::Report) && e.full.contains("restarted while this chat was working")).collect();
         assert_eq!(told.len(), 1, "{:?}", inner.log.iter().map(|e| &e.full).collect::<Vec<_>>());
+        drop(inner);
+        // and nothing but him starts it: a schedule or another agent with words for it is turned away, unless
+        // he has turned on bringing chats back after a restart
+        assert!(waits_for_him(&app, &id));
+        app.settings.change(|cfg| cfg.resume_terminal_chats = true).unwrap();
+        assert!(!waits_for_him(&app, &id));
+        app.settings.change(|cfg| cfg.resume_terminal_chats = false).unwrap();
+        app.change().session(&id).unwrap().unstarted = false;
+        assert!(!waits_for_him(&app, &id), "one he has started is spoken to by anything, as before");
     }
 
     #[test]

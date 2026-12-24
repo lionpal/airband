@@ -100,6 +100,9 @@ async fn answered(app: &Arc<App>, mut q: Question, permit: String) {
     app.db(move |store| kept::put_question(store, &q2)).await;
     let how = app.read().find(&q.agent).and_then(|s| s.agent.deliver.clone());
     let Some(how) = how else { return log(format!("question {}: the agent that asked has gone; the answer is kept", short_id(&q.id))) };
+    if how == Deliver::Held && crate::tower::held::waits_for_him(app, &q.agent) {
+        return log(format!("question {}: {}; the answer is kept", short_id(&q.id), crate::tower::held::WAITS_FOR_HIM));
+    }
     if let Err(e) = deliver::deliver(app, &how, &q.agent, &words, &[]).await {
         log(format!("question {}: the answer could not be taken to its agent ({}); it is kept", short_id(&q.id), airband_core::prose::clip(&e, 120)));
     }

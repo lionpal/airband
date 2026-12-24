@@ -346,6 +346,11 @@ async fn give(app: &Arc<App>, p: &Pending, how: Option<Deliver>) -> Handed {
         } else { "the agent it was for is no longer on this computer" };
         return Handed::Failed(why.into());
     };
+    // one the computer's restart ended is not started by another agent's message
+    if how == Deliver::Held && crate::tower::held::waits_for_him(app, &p.agent) {
+        log(format!("agent {}: a message from another agent was not delivered: {}", short_id(&p.agent), crate::tower::held::WAITS_FOR_HIM));
+        return Handed::Failed(crate::tower::held::WAITS_FOR_HIM.into());
+    }
     let words = p.words.text();
     let got = deliver::deliver(app, &how, &p.agent, &words, std::slice::from_ref(&p.line)).await;
     match got {

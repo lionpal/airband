@@ -185,6 +185,19 @@ pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run, mut events: 
         run.why = why;
         run
     };
+    // one the computer's restart ended is not started by its schedule: it misses this run, and its events go
+    // with the next once he has started it
+    if let Some(agent) = s.agent.as_deref().filter(|a| !s.fresh && crate::tower::held::waits_for_him(app, a)) {
+        if !events.is_empty() {
+            app.schedules.with(|k| {
+                let (list, gone) = k.pending.entry(s.id.clone()).or_default();
+                list.splice(0..0, events.drain(..));
+                *gone += let_go;
+            });
+        }
+        log(format!("trigger {}: skipped ({} {})", short_id(&s.id), short_id(agent), crate::tower::held::WAITS_FOR_HIM));
+        return save_run(app, end(run, RunState::Skipped, Some(crate::tower::held::WAITS_FOR_HIM.into()))).await;
+    }
     // an agent busy with other work is waited for before its gate looks, so what the gate prints is what holds
     // when the agent reads it; one still busy after that misses this run, which is not a failure: the events it
     // waited on go with the next
