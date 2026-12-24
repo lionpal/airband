@@ -291,6 +291,7 @@ impl Inner {
     /// A number that changes when anything a radio shows about the agents does: who is there, what each is
     /// called, its state, what it is doing.
     /// `carried`: the coding tools a launcher here carries on ([`crate::tower::held::carried_on`]).
+    #[cfg(test)]
     pub(in crate::tower) fn roster_rev(&self, holding: &crate::tower::held::Holding) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
