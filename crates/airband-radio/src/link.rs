@@ -14,6 +14,10 @@ pub(crate) const POLL_TIMEOUT: Duration = Duration::from_secs(50);
 /// How long something he said is given to reach the tower straight, on his own network, before it is sent
 /// through the relay as well: a tower in the room has taken it well before this.
 pub(crate) const SAID_HEAD_START: Duration = Duration::from_millis(250);
+/// The same, at an address of his computer's that answered the request before this one: it is there, so the
+/// relay is left out unless it fails or takes this long. An address he has left behind refuses or times out
+/// well before this (the connection is given 700 ms), and the relay is asked at once then.
+pub(crate) const SAID_HEAD_START_KNOWN: Duration = Duration::from_secs(2);
 
 use airband_core::radio::wire::{self, Endpoint, Nothing, Refusal, at};
 use airband_core::relay::Route as RelayRoute;
@@ -645,16 +649,18 @@ impl Link {
                 // works when the relay does not. Only while the relay still keeps earlier words of his does
                 // something he says go by the relay first, so it keeps its place behind them. A question asked
                 // while it is not known whether the tower is on this network is asked both ways at once.
-                // Something he says goes straight with the relay a moment behind, whether or not the tower
-                // answered there last time: he never waits long on an address nothing answers at, and the
-                // tower takes his words once by their id however many ways they come. Any other request that
+                // Something he says goes straight with the relay behind it: a moment behind while it is not
+                // known whether the tower is there, and only when that fails or is slow once it has answered
+                // there, so at home his words do not go by the relay as well. He never waits long on an address
+                // nothing answers at, and the tower takes his words once by their id however many ways they
+                // come. Any other request that
                 // changes something goes one way at a time, as the tower could be handed it twice.
                 let question = !ordered && method == Method::Get;
                 if !(ordered && self.kept_at_relay.load(std::sync::atomic::Ordering::SeqCst)) {
                     match self.tries(question || ordered) {
                         Some(Tries::Untried(addrs)) if question => return self.race(addrs, keys, by_relay, &asked, Duration::ZERO, steps),
                         Some(Tries::Untried(addrs)) if ordered => return self.race(addrs, keys, by_relay, &asked, SAID_HEAD_START, steps),
-                        Some(Tries::Known(good)) if ordered => return self.race(vec![good], keys, by_relay, &asked, SAID_HEAD_START, steps),
+                        Some(Tries::Known(good)) if ordered => return self.race(vec![good], keys, by_relay, &asked, SAID_HEAD_START_KNOWN, steps),
                         Some(tries) => {
                             let tries = match tries {
                                 Tries::Known(good) => vec![good],
@@ -1253,6 +1259,29 @@ mod tests {
         }
         thread::sleep(Duration::from_millis(SAID_HEAD_START.as_millis() as u64 + 200));
         assert_eq!((straight.lock().unwrap().len(), by_relay.lock().unwrap().len()), (2, 0));
+    }
+
+    #[test]
+    fn at_an_address_that_has_answered_what_he_says_is_not_sent_by_the_relay_as_well_while_it_is_only_slow() {
+        let secret = "ab".repeat(32);
+        let keys = Keys::derive(&secret).unwrap();
+        let (relay, by_relay) = sealed_tower(keys.clone(), "by relay", Some(Duration::ZERO));
+        // his computer at home, busy: half a second to answer
+        let (home, straight) = sealed_tower(keys, "straight", Some(Duration::from_millis(500)));
+        let link = Link::new(Pairing::Relay { relay, secret }, "test", Trail::open(None, crate::engines::DeviceKind::Phone)).unwrap();
+        link.set_direct(vec![home]);
+        // not known to be there yet: the relay is asked a moment behind, and answers first
+        let (got, ways, _) = saying(&link, "0123456789ab");
+        assert!(matches!(got, Ok(Sent::Taken)), "{got:?}");
+        assert_eq!(ways, [Way::Relay]);
+        // the straight try ends, and the address is known
+        thread::sleep(Duration::from_millis(700));
+        let (got, ways, took) = saying(&link, "0123456789ac");
+        assert!(matches!(got, Ok(Sent::Taken)), "{got:?}");
+        assert_eq!(ways, [Way::Near]);
+        assert!(took < SAID_HEAD_START_KNOWN, "{took:?}");
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!((straight.lock().unwrap().len(), by_relay.lock().unwrap().len()), (2, 1), "the second went straight alone");
     }
 
     #[test]

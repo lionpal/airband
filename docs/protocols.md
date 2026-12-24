@@ -710,8 +710,11 @@ its local network addresses (private IPv4 ranges, when `airband lan` is on) it s
 request there, one with a token included, is refused `not_allowed` (403).
 
 A radio paired through a relay tries the addresses in the feed's `direct` first and uses the relay when none
-answers. Something he said goes by the relay first, so it keeps its place behind anything the relay holds, and
-straight only when the relay cannot be reached.
+answers. Something he said goes straight too, with the relay behind it: a quarter of a second behind while it
+is not known whether the tower is at those addresses, and only when the straight try fails or takes two seconds
+once one has answered. The tower takes his words once by their id, whichever way they come. Only while the relay
+still holds earlier words of his does what he says next go by the relay first, so it keeps its place behind
+them.
 
 ### The relay's routes
 
