@@ -109,11 +109,11 @@ struct SetupView: View {
                         // off until he turns it on; on, a computer that restarts starts chats again by itself
                         ResumeSwitch(computers: model.computers.map(\.id))
                         // off until he turns it on; on, his computers are introduced to each other
-                        Toggle(isOn: Binding(get: { model.settings?.peers == true }, set: { model.desk.setPeers(on: $0); model.refresh() })) { SwitchLabel(title: "Agents can message each other", says: "Agents on your computers ask each other for help.") }
+                        Toggle("Agents on your computers can message each other", isOn: Binding(get: { model.settings?.peers == true }, set: { model.desk.setPeers(on: $0); model.refresh() }))
                         // agents start agents without a card now (0.9.37): there is no switch for it
                         if model.settings?.peers == true {
                             // off until he turns it on; on, a session can be moved from one computer to another
-                            Toggle(isOn: Binding(get: { model.settings?.peersMove == true }, set: { model.desk.setPeersMove(on: $0); model.refresh() })) { SwitchLabel(title: "Computers can take sessions", says: "A chat can be moved from one computer to another.") }
+                            Toggle("Computers can take sessions from each other", isOn: Binding(get: { model.settings?.peersMove == true }, set: { model.desk.setPeersMove(on: $0); model.refresh() }))
                         }
                         // off until he turns it on; on, each computer allows every request with Allow by itself
                         Toggle(isOn: Binding(get: { model.settings?.approveAll == true }, set: { model.desk.setApproveAll(on: $0); model.refresh() })) { SwitchLabel(title: "Approve everything", says: "Answers Allow to every request, secret files included.") }
