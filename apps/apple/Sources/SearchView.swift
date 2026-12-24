@@ -32,8 +32,10 @@ struct SearchView: View {
 
     /// The search he ended on is kept: the words in the box, once they were answered with something found.
     private func keepEnded() {
-        if !found.isEmpty, searched == Self.asked(words) { keep(searched) }
+        if !picked, !found.isEmpty, searched == Self.asked(words) { keep(searched) }
     }
+    /// He picked an agent found by name: its name is what was kept, and the part of it he typed is not.
+    @State private var picked = false
 
     /// The agents whose names have his words in them, with their team's colour: the one whose chat last had
     /// something in it first, once the core has said which that is (`order`), and as the list of agents has
@@ -57,7 +59,9 @@ struct SearchView: View {
                 HStack(spacing: 8) {
                     ForEach(named, id: \.agent.id) { colour, agent in
                         Button {
-                            keep(words)
+                            // its whole name, whatever part of it he typed: that is what he was looking for
+                            picked = true
+                            keep(agent.callsign)
                             model.look(agent: agent.id)
                             dismiss()
                         } label: {
