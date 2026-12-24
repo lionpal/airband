@@ -109,22 +109,20 @@ struct SetupView: View {
                         // off until he turns it on; on, a computer that restarts starts chats again by itself
                         ResumeSwitch(computers: model.computers.map(\.id))
                         // off until he turns it on; on, his computers are introduced to each other
-                        Toggle("Agents on your computers can message each other", isOn: Binding(get: { model.settings?.peers == true }, set: { model.desk.setPeers(on: $0); model.refresh() }))
+                        Toggle(isOn: Binding(get: { model.settings?.peers == true }, set: { model.desk.setPeers(on: $0); model.refresh() })) { SwitchLabel(title: "Agents can message each other", says: "Agents on your computers ask each other for help.") }
                         // agents start agents without a card now (0.9.37): there is no switch for it
                         if model.settings?.peers == true {
                             // off until he turns it on; on, a session can be moved from one computer to another
-                            Toggle("Computers can take sessions from each other", isOn: Binding(get: { model.settings?.peersMove == true }, set: { model.desk.setPeersMove(on: $0); model.refresh() }))
+                            Toggle(isOn: Binding(get: { model.settings?.peersMove == true }, set: { model.desk.setPeersMove(on: $0); model.refresh() })) { SwitchLabel(title: "Computers can take sessions", says: "A chat can be moved from one computer to another.") }
                         }
                         // off until he turns it on; on, each computer allows every request with Allow by itself
-                        Toggle("Approve everything", isOn: Binding(get: { model.settings?.approveAll == true }, set: { model.desk.setApproveAll(on: $0); model.refresh() }))
+                        Toggle(isOn: Binding(get: { model.settings?.approveAll == true }, set: { model.desk.setApproveAll(on: $0); model.refresh() })) { SwitchLabel(title: "Approve everything", says: "Answers Allow to every request, secret files included.") }
                             .accessibilityIdentifier("approve-everything")
                         // off until he turns it on; on, each computer answers every question as his YOLO button does
-                        Toggle("YOLO every question", isOn: Binding(get: { model.settings?.yourCallAll == true }, set: { model.desk.setYourCallAll(on: $0); model.refresh() }))
+                        Toggle(isOn: Binding(get: { model.settings?.yourCallAll == true }, set: { model.desk.setYourCallAll(on: $0); model.refresh() })) { SwitchLabel(title: "YOLO every question", says: "Every question is answered \u{201C}Do whatever you think is best.\u{201D}") }
                             .accessibilityIdentifier("yolo-every-question")
                     } header: {
                         Text("Experimental")
-                    } footer: {
-                        Text("Restart chats by themselves: after a computer restarts, its schedules and other agents may start chats again without you, and chats that were open in its terminals come back. Off, nothing starts until you message it. Approve everything: every request with Allow is allowed at once, on all your computers, secret files included. YOLO every question: every question an agent asks is answered \u{201C}Do whatever you think is best\u{201D} at once.")
                     }
                 }
                 if let ways = model.settings?.contact {
@@ -310,7 +308,19 @@ private struct PasteRow: View {
     }
 }
 
-/// "Restart chats by themselves after a computer restarts" (terminal chats come back, and schedules and other
+/// A switch's name with one line under it that says what it does.
+private struct SwitchLabel: View {
+    let title: String
+    let says: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            Text(says).font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// "Restart chats by themselves" (after a computer restarts: terminal chats come back, and schedules and other
 /// agents may start the chats airband runs), one switch for all his computers: on when every computer that
 /// says has it on, and set on all of them at once. Not shown when none of them is new enough to say.
 private struct ResumeSwitch: View {
@@ -322,7 +332,7 @@ private struct ResumeSwitch: View {
     var body: some View {
         Group {
             if !said.isEmpty {
-                Toggle("Restart chats by themselves after a computer restarts", isOn: Binding(get: { said.values.allSatisfy { $0 } }, set: { set($0) }))
+                Toggle(isOn: Binding(get: { said.values.allSatisfy { $0 } }, set: { set($0) })) { SwitchLabel(title: "Restart chats by themselves", says: "After a computer restarts, schedules and other agents can start chats again without you.") }
                     .tint(Palette.signal).accessibilityIdentifier("resume")
             }
         }
