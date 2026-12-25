@@ -73,10 +73,9 @@ fn a_line_between_agents_is_headed_by_its_writer_and_reader_each_on_its_computer
     assert_eq!(head(&feed, "back"), (web(&win), Some(shop(&mini))), "PC to mini");
     // the PC has not sent its copies yet: its agent is still found where the mini's line is all there is to go by
     let desk = coloured(vec![station("mini", 1, &[("shop one", "shop")], vec![asked_on_mini, answered_on_mini]), station("win", 2, &[("web one", "web")], Vec::new())]);
-    let ((mini, _), feed) = (ids(&desk), looked(&desk, None, None).feed);
-    let unknown = ("".to_string(), "web one".to_string(), "".to_string(), false);
-    assert_eq!(head(&feed, "ask"), (shop(&mini), Some(unknown.clone())), "an end not known by id is its name alone");
-    assert_eq!(head(&feed, "back"), (unknown, Some(shop(&mini))));
+    let ((mini, win), feed) = (ids(&desk), looked(&desk, None, None).feed);
+    assert_eq!(head(&feed, "ask"), (shop(&mini), Some(web(&win))), "an end not known by id is the one agent called that");
+    assert_eq!(head(&feed, "back"), (web(&win), Some(shop(&mini))));
 }
 
 /// An agent at the other end that no computer he is paired with has is headed by the name it was given, with
