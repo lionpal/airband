@@ -171,8 +171,20 @@ pub(super) async fn agent_mcp_call(State(app): State<Arc<App>>, Sent(ask): Sent<
             }
             Err(e) => Err(e),
         },
-        "send_to_agent" if cfg.peers_on => match tools::message(&ask.from, ask.arguments) {
-            Ok(send) => tools::receipt(peers::send(&app, send).await),
+        "send_to_agent" if cfg.peers_on => match tools::messages(&ask.from, ask.arguments) {
+            Ok(mut sends) if sends.len() == 1 => tools::receipt(peers::send(&app, sends.remove(0)).await),
+            // one message to several agents: all sent at once, each as its own task, and answered together
+            Ok(sends) => {
+                let going: Vec<_> = sends.into_iter().map(|send| {
+                    let (app, to) = (app.clone(), send.to.to_string());
+                    (to, tokio::spawn(async move { tools::receipt(peers::send(&app, send).await) }))
+                }).collect();
+                let mut came = Vec::with_capacity(going.len());
+                for (to, sent) in going {
+                    came.push((to, sent.await.unwrap_or_else(|e| Err(format!("the send did not finish: {e}")))));
+                }
+                tools::receipts(came)
+            }
             Err(e) => Err(e),
         },
         _ => tokio::task::spawn_blocking(move || crate::mcp::call_as(&cfg, &ask.from, &ask.name, ask.arguments))

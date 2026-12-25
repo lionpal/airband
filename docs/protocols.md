@@ -247,6 +247,11 @@ For ordinary files such as screenshots, use `send_to_agent` with `files` alone. 
 are encrypted in either case. Mark sensitive content with `secret: true` and give a `reason` for the user.
 Leaving the flag off never bypasses the checks on where the files come from.
 
+One call can send the same message to several agents: `send_to_agent` with `to_all`, a list of up to 50
+addresses, with or without `to`. Each agent gets it as a task and a conversation of its own, all sent at once,
+and the answer lists `sent` (each `to`, `id` and `thread`) and, when any did not go, `failed` (each `to` and
+`error`). `thread` goes only with a message to one agent.
+
 A **secret transfer** is one that names a file from where his keys and secrets live (a dotfile or hidden folder,
 his Library or AppData, a keychain, `*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`, `*.token`), or one the agent marks
 `secret: true` itself. Without a `reason` it is refused: `file` with `why: "private"` naming the secret file, or

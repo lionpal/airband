@@ -87,3 +87,24 @@ fn only_a_miss_gets_bounded_suggestions() {
     assert!(rejected(Refused::NeedsReason).contains(SECRET_NEEDS_REASON));
     assert_eq!(rejected(Refused::Several {names}).matches("laptop/").count(), 100);
 }
+
+/// One call names several agents: each gets the same message as a task of its own, once, and a conversation is
+/// refused since it is with one agent. What comes back says where it went and where not in a few words.
+#[test]
+fn one_call_sends_the_same_message_to_several_agents() {
+    let from = local::Sender::default();
+    let sends = messages(&from, serde_json::json!({"to":"mini/shop","to_all":["pc/web","mini/shop"," ","garden"],"text":"Rebase now."})).unwrap();
+    assert_eq!(sends.len(), 3);
+    assert!(sends.iter().all(|s| s.text == "Rebase now." && s.thread.is_none()));
+    assert_eq!(messages(&from, serde_json::json!({"to_all":["pc/web"],"text":"hi","thread":"t1"})).unwrap().len(), 1);
+    assert!(messages(&from, serde_json::json!({"to_all":["pc/web","mini/shop"],"text":"hi","thread":"t1"})).unwrap_err().contains("thread"));
+    assert!(messages(&from, serde_json::json!({"text":"hi"})).is_err());
+    let many: Vec<String> = (0..=TO_MOST).map(|i| format!("pc/a{i}")).collect();
+    assert!(messages(&from, serde_json::json!({"to_all":many,"text":"hi"})).unwrap_err().contains("at most"));
+    let came = receipts(vec![
+        ("pc/web".into(), Ok(serde_json::json!({"id":"t1","thread":"th1","state":"TASK_STATE_SUBMITTED","note":{"hop":1}}))),
+        ("mini/shop".into(), Err("no such agent".into())),
+    ]).unwrap();
+    assert_eq!(came, serde_json::json!({"sent":[{"to":"pc/web","id":"t1","thread":"th1"}],"failed":[{"to":"mini/shop","error":"no such agent"}]}));
+    assert!(receipts(vec![("mini/shop".into(), Err("no such agent".into()))]).is_err());
+}

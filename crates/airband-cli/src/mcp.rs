@@ -103,7 +103,11 @@ struct Call {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SendArgs {
+    #[serde(default)]
     to: String,
+    /// The same message to each of these as well: one call for several agents.
+    #[serde(default)]
+    to_all: Vec<String>,
     #[serde(default)]
     send_now: bool,
     #[serde(default)]
@@ -330,7 +334,7 @@ fn peer_tools(peers_on: bool, plain: bool, can_interrupt: bool) -> Vec<Tool> {
             } else {
                 "New messages to computer/agent. Replies automatic. Never poll get_task. send_now requires permission. Screenshots need only files. Secrets require secret=true and reason."
             },
-            input_schema: schema(r#"{"type":"object","properties":{"to":{"type":"string"},"send_now":{"type":"boolean"},"text":{"type":"string"},"thread":{"type":"string"},"files":{"type":"array","items":{"type":"string"},"maxItems":8},"reason":{"type":"string"},"secret":{"type":"boolean"}},"required":["to"],"additionalProperties":false}"#),
+            input_schema: schema(r#"{"type":"object","properties":{"to":{"type":"string"},"to_all":{"type":"array","items":{"type":"string"},"maxItems":50},"send_now":{"type":"boolean"},"text":{"type":"string"},"thread":{"type":"string"},"files":{"type":"array","items":{"type":"string"},"maxItems":8},"reason":{"type":"string"},"secret":{"type":"boolean"}},"additionalProperties":false}"#),
         },
         Tool {
             name: "start_agent",
@@ -461,7 +465,15 @@ pub(crate) fn call_as(cfg: &Config, from: &local::Sender, name: &str, args: Valu
             peers::Search::parse(args)?.result(teammates::peers_list_as(cfg, from)?)
         }
         "send_to_agent" => {
-            peers::receipt(teammates::send_with(cfg, peers::message(from, args)?)?)
+            let mut sends = peers::messages(from, args)?;
+            if sends.len() == 1 {
+                return peers::receipt(teammates::send_with(cfg, sends.remove(0))?);
+            }
+            // without the tower's own answer to the call, one after another
+            peers::receipts(sends.into_iter().map(|send| {
+                let to = send.to.to_string();
+                (to, teammates::send_with(cfg, send).and_then(peers::receipt))
+            }).collect())
         }
         "attach_to_answer" => {
             let a: AnswerArgs = serde_json::from_value(args).map_err(|e| format!("attach_to_answer takes files, a list of paths: {e}"))?;

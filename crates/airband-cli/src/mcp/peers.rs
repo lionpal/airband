@@ -108,15 +108,63 @@ impl Search {
     }
 }
 
-pub(crate) fn message(from: &local::Sender, args: Value) -> Result<local::Send, String> {
-    let a: SendArgs = serde_json::from_value(args).map_err(|e| format!("send_to_agent takes to, and text or files: {e}"))?;
-    let to = if a.to.contains('/') { Address::parse(&a.to) } else { Some(Address::anywhere(&a.to)).filter(|t| !t.agent.is_empty()) };
-    let to = to.ok_or("name the agent as <computer>/<agent>")?;
-    let files: Vec<String> = a.files.into_iter().filter(|f| !f.trim().is_empty()).collect();
+/// The most agents one call sends the same message to.
+pub(crate) const TO_MOST: usize = 50;
+
+/// What `send_to_agent` was asked to send: one message, to the agent in `to` and to each in `to_all`, each
+/// agent once. A conversation (`thread`) is with one agent, so it goes only with a message to one.
+pub(crate) fn messages(from: &local::Sender, args: Value) -> Result<Vec<local::Send>, String> {
+    let a: SendArgs = serde_json::from_value(args).map_err(|e| format!("send_to_agent takes to or to_all, and text or files: {e}"))?;
+    let mut named: Vec<&str> = Vec::new();
+    for name in std::iter::once(a.to.as_str()).chain(a.to_all.iter().map(String::as_str)).map(str::trim).filter(|n| !n.is_empty()) {
+        if !named.contains(&name) { named.push(name); }
+    }
+    if named.is_empty() { return Err("name the agent as <computer>/<agent>".into()) }
+    if named.len() > TO_MOST { return Err(format!("at most {TO_MOST} agents in one call")) }
+    if named.len() > 1 && a.thread.is_some() { return Err("thread is one agent's conversation: leave it out to send to several".into()) }
+    let files: Vec<String> = a.files.iter().filter(|f| !f.trim().is_empty()).cloned().collect();
     if a.text.trim().is_empty() && files.is_empty() {
         return Err("give text, files, or both".into());
     }
-    Ok(local::Send { send_now: a.send_now, from: from.clone(), to, text: a.text, thread: a.thread, start: false, start_as: None, files, reason: a.reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty()), secret: a.secret })
+    let reason = a.reason.as_ref().map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
+    named.into_iter().map(|name| {
+        let to = if name.contains('/') { Address::parse(name) } else { Some(Address::anywhere(name)).filter(|t| !t.agent.is_empty()) };
+        let to = to.ok_or_else(|| format!("name the agent as <computer>/<agent>: {name}"))?;
+        Ok(local::Send { send_now: a.send_now, from: from.clone(), to, text: a.text.clone(), thread: a.thread.clone(), start: false, start_as: None, files: files.clone(), reason: reason.clone(), secret: a.secret })
+    }).collect()
+}
+
+/// What came of one message sent to several agents, as few words as say it: for each it went to, the task and
+/// conversation it is now; for each it did not, why. An error only when it went to none.
+pub(crate) fn receipts(came: Vec<(String, Result<Value, String>)>) -> Result<Value, String> {
+    let mut answer = SentToSeveral::default();
+    for (to, result) in came {
+        match result {
+            Ok(v) => answer.sent.push(SentTo { to, id: v["id"].clone(), thread: v["thread"].clone() }),
+            Err(why) => answer.failed.push(NotSentTo { to, error: airband_core::prose::clip(&why, 160) }),
+        }
+    }
+    let said = serde_json::to_value(&answer).map_err(|e| e.to_string())?;
+    if answer.sent.is_empty() { Err(said.to_string()) } else { Ok(said) }
+}
+
+/// The answer to one message sent to several agents.
+#[derive(Default, serde::Serialize)]
+struct SentToSeveral {
+    sent: Vec<SentTo>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    failed: Vec<NotSentTo>,
+}
+#[derive(serde::Serialize)]
+struct SentTo {
+    to: String,
+    id: Value,
+    thread: Value,
+}
+#[derive(serde::Serialize)]
+struct NotSentTo {
+    to: String,
+    error: String,
 }
 
 pub(crate) fn receipt(mut sent: local::TaskView) -> Result<Value, String> {
