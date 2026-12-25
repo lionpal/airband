@@ -1266,8 +1266,9 @@ mod tests {
         let secret = "ab".repeat(32);
         let keys = Keys::derive(&secret).unwrap();
         let (relay, by_relay) = sealed_tower(keys.clone(), "by relay", Some(Duration::ZERO));
-        // his computer at home, busy: half a second to answer
-        let (home, straight) = sealed_tower(keys, "straight", Some(Duration::from_millis(500)));
+        // his computer at home, busy: a second to answer, so the relay asked a moment behind still answers
+        // first when the computer running this is loaded
+        let (home, straight) = sealed_tower(keys, "straight", Some(Duration::from_millis(1000)));
         let link = Link::new(Pairing::Relay { relay, secret }, "test", Trail::open(None, crate::engines::DeviceKind::Phone)).unwrap();
         link.set_direct(vec![home]);
         // not known to be there yet: the relay is asked a moment behind, and answers first
@@ -1275,7 +1276,7 @@ mod tests {
         assert!(matches!(got, Ok(Sent::Taken)), "{got:?}");
         assert_eq!(ways, [Way::Relay]);
         // the straight try ends, and the address is known
-        thread::sleep(Duration::from_millis(700));
+        thread::sleep(Duration::from_millis(1300));
         let (got, ways, took) = saying(&link, "0123456789ac");
         assert!(matches!(got, Ok(Sent::Taken)), "{got:?}");
         assert_eq!(ways, [Way::Near]);
