@@ -2741,6 +2741,25 @@ fn an_agents_answer_to_another_computers_agent_is_in_its_own_chat_once() {
     }
 }
 
+/// A line to an agent on another computer names it only by its whole callsign, when its own computer's copy is
+/// not there to say its id. The one agent he has that is called that is the one at the head of the line, with
+/// its id, so its chat opens from there.
+#[test]
+fn an_end_named_only_in_words_is_the_one_agent_called_that() {
+    let who = |name: &str, agent: Option<&str>| ChatWho { name: name.into(), agent: agent.map(Into::into), ..ChatWho::default() };
+    let line = ChatMessage {
+        agent: None, fyi: true,
+        peer: Some(ChatPeer { thread: "th".into(), agents: vec!["shop one".into()], writer: Some("shop one".into()) }),
+        writer: who("shop one", Some("shop one")), reader: Some(who("WEB ONE", None)),
+        ..msg("ask", 1, "mini · shop one → win · web one", "shop", false)
+    };
+    let state = State { computers: vec![station("mini", 1, &[("shop one", "shop")], vec![line]), station("win", 2, &[("web one", "web"), ("web two", "web")], Vec::new())], ..State::default() };
+    let feed = looked(&desk_of(state), None, Some("shop one".into())).feed;
+    let reader = feed[0].reader.clone().unwrap();
+    assert_eq!(reader.agent.as_deref(), Some("web one"));
+    assert!(!reader.badge.is_empty(), "drawn as that agent is");
+}
+
 /// Reports between a worker and its lead stay in their own chats, even when the
 /// two computers each supplied only their own participant for the shared message.
 #[test]

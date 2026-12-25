@@ -813,6 +813,15 @@ impl State {
         }
         let writer = m.writer.agent.clone().or_else(|| p.writer.clone());
         let reader = m.reader.as_ref().and_then(|r| r.agent.clone()).or_else(|| p.agents.iter().find(|a| Some(*a) != writer.as_ref()).cloned());
+        // An end the line's computer knows only by name (an agent on another computer) is that agent when one
+        // agent he has is called just that, whole. Without it the header was only its name in words: no
+        // badge, no colour, and no chat to open, though the agent was there and had the message.
+        let named = |known: Option<String>, was: &ChatWho, other: Option<&String>| known.or_else(|| {
+            let mut called = agents.iter().filter(|a| Some(&a.id) != other && a.parts().text().eq_ignore_ascii_case(was.name.trim()));
+            called.next().filter(|_| called.next().is_none()).map(|a| a.id.clone())
+        });
+        let writer = named(writer, &m.writer, reader.as_ref());
+        let reader = m.reader.as_ref().and_then(|r| named(reader.clone(), r, writer.as_ref()));
         let now = |id: Option<String>, was: ChatWho| match id.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id)) {
             Some(a) => self.who(a, was.computer),
             None => {
