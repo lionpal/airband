@@ -66,7 +66,7 @@ struct SearchView: View {
                             dismiss()
                         } label: {
                             HStack(spacing: 6) {
-                                if let name = agent.definedAs { AgentAvatar(name: name, version: agent.avatar, size: 20, badge: (agent.badge, colour)) } else { Badge(text: agent.badge, colour: colour, size: 20) }
+                                Badge(text: agent.badge, colour: colour, size: 20, agent: agent.id)
                                 Text(agent.callsign).font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.ink).lineLimit(1)
                             }
                             .padding(.horizontal, 10).frame(height: 36).background(Palette.field, in: Capsule())
@@ -219,7 +219,10 @@ struct FoundRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Badge(text: line.badge.isEmpty ? (line.his ? "me" : "··") : line.badge, colour: line.colour, size: 28, agent: line.agent)
+            // drawn as that agent is everywhere else in the app now: its badge, its team's colour, its picture.
+            // What the line was found with is for one no computer has any more, and for his own words.
+            let now = line.agent.flatMap { RadioModel.shared.badge(of: $0) }
+            Badge(text: now?.0 ?? (line.badge.isEmpty ? (line.his ? "me" : "··") : line.badge), colour: now?.1 ?? line.colour, size: 28, agent: line.agent)
                 .opacity(line.ended ? 0.55 : 1)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
