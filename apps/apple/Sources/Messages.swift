@@ -496,8 +496,13 @@ struct Mine: View, Equatable {
             VStack(alignment: many ? .trailing : .leading, spacing: 6) {
             if !m.pictures.isEmpty, !beside { PictureStrip(m: m, height: 120, still: !many).accessibilityIdentifier("picture") }
             if !m.files.isEmpty { SentFiles(files: m.files) }
+            let preparing = m.sending && m.text.isEmpty && m.pictures.isEmpty && m.files.isEmpty
+            // pictures or files sent with no words have no bubble under them: an empty one was a small blank
+            // shape there. What he could hold the bubble for is then under the pictures or files themselves.
+            if !preparing && m.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Color.clear.frame(height: 0).accessibilityHidden(true)
+            } else {
             VStack(alignment: .trailing, spacing: 4) {
-                let preparing = m.sending && m.text.isEmpty && m.pictures.isEmpty && m.files.isEmpty
                 Text(preparing ? "Preparing attachment…" : (whole ? wholeText : m.text))
                     .font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.ground)
                     .lineLimit(long && !whole ? 5 : nil).transaction { $0.animation = nil }
@@ -523,6 +528,13 @@ struct Mine: View, Equatable {
                 if !whole && m.long { model.loadFull(m) }
                 whole.toggle()
             }
+            }
+            }
+            .holdMenu {
+                if m.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ResendMenu(m: m)
+                    DeleteLine(m: m)
+                }
             }
             }
             // Each pending message keeps its own indicator. Only the latest shows a read receipt.
