@@ -418,8 +418,10 @@ impl Inner {
             if e.held.is_none() && e.to_agents.iter().any(|a| a == agent) {
                 return e.his.then_some((&e.full, first));
             }
-            // A request for leave or a notice from its tool does not count as its answer.
-            if e.agent.as_deref() == Some(agent) && e.agents_own_words() {
+            // A request for leave or a notice from its tool does not count as its answer. Nor does a line found
+            // routine, which his chat leaves out: words it wrote as its turn was stopped for what he said next,
+            // or to another agent, leave his question with no answer on his screen.
+            if e.agent.as_deref() == Some(agent) && e.agents_own_words() && e.kind != Some(Kind::Fyi) {
                 first = false;
             }
         }

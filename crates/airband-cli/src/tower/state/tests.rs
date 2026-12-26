@@ -988,6 +988,26 @@ fn what_an_agent_says_back_to_him_is_never_left_out_as_routine() {
     assert_eq!(kind_of(&inner, &later), Some(Kind::Fyi));
 }
 
+/// He asks while the agent is at work, and its turn is stopped to let his words in. What it wrote as it stopped
+/// is routine and left out. Its answer to him comes after that, and is still the first he sees: it is kept,
+/// whatever the model made of it.
+#[test]
+fn a_routine_line_left_out_of_his_chat_does_not_count_as_the_answer_to_him() {
+    let mut inner = Inner::default();
+    joins(&mut inner, &agent("a", "/x/shop", None));
+    he_says(&mut inner, "a", "can you publish it?");
+    let stopped = queued(&mut inner, "a", Kind::Fyi, "Both test runs are going.");
+    let answer = queued(&mut inner, "a", Kind::Report, "Almost there: it publishes once the runs finish.");
+    assert!(inner.answers_him(&answer));
+    inner.fill(&answer, &routine("It publishes once the runs finish."));
+    assert_eq!((kind_of(&inner, &answer), aloud(&inner, &answer)), (Some(Kind::Report), Aloud::Waiting));
+    assert_eq!(kind_of(&inner, &stopped), Some(Kind::Fyi));
+    // one answer is enough: what follows it is judged as it is
+    let later = queued(&mut inner, "a", Kind::Report, "Still going.");
+    inner.fill(&later, &routine("Still going."));
+    assert_eq!(kind_of(&inner, &later), Some(Kind::Fyi));
+}
+
 #[test]
 fn a_request_for_leave_or_airbands_own_note_between_his_words_and_the_answer_does_not_hide_it() {
     let mut inner = Inner::default();
