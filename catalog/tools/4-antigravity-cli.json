@@ -76,7 +76,13 @@
     "terminal_input": { "ready": ["? for shortcuts", "esc to cancel"], "empty": ["Type a message", "Auto mode: edits & safe commands auto-approved (shift+tab to cycle)"] },
     "titles": { "kind": "sqlite", "file": "antigravity-cli/conversation_summaries.db", "under": "home", "table": "conversation_summaries", "id": "conversation_id", "title": "title" },
     "logins": {
-      "kept": [{ "kind": "credential", "service": "gemini", "account": "antigravity", "windows_target": "gemini:antigravity" }],
+      "kept": [
+        { "kind": "credential", "service": "gemini", "account": "antigravity", "windows_target": "gemini:antigravity" },
+        { "kind": "credential", "service": "gemini", "account": "antigravity-unified", "windows_target": "gemini:antigravity-unified" },
+        { "kind": "file", "file": "antigravity-cli/antigravity-oauth-token-unified", "under": "home" },
+        { "kind": "file", "file": "antigravity-cli/antigravity-oauth-token-unified-session", "under": "home" }
+      ],
+      "sign_in": ["login"],
       "label": { "file": "", "credential": "gemini", "path": ["id_token_email"] }
     },
     "state": "antigravity-cli",

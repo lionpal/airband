@@ -8,7 +8,7 @@ use airband_core::identity::{AccountIdentity, IdSource, Place, Under};
 /// refresh leaves the person and workspace unchanged. Never send the login itself.
 pub(crate) fn launch_login(tool: &str) -> Option<String> {
     if !harness(tool)?.acp?.login_at_start { return None; }
-    login_fingerprint(tool, &local_identity(tool))
+    login_fingerprint(tool, &local_identity(tool)).or_else(|| super::logins::live_fingerprint(tool))
 }
 
 pub(crate) fn login_fingerprint(tool: &str, identity: &AccountIdentity) -> Option<String> {

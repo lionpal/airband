@@ -152,3 +152,49 @@ fn the_tower_lists_logins_kept_in_the_system_store_without_reading_it() {
     assert_eq!(all.iter().map(|a| (a.label.as_str(), a.live)).collect::<Vec<_>>(), [("him@example.com", true)]);
     airband_io::files::remove_folder(&h).ok();
 }
+
+/// Antigravity CLI keeps both legacy and unified OAuth credentials and signs in via `agy login`.
+/// When both legacy and unified credentials exist, the newer unified entry supplies the label and
+/// its fingerprint stays stable across token refreshes while changing when the email changes.
+#[test]
+fn antigravity_unified_credentials_take_precedence_and_fingerprint_by_email() {
+    let agy = shape("antigravity-cli").unwrap();
+    assert_eq!(agy.sign_in, ["login"]);
+    assert_eq!(agy.kept.len(), 4);
+    let keyring = |email: &str, tok: &str| {
+        let inner = serde_json::json!({ "token": { "access_token": tok }, "id_token_email": email }).to_string();
+        Some(format!("go-keyring-base64:{}", airband_core::encode::base64(inner.as_bytes())).into_bytes())
+    };
+    let legacy = keyring("old@example.com", "t1");
+    let unified_a = keyring("new@example.com", "t2");
+    let unified_a_refreshed = keyring("new@example.com", "t3");
+    let unified_b = keyring("other@example.com", "t4");
+    // unified wins over stale legacy; missing unified falls back to legacy
+    assert_eq!(about("antigravity-cli", &agy, &[legacy.clone(), unified_a.clone(), None, None]).label, "new@example.com");
+    assert_eq!(about("antigravity-cli", &agy, &[legacy.clone(), None, None, None]).label, "old@example.com");
+    // label fingerprint ignores token refreshes and changes on a different account
+    let fp_a = label_fingerprint("antigravity-cli", &agy, &[legacy.clone(), unified_a, None, None]);
+    let fp_a_refreshed = label_fingerprint("antigravity-cli", &agy, &[legacy.clone(), unified_a_refreshed, None, None]);
+    let fp_b = label_fingerprint("antigravity-cli", &agy, &[legacy, unified_b, None, None]);
+    assert!(fp_a.is_some());
+    assert_eq!(fp_a, fp_a_refreshed);
+    assert_ne!(fp_a, fp_b);
+    assert_eq!(label_fingerprint("antigravity-cli", &agy, &[Some(b"go-keyring-base64:!!".to_vec()), None, None, None]), None);
+}
+
+/// Held Antigravity chats detect an account switch through `launch_login` without touching the keychain.
+#[test]
+fn antigravity_launch_login_tracks_the_active_saved_account() {
+    let h = home("agy-launch-login");
+    let tool = "antigravity-cli";
+    assert_eq!(crate::adapters::launch_login(tool), None);
+    write_saved(tool, "one", &[Some(b"a".to_vec())], &About { label: "a@example.com".into(), ..Default::default() }).unwrap();
+    write_saved(tool, "two", &[Some(b"b".to_vec())], &About { label: "b@example.com".into(), ..Default::default() }).unwrap();
+    airband_io::files::write_private(&put_in_use_at(tool), "one").unwrap();
+    let first = crate::adapters::launch_login(tool);
+    airband_io::files::write_private(&put_in_use_at(tool), "two").unwrap();
+    let second = crate::adapters::launch_login(tool);
+    assert!(first.is_some() && second.is_some());
+    assert_ne!(first, second);
+    airband_io::files::remove_folder(&h).ok();
+}

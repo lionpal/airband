@@ -219,7 +219,8 @@ fn about(tool: &str, shape: &Shape, held: &[Option<Vec<u8>>]) -> About {
         .find_map(|name| file_doc(name).map(|doc| identity_in_copy(tool, name, &doc)).filter(|i| *i != AccountIdentity::None))
         .unwrap_or_default();
     let credential_doc = |service: &str| {
-        shape.kept.iter().zip(held).find_map(|(p, b)| match p {
+        // Check newer entries first (e.g. unified over legacy) while falling back to older ones.
+        shape.kept.iter().zip(held).rev().find_map(|(p, b)| match p {
             Kept::Credential { service: s, .. } if s == service => b.as_deref().and_then(credential_json),
             _ => None,
         })
@@ -449,7 +450,34 @@ pub(crate) fn save(tool: &str) -> Result<String, String> {
     let a = about(tool, &shape, &live);
     let id = in_use(tool, &shape).unwrap_or_else(new_id);
     write_saved(tool, &id, &live, &a)?;
+    airband_io::files::write_private(&put_in_use_at(tool), &id).ok();
     Ok(a.label)
+}
+
+/// A local fingerprint of a credential-backed login from its readable label (such as an email),
+/// which stays stable across token refreshes. Unreadable blobs return `None` so a refresh never
+/// looks like an account switch.
+#[cfg(any(windows, test))]
+fn label_fingerprint(tool: &str, shape: &Shape, held: &[Option<Vec<u8>>]) -> Option<String> {
+    if shape.label.is_none() || held.iter().all(Option::is_none) {
+        return None;
+    }
+    let label = about(tool, shape, held).label;
+    (!label.starts_with("login ")).then(|| airband_core::identity::fingerprint(tool, &format!("label:{label}")))
+}
+
+/// A local fingerprint for the active account of a tool whose `account_id` does not read its OAuth
+/// sign-in. On Windows, Credential Manager reads are silent so manual sign-ins are seen too; on
+/// macOS the keychain is never touched and airband's own `in-use` marker is used instead.
+pub(super) fn live_fingerprint(tool: &str) -> Option<String> {
+    #[cfg(all(windows, not(test)))]
+    if let Some(shape) = shape(tool).filter(|s| s.oauth.is_none())
+        && let Ok(live) = read_all(tool, &shape, &tool_home(tool))
+        && let Some(fp) = label_fingerprint(tool, &shape, &live)
+    {
+        return Some(fp);
+    }
+    put_in_use(tool).map(|id| airband_core::identity::fingerprint(tool, &format!("saved:{id}")))
 }
 
 /// Make a saved login the one in use. The swap is done on return; the thread it hands back finishes the tidying.
