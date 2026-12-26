@@ -146,27 +146,26 @@ impl Screen for ComputerHost {
         self.shared.moved.notify_all();
     }
     fn outbox(&self, _: Vec<Outgoing>, note: Option<crate::Note>) {
-        {
-            let mut state = self.shared.state.lock().unwrap();
-            // Saves can finish in a different order. Read the shared outbox under the
-            // desk lock so a late callback cannot roll back a newer send or receipt.
-            let Some(s) = state.paired(&self.station) else { return };
-            let waiting = s.radio.unsent();
-            // What has left the list was sent. It stays on screen as on its way until the chat has it (the
-            // tower gives the message the same id), so it never vanishes for a moment in between. Not when
-            // there is something to tell him about it: then it did not go.
-            if note.is_none() {
-                // (one that was given up on and has now been let go did not go anywhere)
-                let gone: Vec<Outgoing> = s.was_waiting.iter().filter(|was| !waiting.iter().any(|w| w.id == was.id)).cloned().collect();
-                let now = std::time::Instant::now();
-                s.landing.retain(|(_, at)| at.elapsed() < super::LANDING);
-                s.landing.extend(gone.into_iter().map(|o| (o, now)));
-            }
-            s.was_waiting = waiting;
-        }
         self.shared.host.changed();
         if let Some(note) = note.filter(|n| !n.text.is_empty()) {
             self.shared.host.note(note.text, note.level);
+        }
+    }
+    fn landed(&self, messages: Vec<Outgoing>) {
+        if messages.is_empty() {
+            return;
+        }
+        let mut state = self.shared.state.lock().unwrap();
+        let Some(s) = state.paired(&self.station) else { return };
+        let now = std::time::Instant::now();
+        s.landing.retain(|(_, at)| at.elapsed() < super::LANDING);
+        for o in messages {
+            if o.undelivered.is_none()
+                && !s.messages.iter().any(|m| m.id == o.id)
+                && !s.landing.iter().any(|(have, _)| have.id == o.id)
+            {
+                s.landing.push((o, now));
+            }
         }
     }
 }

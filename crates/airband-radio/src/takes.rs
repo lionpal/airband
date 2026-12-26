@@ -869,6 +869,9 @@ impl Screen for Replay<'_> {
     fn outbox(&self, waiting: Vec<Outgoing>, note: Option<crate::Note>) {
         self.host.outbox(waiting, note);
     }
+    fn landed(&self, messages: Vec<Outgoing>) {
+        self.host.landed(messages);
+    }
     fn told(&self, text: String) {
         self.host.told(text);
     }

@@ -537,10 +537,11 @@ fn a_late_outbox_callback_cannot_restore_a_delivered_line() {
     desk.send("first".into(), None, None, Some("shop two".into()));
     let old = radio.unsent();
     host.outbox(old.clone(), None);
+    host.landed(old.clone());
     radio.store.change(|s| s.outbox.clear());
     host.outbox(Vec::new(), None);
     host.outbox(old, None);
     let state = desk.shared.state.lock().unwrap();
-    assert!(state.computers[0].was_waiting.is_empty());
+    assert!(state.computers[0].radio.unsent().is_empty());
     assert_eq!(state.computers[0].landing.len(), 1);
 }

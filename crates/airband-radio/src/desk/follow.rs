@@ -162,6 +162,7 @@ fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &R
             computer.quick = feed.quick.clone();
             // the radio keeps the chat itself, each line in its current form
             computer.messages = radio.history();
+            computer.landing.retain(|(o, at)| at.elapsed() < super::LANDING && !computer.messages.iter().any(|m| m.id == o.id));
             computer.settle_rooms();
             // a team or agent he was looking at that has gone is let go
             state.keep_focus();

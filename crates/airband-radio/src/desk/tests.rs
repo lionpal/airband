@@ -49,7 +49,6 @@ pub(super) fn station(name: &str, port: u16, agents: &[(&str, &str)], messages: 
         agents: agents.iter().map(|(c, g)| (c, g, c.strip_prefix(g).unwrap_or(c).trim().to_string())).map(|(c, g, number)| ChatAgent { renames: true, taking_over: None, settings: 0, archived: false, hidden: false, reports_to: None, defined_as: None, builder_for: None, unstarted: false, was_working: false, gives_back: false, id: c.to_string(), callsign: c.to_string(), badge: airband_core::routing::Callsign { project: g.to_string(), number: number.clone(), named: false, with_team: false }.badge(), group: g.to_string(), team: g.to_string(), room: String::new(), number: number.clone(), number_kept: number, named: false, with_team: false, harness: "h".into(), waiting: false, state: AgentState::Working, subagents: 0, doing: None, held: false, terminal: false, ends: false, stops: None, model: None, effort: None, reaches: true, take_over: false, commands: 0, tasks: Vec::new(), team_key: None, folder_key: None, team_colour: None, active_at: None, numbered_at: None }).collect(),
         open: messages.iter().filter(|m| m.needs_you).map(|m| m.id.clone()).collect(),
         epoch: 0,
-        was_waiting: Vec::new(),
         landing: Vec::new(),
         quick: Vec::new(),
         messages,
@@ -2586,6 +2585,65 @@ fn words_still_being_tried_move_to_sending_without_duplicating_in_the_chat() {
     let v = desk.view();
     assert!(v.sending.is_empty(), "once handed off, `long` leaves sending");
     assert_eq!(v.feed.iter().filter(|m| m.id == "long" && m.his && m.sending).count(), 1, "landing keeps `long` visible once in feed");
+}
+
+/// Settling a message queued for a busy agent carries a note ("Waiting for ..."), so it used to skip
+/// `landing` and vanish from the chat until the feed caught up. With explicit landing, it stays visible in
+/// the agent's chat until the tower's own copy arrives, while withdrawn or non-chat items do not linger.
+#[test]
+fn a_message_queued_for_a_busy_agent_stays_visible_in_chat_while_waiting_for_the_feed() {
+    use airband_core::radio::{Came, Outcome, Reply};
+    let mut state = State::default();
+    state.computers.push(station("mini", 1, &[("shop one", "shop")], Vec::new()));
+    let computer_id = state.computers[0].id();
+    let desk = desk_of(state);
+    let shop = room(&desk.shared.state.lock().unwrap(), "shop");
+    desk.look(Some(shop.clone()), Some("shop one".into()));
+    let radio = desk.shared.state.lock().unwrap().computers[0].radio.clone();
+    let host = station_host::ComputerHost { shared: desk.shared.clone(), station: computer_id };
+    let queued = Outgoing {
+        stage: crate::Stage::Taken,
+        to: vec!["shop one".into()],
+        sent_from: crate::SentFrom { room: Some(shop.clone()), agent: Some("shop one".into()) },
+        ..Outgoing::new("q-busy".into(), "check this next".into(), None, None, None, Vec::new(), Vec::new())
+    };
+    let withdrawn = Outgoing {
+        stage: crate::Stage::Trying,
+        to: vec!["shop one".into()],
+        sent_from: crate::SentFrom { room: Some(shop.clone()), agent: Some("shop one".into()) },
+        ..Outgoing::new("q-drop".into(), "never mind".into(), None, None, None, Vec::new(), Vec::new())
+    };
+    radio.store.change(|s| {
+        s.outbox.push(queued);
+        s.outbox.push(withdrawn);
+    });
+    assert!(desk.view().feed.iter().any(|m| m.id == "q-busy" && m.his && m.sending));
+
+    // Tower queues the message behind a busy turn and replies with a note ("Waiting for shop one.").
+    crate::outbox::settle(&radio.store, &host, &desk.shared.senses.takes, "q-busy", Outcome::Answered {
+        reply: Reply { say: "Waiting for shop one.".into(), came: Came::Told, ..Reply::default() },
+    });
+    let v = desk.view();
+    assert_eq!(v.feed.iter().filter(|m| m.id == "q-busy" && m.his && m.sending).count(), 1, "queued message must stay visible in landing until feed arrives");
+
+    // Withdrawing another message removes it from the chat without putting it in landing.
+    assert!(radio.withdraw("q-drop"));
+    let v = desk.view();
+    assert!(!v.feed.iter().any(|m| m.id == "q-drop"), "withdrawn message must not stay in feed");
+    assert_eq!(v.feed.iter().filter(|m| m.id == "q-busy" && m.his && m.sending).count(), 1);
+
+    // Once the tower's own queued line arrives in the feed, it replaces the landing copy with no duplicate.
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        let mut real = msg("q-busy", 10, "you", "shop", false);
+        real.to = vec!["shop one".into()];
+        real.to_agents = vec!["shop one".into()];
+        real.queued = true;
+        real.text = "check this next".into();
+        state.changing().computers[0].messages.push(real);
+    }
+    let v = desk.view();
+    assert_eq!(v.feed.iter().filter(|m| m.id == "q-busy" && m.his && !m.sending && m.queued).count(), 1, "real queued line replaces landing copy once");
 }
 
 /// The list of his agents: teams by name, and each team's agents by name, case left aside; whoever speaks, nothing

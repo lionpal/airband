@@ -296,7 +296,10 @@ pub(crate) fn settle(store: &Store, host: &dyn RadioHost, takes: &crate::takes::
         // Asked after long enough, and told the same again: what his computer said the first time is all there
         // is to have here. It leaves the list as handed over; what the tool says later shows on his line in the
         // chat. Kept, it would be asked after for as long as the app runs, and show as on its way all that time.
-        None if !reply.pending.is_empty() && was.handed_long_ago(now_ms()) => host.outbox(gone(), None),
+        None if !reply.pending.is_empty() && was.handed_long_ago(now_ms()) => {
+            host.landed(vec![was]);
+            host.outbox(gone(), None);
+        }
         // Handed over, and a tool it went to may still hold it at his computer or turn it away: it stays, never
         // sent again and holding up nothing, until his computer answers again with what came of it.
         None if !reply.pending.is_empty() => {
@@ -312,7 +315,13 @@ pub(crate) fn settle(store: &Store, host: &dyn RadioHost, takes: &crate::takes::
             host.outbox(waiting, (!reply.say.is_empty() && reply.came != airband_core::radio::Came::Done).then(|| Note::new(reply.say.clone(), reply_level(&reply))));
         }
         // what was done as he asked shows as his own line in the chat; anything else he has to see
-        None => host.outbox(gone(), (!reply.say.is_empty() && reply.came != airband_core::radio::Came::Done && was.stage != Stage::Handed).then(|| Note::new(reply.say.clone(), reply_level(&reply)))),
+        None => {
+            let note = (!reply.say.is_empty() && reply.came != airband_core::radio::Came::Done && was.stage != Stage::Handed).then(|| Note::new(reply.say.clone(), reply_level(&reply)));
+            if went_to_chat(&was, &reply) {
+                host.landed(vec![was]);
+            }
+            host.outbox(gone(), note);
+        }
     }
 }
 
@@ -320,15 +329,48 @@ pub(crate) fn settle(store: &Store, host: &dyn RadioHost, takes: &crate::takes::
 /// no longer asked after, and no longer shown as on its way. Whether any did.
 pub(crate) fn let_handed_go(store: &Store, host: &dyn RadioHost) -> bool {
     let now = now_ms();
-    if !store.saved.lock().unwrap().outbox.iter().any(|o| o.handed_long_ago(now)) {
+    let landed: Vec<Outgoing> = store.saved.lock().unwrap().outbox.iter().filter(|o| o.handed_long_ago(now)).cloned().collect();
+    if landed.is_empty() {
         return false;
     }
+    host.landed(landed);
     let waiting = store.change(|s| {
         s.outbox.retain(|o| !o.handed_long_ago(now));
         s.outbox.clone()
     });
     host.outbox(waiting, None);
     true
+}
+
+/// Whether a settled reply means `was` was recorded in the computer's chat under `was.id`, so the screen
+/// should keep showing it as on its way until the chat brings that line. Covers both current towers (which
+/// return `Came::Told` with no `Effect` when words are queued for a busy agent or held at its keyboard) and
+/// older ones that did not set `Came::Done`.
+fn went_to_chat(was: &Outgoing, reply: &Reply) -> bool {
+    use airband_core::radio::{Came, Effect};
+    if was.undelivered.is_some() {
+        return false;
+    }
+    if reply.came == Came::Done || was.stage == Stage::Handed {
+        return true;
+    }
+    if reply.came == Came::RequestOver || reply.listen || reply.question.is_some() {
+        return false;
+    }
+    if matches!(was.act, Some(Act::Launch(_))) || matches!(was.act, Some(Act::Control { control }) if control != airband_core::routing::Control::Poke) {
+        return false;
+    }
+    match reply.effect.as_deref() {
+        Some(Effect::Sent { .. } | Effect::Leave { .. } | Effect::Answered) => true,
+        Some(Effect::Launching(_) | Effect::NotLaunched { .. } | Effect::NeedsYesOrNo | Effect::NobodyStopped) => false,
+        None => {
+            reply.say.starts_with("Waiting for ")
+                || reply.say.starts_with("Held: ")
+                || reply.say.starts_with("Sent to ")
+                || reply.say == airband_core::radio::rules::answered(true)
+                || reply.say == airband_core::radio::rules::answered(false)
+        }
+    }
 }
 
 /// How to take what his computer said of something he sent, from what came of it: an agent started or his words
@@ -522,8 +564,8 @@ mod tests {
 
     /// A host that only keeps what it is told about the outbox.
     #[derive(Default)]
-    /// What the outbox showed, and how each note in it was to be taken.
-    struct Watching(Mutex<Vec<(Vec<Outgoing>, Option<String>)>>, Mutex<Vec<NoteLevel>>);
+    /// What the outbox showed, how each note in it was to be taken, and which messages landed in the chat.
+    struct Watching(Mutex<Vec<(Vec<Outgoing>, Option<String>)>>, Mutex<Vec<NoteLevel>>, Mutex<Vec<String>>);
     impl Microphone for Watching {}
     impl Speaker for Watching {}
     impl Screen for Watching {
@@ -531,6 +573,9 @@ mod tests {
         fn outbox(&self, waiting: Vec<Outgoing>, note: Option<crate::Note>) {
             self.1.lock().unwrap().extend(note.as_ref().map(|n| n.level));
             self.0.lock().unwrap().push((waiting, note.map(|n| n.text)));
+        }
+        fn landed(&self, messages: Vec<Outgoing>) {
+            self.2.lock().unwrap().extend(messages.into_iter().map(|o| o.id));
         }
         fn unplaced(&self, message: Outgoing, _: Option<String>, ask: Vec<String>) {
             self.0.lock().unwrap().push((vec![message], Some(format!("unplaced: {}", ask.join(", ")))));
@@ -883,5 +928,58 @@ mod tests {
         let id = outbox()[0].id.clone();
         assert_eq!(radio.discard(&id).map(|o| o.text), Some("Um, you can't run it?".into()));
         radio.stop();
+    }
+
+    #[test]
+    fn queued_and_held_messages_land_even_when_the_tower_sends_a_note_and_non_chat_replies_do_not() {
+        use airband_core::radio::{Came, Effect, Launching, NotLaunched, Outcome, Stale, StaleAnswer};
+        let host = Watching::default();
+        let store = Store::open("", None);
+        let takes = crate::takes::Takes::default();
+        let put = |id: &str, act: Option<Act>| {
+            store.change(|s| {
+                s.outbox.push(Outgoing {
+                    stage: Stage::Taken,
+                    act,
+                    ..Outgoing::new(id.into(), format!("words {id}"), None, None, None, Vec::new(), Vec::new())
+                });
+            });
+        };
+        let take_landed = || std::mem::take(&mut *host.2.lock().unwrap());
+
+        // queued for a busy agent: note is shown AND the message lands so it does not vanish from chat
+        put("queued", None);
+        settle(&store, &host, &takes, "queued", Outcome::Answered { reply: Reply { say: "Waiting for shop one.".into(), came: Came::Told, ..Reply::default() } });
+        assert_eq!(take_landed(), ["queued"]);
+        assert_eq!(host.0.lock().unwrap().last().unwrap().1.as_deref(), Some("Waiting for shop one."));
+
+        // held at keyboard: note is shown AND the message lands
+        put("held", None);
+        settle(&store, &host, &takes, "held", Outcome::Answered { reply: Reply { say: "Held: shop one is on a choice at the computer. It goes once that\u{2019}s answered.".into(), came: Came::Told, ..Reply::default() } });
+        assert_eq!(take_landed(), ["held"]);
+
+        // immediate delivery on a current or older tower lands
+        put("done", None);
+        settle(&store, &host, &takes, "done", Outcome::Answered { reply: Reply { say: "Sent to shop one.".into(), came: Came::Done, effect: Some(Box::new(Effect::Sent { to: vec!["a".into()] })), ..Reply::default() } });
+        put("old-sent", None);
+        settle(&store, &host, &takes, "old-sent", Outcome::Answered { reply: Reply { say: "Sent to shop one.".into(), came: Came::Told, ..Reply::default() } });
+        assert_eq!(take_landed(), ["done", "old-sent"]);
+
+        // non-chat replies must never land as phantom "sending" lines
+        for (id, act, reply) in [
+            ("over", None, Reply { say: "That request isn't waiting anymore.".into(), came: Came::RequestOver, ..Reply::default() }),
+            ("launch", Some(Act::Launch(airband_core::radio::Launch { team: airband_core::ids::TeamId::new("shop"), tool: None, model: None, effort: None, task: String::new(), settings: Default::default(), account: None })), Reply { say: "Starting shop one.".into(), effect: Some(Box::new(Effect::Launching(Launching { agent: Some("a".into()), team: "shop".into(), model: None, effort: None, task: false }))), ..Reply::default() }),
+            ("not-launched", None, Reply { say: "Folder gone.".into(), effect: Some(Box::new(Effect::NotLaunched { why: NotLaunched::FolderGone })), ..Reply::default() }),
+            ("yesno", None, Reply { say: "That one needs a yes or a no from you.".into(), effect: Some(Box::new(Effect::NeedsYesOrNo)), ..Reply::default() }),
+            ("nobody", Some(Act::Control { control: airband_core::routing::Control::Poke }), Reply { say: "Nobody has stopped.".into(), effect: Some(Box::new(Effect::NobodyStopped)), ..Reply::default() }),
+            ("status", Some(Act::Control { control: airband_core::routing::Control::Status }), Reply { say: "Waiting for nothing.".into(), ..Reply::default() }),
+            ("ask-back", None, Reply { say: "Which project?".into(), listen: true, question: Some("q1".into()), ..Reply::default() }),
+            ("gone", None, Reply { say: "That agent has gone.".into(), ..Reply::default() }),
+            ("stale", None, Reply { say: "That was sent already.".into(), stale_answer: Some(StaleAnswer { question: "q1".into(), why: Stale::Sent }), ..Reply::default() }),
+        ] {
+            put(id, act);
+            settle(&store, &host, &takes, id, Outcome::Answered { reply });
+        }
+        assert!(take_landed().is_empty());
     }
 }

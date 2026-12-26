@@ -232,6 +232,10 @@ pub trait Screen: Send + Sync {
     /// his computer said of it), and how to take it. A note with no words tells him nothing: it says only that
     /// the message did not go.
     fn outbox(&self, waiting: Vec<Outgoing>, note: Option<Note>);
+    /// Messages that just left the outbox because his computer accepted them into the chat (sent, queued,
+    /// or handed over): a host keeps each on screen as on its way until the chat brings the line under the
+    /// same id, even when his computer also had a note to show him about it.
+    fn landed(&self, _messages: Vec<Outgoing>) {}
     /// The answer to a queued launch, by the id it went under. A host waiting for its chat can follow
     /// the session the tower named even if more than one agent checked in.
     fn launch_answer(&self, _id: &str, _reply: Result<&Reply, String>) {}
@@ -315,6 +319,9 @@ impl Screen for Over<'_> {
     }
     fn outbox(&self, waiting: Vec<Outgoing>, note: Option<Note>) {
         self.host.outbox(waiting, note);
+    }
+    fn landed(&self, messages: Vec<Outgoing>) {
+        self.host.landed(messages);
     }
     fn unplaced(&self, message: Outgoing, elsewhere: Option<String>, ask: Vec<String>) {
         self.host.unplaced(message, elsewhere, ask);

@@ -238,9 +238,6 @@ pub(crate) struct Computer {
     peer_links: Vec<airband_core::radio::PeerLink>,
     agents: Vec<ChatAgent>,
     open: HashSet<String>,
-    /// What its radio last said was waiting to go: only for telling what has since left. What is shown as
-    /// waiting is read from what the radio keeps on this device, so it is there from launch.
-    was_waiting: Vec<Outgoing>,
     /// Sent, and not yet seen in the chat that comes back from the tower: shown as on their way until they are.
     landing: Vec<(Outgoing, std::time::Instant)>,
     quick: Vec<QuickMessage>,
@@ -271,7 +268,6 @@ impl Computer {
     fn new(origin: Origin, epoch: u64, radio: Arc<Radio>, name: String, model: String) -> Computer {
         let mut computer = Computer {
             messages: radio.history(),
-            was_waiting: radio.unsent(),
             origin,
             radio,
             epoch,
