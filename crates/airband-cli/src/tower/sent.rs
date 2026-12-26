@@ -55,6 +55,8 @@ pub(super) enum Looked {
 /// Look at the file an agent named ([`Looked`]). One that is not there, or is a folder, is [`NotShared::NotThere`]
 /// (a dotfile that is not there is still [`NotShared::Private`], as it always was).
 pub(super) fn look(named: &Path, cwd: Option<&Path>, home: &Path, own: &Path) -> Result<Looked, NotShared> {
+    let decoded = named.to_str().filter(|s| s.len() >= 7 && s[..7].eq_ignore_ascii_case("file://")).and_then(pictures::local_path);
+    let named = decoded.as_deref().unwrap_or(named);
     let path = match cwd {
         _ if named.is_absolute() => named.to_path_buf(),
         Some(cwd) => cwd.join(named),
@@ -96,7 +98,10 @@ fn private(real: &Path, home: &Path, own: &Path, temporary: &[PathBuf]) -> bool 
         return true;
     }
     let home = real_or_as_is(home);
-    in_his_private_folder(real, &home) && !temporary.iter().map(|t| real_or_as_is(t)).any(|t| real.starts_with(&t) && in_his_private_folder(&t, &home))
+    let scratch = pictures::agent_scratch_folders(&home);
+    in_his_private_folder(real, &home)
+        && !temporary.iter().map(|t| real_or_as_is(t)).any(|t| real.starts_with(&t) && in_his_private_folder(&t, &home))
+        && !pictures::in_agent_scratch(real, &scratch)
 }
 
 /// Whether a path is inside a hidden folder of his home folder, his `~/Library` or his `~/AppData`.
@@ -326,6 +331,26 @@ pub(super) mod tests {
         assert!(private(&made, &home, &own, &[]));
         // a temporary folder that holds his home folder (as a test's does) frees nothing inside it
         assert!(private(&key, &home, &own, std::slice::from_ref(&home)));
+        // an agent's scratch/artifact folder under its tool data directory may be shared, while tool tokens,
+        // dotfiles, keys, and internal dot-folders inside it stay private
+        let brain = crate::adapters::tools::antigravity_cli::brain_under(&home);
+        let scratch = brain.join("conv-1").join("scratch");
+        let internal = brain.join("conv-1").join(".system_generated").join("logs");
+        let agy_state = brain.parent().unwrap().to_path_buf();
+        for dir in [&scratch, &internal] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let brain_shot = put(scratch.join("render.png"));
+        let brain_key = put(scratch.join("secret.pem"));
+        let brain_dot = put(scratch.join(".env"));
+        let brain_log = put(internal.join("transcript.jsonl"));
+        let agy_token = put(agy_state.join("antigravity-oauth-token-unified"));
+        assert_eq!(fit(&brain_shot, Some(&project)), Ok(airband_io::files::real_path(&brain_shot).unwrap()));
+        let uri = format!("file:///{}", brain_shot.to_string_lossy().replace('\\', "/").trim_start_matches('/'));
+        assert_eq!(fit(Path::new(&uri), Some(&project)), Ok(airband_io::files::real_path(&brain_shot).unwrap()));
+        for secret in [&brain_key, &brain_dot, &brain_log, &agy_token] {
+            assert_eq!(fit(secret, Some(&project)), Err(NotShared::Private), "{}", secret.display());
+        }
         std::fs::remove_dir_all(&home).ok();
     }
 

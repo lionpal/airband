@@ -37,6 +37,13 @@ fn state() -> PathBuf {
     home().join(crate::adapters::row_says(NAME, airband_core::catalog::ToolKey::State))
 }
 
+/// Antigravity CLI's artifact and scratch root (`<home>/.gemini/antigravity-cli/brain`), under `home`.
+pub(crate) fn brain_under(home: &Path) -> PathBuf {
+    home.join(crate::adapters::row_says(NAME, airband_core::catalog::ToolKey::Home))
+        .join(crate::adapters::row_says(NAME, airband_core::catalog::ToolKey::State))
+        .join(crate::adapters::row_says(NAME, Row::Brain))
+}
+
 // ---- its hooks ----
 
 /// The events of its hooks that are read here; their names, as it gives them (`hookEventName`), are in `HOOKS`.

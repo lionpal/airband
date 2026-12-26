@@ -96,7 +96,9 @@ fn missing_image(item: &Item) -> bool {
     !item.notice && item.peer != Some(PeerTurn::Between) && item.attachments.images == 0
         && item.full.contains('!')
         && airband_core::prose::images(&item.full).iter().any(|path| {
-            !path.is_empty() && !path.starts_with("//") && (std::path::Path::new(path).is_absolute() || !path.contains(':'))
+            !path.is_empty()
+                && !path.starts_with("//")
+                && ((path.len() >= 7 && path[..7].eq_ignore_ascii_case("file://")) || std::path::Path::new(path).is_absolute() || !path.contains(':'))
         })
 }
 
@@ -751,6 +753,7 @@ mod tests {
         assert_eq!(j.say, Judged::unread(&item).say);
         let absolute = std::env::temp_dir().join("chart.png").to_string_lossy().replace('\\', "/");
         assert!(missing_image(&Item { full: format!("![chart](<{absolute}>)"), ..item.clone() }));
+        assert!(missing_image(&Item { full: format!("![chart](file:///{})", absolute.trim_start_matches('/')), ..item.clone() }));
         assert!(j.cut && !j.whole && j.kind == Kind::Report);
         assert_eq!(detail(&model, &item).await.unwrap(), spoken(&entry.full));
         for text in ["![web](https://example.com/chart.png)", "`![example](chart.png)`", "[file](report.pdf)"] {

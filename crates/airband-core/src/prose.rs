@@ -9,10 +9,28 @@ use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagE
 
 /// Where each picture in a piece of Markdown points (`![alt](here)`), in order, as the parser finds them.
 pub fn images(text: &str) -> Vec<String> {
-    Parser::new_ext(text, Options::empty()).filter_map(|event| match event {
+    Parser::new_ext(text, Options::ENABLE_TABLES).filter_map(|event| match event {
         Event::Start(Tag::Image { dest_url, .. }) => Some(dest_url.to_string()),
         _ => None,
     }).collect()
+}
+
+/// Where each picture shown or linked in a piece of Markdown points, in order: every Markdown image
+/// (`![alt](here)`) and every Markdown link whose destination names an image file
+/// (`[shot.png](file:///.../shot.png)`).
+pub fn linked_images(text: &str) -> Vec<String> {
+    Parser::new_ext(text, Options::ENABLE_TABLES).filter_map(|event| match event {
+        Event::Start(Tag::Image { dest_url, .. }) => Some(dest_url.to_string()),
+        Event::Start(Tag::Link { dest_url, .. }) if is_image_dest(&dest_url) => Some(dest_url.to_string()),
+        _ => None,
+    }).collect()
+}
+
+/// Whether a Markdown link destination names a picture file by its ending (ignoring any `?query` or `#fragment`).
+fn is_image_dest(dest: &str) -> bool {
+    let bare = dest.split(['#', '?']).next().unwrap_or(dest);
+    let Some((_, ext)) = bare.rsplit_once('.') else { return false };
+    matches!(ext.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp")
 }
 
 /// A run of words in one style.
@@ -719,6 +737,13 @@ mod tests {
         let text = "Published: https://pages.example/artifact/abc123. See [the PR](https://code.example/a/b/pull/7), again https://pages.example/artifact/abc123 and `http://localhost:3000/x`.\n\n```\ncurl https://in.code/x\n```";
         assert_eq!(links(text), ["https://pages.example/artifact/abc123", "https://code.example/a/b/pull/7"]);
         assert!(links("No links, only a path /Users/c/x.png and a [note](notes.md)").is_empty());
+    }
+
+    #[test]
+    fn linked_images_finds_markdown_images_and_image_links_but_not_code_or_other_files() {
+        let text = "1. ![chart](out/chart.png)\n2. [shot](file:///x/shot.PNG#top)\n3. [notes.md](file:///x/notes.md#L1)\n4. [clip](clip.mp4)\n5. `[code](code.png)`\n\n| View | File |\n|---|---|\n| Phone | [phone](phone.webp?v=1) |\n";
+        assert_eq!(images(text), ["out/chart.png"]);
+        assert_eq!(linked_images(text), ["out/chart.png", "file:///x/shot.PNG#top", "phone.webp?v=1"]);
     }
 
     #[test]

@@ -111,15 +111,16 @@ fn copy_of(original: &[u8]) -> Option<(std::borrow::Cow<'_, [u8]>, u32, u32)> {
     Some((bytes.into(), rgb.width(), rgb.height()))
 }
 
-/// The picture files an agent put in what it wrote as pictures: Markdown images (`![chart](out/chart.png)`),
-/// as the Markdown parser finds them, in order, each by its real path. A path that is only mentioned is words,
-/// and stays words: an agent that means him to see a picture sends it (its tool's own way) or writes it as an
-/// image. What an agent writes is not trusted to name any file on his computer: one outside its own folder and
-/// the system's temporary folders is not opened, and the log says so.
+/// The picture files an agent put in what it wrote: Markdown images (`![chart](out/chart.png)`) and Markdown
+/// links to image files (`[shot.png](file:///.../shot.png)`), as the Markdown parser finds them, in order, each
+/// by its real path. A path that is only mentioned in plain text is words, and stays words. What an agent writes
+/// is not trusted to name any file on his computer: one outside its own folder, the system's temporary folders,
+/// and an agent's own scratch/artifact folder is not opened, and the log says so.
 pub(super) fn in_markdown(text: &str, cwd: Option<&str>) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
-    for named in airband_core::prose::images(text) {
-        match named_file(Path::new(&named), cwd.map(Path::new)) {
+    for named in airband_core::prose::linked_images(text) {
+        let Some(path) = local_path(&named) else { continue };
+        match named_file(&path, cwd.map(Path::new)) {
             Ok(path) if !out.contains(&path) => out.push(path),
             Ok(_) | Err(NotOpened::NoFile) => {}
             Err(NotOpened::Outside) => log(format!("pictures: an agent wrote {named} as a picture; it is outside its folder and the temporary folders, and is not opened")),
@@ -128,18 +129,35 @@ pub(super) fn in_markdown(text: &str, cwd: Option<&str>) -> Vec<PathBuf> {
     out
 }
 
+/// Resolve a Markdown link or image destination to a local path. Decodes `file://` URIs (ignoring any
+/// `?query` or `#fragment`), skips web URLs, and leaves plain paths as written.
+pub(super) fn local_path(dest: &str) -> Option<PathBuf> {
+    if dest.len() >= 7 && dest[..7].eq_ignore_ascii_case("file://") {
+        let normalized = format!("file://{}", &dest[7..]);
+        let bare = normalized.split(['#', '?']).next().unwrap_or(&normalized);
+        return crate::adapters::file_path(bare).map(PathBuf::from);
+    }
+    if (dest.len() >= 7 && dest[..7].eq_ignore_ascii_case("http://"))
+        || (dest.len() >= 8 && dest[..8].eq_ignore_ascii_case("https://"))
+    {
+        return None;
+    }
+    Some(PathBuf::from(dest))
+}
+
 /// Why a picture an agent named in what it wrote is not opened.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum NotOpened {
     /// No file is there: a picture on the web, one that is not there, or one from the agent's folder when its
     /// folder is not known.
     NoFile,
-    /// The file is outside the agent's own folder and the system's temporary folders.
+    /// The file is outside the agent's own folder, the system's temporary folders, and agent scratch folders.
     Outside,
 }
 
 /// The file a picture an agent named is, by its real path (links and `..` followed): a path from its own
-/// folder needs that folder, and only a file inside that folder or a temporary folder is one.
+/// folder needs that folder, and only a file inside that folder, a temporary folder, or an agent scratch folder
+/// (outside dot-prefixed internal subfolders) is one.
 fn named_file(named: &Path, cwd: Option<&Path>) -> Result<PathBuf, NotOpened> {
     let path = match cwd {
         _ if named.is_absolute() => named.to_path_buf(),
@@ -147,7 +165,13 @@ fn named_file(named: &Path, cwd: Option<&Path>) -> Result<PathBuf, NotOpened> {
         None => return Err(NotOpened::NoFile),
     };
     let real = airband_io::files::real_path(&path).ok().filter(|p| p.is_file()).ok_or(NotOpened::NoFile)?;
-    let inside = cwd.into_iter().map(Path::to_path_buf).chain(temporary_folders()).filter_map(|folder| airband_io::files::real_path(&folder).ok()).any(|folder| real.starts_with(folder));
+    let home = config::home();
+    let home_real = airband_io::files::real_path(&home).ok();
+    let in_cwd = cwd.and_then(|folder| airband_io::files::real_path(folder).ok()).is_some_and(|folder| real.starts_with(folder));
+    let in_temp = temporary_folders().into_iter().filter_map(|folder| airband_io::files::real_path(&folder).ok()).any(|folder| {
+        real.starts_with(&folder) && !home_real.as_ref().is_some_and(|h| h.starts_with(&folder) && real.starts_with(h))
+    });
+    let inside = in_cwd || in_temp || in_agent_scratch(&real, &agent_scratch_folders(&home));
     if inside { Ok(real) } else { Err(NotOpened::Outside) }
 }
 
@@ -159,6 +183,23 @@ pub(super) fn temporary_folders() -> Vec<PathBuf> {
         folders.push(PathBuf::from("/tmp"));
     }
     folders
+}
+
+/// Folders inside a tool's own data directory where agents save artifacts and scratch files for the user
+/// (such as Antigravity CLI's `brain/`).
+pub(super) fn agent_scratch_folders(home: &Path) -> Vec<PathBuf> {
+    vec![crate::adapters::tools::antigravity_cli::brain_under(home)]
+}
+
+/// Whether `real` sits inside one of `folders` without passing through any dot-prefixed subfolder or dotfile
+/// beneath that root (so internal folders like `.system_generated` stay out of bounds).
+pub(super) fn in_agent_scratch(real: &Path, folders: &[PathBuf]) -> bool {
+    folders.iter().filter_map(|folder| airband_io::files::real_path(folder).ok()).any(|folder| {
+        real.strip_prefix(&folder).ok().is_some_and(|rel| {
+            rel.components().next().is_some()
+                && rel.components().all(|c| !c.as_os_str().to_string_lossy().starts_with('.'))
+        })
+    })
 }
 
 /// The pictures that go with what an agent just said: the ones it sent him by name (`sent`, every one of them),
@@ -254,8 +295,45 @@ mod tests {
         assert!(in_markdown(&format!("See `chart.png`, also ({abs}). ![gone](missing.png) ![web](https://example.com/a.png)"), Some(&cwd)).is_empty());
         // with no folder known for the agent, a path from its folder is not looked for anywhere else; a whole one is
         assert!(in_markdown("![the chart](chart.png)", None).is_empty());
-        assert_eq!(in_markdown(&format!("![]({abs})"), None), vec![real]);
+        assert_eq!(in_markdown(&format!("![]({abs})"), None), vec![real.clone()]);
+        // a Markdown link to an image file (including file:/// URIs with percent-encoding or a fragment) is found,
+        // while links to non-images stay words
+        let spaced = dir.join("my shot.png");
+        std::fs::write(&spaced, b"x").unwrap();
+        let spaced_real = airband_io::files::real_path(&spaced).unwrap();
+        let uri = format!("file:///{}", spaced.to_string_lossy().replace('\\', "/").trim_start_matches('/').replace(' ', "%20"));
+        assert_eq!(in_markdown(&format!("See [my shot.png]({uri}#top) and [notes.md](file:///x/notes.md)"), Some(&cwd)), vec![spaced_real]);
+        assert_eq!(in_markdown("[chart](chart.png)", Some(&cwd)), vec![real]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn linked_images_in_an_agents_brain_folder_are_found_while_internal_and_sibling_files_stay_blocked() {
+        let home = home("brain");
+        let project = home.join("code").join("shop");
+        let brain = crate::adapters::tools::antigravity_cli::brain_under(&home);
+        let scratch = brain.join("conv-1").join("scratch");
+        let internal = brain.join("conv-1").join(".system_generated");
+        let sibling = brain.parent().unwrap().to_path_buf();
+        for dir in [&project, &scratch, &internal] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let shot = scratch.join("screen.png");
+        let hidden = internal.join("hidden.png");
+        let outside = sibling.join("token.png");
+        for f in [&shot, &hidden, &outside] {
+            std::fs::write(f, b"x").unwrap();
+        }
+        let uri = |p: &Path| format!("file:///{}", p.to_string_lossy().replace('\\', "/").trim_start_matches('/'));
+        let cwd = project.display().to_string();
+        assert_eq!(
+            in_markdown(&format!("1. [screen.png]({})
+2. [hidden.png]({})
+3. [token.png]({})", uri(&shot), uri(&hidden), uri(&outside)), Some(&cwd)),
+            vec![airband_io::files::real_path(&shot).unwrap()],
+        );
+        assert_eq!(named_file(&hidden, Some(&project)), Err(NotOpened::Outside));
+        assert_eq!(named_file(&outside, Some(&project)), Err(NotOpened::Outside));
+        let _ = std::fs::remove_dir_all(&home);
     }
     #[test]
     fn a_picture_an_agent_names_outside_its_folder_and_the_temporary_folders_is_not_opened() {
