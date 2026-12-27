@@ -23,7 +23,8 @@ struct AgentAvatar: View {
 
     var body: some View {
         Group {
-            if let image = cache.preview(name: name, version: version) ?? (loaded?.key == key ? loaded?.image : nil) {
+            if !cache.isRemoved(name: name, version: version),
+               let image = cache.preview(name: name, version: version) ?? (loaded?.key == key ? loaded?.image : nil) {
                 Image(uiImage: image).resizable().scaledToFill()
             } else if let badge {
                 SquareBadge(text: badge.text, fill: Palette.team(badge.colour), size: size)
@@ -63,17 +64,40 @@ final class AvatarCache: ObservableObject {
         let image: UIImage
     }
     @Published private var saved: [String: Saved] = [:]
+    /// Versions cleared locally while other computers catch up to the removal.
+    @Published private var removed: [String: Set<String?>] = [:]
+
+    func isRemoved(name: String, version: String?) -> Bool {
+        guard let gone = removed[name] else { return false }
+        return gone.contains(version)
+    }
 
     func preview(name: String, version: String?) -> UIImage? {
         if let image = uploading[name] { return image }
+        if isRemoved(name: name, version: version) { return nil }
         if let edit = saved[name], version == edit.version || edit.previous.contains(version) { return edit.image }
         return version.flatMap { kept.object(forKey: "\(name)|\($0)" as NSString) }
     }
 
     func begin(name: String, image: UIImage) -> Bool {
         guard uploading[name] == nil else { return false }
+        removed[name] = nil
         uploading[name] = image
         return true
+    }
+
+    func clear(name: String, previous: String?) {
+        uploading[name] = nil
+        var old: Set<String?> = [previous]
+        if let last = saved.removeValue(forKey: name) {
+            old.formUnion(last.previous)
+            old.insert(last.version)
+            kept.removeObject(forKey: "\(name)|\(last.version)" as NSString)
+        }
+        if let previous {
+            kept.removeObject(forKey: "\(name)|\(previous)" as NSString)
+        }
+        removed[name] = old
     }
 
     func finish(name: String, previous: String?, version: String?) {
@@ -92,6 +116,9 @@ final class AvatarCache: ObservableObject {
 
     /// A fresh agents list has caught up, or shows a later edit made on another computer.
     func listed(name: String, version: String?) {
+        if let gone = removed[name], version == nil || !gone.contains(version) {
+            removed[name] = nil
+        }
         guard let edit = saved[name], version == edit.version || !edit.previous.contains(version) else { return }
         saved[name] = nil
     }
@@ -129,9 +156,15 @@ struct AgentCard: View {
     @State private var renaming = false
     @State private var newName = ""
 
+    @ObservedObject private var avatars = AvatarCache.shared
+
     private var liveSessionId: String? { sessionId ?? agent.agent }
     private var liveCallsign: String {
         liveSessionId.flatMap { model.member($0)?.agent.callsign } ?? agent.name
+    }
+    private var hasPicture: Bool {
+        if avatars.isRemoved(name: agent.name, version: agent.avatar) { return false }
+        return agent.avatar != nil || avatars.preview(name: agent.name, version: agent.avatar) != nil
     }
 
     var body: some View {
@@ -177,7 +210,17 @@ struct AgentCard: View {
                 }
             }
             Section {
-                Button { choosing = true } label: { Label("Change picture", systemImage: "photo") }.disabled(working)
+                if hasPicture {
+                    Menu {
+                        Button { choosing = true } label: { Label("Change picture", systemImage: "photo") }
+                        Button(role: .destructive) { removePicture() } label: { Label("Remove picture", systemImage: "trash") }
+                    } label: {
+                        Label("Picture", systemImage: "photo")
+                    }
+                    .disabled(working)
+                } else {
+                    Button { choosing = true } label: { Label("Add picture", systemImage: "photo") }.disabled(working)
+                }
                 if liveSessionId != nil {
                     Button { newName = liveCallsign; renaming = true } label: { Label("Rename", systemImage: "pencil") }.disabled(working)
                 }
@@ -223,6 +266,9 @@ struct AgentCard: View {
             #endif
             Button("Photo Library") { fromLibrary = true }
             Button("Choose File") { fromFiles = true }
+            if hasPicture {
+                Button("Remove Picture", role: .destructive) { removePicture() }
+            }
         }
         .photosPicker(isPresented: $fromLibrary, selection: $picking, matching: .images, preferredItemEncoding: .current)
         #if os(iOS)
@@ -297,6 +343,24 @@ struct AgentCard: View {
                     await reload()
                     dismiss()
                 }
+            }
+        }
+    }
+
+    /// Remove the agent's picture, returning it to its badge/initials across all computers.
+    private func removePicture() {
+        guard !working, let desk = model.desk else { return }
+        working = true
+        wrong = nil
+        let name = agent.name
+        let previous = agent.avatar
+        model.ask("The picture was not removed.", { try desk.setDefinedAvatar(name: name, jpeg: nil) }) { _, failed in
+            working = false
+            if let failed {
+                wrong = failed
+            } else {
+                AvatarCache.shared.clear(name: name, previous: previous)
+                Task { await reload() }
             }
         }
     }
