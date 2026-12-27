@@ -210,6 +210,7 @@ struct Report: View, Equatable {
         // picked: a card drawn round it, reaching past its edges, so nothing in it or around it moves or wraps
         // anew when it is picked or let go
         .background { if picked { RoundedRectangle(cornerRadius: 16).fill(Palette.card).padding(.horizontal, -4).padding(.vertical, -8) } }
+        .contentShape(Rectangle())
         .holdMenu { LineMenu(m: m) }
     }
 }
@@ -496,7 +497,7 @@ struct Mine: View, Equatable {
             let many = m.pictures.count > 3
             HStack(alignment: .top, spacing: 8) {
             if beside { PictureStrip(m: m, height: 104, still: true).accessibilityIdentifier("picture") }
-            VStack(alignment: (many || noWords) ? .trailing : .leading, spacing: 6) {
+            let stack = VStack(alignment: (many || noWords) ? .trailing : .leading, spacing: 6) {
             if !m.pictures.isEmpty, !beside { PictureStrip(m: m, height: 120, still: !many).accessibilityIdentifier("picture") }
             if !m.files.isEmpty { SentFiles(files: m.files) }
             if !noWords {
@@ -528,11 +529,13 @@ struct Mine: View, Equatable {
             }
             }
             }
-            .holdMenu {
-                if noWords {
+            if noWords {
+                stack.holdMenu {
                     ResendMenu(m: m)
                     DeleteLine(m: m)
                 }
+            } else {
+                stack
             }
             }
             // Each pending message keeps its own indicator. Only the latest shows a read receipt.
@@ -809,14 +812,22 @@ struct SummaryComing: View {
     }
 }
 
+#if os(iOS)
+/// Tracks whether the software keyboard is currently shown so `holdMenu` only dismisses it when open.
+@MainActor enum KeyboardPresence {
+    static var open = false
+}
+#endif
+
 extension View {
-    /// The menu a line shows when held. On the phone the keyboard is put down a moment into the hold, before
-    /// the menu is up: the menu puts it down anyway, and when that happened under the open menu the chat
-    /// dropped with it and the menu moved from under his finger.
+    /// The menu a line shows when held. On the phone, if the keyboard is up, it is put down a moment into the
+    /// hold (0.12s, well before UIKit's ~0.35s context-menu reveal): the menu puts it down anyway, and when that
+    /// happened under the open menu the chat dropped with it and the menu moved from under his finger.
     func holdMenu<Items: View>(@ViewBuilder _ items: () -> Items) -> some View {
         #if os(iOS)
         contextMenu(menuItems: items)
-            .simultaneousGesture(LongPressGesture(minimumDuration: 0.30, maximumDistance: 10).onEnded { _ in
+            .simultaneousGesture(LongPressGesture(minimumDuration: 0.12, maximumDistance: 10).onEnded { _ in
+                guard KeyboardPresence.open else { return }
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             })
         #else

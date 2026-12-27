@@ -568,7 +568,7 @@ pub(crate) fn call_as(cfg: &Config, from: &local::Sender, name: &str, args: Valu
             }
             match teammates::answer_files_as(cfg, from.clone(), files)? {
                 AnswerTaken::UnknownSender => Err("airband does not know this session as one of its agents, so nothing was sent.".into()),
-                AnswerTaken::NoTask => Err("Nothing attached. If these files are for the user, retry with send_to_user using the same files and check each result. Local links may not reach the user. There is no agent task to answer. For another agent use send_to_agent.".into()),
+                AnswerTaken::NoTask => Err("Nothing attached: there is no active agent task on this turn (an earlier teammate task completes as soon as its turn ends, and a message from the user starts a user turn). Retry immediately with send_to_user using the same files if they are for the user (and check each result; local links may not reach the user), or send_to_agent if they are for another agent.".into()),
                 AnswerTaken::Taken { files } if files.iter().all(|f| matches!(f, airband_core::agent::ShareOutcome::Refused { .. })) => Err(format!("nothing will be sent: {}", serde_json::to_string(&files).unwrap_or_default())),
                 taken => serde_json::to_value(taken).map_err(|e| e.to_string()),
             }
@@ -780,7 +780,7 @@ mod tests {
         assert!(tower.join().unwrap().0.starts_with("POST /v1/agent/answer-files "));
         assert_eq!(reply["result"]["isError"], true);
         let reason = reply["result"]["content"][0]["text"].as_str().unwrap();
-        assert!(reason.contains("send_to_user") && reason.contains("send_to_agent"), "{reason}");
+        assert!(reason.contains("send_to_user") && reason.contains("send_to_agent") && reason.contains("user turn"), "{reason}");
     }
 
     /// Sending him files and the engine's tools are always there; the tools that reach other computers only while
