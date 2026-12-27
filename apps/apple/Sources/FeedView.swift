@@ -358,7 +358,14 @@ struct FeedView: View {
             }
     }
     @ViewBuilder private var belowParts: some View {
-        if !model.paired {
+        if !model.loaded {
+            VStack {
+                Spacer()
+                ProgressView().controlSize(.large).tint(Palette.quiet)
+                Spacer()
+            }
+            .frame(maxWidth: .infinity)
+        } else if !model.paired {
             unpaired
         } else {
             // above the feed, so what a team is doing can hang down over the top of it

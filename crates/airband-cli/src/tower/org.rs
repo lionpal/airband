@@ -366,6 +366,25 @@ mod tests {
         let answered = permit::state(&app, &q_perm.id, 1).await;
         assert_eq!(answered.message, "Warm");
 
+        // Stalled workers reporting to a lead are excluded from tower Poke (`stalled()`),
+        // while a stalled top-level lead is still included.
+        {
+            let mut inner = app.change();
+            if let Some(s) = inner.session("w-one") {
+                s.waiting = true;
+            }
+            if let Some(s) = inner.session("a-lead") {
+                s.waiting = true;
+            }
+            let w_sess = inner.find("w-one").unwrap().clone();
+            let l_sess = inner.find("a-lead").unwrap().clone();
+            inner.record(Entry::said("st-w".into(), &w_sess, Some(Kind::Stalled), "Stopped mid-step.".into()));
+            inner.record(Entry::said("st-l".into(), &l_sess, Some(Kind::Stalled), "Waiting to proceed.".into()));
+            let stalled_ids: Vec<String> = inner.stalled().into_iter().map(|s| s.agent.id).collect();
+            assert!(!stalled_ids.iter().any(|id| id == "w-one"), "worker reporting to lead must not be poked: {stalled_ids:?}");
+            assert!(stalled_ids.iter().any(|id| id == "a-lead"), "top-level lead should still be pokable: {stalled_ids:?}");
+        }
+
         // Handing off a lead (e.g. Gemini -> Codex) transfers its name and team via takes_name,
         // so the new session immediately inherits its exact spot in the org and lead routing.
         let ev = AgentEvent::new(
