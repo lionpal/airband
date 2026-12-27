@@ -814,7 +814,12 @@ impl State {
         // agent he has is called just that, whole. Without it the header was only its name in words: no
         // badge, no colour, and no chat to open, though the agent was there and had the message.
         let named = |known: Option<String>, was: &ChatWho, other: Option<&String>| known.or_else(|| {
-            let mut called = agents.iter().filter(|a| Some(&a.id) != other && a.parts().text().eq_ignore_ascii_case(was.name.trim()));
+            let want = was.name.trim();
+            let mut called = agents.iter().filter(|a| {
+                Some(&a.id) != other
+                    && (a.parts().text().eq_ignore_ascii_case(want)
+                        || a.defined_as.as_deref().is_some_and(|d| d.trim().eq_ignore_ascii_case(want)))
+            });
             called.next().filter(|_| called.next().is_none()).map(|a| a.id.clone())
         });
         let writer = named(writer, &m.writer, reader.as_ref());
@@ -837,7 +842,9 @@ impl State {
         ChatWho::agent(a, self.colours.of(&a.room), computer)
     }
     /// What every agent on every computer is called, short, worked out across all of them: its name of its own
-    /// alone when that tells it apart ([`airband_core::routing::short_names`]). Done each time the agents
+    /// alone when that tells it apart ([`airband_core::routing::short_names`]). A session running an agent
+    /// defined in memory (`defined_as`) goes by that agent's name and initials everywhere on this device, while
+    /// keeping its underlying callsign parts for tower tags and peer matching. Done each time the agents
     /// change; everything shown or said of an agent on this device takes its name from here.
     pub(crate) fn name_everyone(&mut self) {
         self.changed();
@@ -846,8 +853,16 @@ impl State {
         let callsigns: Vec<airband_core::routing::Callsign> = all.iter().map(|(_, c)| c.clone()).collect();
         let short: HashMap<String, airband_core::routing::Called> = all.into_iter().map(|(id, _)| id).zip(airband_core::routing::short_names(&callsigns)).collect();
         for a in self.computers.iter_mut().flat_map(|s| s.agents.iter_mut()) {
-            // its badge is worked out from the name it is shown by, never from its whole callsign
-            if let Some(called) = short.get(&a.id) {
+            if let Some(name) = a.defined_as.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+                let name = name.to_string();
+                let badge = agent_card::initials(&name);
+                a.callsign = name.clone();
+                a.number = name;
+                if !badge.is_empty() {
+                    a.badge = badge;
+                }
+            } else if let Some(called) = short.get(&a.id) {
+                // its badge is worked out from the name it is shown by, never from its whole callsign
                 (a.callsign, a.badge) = (called.shown.clone(), called.badge.clone());
             }
         }

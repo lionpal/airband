@@ -2308,6 +2308,65 @@ fn an_agent_goes_by_its_own_name_alone_on_this_device_unless_another_computer_ha
     assert_eq!(members, ["companies airband 2", "companies airband airband", "site airband"]);
 }
 
+/// A session bound to a defined agent (`defined_as`) uses that defined agent's name and initials everywhere
+/// (drawer, heading, chat headers, peer headers, working footer, and @mention search), while keeping its
+/// underlying callsign parts for tower tags.
+#[test]
+fn a_defined_agent_uses_its_defined_name_and_badge_consistently_everywhere() {
+    let desk = Desk::through("", Arc::new(Watching(std::sync::atomic::AtomicBool::new(true))), |_| Arc::default());
+    let own = serde_json::json!({
+        "seq": 1, "id": "m1", "at": 10, "from": "shop world one", "group": "shop", "team": "shop",
+        "agent": "a1", "text": "Finished checks."
+    });
+    let peer = serde_json::json!({
+        "seq": 2, "id": "m2", "at": 20, "from": "pc · helper → mac · shop world one", "group": "shop", "team": "shop",
+        "kind": "fyi", "text": "Files ready.",
+        "peer": {
+            "thread": "t1", "agent": "a1",
+            "writer": { "computer": "pc", "agent": "helper", "id": "a2", "here": false },
+            "reader": { "computer": "mac", "agent": "shop world one", "id": "a1", "here": true }
+        }
+    });
+    let mut mac = station(
+        "mac",
+        1,
+        &[("shop world one", "shop")],
+        vec![
+            crate::chat::chat(serde_json::from_value(own).unwrap()),
+            crate::chat::chat(serde_json::from_value(peer).unwrap()),
+        ],
+    );
+    mac.agents[0].id = "a1".into();
+    (mac.agents[0].number, mac.agents[0].number_kept, mac.agents[0].named) = ("world one".into(), "world one".into(), true);
+    mac.agents[0].defined_as = Some("quality lead".into());
+    mac.agents[0].state = AgentState::Working;
+    let mut pc = station("pc", 2, &[("shop helper", "shop")], Vec::new());
+    pc.agents[0].id = "a2".into();
+    (pc.agents[0].number, pc.agents[0].number_kept, pc.agents[0].named) = ("helper".into(), "helper".into(), true);
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        state.computers.push(mac);
+        state.computers.push(pc);
+        state.name_everyone();
+    }
+    let view = looked(&desk, None, Some("a1".into()));
+    let member = view.rooms.iter().flat_map(|r| r.members.iter()).find(|m| m.id == "a1").unwrap();
+    assert_eq!((member.callsign.as_str(), member.number.as_str(), member.badge.as_str()), ("quality lead", "quality lead", "QL"));
+    assert_eq!((member.agent_card.name.as_str(), member.agent_card.badge.as_str()), ("quality lead", "QL"));
+    let worker = view.working.iter().find(|w| w.id == "a1").unwrap();
+    assert_eq!((worker.callsign.as_str(), worker.badge.as_str()), ("quality lead", "QL"));
+    let m1 = view.feed.iter().find(|m| m.id == "m1").unwrap();
+    assert_eq!((m1.from.as_str(), m1.badge.as_str(), m1.writer.name.as_str(), m1.writer.badge.as_str()), ("quality lead", "QL", "quality lead", "QL"));
+    let m2 = view.feed.iter().find(|m| m.id == "m2").unwrap();
+    let reader = m2.reader.as_ref().unwrap();
+    assert_eq!((reader.name.as_str(), reader.badge.as_str()), ("quality lead", "QL"));
+    // @mention search finds the defined name while inserting the underlying tower tag
+    desk.typing("@qual".into(), None);
+    let mentions = desk.view().mentions.expect("mention matches defined name");
+    assert_eq!(mentions.items[0].agent.callsign, "quality lead");
+    assert_eq!(mentions.items[0].insert, "@shopworldone ");
+}
+
 #[test]
 fn on_a_call_each_agent_waiting_on_him_has_a_banner_and_off_a_call_none_does() {
     let mut state = two();
