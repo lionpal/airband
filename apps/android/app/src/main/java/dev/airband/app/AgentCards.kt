@@ -123,6 +123,15 @@ internal fun DefinedAgentsDialog(radio: Radio, initialSelected: String? = null, 
                     val paused = detail.state == DefinedState.RUNNING
                     TextButton(enabled = !busy, onClick = { pause(listOf(detail.name), paused) }) { Text(if (paused) "Pause" else "Run again") }
                 }
+                if (detail.avatar != null) {
+                    TextButton(enabled = !busy, onClick = {
+                        busy = true
+                        radio.work({ radio.desk.setDefinedAvatar(detail.name, null) }) { problem ->
+                            busy = false
+                            if (problem == null) revision++ else error = problem
+                        }
+                    }) { Text("Remove picture") }
+                }
                 detail.agent?.let { id ->
                     radio.member(id)?.first?.let { member ->
                         TextButton(onClick = { asking = Asking.RenameAgent(member) }) { Text("Rename") }

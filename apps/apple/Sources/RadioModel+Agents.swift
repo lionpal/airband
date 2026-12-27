@@ -142,8 +142,15 @@ extension RadioModel {
             agentsAsked = (open, Date())
             view.agentsOpen = open
         }
-        desk.showAgents(open: open)
-        refresh()
+        let core: Desk = desk
+        DispatchQueue.global(qos: .userInitiated).async {
+            Self.deskQueue.sync {
+                core.showAgents(open: open)
+            }
+            DispatchQueue.main.async { [weak self] in
+                self?.refresh()
+            }
+        }
     }
 
     /// Change one of an agent's settings, now: `confirmed` once he said yes to the question the menu put first.

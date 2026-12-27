@@ -374,9 +374,9 @@ import AppKit
     nonisolated func answerNow(station: String, message: String, text: String, tapped: Tapped?) -> AnswerOutcome { desk.answerNow(station: station, messageId: message, text: text, tapped: tapped) }
     nonisolated func answerWhoForNow(station: String, held: String, agent: String) -> AnswerOutcome { desk.answerWhoForNow(station: station, held: held, agent: agent) }
 
-    /// Look at everyone, at one team, or at one agent. Whatever he was answering is let go: it may no longer be
-    /// in view. The desk keeps what he is looking at, and lets go of a team that has gone.
-    func look(room: String? = nil, agent: String? = nil) {
+    /// Look at everyone, at one team, or at one agent. Runs `desk.look` off the main thread in strict FIFO order
+    /// with `desk.update()` so switching chats or swiping back never stalls the UI waiting on the core mutex.
+    func look(room: String? = nil, agent: String? = nil, then: (() -> Void)? = nil) {
         if let agent, pendingLaunch?.ready == agent { pendingLaunch = nil }
         // picked from the list of agents: the list has done its job and slides away in the frame of his tap,
         // as the core will say it has; the chat he picked comes under it a moment later
@@ -384,8 +384,27 @@ import AppKit
             agentsAsked = (false, Date())
             view.agentsOpen = false
         }
-        desk.look(room: room, agent: agent)
-        refresh()
+        focusAsked = (room, agent, Date())
+        if let then { onFocusApplied.append(then) }
+        let core: Desk = desk
+        DispatchQueue.global(qos: .userInitiated).async {
+            Self.deskQueue.sync {
+                core.look(room: room, agent: agent)
+            }
+            DispatchQueue.main.async { [weak self] in
+                self?.refresh()
+            }
+        }
+    }
+
+    /// Tell the core off the main thread where he scrolled back to, so scrolling never waits on the core mutex.
+    func readingBack(from message: String?) {
+        let core: Desk = desk
+        DispatchQueue.global(qos: .userInitiated).async {
+            Self.deskQueue.sync {
+                core.readingBack(from: message)
+            }
+        }
     }
     /// He picked who he talks with while the conversation is on (in the car, from the list under the voice
     /// screen): he looks at them, and what he is saying goes to them, the microphone as it is. The core's.
@@ -483,6 +502,10 @@ import AppKit
     private var again = false
     /// Whether he just opened or closed the list of agents, and when: shown at once, before the core answers.
     var agentsAsked: (open: Bool, at: Date)?
+    /// The focus he just asked for via `look()`, so an older in-flight poll response never flashes the previous chat.
+    private var focusAsked: (room: String?, agent: String?, at: Date)?
+    /// Callbacks waiting for the requested focus change to land in `view`.
+    private var onFocusApplied: [() -> Void] = []
     /// The asking that waits its turn is for something he did himself.
     private var againHis = false
     private var askedAt = Date.distantPast
@@ -618,7 +641,7 @@ import AppKit
     // pulls, nor for a moment after a scroll stops, so the next swipe is not met by everything the last kept back.
 
     /// Every asking of the core for the screens, in order: one at a time, whichever thread asks.
-    private nonisolated static let deskQueue = DispatchQueue(label: "dev.airband.desk", qos: .userInitiated)
+    nonisolated static let deskQueue = DispatchQueue(label: "dev.airband.desk", qos: .userInitiated)
     /// How far apart two askings for what his computers changed are, at least.
     private static let apart: TimeInterval = 0.2
     /// How long the chat must be still after a scroll before what was kept back is drawn.
@@ -727,6 +750,16 @@ import AppKit
     /// Draw what the core said the screens show, when it said they changed, and look at what is beside them.
     private func draw(_ change: DeskChange) {
         if var now = change.view {
+            // An older background poll that finished before our queued `desk.look()` took effect must not flash
+            // the previous chat back on screen.
+            if let wanted = focusAsked {
+                let matched = (now.focus.agent == wanted.agent) && (wanted.agent != nil || now.focus.room == wanted.room)
+                if matched || Date().timeIntervalSince(wanted.at) > 3 {
+                    focusAsked = nil
+                } else {
+                    return
+                }
+            }
             // the list of agents he just opened or closed stays as he put it until the core's answer says the same:
             // an answer worked out a moment before his tap would slide it back and out again
             if let asked = agentsAsked {
@@ -813,11 +846,24 @@ import AppKit
             for room in now.rooms { for m in room.members { teamSeen[m.id] = room.id } }
             // only the screens that read a part of it that changed are told (Screen.swift)
             view.put(now)
+            if focusAsked == nil && !onFocusApplied.isEmpty {
+                let callbacks = onFocusApplied
+                onFocusApplied.removeAll()
+                for cb in callbacks { cb() }
+            }
             #if os(macOS)
             // what the phone is told by its notifications and its icon, a Mac says itself (Mac/Notices.swift)
             syncNotices()
             followOnMac(now)
             #endif
+        } else if let wanted = focusAsked {
+            let matched = (view.focus.agent == wanted.agent) && (wanted.agent != nil || view.focus.room == wanted.room)
+            if matched || Date().timeIntervalSince(wanted.at) > 3 {
+                focusAsked = nil
+                let callbacks = onFocusApplied
+                onFocusApplied.removeAll()
+                for cb in callbacks { cb() }
+            }
         }
         // a device being added: drawn as the core says it stands; the pairings it brought kept once they are here
         let joinNow = desk.joinView()

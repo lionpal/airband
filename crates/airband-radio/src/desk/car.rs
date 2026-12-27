@@ -306,7 +306,8 @@ impl Desk {
             let activity = everyone.iter().filter_map(|a| a.active_at.map(|at| (a.id.clone(), at))).collect();
             let workers: Vec<_> = everyone.into_iter().filter(|a| a.reports_to.is_some() && !a.archived && !a.hidden).collect();
             if !workers.is_empty() {
-                for group in super::view::rooms(&state, &workers, &all, &HashMap::new(), &HashMap::new()) {
+                let line_index = super::view::AgentLineIndex::build(&state, &all);
+                for group in super::view::rooms(&state, &workers, &line_index, &HashMap::new(), &HashMap::new()) {
                     if let Some(room) = view.rooms.iter_mut().find(|r| r.id == group.id) {
                         room.members.extend(group.members);
                     } else {

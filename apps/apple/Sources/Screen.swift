@@ -21,6 +21,7 @@ final class Screen: Observable, @unchecked Sendable {
     }
 
     private var now: DeskView
+    private var avatarMap: [String: String]
     private let watched = ObservationRegistrar()
     /// Read with every part, and told only when the description differs in no part listed below: a part the
     /// list misses still reaches the screens (the tests keep the list whole, so this is never the way).
@@ -32,7 +33,29 @@ final class Screen: Observable, @unchecked Sendable {
 
     init(_ first: DeskView) {
         now = first
+        avatarMap = Self.avatars(of: first)
         said = CurrentValueSubject(first)
+    }
+
+    /// Agent id -> "id|definedAs|avatar", updated only when an agent's identity or avatar version actually changes.
+    /// Chat rows watch this instead of `rooms`/`workers` so frequent `doing` ticks never rebuild the message list.
+    var avatars: [String: String] {
+        watched.access(self, keyPath: \Screen.avatarMap)
+        return avatarMap
+    }
+
+    private static func avatars(of view: DeskView) -> [String: String] {
+        var map: [String: String] = [:]
+        map.reserveCapacity(view.workers.count + 16)
+        for room in view.rooms {
+            for m in room.members {
+                map[m.id] = "\(m.id)|\(m.definedAs ?? "")|\(m.avatar ?? "")"
+            }
+        }
+        for w in view.workers {
+            map[w.id] = "\(w.id)|\(w.agentCard.definedAs ?? "")|\(w.agentCard.avatar ?? "")"
+        }
+        return map
     }
 
     /// How many times the description changed in any part. A screen that asks the core for more than the
@@ -76,11 +99,16 @@ final class Screen: Observable, @unchecked Sendable {
             }
             return []
         }
+        let nextAvatars = Self.avatars(of: next)
+        let avatarsChanged = nextAvatars != avatarMap
         for part in changed { part.will(self) }
+        if avatarsChanged { watched.willSet(self, keyPath: \Screen.avatarMap) }
         watched.willSet(self, keyPath: \Screen.count)
         now = next
+        if avatarsChanged { avatarMap = nextAvatars }
         count += 1
         watched.didSet(self, keyPath: \Screen.count)
+        if avatarsChanged { watched.didSet(self, keyPath: \Screen.avatarMap) }
         for part in changed { part.did(self) }
         said.send(next)
         return changed.map(\.name)

@@ -596,17 +596,7 @@ struct RowLookIndex {
     @MainActor init(_ model: RadioModel) {
         computers = model.view.stations.map { "\($0.id)|\($0.name)|\($0.picture)" }
         colours = model.view.colours
-        var map: [String: String] = [:]
-        map.reserveCapacity(model.view.workers.count + 16)
-        for room in model.view.rooms {
-            for m in room.members {
-                map[m.id] = "\(m.id)|\(m.definedAs ?? "")|\(m.avatar ?? "")"
-            }
-        }
-        for w in model.view.workers {
-            map[w.id] = "\(w.id)|\(w.agentCard.definedAs ?? "")|\(w.agentCard.avatar ?? "")"
-        }
-        pictures = map
+        pictures = model.view.avatars
     }
     func of(_ m: ChatMessage) -> RowLook {
         var pics: [String] = []

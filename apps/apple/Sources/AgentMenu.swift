@@ -14,8 +14,6 @@ struct AgentMenuShown: Equatable {
     var rooms: [[String]]
     var cannotMove: String
     var ending: Bool
-    var endMode: DeskEndMode?
-    var endUnavailable: String?
     /// What its chip is drawn from, so the chip changes with it.
     var chip: String
 }
@@ -39,8 +37,6 @@ struct AgentMenuButton<Look: View>: View {
             rooms: agent.map { agent in model.view.rooms.filter { agent.moveTo.contains($0.id) }.map { [$0.id, $0.name] } } ?? [],
             cannotMove: agent?.cannotMove ?? "",
             ending: ending,
-            endMode: ending ? nil : model.desk?.endMode(agent: menu.agent),
-            endUnavailable: ending ? nil : model.desk?.endUnavailable(agent: menu.agent),
             chip: chip)
         AgentMenuDrawn(model: model, menu: menu, shown: shown, look: look()).equatable()
     }
@@ -65,6 +61,9 @@ struct AgentMenuDrawn<Look: View>: View, Equatable {
     @State private var newTeam = ""
     /// He chose Restart chat: the core's question, asked first, as it ends the chat's process and starts it again.
     @State private var restarting: DeskRestartQuestion?
+    /// Loaded off the main thread so opening or redrawing an agent page never waits on the core mutex.
+    @State private var endMode: DeskEndMode?
+    @State private var endUnavailable: String?
 
     private var callsign: String { shown.callsign }
 
@@ -91,13 +90,6 @@ struct AgentMenuDrawn<Look: View>: View, Equatable {
                     } else {
                         Button { model.createAgent(from: menu.agent) } label: { Label("Create agent", systemImage: "wand.and.stars") }
                     }
-                case .setting(let setting) where setting.id == "airband.send_now":
-                    Toggle(setting.name, isOn: Binding(
-                        get: { setting.choices.contains { $0.id == "on" && $0.chosen } },
-                        set: { model.setSetting(menu.agent, setting.id, $0 ? "on" : "off", confirmed: true) }
-                    ))
-                    .disabled(!setting.editable)
-                    .accessibilityIdentifier("agent-can-interrupt")
                 case .setting(let setting):
                     Menu {
                         ForEach(setting.choices, id: \.id) { choice in
@@ -112,6 +104,7 @@ struct AgentMenuDrawn<Look: View>: View, Equatable {
                     } label: {
                         Text("\(setting.name) \u{00B7} \(setting.now)")
                     }
+                    .accessibilityIdentifier(setting.id == "airband.send_now" ? "agent-can-interrupt" : setting.id)
                 case .rename:
                     if let defined = shown.definedAs {
                         Button { model.editAgentAsk = EditAgentAsk(name: defined, sessionId: menu.agent) } label: { Label("Edit agent", systemImage: "person.crop.circle") }
@@ -158,13 +151,25 @@ struct AgentMenuDrawn<Look: View>: View, Equatable {
             }
             if shown.ending {
                 Button {} label: { Label("Ending…", systemImage: "hourglass") }.disabled(true)
-            } else if let mode = shown.endMode {
+            } else if let mode = endMode {
                 Button(role: .destructive) { ending = EndSessionChoice(id: menu.agent, name: callsign, mode: mode) } label: { Label("End", systemImage: "xmark.circle") }
-            } else if let why = shown.endUnavailable {
+            } else if let why = endUnavailable {
                 Button { model.notice = .warning(why) } label: { Label("Why can’t I end this?", systemImage: "questionmark.circle") }
             }
         } label: {
             look
+        }
+        .task(id: "\(menu.agent)|\(shown.held)|\(shown.ending)") {
+            guard !shown.ending, let desk = model.desk else {
+                endMode = nil
+                endUnavailable = nil
+                return
+            }
+            let agent = menu.agent
+            let (mode, why) = await Task.detached { (desk.endMode(agent: agent), desk.endUnavailable(agent: agent)) }.value
+            guard !Task.isCancelled else { return }
+            endMode = mode
+            endUnavailable = why
         }
         .buttonStyle(.plain)
         .accessibilityLabel(callsign).accessibilityHint("Its menu")
