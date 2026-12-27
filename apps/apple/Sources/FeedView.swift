@@ -77,6 +77,8 @@ struct FeedView: View {
     @State private var showProse = false
     #endif
     @State var typingOpen = false
+    /// Focus the text box once `typingRow` finishes mounting, so SwiftUI never desyncs `@FocusState` from UIKit's keyboard host.
+    @State var wantTypingFocus = false
     /// Is the end of the chat on screen, and a count that goes up each time he asks to be taken there.
     /// Follow the end until he scrolls away. A keyboard or layout animation can briefly
     /// hide the last row without changing where he wants to read.
@@ -496,9 +498,7 @@ struct FeedView: View {
         .onChange(of: model.typeNow) { _, now in
             guard now else { return }
             model.typeNow = false
-            showQuick = false
-            typingOpen = true
-            typing = true
+            openKeyboard()
         }
         #if DEBUG
         // development only: `-airband.devQuick 1` opens the quick messages, for a screenshot
@@ -659,6 +659,7 @@ struct FeedView: View {
             .onChange(of: model.view.takes.count) { was, now in if now > was { pilot.toEnd(animated: true) } }
             .onChange(of: toEnd) { _, _ in pilot.toEnd(animated: true) }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardVisible = true }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardVisible = false }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in keyboardVisible = false }
             #if DEBUG
             // development only: `-airband.devBehind 1` scrolls back a little, for a screenshot of the chat under the buttons

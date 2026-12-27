@@ -488,20 +488,18 @@ struct Mine: View, Equatable {
                     .frame(minHeight: 28)
             }
             // One upright picture (a screenshot) stands to the left of his words, so it costs no height of its
-            // own. Anything else he attached sits over his words, its left edge on theirs.
-            let beside = m.pictures.count == 1 && m.pictures[0].height > m.pictures[0].width
+            // own. Anything else he attached sits over his words, its left edge on theirs. Pictures or files sent
+            // with no words sit flush on the right edge (no empty bubble and no horizontal spacer beside them).
+            let preparing = m.sending && m.text.isEmpty && m.pictures.isEmpty && m.files.isEmpty
+            let noWords = !preparing && m.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let beside = !noWords && m.pictures.count == 1 && m.pictures[0].height > m.pictures[0].width
             let many = m.pictures.count > 3
             HStack(alignment: .top, spacing: 8) {
             if beside { PictureStrip(m: m, height: 104, still: true).accessibilityIdentifier("picture") }
-            VStack(alignment: many ? .trailing : .leading, spacing: 6) {
+            VStack(alignment: (many || noWords) ? .trailing : .leading, spacing: 6) {
             if !m.pictures.isEmpty, !beside { PictureStrip(m: m, height: 120, still: !many).accessibilityIdentifier("picture") }
             if !m.files.isEmpty { SentFiles(files: m.files) }
-            let preparing = m.sending && m.text.isEmpty && m.pictures.isEmpty && m.files.isEmpty
-            // pictures or files sent with no words have no bubble under them: an empty one was a small blank
-            // shape there. What he could hold the bubble for is then under the pictures or files themselves.
-            if !preparing && m.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Color.clear.frame(height: 0).accessibilityHidden(true)
-            } else {
+            if !noWords {
             VStack(alignment: .trailing, spacing: 4) {
                 Text(preparing ? "Preparing attachment…" : (whole ? wholeText : m.text))
                     .font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.ground)
@@ -531,7 +529,7 @@ struct Mine: View, Equatable {
             }
             }
             .holdMenu {
-                if m.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if noWords {
                     ResendMenu(m: m)
                     DeleteLine(m: m)
                 }
@@ -818,7 +816,7 @@ extension View {
     func holdMenu<Items: View>(@ViewBuilder _ items: () -> Items) -> some View {
         #if os(iOS)
         contextMenu(menuItems: items)
-            .simultaneousGesture(LongPressGesture(minimumDuration: 0.12, maximumDistance: 10).onEnded { _ in
+            .simultaneousGesture(LongPressGesture(minimumDuration: 0.30, maximumDistance: 10).onEnded { _ in
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             })
         #else

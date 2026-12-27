@@ -230,6 +230,21 @@ extension FeedView {
         }
     }
 
+    /// Open the text box and focus it only once the `TextField` is mounted in the hierarchy, so UIKit's
+    /// keyboard host never desyncs from SwiftUI's `@FocusState` and leaves a blank keyboard gap.
+    func openKeyboard() {
+        showQuick = false
+        if typingOpen {
+            DispatchQueue.main.async {
+                guard typingOpen else { return }
+                typing = true
+            }
+        } else {
+            wantTypingFocus = true
+            typingOpen = true
+        }
+    }
+
     /// His words from the microphone, into the box he types in, with the keyboard up.
     private func takeIntoBox(_ words: DeskIntoBox?) {
         guard let words else { return }
@@ -242,16 +257,13 @@ extension FeedView {
             sendTypedAndSaid()
             return
         }
-        typingOpen = true
-        typing = true
+        openKeyboard()
     }
 
     /// The keyboard: while he talks, what he said so far goes into the box to carry on by hand.
     private func toKeyboard() {
-        showQuick = false
         if model.listening { model.recordToKeyboard() }
-        typingOpen = true
-        typing = true
+        openKeyboard()
     }
 
     /// Send pressed while he talked, with words typed before: the box, with what he said after it, is sent, and
@@ -264,8 +276,7 @@ extension FeedView {
         model.send(sent) { back in
             // put back in front of anything he has typed since
             draft = draft.isBlank ? back : back + " " + draft
-            typingOpen = true
-            DispatchQueue.main.async { typing = true }
+            openKeyboard()
         }
     }
 
@@ -285,9 +296,7 @@ extension FeedView {
     func openCommands() {
         withAnimation(.snappy(duration: 0.2)) { showQuick = false }
         draft = "/"
-        typingOpen = true
-        // the box is only there once this change is drawn: focused then, so the keyboard comes up
-        DispatchQueue.main.async { typing = true }
+        openKeyboard()
     }
 
     /// The box he types in, with the way to attach and the way back to talking.
@@ -419,6 +428,14 @@ extension FeedView {
             }
         }
         .padding(.horizontal, 8)
+        .onAppear {
+            guard wantTypingFocus else { return }
+            wantTypingFocus = false
+            DispatchQueue.main.async {
+                guard typingOpen else { return }
+                typing = true
+            }
+        }
     }
 
     /// What lies between the panel and the round buttons under it, taken back so it rests on them: the bar's
@@ -631,7 +648,7 @@ extension FeedView {
     /// What the + opens above the buttons: recent pictures, the way to attach, and the commands. A swipe down on it closes it; it follows his finger down until he lets go.
     private var quickGrid: some View {
         VStack(spacing: 8) {
-            RecentStrip { withAnimation(.snappy(duration: 0.2)) { showQuick = false } }
+            RecentStrip { withAnimation(.snappy(duration: 0.2)) { showQuick = false } }.equatable()
             AttachTiles { withAnimation(.snappy(duration: 0.2)) { showQuick = false } }
             // the quick messages ("Ship it", "Status?") are left out for now: he asked
             // what is in the box would be lost to a "/": the way in is there while the box is empty or names one
