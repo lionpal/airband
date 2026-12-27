@@ -660,7 +660,7 @@ extension FeedView {
     /// What the + opens above the buttons: recent pictures, the way to attach, and the commands. A swipe down on it closes it; it follows his finger down until he lets go.
     private var quickGrid: some View {
         VStack(spacing: 8) {
-            RecentStrip { withAnimation(.snappy(duration: 0.2)) { showQuick = false } }.equatable()
+            RecentStrip { withAnimation(.snappy(duration: 0.2)) { showQuick = false } }
             AttachTiles { withAnimation(.snappy(duration: 0.2)) { showQuick = false } }
             // the quick messages ("Ship it", "Status?") are left out for now: he asked
             // what is in the box would be lost to a "/": the way in is there while the box is empty or names one

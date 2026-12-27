@@ -223,6 +223,10 @@ struct FeedView: View {
         .focusedSceneValue(\.feedActions, FeedActions(newAgent: { model.askNewAgent(in: model.room) }, settings: { showSetup = true }))
         #endif
         .task { await ticker.run { model.view.working } }
+        #if os(iOS)
+        // Pre-warm recent photo thumbnails in memory when already authorized so opening + is instant.
+        .onAppear { RecentPhotos.shared.warm() }
+        #endif
         // he has the speaker on, however he turned it on: the hint for it goes, and is due again only once he
         // has gone a long while without it
         .onChange(of: model.calling, initial: true) { _, on in
