@@ -152,6 +152,9 @@ pub(crate) struct Hooked {
     pub(crate) quiet: Option<&'static str>,
     /// For a tool that lets something else answer its permission prompts.
     pub(crate) permission: Option<&'static Permission>,
+    /// For a multi-conversation harness whose pre-tool hook identifies which session is about to invoke an
+    /// airband MCP tool through a shared daemon process.
+    pub(crate) mcp_claim: Option<fn(&Value) -> Option<airband_core::peer::local::McpClaim>>,
 }
 
 /// How a tool's permission prompt is put to him through its hook.
@@ -978,12 +981,25 @@ pub(crate) fn hook(name: Option<&str>) -> Result<(), String> {
         // no answer in time, or nobody there: print nothing, and the harness asks in its own way
         return Ok(());
     }
+    if let Some(claim) = adapter.mcp_claim.and_then(|f| f(&notification)) {
+        post_mcp_claim(&claim);
+        quiet();
+        return Ok(());
+    }
     for mut event in (adapter.events)(&notification) {
         as_held(&mut event.agent);
         post(&event);
     }
     quiet();
     Ok(())
+}
+
+/// Tell the local tower which session is about to make an MCP tool call under a shared harness daemon.
+/// Best-effort: an unreachable or older tower never blocks the tool call.
+fn post_mcp_claim(claim: &airband_core::peer::local::McpClaim) {
+    let Ok(Some(reach)) = config::reach() else { return };
+    drop(TowerHere::reached(&reach, Duration::from_millis(1500))
+        .call::<airband_core::agent::at::McpClaim>(None, &Default::default(), Some(claim)));
 }
 
 use crate::vars::{HELD, HELD_ID};

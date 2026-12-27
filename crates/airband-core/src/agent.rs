@@ -543,6 +543,8 @@ pub mod at {
         McpTools: Post "/v1/agent/mcp/tools", Nothing, crate::peer::local::Sender => serde_json::Value;
         /// MCP `tools/call` executed by the running tower on behalf of the calling session.
         McpCall: Post "/v1/agent/mcp/call", Nothing, crate::peer::local::McpCall => crate::peer::local::McpCalled;
+        /// A harness's pre-tool hook claims which session is about to invoke an MCP tool under a shared daemon.
+        McpClaim: Post "/v1/agent/mcp/claim", Nothing, crate::peer::local::McpClaim => ();
         /// Bring a session here from another of his computers ([`crate::peer::moving`]).
         Move: Post "/v1/agent/move", Nothing, crate::peer::local::Move => crate::peer::local::Moved;
         /// Files an agent sends him on purpose ([`Share`]).

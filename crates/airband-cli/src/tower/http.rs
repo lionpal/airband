@@ -26,6 +26,7 @@ pub(crate) use clients::Sealed;
 use events::*;
 use feed::*;
 use peers::*;
+pub(super) use peers::McpClaimEntry;
 use engine::*;
 use settings::*;
 use talk::*;
@@ -291,6 +292,7 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<agent::at::Manage, _, _>(r, agent_manage);
     let r = serve::<agent::at::McpTools, _, _>(r, agent_mcp_tools);
     let r = serve::<agent::at::McpCall, _, _>(r, agent_mcp_call);
+    let r = serve::<agent::at::McpClaim, _, _>(r, agent_mcp_claim);
     let r = serve::<agent::at::Share, _, _>(r, agent_share);
     let r = serve::<agent::at::AnswerFiles, _, _>(r, agent_answer_files);
     let r = serve::<agent::at::PublishEvent, _, _>(r, event_publish);
@@ -341,7 +343,7 @@ pub(super) mod tests {
         let saver = saver::Saver::start(store.clone());
         let push = push::Wake::load(&store, saver.keeper()).unwrap();
         let reached = reached::Reached::load(&store, saver.keeper()).unwrap();
-        Arc::new(App { push, reached, settings: Settings::held(cfg), store, saver, inner: Mutex::new(Inner::default()), worked: Default::default(), events_taken: Default::default(), readers: Default::default(), kick: Notify::new(), changed: tokio::sync::watch::channel(0).0, said: Mutex::new(HashMap::new()), accounts: accounts::Kept::default(), commands: Default::default(), served: Default::default(), trail: Default::default(), reviving: Default::default(), tasks: Default::default(), watching: Default::default(), attachments: attachments::Attachments::new(procs.clone()), procs, deliverer, listening: Default::default(), replies: Default::default(), peers: Default::default(), schedules: Default::default(), engine: Default::default() })
+        Arc::new(App { push, reached, settings: Settings::held(cfg), store, saver, inner: Mutex::new(Inner::default()), worked: Default::default(), events_taken: Default::default(), readers: Default::default(), kick: Notify::new(), changed: tokio::sync::watch::channel(0).0, said: Mutex::new(HashMap::new()), accounts: accounts::Kept::default(), commands: Default::default(), served: Default::default(), trail: Default::default(), reviving: Default::default(), tasks: Default::default(), watching: Default::default(), attachments: attachments::Attachments::new(procs.clone()), procs, deliverer, listening: Default::default(), replies: Default::default(), peers: Default::default(), schedules: Default::default(), engine: Default::default(), mcp_claims: Default::default() })
     }
 
     #[tokio::test]

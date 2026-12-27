@@ -155,11 +155,126 @@ pub(super) async fn agent_mcp_tools(State(app): State<Arc<App>>, Sent(caller): S
     Ok(Json(crate::mcp::tools_json(&app.cfg(), managed, can_interrupt)))
 }
 
+/// How long a pre-tool MCP sender claim stays valid before expiring.
+const MCP_CLAIM_TTL: Duration = Duration::from_secs(30);
+/// Upper bound on queued pre-tool claims in memory.
+const MCP_CLAIM_CAP: usize = 256;
+
+pub(in crate::tower) struct McpClaimEntry {
+    agent: String,
+    ancestors: Vec<u32>,
+    name: String,
+    args_digest: [u8; 32],
+    at: Instant,
+}
+
+/// Deterministic SHA-256 digest of MCP arguments, invariant to JSON object key ordering and null-vs-empty-object.
+fn canonical_args_digest(value: &Value) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    fn hash_into(h: &mut Sha256, v: &Value) {
+        match v {
+            Value::Null => h.update(b"n"),
+            Value::Bool(b) => h.update(if *b { b"b1" } else { b"b0" }),
+            Value::Number(n) => {
+                let s = n.to_string();
+                h.update(b"d");
+                h.update((s.len() as u64).to_le_bytes());
+                h.update(s.as_bytes());
+            }
+            Value::String(s) => {
+                h.update(b"s");
+                h.update((s.len() as u64).to_le_bytes());
+                h.update(s.as_bytes());
+            }
+            Value::Array(items) => {
+                h.update(b"[");
+                for item in items {
+                    hash_into(h, item);
+                    h.update(b",");
+                }
+                h.update(b"]");
+            }
+            Value::Object(map) => {
+                h.update(b"{");
+                let mut keys: Vec<&String> = map.keys().collect();
+                keys.sort_unstable();
+                for key in keys {
+                    h.update((key.len() as u64).to_le_bytes());
+                    h.update(key.as_bytes());
+                    h.update(b":");
+                    hash_into(h, &map[key]);
+                    h.update(b",");
+                }
+                h.update(b"}");
+            }
+        }
+    }
+    let mut hasher = Sha256::new();
+    match value {
+        Value::Null => hash_into(&mut hasher, &Value::Object(Default::default())),
+        other => hash_into(&mut hasher, other),
+    }
+    hasher.finalize().into()
+}
+
+/// Record a pre-tool hook claim identifying which session is about to invoke an airband MCP tool under a shared daemon.
+pub(super) async fn agent_mcp_claim(State(app): State<Arc<App>>, Sent(claim): Sent<agent::at::McpClaim>) -> Answer<agent::at::McpClaim> {
+    if !claim.agent.is_empty() && !claim.name.is_empty() && !claim.ancestors.is_empty() {
+        let now = Instant::now();
+        let entry = McpClaimEntry {
+            agent: claim.agent,
+            ancestors: claim.ancestors,
+            name: claim.name,
+            args_digest: canonical_args_digest(&claim.arguments),
+            at: now,
+        };
+        let mut claims = crate::lock::held(&app.mcp_claims);
+        claims.retain(|c| now.saturating_duration_since(c.at) <= MCP_CLAIM_TTL);
+        if claims.len() >= MCP_CLAIM_CAP {
+            let drop_n = claims.len() + 1 - MCP_CLAIM_CAP;
+            claims.drain(..drop_n);
+        }
+        claims.push(entry);
+    }
+    Ok(Json(()))
+}
+
+/// Resolve an MCP caller via a single-use pre-tool claim bound to the immediate parent daemon PID.
+/// Fails closed if no claim matches or if multiple distinct sessions have identical unclaimed calls.
+fn take_mcp_claim(app: &Arc<App>, ask: &airband_core::peer::local::McpCall) -> Option<String> {
+    let host_pid = *ask.from.ancestors.first()?;
+    let digest = canonical_args_digest(&ask.arguments);
+    let now = Instant::now();
+    let mut claims = crate::lock::held(&app.mcp_claims);
+    claims.retain(|c| now.saturating_duration_since(c.at) <= MCP_CLAIM_TTL);
+    let mut matched: Option<(usize, &str)> = None;
+    for (idx, claim) in claims.iter().enumerate() {
+        if claim.name != ask.name || claim.args_digest != digest || !claim.ancestors.contains(&host_pid) {
+            continue;
+        }
+        match matched {
+            None => matched = Some((idx, claim.agent.as_str())),
+            Some((_, agent)) if agent == claim.agent.as_str() => {}
+            // Ambiguous across distinct sessions under the same daemon: fail closed.
+            Some(_) => return None,
+        }
+    }
+    let (idx, _) = matched?;
+    let claimed = claims.remove(idx);
+    drop(claims);
+    app.read().find(&claimed.agent).map(|s| s.agent.id.clone())
+}
+
 /// MCP `tools/call` executed by the running tower on behalf of the calling session.
-pub(super) async fn agent_mcp_call(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::McpCall>) -> Answer<agent::at::McpCall> {
+pub(super) async fn agent_mcp_call(State(app): State<Arc<App>>, Sent(mut ask): Sent<agent::at::McpCall>) -> Answer<agent::at::McpCall> {
     use crate::mcp::peers as tools;
     use super::super::peers;
     use airband_core::peer::local::McpCalled;
+    if peers::sender(&app.read(), &ask.from).is_none()
+        && let Some(agent) = take_mcp_claim(&app, &ask)
+    {
+        ask.from.agent = Some(agent);
+    }
     let cfg = app.cfg();
     // These tools already have the tower and the original caller. Going back
     // through localhost would serialize the entire directory before filtering.
@@ -194,6 +309,87 @@ pub(super) async fn agent_mcp_call(State(app): State<Arc<App>>, Sent(ask): Sent<
         Ok(v) => McpCalled { text: v.to_string(), is_error: false },
         Err(text) => McpCalled { text, is_error: true },
     }))
+}
+
+#[tokio::test]
+async fn mcp_call_resolves_shared_daemon_sender_from_single_use_pre_tool_claim() {
+    use airband_core::peer::local::{McpCall, McpClaim, Sender};
+    use serde_json::json;
+    let app = super::tests::app_with("mcp-claim", json!({"station":"desk","peers_on":true}));
+    let lead_callsign = {
+        let mut inner = app.change();
+        for id in ["rc-a", "rc-b", "lead"] {
+            inner.check_in(&airband_core::agent::Agent {
+                cwd: Some(format!("/work/{id}")), ..crate::adapters::agent_with(id, "test")
+            }).unwrap();
+        }
+        inner.defined_as.insert("lead".into(), "editor".into());
+        inner.reporting.insert("rc-a".into(), crate::tower::state::Reporting { worker: "alpha".into(), lead: "editor".into() });
+        inner.find("lead").unwrap().callsign.text()
+    };
+    // Shared daemon PID 9000 hosts both rc-a and rc-b; no session has pid 9000.
+    // Hook runs via shell (PID 9100 -> 9000 -> 100); airband mcp runs directly under 9000 (-> 100).
+    let mcp_from = Sender { agent: None, held: None, ancestors: vec![9000, 100] };
+
+    // Without a claim, send_to_agent refuses with unknown_sender.
+    let unbacked = agent_mcp_call(State(app.clone()), Sent(McpCall {
+        from: mcp_from.clone(),
+        name: "send_to_agent".into(),
+        arguments: json!({"to":"desk/missing","text":"ping"}),
+    })).await.unwrap().0;
+    assert!(unbacked.is_error && unbacked.text.contains("unknown_sender"), "{}", unbacked.text);
+
+    // Pre-tool claim from rc-a (with different key order) resolves rc-a and preserves its reporting line.
+    let Json(()) = agent_mcp_claim(State(app.clone()), Sent(McpClaim {
+        agent: "rc-a".into(),
+        ancestors: vec![9100, 9000, 100],
+        name: "send_to_agent".into(),
+        arguments: json!({"text":"ping","to":"desk/missing"}),
+    })).await.unwrap();
+    let backed = agent_mcp_call(State(app.clone()), Sent(McpCall {
+        from: mcp_from.clone(),
+        name: "send_to_agent".into(),
+        arguments: json!({"to":"desk/missing","text":"ping"}),
+    })).await.unwrap().0;
+    assert!(backed.is_error && backed.text.contains(&lead_callsign) && !backed.text.contains("unknown_sender"), "{}", backed.text);
+
+    // Claim is single-use: a replay fails closed with unknown_sender.
+    let replay = agent_mcp_call(State(app.clone()), Sent(McpCall {
+        from: mcp_from.clone(),
+        name: "send_to_agent".into(),
+        arguments: json!({"to":"desk/missing","text":"ping"}),
+    })).await.unwrap().0;
+    assert!(replay.is_error && replay.text.contains("unknown_sender"), "{}", replay.text);
+
+    // Different daemon PID (sharing only explorer/init PID 100) must not match.
+    let Json(()) = agent_mcp_claim(State(app.clone()), Sent(McpClaim {
+        agent: "rc-a".into(),
+        ancestors: vec![9200, 9001, 100],
+        name: "send_to_agent".into(),
+        arguments: json!({"to":"desk/missing","text":"other-daemon"}),
+    })).await.unwrap();
+    let wrong_daemon = agent_mcp_call(State(app.clone()), Sent(McpCall {
+        from: mcp_from.clone(),
+        name: "send_to_agent".into(),
+        arguments: json!({"to":"desk/missing","text":"other-daemon"}),
+    })).await.unwrap().0;
+    assert!(wrong_daemon.is_error && wrong_daemon.text.contains("unknown_sender"), "{}", wrong_daemon.text);
+
+    // Ambiguous identical calls from two distinct sessions under the same daemon fail closed.
+    for id in ["rc-a", "rc-b"] {
+        let Json(()) = agent_mcp_claim(State(app.clone()), Sent(McpClaim {
+            agent: id.into(),
+            ancestors: vec![9300, 9000, 100],
+            name: "send_to_agent".into(),
+            arguments: json!({"to":"desk/missing","text":"same"}),
+        })).await.unwrap();
+    }
+    let ambiguous = agent_mcp_call(State(app.clone()), Sent(McpCall {
+        from: mcp_from,
+        name: "send_to_agent".into(),
+        arguments: json!({"to":"desk/missing","text":"same"}),
+    })).await.unwrap().0;
+    assert!(ambiguous.is_error && ambiguous.text.contains("unknown_sender"), "{}", ambiguous.text);
 }
 
 #[tokio::test]

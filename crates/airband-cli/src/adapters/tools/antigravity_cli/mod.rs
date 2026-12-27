@@ -51,6 +51,7 @@ pub(crate) fn brain_under(home: &Path) -> PathBuf {
 enum HookEvent {
     SessionStart,
     PreInvocation,
+    PreToolUse,
     Stop,
 }
 
@@ -171,6 +172,9 @@ fn events(hook: &Value) -> Vec<AgentEvent> {
         return Vec::new();
     }
     let Some(event) = crate::adapters::hooks::which(HOOKS, Some(&hook.hook_event_name)) else { return Vec::new() };
+    if matches!(event, HookEvent::PreToolUse) {
+        return Vec::new();
+    }
     if matches!(event, HookEvent::PreInvocation) && hook.invocation_num != Some(0) {
         return Vec::new();
     }
@@ -180,6 +184,7 @@ fn events(hook: &Value) -> Vec<AgentEvent> {
     let said = match event {
         HookEvent::SessionStart => Event::Checkin,
         HookEvent::PreInvocation => Event::Working,
+        HookEvent::PreToolUse => unreachable!(),
         HookEvent::Stop => ended(&hook),
     };
     crate::adapters::hooks::from_agent(Some(agent(&hook.conversation_id, hook.cwd, hook.model_name)), vec![said])
@@ -560,9 +565,42 @@ fn glance(agent: &Agent) -> crate::adapters::Glance {
 
 // ---- setting it up to report ----
 
+/// Matcher for `PreToolUse` so Antigravity only invokes our hook on MCP tool calls.
+fn mcp_tool_matcher() -> String {
+    "call_mcp_tool".into()
+}
+
+/// A Remote Control conversation runs inside a shared `agy remote-control serve` daemon whose single `airband mcp`
+/// child process has no per-conversation PID. Its `PreToolUse` hook receives the authoritative root conversation id
+/// and exact MCP tool arguments right before `call_mcp_tool` runs, so we record a short-lived claim on the tower.
+fn mcp_claim(hook: &Value) -> Option<airband_core::peer::local::McpClaim> {
+    if hook["hookEventName"].as_str() != Some("PreToolUse") {
+        return None;
+    }
+    let call = &hook["toolCall"];
+    if call["name"].as_str() != Some("call_mcp_tool") {
+        return None;
+    }
+    let args = &call["args"];
+    if args["ServerName"].as_str() != Some(crate::adapters::mcp_servers::NAME) {
+        return None;
+    }
+    let name = args["ToolName"].as_str().map(str::trim).filter(|s| !s.is_empty())?.to_string();
+    let agent = hook["rootConversationId"].as_str().filter(|id| conversation_id(id))
+        .or_else(|| hook["conversationId"].as_str().filter(|id| conversation_id(id)))?
+        .to_string();
+    let arguments = match &args["Arguments"] {
+        Value::Null => Value::Object(Default::default()),
+        Value::String(s) => serde_json::from_str::<Value>(s).unwrap_or_else(|_| Value::String(s.clone())),
+        other => other.clone(),
+    };
+    Some(airband_core::peer::local::McpClaim { agent, ancestors: crate::platform::ancestors(), name, arguments })
+}
+
 static HOOKS: &[(HookEvent, On)] = &[
     (HookEvent::SessionStart, crate::adapters::hooks::on("SessionStart", 5)),
     (HookEvent::PreInvocation, crate::adapters::hooks::on("PreInvocation", 5)),
+    (HookEvent::PreToolUse, On { event: "PreToolUse", timeout: 5, only: Some(mcp_tool_matcher) }),
     (HookEvent::Stop, crate::adapters::hooks::on("Stop", crate::adapters::hooks::NOT_TO_LOSE)),
 ];
 
@@ -574,7 +612,7 @@ mod usage;
 
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     usage: Some(usage::read),
-    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: Some("{}"), permission: None }),
+    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: Some("{}"), permission: None, mcp_claim: Some(mcp_claim) }),
     children: Some(children),
     sessions: Some(&crate::adapters::Sessions { open: |_| open().map(crate::adapters::Listing::whole), worked }),
     acp: Some(&crate::adapters::Acp { prepare: None, login_at_start: true, failure_in_text: None, recover: Some(held_update), leave: Some(acp_leave), record: None, form_question: None }),
@@ -837,6 +875,57 @@ mod tests {
         assert_eq!(ask.call.as_ref().map(|c| c.tool.as_str()), Some("send_command_input"));
         // one that does not name its tool is not asked: no name is made up for it
         assert!(acp_leave(&json!({ "toolCall": { "title": "File note.txt", "rawInput": {} } }), &me).is_none());
+    }
+
+    #[test]
+    fn pre_tool_use_for_airband_mcp_claims_the_root_conversation_and_ignores_other_tools() {
+        let root = "11111111-2222-3333-4444-555555555555";
+        let child = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+        let payload = json!({
+            "hookEventName": "PreToolUse",
+            "conversationId": child,
+            "rootConversationId": root,
+            "toolCall": {
+                "name": "call_mcp_tool",
+                "args": {
+                    "ServerName": "airband",
+                    "ToolName": "send_to_agent",
+                    "Arguments": { "to": "desk/shop", "text": "hello" }
+                }
+            }
+        });
+        let claim = mcp_claim(&payload).expect("expected claim");
+        assert_eq!(claim.agent, root);
+        assert_eq!(claim.name, "send_to_agent");
+        assert_eq!(claim.arguments, json!({ "to": "desk/shop", "text": "hello" }));
+        assert!(events(&payload).is_empty(), "PreToolUse must not emit session events");
+
+        // String-encoded Arguments also parse cleanly.
+        let string_args = json!({
+            "hookEventName": "PreToolUse",
+            "conversationId": root,
+            "toolCall": {
+                "name": "call_mcp_tool",
+                "args": { "ServerName": "airband", "ToolName": "list_agents", "Arguments": "{\"details\":true}" }
+            }
+        });
+        let claim = mcp_claim(&string_args).expect("expected string-args claim");
+        assert_eq!(claim.agent, root);
+        assert_eq!(claim.arguments, json!({ "details": true }));
+
+        // Other MCP servers and non-MCP tools are ignored.
+        let other_server = json!({
+            "hookEventName": "PreToolUse",
+            "conversationId": root,
+            "toolCall": { "name": "call_mcp_tool", "args": { "ServerName": "other", "ToolName": "click", "Arguments": {} } }
+        });
+        assert!(mcp_claim(&other_server).is_none());
+        let other_tool = json!({
+            "hookEventName": "PreToolUse",
+            "conversationId": root,
+            "toolCall": { "name": "run_command", "args": { "CommandLine": "ls" } }
+        });
+        assert!(mcp_claim(&other_tool).is_none());
     }
 }
 
