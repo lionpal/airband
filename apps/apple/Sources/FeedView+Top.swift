@@ -111,118 +111,209 @@ extension FeedView {
     }
     /// He is in a chat of its own, a team's or an agent's, put away or hidden ones included: the way back to
     /// everyone's (the half button, the swipe from the left edge) is there.
-    var awayFromAll: Bool { team != nil || apart != nil }
+    var awayFromAll: Bool { team != nil || apart != nil || model.only != nil }
     /// How many unread things are outside the team he is in: shown on the way back to all of them.
     private var elsewhere: UInt32 { model.view.unreadElsewhere }
-    /// What is selected, as the id of its chip: for scrolling the row to it.
+    /// What is selected, as a key for the current chat view.
     var chosen: String { model.only.map { "agent:" + $0 } ?? model.room.map { "team:" + $0 } ?? "all" }
 
-    private func chip(_ label: String, on: Bool, dot: AgentState? = nil, working: Bool = false, colour: UInt8? = nil, badge: (String, UInt8?)? = nil, agent: String? = nil, unread: UInt32 = 0, opens: Bool = false) -> some View {
-        HStack(spacing: 7) {
-            if let dot { StateDot(state: dot, working: working).id("\(dot)" + (working ? "+" : "")) }
-            if let badge { Badge(text: badge.0, colour: badge.1, size: 20, agent: agent) }
-            Text(label).font(.system(size: 14, weight: on ? .semibold : .medium)).lineLimit(1)
-                .padding(.bottom, 2).overlay(alignment: .bottom) { if let colour { Capsule().fill(Palette.team(colour)).frame(height: 2) } }
-            if opens { Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)) }
-            if !on { Unread(count: unread) }
-        }
-        .padding(.horizontal, 14).frame(minHeight: 40)
-        .background(on ? Palette.ink : Palette.field, in: Capsule()).foregroundStyle(on ? Palette.ground : Palette.ink)
-    }
-
-    /// The teams bar: one cell per project, each showing what its agents are doing. Tap one to see only that team
-    /// and keep what he says among them; tap it again for everyone.
+    /// The flat top bar below the header: back button, current chat identity flat on the background, and a
+    /// right-side dropdown menu for settings/actions. No horizontal scrolling strip.
     var teams: some View {
-        ScrollViewReader { row in
-        HStack(spacing: 6) {
-        if team != nil || apart != nil {
-            // back to all the teams: it stays where it is while the chips beside it scroll
-            Button { goBack() } label: {
-                Image(systemName: "chevron.left").font(.system(size: 14, weight: .bold)).frame(width: 40, height: 40).background(Palette.field, in: Circle())
+        HStack(spacing: 10) {
+            if awayFromAll {
+                Button { goBack() } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Palette.ink)
+                        .frame(width: 34, height: 34)
+                        .contentShape(Rectangle())
+                }
+                .overlay(alignment: .topTrailing) { Unread(count: elsewhere).offset(x: 4, y: -2) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(elsewhere > 0 ? "All teams, \(elsewhere) unread" : "All teams")
             }
-            // what the other teams have said since he last looked at them. It stays within the row's height:
-            // the page below the header is cut at its top edge, and a count standing above it lost its top
-            .overlay(alignment: .topTrailing) { Unread(count: elsewhere).offset(x: 6) }
-            .buttonStyle(.plain).accessibilityLabel(elsewhere > 0 ? "All teams, \(elsewhere) unread" : "All teams")
-            .padding(.leading, 8).background(Palette.ground).zIndex(2)
-        }
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                if let team {
-                    // inside a team: the team itself, then its agents. Looked at itself, its chip opens its menu (Rename,
-                    // its colour, a new agent in it), as the core builds it
-                    if model.only == nil, let menu = model.view.teamMenu, menu.room == team.id {
-                        TeamMenuButton(menu: menu, team: team) {
-                            chip(team.name, on: true, dot: team.state, working: team.working, colour: team.colour, unread: team.unread, opens: true)
-                        }
-                        .id("team:" + team.id)
-                    } else {
-                        Button { model.look(room: team.id) } label: {
-                            chip(team.name, on: model.only == nil, dot: team.state, working: team.working, colour: team.colour, unread: team.unread)
-                        }
-                        .buttonStyle(.plain).id("team:" + team.id).accessibilityLabel(team.unread > 0 && model.only != nil ? "\(team.name), \(team.unread) unread" : team.name)
+
+            if let team, let only = model.only, let agent = team.members.first(where: { $0.id == only }) {
+                // Inside one agent's chat: flat avatar, name, clickable group subtitle, and right-side actions menu.
+                let title = agent.agentCard.name.isEmpty ? (agent.number.isEmpty ? agent.callsign : agent.number) : agent.agentCard.name
+                HStack(spacing: 9) {
+                    ZStack(alignment: .bottomTrailing) {
+                        Badge(text: agent.badge, colour: team.colour, size: 28, agent: agent.id)
+                        StateDot(state: agent.state, working: false)
+                            .id("\(agent.state)")
+                            .padding(1)
+                            .background(Palette.ground, in: Circle())
+                            .offset(x: 2, y: 2)
                     }
-                    ForEach(team.members, id: \.id) { agent in
-                        let short = agent.number.isEmpty ? agent.callsign : agent.number
-                        // the one he is looking at opens its own menu (Stop, its settings, Rename, Move to, Take over,
-                        // Archive, End), as the core builds it; the team's chip is the way back to all of them
-                        if model.only == agent.id, let menu = model.view.agentMenu, menu.agent == agent.id {
-                            AgentMenuButton(menu: menu, chip: "\(short) \(agent.state) \(agent.badge) \(String(describing: team.colour)) \(agent.unread)") {
-                                chip(short, on: true, dot: agent.state, badge: (agent.badge, team.colour), agent: agent.id, unread: agent.unread, opens: true)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(title)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Palette.ink)
+                            .lineLimit(1)
+                        HStack(spacing: 5) {
+                            Button { model.look(room: team.id) } label: {
+                                HStack(spacing: 4) {
+                                    Circle().fill(Palette.team(team.colour)).frame(width: 6, height: 6)
+                                    Text(team.name)
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(Palette.quiet)
+                                        .lineLimit(1)
+                                }
+                                .contentShape(Rectangle())
                             }
-                            .id("agent:" + agent.id)
-                        } else {
-                            Button { model.look(room: team.id, agent: model.only == agent.id ? nil : agent.id) } label: {
-                                chip(short, on: model.only == agent.id, dot: agent.state, badge: (agent.badge, team.colour), agent: agent.id, unread: agent.unread)
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(team.unread > 0 ? "\(team.name), \(team.unread) unread" : team.name)
+                            if !agent.model.isEmpty {
+                                Text("\u{00B7} \(agent.model)")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Palette.dim)
+                                    .lineLimit(1)
                             }
-                            .buttonStyle(.plain).id("agent:" + agent.id).accessibilityLabel(agent.unread > 0 ? "\(agent.callsign), \(agent.unread) unread" : agent.callsign)
                         }
-                    }
-                } else if let apart {
-                    // one he put away or hid: its own chip, opening its menu (Unarchive, Show, and the rest)
-                    if let menu = model.view.agentMenu, menu.agent == apart.id {
-                        AgentMenuButton(menu: menu, chip: "\(apart.callsign) \(apart.badge)") {
-                            chip(apart.callsign, on: true, badge: (apart.badge, nil), agent: apart.id, opens: true)
-                        }
-                        .id("agent:" + apart.id)
-                    } else {
-                        chip(apart.callsign, on: true, badge: (apart.badge, nil), agent: apart.id).id("agent:" + apart.id)
-                    }
-                } else {
-                    Button { model.look() } label: { chip("all", on: true) }
-                        .buttonStyle(.plain).id("all").accessibilityLabel("all agents").accessibilityAddTraits(.isSelected)
-                    // the agents he pinned, as the core gives them (on this view only): a tap opens its chat
-                    ForEach(model.view.pinned, id: \.agent) { pin in
-                        Button { model.look(agent: pin.agent) } label: { PinnedAgent(pin: pin) }
-                            .buttonStyle(.plain).id("pin:" + pin.agent)
-                            .accessibilityLabel("\(pin.callsign), \(RadioModel.spoken(state: pin.state))\(pin.unread > 0 ? ", \(pin.unread) unread" : "")")
                     }
                 }
-                ForEach(team == nil ? model.view.rooms : [], id: \.id) { room in
-                    let on = model.room == room.id
-                    Button {
-                        model.look(room: on ? nil : room.id)
-                    } label: {
-                        chip(room.name, on: on, dot: room.state, working: room.working, colour: room.colour)
+                Spacer(minLength: 4)
+                NewAgentButton(room: team)
+                if let menu = model.view.agentMenu, menu.agent == agent.id {
+                    AgentMenuButton(menu: menu, chip: "\(title) \(agent.state) \(agent.badge) \(String(describing: team.colour)) \(agent.unread)") {
+                        RoundIcon("ellipsis", side: 34, glyph: 15, weight: .semibold).foregroundStyle(Palette.ink)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(room.name), \(RadioModel.spoken(state: room.state))\(room.subagents > 0 ? ", \(room.subagents) subagents" : "")")
-                    .accessibilityAddTraits(on ? .isSelected : [])
-                    .id("team:" + room.id)
                 }
+            } else if let only = model.only, let worker = model.view.workers.first(where: { $0.id == only }) {
+                // Inside a worker agent tucked under a lead: flat avatar, name, lead subtitle, and actions menu.
+                let title = worker.agentCard.name.isEmpty ? worker.callsign : worker.agentCard.name
+                HStack(spacing: 9) {
+                    ZStack(alignment: .bottomTrailing) {
+                        Badge(text: worker.badge, colour: team?.colour, size: 28, agent: worker.id)
+                        StateDot(state: worker.state, working: false)
+                            .id("\(worker.state)")
+                            .padding(1)
+                            .background(Palette.ground, in: Circle())
+                            .offset(x: 2, y: 2)
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(title)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Palette.ink)
+                            .lineLimit(1)
+                        if !worker.lead.isEmpty {
+                            Text("reports to \(worker.lead)")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Palette.quiet)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                Spacer(minLength: 4)
+                if let menu = model.view.agentMenu, menu.agent == worker.id {
+                    AgentMenuButton(menu: menu, chip: "\(title) \(worker.state) \(worker.badge)") {
+                        RoundIcon("ellipsis", side: 34, glyph: 15, weight: .semibold).foregroundStyle(Palette.ink)
+                    }
+                }
+            } else if let team {
+                // Inside a group/team view: flat group name, compact Agents dropdown, + new chat, and settings menu.
+                HStack(spacing: 8) {
+                    StateDot(state: team.state, working: team.working).id("\(team.state)" + (team.working ? "+" : ""))
+                    Text(team.name)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                        .padding(.bottom, 2)
+                        .overlay(alignment: .bottom) { Capsule().fill(Palette.team(team.colour)).frame(height: 2) }
+                    if !team.members.isEmpty {
+                        Menu {
+                            ForEach(team.members, id: \.id) { agent in
+                                let short = agent.number.isEmpty ? agent.callsign : agent.number
+                                Button {
+                                    model.look(room: team.id, agent: agent.id)
+                                } label: {
+                                    Text(agent.unread > 0 ? "\(short) (\(agent.unread))" : short)
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text("\(team.members.count)")
+                                    .font(.system(size: 12, weight: .semibold))
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 10, weight: .bold))
+                            }
+                            .foregroundStyle(Palette.quiet)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(team.members.count) agents in \(team.name)")
+                    }
+                }
+                Spacer(minLength: 4)
+                NewAgentButton(room: team)
+                if let menu = model.view.teamMenu, menu.room == team.id {
+                    TeamMenuButton(menu: menu, team: team) {
+                        RoundIcon("ellipsis", side: 34, glyph: 15, weight: .semibold).foregroundStyle(Palette.ink)
+                    }
+                }
+            } else if let apart {
+                // An archived or hidden agent opened from the list: flat avatar + name and its right-side menu.
+                HStack(spacing: 9) {
+                    Badge(text: apart.badge, colour: nil, size: 28, agent: apart.id)
+                    Text(apart.callsign)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if let menu = model.view.agentMenu, menu.agent == apart.id {
+                    AgentMenuButton(menu: menu, chip: "\(apart.callsign) \(apart.badge)") {
+                        RoundIcon("ellipsis", side: 34, glyph: 15, weight: .semibold).foregroundStyle(Palette.ink)
+                    }
+                }
+            } else {
+                // Homepage ("all"): flat dropdown menu to jump to any group or pinned agent, with no horizontal strip.
+                Menu {
+                    Button { model.look() } label: { Label("All chats", systemImage: "checkmark") }
+                    if !model.view.pinned.isEmpty {
+                        Section("Pinned") {
+                            ForEach(model.view.pinned, id: \.agent) { pin in
+                                Button {
+                                    model.look(agent: pin.agent)
+                                } label: {
+                                    Text(pin.unread > 0 ? "\(pin.callsign) (\(pin.unread))" : pin.callsign)
+                                }
+                            }
+                        }
+                    }
+                    if !model.view.rooms.isEmpty {
+                        Section("Groups") {
+                            ForEach(model.view.rooms, id: \.id) { room in
+                                Button {
+                                    model.look(room: room.id)
+                                } label: {
+                                    Text(room.unread > 0 ? "\(room.name) (\(room.unread))" : room.name)
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("All chats")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Palette.ink)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Palette.quiet)
+                    }
+                    .frame(minHeight: 34)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("all agents")
+                .accessibilityAddTraits(.isSelected)
+                Spacer(minLength: 4)
             }
-            .padding(.leading, team != nil ? 0 : 8).padding(.trailing, 8)
         }
-        .scrollClipDisabled(team == nil)
-        if let team {
-            // a new agent here, on this team's computer and in its folder: it stays where it is while the chips scroll
-            NewAgentButton(room: team).padding(.trailing, 10).background(Palette.ground).zIndex(2)
-        }
-        }
+        .padding(.horizontal, 12)
         .padding(.bottom, 8)
-        // the chip for where he is stays in view, however he got there
-        .onChange(of: chosen) { _, now in row.scrollTo(now, anchor: .center) }
-        }
     }
 
     var unpaired: some View {

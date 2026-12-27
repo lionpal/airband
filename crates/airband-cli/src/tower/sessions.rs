@@ -514,11 +514,24 @@ impl Inner {
         s.numbered_at = to.numbered().then(now_ms);
         s.callsign = to;
     }
-    /// A new session takes over the name of the one whose work it carries on, and that one is called what the new
-    /// one was: he goes on speaking to the agent by the name he knows. A name he gave it goes with it.
+    /// A new session takes over the name (and team, if moved) of the one whose work it carries on, and that one is
+    /// called what the new one was: he goes on speaking to the agent by the name he knows, and it keeps its place
+    /// in the team's org. A name he gave it goes with it.
     pub(super) fn takes_name(&mut self, new: &str, old: &str) {
         let (Some(was_new), Some(was_old)) = (self.find(new).map(|s| s.callsign.clone()), self.find(old).map(|s| s.callsign.clone())) else { return };
-        let when = self.find(old).and_then(|s| s.numbered_at);
+        let (old_team, old_moved, when) = match self.find(old) {
+            Some(s) => (s.team.clone(), s.moved, s.numbered_at),
+            None => return,
+        };
+        if let Some(s) = self.session(new)
+            && s.team != old_team
+        {
+            s.team = old_team.clone();
+            s.moved = old_moved;
+            if let Some(by) = old_moved {
+                self.put(new, &old_team, by);
+            }
+        }
         self.rename(old, was_new);
         self.rename(new, was_old);
         // its number is from when the old one was first given it

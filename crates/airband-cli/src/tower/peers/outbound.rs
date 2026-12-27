@@ -394,7 +394,7 @@ pub(in crate::tower) async fn send(app: &Arc<App>, mut ask: Send) -> TaskView {
             if ask.send_now && card.is_none_or(|c| c.can_interrupt.is_none()) {
                 return refused(Refused::OtherVersion, &ask.to, Some(&toward));
             }
-            let allowed = ask.send_now || card.is_some_and(|c| remote_allowed(app, &origin, &peer.name, c.family.as_ref()));
+            let allowed = ask.send_now || card.is_some_and(|c| remote_card_allowed(app, Some(&asker_id), &origin, &peer.name, c));
             if !allowed {
                 return refused(Refused::NoSuchAgent { names: Vec::new() }, &ask.to, Some(&toward));
             }
@@ -692,7 +692,7 @@ async fn where_to(app: &Arc<App>, cfg: &config::Config, station: &str, asker: &s
                     let Some(doc) = doc else { continue };
                     let origin = family(&app.read(), asker);
                     let cards: Vec<_> = doc.agents.iter().filter_map(peer::Card::of)
-                        .filter(|c| ask.send_now || remote_allowed(app, &origin, &p.name, c.family.as_ref())).collect();
+                        .filter(|c| ask.send_now || remote_card_allowed(app, Some(asker), &origin, &p.name, c)).collect();
                     let (there, all) = called(&cards, &agent);
                     if ask.send_now && there.iter().any(|(id, _)| cards.iter().any(|c| c.agent == *id && c.can_interrupt.is_none())) {
                         return Err((Refused::OtherVersion, false));
@@ -1018,7 +1018,7 @@ pub(in crate::tower) async fn list_on(app: &App, asking: Option<&Sender>, comput
     let wanted = |name: &str| computer.is_none_or(|c| name.eq_ignore_ascii_case(c));
     let mut computers = Vec::new();
     let station = config::station(&cfg);
-    let (can_interrupt, origin) = {
+    let (asker_id, can_interrupt, origin) = {
         let inner = app.read();
         let asker = asking.and_then(|s| sender(&inner, s)).map(|(id, _, _)| id);
         let can_interrupt = asker.as_ref().is_some_and(|a| inner.find(a).is_some_and(|s| s.can_interrupt));
@@ -1028,6 +1028,7 @@ pub(in crate::tower) async fn list_on(app: &App, asking: Option<&Sender>, comput
             let agents = inner.sessions.iter()
                 .filter(|s| asker.as_deref().is_none_or(|a| a != s.agent.id && (can_interrupt || inner.may_message(a, &s.agent.id))))
                 .map(|s| {
+                    let org = inner.resolve_org(&s.agent.id);
                     peer::Card {
                         agent: s.agent.id.clone(),
                         callsign: s.callsign.text(),
@@ -1037,6 +1038,9 @@ pub(in crate::tower) async fn list_on(app: &App, asking: Option<&Sender>, comput
                         family: details.then(|| family(&inner, &s.agent.id)),
                         harness: (details && !s.agent.harness.is_empty()).then(|| s.agent.harness.clone()),
                         model: if details { s.model.clone().or_else(|| inner.kept_held(&s.agent.id).and_then(|k| k.model)) } else { None },
+                        role: (!org.role.is_empty()).then_some(org.role),
+                        group: org.group,
+                        reports_to: org.reports_to,
                     }
                 }).collect();
             let mut teams = Vec::new();
@@ -1049,7 +1053,7 @@ pub(in crate::tower) async fn list_on(app: &App, asking: Option<&Sender>, comput
             }
             computers.push(Computer { name: station, here: true, agents: Some(agents), tools, teams });
         }
-        (can_interrupt, origin)
+        (asker, can_interrupt, origin)
     };
     let peers: Vec<_> = cfg.peers.iter().filter(|p| wanted(&p.name)).collect();
     for pair in peers.chunks(2) {
@@ -1057,7 +1061,7 @@ pub(in crate::tower) async fn list_on(app: &App, asking: Option<&Sender>, comput
         for (&p, doc) in pair.iter().zip(docs) {
             let (agents, tools, teams) = match doc {
                 Some(doc) => {
-                    let agents = doc.agents.iter().filter_map(peer::Card::of).filter(|c| origin.as_ref().is_none_or(|local| remote_allowed(app, local, &p.name, c.family.as_ref()))).collect();
+                    let agents = doc.agents.iter().filter_map(peer::Card::of).filter(|c| origin.as_ref().is_none_or(|local| remote_card_allowed(app, asker_id.as_deref(), local, &p.name, c))).collect();
                     (Some(agents), doc.tools, doc.teams)
                 }
                 None => (None, Vec::new(), Vec::new()),

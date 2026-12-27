@@ -241,6 +241,9 @@ sealed class AgentActions(Radio radio, Func<XamlRoot> root)
                     }
                     menu.Items.Add(sub);
                     break;
+                case DeskTeamMenuItem.Org:
+                    menu.Items.Add(Item(W.Org, "", () => TeamOrgDialog.Open(radio, this, room)));
+                    break;
                 case DeskTeamMenuItem.NewAgent:
                     menu.Items.Add(Item(W.NewAgent, "", () => NewAgentDialog.Open(radio, this, room.Id)));
                     break;

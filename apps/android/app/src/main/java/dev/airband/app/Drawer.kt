@@ -244,6 +244,7 @@ private fun TeamRow(radio: Radio, view: DeskView, room: DeskRoom, on: Boolean, o
         }
         DropdownMenu(menu, { menu = false }, containerColor = Palette.card) {
             DropdownMenuItem({ Text("Rename team", color = Palette.ink) }, { menu = false; onRename() })
+            DropdownMenuItem({ Text("Org & comms", color = Palette.ink) }, { menu = false; radio.orgAsk = room })
         }
     }
 }

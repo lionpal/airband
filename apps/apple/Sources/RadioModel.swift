@@ -36,6 +36,8 @@ import AppKit
     var onlyName: String? { only.flatMap { member($0)?.agent.callsign } }
     /// The New agent card, while it is open: the team it was opened from, if any ([`askNewAgent`]).
     @Published var newAgentAsk: NewAgentAsk?
+    /// A team's Org & comms sheet, while it is open.
+    @Published var orgAsk: TeamOrgAsk?
     /// The message or question he opened to read whole with what came before it. One for the whole app, shown
     /// by the screen itself and not by its row in the chat, which comes and goes under it as the chat changes.
     @Published var contextAsked: ContextAsk?

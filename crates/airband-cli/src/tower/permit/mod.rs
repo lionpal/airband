@@ -144,8 +144,13 @@ fn put(app: &Arc<App>, ask: &PermissionAsk, watch: Option<crate::adapters::Watch
     }
     // every request for leave is allowed by itself: his answer is already given, whether or not a radio is there
     let allowed = app.cfg().approve_all && ask.question.is_none();
+    // a worker with a designated manager (reports_to) routes its questions and approvals to that manager
+    // even when no phone/radio is connected
+    let delegated = (!allowed)
+        .then(|| inner.effective_reporting(&ask.agent.id).filter(|r| !r.lead.is_empty()))
+        .flatten();
     // no radio is following the chat or on a call, and no phone can be woken to be told: there is nobody to ask
-    if !allowed && !inner.following() && !inner.connected() && !app.push.can_wake(&app.cfg()) {
+    if !allowed && delegated.is_none() && !inner.following() && !inner.connected() && !app.push.can_wake(&app.cfg()) {
         return Err(NotAsked::NobodyToAsk);
     }
     if inner.check_in(&ask.agent).is_none() {
@@ -217,20 +222,125 @@ fn put(app: &Arc<App>, ask: &PermissionAsk, watch: Option<crate::adapters::Watch
     if !pictures.is_empty() {
         log(format!("{}: {} with what it asks", short_id(&agent_id), if pictures.len() == 1 { "1 picture".to_string() } else { format!("{} pictures", pictures.len()) }));
     }
-    inner.record(Entry { pictures, files, short: Some(line), more, options, permit: Some(id.clone()), leave: ask.question.is_none().then(|| Request { harness: ask.agent.harness.clone(), call: ask.call.clone().map(airband_core::tool_call::ToolCall::bounded), ..Request::waiting(what) }), aloud: Aloud::Waiting, ..Entry::said(entry_id.clone(), &session, Some(Kind::NeedsYou), detail) });
-    inner.permits.insert(id.clone(), Permit { agent_id, entry: entry_id.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question, multiple, until: ask.until, asker: None, always: ask.always.clone().filter(|a| ask.question.is_none() && !a.trim().is_empty()) });
+    let delegated = delegated.or_else(|| {
+        (!allowed)
+            .then(|| inner.effective_reporting(&agent_id).filter(|r| !r.lead.is_empty()))
+            .flatten()
+    });
+    let aloud = if delegated.is_some() { Aloud::No } else { Aloud::Waiting };
+    inner.record(Entry { pictures, files, short: Some(line.clone()), more, options: options.clone(), permit: Some(id.clone()), leave: ask.question.is_none().then(|| Request { harness: ask.agent.harness.clone(), call: ask.call.clone().map(airband_core::tool_call::ToolCall::bounded), ..Request::waiting(what) }), aloud, ..Entry::said(entry_id.clone(), &session, Some(Kind::NeedsYou), detail.clone()) });
+    inner.permits.insert(id.clone(), Permit { agent_id: agent_id.clone(), entry: entry_id.clone(), decided: None, asked: Instant::now(), polled: Instant::now(), question, multiple, until: ask.until, asker: None, always: ask.always.clone().filter(|a| ask.question.is_none() && !a.trim().is_empty()) });
+    let mut deferred_delivery: Option<(String, String, String, airband_core::peer::Family)> = None;
     if allowed {
         // allowed as it comes: its line says so, nobody is woken, and the harness collects the yes as any other
         inner.allow_waiting();
+    } else if let Some(r) = delegated {
+        // route the worker's decision directly to its designated manager so it doesn't wake or block on the user's phone
+        inner.pushed.insert(&entry_id);
+        let prompt = if ask.question.is_some() {
+            format!(
+                "{} has a blocking question (decision id: {id}):\n{detail}\n\nSettle this for it using Airband MCP tool `decide_worker` with id=\"{id}\" and answer (or picks for multiple-choice).",
+                r.worker
+            )
+        } else {
+            format!(
+                "{} requests approval (decision id: {id}):\n{line}\n{}\n\nApprove or deny this using Airband MCP tool `decide_worker` with id=\"{id}\" and allow=true or allow=false (plus optional answer/reason).",
+                r.worker,
+                if detail != line { detail.as_str() } else { "" }
+            )
+        };
+        log(format!("{}: decision {id} routed to manager {}", short_id(&agent_id), r.lead));
+        deferred_delivery = Some((r.lead.clone(), r.worker.clone(), prompt, r.family()));
     } else {
         // he had the chat open a moment ago and may have put the phone down since: it is woken if so
         push::consider(app, &mut inner, &entry_id);
     }
     inner.tell();
+    drop(inner);
+    if let Some((lead, worker, prompt, family)) = deferred_delivery {
+        crate::tower::org::deliver_diverted(app, &lead, &worker, true, prompt, family);
+    }
     if let Some(watch) = watch.filter(|_| !allowed) {
         watch_settled(app.clone(), id.clone(), entry_id.clone(), watch);
     }
     Ok(PermissionState { id, state: agent::Leave::Pending, wait_seconds: wait_for(app.cfg().permission_wait, ask.until), ..PermissionState::default() })
+}
+
+/// Settle a worker's pending question or approval request on behalf of its designated manager (or a top-level
+/// lead). Never allows an agent to approve its own request, an agent definition card, or a secret file transfer.
+pub(in crate::tower) fn decide_by_agent(app: &Arc<App>, ask: airband_core::org::DecideRequest) -> airband_core::org::DecideAnswer {
+    use airband_core::org::DecideAnswer;
+    let id = ask.id.trim().to_string();
+    if id.is_empty() {
+        return DecideAnswer::Refused { why: "missing decision id".into() };
+    }
+    let mut inner = app.change();
+    let Some((caller_id, caller_name, _)) = ask.from.as_ref().and_then(|from| peers::sender(&inner, from)) else {
+        return DecideAnswer::Refused { why: "airband does not know this session as one of its agents".into() };
+    };
+    let Some((worker_id, is_question, has_asker)) = inner.permits.get(&id).filter(|p| p.decided.is_none()).map(|p| (p.agent_id.clone(), p.question.is_some(), p.asker.is_some())) else {
+        return DecideAnswer::Refused { why: "that decision is no longer waiting".into() };
+    };
+    if has_asker || worker_id.is_empty() {
+        return DecideAnswer::Refused { why: "only the user can approve agent definitions or secret transfers".into() };
+    }
+    if worker_id == caller_id {
+        return DecideAnswer::Refused { why: "an agent cannot decide its own request".into() };
+    }
+    if inner.can_ping_user(&worker_id) {
+        return DecideAnswer::Refused { why: "that agent is not managed under a lead; only the user can answer it".into() };
+    }
+    let is_manager = inner.effective_parent(&worker_id).is_some_and(|lead| {
+        inner.find(&caller_id).is_some_and(|s| {
+            let team = inner.team_name(&s.team).unwrap_or_default();
+            let callsign = s.callsign.text();
+            let r = airband_core::org::AgentRef {
+                id: &s.agent.id,
+                defined_as: inner.defined_as.get(&caller_id).map(String::as_str),
+                callsign: &callsign,
+                short_name: &s.callsign.number,
+                team,
+            };
+            airband_core::org::matches_agent(&lead, &r)
+        })
+    });
+    if !is_manager && !inner.is_top_level(&caller_id) {
+        return DecideAnswer::Refused { why: "only the worker's designated manager or a top-level lead can settle its decisions".into() };
+    }
+    let (allow, reason, picked) = if is_question {
+        (false, ask.answer.trim().to_string(), ask.picks)
+    } else {
+        (ask.allow, ask.answer.trim().to_string(), Vec::new())
+    };
+    let worker_name = inner.find(&worker_id).map(|s| s.callsign.text()).unwrap_or_else(|| worker_id.clone());
+    inner.close_permit(&id, Ended::Answered { allow, reason: reason.clone(), picked: picked.clone(), on: None });
+    let summary = if is_question {
+        if !picked.is_empty() {
+            format!("{caller_name} answered {worker_name}: {}", picked.join(", "))
+        } else {
+            format!("{caller_name} answered {worker_name}: {}", airband_core::prose::clip(&reason, 80))
+        }
+    } else if allow {
+        format!("{caller_name} approved {worker_name}'s request")
+    } else if reason.is_empty() {
+        format!("{caller_name} denied {worker_name}'s request")
+    } else {
+        format!("{caller_name} denied {worker_name}'s request: {}", airband_core::prose::clip(&reason, 80))
+    };
+    let team = inner.find(&worker_id).map(|s| s.team.clone());
+    inner.record(Entry {
+        id: config::random_hex(8),
+        from: caller_name,
+        team,
+        to: vec![worker_name.clone()],
+        to_agents: vec![worker_id],
+        kind: Some(Kind::Fyi),
+        short: Some(summary.clone()),
+        full: summary.clone(),
+        ..Entry::default()
+    });
+    inner.tell();
+    DecideAnswer::Done { worker: worker_name, summary }
 }
 
 /// How long the harness is to wait on him now: his setting, and never past the tool's own time for it.

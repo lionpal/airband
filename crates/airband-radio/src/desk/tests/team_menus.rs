@@ -11,12 +11,12 @@ fn any_teams_menu_is_the_one_its_own_chip_has_with_its_colour_checked() {
     // looking at everyone: the view has no team's menu, and each team's row still has its own
     let menu = desk.team_menu_for(shop.id.clone()).unwrap();
     assert_eq!(Some(&menu), looked(&desk, Some(shop.id.clone()), None).team_menu.as_ref(), "the same as its chip's");
-    let [DeskTeamMenuItem::Rename, DeskTeamMenuItem::Colour { choices }, DeskTeamMenuItem::NewAgent] = menu.items.as_slice() else { panic!("{:?}", menu.items) };
+    let [DeskTeamMenuItem::Rename, DeskTeamMenuItem::Colour { choices }, DeskTeamMenuItem::Org, DeskTeamMenuItem::NewAgent] = menu.items.as_slice() else { panic!("{:?}", menu.items) };
     assert_eq!(choices.len(), 6);
     // the colour he chooses for it is the one checked
     desk.recolour_team(shop.id.clone(), 2).unwrap();
     let menu = desk.team_menu_for(shop.id.clone()).unwrap();
-    assert!(matches!(menu.items.as_slice(), [_, DeskTeamMenuItem::Colour { choices }, _] if choices.iter().filter(|c| c.chosen).map(|c| c.place).eq([2])));
+    assert!(matches!(menu.items.as_slice(), [_, DeskTeamMenuItem::Colour { choices }, _, _] if choices.iter().filter(|c| c.chosen).map(|c| c.place).eq([2])));
     // a team no agent is in has none
     assert!(desk.team_menu_for("nowhere".into()).is_none());
 }

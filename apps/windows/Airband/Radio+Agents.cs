@@ -51,6 +51,14 @@ sealed partial class Radio
     /// Draw a team in another of the team colours (its place in the list): kept by its computer with the team.
     public void RecolourTeam(string room, byte colour) => Tell("Its color did not change.", () => Desk.RecolourTeam(room, colour));
 
+    /// Read a team's org structure, roles, and allowed peer channels.
+    public void TeamOrg(string room, Action<DeskTeamOrg?, string?> then) =>
+        Ask("Couldn’t read this team’s org.", () => Desk.TeamOrg(room), then);
+
+    /// Save a team's org structure, roles, and allowed peer channels.
+    public void SaveTeamOrg(string room, DeskTeamOrg org, Action<string?> then) =>
+        Ask<bool>("It was not saved.", () => { Desk.SaveTeamOrg(room, org); return true; }, (_, wrong) => then(wrong));
+
     /// A team he has just made: the desk already shows it, empty, until its first agent comes.
     public void OpenMade() { Desk.Pick(null); Refresh(); }
 

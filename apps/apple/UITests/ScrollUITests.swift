@@ -92,6 +92,7 @@ final class ScrollUITests: DemoTestCase {
         for round in 1...4 {
             scrollBack(0.3)
             answers("after scrolling back in everyone's chat, round \(round)")
+            everyone.tap()
             XCTAssert(team.waitForExistence(timeout: 10))
             team.tap()
             XCTAssert(back.waitForExistence(timeout: 10), "the team's chat did not open")
@@ -104,6 +105,8 @@ final class ScrollUITests: DemoTestCase {
             answers("after Latest, round \(round)")
             // scrolled back again, then straight into a team and out again
             scrollBack(0.35)
+            everyone.tap()
+            XCTAssert(team.waitForExistence(timeout: 10))
             team.tap()
             XCTAssert(back.waitForExistence(timeout: 10))
             if latest.exists, latest.isHittable { latest.tap() }

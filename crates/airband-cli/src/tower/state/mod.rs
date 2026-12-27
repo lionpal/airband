@@ -94,6 +94,8 @@ pub(super) struct Inner {
     /// in: what each would tell him goes to the one it reports to, and its lines wake nobody
     /// (`engine::reporting`). Set by the engine as it reads memory.
     pub(super) reporting: HashMap<String, Reporting>,
+    /// Per-team org and communication policies (`org/<team>.json` in synced memory), keyed by lowercase team name.
+    pub(in crate::tower) orgs: HashMap<String, airband_core::org::TeamOrg>,
     /// The agents defined in memory that run here, by their name in memory (lowercase): the session each runs in.
     /// A message to an agent by that name reaches it, whatever its session is called.
     pub(super) engine_names: HashMap<String, String>,

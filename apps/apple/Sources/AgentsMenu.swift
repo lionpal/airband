@@ -357,7 +357,10 @@ private struct AgentsList: View, Equatable {
                         let was = model.room == room.id && model.only == nil
                         model.look(room: was ? nil : room.id)
                     }
-                    .contextMenu { Button { newName = room.name; renaming = room } label: { Label("Rename team", systemImage: "pencil") } }
+                    .contextMenu {
+                        Button { newName = room.name; renaming = room } label: { Label("Rename team", systemImage: "pencil") }
+                        Button { model.orgAsk = TeamOrgAsk(room: room) } label: { Label("Org & comms", systemImage: "person.2") }
+                    }
                     .overlay { if over == room.id { RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.team(room.colour), lineWidth: 2) } }
                     // a new agent for this team: the New agent card, filled in as the team has it
                     .overlay(alignment: .trailing) { NewAgentButton(room: room).padding(.trailing, 6) }

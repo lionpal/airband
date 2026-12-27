@@ -236,6 +236,8 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<at::RecolourTeam, _, _>(r, team_colour);
     let r = serve::<at::RenameAgent, _, _>(r, agent_rename);
     let r = serve::<at::Teams, _, _>(r, team_choices);
+    let r = serve::<at::TeamOrg, _, _>(r, team_org_get);
+    let r = serve::<at::SetTeamOrg, _, _>(r, team_org_set);
     let r = serve::<at::Folders, _, _>(r, folders);
     let r = serve::<at::Recent, _, _>(r, recent);
     let r = serve::<at::Search, _, _>(r, search);
@@ -299,6 +301,8 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<agent::at::Finish, _, _>(r, agent_finish);
     let r = serve::<agent::at::Ask, _, _>(r, question_ask);
     let r = serve::<agent::at::Asked, _, _>(r, question_asked);
+    let r = serve::<agent::at::TeamOrg, _, _>(r, agent_org);
+    let r = serve::<agent::at::Decide, _, _>(r, agent_decide);
     // the command line's page about the tower: its type is the command line's own, not part of the wire
     r.route(super::STATUS_PATH, get(status))
         .layer(middleware::from_fn_with_state(app.clone(), presence_said))

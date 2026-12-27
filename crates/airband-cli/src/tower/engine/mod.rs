@@ -75,6 +75,10 @@ impl Engine {
         self.with(|k| k.listed.iter().any(|a| a.name == name && a.state == airband_core::engine::AgentState::Elsewhere && a.holder.as_deref() == Some(station) && a.computers.iter().any(|s| s == station) && parent.is_none_or(|p| a.reports_to.as_deref() == Some(p))))
     }
 
+    pub(in crate::tower) fn has_agent(&self, name: &str) -> bool {
+        self.with(|k| k.listed.iter().any(|a| a.name.eq_ignore_ascii_case(name)))
+    }
+
     /// The memory folder on this computer.
     pub(super) fn dir(&self) -> std::path::PathBuf {
         self.dir.get_or_init(memory::dir).clone()
@@ -107,6 +111,7 @@ pub(in crate::tower) async fn tick(app: &Arc<App>) {
         sync::share_later(app);
     }
     agents::settle(app).await;
+    crate::tower::org::reload(app).await;
 }
 
 /// Events that arrived, here or from another computer: each handed to the triggers run here that wait on its

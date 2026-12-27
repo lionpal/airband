@@ -24,6 +24,12 @@ struct Computer<'a> {
 struct Recipient<'a> {
     callsign: &'a str,
     working: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    group: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reports_to: Option<&'a str>,
 }
 
 #[derive(Default, Deserialize)]
@@ -63,7 +69,9 @@ impl Search {
         }
         let name = card.callsign.to_lowercase();
         let team = card.team.to_lowercase();
-        self.query.split_whitespace().all(|part| name.contains(part) || team.contains(part) || card.agent == part)
+        let role = card.role.as_deref().unwrap_or_default().to_lowercase();
+        let group = card.group.as_deref().unwrap_or_default().to_lowercase();
+        self.query.split_whitespace().all(|part| name.contains(part) || team.contains(part) || role.contains(part) || group.contains(part) || card.agent == part)
     }
 
     pub(crate) fn result(self, mut list: local::Peers) -> Result<Value, String> {
@@ -95,6 +103,9 @@ impl Search {
                 agents: c.agents.as_ref().map(|cards| cards.iter().map(|a| Recipient {
                     callsign: &a.callsign,
                     working: a.working,
+                    role: a.role.as_deref().filter(|s| !s.is_empty()),
+                    group: a.group.as_deref().filter(|s| !s.is_empty()),
+                    reports_to: a.reports_to.as_deref().filter(|s| !s.is_empty()),
                 }).collect()),
             }).collect();
             let directory = Directory { computers, send_now_hint: list.send_now_hint.as_deref() };

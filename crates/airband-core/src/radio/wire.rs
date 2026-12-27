@@ -301,6 +301,10 @@ pub mod at {
         /// Added within `airband.radio/9`: whether the chats in his terminals come back after this computer
         /// restarts, set or only asked.
         Resume: Post "/v1/radio/resume", Nothing, crate::radio::ResumeChats => crate::radio::ResumeHere;
+        /// Added within `airband.radio/9`: read one team's org and communication rules.
+        TeamOrg: Get "/v1/radio/team/org", crate::org::TeamOrgQuery, Nothing => crate::org::TeamOrg;
+        /// Added within `airband.radio/9`: save one team's org and communication rules.
+        SetTeamOrg: Post "/v1/radio/team/org", Nothing, crate::org::TeamOrg => Done;
     }
 }
 

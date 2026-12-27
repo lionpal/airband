@@ -50,6 +50,16 @@ pub(super) async fn question_asked(State(app): State<Arc<App>>, Path(id): Path<S
     super::super::schedules::asked(&app, &id).await.map(Json).ok_or(No(Refusal::Gone))
 }
 
+/// Read or update a team's org and communication rules from an agent (top-level agents may write).
+pub(super) async fn agent_org(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::TeamOrg>) -> Answer<agent::at::TeamOrg> {
+    Ok(Json(super::super::org::from_agent(&app, ask).await))
+}
+
+/// Settle a worker's pending tool question or approval request on behalf of its designated manager.
+pub(super) async fn agent_decide(State(app): State<Arc<App>>, Sent(ask): Sent<agent::at::Decide>) -> Answer<agent::at::Decide> {
+    Ok(Json(super::super::permit::decide_by_agent(&app, ask)))
+}
+
 /// The agents defined in memory, for his phone.
 pub(super) async fn phone_agents(State(app): State<Arc<App>>) -> Answer<at::Agents> {
     Ok(Json(super::super::engine::list(&app).await))

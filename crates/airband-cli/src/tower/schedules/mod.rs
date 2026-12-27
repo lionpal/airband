@@ -579,7 +579,7 @@ pub(super) async fn failed_with(app: &Arc<App>, r: &Run, printed: Option<&str>) 
         let inner = app.read();
         let agent = s.as_ref().and_then(|s| s.agent.as_deref());
         let team = agent.and_then(|a| inner.find(a)).map(|s| s.team.clone());
-        let reports = agent.is_some_and(|a| inner.reporting.contains_key(a));
+        let reports = agent.is_some_and(|a| !inner.can_ping_user(a));
         (s.map(|s| s.name).unwrap_or_default(), team, reports)
     };
     let why = r.why.clone().unwrap_or_else(|| "no reason was given".into());

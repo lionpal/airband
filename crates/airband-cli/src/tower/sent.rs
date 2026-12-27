@@ -160,9 +160,21 @@ async fn take_files(app: &Arc<App>, named: &[String], cwd: Option<&Path>) -> Tak
 pub(super) async fn share(app: &Arc<App>, ask: Share) -> Shared {
     let found = {
         let inner = app.read();
-        peers::sender(&inner, &ask.from).and_then(|(id, _, _)| inner.find(&id).map(|s| (id, s.agent.cwd.clone())))
+        peers::sender(&inner, &ask.from).and_then(|(id, _, _)| {
+            let s = inner.find(&id)?;
+            let can_ping = inner.can_ping_user(&id);
+            let lead = inner.effective_parent(&id);
+            Some((id, s.agent.cwd.clone(), can_ping, lead))
+        })
     };
-    let Some((agent_id, cwd)) = found else { return Shared::UnknownSender };
+    let Some((agent_id, cwd, can_ping, lead)) = found else { return Shared::UnknownSender };
+    if !can_ping {
+        let why = match lead {
+            Some(lead) => format!("Direct user messaging is off for this agent; send files or updates to {lead} instead."),
+            None => "Direct user messaging is off for this agent under its team org rules.".into(),
+        };
+        return Shared::Refused { why };
+    }
     let taken = take_files(app, &ask.files, cwd.as_deref().map(Path::new)).await;
     let refused = taken.outcomes.iter().filter(|o| matches!(o, ShareOutcome::Refused { .. })).count();
     let caption = ask.caption.map(|c| c.trim().to_string()).filter(|c| !c.is_empty());

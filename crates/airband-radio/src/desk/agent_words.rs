@@ -87,6 +87,8 @@ pub struct DeskAgentWords {
     pub terminal: String,
     /// An agent's task list, opened from its ring.
     pub tasks: String,
+    /// Opening a team's org and communication rules.
+    pub org: String,
 }
 
 #[uniffi::export]
@@ -154,6 +156,7 @@ pub fn agent_words() -> DeskAgentWords {
         ignore_question: "Ignore this question".into(),
         terminal: "terminal".into(),
         tasks: "Tasks".into(),
+        org: "Org & comms".into(),
     }
 }
 

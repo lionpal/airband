@@ -100,6 +100,15 @@ impl Radio {
         self.link.call::<at::RecolourTeam>(None, &Nothing {}, &airband_core::radio::RecolourTeam { team: airband_core::ids::TeamId::new(team), colour })?;
         Ok(())
     }
+    /// Read one team's org and communication policy. Blocks.
+    pub(crate) fn team_org(&self, team: String) -> Result<airband_core::org::TeamOrg, RadioError> {
+        Ok(self.link.call::<at::TeamOrg>(None, &airband_core::org::TeamOrgQuery { team }, &Nothing {})?)
+    }
+    /// Save one team's org and communication policy. Blocks.
+    pub(crate) fn save_team_org(&self, org: airband_core::org::TeamOrg) -> Result<(), RadioError> {
+        self.link.call::<at::SetTeamOrg>(None, &Nothing {}, &org)?;
+        Ok(())
+    }
     /// Give one of the agents on this computer a name of its own. Answers with what it is called now. Blocks.
     pub(crate) fn rename_agent(&self, agent: String, to: String) -> Result<airband_core::routing::Callsign, RadioError> {
         Ok(self.link.call::<at::RenameAgent>(None, &Nothing {}, &airband_core::radio::RenameAgent { agent: agent.into(), to })?.callsign)

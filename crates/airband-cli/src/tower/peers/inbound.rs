@@ -89,16 +89,22 @@ fn cards(app: &App) -> peer::Cards {
     let tower = app.store.tower_id(&crate::vault::machine_digest()).unwrap_or_default();
     let inner = app.read();
     let open = inner.open_ids();
-    let agents = inner.sessions.iter().map(|s| peer::Card {
-        can_interrupt: Some(s.can_interrupt),
-        family: Some(family(&inner, &s.agent.id)),
-        agent: s.agent.id.clone(),
-        callsign: s.callsign.text(),
-        team: inner.team_name(&s.team).unwrap_or_default().to_string(),
-        working: inner.state_of(s, &open) == airband_core::radio::AgentState::Working,
-        harness: (!s.agent.harness.is_empty()).then(|| s.agent.harness.clone()),
-        model: s.model.clone().or_else(|| inner.kept_held(&s.agent.id).and_then(|k| k.model)),
-    }.a2a(&tower)).collect();
+    let agents = inner.sessions.iter().map(|s| {
+        let org = inner.resolve_org(&s.agent.id);
+        peer::Card {
+            can_interrupt: Some(s.can_interrupt),
+            family: Some(family(&inner, &s.agent.id)),
+            agent: s.agent.id.clone(),
+            callsign: s.callsign.text(),
+            team: inner.team_name(&s.team).unwrap_or_default().to_string(),
+            working: inner.state_of(s, &open) == airband_core::radio::AgentState::Working,
+            harness: (!s.agent.harness.is_empty()).then(|| s.agent.harness.clone()),
+            model: s.model.clone().or_else(|| inner.kept_held(&s.agent.id).and_then(|k| k.model)),
+            role: (!org.role.is_empty()).then_some(org.role),
+            group: org.group,
+            reports_to: org.reports_to,
+        }.a2a(&tower)
+    }).collect();
     let direct = crate::lock::held(&app.listening).iter().map(|a| config::direct_url(*a, cfg.port)).collect();
     let tools = held::carried_on(&cfg);
     let mut teams: Vec<String> = inner.teams.keys().filter_map(|id| inner.team_place(id)).map(|p| p.name).collect();
@@ -202,7 +208,7 @@ pub(super) async fn allowed(app: &App, pair: &str, from: &Teammate, agent: Optio
     let cfg = app.cfg();
     let Some(peer) = cfg.peers.iter().find(|p| p.pair() == pair) else { return false };
     let Some(cards) = outbound::cards_of(app, peer).await else { return false };
-    cards.iter().find(|c| c.agent == from.agent).is_some_and(|c| c.family == from.family && remote_allowed(app, &local, &peer.name, c.family.as_ref()))
+    cards.iter().find(|c| c.agent == from.agent).is_some_and(|c| c.family == from.family && remote_card_allowed(app, agent, &local, &peer.name, c))
 }
 
 /// Do not tell a caller its queue change is safe until the chat and the

@@ -31,6 +31,8 @@ struct TeamMenuButton<Look: View>: View {
                         Label(words.colour, systemImage: "paintpalette")
                     }
                     .pickerStyle(.menu)
+                case .org:
+                    Button { model.orgAsk = TeamOrgAsk(room: team) } label: { Label(words.org, systemImage: "person.2") }
                 case .newAgent:
                     // as the team's own + does: the New agent card, filled in as the team has it
                     Button { model.askNewAgent(in: menu.room) } label: { Label(words.newAgent, systemImage: "plus") }

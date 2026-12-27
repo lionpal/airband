@@ -16,6 +16,9 @@ fn directory() -> local::Peers {
             model: Some("example".into()),
             can_interrupt: Some(false),
             family: Some(Default::default()),
+            role: None,
+            group: None,
+            reports_to: None,
         }).collect()),
     };
     local::Peers { computers: vec![computer("desktop", 0), computer("laptop", 81)], ..Default::default() }

@@ -21,8 +21,72 @@ pub enum DeskTeamMenuItem {
     /// Draw it in another of the host's team colours ([`Desk::recolour_team`]). Kept on the device, so there
     /// while its computer is away too.
     Colour { choices: Vec<DeskTeamColour> },
+    /// View and edit this team's org structure, roles, and allowed communication channels.
+    Org,
     /// Start a new agent in it, where its others run.
     NewAgent,
+}
+
+/// One live agent in a team, offered as a quick-pick chip in the team's Org & Comms editor.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskOrgCandidate {
+    /// Short name within the team (what org rules match against, e.g. "production lead").
+    pub name: String,
+    pub callsign: String,
+    pub badge: String,
+    pub reports_to: Option<String>,
+}
+
+/// A shared role and communication group in a team's org.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskOrgGroup {
+    pub name: String,
+    pub role: String,
+    pub reports_to: Option<String>,
+    pub can_talk_to: Vec<String>,
+    pub can_ping_user: bool,
+}
+
+/// An explicit per-agent entry in a team's org.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskOrgAgent {
+    pub name: String,
+    pub role: String,
+    pub group: Option<String>,
+    pub reports_to: Option<String>,
+    pub can_talk_to: Vec<String>,
+    pub can_ping_user: Option<bool>,
+}
+
+/// Full org and communication config for one team, plus the team's live agents for quick picking.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskTeamOrg {
+    pub team: String,
+    pub default_group: Option<String>,
+    pub groups: Vec<DeskOrgGroup>,
+    pub agents: Vec<DeskOrgAgent>,
+    pub known_agents: Vec<DeskOrgCandidate>,
+}
+
+impl From<airband_core::org::OrgGroup> for DeskOrgGroup {
+    fn from(g: airband_core::org::OrgGroup) -> Self {
+        Self { name: g.name, role: g.role, reports_to: g.reports_to, can_talk_to: g.can_talk_to, can_ping_user: g.can_ping_user }
+    }
+}
+impl From<DeskOrgGroup> for airband_core::org::OrgGroup {
+    fn from(g: DeskOrgGroup) -> Self {
+        Self { name: g.name, role: g.role, reports_to: g.reports_to, can_talk_to: g.can_talk_to, can_ping_user: g.can_ping_user }
+    }
+}
+impl From<airband_core::org::OrgAgent> for DeskOrgAgent {
+    fn from(a: airband_core::org::OrgAgent) -> Self {
+        Self { name: a.name, role: a.role, group: a.group, reports_to: a.reports_to, can_talk_to: a.can_talk_to, can_ping_user: a.can_ping_user }
+    }
+}
+impl From<DeskOrgAgent> for airband_core::org::OrgAgent {
+    fn from(a: DeskOrgAgent) -> Self {
+        Self { name: a.name, role: a.role, group: a.group, reports_to: a.reports_to, can_talk_to: a.can_talk_to, can_ping_user: a.can_ping_user }
+    }
 }
 
 /// One of the host's team colours, by its place in the host's list.
@@ -43,6 +107,7 @@ pub(super) fn menu(room: &str, colour: Option<u8>, count: u8, online: bool) -> D
         items.push(DeskTeamMenuItem::Colour { choices: (0..count).map(|place| DeskTeamColour { place, chosen: colour == Some(place) }).collect() });
     }
     if online {
+        items.push(DeskTeamMenuItem::Org);
         items.push(DeskTeamMenuItem::NewAgent);
     }
     DeskTeamMenu { room: room.to_string(), items }
@@ -102,6 +167,68 @@ impl Desk {
         radio.recolour_team(team, colour).ok();
         Ok(())
     }
+
+    /// Read the org and communication policy for the team `room`, along with its live agents. Blocks: call off the main thread.
+    pub fn team_org(&self, room: String) -> Result<DeskTeamOrg, RadioError> {
+        let (radio, team_name, known_agents) = {
+            let state = self.shared.state.lock().unwrap();
+            let (radio, _, _) = state.room(&room).ok_or(crate::choices::told(NO_TEAM))?;
+            let team_name = state
+                .computers
+                .iter()
+                .flat_map(|c| c.agents.iter())
+                .find(|a| a.room == room)
+                .map(|a| a.group.clone())
+                .ok_or(crate::choices::told(NO_TEAM))?;
+            let mut known: Vec<DeskOrgCandidate> = Vec::new();
+            for a in state.computers.iter().flat_map(|c| c.agents.iter()).filter(|a| a.room == room && !a.archived && !a.hidden) {
+                let short = a.defined_as.clone().unwrap_or_else(|| {
+                    if a.number.trim().is_empty() { a.callsign.clone() } else { a.number.clone() }
+                });
+                if !known.iter().any(|k| k.name.eq_ignore_ascii_case(&short)) {
+                    known.push(DeskOrgCandidate {
+                        name: short,
+                        callsign: a.callsign.clone(),
+                        badge: a.badge.clone(),
+                        reports_to: a.reports_to.clone(),
+                    });
+                }
+            }
+            known.sort_by_key(|k| k.name.to_lowercase());
+            (radio, team_name, known)
+        };
+        let org = radio.team_org(team_name)?;
+        Ok(DeskTeamOrg {
+            team: org.team,
+            default_group: org.default_group,
+            groups: org.groups.into_iter().map(Into::into).collect(),
+            agents: org.agents.into_iter().map(Into::into).collect(),
+            known_agents,
+        })
+    }
+
+    /// Save the org and communication policy for the team `room`. Blocks: call off the main thread.
+    pub fn save_team_org(&self, room: String, org: DeskTeamOrg) -> Result<(), RadioError> {
+        let (radio, team_name) = {
+            let state = self.shared.state.lock().unwrap();
+            let (radio, _, _) = state.room(&room).ok_or(crate::choices::told(NO_TEAM))?;
+            let team_name = state
+                .computers
+                .iter()
+                .flat_map(|c| c.agents.iter())
+                .find(|a| a.room == room)
+                .map(|a| a.group.clone())
+                .unwrap_or_else(|| org.team.clone());
+            (radio, team_name)
+        };
+        let wire = airband_core::org::TeamOrg {
+            team: team_name,
+            default_group: org.default_group,
+            groups: org.groups.into_iter().map(Into::into).collect(),
+            agents: org.agents.into_iter().map(Into::into).collect(),
+        };
+        radio.save_team_org(wire)
+    }
 }
 
 /// A colour the host does not draw teams with.
@@ -114,11 +241,11 @@ mod tests {
     #[test]
     fn a_teams_menu_is_rename_its_colours_with_its_own_checked_and_a_new_agent() {
         let m = menu("mini//w/shop", Some(2), 4, true);
-        let [DeskTeamMenuItem::Rename, DeskTeamMenuItem::Colour { choices }, DeskTeamMenuItem::NewAgent] = m.items.as_slice() else { panic!("{:?}", m.items) };
+        let [DeskTeamMenuItem::Rename, DeskTeamMenuItem::Colour { choices }, DeskTeamMenuItem::Org, DeskTeamMenuItem::NewAgent] = m.items.as_slice() else { panic!("{:?}", m.items) };
         assert_eq!(choices.iter().map(|c| (c.place, c.chosen)).collect::<Vec<_>>(), [(0, false), (1, false), (2, true), (3, false)]);
         // while its computer is away only its colour can be chosen: that is kept here
         assert!(matches!(menu("mini//w/shop", None, 4, false).items.as_slice(), [DeskTeamMenuItem::Colour { choices }] if choices.iter().all(|c| !c.chosen)));
         // a host with no team colours offers none
-        assert!(matches!(menu("mini//w/shop", None, 0, true).items.as_slice(), [DeskTeamMenuItem::Rename, DeskTeamMenuItem::NewAgent]));
+        assert!(matches!(menu("mini//w/shop", None, 0, true).items.as_slice(), [DeskTeamMenuItem::Rename, DeskTeamMenuItem::Org, DeskTeamMenuItem::NewAgent]));
     }
 }

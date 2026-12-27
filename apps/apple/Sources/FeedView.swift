@@ -211,6 +211,7 @@ struct FeedView: View {
         .joinSheet(free: !onboarding && !showSetup && !showScan)
         .sheet(item: $model.contextAsked) { ask in ContextView(m: ask.m).environmentObject(model).windowButtons() }
         .sheet(item: $model.newAgentAsk) { ask in NewAgentSheet(room: ask.room, helper: ask.helper).joinSheet().environmentObject(model).windowButtons() }
+        .sheet(item: $model.orgAsk) { ask in TeamOrgSheet(room: ask.room).environmentObject(model).windowButtons() }
         .sheet(item: $model.handoffAsk) { ask in HandoffSheet(agent: ask.agent).joinSheet().environmentObject(model).windowButtons() }
         .sheet(item: $model.unstartedAsk) { ask in UnstartedSheet(computer: ask.computer).joinSheet().environmentObject(model).windowButtons() }
         .conversationSheet(model)

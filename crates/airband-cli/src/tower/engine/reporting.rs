@@ -43,10 +43,10 @@ pub(in crate::tower) fn quiet(inner: &Inner, e: &Entry) -> Option<Reporting> {
         return None;
     }
     let agent = e.agent.as_deref()?;
-    let reporting = inner.reporting.get(agent)?;
+    let reporting = inner.effective_reporting(agent)?;
     // the last thing said to it before this: when it was his, this is its answer to him
     let asked_by_him = asked_by(inner, e, agent).is_some_and(|l| l.his);
-    (!asked_by_him).then(|| reporting.clone())
+    (!asked_by_him).then_some(reporting)
 }
 
 /// Whether this line ends a turn a run of the engine started, and is not something it sent him on purpose: the
@@ -91,19 +91,22 @@ pub(in crate::tower) fn divert(app: &Arc<App>, inner: &mut Inner, id: &str) -> b
         log(format!("line {id}: the record of a run its agent did on its own; no notification"));
         return true;
     };
-    let topic = match kind {
-        Kind::NeedsYou => Some(airband_core::engine::needs_topic(&reporting.lead)),
-        Kind::Report | Kind::Stalled | Kind::Unjudged => Some(airband_core::engine::reports_topic(&reporting.lead)),
-        Kind::Fyi => None,
+    let urgent = match kind {
+        Kind::NeedsYou => true,
+        Kind::Report | Kind::Stalled | Kind::Unjudged => false,
+        Kind::Fyi => return true,
     };
-    let Some(topic) = topic else { return true };
     let mut text = format!("{}: {}", reporting.worker, e.full.trim());
     let files = attachments(e);
     if !files.is_empty() {
         text.push_str(&format!("\nIt sent these files with it (send them on with send_to_user when the user needs them): {}", files.join(", ")));
     }
-    log(format!("line {id} of {} goes to {} ({topic}), not to him", reporting.worker, reporting.lead));
-    bus::tower_says(app, &topic, text, Some((&reporting.worker, reporting.family())));
+    if reporting.lead.is_empty() {
+        log(format!("line {id} of {} kept quiet (no lead configured)", reporting.worker));
+        return true;
+    }
+    log(format!("line {id} of {} goes to {}, not to him", reporting.worker, reporting.lead));
+    crate::tower::org::deliver_diverted(app, &reporting.lead, &reporting.worker, urgent, text, reporting.family());
     true
 }
 

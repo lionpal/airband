@@ -421,6 +421,15 @@ pub struct Card {
     /// Current model, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Short 1-line role from the team's org config, when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// Group name from the team's org config, when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// Lead this agent reports to (from engine definition or team org), when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reports_to: Option<String>,
 }
 
 impl Card {
@@ -751,7 +760,7 @@ mod tests {
 
     #[test]
     fn a_card_says_who_the_agent_is_and_is_read_back() {
-        let c = Card { can_interrupt: None, family: None, agent: "a1".into(), callsign: "airband 2".into(), team: "airband".into(), working: true, harness: Some("codex".into()), model: Some("gpt-5.4".into()) };
+        let c = Card { can_interrupt: None, family: None, agent: "a1".into(), callsign: "airband 2".into(), team: "airband".into(), working: true, harness: Some("codex".into()), model: Some("gpt-5.4".into()), role: None, group: None, reports_to: None };
         let card = c.a2a("0123");
         assert_eq!(card.supported_interfaces[0].protocol_binding, BINDING);
         assert_eq!(card.supported_interfaces[0].url, "tower://0123");

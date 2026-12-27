@@ -12,7 +12,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,10 +50,14 @@ import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -124,8 +127,9 @@ fun App(radio: Radio) {
             Settings(radio) { settings = false; Lines.accountsAsked = null }
             return@MaterialTheme
         }
-        // the New agent card, and one computer's accounts opened from a line: each a page over the chat
+        // the New agent card, Org & comms sheet, and one computer's accounts opened from a line: each a page over the chat
         radio.newAgentAsk?.let { NewAgentCard(radio, it.room, it.helper); return@MaterialTheme }
+        radio.orgAsk?.let { TeamOrgSheet(radio, it) { radio.orgAsk = null }; return@MaterialTheme }
         radio.accountsAsked?.let { AccountsSheet(radio, it); return@MaterialTheme }
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(Palette.ground).systemBarsPadding().imePadding()) {
             // a wide screen (an unfolded phone, a tablet): the teams and agents stay open down the left, and the
@@ -215,68 +219,167 @@ private fun Poke(radio: Radio, view: DeskView) {
 private fun team(radio: Radio, view: DeskView): DeskRoom? =
     view.focus.room?.let { r -> view.rooms.firstOrNull { it.id == r } } ?: view.focus.agent?.let { radio.member(it)?.second }
 
-/// One chip in the row of teams.
-@Composable
-private fun Chip(label: String, on: Boolean, dot: AgentState? = null, working: Boolean = false, colour: UByte? = null, badge: Pair<String, UByte?>? = null, agent: String? = null, unread: UInt = 0u, opens: Boolean = false, onTap: (() -> Unit)? = null) {
-    Row(
-        Modifier.heightIn(min = 40.dp).clip(CircleShape).background(if (on) Palette.ink else Palette.field).then(if (onTap != null) Modifier.clickable(onClick = onTap) else Modifier).padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-        if (dot != null) StateDot(dot, working)
-        if (badge != null) Badge(badge.first, badge.second, 20.dp, agent)
-        Text(
-            label, color = if (on) Palette.ground else Palette.ink, fontSize = 14.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1,
-            modifier = Modifier.then(if (colour != null) Modifier.underline(Palette.team(colour)) else Modifier).padding(bottom = 3.dp),
-        )
-        if (!on) Unread(unread)
-        // the chip of where he is opens its menu
-        if (opens) Icon(Icons.Filled.KeyboardArrowDown, null, tint = Palette.ground, modifier = Modifier.size(18.dp))
-    }
-}
-
-/// The teams bar: one chip per team, each showing what its agents are doing; inside a team, the team and its agents.
+/// The flat top bar below the header: back button, current chat identity flat on the background, and a right-side
+/// settings/actions dropdown menu. No horizontal scrolling strip.
 @Composable
 private fun Teams(radio: Radio, view: DeskView) {
     val team = team(radio, view)
     val hiddenMenu = view.agentMenu?.takeIf { it.hidden }
-    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (team != null || hiddenMenu != null) Box(Modifier.padding(start = 8.dp, end = 6.dp)) {
-            Box(Modifier.size(40.dp).clip(CircleShape).background(Palette.field).clickable { radio.look() }, contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.ChevronLeft, "All teams", tint = Palette.ink)
+    val focusedAgent = team?.members?.firstOrNull { it.id == view.focus.agent }
+    val focusedWorker = if (focusedAgent == null) view.focus.agent?.let { id -> view.workers.firstOrNull { it.id == id } } else null
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (team != null || hiddenMenu != null || focusedWorker != null) {
+            Box {
+                Box(Modifier.size(34.dp).clip(CircleShape).clickable { radio.look() }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.ChevronLeft, "All teams", tint = Palette.ink)
+                }
+                Unread(view.unreadElsewhere, Modifier.align(Alignment.TopEnd).offset(4.dp, (-2).dp))
             }
-            Unread(view.unreadElsewhere, Modifier.align(Alignment.TopEnd).offset(5.dp, (-4).dp))
         }
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = if (team != null) 0.dp else 8.dp, end = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (hiddenMenu != null) {
-                val hidden = view.hidden.firstOrNull { it.id == hiddenMenu.agent }
-                AgentMenu(radio, view, hiddenMenu) { Chip(hidden?.callsign ?: hiddenMenu.agent, on = true, opens = true) }
-            } else if (team != null) {
-                // looked at itself, the team's chip opens its menu (Rename, its colour, a new agent in it)
-                val teamMenu = view.teamMenu
-                if (view.focus.agent == null && teamMenu != null && teamMenu.room == team.id) TeamMenu(radio, view, teamMenu, team) {
-                    Chip(team.name, on = true, dot = team.state, working = team.working, colour = team.colour, unread = team.unread, opens = true)
-                } else Chip(team.name, on = view.focus.agent == null, dot = team.state, working = team.working, colour = team.colour, unread = team.unread) { radio.look(room = team.id) }
-                team.members.forEach { a ->
-                    val short = a.number.ifEmpty { a.callsign }
-                    // the one he is looking at opens its own menu, as the core builds it
-                    val agentMenu = view.agentMenu
-                    if (view.focus.agent == a.id && agentMenu != null && agentMenu.agent == a.id) AgentMenu(radio, view, agentMenu) {
-                        Chip(short, agent = a.id, on = true, dot = a.state, badge = a.badge to team.colour, unread = a.unread, opens = true)
-                    } else Chip(short, agent = a.id, on = view.focus.agent == a.id, dot = a.state, badge = a.badge to team.colour, unread = a.unread) {
-                        radio.look(room = team.id, agent = if (view.focus.agent == a.id) null else a.id)
+
+        if (hiddenMenu != null) {
+            val hidden = view.hidden.firstOrNull { it.id == hiddenMenu.agent }
+            Text(hidden?.callsign ?: hiddenMenu.agent, color = Palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            AgentMenu(radio, view, hiddenMenu) {
+                RoundIcon(Icons.Filled.MoreHoriz, 34.dp, 18.dp, description = "Agent menu")
+            }
+        } else if (team != null && focusedAgent != null) {
+            val title = focusedAgent.agentCard.name.ifBlank { focusedAgent.number.ifEmpty { focusedAgent.callsign } }
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                Box {
+                    Badge(focusedAgent.badge, team.colour, 28.dp, focusedAgent.id)
+                    Box(Modifier.align(Alignment.BottomEnd).offset(2.dp, 2.dp).clip(CircleShape).background(Palette.ground).padding(1.dp)) {
+                        StateDot(focusedAgent.state, false)
                     }
                 }
-            } else {
-                Chip("all", on = true) { radio.look() }
-                view.pinned.forEach { pin -> Box(Modifier.clickable { radio.look(agent = pin.agent) }) { PinnedAgent(pin) } }
-                view.rooms.forEach { room ->
-                    val on = view.focus.room == room.id
-                    Chip(room.name, on = on, dot = room.state, working = room.working, colour = room.colour) { radio.look(room = if (on) null else room.id) }
+                Column(Modifier.weight(1f)) {
+                    Text(title, color = Palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Row(
+                            Modifier.clip(RoundedCornerShape(6.dp)).clickable { radio.look(room = team.id) },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(Palette.team(team.colour)))
+                            Text(team.name, color = Palette.quiet, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (focusedAgent.model.isNotEmpty()) {
+                            Text("· ${focusedAgent.model}", color = Palette.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
             }
+            NewAgentPlus(radio, team)
+            view.agentMenu?.takeIf { it.agent == focusedAgent.id }?.let { agentMenu ->
+                AgentMenu(radio, view, agentMenu) {
+                    RoundIcon(Icons.Filled.MoreHoriz, 34.dp, 18.dp, description = "Agent menu")
+                }
+            }
+        } else if (focusedWorker != null) {
+            val title = focusedWorker.agentCard.name.ifBlank { focusedWorker.callsign }
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                Box {
+                    Badge(focusedWorker.badge, team?.colour, 28.dp, focusedWorker.id)
+                    Box(Modifier.align(Alignment.BottomEnd).offset(2.dp, 2.dp).clip(CircleShape).background(Palette.ground).padding(1.dp)) {
+                        StateDot(focusedWorker.state, false)
+                    }
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(title, color = Palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (focusedWorker.lead.isNotEmpty()) {
+                        Text("reports to ${focusedWorker.lead}", color = Palette.quiet, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            view.agentMenu?.takeIf { it.agent == focusedWorker.id }?.let { agentMenu ->
+                AgentMenu(radio, view, agentMenu) {
+                    RoundIcon(Icons.Filled.MoreHoriz, 34.dp, 18.dp, description = "Agent menu")
+                }
+            }
+        } else if (team != null) {
+            var agentsOpen by remember(team.id) { mutableStateOf(false) }
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StateDot(team.state, team.working)
+                Text(
+                    team.name,
+                    color = Palette.ink,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.then(if (team.colour != null) Modifier.underline(Palette.team(team.colour)) else Modifier).padding(bottom = 2.dp),
+                )
+                if (team.members.isNotEmpty()) {
+                    Box {
+                        Row(
+                            Modifier.clip(RoundedCornerShape(8.dp)).clickable { agentsOpen = true }.padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text("${team.members.size}", color = Palette.quiet, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Icon(Icons.Filled.KeyboardArrowDown, "Agents in ${team.name}", tint = Palette.quiet, modifier = Modifier.size(14.dp))
+                        }
+                        DropdownMenu(agentsOpen, { agentsOpen = false }, containerColor = Palette.card, shape = RoundedCornerShape(18.dp)) {
+                            team.members.forEach { a ->
+                                val short = a.number.ifEmpty { a.callsign }
+                                DropdownMenuItem(
+                                    text = { Text(if (a.unread > 0u) "$short (${a.unread})" else short, color = Palette.ink) },
+                                    onClick = { agentsOpen = false; radio.look(room = team.id, agent = a.id) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            NewAgentPlus(radio, team)
+            view.teamMenu?.takeIf { it.room == team.id }?.let { teamMenu ->
+                TeamMenu(radio, view, teamMenu, team) {
+                    RoundIcon(Icons.Filled.MoreHoriz, 34.dp, 18.dp, description = "Team menu")
+                }
+            }
+        } else {
+            var jumpOpen by remember { mutableStateOf(false) }
+            Box {
+                Row(
+                    Modifier.heightIn(min = 34.dp).clip(RoundedCornerShape(8.dp)).clickable { jumpOpen = true }.padding(end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text("All chats", color = Palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Icon(Icons.Filled.KeyboardArrowDown, "All chats", tint = Palette.quiet, modifier = Modifier.size(16.dp))
+                }
+                DropdownMenu(jumpOpen, { jumpOpen = false }, containerColor = Palette.card, shape = RoundedCornerShape(18.dp)) {
+                    DropdownMenuItem(
+                        text = { Text("All chats", color = Palette.ink, fontWeight = FontWeight.SemiBold) },
+                        leadingIcon = { Icon(Icons.Filled.Check, null, tint = Palette.ink, modifier = Modifier.size(16.dp)) },
+                        onClick = { jumpOpen = false; radio.look() },
+                    )
+                    if (view.pinned.isNotEmpty()) {
+                        HorizontalDivider(color = Palette.raised)
+                        view.pinned.forEach { pin ->
+                            DropdownMenuItem(
+                                text = { Text(if (pin.unread > 0u) "${pin.callsign} (${pin.unread})" else pin.callsign, color = Palette.ink) },
+                                onClick = { jumpOpen = false; radio.look(agent = pin.agent) },
+                            )
+                        }
+                    }
+                    if (view.rooms.isNotEmpty()) {
+                        HorizontalDivider(color = Palette.raised)
+                        view.rooms.forEach { room ->
+                            DropdownMenuItem(
+                                text = { Text(if (room.unread > 0u) "${room.name} (${room.unread})" else room.name, color = Palette.ink) },
+                                onClick = { jumpOpen = false; radio.look(room = room.id) },
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.weight(1f))
         }
-        // a new agent here: it stays where it is while the chips scroll
-        if (team != null) Box(Modifier.padding(end = 10.dp)) { NewAgentPlus(radio, team) }
     }
 }
 

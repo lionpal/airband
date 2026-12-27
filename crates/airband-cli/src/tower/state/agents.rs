@@ -18,12 +18,203 @@ impl Inner {
         self.reporting.get(id).map(|owner| owner.lead.as_str())
     }
 
+    pub(in crate::tower) fn org_for_team(&self, team_name: &str) -> Option<&airband_core::org::TeamOrg> {
+        self.orgs.get(&team_name.trim().to_lowercase())
+    }
+
+    /// Resolve an agent's effective org policy (combining its team's synced `TeamOrg` and any engine `reports_to`).
+    pub(in crate::tower) fn resolve_org(&self, id: &str) -> airband_core::org::Resolved {
+        let mut res = if let Some(s) = self.find(id) {
+            let team = self.team_name(&s.team).unwrap_or_default();
+            let callsign = s.callsign.text();
+            if let Some(org) = self.org_for_team(team) {
+                let r = airband_core::org::AgentRef {
+                    id: &s.agent.id,
+                    defined_as: self.defined_as.get(id).map(String::as_str),
+                    callsign: &callsign,
+                    short_name: &s.callsign.number,
+                    team,
+                };
+                org.resolve(&r)
+            } else {
+                airband_core::org::Resolved::default()
+            }
+        } else {
+            airband_core::org::Resolved::default()
+        };
+        if let Some(engine) = self.reporting.get(id) {
+            if res.reports_to.is_none() {
+                res.reports_to = Some(engine.lead.clone());
+            }
+            if !res.can_talk_to.iter().any(|t| t.eq_ignore_ascii_case(&engine.lead)) {
+                res.can_talk_to.push(engine.lead.clone());
+            }
+            res.can_ping_user = false;
+            res.restricted = true;
+        }
+        res
+    }
+
+    /// Resolve a remote peer card's org policy from the synced `TeamOrg` of its team (plus its `family`).
+    pub(in crate::tower) fn resolve_card_org(&self, card: &airband_core::peer::Card) -> airband_core::org::Resolved {
+        let short = airband_core::org::short_callsign(&card.callsign, &card.team);
+        let mut res = if let Some(org) = self.org_for_team(&card.team) {
+            let r = airband_core::org::AgentRef {
+                id: &card.agent,
+                defined_as: card.family.as_ref().and_then(|f| f.name.as_deref()),
+                callsign: &card.callsign,
+                short_name: short,
+                team: &card.team,
+            };
+            org.resolve(&r)
+        } else {
+            airband_core::org::Resolved::default()
+        };
+        if let Some(fam) = &card.family
+            && fam.worker
+        {
+            if res.reports_to.is_none() {
+                res.reports_to = fam.parent.clone();
+            }
+            if let Some(parent) = &fam.parent
+                && !res.can_talk_to.iter().any(|t| t.eq_ignore_ascii_case(parent))
+            {
+                res.can_talk_to.push(parent.clone());
+            }
+            res.can_ping_user = false;
+            res.restricted = true;
+        }
+        res
+    }
+
+    /// True when either `id`'s team has a configured `TeamOrg` or `id` has an org rule.
+    pub(in crate::tower) fn has_team_org(&self, id: &str) -> bool {
+        self.find(id)
+            .and_then(|s| self.team_name(&s.team))
+            .is_some_and(|t| self.org_for_team(t).is_some())
+    }
+
+    /// Effective lead name for `id` (from engine `reports_to` or team org), when it reports to someone.
+    pub(in crate::tower) fn effective_parent(&self, id: &str) -> Option<String> {
+        if let Some(lead) = self.named_parent(id) {
+            return Some(lead.to_string());
+        }
+        self.resolve_org(id).reports_to
+    }
+
+    /// Reporting metadata for diverting unsolicited output/questions when `id` may not ping the user directly.
+    pub(in crate::tower) fn effective_reporting(&self, id: &str) -> Option<Reporting> {
+        if let Some(r) = self.reporting.get(id) {
+            return Some(r.clone());
+        }
+        let s = self.find(id)?;
+        let res = self.resolve_org(id);
+        if res.can_ping_user {
+            return None;
+        }
+        let worker = self.defined_as.get(id).cloned().unwrap_or_else(|| s.callsign.text());
+        Some(Reporting { worker, lead: res.reports_to.unwrap_or_default() })
+    }
+
+    /// Whether `id` is permitted to ping the user directly (notifications, feed, `send_to_user`, `ask_user`).
+    pub(in crate::tower) fn can_ping_user(&self, id: &str) -> bool {
+        !self.reporting.contains_key(id) && self.resolve_org(id).can_ping_user
+    }
+
+    /// Whether `id` is a top-level agent allowed to edit team org rules via MCP.
+    pub(in crate::tower) fn is_top_level(&self, id: &str) -> bool {
+        let res = self.resolve_org(id);
+        !self.reporting.contains_key(id) && res.can_ping_user && res.reports_to.is_none()
+    }
+
+    /// Find a live session on this computer matching `lead` (by defined name, id, full callsign, or short name).
+    pub(in crate::tower) fn find_lead_session(&self, lead: &str) -> Option<String> {
+        let want = lead.trim();
+        if want.is_empty() {
+            return None;
+        }
+        if let Some(id) = self.engine_names.get(&want.to_lowercase())
+            && self.find(id).is_some()
+        {
+            return Some(id.clone());
+        }
+        self.sessions.iter().find(|s| {
+            let team = self.team_name(&s.team).unwrap_or_default();
+            let callsign = s.callsign.text();
+            let r = airband_core::org::AgentRef {
+                id: &s.agent.id,
+                defined_as: self.defined_as.get(&s.agent.id).map(String::as_str),
+                callsign: &callsign,
+                short_name: &s.callsign.number,
+                team,
+            };
+            airband_core::org::matches_agent(want, &r)
+        }).map(|s| s.agent.id.clone())
+    }
+
     pub(in crate::tower) fn is_worker(&self, id: &str) -> bool {
-        self.named_parent(id).is_some()
+        self.named_parent(id).is_some() || self.resolve_org(id).restricted
     }
 
     pub(in crate::tower) fn may_message(&self, from: &str, to: &str) -> bool {
-        self.may_message_definition(from, self.defined_as.get(to).map(String::as_str), self.named_parent(to))
+        if !self.has_team_org(from) && !self.has_team_org(to) {
+            return self.may_message_definition(from, self.defined_as.get(to).map(String::as_str), self.named_parent(to));
+        }
+        let (Some(fs), Some(ts)) = (self.find(from), self.find(to)) else {
+            return self.may_message_definition(from, self.defined_as.get(to).map(String::as_str), self.named_parent(to));
+        };
+        let from_team = self.team_name(&fs.team).unwrap_or_default();
+        let to_team = self.team_name(&ts.team).unwrap_or_default();
+        let from_callsign = fs.callsign.text();
+        let to_callsign = ts.callsign.text();
+        let from_ref = airband_core::org::AgentRef {
+            id: &fs.agent.id,
+            defined_as: self.defined_as.get(from).map(String::as_str),
+            callsign: &from_callsign,
+            short_name: &fs.callsign.number,
+            team: from_team,
+        };
+        let to_ref = airband_core::org::AgentRef {
+            id: &ts.agent.id,
+            defined_as: self.defined_as.get(to).map(String::as_str),
+            callsign: &to_callsign,
+            short_name: &ts.callsign.number,
+            team: to_team,
+        };
+        let from_res = self.resolve_org(from);
+        let to_res = self.resolve_org(to);
+        airband_core::org::TeamOrg::may_message(&from_ref, &from_res, &to_ref, &to_res)
+    }
+
+    /// Check whether a local session `from` may exchange messages with a remote card `card` under synced org rules.
+    /// Returns `Some(allowed)` when either side has a `TeamOrg` rule, or `None` to fall back to engine family rules.
+    pub(in crate::tower) fn may_message_card(&self, from: &str, card: &airband_core::peer::Card) -> Option<bool> {
+        let from_has = self.has_team_org(from);
+        let to_has = self.org_for_team(&card.team).is_some();
+        if !from_has && !to_has {
+            return None;
+        }
+        let fs = self.find(from)?;
+        let from_team = self.team_name(&fs.team).unwrap_or_default();
+        let from_callsign = fs.callsign.text();
+        let from_ref = airband_core::org::AgentRef {
+            id: &fs.agent.id,
+            defined_as: self.defined_as.get(from).map(String::as_str),
+            callsign: &from_callsign,
+            short_name: &fs.callsign.number,
+            team: from_team,
+        };
+        let to_short = airband_core::org::short_callsign(&card.callsign, &card.team);
+        let to_ref = airband_core::org::AgentRef {
+            id: &card.agent,
+            defined_as: card.family.as_ref().and_then(|f| f.name.as_deref()),
+            callsign: &card.callsign,
+            short_name: to_short,
+            team: &card.team,
+        };
+        let from_res = self.resolve_org(from);
+        let to_res = self.resolve_card_org(card);
+        Some(airband_core::org::TeamOrg::may_message(&from_ref, &from_res, &to_ref, &to_res))
     }
 
     /// A receiver asked to start may have a definition but no session id yet.
@@ -96,7 +287,7 @@ impl Inner {
     /// An agent that works for another (a worker in memory, `reports_to`): it answers to its lead, so his words
     /// never reach it by a guess, a group tag or a question of who they are for. Only his pick of it does.
     pub(in crate::tower) fn has_lead(&self, s: &Session) -> bool {
-        self.reporting.contains_key(s.agent.id.as_str())
+        !self.can_ping_user(s.agent.id.as_str())
     }
     /// The agent that said a logged message, if it is still on the radio.
     pub(in crate::tower) fn sender(&self, e: &Entry) -> Option<&Session> {
@@ -361,7 +552,7 @@ impl Inner {
         // Older radios send a queued End as soon as held becomes true. Publish it once End can run.
         let handing_off = |s: &Session| crate::tower::held::being_taken_over(self, &s.agent.id);
         let now = now_ms();
-        self.sessions.iter().map(|s| (s, self.roster_state(s, &open, now))).map(|(s, state)| RosterEntry { reach: reach(s), id: s.agent.id.as_str().into(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), waiting: s.waiting, state, subagents: self.subagents_at(s, state, now_ms()), doing: s.doing.clone().filter(|_| state == AgentState::Working), held: s.agent.deliver == Some(Deliver::Held) && !handing_off(s), terminal: matches!(s.agent.deliver, Some(Deliver::Keys { .. } | Deliver::Socket { .. })), ends: !handing_off(s) && match &s.agent.deliver { Some(Deliver::Held) => true, Some(Deliver::Harness { name, .. }) => crate::adapters::puts_away(name), _ => false }, model: s.model.clone(), effort: s.effort.clone(), commands: s.tool_commands_rev.now(), tasks: s.tasks.clone(), stops: Some(crate::tower::held::stops(self, s, holding).is_ok()), taking_over: self.taking_over.get(&s.agent.id).cloned(), gives_back: Some(crate::tower::held::gives_back(self, holding, s)), settings: s.settings_rev.now(), archived: s.archived, hidden: self.is_hidden(Some(&s.agent.id)), renames: Some(true), takes_over: Some(s.agent.deliver.is_some() && crate::tower::held::can_take_over(self, s, &holding.carried)), team_key: self.key_of(&s.team).cloned(), folder_key: s.agent.cwd.as_deref().and_then(|c| self.disk.project_key(c)), team_colour: self.colour_of(&s.team), active_at: Some(s.active_at.max(s.helper_at) / 60_000 * 60_000).filter(|at| *at > 0), numbered_at: s.callsign.numbered().then_some(s.numbered_at).flatten(), reports_to: self.reporting.get(s.agent.id.as_str()).map(|r| r.lead.clone()), defined_as: self.defined_as.get(s.agent.id.as_str()).cloned(), builder_for: (!s.archived).then(|| self.builder_for.get(s.agent.id.as_str()).cloned()).flatten(), unstarted: s.unstarted, was_working: s.unstarted && s.cut_short })
+        self.sessions.iter().map(|s| (s, self.roster_state(s, &open, now))).map(|(s, state)| RosterEntry { reach: reach(s), id: s.agent.id.as_str().into(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), waiting: s.waiting, state, subagents: self.subagents_at(s, state, now_ms()), doing: s.doing.clone().filter(|_| state == AgentState::Working), held: s.agent.deliver == Some(Deliver::Held) && !handing_off(s), terminal: matches!(s.agent.deliver, Some(Deliver::Keys { .. } | Deliver::Socket { .. })), ends: !handing_off(s) && match &s.agent.deliver { Some(Deliver::Held) => true, Some(Deliver::Harness { name, .. }) => crate::adapters::puts_away(name), _ => false }, model: s.model.clone(), effort: s.effort.clone(), commands: s.tool_commands_rev.now(), tasks: s.tasks.clone(), stops: Some(crate::tower::held::stops(self, s, holding).is_ok()), taking_over: self.taking_over.get(&s.agent.id).cloned(), gives_back: Some(crate::tower::held::gives_back(self, holding, s)), settings: s.settings_rev.now(), archived: s.archived, hidden: self.is_hidden(Some(&s.agent.id)), renames: Some(true), takes_over: Some(s.agent.deliver.is_some() && crate::tower::held::can_take_over(self, s, &holding.carried)), team_key: self.key_of(&s.team).cloned(), folder_key: s.agent.cwd.as_deref().and_then(|c| self.disk.project_key(c)), team_colour: self.colour_of(&s.team), active_at: Some(s.active_at.max(s.helper_at) / 60_000 * 60_000).filter(|at| *at > 0), numbered_at: s.callsign.numbered().then_some(s.numbered_at).flatten(), reports_to: self.effective_parent(s.agent.id.as_str()), defined_as: self.defined_as.get(s.agent.id.as_str()).cloned(), builder_for: (!s.archived).then(|| self.builder_for.get(s.agent.id.as_str()).cloned()).flatten(), unstarted: s.unstarted, was_working: s.unstarted && s.cut_short })
             // and the ones he put away that have ended since: listed for him to find, and nothing more
             .chain(self.archived.iter().filter(|a| self.find(&a.id).is_none()).map(|a| RosterEntry { reach: Reach::NoWayIn { take_over: false }, id: a.id.as_str().into(), callsign: a.callsign.clone(), team: a.team.clone(), harness: a.harness.clone(), waiting: false, state: AgentState::Idle, subagents: 0, doing: None, held: false, terminal: false, ends: false, model: a.model.clone(), effort: None, commands: 0, tasks: Vec::new(), stops: Some(false), taking_over: None, gives_back: Some(false), settings: 0, archived: true, hidden: false, renames: Some(false), takes_over: None, team_key: self.key_of(&a.team).cloned(), folder_key: None, team_colour: self.colour_of(&a.team), active_at: None, numbered_at: None, reports_to: self.named_parent(&a.id).map(str::to_owned), defined_as: self.defined_as.get(&a.id).cloned(), builder_for: None, unstarted: false, was_working: false }))
             // and the ones he hid that have ended since: listed so he can follow them again

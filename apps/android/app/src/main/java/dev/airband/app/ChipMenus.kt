@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.HighlightOff
 import androidx.compose.material.icons.outlined.Palette as PaletteIcon
 import androidx.compose.material.icons.outlined.PushPin
@@ -126,6 +127,7 @@ fun TeamMenu(radio: Radio, view: DeskView, menu: DeskTeamMenu, team: DeskRoom, c
                             }
                         }
                     }
+                    is DeskTeamMenuItem.Org -> MenuItem(words.org, Icons.Outlined.Group) { open = false; radio.orgAsk = team }
                     // the New agent card, filled in as the team has it
                     is DeskTeamMenuItem.NewAgent -> MenuItem(words.newAgent, Icons.Filled.Add) { open = false; radio.askNewAgent(menu.room) }
                 }

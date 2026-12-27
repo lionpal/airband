@@ -1052,7 +1052,8 @@ pub(super) fn reports(listed: &[&ChatAgent], workers: &[&ChatAgent], leads: &Has
         // the name it says it has in memory (0.9.40 on)
         (Some(name), _) => name.trim().eq_ignore_ascii_case(lead.trim()),
         (None, Some(id)) => a.id == *id,
-        (None, None) => a.callsign.trim().eq_ignore_ascii_case(lead.trim()),
+        (None, None) => a.callsign.trim().eq_ignore_ascii_case(lead.trim())
+            || (!a.number.trim().is_empty() && a.number.trim().eq_ignore_ascii_case(lead.trim())),
     };
     // the name in memory each listed agent and worker goes by, as its workers name it
     let names_of = |a: &ChatAgent| -> Vec<String> { workers.iter().filter_map(|w| w.reports_to.clone()).filter(|l| is(a, l)).collect() };

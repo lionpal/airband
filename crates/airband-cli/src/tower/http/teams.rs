@@ -58,3 +58,14 @@ pub(super) async fn recent(State(app): State<Arc<App>>) -> Answer<at::Recent> {
 pub(super) async fn project(State(app): State<Arc<App>>, Sent(new): Sent<at::Project>) -> Answer<at::Project> {
     walk::new_team(&app, new).await.map(Json).map_err(no)
 }
+
+/// Read one team's org and communication policy, for his phone or desktop.
+pub(super) async fn team_org_get(State(app): State<Arc<App>>, Ask(q): Ask<at::TeamOrg>) -> Answer<at::TeamOrg> {
+    Ok(Json(super::super::org::get(&app, &q.team).await))
+}
+
+/// Save one team's org and communication policy, from his phone or desktop.
+pub(super) async fn team_org_set(State(app): State<Arc<App>>, Sent(org): Sent<at::SetTeamOrg>) -> Answer<at::SetTeamOrg> {
+    super::super::org::save(&app, org, None).await.map_err(no)?;
+    done()
+}

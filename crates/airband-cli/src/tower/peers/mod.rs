@@ -378,12 +378,47 @@ fn peer_line(thread: &str, agent: Option<&str>, own_answer: bool, writer: PeerEn
     PeerLine { thread: thread.into(), agent: agent.map(Into::into), own_answer, wrote: false, writer: Some(writer), reader: Some(reader) }
 }
 
+pub(in crate::tower) fn deliver_report(app: &Arc<App>, lead_session: &str, worker: &str, urgent: bool, text: String) {
+    let kind = if urgent { "needs your attention" } else { "report" };
+    let head = format!("From {worker} (diverted {kind} — does not go to the user directly; no reply needed unless you want to message it):\n\n");
+    let words = Framed::new(head, text, String::new());
+    let line = format!("org-{}", config::random_hex(8));
+    let thread = airband_core::encode::uuid_v4();
+    hand(app, Pending {
+        sent_at: None,
+        agent: lead_session.to_string(),
+        words,
+        line,
+        turn: Turn { hop: 1, thread, task: None },
+        task: None,
+        reply_from: None,
+        reply_to_interrupt: false,
+    });
+}
+
 pub(in crate::tower) fn family(inner: &Inner, agent: &str) -> peer::Family {
     peer::Family {
         name: inner.defined_as.get(agent).cloned(),
-        parent: inner.named_parent(agent).map(String::from),
+        parent: inner.effective_parent(agent),
         worker: inner.is_worker(agent),
     }
+}
+
+/// Check whether `local_id` (with `local` family) may exchange messages with a remote `card` on `station`.
+/// Uses synced `TeamOrg` rules whenever either agent's team has an org policy, falling back to engine family rules.
+pub(in crate::tower) fn remote_card_allowed(
+    app: &App,
+    local_id: Option<&str>,
+    local: &peer::Family,
+    station: &str,
+    card: &peer::Card,
+) -> bool {
+    if let Some(id) = local_id
+        && let Some(allowed) = app.read().may_message_card(id, card)
+    {
+        return allowed;
+    }
+    remote_allowed(app, local, station, card.family.as_ref())
 }
 
 /// A harness parent lives on the same computer. Named agents can run on different

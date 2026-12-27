@@ -163,6 +163,8 @@ struct Chat {
     started: Vec<Agent>,
     /// His defaults for new agents, as he set them here.
     defaults: airband_core::defaults::AgentDefaults,
+    /// Per-team org policies edited during the demo.
+    orgs: HashMap<String, airband_core::org::TeamOrg>,
 }
 
 impl Chat {
@@ -654,6 +656,23 @@ impl Transport for DemoTower {
                 }
                 self.change(|c| {
                     c.colours.insert(to.team.clone(), to.colour);
+                    c.changed();
+                })
+            }))
+            .or_else(|| on::<at::TeamOrg>(&asked, |q, _| {
+                let team = q.team.trim().to_string();
+                let org = self.chat.lock().unwrap().orgs.get(&team.to_lowercase()).cloned().unwrap_or_else(|| airband_core::org::TeamOrg { team, ..Default::default() });
+                Ok(org)
+            }))
+            .or_else(|| on::<at::SetTeamOrg>(&asked, |_, org| {
+                let org = org.normalized();
+                org.validate().map_err(Refusal::told)?;
+                self.change(|c| {
+                    if org.is_empty() {
+                        c.orgs.remove(&org.team.to_lowercase());
+                    } else {
+                        c.orgs.insert(org.team.to_lowercase(), org);
+                    }
                     c.changed();
                 })
             }))

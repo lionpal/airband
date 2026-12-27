@@ -458,6 +458,8 @@ pub enum Shared {
     Taken { files: Vec<ShareOutcome>, goes: ShareGoes },
     /// The tower knows no agent by what the asker gave: nothing is sent.
     UnknownSender,
+    /// Direct user messaging is disabled for this agent by its team org policy.
+    Refused { why: String },
 }
 
 /// When the files that were taken reach him.
@@ -563,6 +565,10 @@ pub mod at {
         Ask: Post "/v1/agent/ask", Nothing, crate::schedule::Ask => crate::schedule::Question;
         /// Where a question stands, and his answer.
         Asked: Get "/v1/agent/ask/{id}", Nothing, Nothing => crate::schedule::Question;
+        /// Read or update a team's org and communication policy (writes require a top-level agent).
+        TeamOrg: Post "/v1/agent/org", Nothing, crate::org::AgentOrgRequest => crate::org::AgentOrgAnswer;
+        /// Settle a worker's pending question or approval request from its designated manager.
+        Decide: Post "/v1/agent/decide", Nothing, crate::org::DecideRequest => crate::org::DecideAnswer;
     }
 }
 

@@ -181,7 +181,7 @@ fn a_colour_he_chooses_for_a_team_is_kept_and_everything_drawn_in_it_has_it() {
     let to = (0..6).find(|c| Some(*c) != shop.colour && Some(*c) != garden).unwrap();
     // on the team's own view its menu has its colour checked, and offers every other
     let menu = looked(&desk, Some(shop.id.clone()), None).team_menu.unwrap();
-    let [DeskTeamMenuItem::Rename, DeskTeamMenuItem::Colour { choices }, DeskTeamMenuItem::NewAgent] = menu.items.as_slice() else { panic!("{:?}", menu.items) };
+    let [DeskTeamMenuItem::Rename, DeskTeamMenuItem::Colour { choices }, DeskTeamMenuItem::Org, DeskTeamMenuItem::NewAgent] = menu.items.as_slice() else { panic!("{:?}", menu.items) };
     assert_eq!(choices.iter().filter(|c| c.chosen).map(|c| Some(c.place)).collect::<Vec<_>>(), [shop.colour]);
     assert_eq!(choices.len(), 6);
     // not while he looks at one of its agents alone: that chip opens the agent's menu
@@ -205,7 +205,7 @@ fn a_colour_he_chooses_for_a_team_is_kept_and_everything_drawn_in_it_has_it() {
     assert_eq!(view.colours.get(&shop.id), Some(&to), "the colours a notification is drawn in");
     let line = view.feed.iter().find(|m| m.id == "m1").unwrap();
     assert_eq!(line.writer.colour, Some(to), "its agents' lines");
-    assert!(matches!(menu.items.as_slice(), [_, DeskTeamMenuItem::Colour { choices }, _] if choices.iter().filter(|c| c.chosen).map(|c| c.place).eq([to])));
+    assert!(matches!(menu.items.as_slice(), [_, DeskTeamMenuItem::Colour { choices }, _, _] if choices.iter().filter(|c| c.chosen).map(|c| c.place).eq([to])));
     assert_eq!(kept, Some(to), "kept for when the app opens again");
     assert!(too_far.is_err() && gone.is_err());
     assert_eq!(asked.map(|a| (a.team.to_string(), a.colour)), Some(("/Users/him/shop".to_string(), to)));

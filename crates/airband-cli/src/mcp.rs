@@ -213,6 +213,25 @@ struct TaskArgs {
     #[serde(default)]
     wait: Option<u64>,
 }
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct TeamOrgArgs {
+    team: Option<String>,
+    default_group: Option<String>,
+    groups: Option<Vec<airband_core::org::OrgGroup>>,
+    agents: Option<Vec<airband_core::org::OrgAgent>>,
+    clear: bool,
+}
+#[derive(Deserialize)]
+struct DecideArgs {
+    id: String,
+    #[serde(default)]
+    allow: bool,
+    #[serde(default)]
+    answer: String,
+    #[serde(default)]
+    picks: Vec<String>,
+}
 
 /// What an agent is told when a file it named holds his keys or secrets and it gave no reason.
 const SECRET_NEEDS_REASON: &str = "Nothing was sent. This transfer requires a reason and user approval. Do not repeat the same request.";
@@ -356,6 +375,16 @@ fn peer_tools(peers_on: bool, plain: bool, can_interrupt: bool) -> Vec<Tool> {
             description: "",
             input_schema: schema(r#"{"type":"object","properties":{"task":{"type":"string"},"wait":{"type":"integer","minimum":0,"maximum":25}},"required":["task"]}"#),
         },
+        Tool {
+            name: "team_org",
+            description: if plain { "" } else { "Read or set a team's org, roles, groups, and allowed channels. Omit groups/agents/default_group to read; top-level agents may write." },
+            input_schema: schema(r#"{"type":"object","properties":{"team":{"type":"string"},"default_group":{"type":"string"},"groups":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"role":{"type":"string"},"reports_to":{"type":"string"},"can_talk_to":{"type":"array","items":{"type":"string"}},"can_ping_user":{"type":"boolean"}},"required":["name"]}},"agents":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"role":{"type":"string"},"group":{"type":"string"},"reports_to":{"type":"string"},"can_talk_to":{"type":"array","items":{"type":"string"}},"can_ping_user":{"type":"boolean"}},"required":["name"]}},"clear":{"type":"boolean"}},"additionalProperties":false}"#),
+        },
+        Tool {
+            name: "decide_worker",
+            description: if plain { "" } else { "Approve, deny, or answer a managed worker's pending question or approval prompt by its decision id." },
+            input_schema: schema(r#"{"type":"object","properties":{"id":{"type":"string"},"allow":{"type":"boolean"},"answer":{"type":"string"},"picks":{"type":"array","items":{"type":"string"}}},"required":["id"],"additionalProperties":false}"#),
+        },
     ];
     if !plain {
         all.push(Tool { name: "cancel_task", description: "", input_schema: schema(r#"{"type":"object","properties":{"task":{"type":"string"}},"required":["task"]}"#) });
@@ -391,6 +420,7 @@ fn send_to_user(cfg: &Config, from: &local::Sender, args: Value) -> Result<Value
     let ask = Share { from: from.clone(), files: a.files, caption: a.caption };
     match teammates::read(crate::adapters::TowerHere::here(cfg, SHARE_WITHIN).call::<at::Share>(None, &Default::default(), Some(&ask)))? {
         Shared::UnknownSender => Err("airband does not know this session as one of its agents, so nothing was sent.".into()),
+        Shared::Refused { why } => Err(why),
         Shared::Taken { files, goes: ShareGoes::Nothing } => Err(format!("nothing was sent: {}", serde_json::to_string(&files).unwrap_or_default())),
         taken => serde_json::to_value(taken).map_err(|e| e.to_string()),
     }
@@ -463,6 +493,61 @@ pub(crate) fn call_as(cfg: &Config, from: &local::Sender, name: &str, args: Valu
         "send_to_user" => send_to_user(cfg, from, args),
         "list_agents" => {
             peers::Search::parse(args)?.result(teammates::peers_list_as(cfg, from)?)
+        }
+        "team_org" => {
+            let a: TeamOrgArgs = if args.is_null() {
+                TeamOrgArgs::default()
+            } else {
+                serde_json::from_value(args).map_err(|e| format!("team_org: {e}"))?
+            };
+            let writing = a.clear || a.default_group.is_some() || a.groups.is_some() || a.agents.is_some();
+            let org = writing.then(|| {
+                if a.clear {
+                    airband_core::org::TeamOrg { team: a.team.clone().unwrap_or_default(), ..Default::default() }
+                } else {
+                    airband_core::org::TeamOrg {
+                        team: a.team.clone().unwrap_or_default(),
+                        default_group: a.default_group,
+                        groups: a.groups.unwrap_or_default(),
+                        agents: a.agents.unwrap_or_default(),
+                    }
+                }
+            });
+            let req = airband_core::org::AgentOrgRequest { from: Some(from.clone()), team: a.team, org };
+            let answer = teammates::read(
+                crate::adapters::TowerHere::here(cfg, std::time::Duration::from_secs(15))
+                    .call::<airband_core::agent::at::TeamOrg>(None, &Default::default(), Some(&req)),
+            )?;
+            match answer {
+                airband_core::org::AgentOrgAnswer::Ok { org, updated } => {
+                    #[derive(serde::Serialize)]
+                    struct OrgOut {
+                        org: airband_core::org::TeamOrg,
+                        updated: bool,
+                    }
+                    serde_json::to_value(OrgOut { org, updated }).map_err(|e| e.to_string())
+                }
+                airband_core::org::AgentOrgAnswer::Refused { why } => Err(why),
+            }
+        }
+        "decide_worker" => {
+            let a: DecideArgs = serde_json::from_value(args).map_err(|e| format!("decide_worker takes id (and allow, answer, or picks): {e}"))?;
+            let req = airband_core::org::DecideRequest { from: Some(from.clone()), id: a.id, allow: a.allow, answer: a.answer, picks: a.picks };
+            let answer = teammates::read(
+                crate::adapters::TowerHere::here(cfg, std::time::Duration::from_secs(15))
+                    .call::<airband_core::agent::at::Decide>(None, &Default::default(), Some(&req)),
+            )?;
+            match answer {
+                airband_core::org::DecideAnswer::Done { worker, summary } => {
+                    #[derive(serde::Serialize)]
+                    struct DecideOut {
+                        worker: String,
+                        summary: String,
+                    }
+                    serde_json::to_value(DecideOut { worker, summary }).map_err(|e| e.to_string())
+                }
+                airband_core::org::DecideAnswer::Refused { why } => Err(why),
+            }
         }
         "send_to_agent" => {
             let mut sends = peers::messages(from, args)?;
@@ -677,7 +762,7 @@ mod tests {
         assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
         assert_eq!(init["result"]["serverInfo"]["name"], "airband");
         let listed = asked(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
-        assert_eq!(names(&listed), ["send_to_user", "list_agents", "send_to_agent", "start_agent", "manage_agent", "attach_to_answer", "get_task", "cancel_task", "move_session", "engine", "run_agent", "set_worker", "finish", "publish_event", "recall", "ask_user", "get_answer"]);
+        assert_eq!(names(&listed), ["send_to_user", "list_agents", "send_to_agent", "start_agent", "manage_agent", "attach_to_answer", "get_task", "team_org", "decide_worker", "cancel_task", "move_session", "engine", "run_agent", "set_worker", "finish", "publish_event", "recall", "ask_user", "get_answer"]);
         let tools = listed["result"]["tools"].as_array().unwrap();
         let description = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap()["description"].as_str().unwrap();
         assert!(description("attach_to_answer").contains("send_to_user"));
@@ -720,7 +805,7 @@ mod tests {
         let line = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
         let (port, tower) = stand_in("false".into());
         let plain = names(&asked_with(&cfg_at(port, true), line));
-        assert_eq!(plain, ["send_to_user", "list_agents", "send_to_agent", "start_agent", "manage_agent", "attach_to_answer", "get_task"]);
+        assert_eq!(plain, ["send_to_user", "list_agents", "send_to_agent", "start_agent", "manage_agent", "attach_to_answer", "get_task", "team_org", "decide_worker"]);
         assert!(tower.join().unwrap().0.starts_with("POST /v1/agent/managed "));
         let (port, tower) = stand_in("true".into());
         assert!(names(&asked_with(&cfg_at(port, true), line)).iter().any(|n| n == "set_worker"));

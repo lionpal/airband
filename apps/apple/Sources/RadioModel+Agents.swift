@@ -668,6 +668,16 @@ extension RadioModel {
         tell("Its color did not change.") { try self.desk.recolourTeam(room: room, colour: colour) }
     }
 
+    /// Read a team's org structure, roles, and allowed channels, along with its live agents.
+    func teamOrg(room: String, done: @escaping (DeskTeamOrg?, String?) -> Void) {
+        ask("Couldn\u{2019}t read this team\u{2019}s org.", { try self.desk.teamOrg(room: room) }, then: done)
+    }
+
+    /// Save a team's org structure, roles, and allowed channels.
+    func saveTeamOrg(room: String, org: DeskTeamOrg, done: @escaping (String?) -> Void) {
+        ask("It was not saved.", { try self.desk.saveTeamOrg(room: room, org: org) }) { _, wrong in done(wrong) }
+    }
+
     /// Give an agent a name of its own. Nothing typed, or the name it has, changes nothing; what its computer
     /// says against the name goes to the line at the foot of the chat.
     func renameAgent(_ agent: String, to typed: String, was: String) {
@@ -859,4 +869,10 @@ struct NewAgentAsk: Identifiable {
     let room: String?
     /// It is Agent Builder's card (New agent), not New chat's.
     var helper = false
+}
+
+/// What opened a team's Org & comms sheet.
+struct TeamOrgAsk: Identifiable {
+    let id = UUID()
+    let room: DeskRoom
 }

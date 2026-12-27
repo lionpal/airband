@@ -33,6 +33,7 @@ pub mod identity;
 pub mod ids;
 pub mod join;
 pub mod links;
+pub mod org;
 pub mod pairing;
 pub mod peer;
 pub mod prose;
