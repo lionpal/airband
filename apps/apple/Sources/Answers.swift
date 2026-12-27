@@ -377,7 +377,7 @@ struct ContextView: View {
             .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 14)
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
+                    LazyVStack(alignment: .leading, spacing: 16) {
                         ForEach(before, id: \.id) { b in
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(b.from).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.quiet)
@@ -418,15 +418,14 @@ struct ContextView: View {
         }
         .darkPage()
         .onAppear {
-            model.loadFull(m); model.desk.contextOpen(message: m.id); model.refresh()
+            model.loadFull(m); model.openContext(m.id)
             // already talking as he opened it: this page shows it too
             if model.listening { reply = .talking }
         }
         .onDisappear {
             // the microphone stays as it is: what he is saying is not lost by closing a page
             if reply == .typing { cancelReply() }
-            model.desk.contextOpen(message: nil)
-            model.refresh()
+            model.openContext(nil)
         }
         .onChange(of: model.listening) { was, now in
             if was, !now, reply == .talking, !sendingVoice { resetReply() }
