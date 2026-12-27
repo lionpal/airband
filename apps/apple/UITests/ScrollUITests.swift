@@ -15,23 +15,22 @@ final class ScrollUITests: DemoTestCase {
         let window = app.windows.firstMatch
         if let out = ProcessInfo.processInfo.environment["SHOTS"] { try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: out + "/start.png")) }
         // something in the middle of the screen, followed by what it says
-        let height = window.frame.height
-        func middle() throws -> String? {
-            // Take one snapshot. The list can recycle a row between two queries by index.
-            func middleLabel(_ node: XCUIElementSnapshot) -> String? {
-                if node.elementType == .staticText, (height * 0.3 ... height * 0.55).contains(node.frame.midY), node.label.count > 20 { return node.label }
-                for child in node.children {
-                    if let label = middleLabel(child) { return label }
-                }
-                return nil
+        let size = window.frame.size
+        let messages = app.descendants(matching: .any).matching(identifier: "message")
+        func middle() -> String? {
+            // A message can be a button. Read its label and frame together before the list recycles the row.
+            for element in messages.allElementsBoundByAccessibilityElement {
+                guard let row = try? element.snapshot(), row.frame.width > size.width / 2,
+                      row.label.count > 20, !row.label.hasSuffix("Show only this agent.") else { continue }
+                if (size.height * 0.3 ... size.height * 0.55).contains(row.frame.midY) { return row.label }
             }
-            return middleLabel(try window.snapshot())
+            return nil
         }
         var checked = 0
         for (a, b) in [(0.4, 0.5), (0.3, 0.6), (0.6, 0.45), (0.35, 0.65), (0.3, 0.6), (0.3, 0.7), (0.3, 0.7), (0.3, 0.7)] {
             window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: a)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: b)), withVelocity: .slow, thenHoldForDuration: 0.1)
-            guard let label = try middle() else { continue }
-            let mark = app.staticTexts.matching(NSPredicate(format: "label == %@", label)).firstMatch
+            guard let label = middle() else { continue }
+            let mark = messages.matching(NSPredicate(format: "label == %@", label)).firstMatch
             guard mark.exists else { continue }
             checked += 1
             let stop = Int(mark.frame.minY)
