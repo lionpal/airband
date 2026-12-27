@@ -370,6 +370,12 @@ mod tests {
         // while a stalled top-level lead is still included.
         {
             let mut inner = app.change();
+            if let Some(s) = inner.session("w-one") {
+                s.waiting = true;
+            }
+            if let Some(s) = inner.session("a-lead") {
+                s.waiting = true;
+            }
             let w_sess = inner.find("w-one").unwrap().clone();
             let l_sess = inner.find("a-lead").unwrap().clone();
             inner.record(Entry::said("st-w".into(), &w_sess, Some(Kind::Stalled), "Stopped mid-step.".into()));
