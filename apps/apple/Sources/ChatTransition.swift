@@ -48,7 +48,9 @@ struct SwipeBackStage<Chat: View>: View {
         #if os(iOS)
         let detail = chosen != "all"
         let moving = detail && enabled && !still
-        let collapsed = moving && (!entered || back.finishing)
+        // When sliding back under his finger (`back.pulling`), slide the chat off the right edge instead of
+        // collapsing it to opacity 0 (which flashed a black screen when no backdrop snapshot was available).
+        let collapsed = moving && (!entered || (back.finishing && !back.pulling))
         let pull = moving ? back.drag : 0
         let anchor = UnitPoint(x: 0.5, y: source)
         ZStack {
@@ -126,7 +128,13 @@ private struct HomeBackdrop: UIViewRepresentable {
         }
         override func layoutSubviews() {
             super.layoutSubviews()
-            if let picture, picture.bounds.size != bounds.size { self.picture = nil }
+            if let picture {
+                if abs(picture.bounds.width - bounds.width) > 2 {
+                    self.picture = nil
+                } else if picture.frame != bounds {
+                    picture.frame = bounds
+                }
+            }
         }
     }
 

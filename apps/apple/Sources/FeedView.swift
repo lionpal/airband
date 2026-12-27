@@ -408,7 +408,13 @@ struct FeedView: View {
                         foot
                     }
                     .readable()
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footHeight = $0 }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                        #if os(iOS)
+                        pilot.setFoot($0)
+                        #else
+                        footHeight = $0
+                        #endif
+                    }
                     .background(alignment: .bottom) {
                         // the chat shows through, dimmed enough for the buttons to stand out; behind the box he
                         // types in it is all but hidden, so his words are read against nothing else
@@ -587,7 +593,7 @@ struct FeedView: View {
     #if os(iOS)
     /// The chat, as a list of UIKit's (ChatList.swift): it holds its own place, so nothing here brings it back.
     var feed: some View {
-        ChatRows(ticker: ticker, chat: chosen, opened: model.chosenWhole, showWhole: model.showWhole, atTop: model.only != nil && noMessages, foot: footHeight, edge: awayFromAll || (!wide && !model.view.agentsOpen), pilot: pilot,
+        ChatRows(ticker: ticker, chat: chosen, opened: model.chosenWhole, showWhole: model.showWhole, atTop: model.only != nil && noMessages, edge: awayFromAll || (!wide && !model.view.agentsOpen), pilot: pilot,
             openLive: { showLive(true) },
             ended: { following, shown in
                 scroll.endShown = shown
@@ -605,11 +611,11 @@ struct FeedView: View {
             // up, never the keyboard's: under the keyboard there is nothing to read.
             .ignoresSafeArea(.container, edges: .bottom)
             // while he reads back, the core keeps the chat's first line its first line: nothing leaves the top
-            .onChange(of: atEnd) { _, end in model.desk.readingBack(from: end ? nil : model.view.feed.last?.id) }
+            .onChange(of: atEnd) { _, end in model.readingBack(from: end ? nil : model.view.feed.last?.id) }
             .onChange(of: chosen) { _, _ in
                 scroll.byHand = false
                 atEnd = true
-                model.desk.readingBack(from: nil)
+                model.readingBack(from: nil)
             }
             // He opened a line whole: he reads it from its top, so the chat stays where it is as the line grows
             // (Latest takes him back to the end).
@@ -1043,6 +1049,7 @@ extension FeedView {
         guard !back.finishing else { return }
         let from = chosen
         let ticket = UUID()
+        var arrived = false
         #if os(iOS)
         let remaining = max(0, 1 - backDrag / max(1, chatWidth))
         let motion: Animation? = reduceMotion || wide ? nil : .easeOut(duration: 0.15 + 0.12 * remaining)
@@ -1050,20 +1057,22 @@ extension FeedView {
         let motion: Animation? = nil
         #endif
         let arrive = {
-            guard back.returnID == ticket else { return }
+            guard !arrived, back.returnID == ticket else { return }
+            arrived = true
             var now = Transaction()
             now.disablesAnimations = true
             withTransaction(now) {
                 // A notification may have redirected the desk while updates were held: the pull is over at once.
                 guard chosen == from else { return resetPull() }
-                // The chat stays closed up and unseen until the core has said he is at everyone's (`chosen`
-                // changing ends the pull): shown again in between, it and its chips were seen for a moment
-                // over the page he had gone back to.
+                // The chat stays closed up and unseen until the core's new Home view arrives (`then` resets
+                // the pull in the same frame `chosen` changes, so it never snaps back to the old agent page).
                 model.holdForPull(false)
-                model.look()
+                model.look(room: nil, agent: nil) {
+                    if back.returnID == ticket { resetPull() }
+                }
             }
-            // the core never said so: the pull is over all the same
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { if back.returnID == ticket { resetPull() } }
+            // Safety valve if the core never answers at all.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { if back.returnID == ticket { resetPull() } }
         }
         withAnimation(motion, completionCriteria: .removed) {
             back.beginReturn(ticket, width: chatWidth)
@@ -1264,7 +1273,7 @@ struct ChatRoom: PreferenceKey {
 /// that changed.
 private struct ChatRows: View, Equatable {
     nonisolated static func == (a: ChatRows, b: ChatRows) -> Bool {
-        a.ticker === b.ticker && a.chat == b.chat && a.opened == b.opened && a.showWhole == b.showWhole && a.atTop == b.atTop && a.foot == b.foot && a.edge == b.edge && a.pilot === b.pilot
+        a.ticker === b.ticker && a.chat == b.chat && a.opened == b.opened && a.showWhole == b.showWhole && a.atTop == b.atTop && a.edge == b.edge && a.pilot === b.pilot
     }
     @EnvironmentObject var model: RadioModel
     let ticker: Ticker
@@ -1272,7 +1281,6 @@ private struct ChatRows: View, Equatable {
     let opened: [String: Bool]
     let showWhole: Bool
     let atTop: Bool
-    let foot: CGFloat
     let edge: Bool
     let pilot: ChatPilot
     let openLive: () -> Void
@@ -1284,7 +1292,7 @@ private struct ChatRows: View, Equatable {
     private static let together: UInt64 = 10 * 60 * 1000
 
     var body: some View {
-        ChatList(chat: chat, items: items, atTop: atTop, foot: foot, edge: edge, pilot: pilot, ended: ended, byHand: byHand, seen: seen)
+        ChatList(chat: chat, items: items, atTop: atTop, foot: 0, edge: edge, pilot: pilot, ended: ended, byHand: byHand, seen: seen)
     }
 
     /// A row: its view at the chat's width, with the room above it, and the model its lines read.
@@ -1311,10 +1319,10 @@ private struct ChatRows: View, Equatable {
         rows.reserveCapacity(feed.count + 4)
         // the room above a row: as between the lines of a stack, less above the very first
         func above() -> CGFloat { rows.isEmpty ? 6 : 14 }
-        // an agent's chat opens on its card: who it is, what it does, how it is doing
-        if let only = model.only, let shown = model.card(of: only), !shown.card.name.isEmpty {
-            rows.append(row("card", [AnyHashable(shown.card), AnyHashable(shown.colour), AnyHashable(shown.state)], above: above(), below: 4) {
-                AgentIDCard(card: shown.card, colour: shown.colour, state: AgentIDCard.state(shown.state))
+        // an agent's chat opens on its card: scoped in its own cell so unrelated agent ticks never rebuild all rows
+        if let only = model.only {
+            rows.append(row("card", [AnyHashable(only)], above: above(), below: 4) {
+                ChatHeaderCard(agentId: only)
             })
         }
         for m in feed {
@@ -1348,22 +1356,43 @@ private struct ChatRows: View, Equatable {
         for o in model.view.sending { rows.append(row("s:" + o.id, [AnyHashable(o)], above: above()) { Unsent(o: o) }) }
         // what he said aloud that was not heard, or not sent
         for t in model.view.takes { rows.append(row("t:" + t.id, [AnyHashable(t)], above: above()) { TakeBanner(take: t) }) }
-        // who is at work, where a chat shows who is typing. Its room is kept when nobody is, so the chat above
-        // it never moves as agents start and stop
-        let working = model.view.working
+        // who is at work, scoped in its own cell so frequent `working` updates never rebuild the 100 message rows
         let (ticker, openLive) = (ticker, openLive)
-        rows.append(row("working", [AnyHashable(working)], above: above(), below: 25) {
-            ZStack(alignment: .topLeading) {
-                if !working.isEmpty {
-                    WorkingFoot(workers: working, ticker: ticker)
-                        .contentShape(Rectangle()).onTapGesture(perform: openLive)
-                        .accessibilityAddTraits(.isButton).accessibilityAction { openLive() }
-                        .accessibilityIdentifier("working")
-                }
-            }
-            .frame(height: WorkingFoot.height, alignment: .topLeading)
+        rows.append(row("working", [], above: above(), below: 25) {
+            WorkingRow(ticker: ticker, openLive: openLive)
         })
         return rows
+    }
+}
+
+/// Top card in an agent's own chat: watches only the focused agent's card inside its own cell.
+private struct ChatHeaderCard: View {
+    @EnvironmentObject var model: RadioModel
+    let agentId: String
+    var body: some View {
+        if let shown = model.card(of: agentId), !shown.card.name.isEmpty {
+            AgentIDCard(card: shown.card, colour: shown.colour, state: AgentIDCard.state(shown.state))
+        }
+    }
+}
+
+/// Footer row showing who is at work: watches `model.view.working` inside its own cell so working ticks
+/// never trigger a full `ChatRows.items` rebuild.
+private struct WorkingRow: View {
+    @EnvironmentObject var model: RadioModel
+    let ticker: Ticker
+    let openLive: () -> Void
+    var body: some View {
+        let working = model.view.working
+        ZStack(alignment: .topLeading) {
+            if !working.isEmpty {
+                WorkingFoot(workers: working, ticker: ticker)
+                    .contentShape(Rectangle()).onTapGesture(perform: openLive)
+                    .accessibilityAddTraits(.isButton).accessibilityAction { openLive() }
+                    .accessibilityIdentifier("working")
+            }
+        }
+        .frame(height: WorkingFoot.height, alignment: .topLeading)
     }
 }
 

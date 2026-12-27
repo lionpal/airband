@@ -21,12 +21,18 @@ struct ChatItem {
 /// The way the screen around the chat moves it: to its end, or to one of its lines.
 @MainActor final class ChatPilot {
     fileprivate weak var list: ChatList.Coordinator?
+    fileprivate var pendingFoot: CGFloat = 0
     /// To the end of the chat, which it then keeps to as lines come.
     func toEnd(animated: Bool) { list?.toEnd(animated: animated) }
     /// A line brought into view, at the top of the screen or its middle. The chat no longer keeps to its end.
     func show(_ message: String, top: Bool, animated: Bool) { list?.show("m:" + message, top: top, animated: animated) }
     /// The chat stays where it is as lines come or grow, until he goes back to its end.
     func stay() { list?.follow(false) }
+    /// Update the bottom inset height directly on UIKit without triggering a SwiftUI ChatRows rebuild.
+    func setFoot(_ foot: CGFloat) {
+        pendingFoot = foot
+        list?.setFoot(foot)
+    }
 }
 
 struct ChatList: UIViewRepresentable {
@@ -74,6 +80,7 @@ struct ChatList: UIViewRepresentable {
             rows.dequeueConfiguredReusableCell(using: cell, for: at, item: id)
         }
         coordinator.rows = rows
+        coordinator.foot = pilot.pendingFoot
         rows.delegate = coordinator
         rows.pilot = coordinator
         pilot.list = coordinator
@@ -85,7 +92,10 @@ struct ChatList: UIViewRepresentable {
         (c.ended, c.byHand, c.seen) = (ended, byHand, seen)
         pilot.list = c
         c.atTop = atTop
-        if c.foot != foot {
+        if pilot.pendingFoot > 0 && abs(c.foot - pilot.pendingFoot) > 0.5 {
+            c.foot = pilot.pendingFoot
+            rows.setNeedsLayout()
+        } else if foot > 0 && abs(c.foot - foot) > 0.5 {
             c.foot = foot
             rows.setNeedsLayout()
         }
@@ -242,6 +252,12 @@ struct ChatList: UIViewRepresentable {
         fileprivate func follow(_ on: Bool) {
             following = on
             if let rows { on ? rows.setNeedsLayout() : tell(rows) }
+        }
+
+        fileprivate func setFoot(_ height: CGFloat) {
+            guard abs(foot - height) > 0.5 else { return }
+            foot = height
+            rows?.setNeedsLayout()
         }
 
         fileprivate func toEnd(animated: Bool) {

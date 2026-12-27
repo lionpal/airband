@@ -322,6 +322,15 @@ impl Desk {
         // a message between agents on two computers: in the chat of each agent it is about, and their teams'
         let worker_ids: HashSet<&str> = workers.iter().chain(&archived).chain(&hidden)
             .filter(|a| a.reports_to.is_some()).map(|a| a.id.as_str()).collect();
+        // Pre-index own non-peer answers for the focused agent once, avoiding an O(M^2) scan per peer message.
+        let own_answer_times: Vec<u64> = match agent.as_deref() {
+            Some(a) => all
+                .iter()
+                .filter(|x| x.peer.is_none() && !x.his && !x.fyi && x.agent.as_deref() == Some(a))
+                .map(|x| x.at)
+                .collect(),
+            None => Vec::new(),
+        };
         let shown = |m: &ChatMessage, room: Option<&String>, agent: Option<&String>| match &m.peer {
             Some(p) => {
                 // A tower can supply only its half of the exchange. Either end can still identify a worker,
@@ -331,9 +340,10 @@ impl Desk {
                 // What an agent answered another agent is its own line too, and that line is a note kept out
                 // of its chat unless it was a result for him. Its chat then has the answer as this line, so
                 // both sides of the exchange are in the chat of each agent.
-                let answered_here = |a: &String| p.writer.as_ref() == Some(a) && !all.iter().any(|x| {
-                    x.peer.is_none() && !x.his && !x.fyi && x.agent.as_ref() == Some(a) && x.at.abs_diff(m.at) <= OWN_ANSWER_WITHIN
-                });
+                let answered_here = |a: &String| {
+                    p.writer.as_ref() == Some(a)
+                        && !own_answer_times.iter().any(|&t| t.abs_diff(m.at) <= OWN_ANSWER_WITHIN)
+                };
                 if p.agents.is_empty() {
                     false // the author's own answer is already in its chat
                 } else if let Some(a) = agent {
@@ -410,7 +420,8 @@ impl Desk {
             behind.reverse();
             behind
         };
-        let rooms = rooms(&state, &agents, &all, &unread_from, &unread_in);
+        let line_index = AgentLineIndex::build(&state, &all);
+        let rooms = rooms(&state, &agents, &line_index, &unread_from, &unread_in);
         let listed = listed(&rooms);
         // the list just opened: the order it is shown in now is the one it keeps while it is open
         let keep: Option<Vec<(String, Vec<String>)>> = (state.agents_open && state.listed_as.is_none()).then(|| listed.iter().map(|r| (r.id.clone(), r.members.iter().map(|m| m.id.clone()).collect())).collect());
@@ -438,7 +449,7 @@ impl Desk {
         // Count it with its lead's team even when the lead is idle. In its own chat show just it.
         for report in &mut reported {
             let Some(a) = workers.iter().find(|a| a.id == report.id) else { continue };
-            report.agent_card = card_of(&state, a, &all);
+            report.agent_card = card_of(&state, a, &line_index);
             if report.state != AgentState::Working {
                 continue;
             }
@@ -599,7 +610,52 @@ fn listed(rooms: &[DeskRoom]) -> Vec<DeskRoom> {
     listed
 }
 
-pub(super) fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], unread_from: &HashMap<&str, u32>, unread_in: &HashMap<&str, u32>) -> Vec<DeskRoom> {
+/// Pre-computed per-agent message and station lookups built in one single reverse pass over `all`,
+/// replacing repeated O(M) scans for every agent and worker on every view refresh.
+pub(super) struct AgentLineIndex<'a> {
+    open_question: HashMap<&'a str, &'a ChatMessage>,
+    last_said: HashMap<&'a str, &'a str>,
+    last_asked: HashMap<&'a str, &'a str>,
+    station_of: HashMap<&'a str, (StationId, bool)>,
+    defined_by_name: HashMap<String, &'a super::defined::DefinedAgent>,
+}
+
+impl<'a> AgentLineIndex<'a> {
+    pub(super) fn build(state: &'a State, all: &'a [ChatMessage]) -> Self {
+        let mut open_question = HashMap::new();
+        let mut last_said = HashMap::new();
+        let mut last_asked = HashMap::new();
+        for m in all.iter().rev() {
+            if m.his {
+                for id in &m.to_agents {
+                    last_asked.entry(id.as_str()).or_insert(m.text.as_str());
+                }
+            } else if let Some(id) = m.agent.as_deref() {
+                if m.needs_you {
+                    if !open_question.contains_key(id) && state.is_open(&m.id) {
+                        open_question.insert(id, m);
+                    }
+                } else {
+                    last_said.entry(id).or_insert(m.text.as_str());
+                }
+            }
+        }
+        let mut station_of = HashMap::new();
+        for c in &state.computers {
+            let cid = c.id();
+            for a in &c.agents {
+                station_of.entry(a.id.as_str()).or_insert_with(|| (cid.clone(), c.online));
+            }
+        }
+        let mut defined_by_name = HashMap::with_capacity(state.defined.len());
+        for d in &state.defined {
+            defined_by_name.entry(d.name.to_lowercase()).or_insert(d);
+        }
+        Self { open_question, last_said, last_asked, station_of, defined_by_name }
+    }
+}
+
+pub(super) fn rooms(state: &State, agents: &[&ChatAgent], index: &AgentLineIndex<'_>, unread_from: &HashMap<&str, u32>, unread_in: &HashMap<&str, u32>) -> Vec<DeskRoom> {
     let rank = |s: AgentState| match s {
         AgentState::Idle => 1,
         AgentState::Stalled => 2,
@@ -607,11 +663,13 @@ pub(super) fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], u
         AgentState::Asking => 4,
     };
     let mut rooms: Vec<DeskRoom> = Vec::new();
-    // what an agent is waiting on him for: its newest question still open
-    let asked = |a: &ChatAgent| all.iter().rev().find(|m| m.needs_you && m.agent.as_deref() == Some(a.id.as_str()) && state.is_open(&m.id));
+    let several_computers = state.computers.len() > 1;
     for a in agents {
-        let member = DeskMember { defined_as: a.defined_as.clone(), avatar: a.defined_as.as_ref().and_then(|d| state.avatars.get(&d.to_lowercase()).cloned()), pinned: state.pins.has(&a.id), tasks: a.tasks.clone(), take_over: a.take_over, taking_over: state.take_overs.shown(&a.id), tool_name: crate::services::tool_name(&a.harness).unwrap_or_default(), id: a.id.clone(), callsign: a.callsign.clone(), state: a.state, subagents: a.subagents, doing: a.doing.clone(), held: a.held, can_stop: a.stops == Some(true), gives_back: a.gives_back, renames: a.renames && state.with_agent(&a.id).is_some_and(|c| c.online), archives: state.with_agent(&a.id).is_some_and(|c| c.online), move_to: Vec::new(), cannot_move: String::new(), move_to_computers: Vec::new(), terminal: a.terminal, ends: a.ends, unread: unread_from.get(a.id.as_str()).copied().unwrap_or(0), question: asked(a).map(|m| m.text.clone()).unwrap_or_default(), question_id: asked(a).map(|m| m.id.clone()).unwrap_or_default(), harness: a.harness.clone(), badge: a.badge.clone(), model: a.model.clone().unwrap_or_default(), effort: a.effort.clone().unwrap_or_default(), number: a.number.clone(), station: if state.computers.len() > 1 { state.computers.iter().find(|s| s.agents.iter().any(|x| x.id == a.id)).map(|s| s.id().to_string()) } else { None }, agent_card: DeskAgentCard::default() };
-        let member = DeskMember { agent_card: card_of(state, a, all), ..member };
+        let station_info = index.station_of.get(a.id.as_str());
+        let online = station_info.is_some_and(|(_, on)| *on);
+        let asked = index.open_question.get(a.id.as_str()).copied();
+        let member = DeskMember { defined_as: a.defined_as.clone(), avatar: a.defined_as.as_ref().and_then(|d| state.avatars.get(&d.to_lowercase()).cloned()), pinned: state.pins.has(&a.id), tasks: a.tasks.clone(), take_over: a.take_over, taking_over: state.take_overs.shown(&a.id), tool_name: crate::services::tool_name(&a.harness).unwrap_or_default(), id: a.id.clone(), callsign: a.callsign.clone(), state: a.state, subagents: a.subagents, doing: a.doing.clone(), held: a.held, can_stop: a.stops == Some(true), gives_back: a.gives_back, renames: a.renames && online, archives: online, move_to: Vec::new(), cannot_move: String::new(), move_to_computers: Vec::new(), terminal: a.terminal, ends: a.ends, unread: unread_from.get(a.id.as_str()).copied().unwrap_or(0), question: asked.map(|m| m.text.clone()).unwrap_or_default(), question_id: asked.map(|m| m.id.clone()).unwrap_or_default(), harness: a.harness.clone(), badge: a.badge.clone(), model: a.model.clone().unwrap_or_default(), effort: a.effort.clone().unwrap_or_default(), number: a.number.clone(), station: if several_computers { station_info.map(|(id, _)| id.to_string()) } else { None }, agent_card: DeskAgentCard::default() };
+        let member = DeskMember { agent_card: card_of(state, a, index), ..member };
         // what the team is doing is said in the name of whoever is doing it, without the team's own name
         let doing = a.doing.as_ref().map(|d| match Some(a.number.as_str()).filter(|rest| !rest.is_empty()) {
             Some(who) => format!("{who}: {d}"),
@@ -644,9 +702,9 @@ pub(super) fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], u
     for r in rooms.iter_mut() {
         let id = r.id.clone();
         for m in r.members.iter_mut() {
-            let own = state.with_agent(&m.id).map(|c| c.id().to_string());
+            let own = index.station_of.get(m.id.as_str()).map(|(cid, _)| cid.as_str());
             if own.is_some() {
-                m.move_to_computers = there.iter().filter(|(c, _)| Some(c) != own.as_ref()).map(|(_, shown)| shown.clone()).collect();
+                m.move_to_computers = there.iter().filter(|(c, _)| Some(c.as_str()) != own).map(|(_, shown)| shown.clone()).collect();
             }
             let roaming = roams.contains(m.id.as_str());
             m.move_to = on.iter().filter(|(other, stations)| *other != id && (stations.contains(&m.station) || (roaming && projects.contains(other.as_str())))).map(|(other, _)| other.clone()).collect();
@@ -662,9 +720,9 @@ pub(super) fn rooms(state: &State, agents: &[&ChatAgent], all: &[ChatMessage], u
 }
 
 /// An agent's card, from its row and, when it is defined in memory, what the Agents page last found of it.
-fn card_of(state: &State, a: &ChatAgent, all: &[ChatMessage]) -> DeskAgentCard {
-    let defined = a.defined_as.as_ref().and_then(|d| state.defined.iter().find(|x| x.name.eq_ignore_ascii_case(d)));
-    let computer = state.with_agent(&a.id).map(|c| state.computer_name(&c.id()));
+fn card_of(state: &State, a: &ChatAgent, index: &AgentLineIndex<'_>) -> DeskAgentCard {
+    let defined = a.defined_as.as_ref().and_then(|d| index.defined_by_name.get(&d.to_lowercase()).copied());
+    let computer = index.station_of.get(a.id.as_str()).map(|(cid, _)| state.computer_name(cid));
     super::agent_card::card(super::agent_card::Of {
         callsign: &a.callsign,
         badge: &a.badge,
@@ -678,8 +736,8 @@ fn card_of(state: &State, a: &ChatAgent, all: &[ChatMessage]) -> DeskAgentCard {
         avatar: a.defined_as.as_ref().and_then(|d| state.avatars.get(&d.to_lowercase()).cloned()),
         // what it is doing while it works; the newest thing it said that is not a question to him; what he last asked it
         doing: a.doing.as_deref().filter(|_| a.state == AgentState::Working),
-        said: all.iter().rev().find(|x| !x.his && !x.needs_you && x.agent.as_deref() == Some(a.id.as_str())).map(|x| x.text.as_str()),
-        asked: (a.state == AgentState::Working).then(|| all.iter().rev().find(|x| x.his && x.to_agents.contains(&a.id))).flatten().map(|x| x.text.as_str()),
+        said: index.last_said.get(a.id.as_str()).copied(),
+        asked: (a.state == AgentState::Working).then(|| index.last_asked.get(a.id.as_str()).copied()).flatten(),
     })
 }
 

@@ -678,10 +678,11 @@ impl State {
     fn merge(&self) -> Vec<ChatMessage> {
         let several = self.computers.len() > 1;
         let agents = self.everyone();
-        let apart = |m: &ChatMessage| m.own_session && agents.iter().any(|a| m.agent.as_ref() == Some(&a.id) && !a.held);
+        let by_id: HashMap<&str, &ChatAgent> = agents.iter().map(|a| (a.id.as_str(), *a)).collect();
+        let apart = |m: &ChatMessage| m.own_session && m.agent.as_deref().and_then(|id| by_id.get(id)).is_some_and(|a| !a.held);
         // what each agent is called now, by id, and its badge
-        let called = |id: &String| agents.iter().find(|a| a.id == *id).map(|a| a.callsign.clone());
-        let badge = |id: &String| agents.iter().find(|a| a.id == *id).map(|a| a.badge.clone());
+        let called = |id: &String| by_id.get(id.as_str()).map(|a| a.callsign.clone());
+        let badge = |id: &String| by_id.get(id.as_str()).map(|a| a.badge.clone());
         let mut all: Vec<ChatMessage> = self
             .computers
             .iter()
