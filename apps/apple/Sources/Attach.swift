@@ -1,3 +1,4 @@
+import Photos
 import PhotosUI
 import UniformTypeIdentifiers
 import SwiftUI
@@ -120,21 +121,31 @@ struct FilePicker<Label: View>: View {
 /// runs apart from the app and hands over only what he taps, so nothing is asked of him to see his library;
 /// for the same reason how many columns it has is the system's to say. A tap attaches that one at once, the
 /// way one picked from the whole library is. Its place is the same size from the first frame.
-struct RecentStrip: View {
-    @EnvironmentObject var model: RadioModel
+/// Conforms to `Equatable` and avoids watching `RadioModel` so background feed updates never rebuild or stall
+/// the out-of-process inline picker while it connects.
+struct RecentStrip: View, Equatable {
+    nonisolated static func == (a: RecentStrip, b: RecentStrip) -> Bool { true }
     @State private var picked: [PhotosPickerItem] = []
     let done: () -> Void
 
     var body: some View {
-        PhotosPicker(selection: $picked, maxSelectionCount: Int(Prepare.rules.recentAtOnce), selectionBehavior: .continuous, matching: Prepare.picks) {}
+        PhotosPicker(
+            selection: $picked,
+            maxSelectionCount: Int(Prepare.rules.recentAtOnce),
+            selectionBehavior: .continuous,
+            matching: Prepare.picks,
+            photoLibrary: .shared()
+        ) {}
             .photosPickerStyle(.inline)
             .photosPickerAccessoryVisibility(.hidden, edges: .all)
             .photosPickerDisabledCapabilities([.search, .collectionNavigation, .stagingArea, .selectionActions])
+            .frame(maxWidth: .infinity)
             .frame(height: 92)
             .clipShape(RoundedRectangle(cornerRadius: 16))
+            .transaction { $0.animation = nil }
             .onChange(of: picked) { _, items in
                 guard !items.isEmpty else { return }
-                model.attach(items)
+                RadioModel.shared.attach(items)
                 picked = []
                 done()
             }
@@ -183,13 +194,12 @@ struct PlusButtonLabel: View {
 }
 
 extension Prepare {
-    /// What the system's picker offers: the kinds the core says he can attach.
-    static var picks: PHPickerFilter {
-        .any(of: rules.kinds.map { kind in
-            switch kind {
-            case .photo: .images
-            case .video: .videos
-            }
-        })
-    }
+    /// What the system's picker offers: the kinds the core says he can attach. Cached once so SwiftUI never
+    /// sees a changed filter value and resets an open inline `PhotosPicker`.
+    static let picks: PHPickerFilter = .any(of: rules.kinds.map { kind in
+        switch kind {
+        case .photo: .images
+        case .video: .videos
+        }
+    })
 }
