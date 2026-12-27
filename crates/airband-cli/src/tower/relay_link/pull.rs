@@ -20,7 +20,7 @@ pub(super) enum Turn {
 /// How one pull went.
 pub(super) enum Pull {
     /// A request handed over: its id, whether the relay kept it, and its body or why it could not be read whole.
-    Handed { id: Option<String>, kept: bool, body: Result<Vec<u8>, String> },
+    Handed { id: Option<String>, kept: bool, limit: airband_core::relay::ReplyLimit, body: Result<Vec<u8>, String> },
     /// Nothing waiting.
     Nothing,
     /// The relay no longer knows the channel, or it changed hands.
@@ -252,6 +252,7 @@ impl Serve {
                         id: res.header(REQUEST_HEADER).map(String::from),
                         // the relay says outright when it had been keeping this one; nothing is read from the id
                         kept: res.has_header(KEPT_HEADER),
+                        limit: airband_core::relay::ReplyLimit::from_header(res.header(airband_core::relay::REPLY_LIMIT_HEADER)),
                         body: res.body_mut().read_to_vec().map_err(|e| e.to_string()),
                     },
                     RelaySaid::Nothing => Pull::Nothing,
@@ -268,7 +269,7 @@ impl Serve {
     /// What a pull's outcome means for the loop.
     fn pulled(&self, pull: Pull, relay: &str, at: &mut Loop) {
         match pull {
-            Pull::Handed { id, kept, body } => {
+            Pull::Handed { id, kept, limit, body } => {
                 // the relay has taken this pull, and so heard what it got
                 crate::lock::held(&self.pulling).taken();
                 self.link(Some(Link::Relay));
@@ -281,7 +282,7 @@ impl Serve {
                     // read whole: the next pull says it was got, and it is answered for from here
                     Ok(sealed) => {
                         let handing = crate::lock::held(&self.pulling).handed(&id, kept);
-                        self.answer_apart(id, kept, handing, sealed);
+                        self.answer_apart(id, kept, handing, sealed, limit);
                     }
                     // one cut off on the way is not named as got, so the relay hands it over again
                     Err(e) => log(format!("a request for {} was cut off on the way ({e}); the relay hands it over again", self.tag)),

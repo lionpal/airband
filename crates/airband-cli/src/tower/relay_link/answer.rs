@@ -6,7 +6,7 @@ use super::Serve;
 use super::pull::Answering;
 use super::said::RelaySaid;
 use airband_core::radio::wire::Refusal;
-use airband_core::relay::{Answer, Call, FRESH_MS, Route, fresh};
+use airband_core::relay::{Answer, Call, FRESH_MS, ReplyLimit, Route, fresh};
 use airband_io::http::Ask;
 use axum::body::Body;
 use axum::http::Request;
@@ -56,7 +56,7 @@ impl Serve {
             self.refused(&call, via, Refusal::told(wrong_clock()))
         } else {
             match self.seen(&call, now, via).await {
-                Ok(Seen::First) => self.dispatch(&call, via, true).await,
+                Ok(Seen::First) => self.dispatch(&call, via, true, None).await,
                 Ok(Seen::Again) => return None,
                 Err(refused) => refused,
             }
@@ -66,18 +66,18 @@ impl Serve {
 
     /// Answer a request on a task of its own (`next` is held for 25 s, and other requests must get through
     /// meanwhile). However the task ends, a panic included, its guard tells the pulls it is no longer answered for.
-    pub(super) fn answer_apart(&self, request_id: String, kept: bool, handing: Option<airband_core::relay::Handing>, sealed: Vec<u8>) {
+    pub(super) fn answer_apart(&self, request_id: String, kept: bool, handing: Option<airband_core::relay::Handing>, sealed: Vec<u8>, limit: ReplyLimit) {
         let guard = Answering { pulling: self.pulling.clone(), handing, delivered: false, turns: self.turns.clone() };
         let me = self.clone();
         drop(self.handle.spawn(async move {
             // the whole guard goes with the task, so it ends when the task does
             let mut guard = guard;
-            guard.delivered = me.answer(request_id, kept, sealed).await;
+            guard.delivered = me.answer(request_id, kept, sealed, limit).await;
         }));
     }
 
     /// Whether the relay has the answer (or, for a request that is not answered, that nothing is owed it).
-    async fn answer(self, request_id: String, kept: bool, sealed: Vec<u8>) -> bool {
+    async fn answer(self, request_id: String, kept: bool, sealed: Vec<u8>, limit: ReplyLimit) -> bool {
         let call = match self.keys.open_request(&sealed) {
             Some(Ok(call)) => Some(call),
             // opened with this pairing's key, in a version this tower cannot read: answered so, not dropped
@@ -105,7 +105,7 @@ impl Serve {
             self.refused(&call, Via::Relay, Refusal::told(wrong_clock()))
         } else {
             match self.seen(&call, now, Via::Relay).await {
-                Ok(Seen::First) => self.dispatch(&call, Via::Relay, true).await,
+                Ok(Seen::First) => self.dispatch(&call, Via::Relay, true, Some(limit)).await,
                 // its first copy is being answered; an answer to this one would reach the radio in its place
                 Ok(Seen::Again) => {
                     log(format!("dropped a replayed request on {}'s channel", self.tag));
@@ -114,7 +114,7 @@ impl Serve {
                 Err(refused) => refused,
             }
         };
-        let sealed = self.keys.seal_answer_for_relay(&Answer { id: call.id, status, body });
+        let sealed = self.keys.seal_reply(&Answer { id: call.id, status, body }, limit);
         self.send_back(&request_id, kept, Some(sealed)).await
     }
 
@@ -129,7 +129,7 @@ impl Serve {
         let said: Option<String> = (call.method == airband_core::radio::wire::Method::Post && call.path == <airband_core::radio::wire::at::Utterance as airband_core::radio::wire::Endpoint>::PATH).then(|| serde_json::from_value::<airband_core::radio::Utterance>(call.body.clone()).ok()).flatten().map(|u| u.id.into_string()).filter(|id| !id.is_empty());
         if said.is_some() && now.saturating_sub(call.t) <= airband_core::relay::HELD_FOR_MS {
             log(format!("{} said this while the tower was away", self.tag));
-            return self.dispatch(call, via, false).await;
+            return self.dispatch(call, via, false, None).await;
         }
         // Nobody is waiting on this answer. Something he said that came too late is told to his radio, in its
         // feed, under the id it was said with: he was told it would get here.
@@ -211,7 +211,7 @@ impl Serve {
     /// is the route's to say (`PUT settings` is one), and the router answers one it does not take.
     /// `now`: the request was made just now, so where its radio said it stands is where it stands. One the relay
     /// kept says where the radio stood when he said it, which is not news.
-    pub(super) async fn dispatch(&self, call: &Call, via: Via, now: bool) -> (u16, Value) {
+    pub(super) async fn dispatch(&self, call: &Call, via: Via, now: bool, limit: Option<ReplyLimit>) -> (u16, Value) {
         // opened with a pair's key: the peer routes alone, by which key opened it, and never this router
         if let super::Who::Peer(pair) = &self.who {
             return super::super::peers::inbound::answer(&self.app, pair, call).await;
@@ -219,13 +219,16 @@ impl Serve {
         if !call.path.starts_with(airband_core::radio::PATH) {
             return self.refused(call, via, super::super::Shut::NotARadioRoute.refusal());
         }
-        let Ok(req) = self.opened(call, via, now) else {
+        let Ok(mut req) = self.opened(call, via, now) else {
             return self.refused(call, via, Refusal::BadAsk { reason: "that request cannot be made into one this computer can run".into() });
         };
+        if let Some(limit) = limit {
+            req.extensions_mut().insert(super::super::follow::PageBytes(limit.body_bytes(&call.id)));
+        }
         let Ok(res) = self.router.clone().oneshot(req).await;
         let status = res.status().as_u16();
         // the whole answer: one too big for the relay is told so when it is sealed for the relay
-        // (`seal_answer_for_relay`), and one given straight has no such bound
+        // (`seal_reply`), and one given straight has no such bound
         let Ok(bytes) = axum::body::to_bytes(res.into_body(), usize::MAX).await else {
             return self.refused(call, via, Refusal::NotNow { reason: "airband could not read its own answer.".into() });
         };

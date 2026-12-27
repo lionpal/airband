@@ -147,7 +147,7 @@ async fn pull_for(relay: Arc<Relay>, channel: String, headers: HeaderMap, hold: 
             };
             let due = match ch.next_for(me) {
                 state::Next::LetGo => return StatusCode::NO_CONTENT.into_response(),
-                state::Next::Request(id, sealed) => return ([(REQUEST_HEADER, id)], sealed).into_response(),
+                state::Next::Request(id, sealed) => return ([(REQUEST_HEADER, id), (airband_core::relay::REPLY_LIMIT_HEADER, airband_core::relay::MAX_REPLY.to_string())], sealed).into_response(),
                 state::Next::LookForKept(seen) => Some(seen),
                 state::Next::Wait => None,
             };
@@ -396,6 +396,9 @@ mod tests {
     async fn text_with_id(res: impl std::future::Future<Output = Response>) -> (u16, Option<String>, String) {
         let res = res.await;
         let id = res.headers().get(REQUEST_HEADER).map(|v| v.to_str().unwrap().to_string());
+        if id.is_some() && !res.headers().contains_key(airband_core::relay::KEPT_HEADER) {
+            assert_eq!(res.headers()[airband_core::relay::REPLY_LIMIT_HEADER], "1048576");
+        }
         let (status, body) = text(res).await;
         (status, id, body)
     }

@@ -165,13 +165,13 @@ fn routes(relay: Arc<Relay>) -> Router {
     Router::new()
         .route(Route::Channel.pattern(), put(open).delete(close))
         .route(Route::Pull.pattern(), get(pull))
-        .route(Route::Reply("").pattern(), post(reply))
         .route(Route::Call.pattern(), post(call))
         .route(Route::Queue.pattern(), post(hold))
         .route(Route::Push.pattern(), post(wake_phone))
         .route(airband_core::join::MEETING_ROUTE, put(meetings::open_meeting).post(meetings::speak).get(meetings::listen))
         .route("/healthz", get(|| async { "ok" }))
         .layer(DefaultBodyLimit::max(MAX_MESSAGE))
+        .route(Route::Reply("").pattern(), post(reply).layer(DefaultBodyLimit::max(airband_core::relay::MAX_REPLY)))
         .with_state(relay)
 }
 
@@ -242,6 +242,11 @@ mod tests {
         let web = reqwest::Client::new();
         let opened = web.put(keys.to(&at, Route::Channel)).bearer_auth(&keys.pull_token).header(RADIO_HASH_HEADER, token_hash(&keys.radio_token)).send().await.unwrap();
         assert_eq!(opened.status().as_u16(), 201);
+
+        // Only the reply route takes a full MiB. A reply with no waiting call reaches the handler.
+        let reply = |n| web.post(keys.to(&at, Route::Reply("unclaimed"))).bearer_auth(&keys.pull_token).body(vec![1u8; n]).send();
+        assert_eq!(reply(airband_core::relay::MAX_REPLY).await.unwrap().status().as_u16(), 410);
+        assert_eq!(reply(airband_core::relay::MAX_REPLY + 1).await.unwrap().status().as_u16(), 413);
 
         // a part of a photo he attaches, the largest a part may be: a radio's parts are smaller than a picture's
         let data = airband_core::encode::base64(&vec![0xA5; airband_core::radio::PICTURE_PART]);
