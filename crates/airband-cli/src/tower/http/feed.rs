@@ -6,8 +6,8 @@ const WHOLE_MOST: usize = 3000;
 
 /// Chat mode: the log, each message cut to a line or two, as [`follow::page`] reads it for this radio, in the
 /// version of the protocol it speaks.
-pub(super) async fn feed(State(app): State<Arc<App>>, RadioId(radio): RadioId, Speaking(version): Speaking, Ask(q): Ask<at::Feed>) -> Answer<at::Feed> {
-    Ok(Json(follow::page(&app, &radio, q).await.in_version(version)))
+pub(super) async fn feed(State(app): State<Arc<App>>, RadioId(radio): RadioId, Speaking(version): Speaking, limit: Option<axum::Extension<follow::PageBytes>>, Ask(q): Ask<at::Feed>) -> Answer<at::Feed> {
+    Ok(Json(follow::page(&app, &radio, q, version, limit.map(|axum::Extension(bytes)| bytes)).await))
 }
 
 /// The chat lines that have his words in them, newest first, from everything this computer keeps: agents that have

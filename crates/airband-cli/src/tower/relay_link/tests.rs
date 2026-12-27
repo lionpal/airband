@@ -397,7 +397,7 @@ impl BothWays {
     /// Through the relay: run as one the relay handed over is, just now.
     async fn relayed(&self, method: airband_core::radio::wire::Method, path: &str, body: serde_json::Value) -> (u16, serde_json::Value) {
         let call = self.call(method, path, body);
-        self.serve.dispatch(&call, crate::tower::status::Via::Relay, true).await
+        self.serve.dispatch(&call, crate::tower::status::Via::Relay, true, Some(airband_core::relay::ReplyLimit::from_header(None))).await
     }
 }
 
@@ -525,5 +525,57 @@ async fn a_setting_is_changed_straight_over_his_network_as_through_the_relay_and
     let told = Refusal::told("It was started without Bypass. End it and start it again with Bypass to use it.");
     for (way, (status, body)) in [("straight", both.straight(method, path, set("bypassPermissions", true)).await), ("through the relay", both.relayed(method, path, set("bypassPermissions", true)).await)] {
         assert_eq!((status, serde_json::from_value::<Refusal>(body).unwrap()), (409, told.clone()), "{way}");
+    }
+}
+
+#[tokio::test]
+async fn a_large_feed_fits_each_relays_replies_and_resumes_without_skipping_changes() {
+    use airband_core::radio::wire::{Endpoint, Method, at};
+    use airband_core::relay::{Answer, MAX_MESSAGE, MAX_REPLY, ReplyLimit};
+    use crate::tower::Entry;
+
+    let app = crate::tower::http::tests::app("relay-feed-pages");
+    let both = BothWays::new(&app, &"55".repeat(32), crate::tower::http::router(app.clone()));
+    let path = <at::Feed as Endpoint>::PATH;
+    let (start, end) = {
+        let mut inner = app.change();
+        inner.record(Entry::his("first".into(), &[], "one".into()));
+        let start = inner.rev();
+        for n in 0..16 {
+            inner.record(Entry::his(format!("line-{n}"), &[], "a \n".repeat(20_000)));
+        }
+        (start, inner.rev())
+    };
+    let (_, direct) = both.straight(Method::Get, &format!("{path}?since=0"), serde_json::Value::Null).await;
+    assert_eq!(direct["messages"].as_array().unwrap().len(), 17);
+    assert!(serde_json::to_vec(&direct).unwrap().len() > MAX_REPLY);
+
+    for (header, max) in [(None, MAX_MESSAGE), (Some("1048576"), MAX_REPLY)] {
+        let limit = ReplyLimit::from_header(header);
+        let page = async |since| {
+            let call = both.call(Method::Get, &format!("{path}?since={since}"), serde_json::Value::Null);
+            let (status, body) = both.serve.dispatch(&call, crate::tower::status::Via::Relay, true, Some(limit)).await;
+            let sealed = both.serve.keys.seal_reply(&Answer { id: call.id.clone(), status, body }, limit);
+            assert!(sealed.len() <= max);
+            let reply = both.serve.keys.open_answer(&sealed, &call.id).unwrap();
+            assert_eq!(reply.status, 200);
+            serde_json::from_value::<airband_core::radio::Feed>(reply.body).unwrap()
+        };
+        let newest = page(0u64).await;
+        assert_eq!(newest.messages.last().unwrap().id.as_str(), "line-15");
+        assert_eq!(newest.rev, end);
+        assert!(newest.messages.len() < 16);
+        if max == MAX_REPLY {
+            assert!(serde_json::to_vec(&newest).unwrap().len() > MAX_MESSAGE);
+        }
+        let mut since = start;
+        let mut ids = Vec::new();
+        while since < end {
+            let next = page(since).await;
+            assert!(next.rev > since && next.rev <= end);
+            since = next.rev;
+            ids.extend(next.messages.into_iter().map(|m| m.id.to_string()));
+        }
+        assert_eq!(ids, (0..16).map(|n| format!("line-{n}")).collect::<Vec<_>>());
     }
 }

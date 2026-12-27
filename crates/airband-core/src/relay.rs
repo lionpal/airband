@@ -31,10 +31,29 @@ pub use routes::{Route, SEALED};
 pub const SCHEMA: &str = "airband.relay/1";
 /// A request older or newer than this, by the tower's clock, is refused.
 pub const FRESH_MS: u64 = 120_000;
-/// The largest sealed message a relay passes, either way: a radio's request, a message kept for a tower, and
-/// a tower's answer. The relay refuses anything larger, and a tower never sends a larger answer
-/// ([`Keys::seal_answer_for_relay`]).
+/// The largest sealed request or kept message. Also the answer limit for older relays.
 pub const MAX_MESSAGE: usize = 256 * 1024;
+/// A tower may send a larger answer only when this pull says the relay can take it.
+pub const MAX_REPLY: usize = 1024 * 1024;
+pub const REPLY_LIMIT_HEADER: &str = "x-airband-reply-limit";
+
+#[derive(Clone, Copy, Debug)]
+pub struct ReplyLimit(usize);
+
+impl ReplyLimit {
+    pub fn from_header(value: Option<&str>) -> Self {
+        let offered = value.and_then(|s| s.parse::<usize>().ok()).unwrap_or(MAX_MESSAGE);
+        Self(offered.clamp(MAX_MESSAGE, MAX_REPLY))
+    }
+
+    /// Space for the JSON body of a successful answer, including any escaping in the request id.
+    pub fn body_bytes(self, id: &str) -> usize {
+        let empty = Answer { id: id.into(), status: 200, body: serde_json::Value::Null };
+        let envelope = serde_json::to_vec(&empty).expect("an answer writes").len() - b"null".len();
+        self.0.saturating_sub(envelope + SEALING)
+    }
+}
+
 /// How long the random nonce in front of every sealed message is, in bytes.
 pub const NONCE: usize = 12;
 /// What sealing adds to a message: its nonce and its tag.
@@ -416,8 +435,13 @@ impl Keys {
     /// is not cut short or left for the relay to turn away (the radio would wait and hear nothing); the radio is
     /// answered with the typed too-big refusal, under the same id.
     pub fn seal_answer_for_relay(&self, answer: &Answer) -> Vec<u8> {
+        self.seal_reply(answer, ReplyLimit::from_header(None))
+    }
+
+    /// Apply the limit from the pull that carried this request.
+    pub fn seal_reply(&self, answer: &Answer, limit: ReplyLimit) -> Vec<u8> {
         let plain = serde_json::to_vec(answer).expect("an answer writes");
-        if plain.len() + SEALING <= MAX_MESSAGE {
+        if plain.len() + SEALING <= limit.0 {
             return self.seal(Direction::ToRadio, &plain);
         }
         let no = crate::radio::wire::Refusal::TooBig;
@@ -543,6 +567,14 @@ mod tests {
         let answer = |n: usize| Answer { id: "abc".into(), status: 200, body: serde_json::Value::String("x".repeat(n)) };
         let small = k.seal_answer_for_relay(&answer(1000));
         assert_eq!(k.open_answer(&small, "abc").unwrap().body, answer(1000).body);
+        let offered = ReplyLimit::from_header(Some("1048576"));
+        let fits = offered.body_bytes("abc") - 2; // quotes around the string
+        let full = k.seal_reply(&answer(fits), offered);
+        assert_eq!(full.len(), MAX_REPLY);
+        assert_eq!(k.open_answer(&full, "abc").unwrap().status, 200);
+        assert_eq!(k.open_answer(&k.seal_reply(&answer(fits + 1), offered), "abc").unwrap().status, 413);
+        assert_eq!(ReplyLimit::from_header(Some("9999999")).0, MAX_REPLY);
+        assert_eq!(ReplyLimit::from_header(Some("bad")).0, MAX_MESSAGE);
         let large = k.seal_answer_for_relay(&answer(MAX_MESSAGE));
         assert!(large.len() <= MAX_MESSAGE);
         let told = k.open_answer(&large, "abc").unwrap();
