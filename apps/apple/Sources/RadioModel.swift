@@ -403,6 +403,9 @@ import AppKit
             // Even if the core's `given` cache already matched, deliver the current view so the screen is never
             // left out of sync with the navigation the user just asked for.
             let fresh = change.view != nil ? change : DeskChange(view: core.view())
+            let joinNow = core.joinView()
+            let behindNow = core.listeningBehind()
+            if let v = fresh.view { Self.warmProse(v) }
             let mine = Self.askedCount
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.lookGeneration == gen else {
@@ -411,8 +414,31 @@ import AppKit
                 }
                 self.drawn = max(self.drawn, mine)
                 self.kept = nil
-                self.draw(fresh)
+                self.draw(fresh, joinNow: joinNow, behindNow: behindNow)
                 then?()
+            }
+        }
+    }
+
+    /// Pre-warm Prose caches off the main thread for newly arrived feed lines, expanded full replies, and open
+    /// question context so main-thread rendering never freezes on Markdown parsing.
+    private nonisolated static func warmProse(_ v: DeskView) {
+        for m in v.feed where !m.his { Prose.warm(m.text, plain: true) }
+        for whole in v.whole.values {
+            if case .here(let text) = whole { Prose.warm(text, plain: false) }
+        }
+        if let context = v.context {
+            for b in context { Prose.warm(b.text, plain: false) }
+        }
+    }
+
+    /// Tell the core off the main thread which question context sheet is open (or nil when closed).
+    func openContext(_ message: String?) {
+        let core: Desk = desk
+        Self.deskQueue.async {
+            core.contextOpen(message: message)
+            DispatchQueue.main.async { [weak self] in
+                self?.refresh()
             }
         }
     }
@@ -514,7 +540,7 @@ import AppKit
     /// Askings of the core for the screens, counted; the one last drawn; and one answered while he scrolled, kept
     /// for when he is done.
     private var drawn = 0
-    private var kept: (Int, DeskChange)?
+    private var kept: (Int, DeskChange, JoinView?, UInt32?)?
     /// One asking for what his computers changed is under way, or waits its turn; more changed since it began.
     private var asking = false
     private var waitingTurn = false
@@ -727,6 +753,9 @@ import AppKit
             Self.askedCount += 1
             core.shown()
             let change = core.update()
+            let joinNow = core.joinView()
+            let behindNow = core.listeningBehind()
+            if let v = change.view { Self.warmProse(v) }
             let mine = Self.askedCount
             DispatchQueue.main.async { [weak self] in
                 #if os(iOS)
@@ -740,22 +769,22 @@ import AppKit
                     if change.view != nil, mine > self.drawn {
                         if held {
                             // he began to scroll while it was worked out: kept, and drawn when he is done
-                            self.kept = (mine, change)
+                            self.kept = (mine, change, joinNow, behindNow)
                             self.keptBack = true
                         } else {
                             self.drawn = mine
                             self.kept = nil
-                            self.draw(change)
+                            self.draw(change, joinNow: joinNow, behindNow: behindNow)
                         }
                     } else if change.view == nil, !held {
                         if let older = self.kept, older.0 > self.drawn {
                             // nothing changed since what was kept back while he scrolled: that is the newest there is
                             self.drawn = older.0
                             self.kept = nil
-                            self.draw(older.1)
+                            self.draw(older.1, joinNow: older.2, behindNow: older.3)
                         } else {
                             // the screens are the same; what is beside them (a device being added, the banners) is looked at
-                            self.draw(change)
+                            self.draw(change, joinNow: joinNow, behindNow: behindNow)
                         }
                     }
                 }
@@ -771,7 +800,7 @@ import AppKit
     }
 
     /// Draw what the core said the screens show, when it said they changed, and look at what is beside them.
-    private func draw(_ change: DeskChange) {
+    private func draw(_ change: DeskChange, joinNow: JoinView?, behindNow: UInt32?) {
         if var now = change.view {
             // the list of agents he just opened or closed stays as he put it until the core's answer says the same:
             // an answer worked out a moment before his tap would slide it back and out again
@@ -867,11 +896,9 @@ import AppKit
             #endif
         }
         // a device being added: drawn as the core says it stands; the pairings it brought kept once they are here
-        let joinNow = desk.joinView()
         if joinNow != join { join = joinNow }
         if joinNow?.keep == true { DispatchQueue.main.async { self.keepJoined() } }
         letGoOfSent()
-        let behindNow = desk.listeningBehind()
         if behindNow != behind { behind = behindNow }
         #if DEBUG
         // development only: `-airband.devReadying talking` shows the microphone open while it gets ready

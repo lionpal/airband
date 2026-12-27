@@ -60,8 +60,11 @@ extension RadioModel {
     /// sends, so he can send its agent several in a row, until he taps it off, picks another, looks elsewhere or
     /// its agent ends or is put away.
     func pick(_ message: String?) {
-        desk.pick(message: message)
-        refresh()
+        let core: Desk = desk
+        Self.deskQueue.async {
+            core.pick(message: message)
+            DispatchQueue.main.async { [weak self] in self?.refresh() }
+        }
     }
 
     /// One tap on an answer button: it goes as what the button stood for.
@@ -519,7 +522,8 @@ extension RadioModel {
     /// Set going again everyone who has stopped without finishing: in the team he is looking at, or everywhere.
     func poke() {
         Haptics.tap()
-        desk.poke(room: room)
+        let (core, r): (Desk, String?) = (desk, room)
+        Self.deskQueue.async { core.poke(room: r) }
     }
 
     /// Fetch what the agent actually wrote. The core keeps it, and says while it is on its way and why when it
@@ -527,7 +531,8 @@ extension RadioModel {
     func loadFull(_ m: ChatMessage) {
         // one no model read is shown on one line: all of it, as it was laid out, is fetched too
         guard m.long || m.marks.contains(.unjudged) else { return }
-        desk.openWhole(messageId: m.id)
+        let (core, id): (Desk, String) = (desk, m.id)
+        Self.deskQueue.async { core.openWhole(messageId: id) }
     }
 
     /// Open the whole conversation a message between agents on two of his computers is part of. The core
@@ -540,11 +545,13 @@ extension RadioModel {
 
     /// The same by the conversation's id: asked again after it could not be had.
     func openThread(id: String) {
-        desk.openThread(thread: id)
+        let core: Desk = desk
+        Self.deskQueue.async { core.openThread(thread: id) }
     }
 
     func closeThread() {
-        desk.closeThread()
+        let core: Desk = desk
+        Self.deskQueue.async { core.closeThread() }
     }
 
     /// Read one message aloud, by its id, as a call reads it: who said it, then its line in the chat's words.
@@ -717,13 +724,15 @@ extension RadioModel {
     /// Play a video: the core says where it plays from, the phone or his computer, and how fetching it stands
     /// (`view.videos`); asked again only after a failure.
     func openVideo(_ m: ChatMessage, _ video: ChatVideo) {
-        desk.openVideo(messageId: m.id, video: video)
+        let (core, id): (Desk, String) = (desk, m.id)
+        Self.deskQueue.async { core.openVideo(messageId: id, video: video) }
     }
 
     /// Open a file an agent sent him: the core fetches it from his computer and keeps it, saying how that stands
     /// (`view.files`); asked again only after a failure.
     func openFile(_ m: ChatMessage, _ file: ChatFile) {
-        desk.openFile(messageId: m.id, file: file)
+        let (core, id): (Desk, String) = (desk, m.id)
+        Self.deskQueue.async { core.openFile(messageId: id, file: file) }
     }
 
     /// Fetch a picture, once. The core keeps the file, so after the first time this is immediate and works offline.
@@ -780,7 +789,8 @@ extension RadioModel {
         #endif
         // `message`: he is looking at something of one agent's (a picture, say) and this is about that
         // the message he picked, when he names none: the core's
-        let tap = desk.talk(re: message, room: room, agent: only)
+        let (core, r, a): (Desk, String?, String?) = (desk, room, only)
+        let tap = await Task.detached(priority: .userInitiated) { core.talk(re: message, room: r, agent: a) }.value
         follow(tap, fromCar: fromCar)
         return tap
     }
@@ -837,11 +847,15 @@ extension RadioModel {
 
     @discardableResult func cancelTalk() -> String {
         let heard = hearing
-        desk.cancelTalk()
         voice.closeMic()
         hearing = ""
+        if view.mic != .shut { view.mic = .shut }
         clearGestureHolds()
-        refresh()
+        let core: Desk = desk
+        Self.deskQueue.async {
+            core.cancelTalk()
+            DispatchQueue.main.async { [weak self] in self?.refresh() }
+        }
         return heard
     }
 

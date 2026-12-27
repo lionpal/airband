@@ -33,10 +33,21 @@ struct Prose: View {
         return out
     }
 
+    /// Pre-parse Markdown into the thread-safe cache off the main thread so expanding messages or opening
+    /// context sheets never stalls UI taps while running the Rust parser or `AttributedString(markdown:)`.
+    nonisolated static func warm(_ text: String, plain: Bool) {
+        guard !text.isEmpty else { return }
+        if plain {
+            _ = marked(text)
+        } else {
+            _ = read(text)
+        }
+    }
+
     /// A line's inline marks read, its line breaks kept: inside code too, where Markdown would make each a space
     /// and run a command of several lines into one. A break inside a pair of backticks is carried through as a
     /// line separator, which draws as a new line.
-    static func marked(_ text: String) -> AttributedString {
+    nonisolated static func marked(_ text: String) -> AttributedString {
         let key = text as NSString
         if let hit = inlineMarks.object(forKey: key) { return hit.value }
         var kept = ""
@@ -60,28 +71,28 @@ struct Prose: View {
     }
 
     // Rows and permission cards reuse the parse. Font and colour are applied by each caller.
-    private static let inlineMarks: NSCache<NSString, Marked> = {
+    private nonisolated(unsafe) static let inlineMarks: NSCache<NSString, Marked> = {
         let cache = NSCache<NSString, Marked>()
         cache.countLimit = 256
         cache.totalCostLimit = 512 * 1024
         return cache
     }()
-    private final class Marked {
+    private final class Marked: @unchecked Sendable {
         let value: AttributedString
         init(_ value: AttributedString) { self.value = value }
     }
 
     /// Reading a long message takes a moment and a view is drawn many times: each text is read once.
-    private static let kept: NSCache<NSString, Read> = {
+    private nonisolated(unsafe) static let kept: NSCache<NSString, Read> = {
         let cache = NSCache<NSString, Read>()
         cache.countLimit = 200
         return cache
     }()
-    private final class Read {
+    private final class Read: @unchecked Sendable {
         let blocks: [ProseBlock]
         init(_ blocks: [ProseBlock]) { self.blocks = blocks }
     }
-    private static func read(_ text: String) -> [ProseBlock] {
+    private nonisolated static func read(_ text: String) -> [ProseBlock] {
         if let had = kept.object(forKey: text as NSString) { return had.blocks }
         let blocks = prose(text: text)
         kept.setObject(Read(blocks), forKey: text as NSString)

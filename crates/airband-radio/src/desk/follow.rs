@@ -120,8 +120,9 @@ struct Round {
 /// What came back is taken into the computer, under the lock. Nothing when `epoch` is no longer its
 /// connection.
 fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &Result<crate::radio::Followed, crate::link::LinkError>) -> Option<Round> {
-    // asked of the host before the lock is taken: a host may ask the desk anything while it answers
+    // asked of the host and store before the state lock is taken, avoiding nested locks during feed loads
     let watching = shared.host.watching();
+    let history = got.is_ok().then(|| radio.history());
     let mut state = shared.state.lock().unwrap();
     let open: HashSet<String> = state.computers.iter().flat_map(|s| s.open.iter().cloned()).collect();
     let computer = state.live(station, epoch)?;
@@ -161,7 +162,9 @@ fn take(shared: &Shared, radio: &Radio, station: &StationId, epoch: u64, got: &R
             computer.open = feed.open.iter().cloned().collect();
             computer.quick = feed.quick.clone();
             // the radio keeps the chat itself, each line in its current form
-            computer.messages = radio.history();
+            if let Some(messages) = history {
+                computer.messages = messages;
+            }
             computer.landing.retain(|(o, at)| at.elapsed() < super::LANDING && !computer.messages.iter().any(|m| m.id == o.id));
             computer.settle_rooms();
             // a team or agent he was looking at that has gone is let go

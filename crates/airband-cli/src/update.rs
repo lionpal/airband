@@ -147,7 +147,19 @@ impl Site {
         if res.status().as_u16() != 200 {
             return Err(format!("{url} answered {}", res.status().as_u16()));
         }
-        res.body_mut().read_to_vec().map(Some).map_err(|e| format!("{url} could not be read: {e}"))
+        // Stream via `as_reader` up to 100 MiB (ureq's `read_to_vec` caps at 10 MiB, which release archives can exceed).
+        const MAX_DOWNLOAD: u64 = 100 * 1024 * 1024;
+        use std::io::Read as _;
+        let mut bytes = Vec::new();
+        res.body_mut()
+            .as_reader()
+            .take(MAX_DOWNLOAD + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("{url} could not be read: {e}"))?;
+        if bytes.len() as u64 > MAX_DOWNLOAD {
+            return Err(format!("{url} could not be read: response larger than {MAX_DOWNLOAD} bytes"));
+        }
+        Ok(Some(bytes))
     }
     /// What `latest.json` says.
     pub(crate) fn latest(&self) -> Result<Latest, String> {
