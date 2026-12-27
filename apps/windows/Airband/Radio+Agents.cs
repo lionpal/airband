@@ -69,6 +69,11 @@ sealed partial class Radio
         if (pinned) Desk.Pin(agent); else Desk.Unpin(agent);
         Refresh();
     }
+    public void MovePin(string agent, string to)
+    {
+        Desk.MovePin(agent, to);
+        Refresh();
+    }
     public void Archive(string agent, bool archived) =>
         Tell(archived ? "It was not archived." : "It was not brought back.", () => Desk.ArchiveAgent(agent, archived));
 

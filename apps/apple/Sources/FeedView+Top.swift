@@ -1,5 +1,6 @@
 // The top of the chat: its header, the row of teams, and what shows before there is anything to show.
 import SwiftUI
+import UniformTypeIdentifiers
 
 extension FeedView {
     // MARK: top
@@ -269,20 +270,9 @@ extension FeedView {
                     }
                 }
             } else {
-                // Homepage ("all"): flat dropdown menu to jump to any group or pinned agent, with no horizontal strip.
+                // Homepage ("all"): flat dropdown menu to jump to any group, plus draggable pinned agent faces.
                 Menu {
                     Button { model.look() } label: { Label("All chats", systemImage: "checkmark") }
-                    if !model.view.pinned.isEmpty {
-                        Section("Pinned") {
-                            ForEach(model.view.pinned, id: \.agent) { pin in
-                                Button {
-                                    model.look(agent: pin.agent)
-                                } label: {
-                                    Text(pin.unread > 0 ? "\(pin.callsign) (\(pin.unread))" : pin.callsign)
-                                }
-                            }
-                        }
-                    }
                     if !model.view.rooms.isEmpty {
                         Section("Groups") {
                             ForEach(model.view.rooms, id: \.id) { room in
@@ -309,7 +299,11 @@ extension FeedView {
                 .buttonStyle(.plain)
                 .accessibilityLabel("all agents")
                 .accessibilityAddTraits(.isSelected)
-                Spacer(minLength: 4)
+                if !model.view.pinned.isEmpty {
+                    PinnedBar(pins: model.view.pinned)
+                } else {
+                    Spacer(minLength: 4)
+                }
             }
         }
         .padding(.horizontal, 12)
@@ -400,6 +394,70 @@ extension FeedView {
     }
 }
 
+
+/// Pinned agent avatars on the homepage bar: tap to open, long-press and drag to reorder around each other.
+private struct PinnedBar: View {
+    @EnvironmentObject var model: RadioModel
+    let pins: [DeskPin]
+    @State private var dragging: String?
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(pins, id: \.agent) { pin in
+                    Button {
+                        dragging = nil
+                        model.look(agent: pin.agent)
+                    } label: {
+                        PinnedAgent(pin: pin)
+                            .opacity(dragging == pin.agent ? 0.45 : 1)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(pin.callsign), \(RadioModel.spoken(state: pin.state))\(pin.unread > 0 ? ", \(pin.unread) unread" : "")")
+                    .onDrag {
+                        dragging = pin.agent
+                        Haptics.tap()
+                        return NSItemProvider(object: pin.agent as NSString)
+                    } preview: {
+                        PinnedAgent(pin: pin)
+                            .padding(4)
+                    }
+                    .onDrop(of: [.text], delegate: PinReorderDrop(target: pin.agent, dragging: $dragging) { from, to in
+                        withAnimation(.snappy(duration: 0.2)) {
+                            model.movePin(from, to: to)
+                        }
+                        Haptics.tap()
+                    })
+                }
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+            .animation(.snappy(duration: 0.2), value: pins.map(\.agent))
+        }
+        .scrollClipDisabled(true)
+        .onDisappear { dragging = nil }
+    }
+}
+
+private struct PinReorderDrop: DropDelegate {
+    let target: String
+    @Binding var dragging: String?
+    let move: (String, String) -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let from = dragging, from != target else { return }
+        move(from, target)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dragging = nil
+        return true
+    }
+}
 
 /// The small sign by the logo while some of his computers cannot be reached and another can: a tap says which, and
 /// tries again.

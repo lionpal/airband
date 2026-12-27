@@ -110,3 +110,30 @@ fn an_agents_own_menu_pins_it_and_unpins_one_he_pinned() {
     assert_eq!(items(&desk), [DeskMenuItem::Unarchive, DeskMenuItem::Remove]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn pins_can_be_reordered_and_their_order_is_kept_across_launches() {
+    let dir = temp_dir("pins-reorder");
+    let desk = pinning(&dir);
+    desk.pin("shop two".into());
+    desk.pin("ff one".into());
+    desk.pin("backoffice login fix".into());
+    assert_eq!(pinned(&looked(&desk, None, None)), ["shop two", "ff one", "backoffice login fix"]);
+
+    // Move first to last.
+    desk.move_pin("shop two".into(), "backoffice login fix".into());
+    assert_eq!(pinned(&looked(&desk, None, None)), ["ff one", "backoffice login fix", "shop two"]);
+
+    // Move last back to first.
+    desk.move_pin("shop two".into(), "ff one".into());
+    assert_eq!(pinned(&looked(&desk, None, None)), ["shop two", "ff one", "backoffice login fix"]);
+
+    // Move middle to first and verify persistence.
+    desk.move_pin("ff one".into(), "shop two".into());
+    assert_eq!(pinned(&looked(&desk, None, None)), ["ff one", "shop two", "backoffice login fix"]);
+    drop(desk);
+
+    let again = pinning(&dir);
+    assert_eq!(pinned(&looked(&again, None, None)), ["ff one", "shop two", "backoffice login fix"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

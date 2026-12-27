@@ -60,6 +60,18 @@ impl KeptPins {
         }
         (self.now.agents != before).then(|| self.file.save(&self.now))
     }
+    /// Move a pinned agent to another pinned agent's position, shifting the ones between them.
+    fn move_pin(&mut self, agent: &str, to: &str) -> Option<crate::kept::Save> {
+        self.file.again(&mut self.now);
+        let from_idx = self.now.agents.iter().position(|a| a == agent)?;
+        let to_idx = self.now.agents.iter().position(|a| a == to)?;
+        if from_idx == to_idx {
+            return None;
+        }
+        let moved = self.now.agents.remove(from_idx);
+        self.now.agents.insert(to_idx, moved);
+        Some(self.file.save(&self.now))
+    }
 }
 
 impl State {
@@ -85,6 +97,21 @@ impl Desk {
     /// Unpin an agent, by its id: it leaves the top of the view of everyone. Kept on the device.
     pub fn unpin(&self, agent: String) {
         self.set_pin(&agent, false);
+    }
+    /// Reorder a pinned agent by moving `agent` to the position of `to`. Kept on the device.
+    pub fn move_pin(&self, agent: String, to: String) {
+        let lost = {
+            let mut state = self.shared.state.lock().unwrap();
+            let save = state.pins.move_pin(&agent, &to);
+            if save.is_some() {
+                state.changed();
+            }
+            save
+        };
+        if let Some(lost) = lost.and_then(|s| s.write(self.shared.chooser.kind())) {
+            self.shared.host.note(lost, NoteLevel::Error);
+        }
+        self.shared.host.changed();
     }
 }
 

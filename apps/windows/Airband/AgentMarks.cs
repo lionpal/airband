@@ -181,12 +181,32 @@ static partial class AgentMarks
         state.Margin = new Thickness(-3);
         dot.Children.Add(state);
         face.Children.Add(dot);
-        var button = new Button { Content = face, Padding = new Thickness(2), Background = Palette.Clear, BorderThickness = new Thickness(0) };
+        var button = new Button { Content = face, Padding = new Thickness(2), Background = Palette.Clear, BorderThickness = new Thickness(0), CanDrag = true, AllowDrop = true };
         var said = $"{pin.Callsign}, {AirbandRadioMethods.SpokenState(pin.State)}" + (pin.Unread > 0 ? $", {pin.Unread} unread" : "");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, said);
         ToolTipService.SetToolTip(button, pin.Callsign);
         var agent = pin.Agent;
         button.Click += (_, _) => { radio.Look(radio.Member(agent)?.team.Id, agent); GridShown.On = false; };
+        button.DragStarting += (_, e) =>
+        {
+            e.Data.Properties["airband.pin"] = agent;
+            e.Data.RequestedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Move;
+        };
+        button.DragOver += (_, e) =>
+        {
+            if (e.DataView.Properties.TryGetValue("airband.pin", out var raw) && raw is string from && from != agent)
+            {
+                e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Move;
+                e.DragUIOverride.IsCaptionVisible = false;
+            }
+        };
+        button.Drop += (_, e) =>
+        {
+            if (e.DataView.Properties.TryGetValue("airband.pin", out var raw) && raw is string from && from != agent)
+            {
+                radio.MovePin(from, agent);
+            }
+        };
         return button;
     }
 }

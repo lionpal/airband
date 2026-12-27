@@ -12,6 +12,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,6 +69,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,7 +81,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -358,15 +364,6 @@ private fun Teams(radio: Radio, view: DeskView) {
                         leadingIcon = { Icon(Icons.Filled.Check, null, tint = Palette.ink, modifier = Modifier.size(16.dp)) },
                         onClick = { jumpOpen = false; radio.look() },
                     )
-                    if (view.pinned.isNotEmpty()) {
-                        HorizontalDivider(color = Palette.raised)
-                        view.pinned.forEach { pin ->
-                            DropdownMenuItem(
-                                text = { Text(if (pin.unread > 0u) "${pin.callsign} (${pin.unread})" else pin.callsign, color = Palette.ink) },
-                                onClick = { jumpOpen = false; radio.look(agent = pin.agent) },
-                            )
-                        }
-                    }
                     if (view.rooms.isNotEmpty()) {
                         HorizontalDivider(color = Palette.raised)
                         view.rooms.forEach { room ->
@@ -378,7 +375,77 @@ private fun Teams(radio: Radio, view: DeskView) {
                     }
                 }
             }
-            Spacer(Modifier.weight(1f))
+            if (view.pinned.isNotEmpty()) {
+                PinnedBar(radio, view.pinned, Modifier.weight(1f))
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/// Pinned agent avatars on the homepage bar: tap to open, long-press and drag left/right to reorder.
+@Composable
+private fun PinnedBar(radio: Radio, pins: List<uniffi.airband_radio.DeskPin>, modifier: Modifier = Modifier) {
+    val density = LocalDensity.current
+    val stepPx = with(density) { 42.dp.toPx() }
+    val latestPins by rememberUpdatedState(pins)
+    var dragging by remember { mutableStateOf<String?>(null) }
+    var dragOffset by remember { mutableStateOf(0f) }
+    Row(
+        modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        pins.forEach { pin ->
+            val active = dragging == pin.agent
+            Box(
+                Modifier
+                    .zIndex(if (active) 2f else 0f)
+                    .graphicsLayer {
+                        if (active) {
+                            translationX = dragOffset
+                            scaleX = 1.12f
+                            scaleY = 1.12f
+                            alpha = 0.9f
+                        }
+                    }
+                    .clickable { radio.look(agent = pin.agent) }
+                    .pointerInput(pin.agent) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = {
+                                dragging = pin.agent
+                                dragOffset = 0f
+                            },
+                            onDragEnd = {
+                                dragging = null
+                                dragOffset = 0f
+                            },
+                            onDragCancel = {
+                                dragging = null
+                                dragOffset = 0f
+                            },
+                            onDrag = { change, amount ->
+                                change.consume()
+                                dragOffset += amount.x
+                                val list = latestPins
+                                val idx = list.indexOfFirst { it.agent == pin.agent }
+                                if (idx < 0) return@detectDragGesturesAfterLongPress
+                                if (dragOffset > stepPx * 0.6f && idx + 1 < list.size) {
+                                    radio.desk.movePin(pin.agent, list[idx + 1].agent)
+                                    radio.refresh()
+                                    dragOffset -= stepPx
+                                } else if (dragOffset < -stepPx * 0.6f && idx - 1 >= 0) {
+                                    radio.desk.movePin(pin.agent, list[idx - 1].agent)
+                                    radio.refresh()
+                                    dragOffset += stepPx
+                                }
+                            },
+                        )
+                    },
+            ) {
+                PinnedAgent(pin)
+            }
         }
     }
 }
@@ -387,7 +454,7 @@ private fun Teams(radio: Radio, view: DeskView) {
 /// it, and it fades towards the bottom edge.
 @Composable
 private fun Below(radio: Radio, view: DeskView) {
-    if (view.rooms.size > 1 || view.focus.agent != null || view.focus.room != null) Teams(radio, view)
+    if (view.rooms.size > 1 || view.focus.agent != null || view.focus.room != null || view.pinned.isNotEmpty()) Teams(radio, view)
     // each named agent's picture, and which session each lead runs in, asked of his computers as soon as his agents
     // are known and again as they change: here, on the screen always shown, not only when the agents list is open,
     // so the badges in the chat show their pictures from the start

@@ -159,6 +159,11 @@ extension RadioModel {
     func pin(_ agent: String, _ pinned: Bool) {
         if pinned { desk.pin(agent: agent) } else { desk.unpin(agent: agent) }
     }
+    /// Reorder a pinned agent by moving it to another pinned agent's slot.
+    func movePin(_ agent: String, to target: String) {
+        desk.movePin(agent: agent, to: target)
+        refresh()
+    }
     /// Put an agent away, or bring it back.
     func archive(_ agent: String, _ archived: Bool) {
         tell(archived ? "It was not archived." : "It was not brought back.") { try self.desk.archiveAgent(agent: agent, archived: archived) }
