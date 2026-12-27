@@ -162,7 +162,8 @@ struct ChatList: UIViewRepresentable {
             snapshot.appendSections([0])
             snapshot.appendItems(ids)
             if fresh {
-                // another chat: begun afresh, at its end
+                // another chat: begun afresh, at its end; never carry an in-flight hand scroll across chats
+                handed(false)
                 following = true
                 (gliding, glideNext) = (false, false)
                 source.applySnapshotUsingReloadData(snapshot)

@@ -158,7 +158,13 @@ fun App(radio: Radio) {
                 }
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     Header(radio, view, paired, wide) { settings = true }
-                    if (!paired) Unpaired(radio) else Below(radio, view!!)
+                    when {
+                        view == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = Palette.quiet)
+                        }
+                        !paired -> Unpaired(radio)
+                        else -> Below(radio, view)
+                    }
                 }
             }
             if (paired && !wide) Drawer(radio, view!!) { settings = true }
@@ -182,6 +188,7 @@ private fun Header(radio: Radio, view: DeskView?, paired: Boolean, wide: Boolean
         if (paired && !wide) Box(Modifier.clip(CircleShape).clickable { radio.showAgents(true) }) { RoundIcon(Icons.Filled.Menu, 40.dp, 20.dp, description = "Agents") }
         // the mark and the name open the agents drawer when paired (pairing when not); at home, the mark has a house
         val logoClick: (() -> Unit)? = when {
+            view == null -> null
             !paired -> openSettings
             !wide -> ({ radio.showAgents(true) })
             else -> null

@@ -31,7 +31,7 @@ extension FeedView {
             if model.paired && !wide {
                 Button { model.showAgents(true) } label: { logo }
                     .buttonStyle(.plain).accessibilityLabel("airband")
-            } else if !model.paired {
+            } else if model.loaded && !model.paired {
                 Button { showSetup = true } label: { logo }
                     .buttonStyle(.plain).accessibilityLabel("airband. Pairing.")
             } else {

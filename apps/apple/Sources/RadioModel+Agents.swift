@@ -142,11 +142,14 @@ extension RadioModel {
             agentsAsked = (open, Date())
             view.agentsOpen = open
         }
+        if open {
+            clearGestureHolds()
+        } else {
+            holdForDrawer(false)
+        }
         let core: Desk = desk
-        DispatchQueue.global(qos: .userInitiated).async {
-            Self.deskQueue.sync {
-                core.showAgents(open: open)
-            }
+        Self.deskQueue.async {
+            core.showAgents(open: open)
             DispatchQueue.main.async { [weak self] in
                 self?.refresh()
             }

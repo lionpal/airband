@@ -164,6 +164,9 @@ import AppKit
     var paired: Bool { view.paired }
     var online: Bool { view.online }
     var connecting: Bool { view.connecting }
+    /// False until the core has delivered its first view on launch, so the unpaired "Scan code" screen never
+    /// flashes while saved pairings and chats are still loading.
+    @Published var loaded = false
 
     init() {
         Timings.mark("init")
@@ -374,8 +377,9 @@ import AppKit
     nonisolated func answerNow(station: String, message: String, text: String, tapped: Tapped?) -> AnswerOutcome { desk.answerNow(station: station, messageId: message, text: text, tapped: tapped) }
     nonisolated func answerWhoForNow(station: String, held: String, agent: String) -> AnswerOutcome { desk.answerWhoForNow(station: station, held: held, agent: agent) }
 
-    /// Look at everyone, at one team, or at one agent. Runs `desk.look` off the main thread in strict FIFO order
-    /// with `desk.update()` so switching chats or swiping back never stalls the UI waiting on the core mutex.
+    /// Look at everyone, at one team, or at one agent. Runs `desk.look` and `desk.update` together atomically on
+    /// the serial `deskQueue` so switching chats or swiping back never stalls the main thread, can never be blocked
+    /// by a stuck scroll/pull hold, and never lets an older background poll flash the previous chat back on screen.
     func look(room: String? = nil, agent: String? = nil, then: (() -> Void)? = nil) {
         if let agent, pendingLaunch?.ready == agent { pendingLaunch = nil }
         // picked from the list of agents: the list has done its job and slides away in the frame of his tap,
@@ -384,15 +388,29 @@ import AppKit
             agentsAsked = (false, Date())
             view.agentsOpen = false
         }
-        focusAsked = (room, agent, Date())
-        if let then { onFocusApplied.append(then) }
+        // Navigating to a chat always clears any lingering gesture hold so switching chats can never get stuck.
+        clearGestureHolds()
+        lookGeneration += 1
+        let gen = lookGeneration
         let core: Desk = desk
-        DispatchQueue.global(qos: .userInitiated).async {
-            Self.deskQueue.sync {
-                core.look(room: room, agent: agent)
-            }
+        Self.deskQueue.async {
+            core.look(room: room, agent: agent)
+            Self.askedCount += 1
+            core.shown()
+            let change = core.update()
+            // Even if the core's `given` cache already matched, deliver the current view so the screen is never
+            // left out of sync with the navigation the user just asked for.
+            let fresh = change.view != nil ? change : DeskChange(view: core.view())
+            let mine = Self.askedCount
             DispatchQueue.main.async { [weak self] in
-                self?.refresh()
+                guard let self, self.lookGeneration == gen else {
+                    then?()
+                    return
+                }
+                self.drawn = max(self.drawn, mine)
+                self.kept = nil
+                self.draw(fresh)
+                then?()
             }
         }
     }
@@ -400,10 +418,8 @@ import AppKit
     /// Tell the core off the main thread where he scrolled back to, so scrolling never waits on the core mutex.
     func readingBack(from message: String?) {
         let core: Desk = desk
-        DispatchQueue.global(qos: .userInitiated).async {
-            Self.deskQueue.sync {
-                core.readingBack(from: message)
-            }
+        Self.deskQueue.async {
+            core.readingBack(from: message)
         }
     }
     /// He picked who he talks with while the conversation is on (in the car, from the list under the voice
@@ -502,10 +518,8 @@ import AppKit
     private var again = false
     /// Whether he just opened or closed the list of agents, and when: shown at once, before the core answers.
     var agentsAsked: (open: Bool, at: Date)?
-    /// The focus he just asked for via `look()`, so an older in-flight poll response never flashes the previous chat.
-    private var focusAsked: (room: String?, agent: String?, at: Date)?
-    /// Callbacks waiting for the requested focus change to land in `view`.
-    private var onFocusApplied: [() -> Void] = []
+    /// Incremented on every `look(...)` call so an older in-flight background poll never flashes the previous chat.
+    private var lookGeneration = 0
     /// The asking that waits its turn is for something he did himself.
     private var againHis = false
     private var askedAt = Date.distantPast
@@ -514,6 +528,14 @@ import AppKit
     private var drawerSliding = 0
     private var keyboardRising = 0
     private var holding: Bool { pulled || scrolling || drawerPulled }
+    /// Clear any lingering scroll/pull/drawer gesture holds (used when explicitly navigating or opening the drawer).
+    func clearGestureHolds() {
+        pulled = false
+        scrolling = false
+        drawerPulled = false
+        settling = false
+        keptBack = false
+    }
     /// The list of agents under his finger, pulled open or closed: what changes on his computers waits, as it
     /// does for a pull back, so each step of the finger moves the list and draws nothing again.
     func holdForDrawer(_ on: Bool) {
@@ -647,21 +669,7 @@ import AppKit
     /// How long the chat must be still after a scroll before what was kept back is drawn.
     private static let still: TimeInterval = 0.45
 
-    /// What the screens show now, as the core says: nothing in it when nothing changed since it last said.
-    /// With it, which asking it was: counted where the askings are put in order, so a later number is always
-    /// the newer answer, whichever thread asked. (Counted where the asking was begun, an answer worked out off
-    /// the main thread could be newer than one drawn meanwhile and still have the lower number: it was dropped,
-    /// and the core, having given it, never gave it again.)
-    private nonisolated static func asked(_ desk: Desk) -> (Int, DeskChange) {
-        deskQueue.sync {
-            askedCount += 1
-            // what the screen shows is in front of him: read, before it is drawn
-            desk.shown()
-            // the core says whether anything on the screens changed: only then are they drawn again, and the
-            // chat is not laid out for nothing
-            return (askedCount, desk.update())
-        }
-    }
+    /// Counted on `deskQueue` so a later number is always the newer answer, whichever thread asked.
     private nonisolated(unsafe) static var askedCount = 0
 
     /// What he did himself: asked for now, off the main thread, and drawn when it comes, scrolling or not. His
@@ -694,8 +702,8 @@ import AppKit
         ask(his: false)
     }
 
-    /// One asking of the core, off the main thread; its answer is drawn on the main thread. `his`: for what he
-    /// did himself, drawn even while he scrolls.
+    /// One asking of the core, off the main thread on the serial `deskQueue`; its answer is drawn on the main thread.
+    /// `his`: for what he did himself, drawn even while he scrolls.
     private func ask(his: Bool) {
         #if os(iOS)
         // A desk update can hold the widget folder's lock while it saves. Give it time to release
@@ -705,35 +713,42 @@ import AppKit
         guard task != .invalid else { return }
         #endif
         (asking, askedAt) = (true, Date())
+        let startedGen = lookGeneration
         let core: Desk = self.desk
-        DispatchQueue.global(qos: .userInitiated).async {
-            let (mine, change) = Self.asked(core)
+        Self.deskQueue.async {
+            Self.askedCount += 1
+            core.shown()
+            let change = core.update()
+            let mine = Self.askedCount
             DispatchQueue.main.async { [weak self] in
                 #if os(iOS)
                 application.endBackgroundTask(task)
                 #endif
                 guard let self else { return }
                 self.asking = false
-                let held = self.blocked && !his
-                if change.view != nil, mine > self.drawn {
-                    if held {
-                        // he began to scroll while it was worked out: kept, and drawn when he is done
-                        self.kept = (mine, change)
-                        self.keptBack = true
-                    } else {
-                        self.drawn = mine
-                        self.kept = nil
-                        self.draw(change)
-                    }
-                } else if change.view == nil, !held {
-                    if let older = self.kept, older.0 > self.drawn {
-                        // nothing changed since what was kept back while he scrolled: that is the newest there is
-                        self.drawn = older.0
-                        self.kept = nil
-                        self.draw(older.1)
-                    } else {
-                        // the screens are the same; what is beside them (a device being added, the banners) is looked at
-                        self.draw(change)
+                // Discard poll results that began before a newer user-initiated `look(...)` navigation.
+                if startedGen == self.lookGeneration {
+                    let held = self.blocked && !his
+                    if change.view != nil, mine > self.drawn {
+                        if held {
+                            // he began to scroll while it was worked out: kept, and drawn when he is done
+                            self.kept = (mine, change)
+                            self.keptBack = true
+                        } else {
+                            self.drawn = mine
+                            self.kept = nil
+                            self.draw(change)
+                        }
+                    } else if change.view == nil, !held {
+                        if let older = self.kept, older.0 > self.drawn {
+                            // nothing changed since what was kept back while he scrolled: that is the newest there is
+                            self.drawn = older.0
+                            self.kept = nil
+                            self.draw(older.1)
+                        } else {
+                            // the screens are the same; what is beside them (a device being added, the banners) is looked at
+                            self.draw(change)
+                        }
                     }
                 }
                 if self.againHis {
@@ -750,16 +765,6 @@ import AppKit
     /// Draw what the core said the screens show, when it said they changed, and look at what is beside them.
     private func draw(_ change: DeskChange) {
         if var now = change.view {
-            // An older background poll that finished before our queued `desk.look()` took effect must not flash
-            // the previous chat back on screen.
-            if let wanted = focusAsked {
-                let matched = (now.focus.agent == wanted.agent) && (wanted.agent != nil || now.focus.room == wanted.room)
-                if matched || Date().timeIntervalSince(wanted.at) > 3 {
-                    focusAsked = nil
-                } else {
-                    return
-                }
-            }
             // the list of agents he just opened or closed stays as he put it until the core's answer says the same:
             // an answer worked out a moment before his tap would slide it back and out again
             if let asked = agentsAsked {
@@ -846,24 +851,12 @@ import AppKit
             for room in now.rooms { for m in room.members { teamSeen[m.id] = room.id } }
             // only the screens that read a part of it that changed are told (Screen.swift)
             view.put(now)
-            if focusAsked == nil && !onFocusApplied.isEmpty {
-                let callbacks = onFocusApplied
-                onFocusApplied.removeAll()
-                for cb in callbacks { cb() }
-            }
+            if !loaded { loaded = true }
             #if os(macOS)
             // what the phone is told by its notifications and its icon, a Mac says itself (Mac/Notices.swift)
             syncNotices()
             followOnMac(now)
             #endif
-        } else if let wanted = focusAsked {
-            let matched = (view.focus.agent == wanted.agent) && (wanted.agent != nil || view.focus.room == wanted.room)
-            if matched || Date().timeIntervalSince(wanted.at) > 3 {
-                focusAsked = nil
-                let callbacks = onFocusApplied
-                onFocusApplied.removeAll()
-                for cb in callbacks { cb() }
-            }
         }
         // a device being added: drawn as the core says it stands; the pairings it brought kept once they are here
         let joinNow = desk.joinView()
