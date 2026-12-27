@@ -526,18 +526,37 @@ impl Inner {
         if !s.calling && self.quiet_turn(s, open, now) { AgentState::Stalled } else { self.state_at(s, open, now) }
     }
     /// The agents that have stopped without finishing or asking: the ones a poke is for.
+    /// Excludes archived, hidden, and delegated worker agents that report to another agent.
     pub(in crate::tower) fn stalled(&self) -> Vec<Session> {
         let open = self.open_ids();
         let now = now_ms();
-        self.sessions.iter().filter(|s| !s.interrupting && !s.holder_missing && self.state_at(s, &open, now) == AgentState::Stalled).cloned().collect()
+        self.sessions
+            .iter()
+            .filter(|s| {
+                !s.archived
+                    && !self.is_hidden(Some(&s.agent.id))
+                    && !s.interrupting
+                    && !s.holder_missing
+                    && self.can_ping_user(&s.agent.id)
+                    && self.effective_parent(&s.agent.id).is_none()
+                    && self.state_at(s, &open, now) == AgentState::Stalled
+            })
+            .cloned()
+            .collect()
     }
     /// The agents waiting on him, as the roster says it (`AgentState::Asking`), each by its id with the line it
-    /// asks in: what his phone's icon badge counts. One he put away is left out, as the phone leaves it out.
+    /// asks in: what his phone's icon badge counts. One he put away or delegated to a lead is left out, as the phone leaves it out.
     pub(in crate::tower) fn asking(&self) -> BTreeMap<String, String> {
         let open = self.open_ids();
         self.sessions
             .iter()
-            .filter(|s| !s.archived && !self.is_hidden(Some(&s.agent.id)) && self.state_of(s, &open) == AgentState::Asking)
+            .filter(|s| {
+                !s.archived
+                    && !self.is_hidden(Some(&s.agent.id))
+                    && self.can_ping_user(&s.agent.id)
+                    && self.effective_parent(&s.agent.id).is_none()
+                    && self.state_of(s, &open) == AgentState::Asking
+            })
             .filter_map(|s| self.pending_transfer(&s.agent.id, &open).or_else(|| self.last_said(&s.agent.id)).map(|e| (s.agent.id.clone(), e.id.clone())))
             .collect()
     }

@@ -273,7 +273,7 @@ fn waiting_on_you(state: &State) -> HashMap<String, u32> {
         .computers
         .iter()
         .filter(|s| !s.is_demo() && s.answered_at.is_some())
-        .map(|s| (s.id().to_string(), s.agents.iter().filter(|a| !a.archived && !a.hidden && a.state == AgentState::Asking).count().try_into().unwrap_or(u32::MAX)))
+        .map(|s| (s.id().to_string(), s.agents.iter().filter(|a| !a.archived && !a.hidden && a.reports_to.is_none() && a.state == AgentState::Asking).count().try_into().unwrap_or(u32::MAX)))
         .collect()
 }
 
