@@ -1,7 +1,11 @@
 //! The chat as a radio follows it: a page of it at a time, from the change it last had, held open until there is
 //! something new. Following the whole chat is what has the tower read what agents say ([`App::readers`]).
 use super::*;
-use airband_core::radio::wire;
+use airband_core::radio::{InVersion, wire};
+
+/// The bytes left for a feed in this relay reply. Direct requests have no such limit.
+#[derive(Clone, Copy)]
+pub(super) struct PageBytes(pub usize);
 
 /// One request for the whole chat, for as long as it is open.
 struct Reading(Arc<App>);
@@ -26,7 +30,7 @@ const LINES_FIRST: u32 = 50;
 /// With no `since`, `after=<seq>` gives the lines added after that position, and never a change to an earlier one.
 /// A query with a number that is not one is refused, never read as none. `wait` is held to
 /// [`wire::FeedQuery::WAIT_MOST`].
-pub(super) async fn page(app: &Arc<App>, radio: &str, q: wire::FeedQuery) -> Feed {
+pub(super) async fn page(app: &Arc<App>, radio: &str, q: wire::FeedQuery, version: u32, budget: Option<PageBytes>) -> Feed {
     let until = tokio::time::Instant::now() + q.wait_for();
     // all of it, or one team's (`team`, its id), or one agent's (`agent`, its id)
     let wire::FeedQuery { team, agent, since, after, limit, roster: roster_seen, .. } = q;
@@ -144,7 +148,66 @@ pub(super) async fn page(app: &Arc<App>, radio: &str, q: wire::FeedQuery) -> Fee
                 m
             })
             .collect();
-        return Feed { schema: airband_core::schema::Schema::newest(), rev: upto, messages, roster: roster.entries.clone(), roster_rev: roster.rev, reads: { let r = app.settings.reader(); r.offer(crate::providers::Job::Summary).map(|(_, o)| o.label.clone()).unwrap_or_default() }, direct: crate::lock::held(&app.listening).iter().map(|a| config::direct_url(*a, app.cfg().port)).collect(), seq: inner.seq(), open: open.into_iter().collect(), quick: airband_core::radio::quick_defaults().into_iter().chain(app.cfg().quick.iter().cloned()).collect(), station: config::station(&app.cfg()), model: config::model(), reads_failed: app.settings.failed(), reading: Some(judge::reads_now(&app.settings)), answers: inner.settled_for(radio, since), log: inner.log_id.clone(), engine_on: true, links: crate::tower::peers::links(app) };
+        let feed = Feed { schema: airband_core::schema::Schema::newest(), rev: upto, messages, roster: roster.entries.clone(), roster_rev: roster.rev, reads: { let r = app.settings.reader(); r.offer(crate::providers::Job::Summary).map(|(_, o)| o.label.clone()).unwrap_or_default() }, direct: crate::lock::held(&app.listening).iter().map(|a| config::direct_url(*a, app.cfg().port)).collect(), seq: inner.seq(), open: open.into_iter().collect(), quick: airband_core::radio::quick_defaults().into_iter().chain(app.cfg().quick.iter().cloned()).collect(), station: config::station(&app.cfg()), model: config::model(), reads_failed: app.settings.failed(), reading: Some(judge::reads_now(&app.settings)), answers: inner.settled_for(radio, since), log: inner.log_id.clone(), engine_on: true, links: crate::tower::peers::links(app) };
+        drop(inner);
+        let mut feed = feed.in_version(version);
+        if let Some(bytes) = budget {
+            fit_page(&mut feed, &hits, since, bytes);
+        }
+        return feed;
     }
 }
 
+
+/// A new radio gets the newest lines, just as with a smaller line limit. A returning one gets
+/// changes in order and asks for the rest from the last change this page actually carries.
+fn fit_page(feed: &mut Feed, hits: &[Entry], since: Option<u64>, PageBytes(limit): PageBytes) {
+    fn bytes(value: &impl serde::Serialize) -> usize {
+        serde_json::to_vec(value).expect("a feed writes").len()
+    }
+
+    let mut messages = std::mem::take(&mut feed.messages);
+    let mut left = limit.saturating_sub(bytes(feed));
+    // Task lists can dwarf the roster itself. Keep every agent and its state when space is tight.
+    if left < 16 * 1024 {
+        for agent in &mut feed.roster {
+            agent.tasks.clear();
+            agent.doing = None;
+        }
+        left = limit.saturating_sub(bytes(feed));
+    }
+    let changes = since.is_some_and(|rev| rev != 0);
+    if !changes {
+        messages.reverse();
+    }
+    for mut message in messages {
+        let comma = usize::from(!feed.messages.is_empty());
+        let mut size = bytes(&message) + comma;
+        if size > left && feed.messages.is_empty() {
+            // A single long paste must not block the next page. The full text stays on the tower.
+            let short = airband_core::prose::clip(&message.text, 512);
+            if short != message.text {
+                message.text = short;
+                message.long = true;
+                message.whole = false;
+            }
+            size = bytes(&message);
+        }
+        if size > left {
+            if feed.messages.is_empty() {
+                // Even one line cannot fit. Keep it so the relay reports the size error instead of
+                // advancing past a line the radio never received.
+                feed.messages.push(message);
+            } else if changes {
+                // Use the revision used to sort the hits. A summary may have changed it since.
+                feed.rev = hits[feed.messages.len() - 1].rev;
+            }
+            break;
+        }
+        left -= size;
+        feed.messages.push(message);
+    }
+    if !changes {
+        feed.messages.reverse();
+    }
+}

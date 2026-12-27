@@ -29,6 +29,10 @@ const OPEN_WAIT: Duration = Duration::from_secs(12);
 
 /// The least a service is given to finish all he said, after the end of the sound went.
 const LEAST_FINISH: Duration = Duration::from_secs(5);
+/// The most a service is given to finish after the end of the sound went, so a stalled turn never hangs for a minute.
+const MOST_FINISH: Duration = Duration::from_secs(15);
+/// How long after the last update from the service before giving up waiting for its end-of-turn signal.
+const IDLE_FINISH: Duration = Duration::from_secs(6);
 
 /// The most of the microphone's reads kept unsent while there is no connection: two minutes of them.
 const MOST_UNSENT: usize = 1200;
@@ -521,13 +525,15 @@ impl Stream<'_> {
         // a turn it ended while he was still talking is not the end that is waited for now
         self.ended = false;
         s.send((self.wire.end)(&self.request)).map_err(dropped)?;
-        // The service's own end of its turn is what is waited for, or the line going. A service that says
-        // neither is given at most as long as the sound it was sent, and never less than a few seconds, to
-        // finish all of it.
-        let until = Instant::now() + Duration::from_millis(self.sent * 1000 / (u64::from(self.rate) * 2)).max(LEAST_FINISH);
-        while !self.ended && Instant::now() < until {
+        // The service's own end of its turn is what is waited for, or the line going. Cap both total wait and
+        // idle wait after `end` so a long utterance whose service misses `TurnEnded` never hangs for a minute.
+        let now = Instant::now();
+        let until = now + Duration::from_millis(self.sent * 1000 / (u64::from(self.rate) * 2)).clamp(LEAST_FINISH, MOST_FINISH);
+        let mut quiet = now + IDLE_FINISH;
+        while !self.ended && Instant::now() < until && Instant::now() < quiet {
             if let Some(now) = drain(self.wire, &mut s, &mut self.kept, &mut self.ended, &self.unfinished).map_err(|()| Unheard::Dropped)? {
                 self.tell(&now);
+                quiet = Instant::now() + IDLE_FINISH;
             }
         }
         s.close(None).ok();

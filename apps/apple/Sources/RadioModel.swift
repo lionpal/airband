@@ -243,6 +243,7 @@ import AppKit
             MainActor.assumeIsolated {
                 Timings.mark("foreground")
                 self?.setFront(true)
+                self?.clearGestureHolds()
                 self?.showArrived()
                 // before the screen is drawn: whatever the computers have answered by now is on it from the first frame
                 self?.refresh()
@@ -254,6 +255,7 @@ import AppKit
             MainActor.assumeIsolated {
                 Timings.mark("active")
                 self?.setFront(true)
+                self?.clearGestureHolds()
                 // copied something while away: the paste button shows
                 self?.checkClipboard()
                 // also when it was only covered (Control Center, a call): the desk leaves a computer that answered lately
@@ -501,6 +503,7 @@ import AppKit
     /// finger. A pull lasts a moment; nothing is lost, only shown when it ends.
     private var pulled = false
     private var scrolling = false
+    private var scrollHolds = 0
     /// A scroll has just stopped: what his computers changed waits a moment longer (`still`), counted so a new
     /// scroll starts the wait again. What he does himself is drawn at once all the same.
     private var settling = false
@@ -611,6 +614,13 @@ import AppKit
         scrolling = on
         if on {
             settling = false
+            scrollHolds += 1
+            let mine = scrollHolds
+            // Safety valve: if a scroll-end callback is ever dropped, never leave background updates blocked forever.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
+                guard let self, self.scrolling, self.scrollHolds == mine else { return }
+                self.holdForScroll(false)
+            }
             return
         }
         // It stopped. What was kept back is drawn once the chat has been still for a moment: drawn at once, it
@@ -638,11 +648,9 @@ import AppKit
     }
     #endif
 
+    /// User-initiated and foreground refreshes always run immediately (background ticks use `changedElsewhere`).
     func refresh() {
-        if holding {
-            keptBack = true
-            return
-        }
+        keptBack = false
         updateDesk()
     }
 

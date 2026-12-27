@@ -496,20 +496,27 @@ extension FeedView {
                 .font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.soft)
                 .padding(.horizontal, 10).padding(.vertical, 3).frosted(Capsule())
             }
+            let closing = model.view.mic == .closing
             Text("\u{201C}\(model.hearing)\u{201D}").font(.system(size: 17, weight: .medium)).foregroundStyle(Palette.ink)
                 .lineLimit(2).truncationMode(.head).multilineTextAlignment(.center)
                 .frame(minHeight: 18).padding(.horizontal, 14).padding(.vertical, 4)
                 .frosted(RoundedRectangle(cornerRadius: 16), strength: 0.8).padding(.horizontal, 8).frame(maxWidth: .infinity)
                 .animation(.easeOut(duration: 0.12), value: model.hearing)
-                // his words are still on their way to the listening service: said quietly under them, over what
-                // is below, so nothing moves when it comes and goes
+                // while finalizing after tapping send, or while audio is still catching up to the listening service:
+                // show status quietly underneath so the transcript never looks frozen
                 .overlay(alignment: .bottom) {
-                    if model.behind != nil {
+                    if closing {
+                        HStack(spacing: 5) {
+                            ProgressView().controlSize(.mini).tint(Palette.signal)
+                            Text("Sending\u{2026}").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.signal)
+                        }
+                        .fixedSize().offset(y: 20).transition(.opacity).allowsHitTesting(false)
+                    } else if model.behind != nil {
                         Text("Catching up\u{2026}").font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.quiet)
                             .fixedSize().offset(y: 20).transition(.opacity).allowsHitTesting(false)
                     }
                 }
-                .animation(.easeOut(duration: 0.2), value: model.behind != nil)
+                .animation(.easeOut(duration: 0.2), value: closing || model.behind != nil)
                 // a tap on his words closes the microphone and puts them in the box, to finish by hand
                 .onTapGesture { toKeyboard() }
                 .accessibilityLabel("What you said. \(Words.tap) to edit.").accessibilityAddTraits(.isButton)
@@ -613,14 +620,19 @@ extension FeedView {
                     }
                     // not ready yet: the microphone does not open, and looks it
                     let waiting = waitingForEars
-                    Circle().fill(model.listening ? Palette.signal : waiting ? Palette.raised : Palette.ink).frame(width: 88, height: 88)
-                    // open, it is the send button: nothing goes until he taps it
-                    Image(systemName: model.listening ? "arrow.up" : "mic.fill").font(.system(size: 34, weight: .semibold)).foregroundStyle(waiting ? Palette.soft : Palette.ground)
+                    let closing = model.view.mic == .closing
+                    Circle().fill(model.listening ? Palette.signal : (waiting || closing) ? Palette.raised : Palette.ink).frame(width: 88, height: 88)
+                    // open, it is the send button; closing, show a spinner while transcription finalizes
+                    if closing {
+                        ProgressView().controlSize(.regular).tint(Palette.ink)
+                    } else {
+                        Image(systemName: model.listening ? "arrow.up" : "mic.fill").font(.system(size: 34, weight: .semibold)).foregroundStyle(waiting ? Palette.soft : Palette.ground)
+                    }
                 }
                 .frame(width: 96, height: 112)
             }
             // not ready yet: it shows how far, and opens nothing
-            .buttonStyle(.plain).accessibilityIdentifier("mic").accessibilityLabel(model.listening ? (draft.isBlank ? "Send what you said" : "Send it with what you typed") : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk)).tip(model.listening ? "Send what you said" : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk))
+            .buttonStyle(.plain).accessibilityIdentifier("mic").accessibilityLabel(model.view.mic == .closing ? "Sending" : model.listening ? (draft.isBlank ? "Send what you said" : "Send it with what you typed") : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk)).tip(model.view.mic == .closing ? "Sending" : model.listening ? "Send what you said" : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk))
             // while it is getting ready the core says again each time it has got further: nothing is asked here
             Spacer(minLength: 0)
             // the keyboard; while he talks, what he said so far goes into the box to carry on typing

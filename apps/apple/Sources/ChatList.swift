@@ -133,6 +133,7 @@ struct ChatList: UIViewRepresentable {
         /// The chat keeps to its end: he is there, and has not scrolled away himself.
         private var following = true
         private var hand = false
+        private var decelWatch = 0
         /// A glide of this list's own is under way (to the end, or to a line): it is not cut short by keeping to the end.
         private var gliding = false
         /// The next keeping to the end glides there: a line came in.
@@ -263,6 +264,7 @@ struct ChatList: UIViewRepresentable {
 
         fileprivate func toEnd(animated: Bool) {
             guard let rows else { return }
+            handed(false)
             following = true
             if animated, !UIAccessibility.isReduceMotionEnabled, let last = order.indices.last {
                 gliding = true
@@ -279,6 +281,7 @@ struct ChatList: UIViewRepresentable {
 
         fileprivate func show(_ id: String, top: Bool, animated: Bool) {
             guard let rows, let at = source.indexPath(for: id) else { return }
+            handed(false)
             following = false
             rows.layoutIfNeeded()
             rows.scrollToItem(at: at, at: top ? .top : .centeredVertically, animated: animated && !UIAccessibility.isReduceMotionEnabled)
@@ -301,6 +304,8 @@ struct ChatList: UIViewRepresentable {
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             gliding = false
             handed(true)
+            decelWatch += 1
+            watchDeceleration(decelWatch)
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -311,10 +316,31 @@ struct ChatList: UIViewRepresentable {
         }
 
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate: Bool) {
-            if !willDecelerate { stopped() }
+            if !willDecelerate {
+                stopped()
+            } else {
+                // UIKit can drop `scrollViewDidEndDecelerating` when deceleration is interrupted by a tap or
+                // snapshot update; verify shortly after and clear `hand` if the scroll view is already still.
+                decelWatch += 1
+                let mine = decelWatch
+                watchDeceleration(mine)
+            }
+        }
+
+        private func watchDeceleration(_ token: Int) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self, self.decelWatch == token, self.hand, let rows = self.rows else { return }
+                if !rows.isDragging && !rows.isDecelerating {
+                    self.stopped()
+                } else {
+                    self.watchDeceleration(token)
+                }
+            }
         }
 
         func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { stopped() }
+
+        func scrollViewDidScrollToTop(_ scrollView: UIScrollView) { stopped() }
 
         func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
             gliding = false

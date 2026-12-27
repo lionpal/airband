@@ -743,7 +743,10 @@ service the phone reaches with a key of his own.
 
 Limits, each answered with 429. Per channel in a minute: 4500 calls and 90 messages left in `queue`;
 from one internet address, twice that across all channels. At most 24 calls wait for an answer on a
-channel at once. No message is larger than 256 KB. New channels: 10 a day from one internet address and 300 an
+channel at once. Requests and queued messages are at most 256 KiB. A pull may advertise
+`x-airband-reply-limit` in bytes for its reply, up to 1 MiB. Without it the tower uses 256 KiB.
+A relay feed page fits the reply by sending fewer lines. Direct connections keep the usual line limit.
+New channels: 10 a day from one internet address and 300 an
 hour in all; one refused by either is counted by neither, and an opening that opened nothing is not counted.
 
 ### Meetings

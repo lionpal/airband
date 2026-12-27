@@ -819,6 +819,7 @@ extension RadioModel {
         case .nothing:
             break
         }
+        clearGestureHolds()
         refresh()
     }
 
@@ -839,6 +840,7 @@ extension RadioModel {
         desk.cancelTalk()
         voice.closeMic()
         hearing = ""
+        clearGestureHolds()
         refresh()
         return heard
     }
