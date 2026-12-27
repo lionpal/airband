@@ -70,8 +70,15 @@ struct SwipeBackStage<Chat: View>: View {
         .simultaneousGesture(SpatialTapGesture().onEnded { tap in
             if !detail, height > 0 { source = min(0.93, max(0.07, tap.location.y / height)) }
         }, isEnabled: !detail && enabled && !still)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { below = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+            // Only needed on Home to compute the tap-origin anchor; ignore keyboard height changes on detail pages.
+            if !detail, abs(height - h) > 0.5 { height = h }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { inset in
+            // Only track the home-indicator strip (< 100pt), never the keyboard safe area,
+            // so rising/hiding the keyboard never rebuilds SwipeBackStage or mutates its clipShape.
+            if inset < 100, abs(below - inset) > 0.5 { below = inset }
+        }
         .onChange(of: detail, initial: true) { was, now in
             if now && !was && enabled && !still {
                 withAnimation(.smooth(duration: 0.29)) { entered = true }

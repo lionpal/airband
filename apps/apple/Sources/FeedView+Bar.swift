@@ -63,13 +63,13 @@ extension FeedView {
             // the commands and skills of the agent his words go to, while the box holds "/" and the start of a name
             // several agents' at once: each command once per team, with the pile of its agents, and which runs it
             if listsShown, model.view.commands != nil, model.view.changes >= 0, let rows = model.desk.commandRows() {
-                CommandPileList(rows: rows, title: model.view.commands?.title ?? "", most: chatRoom - 96) { text in
+                CommandPileList(rows: rows, title: model.view.commands?.title ?? "", most: scroll.room - 96) { text in
                     draft = text
                     typing = true
                 }
             } else if listsShown, let list = model.view.commands {
                 // as tall as the chat's room above the box allows, less the box itself and a little of the chat
-                CommandList(list: list, most: chatRoom - 96) { picked in
+                CommandList(list: list, most: scroll.room - 96) { picked in
                     // one of another agent's: his words go to that agent now
                     if let a = picked.agent, a.id != aimedAgent { model.look(room: a.room, agent: a.id) }
                     draft = picked.insert
@@ -79,7 +79,7 @@ extension FeedView {
             // the agents he can send to, while the word he types starts with "@": a pick puts its tag in the box,
             // and he stays where he is; the tag sends his words to it
             if listsShown, let list = model.view.mentions {
-                MentionList(list: list, most: chatRoom - 96) { picked in
+                MentionList(list: list, most: scroll.room - 96) { picked in
                     draft = picked.insert
                     typing = true
                 }
@@ -230,10 +230,15 @@ extension FeedView {
         }
     }
 
-    /// Open the text box and focus it only once the `TextField` is mounted in the hierarchy, so UIKit's
-    /// keyboard host never desyncs from SwiftUI's `@FocusState` and leaves a blank keyboard gap.
+    /// Open the text box and focus it. On iOS, `ComposerField` focuses directly when mounted in its window
+    /// and we pause background feed redraws before mutating composer state so the keyboard never stalls.
     func openKeyboard() {
         showQuick = false
+        if !keyboardVisible { model.holdWhileKeyboardRises() }
+        #if os(iOS)
+        typingOpen = true
+        typing = true
+        #else
         if typingOpen {
             DispatchQueue.main.async {
                 guard typingOpen else { return }
@@ -243,6 +248,7 @@ extension FeedView {
             wantTypingFocus = true
             typingOpen = true
         }
+        #endif
     }
 
     /// His words from the microphone, into the box he types in, with the keyboard up.
@@ -272,7 +278,9 @@ extension FeedView {
         Haptics.tap()
         let sent = draft
         draft = ""
+        #if !os(iOS)
         boxMade += 1
+        #endif
         model.send(sent) { back in
             // put back in front of anything he has typed since
             draft = draft.isBlank ? back : back + " " + draft
@@ -327,8 +335,10 @@ extension FeedView {
             // of anything he has typed since
             let sent = draft
             draft = ""
+            #if !os(iOS)
             boxMade += 1
             DispatchQueue.main.async { typing = true }
+            #endif
             boxSend = .going
             model.send(sent) { back in
                 draft = draft.isBlank ? back : back + " " + draft
@@ -347,9 +357,13 @@ extension FeedView {
                     .frame(width: 54, height: 54).background(showQuick ? Palette.ink : Palette.field, in: Circle())
             }
             .buttonStyle(.plain).accessibilityLabel("Attach").tip("Attach")
+            #if os(iOS)
+            ComposerField(text: $draft, placeholder: placeholder, focused: $typing)
+                .frame(maxWidth: .infinity)
+                .frosted(RoundedRectangle(cornerRadius: 27), strength: 0.8)
+            #else
             TextField("", text: $draft, prompt: Text(placeholder).foregroundColor(Palette.quiet), axis: .vertical)
                 .lineLimit(1...4).focused($typing).font(.system(size: 17)).id(boxMade)
-                #if os(macOS)
                 // on a Mac, Return sends as in any chat; with Option or Shift it is a new line, as the field makes it
                 // Escape closes the list of commands or agents open over the box; he keeps what he typed
                 .onKeyPress(.escape) {
@@ -365,10 +379,10 @@ extension FeedView {
                     sendFromBox()
                     return .handled
                 }
-                #endif
                 // room above and below, so lines never touch the box's edge; one line is as tall as the buttons
                 .padding(.horizontal, 14).padding(.vertical, 14).frame(minHeight: 54)
                 .frosted(RoundedRectangle(cornerRadius: 27), strength: 0.8)
+            #endif
             // what he pasted is something to send with nothing typed
             let empty = draft.isBlank && model.view.composer.pasted == nil
             // what he just sent shows on the button until it has gone; anything typed meanwhile is sent as usual
@@ -428,6 +442,7 @@ extension FeedView {
             }
         }
         .padding(.horizontal, 8)
+        #if !os(iOS)
         .onAppear {
             guard wantTypingFocus else { return }
             wantTypingFocus = false
@@ -436,6 +451,7 @@ extension FeedView {
                 typing = true
             }
         }
+        #endif
     }
 
     /// What lies between the panel and the round buttons under it, taken back so it rests on them: the bar's
@@ -660,7 +676,7 @@ extension FeedView {
     /// What the + opens above the buttons: recent pictures, the way to attach, and the commands. A swipe down on it closes it; it follows his finger down until he lets go.
     private var quickGrid: some View {
         VStack(spacing: 8) {
-            RecentStrip { withAnimation(.snappy(duration: 0.2)) { showQuick = false } }
+            RecentStrip { withAnimation(.snappy(duration: 0.2)) { showQuick = false } }.equatable()
             AttachTiles { withAnimation(.snappy(duration: 0.2)) { showQuick = false } }
             // the quick messages ("Ship it", "Status?") are left out for now: he asked
             // what is in the box would be lost to a "/": the way in is there while the box is empty or names one

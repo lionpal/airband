@@ -99,7 +99,7 @@ struct FilePicker<Label: View>: View {
     }
 
     /// What is showing at the front of the window he is using, to open the picker over.
-    static func top() -> UIViewController? {
+    private static func top() -> UIViewController? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let windows = scenes.filter { $0.activationState == .foregroundActive }.flatMap(\.windows) + scenes.flatMap(\.windows)
         guard var top = (windows.first(where: \.isKeyWindow) ?? windows.first)?.rootViewController else { return nil }
@@ -116,192 +116,13 @@ struct FilePicker<Label: View>: View {
 }
 #endif
 
-#if os(iOS)
-/// In-process recent-photos store backed by `PHCachingImageManager` and `PHPhotoLibraryChangeObserver`.
-/// Replaces Apple's out-of-process `PhotosPicker(.inline)` on iOS, which cold-starts an ExtensionKit XPC view on
-/// every `+` tap and frequently hangs indefinitely on "Loading...". Pre-warms thumbnails in memory while authorized
-/// so opening `+` shows recent screenshots and photos on the first frame.
-@MainActor final class RecentPhotos: NSObject, ObservableObject, PHPhotoLibraryChangeObserver {
-    static let shared = RecentPhotos()
-    private static let maxCount = 24
-    private static let thumbPixels = CGSize(width: 184, height: 184)
-
-    @Published private(set) var status: PHAuthorizationStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-    @Published private(set) var assets: [PHAsset] = []
-    @Published private(set) var thumbs: [String: UIImage] = [:]
-
-    private let manager = PHCachingImageManager()
-    private var fetchResult: PHFetchResult<PHAsset>?
-    private var observing = false
-    private var loading = false
-
-    private override init() { super.init() }
-
-    /// Start observing and pre-warming thumbnails once the user has granted Full or Limited photo access.
-    func warm() {
-        let now = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        if status != now { status = now }
-        guard now == .authorized || now == .limited else { return }
-        if !observing {
-            PHPhotoLibrary.shared().register(self)
-            observing = true
-        }
-        if assets.isEmpty && !loading { reload() }
-    }
-
-    func requestAccess() {
-        PHPhotoLibrary.requestAuthorization(for: .readWrite) { [weak self] newStatus in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.status = newStatus
-                if newStatus == .authorized || newStatus == .limited {
-                    self.warm()
-                    self.reload()
-                }
-            }
-        }
-    }
-
-    func reload() {
-        guard !loading else { return }
-        loading = true
-        let allowVideo = Prepare.rules.kinds.contains(.video)
-        let allowPhoto = Prepare.rules.kinds.contains(.photo)
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let opts = PHFetchOptions()
-            opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-            opts.fetchLimit = Self.maxCount
-            if allowPhoto && allowVideo {
-                opts.predicate = NSPredicate(format: "mediaType == %d OR mediaType == %d", PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue)
-            } else if allowPhoto {
-                opts.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
-            } else if allowVideo {
-                opts.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.video.rawValue)
-            }
-            let result = PHAsset.fetchAssets(with: opts)
-            var list: [PHAsset] = []
-            list.reserveCapacity(result.count)
-            result.enumerateObjects { asset, _, _ in list.append(asset) }
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.loading = false
-                self.fetchResult = result
-                self.assets = list
-                let keep = Set(list.map(\.localIdentifier))
-                self.thumbs = self.thumbs.filter { keep.contains($0.key) }
-                let req = PHImageRequestOptions()
-                req.deliveryMode = .opportunistic
-                req.resizeMode = .fast
-                req.isNetworkAccessAllowed = true
-                self.manager.stopCachingImagesForAllAssets()
-                self.manager.startCachingImages(for: list, targetSize: Self.thumbPixels, contentMode: .aspectFill, options: req)
-                for asset in list {
-                    let id = asset.localIdentifier
-                    self.manager.requestImage(for: asset, targetSize: Self.thumbPixels, contentMode: .aspectFill, options: req) { [weak self] image, _ in
-                        guard let image else { return }
-                        DispatchQueue.main.async {
-                            guard let self, self.assets.contains(where: { $0.localIdentifier == id }) else { return }
-                            self.thumbs[id] = image
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    nonisolated func photoLibraryDidChange(_ changeInstance: PHChange) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            if let existing = self.fetchResult, changeInstance.changeDetails(for: existing) == nil { return }
-            self.reload()
-        }
-    }
-}
-
-/// Recent photos & videos across the top of the + panel on iOS, rendered directly from in-process PhotoKit
-/// thumbnails so opening + is instant and never hangs on an out-of-process picker.
-struct RecentStrip: View {
-    @ObservedObject private var recent = RecentPhotos.shared
-    let done: () -> Void
-
-    var body: some View {
-        Group {
-            switch recent.status {
-            case .authorized, .limited:
-                if !recent.assets.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(spacing: 6) {
-                            ForEach(recent.assets, id: \.localIdentifier) { asset in
-                                Button {
-                                    RadioModel.shared.attach(asset: asset)
-                                    done()
-                                } label: {
-                                    ZStack(alignment: .bottomTrailing) {
-                                        if let img = recent.thumbs[asset.localIdentifier] {
-                                            Image(uiImage: img).resizable().aspectRatio(contentMode: .fill)
-                                        } else {
-                                            Palette.raised
-                                        }
-                                        if asset.mediaType == .video {
-                                            Text(Duration.seconds(asset.duration).formatted(.time(pattern: .minuteSecond)))
-                                                .font(.system(size: 10, weight: .semibold))
-                                                .foregroundStyle(.white)
-                                                .padding(.horizontal, 5).padding(.vertical, 2)
-                                                .background(.black.opacity(0.6), in: Capsule())
-                                                .padding(4)
-                                        }
-                                    }
-                                    .frame(width: 84, height: 84)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(asset.mediaType == .video ? "Recent video" : "Recent photo")
-                            }
-                            if recent.status == .limited {
-                                Button {
-                                    if let top = FilesPicker.top() {
-                                        PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: top)
-                                    }
-                                } label: {
-                                    VStack(spacing: 4) {
-                                        Image(systemName: "plus").font(.system(size: 18, weight: .semibold))
-                                        Text("More").font(.system(size: 11, weight: .medium))
-                                    }
-                                    .foregroundStyle(Palette.soft)
-                                    .frame(width: 68, height: 84)
-                                    .background(Palette.raised, in: RoundedRectangle(cornerRadius: 12))
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Select more photos")
-                            }
-                        }
-                        .padding(.horizontal, 2)
-                    }
-                    .frame(height: 88)
-                }
-            case .notDetermined:
-                Button { recent.requestAccess() } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "photo.stack").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.soft)
-                        Text("Show recent photos").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.ink)
-                        Spacer(minLength: 0)
-                        Text("Allow").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.signal)
-                    }
-                    .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 48)
-                    .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
-                    .contentShape(RoundedRectangle(cornerRadius: 16))
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("allow-recent-photos")
-            default:
-                EmptyView()
-            }
-        }
-        .onAppear { recent.warm() }
-    }
-}
-#else
-/// His photos, newest first, as a grid across the top of the + panel on macOS (no sandbox entitlement needed).
+/// His photos, newest first, as a grid across the top of the + panel that fills its place and scrolls: the
+/// system's own picker, embedded, which draws its square cells, the mark on one picked and a video's length. It
+/// runs apart from the app and hands over only what he taps, so nothing is asked of him to see his library;
+/// for the same reason how many columns it has is the system's to say. A tap attaches that one at once, the
+/// way one picked from the whole library is. Its place is the same size from the first frame.
+/// Conforms to `Equatable` and avoids watching `RadioModel` so background feed updates never rebuild or stall
+/// the out-of-process inline picker while it connects.
 struct RecentStrip: View, Equatable {
     nonisolated static func == (a: RecentStrip, b: RecentStrip) -> Bool { true }
     @State private var picked: [PhotosPickerItem] = []
@@ -330,7 +151,6 @@ struct RecentStrip: View, Equatable {
             }
     }
 }
-#endif
 
 /// Opens the photo picker from whatever it is given to look like, and adds what he picks to what he is
 /// about to say. `done` runs once something has been added.
