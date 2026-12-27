@@ -194,8 +194,8 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
 .recent { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; height: 70px; border-radius: 13px; overflow: hidden; }
 .recent svg { display: block; width: 100%; height: 100%; }
 .qm.on { background: var(--ink); color: var(--ground); transform: scale(1.03); }
-.feed, .ab-chips { transition: opacity 0.2s; }
-.picking .feed, .picking .ab-chips { opacity: 0.22; }
+.feed, .ab-pins { transition: opacity 0.2s; }
+.picking .feed, .picking .ab-pins { opacity: 0.22; }
 .tap { position: absolute; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(244, 244, 240, 0.35); opacity: 0; pointer-events: none; z-index: 5; }
 .tap.go { animation: tap 0.55s ease-out; }
 @keyframes tap { from { transform: scale(0.3); opacity: 0.9; } to { transform: scale(1.5); opacity: 0; } }
@@ -615,7 +615,7 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     <div class="phonewrap" id="pw">
     <div class="phone ab-phone" id="phone">
       <div data-ab-top data-poke-id="poke" data-poke-pile-id="pokepile"></div>
-      <div class="ab-chips grid" id="chips"></div>
+      <div class="ab-pins" id="pins" aria-label="Pinned agents"></div>
       <div class="feed"><div class="list" id="feed"></div></div>
       <div class="ab-work none" id="foot" aria-hidden="true"></div>
       <div class="ab-wash" aria-hidden="true"></div>
@@ -1153,7 +1153,8 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
   // ---- the phone: a feed (using shared AirbandPhone component) ----
   const TEAM = P.TEAM;
   const badge = (name) => P.badgeFromName(name);
-  const chips = $("chips"), feed = $("feed"), foot = $("foot");
+  const initials = (name) => { const [team, next] = name.split(" "); return team[0].toUpperCase() + (next || "")[0].toUpperCase(); };
+  const pins = $("pins"), feed = $("feed"), foot = $("foot");
   const working = () => agents.filter((a) => a.state === "working");
   const says = (busy) => {
     const subs = busy.reduce((n, a) => n + (a.subs || 0), 0), plus = subs ? "+" + subs : "";
@@ -1170,19 +1171,36 @@ small .on { display: inline-flex; color: var(--quiet); opacity: 0.85; }
     const badgesHtml = busy.slice(0, 5).map((a) => badge(a.name)).join("") + (busy.length > 5 ? '<i class="ab-bd more">+' + (busy.length - 5) + "</i>" : "");
     foot.innerHTML = P.workingFoot(badgesHtml, says(busy));
   }
+  function drawPins() {
+    const active = agents.filter((a) => a.state !== "empty");
+    const activeIds = new Set(active.map((a) => a.id));
+    pins.querySelectorAll(".ab-pin[data-agent]").forEach((el) => {
+      if (!activeIds.has(el.dataset.agent)) el.remove();
+    });
+    active.forEach((a) => {
+      let el = pins.querySelector('.ab-pin[data-agent="' + a.id + '"]');
+      const state = a.card || a.state === "waiting" ? "ask" : a.state === "stalled" ? "idle" : "live";
+      if (!el) {
+        const wrap = document.createElement("div");
+        wrap.innerHTML = P.pinnedBadge(initials(a.name), a.room, {
+          agent: a.id,
+          state,
+          title: a.short,
+          cls: pins.children.length && !still ? "in" : "",
+        });
+        el = wrap.firstElementChild;
+        pins.appendChild(el);
+        if (el.classList.contains("in")) requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove("in")));
+      } else {
+        el.classList.toggle("ask", state === "ask");
+        el.classList.toggle("idle", state === "idle");
+        el.classList.toggle("live", state === "live");
+      }
+    });
+  }
   function counts() {
     drawFoot();
-    const rooms = [...new Set(agents.filter((a) => a.state !== "empty").map((a) => a.room))].sort();
-    if (chips.dataset.rooms !== rooms.join()) {
-      chips.dataset.rooms = rooms.join();
-      chips.innerHTML = '<div class="ab-chip all on">all</div>' + rooms.map((r) => '<div class="ab-chip" data-room="' + r + '" style="--team:' + (TEAM[r] || "") + '"><i class="ab-dot"></i><b>' + r + "</b></div>").join("");
-    }
-    chips.querySelectorAll(".ab-chip[data-room]").forEach((c) => {
-      const team = agents.filter((a) => a.room === c.dataset.room);
-      const ask = team.some((a) => a.card), stopped = team.some((a) => a.state === "stalled");
-      c.classList.toggle("ask", ask);
-      c.classList.toggle("busy", !ask && !stopped && team.some((a) => a.state === "working"));
-    });
+    drawPins();
     drawPoke();
   }
   function drawPoke() {

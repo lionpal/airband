@@ -31,6 +31,8 @@
   const ICONS = {
     brand: brandIcon,
     menu: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
+    search: (size = 12) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/></svg>`,
+    ellipsis: (size = 13) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/></svg>`,
     plus: (size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>`,
     close: (size = 18, cls = "") => `<svg${cls ? ` class="${cls}"` : ""} width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>`,
     speakerOn: '<svg width="25" height="25" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 9.5h3.2L12 5.6v12.8l-4.8-3.9H4z"/><path d="M15.2 9.2a4 4 0 0 1 0 5.6M17.7 6.8a7.4 7.4 0 0 1 0 10.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
@@ -60,8 +62,26 @@
     return badge(letters, team);
   }
 
-  function pinnedBadge(letters, teamOrColor, small = false) {
-    return `<span class="ab-pin${small ? " sm" : ""}" style="--c:${teamColor(teamOrColor)}">${letters}<i></i></span>`;
+  function pinnedBadge(letters, teamOrColor, opts = false) {
+    const cfg = typeof opts === "boolean" ? { small: opts } : (opts || {});
+    const cls = ["ab-pin"];
+    if (cfg.small) cls.push("sm");
+    if (cfg.state) cls.push(cfg.state);
+    if (cfg.cls) cls.push(cfg.cls);
+    const idAttr = cfg.id ? ` id="${cfg.id}"` : "";
+    const dataAttr = cfg.agent ? ` data-agent="${cfg.agent}"` : "";
+    const titleAttr = cfg.title ? ` title="${cfg.title}"` : "";
+    return `<span class="${cls.join(" ")}"${idAttr}${dataAttr}${titleAttr} style="--c:${teamColor(teamOrColor)}">${letters}<i></i></span>`;
+  }
+
+  function agentHeader(opts = {}) {
+    const color = teamColor(opts.team);
+    const pin = pinnedBadge(opts.letters || "", opts.team, { state: opts.state || "live" });
+    const model = opts.model ? `<em>· ${opts.model}</em>` : "";
+    const menuId = opts.menuId ? ` id="${opts.menuId}"` : "";
+    return `<span class="ab-back">${ICONS.chevronBack}</span>`
+      + `<div class="ab-agent-id">${pin}<div class="ab-agent-meta"><b>${opts.name || ""}</b><span><i class="tdot" style="--c:${color}"></i>${opts.team || ""}${model}</span></div></div>`
+      + `<div class="ab-head-tools"><span class="ab-icon-btn">${ICONS.plus(12)}</span><span class="ab-icon-btn"${menuId}>${ICONS.ellipsis(13)}</span></div>`;
   }
 
   const eq = () => '<span class="ab-eq"><i></i><i></i><i></i><i></i></span>';
@@ -73,7 +93,7 @@
     const pokeId = opts.pokeId ? ` id="${opts.pokeId}"` : "";
     const pile = opts.pokePileId ? `<span class="pile" id="${opts.pokePileId}"></span>` : "";
     return `<div class="ab-top">`
-      + `<div class="ab-top-left"><div class="ab-menu-btn">${ICONS.menu}</div><div class="ab-brand">${brandIcon(21)}airband</div></div>`
+      + `<div class="ab-top-left"><div class="ab-menu-btn">${ICONS.menu}</div><div class="ab-brand">${brandIcon(20)}airband</div><div class="ab-search-btn">${ICONS.search(12)}</div></div>`
       + `<div class="ab-tools"><div class="ab-poke"${pokeId}>${pile}Poke</div></div>`
       + `</div>`;
   }
@@ -146,6 +166,7 @@
     badge,
     badgeFromName,
     pinnedBadge,
+    agentHeader,
     eq,
     readReceipt,
     expandButton,

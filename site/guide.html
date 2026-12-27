@@ -155,15 +155,20 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 
 /* mini phone inside each gesture card */
 .ph { position: relative; height: 274px; border: 1px solid #2E3234; border-radius: 22px; background: var(--ground); overflow: hidden; font-size: 11.5px; line-height: 1.3; color: var(--soft); }
-.ph .bar { display: flex; gap: 5px; padding: 10px 10px 0; align-items: center; }
-.ph .chip { display: inline-flex; align-items: center; gap: 4px; height: 25px; padding: 0 9px; border-radius: 999px; background: var(--field); color: var(--ink); font-weight: 500; font-size: 10.5px; white-space: nowrap; }
-.ph .chip.on { background: var(--ink); color: var(--ground); font-weight: 600; }
-.ph .chip.bk { width: 25px; padding: 0; justify-content: center; flex: none; }
-.ph .chip .ul { padding-bottom: 1px; box-shadow: inset 0 -1.5px var(--c, transparent); }
-.ph .chip .ab-bd { width: 13px; height: 13px; font-size: 6.5px; border-radius: 3.5px; }
+.ph .bar { display: flex; gap: 6px; padding: 10px 10px 0; align-items: center; }
+.ph .bar.pins { gap: 7px; padding: 10px 11px 2px; }
+.ph .bar.fhead { gap: 6px; padding: 9px 9px 1px; }
+.ph .bar.fhead .ab-back { width: 16px; height: 22px; }
+.ph .bar.fhead .ab-agent-id { gap: 6px; }
+.ph .bar.fhead .ab-agent-id .ab-pin { width: 21px; height: 21px; border-radius: 6px; font-size: 8px; }
+.ph .bar.fhead .ab-agent-id .ab-pin i { width: 6.5px; height: 6.5px; right: -2px; bottom: -2px; border-width: 1.5px; }
+.ph .bar.fhead .ab-agent-meta b { font-size: 11px; }
+.ph .bar.fhead .ab-agent-meta span { font-size: 9px; gap: 3px; }
+.ph .bar.fhead .ab-agent-meta .tdot { width: 4.5px; height: 4.5px; }
+.ph .bar.fhead .ab-icon-btn { width: 21px; height: 21px; }
+.ph .bar.fhead .ab-icon-btn svg { width: 10px; height: 10px; }
 .ph .pdot { width: 5.5px; height: 5.5px; border-radius: 50%; background: var(--signal); flex: none; }
 .ph .pdot.ask { background: var(--ask); }
-.ph .chip.on .pdot.ask { background: #D49617; }
 .ph .msg { margin: 9px 9px 0; padding: 8px 9px; border-radius: 14px; background: transparent; border: 1.5px solid transparent; }
 .ph .msg.qcard { background: var(--card); border: 1px solid var(--ask-edge); border-radius: 16px; padding: 9px 10px; color: var(--ink); }
 .ph .msg.qcard .qtxt { font-weight: 600; font-size: 12px; line-height: 1.28; }
@@ -198,7 +203,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 .ph .drow .dsub em { font-style: normal; color: var(--signal); }
 .ph .dfoot { margin-top: auto; margin-left: -8px; margin-right: -8px; border-top: 1px solid var(--raised); display: flex; }
 .ph .dfoot span { flex: 1; height: 32px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; font-size: 10.5px; font-weight: 500; color: var(--ink); }
-.ph .pop-m { position: absolute; left: 46px; right: 34px; top: 42px; background: rgba(38,40,42,0.9); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); border: 1px solid rgba(255,255,255,0.12); border-radius: 16px; padding: 5px; box-shadow: 0 14px 32px rgba(0,0,0,0.75); }
+.ph .pop-m { position: absolute; left: 66px; right: 10px; top: 38px; background: rgba(38,40,42,0.9); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); border: 1px solid rgba(255,255,255,0.12); border-radius: 16px; padding: 5px; box-shadow: 0 14px 32px rgba(0,0,0,0.75); transform-origin: top right; }
 .ph .pop-m div { padding: 5px 8px; border-radius: 8px; font-size: 10.5px; color: var(--ink); display: flex; align-items: center; gap: 7px; }
 .ph .pop-m div .ic-l { color: var(--signal); display: grid; place-items: center; width: 12px; flex: none; }
 .ph .pop-m div.hi { background: rgba(61,220,151,0.18); color: var(--ink); font-weight: 600; }
@@ -414,7 +419,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
           <span class="prog"></span>
         </button>
         <button type="button" class="chbtn" data-ch="4">
-          <div class="chtop"><span class="num">5</span><strong>Tap <svg class="chev-in" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg> next to an agent</strong><span class="chsec">0:20</span></div>
+          <div class="chtop"><span class="num">5</span><strong>Tap <svg class="chev-in" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2.4"/><circle cx="12" cy="12" r="2.4"/><circle cx="19" cy="12" r="2.4"/></svg> in an agent's chat</strong><span class="chsec">0:20</span></div>
           <p>Change its model, effort, or permissions, or tap <b>Take over</b>.</p>
           <span class="prog"></span>
         </button>
@@ -430,7 +435,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       <div class="ab-phone" id="tphone" role="img" aria-label="Animated preview of the airband app">
         <div class="ab-screen" id="tmain">
           <div data-ab-top data-poke-id="tpoke"></div>
-          <div class="ab-chips" id="tchips"></div>
+          <div class="ab-pins" id="tpins"></div>
           <div class="tfeed" id="tfeed"></div>
           <div class="ab-work lift" id="twork"><span class="tiles"><i class="ab-bd" style="--c:var(--t-catalog)">CP</i><i class="ab-bd" style="--c:var(--t-logistics)">LR</i><i class="ab-bd more">+2</i></span><span class="w">4 agents are working</span><span class="dots"><i></i><i></i><i></i></span></div>
           <div class="ab-wash" aria-hidden="true"></div>
@@ -440,7 +445,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 
         <div class="ab-screen" id="tfocus" style="transform:translateX(102%); z-index:3;">
           <div data-ab-top></div>
-          <div class="ab-chips" id="tfchips"></div>
+          <div class="ab-head" id="tfhead"></div>
           <div class="tfeed" id="tffeed"></div>
           <div class="ab-work" id="tfwork"><span class="tiles"><i class="ab-bd" style="--c:var(--t-orders)">OR</i></span><span class="w">refunds is working</span><span class="dots"><i></i><i></i><i></i></span></div>
           <div data-ab-bar></div>
@@ -558,7 +563,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
     <ol class="moves">
       <li>
         <div class="ph" role="img" aria-label="A question card from refunds with Send, Show, mic, keyboard, and YOLO buttons; a finger taps Send.">
-          <div class="bar"><span class="chip on">all</span><span class="chip"><i class="pdot ask"></i><span class="ul" style="--c:var(--t-orders)">orders</span></span><span class="chip"><i class="pdot"></i><span class="ul" style="--c:var(--t-catalog)">catalog</span></span></div>
+          <div class="bar pins"><span class="ab-pin sm ask" style="--c:var(--t-orders)">OR<i></i></span><span class="ab-pin sm live" style="--c:var(--t-catalog)">CP<i></i></span><span class="ab-pin sm live" style="--c:var(--t-payouts)">PS<i></i></span><span class="ab-pin sm live" style="--c:var(--t-logistics)">LR<i></i></span></div>
           <div class="msg"><b><i class="ab-bd" style="--c:var(--t-catalog)">CP</i>part page</b>Mobile part page is built. 2 screenshots attached.</div>
           <div class="msg qcard">
             <b><i class="ab-bd" style="--c:var(--t-orders)">OR</i>refunds<span class="mic-ic"><i><svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></i><i><svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></i></span></b>
@@ -580,7 +585,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 
       <li>
         <div class="ph" role="img" aria-label="A finger taps a report message from schedule, selecting it and showing to schedule at the bottom. Then the finger moves down and taps the mic, bringing up the rainbow recording glow and green send arrow.">
-          <div class="bar"><span class="chip on">all</span><span class="ab-pin sm" style="--c:var(--t-orders)">OR<i></i></span><span class="chip"><i class="pdot"></i><span class="ul" style="--c:var(--t-orders)">orders</span></span><span class="chip"><i class="pdot"></i><span class="ul" style="--c:var(--t-payouts)">payouts</span></span></div>
+          <div class="bar pins"><span class="ab-pin sm live" style="--c:var(--t-orders)">OR<i></i></span><span class="ab-pin sm live" style="--c:var(--t-catalog)">CP<i></i></span><span class="ab-pin sm live" style="--c:var(--t-payouts)">PS<i></i></span><span class="ab-pin sm live" style="--c:var(--t-logistics)">LR<i></i></span></div>
           <div class="msg"><b><i class="ab-bd" style="--c:var(--t-orders)">OR</i>refunds</b>All 14 refunds sent.</div>
           <div class="msg a-picked2"><b><i class="ab-bd" style="--c:var(--t-payouts)">PS</i>schedule</b>Weekly payout summary is built and checked against all 312 sellers.</div>
           <div class="mwash a-rec2" aria-hidden="true"></div>
@@ -608,12 +613,12 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       <li>
         <div class="ph" role="img" aria-label="Inside refunds's own chat, a finger swipes in from the left edge and the screen slides away to show everyone again.">
           <div class="stack">
-            <div class="bar"><span class="chip on">all</span><span class="chip"><i class="pdot"></i><span class="ul" style="--c:var(--t-orders)">orders</span></span><span class="chip"><i class="pdot"></i><span class="ul" style="--c:var(--t-catalog)">catalog</span></span></div>
+            <div class="bar pins"><span class="ab-pin sm live" style="--c:var(--t-orders)">OR<i></i></span><span class="ab-pin sm live" style="--c:var(--t-catalog)">CP<i></i></span><span class="ab-pin sm live" style="--c:var(--t-payouts)">PS<i></i></span><span class="ab-pin sm live" style="--c:var(--t-logistics)">LR<i></i></span></div>
             <div class="msg"><b><i class="ab-bd" style="--c:var(--t-catalog)">CP</i>part page</b>Add to Cart button is now full width.</div>
             <div class="msg"><b><i class="ab-bd" style="--c:var(--t-orders)">OR</i>refunds</b>Committed and pushed to main.</div>
           </div>
           <div class="stack a-slide">
-            <div class="bar"><span class="chip bk"><svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.75 2.5L4.25 6L7.75 9.5"/></svg></span><span class="chip"><i class="pdot"></i><span class="ul" style="--c:var(--t-orders)">orders</span></span><span class="chip on"><i class="pdot"></i><i class="ab-bd" style="--c:var(--t-orders)">OR</i>refunds<svg class="ab-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg></span></div>
+            <div class="bar fhead"><span class="ab-back"><svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.75 2.5L4.25 6L7.75 9.5"/></svg></span><div class="ab-agent-id"><span class="ab-pin live" style="--c:var(--t-orders)">OR<i></i></span><div class="ab-agent-meta"><b>refunds</b><span><i class="tdot" style="--c:var(--t-orders)"></i>orders</span></div></div><div class="ab-head-tools"><span class="ab-icon-btn"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><span class="ab-icon-btn"><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/></svg></span></div></div>
             <div class="mine">Did we add a regression test for the webhook?</div>
             <div class="mread">&#10003; read</div>
             <div class="msg"><b><i class="ab-bd" style="--c:var(--t-orders)">OR</i>refunds</b>Yes, 2 new tests. All 65 pass.</div>
@@ -621,13 +626,13 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
           <div class="tap a-swipe"></div>
         </div>
         <h3><span class="mn">3</span>Focus on one agent, then go back</h3>
-        <p>Tap an agent's name to open its chat so every message goes to it. Swipe right from the left edge to go back to everyone.</p>
-        <div class="tip">Tapping a project name at the top filters the feed to that project.</div>
+        <p>Tap an agent's name (or its pinned face at the top) to open its chat so every message goes to it. Swipe right from the left edge to go back to everyone.</p>
+        <div class="tip">Pick a project in the left menu to filter the feed to that project.</div>
       </li>
 
       <li>
         <div class="ph" role="img" aria-label="On Home, a finger swipes from the left edge and the Agents menu slides open showing teams across your computers.">
-          <div class="bar"><span class="chip on">all</span><span class="ab-pin sm" style="--c:var(--t-orders)">OR<i></i></span><span class="chip"><i class="pdot"></i><span class="ul" style="--c:var(--t-orders)">orders</span></span><span class="chip"><i class="pdot"></i><span class="ul" style="--c:var(--t-catalog)">catalog</span></span></div>
+          <div class="bar pins"><span class="ab-pin sm live" style="--c:var(--t-orders)">OR<i></i></span><span class="ab-pin sm live" style="--c:var(--t-catalog)">CP<i></i></span><span class="ab-pin sm ask" style="--c:var(--t-catalog)">CI<i></i></span><span class="ab-pin sm live" style="--c:var(--t-logistics)">LR<i></i></span></div>
           <div class="msg"><b><i class="ab-bd" style="--c:var(--t-orders)">OR</i>refunds</b>All 14 refunds sent.</div>
           <div class="msg"><b><i class="ab-bd" style="--c:var(--t-logistics)">LR</i>rates</b>Average ground quote is now $8.12.</div>
           <div class="drawer-m a-drawer">
@@ -650,8 +655,8 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       </li>
 
       <li>
-        <div class="ph" role="img" aria-label="A finger taps the chevron next to import's name and the Agent Menu drops down with Rewind, Model, Effort, Take over, Archive, and Hide.">
-          <div class="bar"><span class="chip bk"><svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.75 2.5L4.25 6L7.75 9.5"/></svg></span><span class="chip"><i class="pdot"></i><span class="ul" style="--c:var(--t-catalog)">catalog</span></span><span class="chip on"><i class="pdot ask"></i><i class="ab-bd" style="--c:var(--t-catalog)">CI</i>import<svg class="ab-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg></span></div>
+        <div class="ph" role="img" aria-label="A finger taps the menu button at the top right of import's chat and the Agent Menu drops down with Rewind, Model, Effort, Take over, Archive, and Hide.">
+          <div class="bar fhead"><span class="ab-back"><svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.75 2.5L4.25 6L7.75 9.5"/></svg></span><div class="ab-agent-id"><span class="ab-pin ask" style="--c:var(--t-catalog)">CI<i></i></span><div class="ab-agent-meta"><b>import</b><span><i class="tdot" style="--c:var(--t-catalog)"></i>catalog</span></div></div><div class="ab-head-tools"><span class="ab-icon-btn"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><span class="ab-icon-btn"><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/></svg></span></div></div>
           <div class="msg"><b><i class="ab-bd" style="--c:var(--t-catalog)">CI</i>import</b>Dry run matched 1,240 active parts.</div>
           <div class="pop-m a-pop">
             <div><span class="ic-l"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg></span><span>Rewind…</span></div>
@@ -663,10 +668,10 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
             <div><span class="ic-l"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M17.94 17.94A10.1 10.1 0 0 1 12 20c-7 0-11-8-11-8M1 1l22 22"/></svg></span><span>Hide</span></div>
             <div class="red"><span class="ic-l"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><path d="M15 9l-6 6M9 9l6 6"/></svg></span><span>End</span></div>
           </div>
-          <div class="tap a-tap" style="left: 56%; top: 22px;"></div>
+          <div class="tap a-tap" style="left: 91%; top: 21px;"></div>
         </div>
-        <h3><span class="mn">5</span>Tap <svg class="chev-in" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg> next to an agent</h3>
-        <p>Inside an agent's chat, tap the little arrow next to its name to change its <strong>Model</strong>, <strong>Effort</strong>, or <strong>Permissions</strong>, <strong>Take over</strong>, <strong>Rewind</strong>, or <strong>Archive</strong> and <strong>Hide</strong>.</p>
+        <h3><span class="mn">5</span>Tap <svg class="chev-in" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2.4"/><circle cx="12" cy="12" r="2.4"/><circle cx="19" cy="12" r="2.4"/></svg> in an agent's chat</h3>
+        <p>Inside an agent's chat, tap the <strong>···</strong> button at the top right to change its <strong>Model</strong>, <strong>Effort</strong>, or <strong>Permissions</strong>, <strong>Take over</strong>, <strong>Rewind</strong>, or <strong>Archive</strong> and <strong>Hide</strong>.</p>
         <div class="tip"><strong>Archive</strong> puts an agent away until it asks you something. <strong>Hide</strong> mutes it without ending it.</div>
       </li>
 
@@ -773,7 +778,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
     <div class="pgrid">
       <div class="pcard">
         <h3>Pin agents</h3>
-        <p>Tap the pin icon next to any agent in the left menu (or <strong>Pin</strong> in its <svg class="chev-in" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg> menu) to keep its badge right next to <strong>all</strong> at the top of Home for one-tap access.</p>
+        <p>Tap the pin icon next to any agent in the left menu (or <strong>Pin</strong> in its <strong>···</strong> menu) to keep its face at the top of Home for one-tap access. Long-press and drag pinned faces to reorder them.</p>
       </div>
       <div class="pcard">
         <h3>Poke</h3>
@@ -885,7 +890,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
 
       <div class="titem" id="terminal-locked">
         <h3>Settings are greyed out, or I can't stop an agent or run <code>/</code> skills</h3>
-        <p>That session was started in your terminal (marked <code>terminal</code> in the menu). Open its chat, tap <svg class="chev-in" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg> next to its name, and tap <strong>Take over</strong>. You can use <strong>Give back to the terminal</strong> anytime.</p>
+        <p>That session was started in your terminal (marked <code>terminal</code> in the menu). Open its chat, tap <strong>···</strong> at the top right, and tap <strong>Take over</strong>. You can use <strong>Give back to the terminal</strong> anytime.</p>
       </div>
 
       <div class="titem" id="codex">
@@ -946,7 +951,6 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
     });
   });
 
-  const CHEV_TXT = '<svg class="chev-in" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.25L6 7.75L9.5 4.25"/></svg>';
   const PLATS = {
     ios: {
       name: "iPhone & iPad",
@@ -959,7 +963,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
         ["Reply to a report message", "Tap the message, then tap the bottom mic (tap the green arrow to send)."],
         ["Focus on one agent, then go back", "Tap the agent's name. Swipe in from the left edge to go back to everyone."],
         ["Open the agents menu", "Swipe in from the left edge on Home, or tap \u2261 (always open on wide iPads)."],
-        ["Agent menu and Take over", "Tap the focused agent's chip (name " + CHEV_TXT + "), or long-press an agent in the menu."],
+        ["Agent menu and Take over", "Tap <b>···</b> at the top right of an agent's chat, or long-press an agent in the menu."],
         ["Speaker and Action Button", "Tap Speaker to hear updates while locked. You can map the Action Button to the \"Talk to Airband\" Shortcut."],
         ["iPad Grid view", "Tap the Grid icon at the top or press <kbd>\u2318G</kbd>."],
       ],
@@ -974,7 +978,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
         ["Reply to a question card", "Tap a choice, or tap the mic or keyboard button right on the card."],
         ["Reply to a report message", "Tap the message, then tap the bottom mic (tap the green arrow to send)."],
         ["Focus on one agent, then go back", "Tap the agent's name. System Back returns to everyone, and Back on Home opens the drawer."],
-        ["Agent menu and Take over", "Tap the focused agent's chip (name " + CHEV_TXT + "), or long-press an agent in the drawer."],
+        ["Agent menu and Take over", "Tap <b>···</b> at the top right of an agent's chat, or long-press an agent in the drawer."],
         ["Move an agent to another team", "Hold an agent row in the drawer and drag it onto another team."],
         ["Speaker and Android Auto", "Tap Speaker to keep reading aloud in other apps. The Google Play build supports Android Auto replies."],
         ["Pairing", "Scan the QR code from your computer, or tap \"Already using airband?\" to pair from another device."],
@@ -991,7 +995,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
         ["Grid and Chat", "Press <kbd>\u2318G</kbd> to switch between the live Grid and Chat."],
         ["Common shortcuts", "<kbd>\u2318N</kbd> New chat · <kbd>\u2318,</kbd> Settings · <kbd>\u2318T</kbd> Type · <kbd>Esc</kbd> close popups."],
         ["Go back to everyone", "Press <kbd>\u23180</kbd> or <kbd>\u2318[</kbd>, or click all agents in the sidebar."],
-        ["Agent menu and Take over", "Click the focused agent's chip (name " + CHEV_TXT + ") or right-click any agent in the sidebar."],
+        ["Agent menu and Take over", "Click <b>···</b> at the top right of an agent's chat or right-click any agent in the sidebar."],
         ["Pairing", "Click \"I already use airband on my phone\" to show a QR code for your phone, or paste an <code>airband pair</code> link (<kbd>\u2318V</kbd>)."],
       ],
     },
@@ -1049,17 +1053,22 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
   const chBtns = [...document.querySelectorAll(".chbtn")];
   const phone = $("tphone"), finger = $("tfinger"), flbl = $("tflbl");
   P.hydrate(document);
-  const tchips = $("tchips"), tfeed = $("tfeed"), theard = $("theard"), tmic = $("tmic");
-  const tfocus = $("tfocus"), tfchips = $("tfchips"), tffeed = $("tffeed");
+  const tpins = $("tpins"), tfeed = $("tfeed"), theard = $("theard"), tmic = $("tmic");
+  const tfocus = $("tfocus"), tfhead = $("tfhead"), tffeed = $("tffeed");
   const toverlay = $("toverlay"), tdrawer = $("tdrawer"), tpop = $("tpop"), tsheet = $("tsheet");
 
-  const CHEV_DN = P.ICONS.chevronDown;
-  const CHEV_BK = P.ICONS.chevronBack;
-  const PLUS_SM = P.ICONS.plus(12);
   const EXP_BTN = P.expandButton();
   const READ_OK = P.readReceipt();
   const LAPTOP_IC = P.ICONS.laptop;
   const DESK_IC = P.ICONS.desktop;
+
+  function setHomePins(states = {}) {
+    tpins.innerHTML = P.pinnedBadge("OR", "orders", { state: states.OR || "live", title: "refunds" })
+      + P.pinnedBadge("CP", "catalog", { state: states.CP || "live", title: "part page" })
+      + P.pinnedBadge("CI", "catalog", { state: states.CI || "live", title: "import" })
+      + P.pinnedBadge("PS", "payouts", { state: states.PS || "live", title: "schedule" })
+      + P.pinnedBadge("LR", "logistics", { state: states.LR || "live", title: "rates" });
+  }
 
   let current = 0, playing = !still, runId = 0, visible = true;
   const playBtn = $("tplay");
@@ -1099,11 +1108,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
     $("tpoke").classList.remove("live");
     $("tacct1").classList.add("live");
     $("tacct2").classList.remove("live");
-    tchips.innerHTML = '<span class="ab-chip on">all</span>'
-      + P.pinnedBadge("OR", "orders")
-      + '<span class="ab-chip"><i class="ab-dot ask"></i><span class="ul" style="--c:var(--t-orders)">orders</span></span>'
-      + '<span class="ab-chip"><i class="ab-dot live"></i><span class="ul" style="--c:var(--t-catalog)">catalog</span></span>'
-      + '<span class="ab-chip"><i class="ab-dot live"></i><span class="ul" style="--c:var(--t-payouts)">payouts</span></span>';
+    setHomePins({ OR: "live", CP: "live", CI: "ask", PS: "live", LR: "live" });
   }
 
   function setProgress(ch, pct) {
@@ -1132,6 +1137,7 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
     startProgress(ch, id);
 
     if (ch === 0) {
+      setHomePins({ OR: "ask", CP: "live", CI: "live", PS: "live", LR: "live" });
       tfeed.innerHTML = '<div class="ab-report"><div class="ab-who">' + P.badge("CP", "catalog") + 'part page' + LAPTOP_IC + '</div><p>New mobile layout is built. Screenshots attached.</p></div>'
         + '<div class="ab-card" id="c0-card">' + P.questionCard({
           badgeHtml: P.badge("OR", "orders"), name: "refunds", compHtml: LAPTOP_IC,
@@ -1147,11 +1153,13 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       await sleep(520, id);
       hideFinger();
       $("c0-card").classList.add("done");
+      setHomePins({ OR: "live", CP: "live", CI: "live", PS: "live", LR: "live" });
       tfeed.insertAdjacentHTML("beforeend", '<div class="ab-me"><small>to ' + P.badge("OR", "orders") + 'refunds</small><p>Send</p>' + READ_OK + '</div>');
       await sleep(1050, id);
       tfeed.insertAdjacentHTML("beforeend", '<div class="ab-report"><div class="ab-who">' + P.badge("OR", "orders") + 'refunds' + LAPTOP_IC + '</div><div class="ab-body"><p>All 14 refunds sent and emails are out.</p>' + EXP_BTN + '</div></div>');
       await sleep(2100, id);
     } else if (ch === 1) {
+      setHomePins({ OR: "live", CP: "live", CI: "live", PS: "ask", LR: "live" });
       tfeed.innerHTML = '<div class="ab-report"><div class="ab-who">' + P.badge("OR", "orders") + 'refunds' + LAPTOP_IC + '</div><p>All 14 refunds sent.</p></div>'
         + '<div class="ab-card" id="c1-card">' + P.questionCard({
           badgeHtml: P.badge("PS", "payouts"), name: "schedule", compHtml: DESK_IC,
@@ -1179,12 +1187,13 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       theard.innerHTML = "";
       $("c1-card").classList.remove("picked");
       $("c1-card").classList.add("done");
+      setHomePins({ OR: "live", CP: "live", CI: "live", PS: "live", LR: "live" });
       tfeed.insertAdjacentHTML("beforeend", '<div class="ab-me"><small>to ' + P.badge("PS", "payouts") + 'schedule</small><p>Leave it on staging, finish the CSV fix first</p>' + READ_OK + '</div>');
       await sleep(1400, id);
     } else if (ch === 2) {
       tfeed.innerHTML = '<div class="ab-report"><div class="ab-who">' + P.badge("CP", "catalog") + 'part page' + LAPTOP_IC + '</div><p>Fixed button overlap on small screens.</p></div>'
         + '<div class="ab-report"><div class="ab-who">' + P.badge("OR", "orders") + '<strong id="c2-name" style="color:var(--ink)">refunds</strong>' + LAPTOP_IC + '</div><div class="ab-body"><p>All 14 refunds sent and emails are out.</p>' + EXP_BTN + '</div></div>';
-      tfchips.innerHTML = '<span class="ab-chip back">' + CHEV_BK + '</span><span class="ab-chip"><i class="ab-dot live"></i><span class="ul" style="--c:var(--t-orders)">orders</span></span><span class="ab-chip on"><i class="ab-dot live"></i>' + P.badge("OR", "orders") + 'refunds' + CHEV_DN + '</span><span class="ab-chip addbtn">' + PLUS_SM + '</span>';
+      tfhead.innerHTML = P.agentHeader({ letters: "OR", team: "orders", name: "refunds", state: "live", model: "Opus" });
       $("tfwork").innerHTML = P.workingFoot(P.badge("OR", "orders"), "refunds is working");
       tffeed.innerHTML = '<div class="ab-me"><p>Did we add a regression test for the webhook?</p>' + READ_OK + '</div>'
         + '<div class="ab-report"><div class="ab-who">' + P.badge("OR", "orders") + 'refunds</div><p>Yes, 2 new tests for retries. All 65 pass.</p></div>'
@@ -1219,19 +1228,20 @@ kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: v
       await sleep(2800, id);
       hideFinger();
     } else if (ch === 4) {
-      tfchips.innerHTML = '<span class="ab-chip back">' + CHEV_BK + '</span><span class="ab-chip"><i class="ab-dot live"></i><span class="ul" style="--c:var(--t-catalog)">catalog</span></span><span class="ab-chip on" id="c4-chip"><i class="ab-dot ask"></i>' + P.badge("CI", "catalog") + 'import' + CHEV_DN + '</span><span class="ab-chip addbtn">' + PLUS_SM + '</span>';
+      tfhead.innerHTML = P.agentHeader({ letters: "CI", team: "catalog", name: "import", state: "ask", model: "Codex", menuId: "c4-menu" });
       $("tfwork").innerHTML = P.workingFoot(P.badge("CI", "catalog"), "import is working");
       tffeed.innerHTML = '<div class="ab-report"><div class="ab-who">' + P.badge("CI", "catalog") + 'import' + DESK_IC + '</div><p>Loaded 1,240 parts from supplier CSV.</p></div>'
         + '<div class="ab-me held"><p>Skip discontinued SKUs and re-run</p><span class="subnote">waiting on your computer</span></div>';
       tfocus.style.transform = "translateX(0)";
       if (still) { tpop.classList.add("on"); return; }
       await sleep(650, id);
-      await pressEl($("c4-chip"), "Tap the arrow next to the name", id);
+      await pressEl($("c4-menu"), "Tap \u00b7\u00b7\u00b7 at the top right", id);
       tpop.classList.add("on");
       await sleep(950, id);
       await pressEl($("tpop-take"), "Tap Take over", id);
       tpop.classList.remove("on");
       hideFinger();
+      tfhead.innerHTML = P.agentHeader({ letters: "CI", team: "catalog", name: "import", state: "live", model: "Codex", menuId: "c4-menu" });
       tffeed.innerHTML = '<div class="ab-me"><p>Skip discontinued SKUs and re-run</p>' + READ_OK + '</div>'
         + '<div class="ab-report"><div class="ab-who">' + P.badge("CI", "catalog") + 'import' + DESK_IC + '</div><div class="ab-body"><p>Skipped 42 discontinued SKUs. 1,240 active parts matched.</p>' + EXP_BTN + '</div></div>';
       await sleep(2100, id);
