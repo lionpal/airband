@@ -78,6 +78,13 @@ final class ScrollUITests: DemoTestCase {
         let latest = app.buttons["Go to the latest message"]
         let team = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "demo shop")).firstMatch
         let back = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "All teams")).firstMatch
+        func openTeam() throws {
+            // The drawer also has an "all agents" button. Tap the visible menu above the chat.
+            let menus = app.buttons.matching(NSPredicate(format: "label == 'all agents'"))
+            try XCTUnwrap(menus.allElementsBoundByIndex.first { $0.isHittable }).tap()
+            XCTAssert(team.waitForExistence(timeout: 10))
+            team.tap()
+        }
         func scrollBack(_ far: CGFloat) {
             let from = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
             from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: window.frame.height * far)))
@@ -92,9 +99,7 @@ final class ScrollUITests: DemoTestCase {
         for round in 1...4 {
             scrollBack(0.3)
             answers("after scrolling back in everyone's chat, round \(round)")
-            everyone.tap()
-            XCTAssert(team.waitForExistence(timeout: 10))
-            team.tap()
+            try openTeam()
             XCTAssert(back.waitForExistence(timeout: 10), "the team's chat did not open")
             scrollBack(0.25)
             back.tap()
@@ -105,9 +110,7 @@ final class ScrollUITests: DemoTestCase {
             answers("after Latest, round \(round)")
             // scrolled back again, then straight into a team and out again
             scrollBack(0.35)
-            everyone.tap()
-            XCTAssert(team.waitForExistence(timeout: 10))
-            team.tap()
+            try openTeam()
             XCTAssert(back.waitForExistence(timeout: 10))
             if latest.exists, latest.isHittable { latest.tap() }
             back.tap()

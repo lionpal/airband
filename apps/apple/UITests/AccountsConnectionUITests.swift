@@ -45,6 +45,15 @@ final class AccountsConnectionUITests: DemoTestCase {
         let port = try XCTUnwrap(listener.port?.rawValue)
         app.launchArguments = ["-airband.onboarded", "YES", "-airband.devNoPush", "YES", "-airband.devPage", "Settings",
                                "-airband.devLink", "airband://pair?name=Test%20computer&url=http%3A%2F%2F127.0.0.1%3A\(port)&token=fixture"]
+        #if targetEnvironment(simulator)
+        // The fixture link survives the listener. Leave the simulator ready for the next demo.
+        addTeardownBlock { [self] in
+            app.terminate()
+            app.launchArguments = ["-airband.devForget", "YES", "-airband.devNoPush", "YES"]
+            app.launch()
+            app.terminate()
+        }
+        #endif
         app.launch()
         let accounts = app.buttons["Accounts"]
         XCTAssertTrue(accounts.waitForExistence(timeout: 30))

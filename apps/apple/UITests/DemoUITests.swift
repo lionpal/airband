@@ -409,10 +409,9 @@ final class AgentMenuUITests: DemoTestCase {
     }
 }
 
-/// Whose menu it is shows in where it is: the chip of the agent he is looking at opens it, in the row of its team,
-/// and the end of that row starts a new agent in the team.
+/// The agent's chat has a new chat button beside the menu on the right.
 final class AgentChipUITests: DemoTestCase {
-    func testTheAgentsOwnChipOpensItsMenuAndTheRowEndsInANewAgent() {
+    func testNewChatAndMenuInTheAgentHeader() {
         launch(["-airband.devLook", "demo-shop-1"])
         let menu = app.buttons["agent menu"]
         XCTAssert(menu.waitForExistence(timeout: 20), "the agent's chat has no menu")
@@ -422,12 +421,12 @@ final class AgentChipUITests: DemoTestCase {
         let new = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New chat in'")).firstMatch
         XCTAssert(new.exists, "the row has no new agent button")
         XCTAssertEqual(new.frame.midY, back.frame.midY, accuracy: 6, "the new agent button is not in the row")
-        XCTAssertGreaterThan(new.frame.minX, menu.frame.maxX, "the new agent button is not at the row's end")
+        XCTAssertLessThanOrEqual(new.frame.maxX, menu.frame.minX, "new chat should come before the menu")
         if let shots = ProcessInfo.processInfo.environment["AIRBAND_UI_SHOTS"] {
             try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: shots + "/agent.png"))
         }
         menu.tap()
-        XCTAssert(app.buttons["Rename"].waitForExistence(timeout: 5), "the chip did not open the agent's menu")
+        XCTAssert(app.buttons["Rename"].waitForExistence(timeout: 5), "the agent's menu did not open")
     }
 }
 
@@ -561,6 +560,7 @@ final class TeamMenuUITests: DemoTestCase {
         menu.tap()
         let rename = app.buttons["Rename team"]
         XCTAssert(rename.waitForExistence(timeout: 5), "the menu has no Rename team")
+        XCTAssert(app.buttons["Org & comms"].exists, "the menu has no Org & comms")
         XCTAssert(app.buttons["Color"].exists, "the menu has no Color")
         XCTAssert(app.buttons["New chat"].exists, "the menu has no New chat")
         rename.tap()
