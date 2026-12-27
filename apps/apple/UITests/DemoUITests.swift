@@ -18,8 +18,8 @@ class DemoTestCase: XCTestCase {
         XCTAssert(app.buttons["airband"].waitForExistence(timeout: 30), "the app did not open")
     }
 
-    /// The chip of everyone's chat, which is there only on that chat.
-    var everyone: XCUIElement { app.buttons["all agents"] }
+    /// The demo starts with no pinned chats. Only the home bar shows this hint.
+    var everyone: XCUIElement { app.buttons["home-pin-hint"] }
 
     /// Wait up to `seconds` for `fact` to hold, looking again as the screen changes.
     func until(_ seconds: TimeInterval, _ fact: @escaping () -> Bool) -> Bool {
@@ -169,7 +169,7 @@ final class ChatUITests: DemoTestCase {
     private func openAgent() {
         launch(["-airband.devLook", agent])
         XCTAssert(edgeBack.waitForExistence(timeout: 20), "the agent's chat did not open")
-        XCTAssertFalse(everyone.exists, "everyone's chip is still there in the agent's chat")
+        XCTAssertFalse(everyone.exists, "the home hint is still there in the agent's chat")
     }
 
     /// The bottom of the newest message, on the screen: the lowest of the messages' parts.
@@ -334,7 +334,7 @@ final class ChatUITests: DemoTestCase {
         openAgent()
         edgeBack.tap()
         XCTAssert(everyone.waitForExistence(timeout: 5), "the back button did not go back to everyone's chat")
-        XCTAssert(everyone.isSelected, "everyone's chip is not the one chosen")
+        XCTAssert(everyone.isSelected, "the home hint is not the one chosen")
         XCTAssertFalse(edgeBack.exists, "the back button is still there on everyone's chat")
     }
 
@@ -362,7 +362,7 @@ final class ChatUITests: DemoTestCase {
         let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.3)).withOffset(CGVector(dx: 4, dy: 0))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: window.frame.width * 0.75, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0)
         XCTAssert(everyone.waitForExistence(timeout: 5), "a swipe from the left edge did not go back to everyone's chat")
-        XCTAssert(everyone.isSelected, "everyone's chip is not the one chosen")
+        XCTAssert(everyone.isSelected, "the home hint is not the one chosen")
     }
 }
 

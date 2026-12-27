@@ -15,20 +15,32 @@ final class ScrollUITests: DemoTestCase {
         let window = app.windows.firstMatch
         if let out = ProcessInfo.processInfo.environment["SHOTS"] { try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: out + "/start.png")) }
         // something in the middle of the screen, followed by what it says
-        func middle() -> String? {
-            app.staticTexts.allElementsBoundByIndex.first { $0.frame.midY > 250 && $0.frame.midY < 450 && $0.label.count > 20 }?.label
+        let height = window.frame.height
+        func middle() throws -> String? {
+            // Take one snapshot. The list can recycle a row between two queries by index.
+            func middleLabel(_ node: XCUIElementSnapshot) -> String? {
+                if node.elementType == .staticText, (height * 0.3 ... height * 0.55).contains(node.frame.midY), node.label.count > 20 { return node.label }
+                for child in node.children {
+                    if let label = middleLabel(child) { return label }
+                }
+                return nil
+            }
+            return middleLabel(try window.snapshot())
         }
+        var checked = 0
         for (a, b) in [(0.4, 0.5), (0.3, 0.6), (0.6, 0.45), (0.35, 0.65), (0.3, 0.6), (0.3, 0.7), (0.3, 0.7), (0.3, 0.7)] {
             window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: a)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: b)), withVelocity: .slow, thenHoldForDuration: 0.1)
-            guard let label = middle() else { continue }
+            guard let label = try middle() else { continue }
             let mark = app.staticTexts.matching(NSPredicate(format: "label == %@", label)).firstMatch
             guard mark.exists else { continue }
+            checked += 1
             let stop = Int(mark.frame.minY)
             var after: [Int] = []
             for _ in 0..<8 { usleep(500_000); after.append(mark.exists ? Int(mark.frame.minY) : -9999) }
             print("SCROLL \(a)→\(b): \(stop) then \(after)")
             XCTAssert(after.allSatisfy { abs($0 - stop) < 20 }, "it moved on its own after drag \(a)→\(b): \(stop) → \(after)")
         }
+        XCTAssertGreaterThan(checked, 0, "no message was tracked after a drag")
     }
 
     /// The button beside a long line opens all of it, and again closes it.
@@ -46,18 +58,14 @@ final class ScrollUITests: DemoTestCase {
         let window = app.windows.firstMatch
         var open: XCUIElement?
         for _ in 0..<8 where open == nil {
-            open = app.buttons.matching(identifier: "Show everything it wrote").allElementsBoundByIndex.first { $0.frame.midY > 220 && $0.frame.midY < 560 && $0.frame.minX > 300 }
+            open = app.buttons.matching(identifier: "Show everything it wrote").allElementsBoundByIndex.first { $0.isHittable }
             if open == nil { window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)), withVelocity: .slow, thenHoldForDuration: 0.1); sleep(1) }
         }
-        print("LONG all: " + app.buttons.matching(identifier: "Show everything it wrote").allElementsBoundByIndex.map { "\($0.frame) hit=\($0.isHittable)" }.joined(separator: "; "))
         let button = try XCTUnwrap(open, "no long line on screen")
-        print("LONG picked \(button.frame)")
-        let frame = button.frame
         shot("long-0")
         button.tap()
         sleep(3)
         shot("long-1")
-        print("LONG after tap: " + app.buttons.allElementsBoundByIndex.filter { abs($0.frame.minY - frame.minY) < 200 && $0.frame.minX > 300 }.map { "\($0.label) \($0.frame.minY)" }.joined(separator: "; "))
         let close = app.buttons["Show the short version"]
         XCTAssert(close.waitForExistence(timeout: 10), "it did not open")
         sleep(4)
@@ -66,7 +74,6 @@ final class ScrollUITests: DemoTestCase {
         sleep(2)
         shot("long-2")
         XCTAssert(until(10) { !self.app.buttons["Show the short version"].exists }, "it did not close")
-        print("LONG button was at \(frame)")
     }
 
     /// Scrolled back in one chat, away to another and back, over and over: the app keeps answering, and

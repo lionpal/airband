@@ -283,6 +283,7 @@ extension FeedView {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("all agents")
+                    .accessibilityIdentifier("home-pin-hint")
                     .accessibilityHint("Pin a chat from Agents to see it here")
                     .accessibilityAddTraits(.isSelected)
                     Spacer(minLength: 4)
