@@ -38,6 +38,8 @@ import AppKit
     @Published var newAgentAsk: NewAgentAsk?
     /// A team's Org & comms sheet, while it is open.
     @Published var orgAsk: TeamOrgAsk?
+    /// A named agent's Edit agent sheet, while it is open.
+    @Published var editAgentAsk: EditAgentAsk?
     /// The message or question he opened to read whole with what came before it. One for the whole app, shown
     /// by the screen itself and not by its row in the chat, which comes and goes under it as the chat changes.
     @Published var contextAsked: ContextAsk?

@@ -7,6 +7,7 @@ import SwiftUI
 /// to its top, and the model changes many times a second while an agent works.
 struct AgentMenuShown: Equatable {
     var callsign: String
+    var definedAs: String?
     var builder: DeskBuilderLink?
     var held: Bool
     /// The teams it can move to, as (id, name), and why it cannot move when it cannot.
@@ -32,6 +33,7 @@ struct AgentMenuButton<Look: View>: View {
         let ending = model.endingAgents.contains(menu.agent)
         let shown = AgentMenuShown(
             callsign: agent?.callsign ?? model.view.hidden.first { $0.id == menu.agent }?.callsign ?? menu.agent,
+            definedAs: agent?.definedAs ?? model.view.workers.first { $0.id == menu.agent }?.agentCard.definedAs,
             builder: model.view.builder,
             held: agent?.held == true,
             rooms: agent.map { agent in model.view.rooms.filter { agent.moveTo.contains($0.id) }.map { [$0.id, $0.name] } } ?? [],
@@ -111,7 +113,11 @@ struct AgentMenuDrawn<Look: View>: View, Equatable {
                         Text("\(setting.name) \u{00B7} \(setting.now)")
                     }
                 case .rename:
-                    Button { newName = callsign; renaming = true } label: { Label("Rename", systemImage: "pencil") }
+                    if let defined = shown.definedAs {
+                        Button { model.editAgentAsk = EditAgentAsk(name: defined, sessionId: menu.agent) } label: { Label("Edit agent", systemImage: "person.crop.circle") }
+                    } else {
+                        Button { newName = callsign; renaming = true } label: { Label("Rename", systemImage: "pencil") }
+                    }
                 case .move:
                     Menu {
                         ForEach(shown.rooms, id: \.self) { other in

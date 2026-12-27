@@ -286,6 +286,8 @@ class Radio private constructor(context: Context) : DeskHost {
     fun askNewAgent(room: String?) { newAgentAsk = NewAgentAsk(room) }
     /// A team's Org & comms sheet, while it is open.
     var orgAsk by mutableStateOf<uniffi.airband_radio.DeskRoom?>(null)
+    /// A named agent's Edit agent dialog, while it is open (by defined agent name).
+    var editAgentAsk by mutableStateOf<String?>(null)
     /// His accounts, as every computer last said them, and a switch under way (Accounts.kt).
     val accounts by lazy { AccountsModel(this) }
     /// The accounts of one computer, opened over the chat from a line whose failure is the account's, by its station.

@@ -66,16 +66,17 @@ internal fun AgentCard(radio: Radio, card: DeskAgentCard, colour: UByte?, modifi
 }
 
 @Composable
-internal fun DefinedAgentsDialog(radio: Radio, close: () -> Unit) {
+internal fun DefinedAgentsDialog(radio: Radio, initialSelected: String? = null, close: () -> Unit) {
     var page by remember { mutableStateOf<DefinedAgents?>(null) }
-    var selected by remember { mutableStateOf<String?>(null) }
+    var selected by remember(initialSelected) { mutableStateOf(initialSelected) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
+    var asking by remember { mutableStateOf<Asking?>(null) }
     LaunchedEffect(revision) { radio.fetch({ radio.desk.definedAgents() }) { result, problem -> page = result; error = problem } }
     var file by remember(selected) { mutableStateOf<DefinedFile?>(null) }
     val agents = page?.agents.orEmpty()
-    val detail = agents.find { it.name == selected }
+    val detail = agents.find { it.name.equals(selected, ignoreCase = true) }
     fun pause(names: List<String>, paused: Boolean) {
         busy = true
         radio.work({ names.forEach { radio.desk.pauseDefined(it, paused) } }) { problem ->
@@ -122,7 +123,12 @@ internal fun DefinedAgentsDialog(radio: Radio, close: () -> Unit) {
                     val paused = detail.state == DefinedState.RUNNING
                     TextButton(enabled = !busy, onClick = { pause(listOf(detail.name), paused) }) { Text(if (paused) "Pause" else "Run again") }
                 }
-                detail.agent?.let { id -> TextButton(onClick = { close(); radio.showAgents(false); radio.look(agent = id) }) { Text("Open chat") } }
+                detail.agent?.let { id ->
+                    radio.member(id)?.first?.let { member ->
+                        TextButton(onClick = { asking = Asking.RenameAgent(member) }) { Text("Rename") }
+                    }
+                    TextButton(onClick = { close(); radio.showAgents(false); radio.look(agent = id) }) { Text("Open chat") }
+                }
             } else {
                 val view = radio.view
                 if (page?.known == true && view != null && !view.demo) item {
@@ -137,5 +143,6 @@ internal fun DefinedAgentsDialog(radio: Radio, close: () -> Unit) {
                 }
             }
         }
-    }, confirmButton = { TextButton(onClick = { if (selected == null) close() else selected = null }) { Text(if (selected == null) "Done" else "Back") } })
+    }, confirmButton = { TextButton(onClick = { if (selected == null || initialSelected != null && selected.equals(initialSelected, ignoreCase = true)) close() else selected = null }) { Text(if (selected == null || initialSelected != null && selected.equals(initialSelected, ignoreCase = true)) "Done" else "Back") } })
+    asking?.let { Ask(radio, it) { asking = null } }
 }

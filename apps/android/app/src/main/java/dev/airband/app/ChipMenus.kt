@@ -191,7 +191,14 @@ fun AgentMenu(radio: Radio, view: DeskView, menu: DeskAgentMenu, chip: @Composab
                             s.note?.let { Note(it) }
                         }
                     }
-                    is DeskMenuItem.Rename -> MenuItem(words.rename, Icons.Outlined.Edit) { close(); agent?.let { asking = Asking.RenameAgent(it) } }
+                    is DeskMenuItem.Rename -> {
+                        val defined = agent?.definedAs ?: view.workers.firstOrNull { it.id == menu.agent }?.agentCard?.definedAs
+                        if (defined != null) {
+                            MenuItem("Edit agent", Icons.Outlined.Edit) { close(); radio.editAgentAsk = defined }
+                        } else {
+                            MenuItem(words.rename, Icons.Outlined.Edit) { close(); agent?.let { asking = Asking.RenameAgent(it) } }
+                        }
+                    }
                     is DeskMenuItem.Move -> {
                         MenuItem(words.moveTo, Icons.AutoMirrored.Outlined.ExitToApp, opens = part == "move") { part = if (part == "move") null else "move" }
                         if (part == "move" && agent != null) {

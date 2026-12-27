@@ -881,3 +881,10 @@ struct TeamOrgAsk: Identifiable {
     let id = UUID()
     let room: DeskRoom
 }
+
+/// What opened a named agent's Edit agent sheet.
+struct EditAgentAsk: Identifiable {
+    let id = UUID()
+    let name: String
+    let sessionId: String?
+}

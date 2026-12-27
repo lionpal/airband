@@ -307,7 +307,9 @@ private struct AgentsList: View, Equatable {
                                 Button { model.stopAgent(agent.id) } label: { Label("Stop", systemImage: "stop.fill") }
                             }
                             Button { model.pin(agent.id, !agent.pinned) } label: { Label(agent.pinned ? "Unpin" : "Pin", systemImage: agent.pinned ? "pin.slash" : "pin") }
-                            if agent.renames {
+                            if let defined = agent.definedAs {
+                                Button { model.editAgentAsk = EditAgentAsk(name: defined, sessionId: agent.id) } label: { Label("Edit agent", systemImage: "person.crop.circle") }
+                            } else if agent.renames {
                                 Button { newName = agent.callsign; naming = agent } label: { Label("Rename", systemImage: "pencil") }
                             }
                             // the teams and computers it can go to, in one submenu so the menu stays short

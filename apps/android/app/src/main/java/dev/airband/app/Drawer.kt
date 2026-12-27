@@ -283,7 +283,9 @@ private fun AgentRow(radio: Radio, view: DeskView, room: DeskRoom, agent: DeskMe
         DropdownMenu(menu, { menu = false }, containerColor = Palette.card) {
             val item = @Composable { label: String, colour: Color, act: () -> Unit -> DropdownMenuItem({ Text(label, color = colour) }, { menu = false; act() }) }
             item(if (agent.pinned) "Unpin" else "Pin", Palette.ink) { radio.call("It was not pinned.") { if (agent.pinned) desk.unpin(agent.id) else desk.pin(agent.id) } }
-            if (agent.renames) item("Rename", Palette.ink) { ask(Asking.RenameAgent(agent)) }
+            val defined = agent.definedAs
+            if (defined != null) item("Edit agent", Palette.ink) { radio.editAgentAsk = defined }
+            else if (agent.renames) item("Rename", Palette.ink) { ask(Asking.RenameAgent(agent)) }
             view.rooms.filter { it.id in agent.moveTo }.forEach { other -> item("Move to ${other.name}", Palette.ink) { radio.call("It was not moved.") { desk.moveAgent(agent.id, DeskTeamPick.Room(other.id)) } } }
             if (agent.cannotMove.isNotEmpty()) DropdownMenuItem({ Text(agent.cannotMove, color = Palette.quiet, fontSize = 13.sp) }, {}, enabled = false)
             // its whole session to another of his computers: asked first, with its work or without

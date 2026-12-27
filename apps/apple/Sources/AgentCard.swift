@@ -114,6 +114,8 @@ struct AgentCard: View {
     let agent: DefinedAgent
     /// The agents that report to it straight, by name.
     let workers: [DefinedAgent]
+    /// The live session id when opened from an agent's own chat menu, if any.
+    var sessionId: String? = nil
     let open: (String) -> Void
     let reload: () async -> Void
     @State private var wrong: String?
@@ -124,6 +126,13 @@ struct AgentCard: View {
     @State private var fromLibrary = false
     @State private var fromCamera = false
     @State private var fromFiles = false
+    @State private var renaming = false
+    @State private var newName = ""
+
+    private var liveSessionId: String? { sessionId ?? agent.agent }
+    private var liveCallsign: String {
+        liveSessionId.flatMap { model.member($0)?.agent.callsign } ?? agent.name
+    }
 
     var body: some View {
         List {
@@ -168,6 +177,10 @@ struct AgentCard: View {
                 }
             }
             Section {
+                Button { choosing = true } label: { Label("Change picture", systemImage: "photo") }.disabled(working)
+                if liveSessionId != nil {
+                    Button { newName = liveCallsign; renaming = true } label: { Label("Rename", systemImage: "pencil") }.disabled(working)
+                }
                 if let card = agent.card {
                     Button("Allow") { change("It was not sent.") { try $0.tap(messageId: card, tapped: .allow) } }.disabled(working)
                     Button("Deny", role: .destructive) { change("It was not sent.") { try $0.tap(messageId: card, tapped: .deny) } }.disabled(working)
@@ -180,6 +193,7 @@ struct AgentCard: View {
                     Button("Open its chat") {
                         model.look(agent: chat)
                         model.showAgentsPage = false
+                        model.editAgentAsk = nil
                     }
                 }
             }
@@ -232,6 +246,22 @@ struct AgentCard: View {
         .onChange(of: picking) { _, item in
             guard let item else { return }
             setPicture { (try? await item.loadTransferable(type: Data.self)).flatMap(UIImage.init(data:)) }
+        }
+        .selectsAllWhenEditing(renaming)
+        .alert("Rename agent", isPresented: $renaming) {
+            TextField("Name", text: $newName)
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+                .autocorrectionDisabled()
+            Button("Rename") {
+                if let id = liveSessionId {
+                    model.renameAgent(id, to: newName, was: liveCallsign)
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Say this name to talk to it.")
         }
     }
 
@@ -326,6 +356,77 @@ struct AgentCard: View {
             }
         }
         return nil
+    }
+}
+
+/// Direct sheet opened from a named agent's "Edit agent" menu item: lands right on that agent's card so he can
+/// change its picture, rename it, view its file, pause/run it, or drill into its subagents.
+struct EditAgentSheet: View {
+    @EnvironmentObject var model: RadioModel
+    @Environment(\.dismiss) private var dismiss
+    let name: String
+    let sessionId: String?
+    @State private var page: DefinedAgents?
+    @State private var loading = false
+    @State private var opened: [String] = []
+
+    private var current: DefinedAgent? {
+        page?.agents.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+    }
+
+    var body: some View {
+        NavigationStack(path: $opened) {
+            Group {
+                if let page, let agent = current {
+                    AgentCard(
+                        agent: agent,
+                        workers: page.agents.filter { $0.reportsTo?.caseInsensitiveCompare(agent.name) == .orderedSame },
+                        sessionId: sessionId,
+                        open: { opened.append($0) },
+                        reload: { await load() }
+                    )
+                } else if page != nil {
+                    VStack(spacing: 12) {
+                        Text("\(name) could not be found in your agents.").foregroundStyle(Palette.soft)
+                        Button("Try again") { Task { await load() } }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .darkPage()
+                } else {
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).darkPage()
+                }
+            }
+            .navigationDestination(for: String.self) { sub in
+                if let page, let agent = page.agents.first(where: { $0.name == sub }) {
+                    AgentCard(
+                        agent: agent,
+                        workers: page.agents.filter { $0.reportsTo?.caseInsensitiveCompare(agent.name) == .orderedSame },
+                        open: { opened.append($0) },
+                        reload: { await load() }
+                    )
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .task { await load() }
+        }
+        .closesOnEscape { dismiss() }
+        #if os(macOS)
+        .frame(minWidth: 540, minHeight: 520)
+        #endif
+    }
+
+    private func load() async {
+        guard !loading else { return }
+        loading = true
+        guard let desk = model.desk else { loading = false; return }
+        let latest = await Task.detached { desk.definedAgents() }.value
+        for agent in latest.agents { AvatarCache.shared.listed(name: agent.name, version: agent.avatar) }
+        page = latest
+        loading = false
     }
 }
 
