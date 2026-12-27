@@ -2261,7 +2261,9 @@ fn the_poke_button_shows_whoever_a_poke_would_set_going_in_the_room_he_is_lookin
         let mut state = desk.shared.state.lock().unwrap();
         state.computers[0].agents[0].state = AgentState::Stalled;
         state.computers[0].agents[0].reports_to = Some("shop 2".into());
+        state.computers[0].agents[2].reports_to = Some("shop 2".into());
     }
+    desk.look(None, None);
     assert!(desk.view().poked.is_empty());
     desk.poke(None);
     assert!(desk.view().poking.is_none(), "Desk::poke must not fire when only workers are stalled");
