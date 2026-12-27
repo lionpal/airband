@@ -91,13 +91,6 @@ struct AgentMenuDrawn<Look: View>: View, Equatable {
                     } else {
                         Button { model.createAgent(from: menu.agent) } label: { Label("Create agent", systemImage: "wand.and.stars") }
                     }
-                case .setting(let setting) where setting.id == "airband.send_now":
-                    Toggle(setting.name, isOn: Binding(
-                        get: { setting.choices.contains { $0.id == "on" && $0.chosen } },
-                        set: { model.setSetting(menu.agent, setting.id, $0 ? "on" : "off", confirmed: true) }
-                    ))
-                    .disabled(!setting.editable)
-                    .accessibilityIdentifier("agent-can-interrupt")
                 case .setting(let setting):
                     Menu {
                         ForEach(setting.choices, id: \.id) { choice in
@@ -112,6 +105,7 @@ struct AgentMenuDrawn<Look: View>: View, Equatable {
                     } label: {
                         Text("\(setting.name) \u{00B7} \(setting.now)")
                     }
+                    .accessibilityIdentifier(setting.id == "airband.send_now" ? "agent-can-interrupt" : setting.id)
                 case .rename:
                     if let defined = shown.definedAs {
                         Button { model.editAgentAsk = EditAgentAsk(name: defined, sessionId: menu.agent) } label: { Label("Edit agent", systemImage: "person.crop.circle") }
