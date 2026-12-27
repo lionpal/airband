@@ -79,10 +79,10 @@ final class ScrollUITests: DemoTestCase {
         let team = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "demo shop")).firstMatch
         let back = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "All teams")).firstMatch
         func openTeam() throws {
-            // The drawer also has an "all agents" button. Tap the visible menu above the chat.
-            let menus = app.buttons.matching(NSPredicate(format: "label == 'all agents'"))
-            try XCTUnwrap(menus.allElementsBoundByIndex.first { $0.isHittable }).tap()
-            XCTAssert(team.waitForExistence(timeout: 10))
+            let agents = app.buttons["Agents"]
+            XCTAssert(agents.waitForExistence(timeout: 10), "no Agents button")
+            agents.tap()
+            XCTAssert(team.waitForExistence(timeout: 10), "demo shop not in Agents list")
             team.tap()
         }
         func scrollBack(_ far: CGFloat) {

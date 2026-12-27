@@ -270,38 +270,21 @@ extension FeedView {
                     }
                 }
             } else {
-                // Homepage ("all"): flat dropdown menu to jump to any group, plus draggable pinned agent faces.
-                Menu {
-                    Button { model.look() } label: { Label("All chats", systemImage: "checkmark") }
-                    if !model.view.rooms.isEmpty {
-                        Section("Groups") {
-                            ForEach(model.view.rooms, id: \.id) { room in
-                                Button {
-                                    model.look(room: room.id)
-                                } label: {
-                                    Text(room.unread > 0 ? "\(room.name) (\(room.unread))" : room.name)
-                                }
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Text("All chats")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(Palette.ink)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(Palette.quiet)
-                    }
-                    .frame(minHeight: 34)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("all agents")
-                .accessibilityAddTraits(.isSelected)
+                // Homepage: just the draggable pinned agent faces, or a very light hint when none are pinned.
                 if !model.view.pinned.isEmpty {
                     PinnedBar(pins: model.view.pinned)
                 } else {
+                    Button { model.showAgents(true) } label: {
+                        Text("Pin a chat to see it here")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Palette.dim)
+                            .frame(minHeight: 34)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("all agents")
+                    .accessibilityHint("Pin a chat from Agents to see it here")
+                    .accessibilityAddTraits(.isSelected)
                     Spacer(minLength: 4)
                 }
             }

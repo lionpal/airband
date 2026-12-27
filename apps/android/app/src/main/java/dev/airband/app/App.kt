@@ -59,7 +59,6 @@ import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -348,36 +347,15 @@ private fun Teams(radio: Radio, view: DeskView) {
                 }
             }
         } else {
-            var jumpOpen by remember { mutableStateOf(false) }
-            Box {
-                Row(
-                    Modifier.heightIn(min = 34.dp).clip(RoundedCornerShape(8.dp)).clickable { jumpOpen = true }.padding(end = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text("All chats", color = Palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    Icon(Icons.Filled.KeyboardArrowDown, "All chats", tint = Palette.quiet, modifier = Modifier.size(16.dp))
-                }
-                DropdownMenu(jumpOpen, { jumpOpen = false }, containerColor = Palette.card, shape = RoundedCornerShape(18.dp)) {
-                    DropdownMenuItem(
-                        text = { Text("All chats", color = Palette.ink, fontWeight = FontWeight.SemiBold) },
-                        leadingIcon = { Icon(Icons.Filled.Check, null, tint = Palette.ink, modifier = Modifier.size(16.dp)) },
-                        onClick = { jumpOpen = false; radio.look() },
-                    )
-                    if (view.rooms.isNotEmpty()) {
-                        HorizontalDivider(color = Palette.raised)
-                        view.rooms.forEach { room ->
-                            DropdownMenuItem(
-                                text = { Text(if (room.unread > 0u) "${room.name} (${room.unread})" else room.name, color = Palette.ink) },
-                                onClick = { jumpOpen = false; radio.look(room = room.id) },
-                            )
-                        }
-                    }
-                }
-            }
             if (view.pinned.isNotEmpty()) {
                 PinnedBar(radio, view.pinned, Modifier.weight(1f))
             } else {
+                Text(
+                    "Pin a chat to see it here",
+                    color = Palette.dim,
+                    fontSize = 13.sp,
+                    modifier = Modifier.heightIn(min = 34.dp).clickable { radio.showAgents(true) }.padding(vertical = 8.dp),
+                )
                 Spacer(Modifier.weight(1f))
             }
         }
@@ -454,7 +432,7 @@ private fun PinnedBar(radio: Radio, pins: List<uniffi.airband_radio.DeskPin>, mo
 /// it, and it fades towards the bottom edge.
 @Composable
 private fun Below(radio: Radio, view: DeskView) {
-    if (view.rooms.size > 1 || view.focus.agent != null || view.focus.room != null || view.pinned.isNotEmpty()) Teams(radio, view)
+    if (view.rooms.isNotEmpty() || view.focus.agent != null || view.focus.room != null || view.pinned.isNotEmpty()) Teams(radio, view)
     // each named agent's picture, and which session each lead runs in, asked of his computers as soon as his agents
     // are known and again as they change: here, on the screen always shown, not only when the agents list is open,
     // so the badges in the chat show their pictures from the start

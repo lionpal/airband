@@ -361,7 +361,7 @@ struct FeedView: View {
             unpaired
         } else {
             // above the feed, so what a team is doing can hang down over the top of it
-            if model.view.rooms.count > 1 || model.only != nil || model.room != nil || !model.view.pinned.isEmpty { teams.zIndex(1) }
+            if !model.view.rooms.isEmpty || model.only != nil || model.room != nil || !model.view.pinned.isEmpty { teams.zIndex(1) }
             if let builder = model.view.builder {
                 builderBar(builder)
             }
