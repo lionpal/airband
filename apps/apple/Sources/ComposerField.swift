@@ -2,13 +2,39 @@
 import SwiftUI
 import UIKit
 
+/// Direct imperative handle to the persistently mounted `ComposerField.Box` so tapping the keyboard button
+/// focuses the already-warm `UITextView` directly in the tap handler without tearing down and recreating the
+/// text view or calling `becomeFirstResponder()` during a zero-frame SwiftUI mount pass.
+@MainActor final class ComposerController {
+    fileprivate weak var box: ComposerField.Box?
+
+    func focus() {
+        guard let box else { return }
+        box.isHidden = false
+        box.isAccessibilityElement = true
+        box.isUserInteractionEnabled = true
+        box.wantFocus = true
+        box.focusIfNeeded()
+    }
+
+    func blur() {
+        guard let box else { return }
+        box.wantFocus = false
+        if box.isFirstResponder {
+            box.resignFirstResponder()
+        }
+    }
+}
+
 /// Native UIKit multi-line text input for the iOS composer.
-/// Using `UITextView` directly keeps one stable `UIResponder` across sends and layout passes,
-/// avoiding SwiftUI `TextField(..., axis: .vertical)` focus desyncs and blank keyboard gaps.
+/// Kept persistently mounted in the view hierarchy so UIKit's `UITextView` and its remote keyboard session
+/// stay warm in memory across open/close cycles instead of cold-starting on every tap.
 struct ComposerField: UIViewRepresentable {
     @Binding var text: String
     let placeholder: String
     @Binding var focused: Bool
+    var visible: Bool = true
+    var controller: ComposerController? = nil
 
     static let minHeight: CGFloat = 54
     private static let font = UIFont.systemFont(ofSize: 17)
@@ -45,12 +71,26 @@ struct ComposerField: UIViewRepresentable {
             view.placeCaretAtEnd = true
         }
         view.updatePlaceholder()
-        view.wantFocus = focused
+        view.isHidden = !visible
+        view.isAccessibilityElement = visible
+        view.isUserInteractionEnabled = visible
+        view.wantFocus = focused && visible
+        controller?.box = view
         return view
     }
 
     func updateUIView(_ uiView: Box, context: Context) {
         context.coordinator.parent = self
+        controller?.box = uiView
+        if uiView.isHidden != !visible {
+            uiView.isHidden = !visible
+        }
+        if uiView.isAccessibilityElement != visible {
+            uiView.isAccessibilityElement = visible
+        }
+        if uiView.isUserInteractionEnabled != visible {
+            uiView.isUserInteractionEnabled = visible
+        }
         uiView.setPlaceholder(placeholder)
         if uiView.text != text {
             if text.isEmpty {
@@ -67,8 +107,9 @@ struct ComposerField: UIViewRepresentable {
                 uiView.invalidateIntrinsicContentSize()
             }
         }
-        uiView.wantFocus = focused
-        if focused {
+        let shouldFocus = focused && visible
+        uiView.wantFocus = shouldFocus
+        if shouldFocus {
             uiView.focusIfNeeded()
         } else if uiView.isFirstResponder {
             uiView.resignFirstResponder()
@@ -78,6 +119,11 @@ struct ComposerField: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: Box, context: Context) -> CGSize? {
         let width = proposal.width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
             ?? (uiView.bounds.width > 0 ? uiView.bounds.width : 240)
+        // While kept warm behind the microphone buttons, stay at minimum height so multi-line drafts never
+        // inflate the button row.
+        guard visible else {
+            return CGSize(width: width, height: Self.minHeight)
+        }
         let measured = uiView.sizeThatFits(CGSize(width: max(40, width), height: .greatestFiniteMagnitude)).height
         let clamped = min(Self.maxHeight, max(Self.minHeight, ceil(measured)))
         let scroll = measured > Self.maxHeight + 1
@@ -90,6 +136,7 @@ struct ComposerField: UIViewRepresentable {
     final class Box: UITextView {
         var wantFocus = false
         var placeCaretAtEnd = false
+        private var pendingFocus = false
         private let placeholderLabel: UILabel = {
             let label = UILabel()
             label.font = ComposerField.font
@@ -131,28 +178,45 @@ struct ComposerField: UIViewRepresentable {
             if placeholderLabel.frame != frame {
                 placeholderLabel.frame = frame
             }
+            if wantFocus, !isFirstResponder, !isHidden, window != nil, bounds.width > 0, bounds.height > 0 {
+                scheduleFocus()
+            }
         }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            focusIfNeeded()
+            if window != nil, wantFocus, !isHidden, !isFirstResponder {
+                scheduleFocus()
+            }
         }
 
         func focusIfNeeded() {
-            guard window != nil, wantFocus, !isFirstResponder else { return }
-            let moveEnd = placeCaretAtEnd
-            placeCaretAtEnd = false
-            if becomeFirstResponder() {
-                if moveEnd { moveCaretToEnd() }
-            } else {
+            guard window != nil, wantFocus, !isHidden, !isFirstResponder else { return }
+            // Only focus synchronously when the text view is already laid out with a valid frame; during a fresh
+            // mount (`bounds == .zero`), wait one runloop turn so UIKit's keyboard surface never stalls blank.
+            if bounds.width > 0, bounds.height > 0 {
+                let moveEnd = placeCaretAtEnd
+                placeCaretAtEnd = false
+                if becomeFirstResponder() {
+                    if moveEnd { moveCaretToEnd() }
+                    return
+                }
                 placeCaretAtEnd = moveEnd
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.window != nil, self.wantFocus, !self.isFirstResponder else { return }
-                    let moveEnd = self.placeCaretAtEnd
-                    self.placeCaretAtEnd = false
-                    if self.becomeFirstResponder(), moveEnd {
-                        self.moveCaretToEnd()
-                    }
+            }
+            scheduleFocus()
+        }
+
+        private func scheduleFocus() {
+            guard !pendingFocus else { return }
+            pendingFocus = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.pendingFocus = false
+                guard self.window != nil, self.wantFocus, !self.isHidden, !self.isFirstResponder else { return }
+                let moveEnd = self.placeCaretAtEnd
+                self.placeCaretAtEnd = false
+                if self.becomeFirstResponder(), moveEnd {
+                    self.moveCaretToEnd()
                 }
             }
         }

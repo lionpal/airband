@@ -23,16 +23,10 @@ struct FeedView: View {
     @State var showSearch = false
     /// His poke has just got where it was going: the button says so for a moment.
     @State var pokedNow = false
-    /// What he sent from the box, as its button shows it: on its way (a small spinner), there (a tick for a
-    /// moment), or not sent (try again). Nothing once the button is the microphone again.
-    @State var boxSend: BoxSend?
-    /// Raised each time the box sends: the text field is made anew, empty. Emptying what it is bound to
-    /// was not always drawn (iOS kept showing what he sent, with the binding already empty: the button
-    /// beside it said microphone).
+    /// Raised each time the box sends on macOS: the text field is made anew, empty.
     @State var boxMade = 0
     /// He pressed send while talking, with words typed before: what he said is sent with them once it is made out.
     @State var sendWhenInBox = false
-    enum BoxSend: Equatable { case going, there, failed }
     /// The first run: shown once, until he has been through it.
     @State private var onboarding = !UserDefaults.standard.bool(forKey: "airband.onboarded")
     /// How far his finger has pulled the list of agents open (positive) or closed (negative), while it drags.
@@ -85,7 +79,6 @@ struct FeedView: View {
     /// Follow the end until he scrolls away. A keyboard or layout animation can briefly
     /// hide the last row without changing where he wants to read.
     @State var atEnd = true
-    @State var keyboardVisible = false
     @State var bottomInset: CGFloat = 0
     /// Whether the end is on screen and whether he is scrolling. Held in a plain reference box (like `MenuPlace`) so updating them while
     /// scrolling never invalidates `FeedView.body` mid-scroll.
@@ -109,6 +102,8 @@ struct FeedView: View {
     @State var footHeight: CGFloat = 0
     #if os(iOS)
     @State var typing = false
+    /// Direct handle to the persistently mounted iOS `ComposerField` so tapping Type focuses it immediately.
+    @State var composer = ComposerController()
     #else
     @FocusState var typing: Bool
     #endif
@@ -489,26 +484,28 @@ struct FeedView: View {
         .onChange(of: typing) { _, now in
             guard now else { return }
             // nothing his computers changed is drawn while the keyboard comes up
-            if !keyboardVisible { model.holdWhileKeyboardRises() }
+            if !scroll.keyboardVisible { model.holdWhileKeyboardRises() }
             if liveOpen { showLive(false) }
             if model.view.agentsOpen { withAnimation(.snappy(duration: 0.25)) { model.showAgents(false) } }
         }
         #if os(iOS)
+        // Update non-observed `scroll.keyboardVisible` only: mutating `@State` mid-keyboard-presentation rebuilt
+        // `FeedView.body` and changed `.safeAreaInset` padding while UIKit was attaching the keyboard surface.
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
             let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? .zero
             if end.height > 0 {
-                keyboardVisible = true
+                scroll.keyboardVisible = true
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-            keyboardVisible = true
+            scroll.keyboardVisible = true
             model.keyboardIsUp()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            keyboardVisible = false
+            scroll.keyboardVisible = false
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
-            keyboardVisible = false
+            scroll.keyboardVisible = false
         }
         #endif
         // a question's keyboard button: open the text box, for that question
@@ -847,11 +844,11 @@ struct FeedView: View {
             // into a chat it may not have been marked yet
             #if os(iOS)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-                keyboardVisible = true
+                scroll.keyboardVisible = true
                 if scroll.endShown { atEnd = true }
             }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardVisible = false }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in keyboardVisible = false }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in scroll.keyboardVisible = false }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in scroll.keyboardVisible = false }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
                 if atEnd {
                     withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) }
@@ -1184,6 +1181,9 @@ extension FeedView {
     var endShown = true
     var scrolling = false
     var byHand = false
+    /// Whether the software keyboard is currently shown, kept non-observed so keyboard notifications never
+    /// invalidate `FeedView.body` mid-presentation.
+    var keyboardVisible = false
     /// How tall the chat is between the teams and the bottom of what he can see (above the keyboard, when it is up).
     var room: CGFloat = 400
     /// The chat stands past its end, as the scroll view last said.
