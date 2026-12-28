@@ -489,6 +489,7 @@ struct EditAgentSheet: View {
         self.name = name
         self.sessionId = sessionId
         _currentName = State(initialValue: name)
+        _page = State(initialValue: RadioModel.shared.cachedDefinedAgents)
     }
 
     private var current: DefinedAgent? {
@@ -507,7 +508,7 @@ struct EditAgentSheet: View {
                         open: { opened.append($0) },
                         reload: { await load() }
                     )
-                } else if page != nil {
+                } else if page != nil && !loading {
                     VStack(spacing: 12) {
                         Text("\(currentName) could not be found in your agents.").foregroundStyle(Palette.soft)
                         Button("Try again") { Task { await load() } }
@@ -547,11 +548,20 @@ struct EditAgentSheet: View {
     private func load() async {
         guard !loading else { return }
         loading = true
-        guard let desk = model.desk else { loading = false; return }
+        defer { loading = false }
+        guard let desk = model.desk else { return }
+        // Show locally cached defined agents immediately (0 ms, zero network) before refreshing in the background.
+        if page == nil, let cached = await Task.detached(operation: { desk.cachedDefinedAgents() }).value {
+            for agent in cached.agents { AvatarCache.shared.listed(name: agent.name, version: agent.avatar) }
+            model.cachedDefinedAgents = cached
+            page = cached
+        }
         let latest = await Task.detached { desk.definedAgents() }.value
-        for agent in latest.agents { AvatarCache.shared.listed(name: agent.name, version: agent.avatar) }
-        page = latest
-        loading = false
+        if latest.known || page == nil {
+            for agent in latest.agents { AvatarCache.shared.listed(name: agent.name, version: agent.avatar) }
+            if latest.known { model.cachedDefinedAgents = latest }
+            page = latest
+        }
     }
 }
 
