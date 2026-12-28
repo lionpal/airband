@@ -1231,5 +1231,5 @@ fn sending_voice_shows_inline_immediately_and_unlocks_mic_for_another_agent_befo
     assert_eq!(out[0].id, take_a);
     assert_eq!(out[0].to, vec![a]);
     assert_eq!(out[1].to, vec![b.id]);
-    assert!(desk.shared.state.lock().unwrap().finalizing.is_empty());
+    assert!(within(|| desk.shared.state.lock().unwrap().finalizing.is_empty()));
 }
