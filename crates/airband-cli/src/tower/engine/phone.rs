@@ -81,6 +81,119 @@ pub(in crate::tower) fn paused_as(body: &str, paused: bool) -> Result<String, St
     Ok(format!("+++\n{head}+++\n{charter}"))
 }
 
+/// An agent's file with its `name` or `reports_to` updated in its TOML head, leaving the rest as written.
+fn head_string_as(body: &str, key: &str, value: &str) -> Result<String, String> {
+    let (head, charter) = airband_core::engine::split_agent_file(body)?;
+    let mut doc: toml_edit::DocumentMut = head.parse().map_err(|e: toml_edit::TomlError| format!("Its settings could not be read: {}", airband_core::prose::clip(e.to_string().lines().next().unwrap_or_default(), 80)))?;
+    doc[key] = toml_edit::value(value);
+    let mut head = doc.to_string();
+    if !head.ends_with('\n') {
+        head.push('\n');
+    }
+    Ok(format!("+++\n{head}+++\n{charter}"))
+}
+
+/// Move an agent's memory folder (`memory/<old>/` -> `memory/<new>/`), handling case-only renames on
+/// case-insensitive filesystems (Windows/macOS) and merging if the target folder already exists.
+fn move_memory_folder(dir: &std::path::Path, old_name: &str, new_name: &str) {
+    let old_dir = dir.join(old_name);
+    if !old_dir.is_dir() {
+        return;
+    }
+    let new_dir = dir.join(new_name);
+    if old_name.eq_ignore_ascii_case(new_name) {
+        if old_name != new_name {
+            let tmp = dir.join(format!(".rename-{}", config::random_hex(6)));
+            if airband_io::files::move_to(&old_dir, &tmp).is_ok() {
+                drop(airband_io::files::move_to(&tmp, &new_dir));
+            }
+        }
+        return;
+    }
+    if !new_dir.exists() && airband_io::files::move_to(&old_dir, &new_dir).is_ok() {
+        return;
+    }
+    if airband_io::files::make_folder(&new_dir).is_err() {
+        return;
+    }
+    let mut stack = vec![(old_dir.clone(), new_dir)];
+    while let Some((src, dst)) = stack.pop() {
+        let Ok(entries) = airband_io::files::entries(&src) else { continue };
+        for entry in entries {
+            let Some(name) = entry.file_name() else { continue };
+            let target = dst.join(name);
+            if entry.is_dir() {
+                if airband_io::files::make_folder(&target).is_ok() {
+                    stack.push((entry, target));
+                }
+            } else if !target.exists()
+                && let Ok(Some(bytes)) = airband_io::files::read_bytes(&entry)
+                && airband_io::files::write_atomic(&target, &bytes).is_ok()
+            {
+                drop(airband_io::files::remove(&entry));
+            }
+        }
+    }
+    drop(airband_io::files::remove_folder(&old_dir));
+}
+
+/// Rename an agent defined in memory from his phone: updates its file (`name`), its memory/avatar folder,
+/// any workers whose `reports_to` named it, and its local session bindings, keeping everything allowed with no
+/// second card. Returns the normalized new name.
+pub(in crate::tower) async fn rename(app: &Arc<App>, old_name: &str, typed: &str, session_id: &str) -> Result<String, String> {
+    let new_name = typed.split_whitespace().collect::<Vec<_>>().join(" ");
+    if new_name.is_empty() || new_name.chars().count() > 64 || new_name.contains(['/', '\\']) || !airband_core::engine::path_reads(&format!("{new_name}/{}", airband_core::engine::AVATAR)) {
+        return Err("An agent\u{2019}s name must be 1 to 64 characters without slashes.".into());
+    }
+    tick(app).await;
+    let all = app.engine.with(|k| k.listed.clone());
+    let listed = all.iter().find(|a| a.name.eq_ignore_ascii_case(old_name.trim())).cloned()
+        .ok_or_else(|| format!("There's no agent called {}.", old_name.trim()))?;
+    if listed.name == new_name {
+        return Ok(new_name);
+    }
+    if all.iter().any(|a| a.path != listed.path && a.name.eq_ignore_ascii_case(&new_name)) {
+        return Err(format!("You already have an agent called {new_name}."));
+    }
+    let dir = app.engine.dir();
+    let file = dir.join(&listed.path);
+    let body = airband_io::files::read_text(&file).map_err(|e| e.to_string())?.ok_or_else(|| format!("{} is not in memory on this computer", listed.path))?;
+    let (head, _) = agents::read(&body)?;
+    let changed = head_string_as(&body, "name", &new_name)?;
+    airband_io::files::write_atomic(&file, changed.as_bytes()).map_err(|e| format!("Its file could not be saved: {}", airband_core::prose::clip(&e.to_string(), 80)))?;
+    let station = config::station(&app.cfg());
+    if !matches!(listed.state, AgentState::Broken | AgentState::Asking | AgentState::Refused) {
+        let allowed = Allowed { path: listed.path.clone(), digest: memory::digest(&changed), at: now_secs(), by: format!("{station}, renamed from the user's phone") };
+        app.db(move |store| sync::keep_allowed(store, &allowed, false)).await;
+    }
+    // Keep any workers reporting to this lead pointing at its new name.
+    for worker in all.iter().filter(|a| a.path != listed.path && a.reports_to.as_deref().is_some_and(|r| r.trim().eq_ignore_ascii_case(&listed.name))) {
+        let wfile = dir.join(&worker.path);
+        let Ok(Some(wbody)) = airband_io::files::read_text(&wfile) else { continue };
+        let Ok(wchanged) = head_string_as(&wbody, "reports_to", &new_name) else { continue };
+        if airband_io::files::write_atomic(&wfile, wchanged.as_bytes()).is_ok()
+            && !matches!(worker.state, AgentState::Broken | AgentState::Asking | AgentState::Refused)
+        {
+            let allowed = Allowed { path: worker.path.clone(), digest: memory::digest(&wchanged), at: now_secs(), by: format!("{station}, lead renamed from the user's phone") };
+            app.db(move |store| sync::keep_allowed(store, &allowed, false)).await;
+        }
+    }
+    move_memory_folder(&dir, &listed.name, &new_name);
+    let old_key = agents::bound_key(&listed.name, head.session.as_deref());
+    let new_key = agents::bound_key(&new_name, head.session.as_deref());
+    let (old_n, new_n, sid) = (listed.name.clone(), new_name.clone(), session_id.to_string());
+    app.db(move |store| {
+        use rusqlite::params;
+        drop(store.conn().execute("delete from bound where name = ?1", [&old_key]));
+        drop(store.conn().execute("insert or replace into bound (name, agent) values (?1, ?2)", params![new_key, sid]));
+        drop(store.conn().execute("update engine_sessions set name = ?2 where lower(name) = lower(?1)", params![old_n, new_n]));
+        drop(store.conn().execute("update engine_sessions set lead = ?2 where lower(lead) = lower(?1)", params![old_n, new_n]));
+    }).await;
+    tick(app).await;
+    sync::share_later(app);
+    Ok(new_name)
+}
+
 /// What the agent that helps the user hand off work is told first: airband's own, the same everywhere.
 const BUILDER: &str = include_str!("builder.md");
 

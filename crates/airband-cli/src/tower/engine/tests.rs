@@ -1171,6 +1171,37 @@ async fn an_agents_picture_is_kept_in_memory_and_reaches_another_computer_byte_f
     assert_eq!(state_of(&app, "lead").await.avatar, None);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn renaming_a_defined_agent_updates_its_file_avatar_workers_and_stays_allowed() {
+    use airband_core::engine::SetAvatar;
+    let (app, _) = tower("engine-rename", serde_json::json!({}));
+    write(&app, "agents/lead.md", &file("lead", "keep", "", "You coordinate builds.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "lead", AgentState::Here).await;
+    write(&app, "agents/worker.md", &file("worker", "keep", "reports_to = \"lead\"\n", "You build things.")).await;
+    answer_card(&app, permit::ALLOW, Some(true));
+    until_state(&app, "worker", AgentState::Here).await;
+
+    let png = airband_core::encode::unbase64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=").unwrap();
+    phone::set_avatar(&app, SetAvatar { name: "lead".into(), jpeg: Some(airband_core::encode::base64(&png)) }).await.unwrap();
+    let avatar_ver = state_of(&app, "lead").await.avatar.expect("avatar before rename");
+
+    // Duplicate name is refused.
+    assert!(phone::rename(&app, "lead", "worker", "s1").await.is_err());
+
+    // Valid rename updates name, keeps avatar + allowance, and rewrites worker's reports_to.
+    let renamed = phone::rename(&app, "lead", "build captain", "s1").await.unwrap();
+    assert_eq!(renamed, "build captain");
+    let now = state_of(&app, "build captain").await;
+    assert_eq!(now.state, AgentState::Here, "renamed by user: no second approval card");
+    assert_eq!(now.avatar.as_deref(), Some(avatar_ver.as_str()), "avatar moved with renamed agent");
+    let got_avatar = phone::avatar(&app, "build captain").await.unwrap();
+    assert_eq!(airband_core::encode::unbase64(&got_avatar.jpeg).unwrap(), png);
+    let worker_now = state_of(&app, "worker").await;
+    assert_eq!(worker_now.state, AgentState::Here, "worker stayed allowed after lead rename");
+    assert_eq!(worker_now.reports_to.as_deref(), Some("build captain"));
+}
+
 /// A file that holds what looks like a secret is never in memory: not copied, listed with why, and its agent told.
 /// Memory backed up to git is memory as it is, as one repo, pushed on top of what the remote has: a commit only
 /// when something changed, and never a secret, nor a file memory does not carry.

@@ -207,7 +207,7 @@ struct BadgeIcon: Identifiable, Hashable {
         BadgeIcon(symbol: "quote.opening", category: .writing, keywords: "dialogue script copy quote"),
         BadgeIcon(symbol: "character.book.closed.fill", category: .writing, keywords: "language translation chinese localization"),
         BadgeIcon(symbol: "graduationcap.fill", category: .writing, keywords: "learning education tutor teacher curriculum"),
-        BadgeIcon(symbol: "lightbulb.fill", category: .writing, keywords: "ideas brainstorm pitch creative"),
+        BadgeIcon(symbol: "lightbulb.fill", category: .writing, keywords: "ideation ideas brainstorm concept pitch creative lightbulb"),
         BadgeIcon(symbol: "brain.head.profile", category: .writing, keywords: "research thinker planner memory ai"),
         BadgeIcon(symbol: "atom", category: .writing, keywords: "science physics research lab"),
         BadgeIcon(symbol: "flask.fill", category: .writing, keywords: "experiment lab prototype test"),
@@ -318,6 +318,14 @@ struct BadgeChoice: Codable, Equatable {
         if let data = try? JSONEncoder().encode(self) {
             UserDefaults.standard.set(data, forKey: Self.key(for: name))
         }
+    }
+
+    /// Move the remembered customizer choice when a named agent is renamed.
+    static func migrate(from oldName: String, to newName: String) {
+        let oldKey = key(for: oldName), newKey = key(for: newName)
+        guard oldKey != newKey, let data = UserDefaults.standard.data(forKey: oldKey) else { return }
+        UserDefaults.standard.set(data, forKey: newKey)
+        UserDefaults.standard.removeObject(forKey: oldKey)
     }
 }
 

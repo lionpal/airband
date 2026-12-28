@@ -143,6 +143,8 @@ struct AgentCard: View {
     let workers: [DefinedAgent]
     /// The live session id when opened from an agent's own chat menu, if any.
     var sessionId: String? = nil
+    /// Called after a named agent is renamed so its parent sheet tracks the new name before reloading.
+    var onRenamed: ((String) -> Void)? = nil
     let open: (String) -> Void
     let reload: () async -> Void
     @State private var wrong: String?
@@ -154,15 +156,13 @@ struct AgentCard: View {
     @State private var fromCamera = false
     @State private var fromFiles = false
     @State private var customizing = false
+    @State private var detailsOpen = false
     @State private var renaming = false
     @State private var newName = ""
 
     @ObservedObject private var avatars = AvatarCache.shared
 
     private var liveSessionId: String? { sessionId ?? agent.agent }
-    private var liveCallsign: String {
-        liveSessionId.flatMap { model.member($0)?.agent.callsign } ?? agent.name
-    }
     private var hasPicture: Bool {
         if avatars.isRemoved(name: agent.name, version: agent.avatar) { return false }
         return agent.avatar != nil || avatars.preview(name: agent.name, version: agent.avatar) != nil
@@ -182,38 +182,19 @@ struct AgentCard: View {
                     Label(agent.stateLine, systemImage: agent.state == .asking ? "hand.raised" : agent.state == .paused ? "pause.circle" : "exclamationmark.triangle")
                         .foregroundStyle(agent.state.colour)
                 }
-            }
-            if !workers.isEmpty {
-                Section("Subagents") {
-                    ForEach(workers, id: \.name) { worker in
-                        Button { open(worker.name) } label: { AgentIDCard(defined: worker, size: .helper, horizontalInset: Self.rowInset) }
-                            .buttonStyle(.plain)
-                            .listRowBackground(Color.clear).listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
-                    }
+                if let card = agent.card {
+                    Button("Allow") { change("It was not sent.") { try $0.tap(messageId: card, tapped: .allow) } }.disabled(working)
+                    Button("Deny", role: .destructive) { change("It was not sent.") { try $0.tap(messageId: card, tapped: .deny) } }.disabled(working)
                 }
             }
-            Section("Schedule") {
-                if let runs = agent.agentCard.runs { LabeledContent("Runs", value: runs) }
-                if let computer = agent.computer ?? agent.computers.first { LabeledContent("Where", value: computer) }
-                if let last = agent.lastRun { LabeledContent("Last run", value: last.line) }
-                if let said = agent.lastRun?.said { Text(said).font(.system(size: 14)).foregroundStyle(Palette.soft) }
-                if let next = agent.nextRun { LabeledContent("Next run", value: Date(timeIntervalSince1970: TimeInterval(next) / 1000).formatted(.relative(presentation: .named))) }
-            }
-            .listRowInsets(EdgeInsets(top: 8, leading: Self.rowInset, bottom: 8, trailing: Self.rowInset))
-            if !agent.may.isEmpty || !agent.asks.isEmpty || !agent.never.isEmpty {
-                Section {
-                    rules(AgentIDCard.words.may, agent.may.map { ($0, false) })
-                    rules(AgentIDCard.words.asks, agent.asks.map { ($0, false) }, colour: Palette.ask)
-                    rules(AgentIDCard.words.never, agent.never.map { ($0.says, $0.kept) })
-                } header: {
-                    Text("How it works")
-                }
-            }
+            // Primary editing and quick actions first so he never has to scroll past schedule/charter details.
             Section {
                 Button { customizing = true } label: { Label("Customize badge", systemImage: "paintpalette") }
                     .disabled(working)
                     .accessibilityIdentifier("customize-badge")
+                if liveSessionId != nil {
+                    Button { newName = agent.name; renaming = true } label: { Label("Rename", systemImage: "pencil") }.disabled(working)
+                }
                 if hasPicture {
                     Menu {
                         Button { choosing = true } label: { Label("Change picture", systemImage: "photo") }
@@ -225,33 +206,56 @@ struct AgentCard: View {
                 } else {
                     Button { choosing = true } label: { Label("Add picture", systemImage: "photo") }.disabled(working)
                 }
-                if liveSessionId != nil {
-                    Button { newName = liveCallsign; renaming = true } label: { Label("Rename", systemImage: "pencil") }.disabled(working)
-                }
-                if let card = agent.card {
-                    Button("Allow") { change("It was not sent.") { try $0.tap(messageId: card, tapped: .allow) } }.disabled(working)
-                    Button("Deny", role: .destructive) { change("It was not sent.") { try $0.tap(messageId: card, tapped: .deny) } }.disabled(working)
-                }
-                if agent.state == .running || agent.state == .paused {
-                    let pausing = agent.state == .running
-                    Button(pausing ? "Pause" : "Run again") { change("It did not change.") { try $0.pauseDefined(name: agent.name, paused: pausing) } }.disabled(working)
-                }
                 if let chat = agent.agent {
-                    Button("Open its chat") {
+                    Button {
                         model.look(agent: chat)
                         model.showAgentsPage = false
                         model.editAgentAsk = nil
+                    } label: {
+                        Label("Open its chat", systemImage: "bubble.left")
                     }
+                }
+                if agent.state == .running || agent.state == .paused {
+                    let pausing = agent.state == .running
+                    Button {
+                        change("It did not change.") { try $0.pauseDefined(name: agent.name, paused: pausing) }
+                    } label: {
+                        Label(pausing ? "Pause" : "Run again", systemImage: pausing ? "pause.circle" : "play.circle")
+                    }
+                    .disabled(working)
                 }
             }
             if let wrong {
                 Section { Text(wrong).foregroundStyle(Color.red) }
             }
+            if !workers.isEmpty {
+                Section("Subagents") {
+                    ForEach(workers, id: \.name) { worker in
+                        Button { open(worker.name) } label: { AgentIDCard(defined: worker, size: .helper, horizontalInset: Self.rowInset) }
+                            .buttonStyle(.plain)
+                            .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
+                    }
+                }
+            }
+            // Less frequently edited details (schedule, rules, charter file, tool) tucked neatly below.
             Section {
-                NavigationLink("Its file") { DefinedFileView(name: agent.name) }
-                if let lead = agent.reportsTo { LabeledContent("Reports to", value: lead) }
-                if let tool = [agent.harness, agent.model].compactMap({ $0 }).joined(separator: " · ").nilIfEmpty {
-                    LabeledContent("Tool", value: tool)
+                DisclosureGroup("Details", isExpanded: $detailsOpen) {
+                    if let runs = agent.agentCard.runs { LabeledContent("Runs", value: runs) }
+                    if let computer = agent.computer ?? agent.computers.first { LabeledContent("Where", value: computer) }
+                    if let last = agent.lastRun { LabeledContent("Last run", value: last.line) }
+                    if let said = agent.lastRun?.said { Text(said).font(.system(size: 14)).foregroundStyle(Palette.soft) }
+                    if let next = agent.nextRun { LabeledContent("Next run", value: Date(timeIntervalSince1970: TimeInterval(next) / 1000).formatted(.relative(presentation: .named))) }
+                    if !agent.may.isEmpty || !agent.asks.isEmpty || !agent.never.isEmpty {
+                        rules(AgentIDCard.words.may, agent.may.map { ($0, false) })
+                        rules(AgentIDCard.words.asks, agent.asks.map { ($0, false) }, colour: Palette.ask)
+                        rules(AgentIDCard.words.never, agent.never.map { ($0.says, $0.kept) })
+                    }
+                    NavigationLink("Its file") { DefinedFileView(name: agent.name) }
+                    if let lead = agent.reportsTo { LabeledContent("Reports to", value: lead) }
+                    if let tool = [agent.harness, agent.model].compactMap({ $0 }).joined(separator: " · ").nilIfEmpty {
+                        LabeledContent("Tool", value: tool)
+                    }
                 }
             }
         }
@@ -311,9 +315,7 @@ struct AgentCard: View {
                 #endif
                 .autocorrectionDisabled()
             Button("Rename") {
-                if let id = liveSessionId {
-                    model.renameAgent(id, to: newName, was: liveCallsign)
-                }
+                renameTo(newName)
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -353,6 +355,26 @@ struct AgentCard: View {
                     await reload()
                     dismiss()
                 }
+            }
+        }
+    }
+
+    /// Rename the named agent (both its definition in memory and its live session), then refresh this card.
+    private func renameTo(_ raw: String) {
+        let trimmed = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !trimmed.isEmpty, trimmed != agent.name, !working, let id = liveSessionId, let desk = model.desk else { return }
+        working = true
+        wrong = nil
+        let oldName = agent.name
+        model.ask("The agent was not renamed.", { try desk.renameAgent(agent: id, to: trimmed) }) { _, failed in
+            working = false
+            if let failed {
+                wrong = failed
+            } else {
+                BadgeChoice.migrate(from: oldName, to: trimmed)
+                onRenamed?(trimmed)
+                model.refresh()
+                Task { await reload() }
             }
         }
     }
@@ -458,12 +480,19 @@ struct EditAgentSheet: View {
     @Environment(\.dismiss) private var dismiss
     let name: String
     let sessionId: String?
+    @State private var currentName: String
     @State private var page: DefinedAgents?
     @State private var loading = false
     @State private var opened: [String] = []
 
+    init(name: String, sessionId: String?) {
+        self.name = name
+        self.sessionId = sessionId
+        _currentName = State(initialValue: name)
+    }
+
     private var current: DefinedAgent? {
-        page?.agents.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+        page?.agents.first { $0.name.caseInsensitiveCompare(currentName) == .orderedSame }
     }
 
     var body: some View {
@@ -474,12 +503,13 @@ struct EditAgentSheet: View {
                         agent: agent,
                         workers: page.agents.filter { $0.reportsTo?.caseInsensitiveCompare(agent.name) == .orderedSame },
                         sessionId: sessionId,
+                        onRenamed: { currentName = $0 },
                         open: { opened.append($0) },
                         reload: { await load() }
                     )
                 } else if page != nil {
                     VStack(spacing: 12) {
-                        Text("\(name) could not be found in your agents.").foregroundStyle(Palette.soft)
+                        Text("\(currentName) could not be found in your agents.").foregroundStyle(Palette.soft)
                         Button("Try again") { Task { await load() } }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -489,10 +519,13 @@ struct EditAgentSheet: View {
                 }
             }
             .navigationDestination(for: String.self) { sub in
-                if let page, let agent = page.agents.first(where: { $0.name == sub }) {
+                if let page, let agent = page.agents.first(where: { $0.name.caseInsensitiveCompare(sub) == .orderedSame }) {
                     AgentCard(
                         agent: agent,
                         workers: page.agents.filter { $0.reportsTo?.caseInsensitiveCompare(agent.name) == .orderedSame },
+                        onRenamed: { renamed in
+                            if let idx = opened.lastIndex(of: sub) { opened[idx] = renamed }
+                        },
                         open: { opened.append($0) },
                         reload: { await load() }
                     )
