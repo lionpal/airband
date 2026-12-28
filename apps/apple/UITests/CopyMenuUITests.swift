@@ -27,6 +27,7 @@ final class CopyMenuUITests: DemoTestCase {
         app.buttons["Type"].tap()
         let box = app.textFields.firstMatch.exists ? app.textFields.firstMatch : app.textViews.firstMatch
         XCTAssert(box.waitForExistence(timeout: 5))
+        XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 10))
         box.typeText("Sample line for the clipboard")
         app.buttons["Send"].tap()
         let line = app.descendants(matching: .any).matching(identifier: "words").firstMatch
