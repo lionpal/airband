@@ -135,7 +135,7 @@ struct BadgeIcon: Identifiable, Hashable {
         BadgeIcon(symbol: "film.fill", category: .media, keywords: "movie reels cinema editor film"),
         BadgeIcon(symbol: "movieclapper.fill", category: .media, keywords: "reels director cinema scene cut movie"),
         BadgeIcon(symbol: "camera.fill", category: .media, keywords: "photo camera capture shot render"),
-        BadgeIcon(symbol: "aperture", category: .media, keywords: "lens photo render lighting camera"),
+        BadgeIcon(symbol: "camera.aperture", category: .media, keywords: "lens photo render lighting camera"),
         BadgeIcon(symbol: "photo.fill", category: .media, keywords: "image picture asset gallery"),
         BadgeIcon(symbol: "photo.stack.fill", category: .media, keywords: "gallery frames batch images storyboard"),
         BadgeIcon(symbol: "play.fill", category: .media, keywords: "video play stream run media"),
