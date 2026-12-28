@@ -118,14 +118,19 @@ final class AgentAvatarTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
 
-        // A brand-new AvatarCache (cold app restart) loads the icon straight from disk synchronously.
+        // A brand-new AvatarCache (cold app restart) loads the icon straight from disk synchronously,
+        // regardless of agent name casing, and marks it exact so menu redraws never re-fetch over the network.
         let restarted = AvatarCache(directory: dir)
-        let loaded = try XCTUnwrap(restarted.preview(name: "video reels", version: "v1"))
+        XCTAssertTrue(restarted.hasExact(name: "Video Reels", version: "v1"))
+        let loaded = try XCTUnwrap(restarted.preview(name: "Video Reels", version: "v1"))
         XCTAssertEqual(loaded.cgImage?.width, 256)
         XCTAssertEqual(loaded.cgImage?.height, 256)
+        // Fallback keeps the last known image while a newer version downloads instead of flashing initials.
+        XCTAssertNotNil(restarted.fallback(name: "video reels"))
 
-        // Clearing removes it from disk too.
+        // Clearing removes it from disk and fallback too.
         restarted.clear(name: "video reels", previous: "v1")
+        XCTAssertNil(restarted.fallback(name: "video reels"))
         for _ in 0..<50 {
             let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
             if files.isEmpty { break }

@@ -425,20 +425,43 @@ impl Desk {
     }
 
     /// An agent's picture, as JPEG or PNG, with its version: what [`DefinedAgent::avatar`] names, to keep it by. Asked of
-    /// each computer he reaches until one has it. Blocks.
+    /// every reachable computer in parallel so a computer without the file (or a slow peer) never stalls or fails
+    /// the lookup. Blocks.
     pub fn defined_avatar(&self, name: String, version: String) -> Result<DefinedAvatar, RadioError> {
+        let radios = self.online_radios();
+        if radios.is_empty() {
+            return Err(RadioError::gone("picture"));
+        }
+        let answers: Vec<_> = std::thread::scope(|s| {
+            let asked: Vec<_> = radios.iter().map(|radio| {
+                let name = name.clone();
+                s.spawn(move || radio.engine_avatar(name))
+            }).collect();
+            asked.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(RadioError::gone("picture")))).collect()
+        });
+        let mut fallback: Option<DefinedAvatar> = None;
         let mut last = RadioError::gone("picture");
-        for radio in self.online_radios() {
-            match radio.engine_avatar(name.clone()) {
-                Ok(a) if a.version != version || airband_core::engine::avatar_version(&a.jpeg) != version => continue,
-                Ok(a) => match airband_core::encode::unbase64(&a.jpeg) {
-                    Some(jpeg) => return Ok(DefinedAvatar { version: a.version, jpeg }),
-                    None => last = RadioError::gone("picture"),
-                },
+        for answer in answers {
+            match answer {
+                Ok(a) => {
+                    if airband_core::engine::avatar_version(&a.jpeg) != a.version {
+                        continue;
+                    }
+                    let Some(jpeg) = airband_core::encode::unbase64(&a.jpeg) else {
+                        last = RadioError::gone("picture");
+                        continue;
+                    };
+                    if a.version == version {
+                        return Ok(DefinedAvatar { version: a.version, jpeg });
+                    }
+                    if fallback.is_none() {
+                        fallback = Some(DefinedAvatar { version: a.version, jpeg });
+                    }
+                }
                 Err(e) => last = e,
             }
         }
-        Err(last)
+        fallback.ok_or(last)
     }
 
     /// Give an agent a picture: a square JPEG or PNG of up to 256 pixels, 256 KB at most, made on the phone. Nothing takes

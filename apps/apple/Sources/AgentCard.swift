@@ -24,7 +24,9 @@ struct AgentAvatar: View {
     var body: some View {
         Group {
             if !cache.isRemoved(name: name, version: version),
-               let image = cache.preview(name: name, version: version) ?? (loaded?.key == key ? loaded?.image : nil) {
+               let image = cache.preview(name: name, version: version)
+                   ?? (loaded?.key == key ? loaded?.image : nil)
+                   ?? (version != nil ? cache.fallback(name: name) : nil) {
                 Image(uiImage: image).resizable().scaledToFill()
             } else if let badge {
                 SquareBadge(text: badge.text, fill: Palette.team(badge.colour), size: size)
@@ -38,10 +40,12 @@ struct AgentAvatar: View {
         .accessibilityHidden(true)
         .task(id: key) {
             guard let version, let desk = model.desk else { return }
+            // Already cached in memory or on disk for this exact version: never re-fetch on menu redraw.
+            guard !cache.hasExact(name: name, version: version) else { return }
             let requested = key
-            let image = await cache.image(name: name, version: version, desk: desk)
-            guard !Task.isCancelled else { return }
-            loaded = image.map { (requested, $0) }
+            if let image = await cache.image(name: name, version: version, desk: desk), !Task.isCancelled {
+                loaded = (requested, image)
+            }
         }
     }
 
@@ -51,12 +55,18 @@ struct AgentAvatar: View {
     }
 }
 
-/// The agents' pictures, by name and version: kept in memory and persisted on disk in the app's own folder so
-/// icons and photos render immediately on cold launch without re-fetching over the network.
+/// The agents' pictures, by name and version: kept in a strong bounded in-memory cache (never evicted by
+/// `NSCache` on memory pressure or backgrounding) and persisted on disk in the app's own folder so icons and
+/// photos render immediately on cold launch and never reload or flop back to letters on menu redraws.
 @MainActor
 final class AvatarCache: ObservableObject {
     static let shared = AvatarCache(directory: RadioModel.ownFolder.appendingPathComponent("avatars", isDirectory: true))
-    private let kept = NSCache<NSString, UIImage>()
+    private static let maxEntries = 256
+    private var kept: [String: UIImage] = [:]
+    private var keptOrder: [String] = []
+    /// Most recently known image per canonical agent name so a version update or transient fetch error never
+    /// flashes back to initials while the refreshed image loads.
+    private var lastByName: [String: UIImage] = [:]
     private let directory: URL?
     private var inFlight: [String: Task<UIImage?, Never>] = [:]
     @Published private var uploading: [String: UIImage] = [:]
@@ -74,29 +84,48 @@ final class AvatarCache: ObservableObject {
         self.directory = directory
     }
 
-    private static func prefix(for name: String) -> String {
-        Data(name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().utf8)
-            .map { String(format: "%02x", $0) }
-            .joined()
+    private static func canonical(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
-    private func fileURL(name: String, version: String) -> URL? {
+    private static func cacheKey(id: String, version: String) -> String {
+        "\(id)|\(version)"
+    }
+
+    private static func prefix(for id: String) -> String {
+        Data(id.utf8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func fileURL(id: String, version: String) -> URL? {
         guard let directory else { return nil }
         let safeVersion = version.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
         guard !safeVersion.isEmpty else { return nil }
-        return directory.appendingPathComponent("\(Self.prefix(for: name))-\(safeVersion).img")
+        return directory.appendingPathComponent("\(Self.prefix(for: id))-\(safeVersion).img")
     }
 
-    private func loadFromDisk(name: String, version: String) -> UIImage? {
-        guard let url = fileURL(name: name, version: version),
+    private func storeInMemory(id: String, version: String, image: UIImage) {
+        let key = Self.cacheKey(id: id, version: version)
+        if kept[key] == nil {
+            keptOrder.append(key)
+            if keptOrder.count > Self.maxEntries {
+                let oldest = keptOrder.removeFirst()
+                kept.removeValue(forKey: oldest)
+            }
+        }
+        kept[key] = image
+        lastByName[id] = image
+    }
+
+    private func loadFromDisk(id: String, version: String) -> UIImage? {
+        guard let url = fileURL(id: id, version: version),
               let data = try? Data(contentsOf: url),
               let image = UIImage(data: data) else { return nil }
         return image
     }
 
-    private func saveToDisk(name: String, version: String, bytes: Data) {
-        guard let directory, let url = fileURL(name: name, version: version) else { return }
-        let pref = Self.prefix(for: name) + "-"
+    private func saveToDisk(id: String, version: String, bytes: Data) {
+        guard let directory, let url = fileURL(id: id, version: version) else { return }
+        let pref = Self.prefix(for: id) + "-"
         let keepName = url.lastPathComponent
         DispatchQueue.global(qos: .utility).async {
             let fm = FileManager.default
@@ -111,9 +140,9 @@ final class AvatarCache: ObservableObject {
         }
     }
 
-    private func removeFromDisk(name: String) {
+    private func removeFromDisk(id: String) {
         guard let directory else { return }
-        let pref = Self.prefix(for: name) + "-"
+        let pref = Self.prefix(for: id) + "-"
         DispatchQueue.global(qos: .utility).async {
             let fm = FileManager.default
             if let existing = try? fm.contentsOfDirectory(atPath: directory.path) {
@@ -125,80 +154,106 @@ final class AvatarCache: ObservableObject {
     }
 
     func isRemoved(name: String, version: String?) -> Bool {
-        guard let gone = removed[name] else { return false }
+        let id = Self.canonical(name)
+        guard let gone = removed[id] else { return false }
         return gone.contains(version)
     }
 
+    func hasExact(name: String, version: String) -> Bool {
+        let id = Self.canonical(name)
+        if uploading[id] != nil { return true }
+        if isRemoved(name: name, version: version) { return true }
+        if let edit = saved[id], edit.version == version { return true }
+        let key = Self.cacheKey(id: id, version: version)
+        if kept[key] != nil { return true }
+        if let disk = loadFromDisk(id: id, version: version) {
+            storeInMemory(id: id, version: version, image: disk)
+            return true
+        }
+        return false
+    }
+
     func preview(name: String, version: String?) -> UIImage? {
-        if let image = uploading[name] { return image }
+        let id = Self.canonical(name)
+        if let image = uploading[id] { return image }
         if isRemoved(name: name, version: version) { return nil }
-        if let edit = saved[name], version == edit.version || edit.previous.contains(version) { return edit.image }
+        if let edit = saved[id], version == edit.version || edit.previous.contains(version) { return edit.image }
         guard let version else { return nil }
-        let key = "\(name)|\(version)" as NSString
-        if let hit = kept.object(forKey: key) { return hit }
-        if let disk = loadFromDisk(name: name, version: version) {
-            kept.setObject(disk, forKey: key)
+        let key = Self.cacheKey(id: id, version: version)
+        if let hit = kept[key] { return hit }
+        if let disk = loadFromDisk(id: id, version: version) {
+            storeInMemory(id: id, version: version, image: disk)
             return disk
         }
         return nil
     }
 
+    /// Last known image for `name` while a newer version downloads, so redraws never flash back to initials.
+    func fallback(name: String) -> UIImage? {
+        let id = Self.canonical(name)
+        return lastByName[id]
+    }
+
     func begin(name: String, image: UIImage) -> Bool {
-        guard uploading[name] == nil else { return false }
-        removed[name] = nil
-        uploading[name] = image
+        let id = Self.canonical(name)
+        guard uploading[id] == nil else { return false }
+        removed[id] = nil
+        uploading[id] = image
         return true
     }
 
     func clear(name: String, previous: String?) {
-        uploading[name] = nil
+        let id = Self.canonical(name)
+        uploading[id] = nil
         var old: Set<String?> = [previous]
-        if let last = saved.removeValue(forKey: name) {
+        if let last = saved.removeValue(forKey: id) {
             old.formUnion(last.previous)
             old.insert(last.version)
-            kept.removeObject(forKey: "\(name)|\(last.version)" as NSString)
         }
-        if let previous {
-            kept.removeObject(forKey: "\(name)|\(previous)" as NSString)
-        }
-        removed[name] = old
-        removeFromDisk(name: name)
+        let prefix = "\(id)|"
+        kept = kept.filter { !$0.key.hasPrefix(prefix) }
+        keptOrder.removeAll { $0.hasPrefix(prefix) }
+        lastByName.removeValue(forKey: id)
+        removed[id] = old
+        removeFromDisk(id: id)
     }
 
     func finish(name: String, previous: String?, version: String?, bytes: Data? = nil) {
-        guard let image = uploading[name] else { return }
+        let id = Self.canonical(name)
+        guard let image = uploading[id] else { return }
         if let version {
             var old: Set<String?> = [previous]
-            if let last = saved[name] {
+            if let last = saved[id] {
                 old.formUnion(last.previous)
                 old.insert(last.version)
             }
-            saved[name] = Saved(version: version, previous: old, image: image)
-            kept.setObject(image, forKey: "\(name)|\(version)" as NSString)
+            saved[id] = Saved(version: version, previous: old, image: image)
+            storeInMemory(id: id, version: version, image: image)
             if let bytes {
-                saveToDisk(name: name, version: version, bytes: bytes)
+                saveToDisk(id: id, version: version, bytes: bytes)
             } else if let png = image.pngData() {
-                saveToDisk(name: name, version: version, bytes: png)
+                saveToDisk(id: id, version: version, bytes: png)
             }
         }
-        uploading[name] = nil
+        uploading[id] = nil
     }
 
     /// A fresh agents list has caught up, or shows a later edit made on another computer.
     func listed(name: String, version: String?) {
-        if let gone = removed[name], version == nil || !gone.contains(version) {
-            removed[name] = nil
+        let id = Self.canonical(name)
+        if let gone = removed[id], version == nil || !gone.contains(version) {
+            removed[id] = nil
         }
-        guard let edit = saved[name], version == edit.version || !edit.previous.contains(version) else { return }
-        saved[name] = nil
+        guard let edit = saved[id], version == edit.version || !edit.previous.contains(version) else { return }
+        saved[id] = nil
     }
 
     func image(name: String, version: String, desk: Desk) async -> UIImage? {
-        let keyStr = "\(name)|\(version)"
-        let key = keyStr as NSString
-        if let had = kept.object(forKey: key) { return had }
-        if let disk = loadFromDisk(name: name, version: version) {
-            kept.setObject(disk, forKey: key)
+        let id = Self.canonical(name)
+        let keyStr = Self.cacheKey(id: id, version: version)
+        if let had = kept[keyStr] { return had }
+        if let disk = loadFromDisk(id: id, version: version) {
+            storeInMemory(id: id, version: version, image: disk)
             return disk
         }
         if let existing = inFlight[keyStr] {
@@ -206,15 +261,20 @@ final class AvatarCache: ObservableObject {
         }
         let task = Task<UIImage?, Never> {
             let got = await Task.detached { try? desk.definedAvatar(name: name, version: version) }.value
-            guard let got, got.version == version, let image = UIImage(data: got.jpeg) else { return nil }
-            kept.setObject(image, forKey: key)
-            saveToDisk(name: name, version: version, bytes: got.jpeg)
+            guard let got, let image = UIImage(data: got.jpeg) else { return nil }
+            storeInMemory(id: id, version: version, image: image)
+            if got.version != version {
+                storeInMemory(id: id, version: got.version, image: image)
+            }
+            saveToDisk(id: id, version: version, bytes: got.jpeg)
+            // Notify any sibling AgentAvatar views sharing this agent whose `.task` may have been cancelled on redraw.
+            objectWillChange.send()
             return image
         }
         inFlight[keyStr] = task
         let result = await task.value
         inFlight[keyStr] = nil
-        return result
+        return result ?? lastByName[id]
     }
 }
 
