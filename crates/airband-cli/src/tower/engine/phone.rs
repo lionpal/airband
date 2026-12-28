@@ -93,48 +93,38 @@ fn head_string_as(body: &str, key: &str, value: &str) -> Result<String, String> 
     Ok(format!("+++\n{head}+++\n{charter}"))
 }
 
-/// Move an agent's memory folder (`memory/<old>/` -> `memory/<new>/`), handling case-only renames on
-/// case-insensitive filesystems (Windows/macOS) and merging if the target folder already exists.
-fn move_memory_folder(dir: &std::path::Path, old_name: &str, new_name: &str) {
-    let old_dir = dir.join(old_name);
-    if !old_dir.is_dir() {
-        return;
-    }
-    let new_dir = dir.join(new_name);
-    if old_name.eq_ignore_ascii_case(new_name) {
-        if old_name != new_name {
-            let tmp = dir.join(format!(".rename-{}", config::random_hex(6)));
-            if airband_io::files::move_to(&old_dir, &tmp).is_ok() {
-                drop(airband_io::files::move_to(&tmp, &new_dir));
-            }
-        }
-        return;
-    }
-    if !new_dir.exists() && airband_io::files::move_to(&old_dir, &new_dir).is_ok() {
-        return;
-    }
-    if airband_io::files::make_folder(&new_dir).is_err() {
-        return;
-    }
-    let mut stack = vec![(old_dir.clone(), new_dir)];
-    while let Some((src, dst)) = stack.pop() {
-        let Ok(entries) = airband_io::files::entries(&src) else { continue };
-        for entry in entries {
-            let Some(name) = entry.file_name() else { continue };
-            let target = dst.join(name);
-            if entry.is_dir() {
-                if airband_io::files::make_folder(&target).is_ok() {
-                    stack.push((entry, target));
-                }
-            } else if !target.exists()
-                && let Ok(Some(bytes)) = airband_io::files::read_bytes(&entry)
-                && airband_io::files::write_atomic(&target, &bytes).is_ok()
-            {
-                drop(airband_io::files::remove(&entry));
-            }
+/// Move the whole folder or leave it alone. A folder from a previous agent can contain
+/// different notes with the same names, even when no agent has that name now.
+fn move_memory_folder(dir: &std::path::Path, old_name: &str, new_name: &str) -> Result<bool, String> {
+    use airband_core::engine::{AGENTS_FOLDER, FINISHED_FOLDER};
+    use airband_io::files;
+    for name in [old_name, new_name] {
+        if name.eq_ignore_ascii_case(AGENTS_FOLDER) || name.eq_ignore_ascii_case(FINISHED_FOLDER)
+            || name.contains(['/', '\\', ':']) || !airband_core::engine::path_reads(&format!("{name}/{}", airband_core::engine::AVATAR))
+        {
+            return Err("That name cannot be used for an agent’s memory folder.".into());
         }
     }
-    drop(airband_io::files::remove_folder(&old_dir));
+    let from = dir.join(old_name);
+    let to = dir.join(new_name);
+    let failed = |e: std::io::Error| format!("The memory folder could not be moved: {e}");
+    let folder = |path: &std::path::Path| match files::link_metadata(path) {
+        Ok(meta) if meta.is_dir() => Ok(true),
+        Ok(_) => Err("An agent’s memory must be a folder of its own.".to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(failed(e)),
+    };
+    let present = folder(&from)?;
+    // On a case-insensitive disk the two spellings may already name the same folder.
+    if folder(&to)? && (!present || !old_name.eq_ignore_ascii_case(new_name)
+        || files::real_path(&from).map_err(failed)? != files::real_path(&to).map_err(failed)?)
+    {
+        return Err("That name already has a memory folder. Pick another name.".into());
+    }
+    if present {
+        files::move_to(&from, &to).map_err(failed)?;
+    }
+    Ok(present)
 }
 
 /// Rename an agent defined in memory from his phone: updates its file (`name`), its memory/avatar folder,
@@ -160,7 +150,13 @@ pub(in crate::tower) async fn rename(app: &Arc<App>, old_name: &str, typed: &str
     let body = airband_io::files::read_text(&file).map_err(|e| e.to_string())?.ok_or_else(|| format!("{} is not in memory on this computer", listed.path))?;
     let (head, _) = agents::read(&body)?;
     let changed = head_string_as(&body, "name", &new_name)?;
-    airband_io::files::write_atomic(&file, changed.as_bytes()).map_err(|e| format!("Its file could not be saved: {}", airband_core::prose::clip(&e.to_string(), 80)))?;
+    let moved = move_memory_folder(&dir, &listed.name, &new_name)?;
+    if let Err(e) = airband_io::files::write_atomic(&file, changed.as_bytes()) {
+        if moved && let Err(why) = move_memory_folder(&dir, &new_name, &listed.name) {
+            return Err(format!("The agent file could not be saved. Its memory is under {new_name}. {why}"));
+        }
+        return Err(format!("Its file could not be saved: {}", airband_core::prose::clip(&e.to_string(), 80)));
+    }
     let station = config::station(&app.cfg());
     if !matches!(listed.state, AgentState::Broken | AgentState::Asking | AgentState::Refused) {
         let allowed = Allowed { path: listed.path.clone(), digest: memory::digest(&changed), at: now_secs(), by: format!("{station}, renamed from the user's phone") };
@@ -178,7 +174,6 @@ pub(in crate::tower) async fn rename(app: &Arc<App>, old_name: &str, typed: &str
             app.db(move |store| sync::keep_allowed(store, &allowed, false)).await;
         }
     }
-    move_memory_folder(&dir, &listed.name, &new_name);
     let old_key = agents::bound_key(&listed.name, head.session.as_deref());
     let new_key = agents::bound_key(&new_name, head.session.as_deref());
     let (old_n, new_n, sid) = (listed.name.clone(), new_name.clone(), session_id.to_string());
