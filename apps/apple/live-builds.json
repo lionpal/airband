@@ -162,6 +162,8 @@
     { "app": "1.3.1 (300)", "where": "testflight", "radio": { "oldest": 8, "newest": 9 } },
     { "app": "1.3.5 (301)", "where": "testflight", "radio": { "oldest": 8, "newest": 9 } },
     { "app": "1.3.1 (302)", "where": "testflight", "radio": { "oldest": 8, "newest": 9 } },
-    { "app": "1.3.5 (303)", "where": "testflight", "radio": { "oldest": 8, "newest": 9 } }
+    { "app": "1.3.5 (303)", "where": "testflight", "radio": { "oldest": 8, "newest": 9 } },
+    { "app": "1.3.1 (304)", "where": "testflight", "radio": { "oldest": 8, "newest": 9 } },
+    { "app": "1.3.5 (305)", "where": "testflight", "radio": { "oldest": 8, "newest": 9 } }
   ]
 }
