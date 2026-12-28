@@ -376,3 +376,73 @@ fn a_worker_is_told_its_lead_keeps_memory_and_a_lead_how_to_keep_its_own() {
     let lead = fire::words(&s, "r", Some("You answer the inbox."), &[], 0, None, ("/m", None));
     assert!(lead.contains("(inbox/)") && lead.contains("a short brief"), "{lead}");
 }
+
+#[tokio::test]
+async fn identical_consecutive_failures_notify_once_and_back_off_until_recovered() {
+    let (app, _ways) = tower("sched-backoff");
+    let now = 1_700_000_000u64;
+    let s = Schedule {
+        id: "dead-1".into(),
+        name: "dead agent · every 15 minutes".into(),
+        when: When::Every { minutes: 15 },
+        prompt: "check".into(),
+        prompt_file: None,
+        gate: None,
+        agent: Some("missing-session".into()),
+        callsign: "dead agent".into(),
+        harness: String::new(),
+        cwd: String::new(),
+        fresh: false,
+        within_minutes: 60,
+        state: ScheduleState::On,
+        made_by: String::new(),
+        asker: None,
+        made_at: now - 3600,
+        allowed_at: Some(now - 3600),
+        last_run: Some(now),
+        last_ended: Some(now),
+        agent_file: Some("agents/dead.md".into()),
+        settings: Default::default(),
+        deny: Vec::new(),
+    };
+    app.schedules.with(|k| {
+        k.loaded = true;
+        k.schedules.insert(s.id.clone(), s.clone());
+    });
+    let mk_run = |id: &str, why: &str| Run {
+        id: id.into(),
+        schedule: s.id.clone(),
+        at: now,
+        state: RunState::Failed,
+        ended: Some(now),
+        agent: s.agent.clone(),
+        said: None,
+        why: Some(why.into()),
+    };
+
+    // Failure #1 posts once and schedules on normal 15-minute cadence.
+    failed_with(&app, &mk_run("r1", "its agent has ended"), None).await;
+    assert_eq!(app.read().log.len(), 1);
+    assert_eq!(app.schedules.with(|k| k.next_of(&s.id, now)), Some(now + 15 * 60));
+
+    // Failure #2 with the exact same error suppresses repeat chat spam and backs off to 1 hour.
+    failed_with(&app, &mk_run("r2", "its agent has ended"), None).await;
+    assert_eq!(app.read().log.len(), 1);
+    assert_eq!(app.schedules.with(|k| k.next_of(&s.id, now)), Some(now + 3600));
+
+    // Failure #3 backs off to 6 hours, still suppressing duplicate chat entries.
+    failed_with(&app, &mk_run("r3", "its agent has ended"), None).await;
+    assert_eq!(app.read().log.len(), 1);
+    assert_eq!(app.schedules.with(|k| k.next_of(&s.id, now)), Some(now + 6 * 3600));
+
+    // A different error notifies again and resets backoff.
+    failed_with(&app, &mk_run("r4", "a different problem"), None).await;
+    assert_eq!(app.read().log.len(), 2);
+    assert_eq!(app.schedules.with(|k| k.next_of(&s.id, now)), Some(now + 15 * 60));
+
+    // A successful run clears failure memory so a later failure notifies again.
+    let ok_run = Run { id: "r5".into(), schedule: s.id.clone(), at: now + 100, state: RunState::Done, ended: Some(now + 120), agent: s.agent.clone(), said: Some("ok".into()), why: None };
+    save_run(&app, ok_run).await;
+    failed_with(&app, &mk_run("r6", "a different problem"), None).await;
+    assert_eq!(app.read().log.len(), 3);
+}
