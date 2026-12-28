@@ -85,7 +85,7 @@ final class VideoStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
         delegateQueue.async {
             let err = CocoaError(.userCancelled)
             for req in pending where !req.isFinished && !req.isCancelled {
-                req.finishLoading(withError: err)
+                req.finishLoading(with: err)
             }
         }
     }
@@ -244,7 +244,7 @@ final class VideoStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
             let message = RadioModel.words(for: error, else: "The video could not be loaded.")
             delegateQueue.sync {
                 guard !self.isDead(key), !request.isCancelled, !request.isFinished else { return }
-                request.finishLoading(withError: error)
+                request.finishLoading(with: error)
             }
             lock.lock()
             let shouldReport = !reportedError
