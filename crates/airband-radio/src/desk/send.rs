@@ -54,42 +54,57 @@ impl Desk {
         self.shared.host.changed();
     }
     /// He tapped a button under a question: the answer goes as what the button stood for, never as words to
-    /// be read. Nothing is sent for an option the message does not have. Err when no computer has the message
-    /// now.
+    /// be read. Nothing is sent for an option the message does not have, or when this question was already
+    /// answered here. Err when no computer has the message now.
     pub fn tap(&self, message_id: String, tapped: Tapped) -> Result<(), RadioError> {
         let radio = self.owner(&message_id)?;
         let text = {
             let mut state = self.shared.state.lock().unwrap();
-            state.answered_picked(&message_id);
-            match &tapped {
+            if state.answered.contains(&message_id) {
+                state.answered_picked(&message_id);
+                return Ok(());
+            }
+            let text = match &tapped {
                 Tapped::Option { index } => state.message(&message_id).and_then(|(_, m)| m.options.get(*index as usize).cloned()),
                 // Always allow goes only on a request that offers it
                 Tapped::AlwaysAllow => state.message(&message_id).filter(|(_, m)| m.always.is_some()).map(|_| tapped.words()),
                 Tapped::Allow | Tapped::Deny | Tapped::YourCall => Some(tapped.words()),
+            };
+            if text.is_some() {
+                state.answered_picked(&message_id);
+                state.answered.insert(message_id.clone());
             }
+            text
         };
         if let Some(text) = text {
             // on its way first: from then on the question shows as answered, with his answer under it, in one
             // change of the screen ([`Desk::view`])
-            radio.queue_as(Outgoing { re: Some(message_id.clone()), ..Outgoing::of(text) }.with_act(Some(&tapped.act())), Carry::Nothing);
-            self.shared.state.lock().unwrap().answered.insert(message_id);
+            radio.queue_as(Outgoing { re: Some(message_id), ..Outgoing::of(text) }.with_act(Some(&tapped.act())), Carry::Nothing);
         }
         self.shared.host.changed();
         Ok(())
     }
     /// He marked several of the answers a question that takes several offered ([`ChatMessage::multiple`]) and
     /// sent them: they go together, by their places, with their words as what the chat shows. Nothing is sent
-    /// when none is marked, or one is not an answer the message offered. Err when no computer has the message now.
+    /// when none is marked, one is not an answer the message offered, or this question was already answered
+    /// here. Err when no computer has the message now.
     pub fn pick_several(&self, message_id: String, picks: Vec<u32>) -> Result<(), RadioError> {
         let radio = self.owner(&message_id)?;
         let text = {
             let mut state = self.shared.state.lock().unwrap();
-            state.answered_picked(&message_id);
-            state.message(&message_id).and_then(|(_, m)| several_words(&m.options, &picks))
+            if state.answered.contains(&message_id) {
+                state.answered_picked(&message_id);
+                return Ok(());
+            }
+            let text = state.message(&message_id).and_then(|(_, m)| several_words(&m.options, &picks));
+            if text.is_some() {
+                state.answered_picked(&message_id);
+                state.answered.insert(message_id.clone());
+            }
+            text
         };
         if let Some((text, picks)) = text {
-            radio.queue_as(Outgoing { re: Some(message_id.clone()), picks, ..Outgoing::of(text) }, Carry::Nothing);
-            self.shared.state.lock().unwrap().answered.insert(message_id);
+            radio.queue_as(Outgoing { re: Some(message_id), picks, ..Outgoing::of(text) }, Carry::Nothing);
         }
         self.shared.host.changed();
         Ok(())

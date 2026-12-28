@@ -347,7 +347,10 @@ impl Desk {
         let hid = {
             let mut state = self.shared.state.lock().unwrap();
             state.answered_picked(&message_id);
-            state.answered.insert(message_id.clone())
+            if !state.answered.insert(message_id.clone()) {
+                return Ok(());
+            }
+            true
         };
         self.shared.host.changed();
         let done = radio.dismiss(message_id.clone());

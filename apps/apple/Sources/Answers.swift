@@ -2,11 +2,36 @@ import SwiftUI
 
 // Answering: who unplaced words are for, the answers under a question, and everything behind one question.
 
+/// Keeps a button's exact size while swapping its label for a small spinner as its answer sends.
+struct SendingSlot<Content: View>: View {
+    let sending: Bool
+    let tint: Color
+    var darkOnLight: Bool = false
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ZStack {
+            content().opacity(sending ? 0 : 1)
+            if sending {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(tint)
+                    #if os(macOS)
+                    .environment(\.colorScheme, darkOnLight ? .light : .dark)
+                    #endif
+            }
+        }
+    }
+}
+
 /// His words could not be placed, or read as for several agents he did not call on together: who are they for?
 /// One tap sends them, to one agent or to all it offers; the cross lets them go.
 struct AskCard: View {
     @EnvironmentObject var model: RadioModel
     let ask: DeskAsk
+
+    private var pending: AnswerActions.AskAction? { model.answerActions.asking }
+    private var busy: Bool { pending != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -16,20 +41,31 @@ struct AskCard: View {
                     Text("\u{201C}\(ask.text)\u{201D}").font(.system(size: 14)).foregroundStyle(Palette.quiet).lineLimit(2)
                 }
                 Spacer(minLength: 8)
+                let dropping = pending == .drop
                 Button { model.choose(nil) } label: {
-                    RoundIcon("xmark", side: 32, glyph: 12, weight: .bold)
+                    SendingSlot(sending: dropping, tint: Palette.soft) {
+                        RoundIcon("xmark", side: 32, glyph: 12, weight: .bold)
+                    }
+                    .frame(width: 32, height: 32)
+                    .background(dropping ? Palette.raised : .clear, in: Circle())
+                    .opacity(busy && !dropping ? 0.5 : 1)
                 }
-                .buttonStyle(.plain).accessibilityLabel("Send it to nobody")
+                .buttonStyle(.plain).disabled(busy).accessibilityLabel(dropping ? "Dismissing" : "Send it to nobody")
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     // read as for several he did not call on together: all of them is one tap, as is any one
                     if ask.all > 1 {
+                        let sendingAll = pending == .all
                         Button { model.chooseAll() } label: {
-                            Text("Send to all \(ask.all)").font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                                .padding(.horizontal, 12).frame(minHeight: 44).background(Palette.raised, in: Capsule())
+                            SendingSlot(sending: sendingAll, tint: Palette.ink) {
+                                Text("Send to all \(ask.all)").font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                            }
+                            .padding(.horizontal, 12).frame(minHeight: 44).background(Palette.raised, in: Capsule())
+                            .opacity(busy && !sendingAll ? 0.5 : 1)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plain).disabled(busy)
+                        .accessibilityLabel(sendingAll ? "Sending to all \(ask.all)" : "Send to all \(ask.all)")
                     }
                     ForEach(ask.choices, id: \.id) { choice in
                         choiceChip(choice)
@@ -57,15 +93,20 @@ struct AskCard: View {
     }
 
     private func choiceChip(_ choice: DeskChoice) -> some View {
-        Button { model.choose(choice) } label: {
-            HStack(spacing: 7) {
-                // its own picture, when it is an agent defined in memory with one: as everywhere else it is drawn
-                Badge(text: choice.badge, colour: choice.colour, size: 20, agent: choice.id)
-                Text(choice.callsign).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+        let sending = pending == .agent(choice.id)
+        return Button { model.choose(choice) } label: {
+            SendingSlot(sending: sending, tint: Palette.ink) {
+                HStack(spacing: 7) {
+                    // its own picture, when it is an agent defined in memory with one: as everywhere else it is drawn
+                    Badge(text: choice.badge, colour: choice.colour, size: 20, agent: choice.id)
+                    Text(choice.callsign).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                }
             }
             .padding(.horizontal, 12).frame(minHeight: 44).background(Palette.raised, in: Capsule())
+            .opacity(busy && !sending ? 0.5 : 1)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).disabled(busy)
+        .accessibilityLabel(sending ? "Sending to \(choice.callsign)" : choice.callsign)
     }
 }
 extension AnswerButton {
@@ -93,22 +134,30 @@ struct Answers: View {
     private var handBack: AnswerButton? { row.first { $0.tapped == .yourCall } }
     /// Three answers, or a long one, do not fit side by side: each then gets a row of its own.
     private var stacked: Bool { buttons.count > 2 || buttons.contains { $0.words.count > 16 } }
+    /// The button currently being sent for this question, if any.
+    private var pending: AnswerActions.Action? { model.answerActions.action(m.id) }
+    private var busy: Bool { pending != nil }
 
     private func choice(_ i: Int) -> some View {
         let button = buttons[i]
         let text = button.words
         let marked = button.recommended
-        return Button { model.tap(m, button.tapped); after() } label: {
+        let sending = pending == .tapped(button.tapped)
+        return Button { if model.tap(m, button.tapped) { after() } } label: {
             // a long answer wraps to two lines inside the button, then shrinks; it never touches the edges
-            Text(text).font(.system(size: 15, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.8)
-                .multilineTextAlignment(.center).lineSpacing(-1).padding(.horizontal, 12).padding(.vertical, 6)
-                .frame(maxWidth: .infinity, minHeight: 46)
-                // green only for the answer the agent itself recommended; with no recommendation, none is marked
-                .background(marked ? Palette.signal : Palette.raised, in: RoundedRectangle(cornerRadius: 16))
-                .foregroundStyle(marked ? Palette.ground : Palette.ink)
+            SendingSlot(sending: sending, tint: marked ? Palette.ground : Palette.ink, darkOnLight: marked) {
+                Text(text).font(.system(size: 15, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.8)
+                    .multilineTextAlignment(.center).lineSpacing(-1)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 46)
+            // green only for the answer the agent itself recommended; with no recommendation, none is marked
+            .background(marked ? Palette.signal : Palette.raised, in: RoundedRectangle(cornerRadius: 16))
+            .foregroundStyle(marked ? Palette.ground : Palette.ink)
+            .opacity(busy && !sending ? 0.5 : 1)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(marked ? "\(text), recommended" : text)
+        .buttonStyle(.plain).disabled(busy)
+        .accessibilityLabel(sending ? "Sending \(text)" : marked ? "\(text), recommended" : text)
     }
 
     /// The answers he has marked so far, of a question that takes several, by their places.
@@ -134,8 +183,9 @@ struct Answers: View {
             .padding(.horizontal, 14).padding(.vertical, 6)
             .frame(maxWidth: .infinity, minHeight: 46)
             .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
+            .opacity(busy ? 0.5 : 1)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).disabled(busy)
         .accessibilityLabel(button.recommended ? "\(button.words), recommended" : button.words)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -143,33 +193,43 @@ struct Answers: View {
     /// A question that takes several answers: each toggles a mark, and Send sends all he marked at once. His own
     /// words, and handing it back, still answer it.
     private var several: some View {
-        VStack(spacing: 10) {
+        let sending = pending == .several
+        let active = !marked.isEmpty || sending
+        return VStack(spacing: 10) {
             ForEach(buttons.indices, id: \.self) { i in toggle(i) }
             HStack(spacing: 10) {
                 Button {
-                    model.pickSeveral(m, marked.sorted())
-                    marked = []
-                    after()
+                    if model.pickSeveral(m, marked.sorted()) {
+                        after()
+                    }
                 } label: {
-                    Text("Send").font(.system(size: 16, weight: .bold))
-                        .frame(maxWidth: .infinity, minHeight: 46)
-                        .background(marked.isEmpty ? Palette.raised : Palette.signal, in: RoundedRectangle(cornerRadius: 16))
-                        .foregroundStyle(marked.isEmpty ? Palette.quiet : Palette.ground)
+                    SendingSlot(sending: sending, tint: Palette.ground, darkOnLight: true) {
+                        Text("Send").font(.system(size: 16, weight: .bold))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .background(active ? Palette.signal : Palette.raised, in: RoundedRectangle(cornerRadius: 16))
+                    .foregroundStyle(active ? Palette.ground : Palette.quiet)
+                    .opacity(busy && !sending ? 0.5 : 1)
                 }
-                .buttonStyle(.plain).disabled(marked.isEmpty)
+                .buttonStyle(.plain).disabled(marked.isEmpty || busy)
+                .accessibilityLabel(sending ? "Sending" : "Send")
                 if let back = handBack { respond(wide: false); yourCall(back) }
             }
         }
     }
 
     private func yourCall(_ button: AnswerButton, tapped: (() -> Void)? = nil) -> some View {
-        Button { if let tapped { tapped() } else { model.tap(m, button.tapped); after() } } label: {
-            Text(button.stacked ?? button.words).font(.system(size: 13, weight: .heavy, design: .rounded)).tracking(1).lineSpacing(-2)
-                .multilineTextAlignment(.center).foregroundStyle(Palette.ink)
-                .frame(width: 46, height: 46)
-                .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
+        let sending = pending == .tapped(button.tapped) || pending == .takeOver(button.tapped)
+        return Button { if let tapped { tapped() } else if model.tap(m, button.tapped) { after() } } label: {
+            SendingSlot(sending: sending, tint: Palette.ink) {
+                Text(button.stacked ?? button.words).font(.system(size: 13, weight: .heavy, design: .rounded)).tracking(1).lineSpacing(-2)
+                    .multilineTextAlignment(.center).foregroundStyle(Palette.ink)
+            }
+            .frame(width: 46, height: 46)
+            .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
+            .opacity(busy && !sending ? 0.5 : 1)
         }
-        .buttonStyle(.plain).accessibilityLabel(button.heard).tip(button.heard)
+        .buttonStyle(.plain).disabled(busy).accessibilityLabel(sending ? "Sending \(button.heard)" : button.heard).tip(button.heard)
     }
 
     /// Answer in his own words. It picks this question and opens the ordinary microphone at the bottom, which is
@@ -194,7 +254,7 @@ struct Answers: View {
                 .frame(maxWidth: wide ? .infinity : nil, minHeight: 46).frame(width: wide ? nil : 46)
                 .background(wide ? Palette.ink : Palette.raised, in: RoundedRectangle(cornerRadius: 16))
             }
-            .buttonStyle(.plain).accessibilityLabel("Answer by voice").tip("Answer by voice")
+            .buttonStyle(.plain).disabled(busy).opacity(busy ? 0.5 : 1).accessibilityLabel("Answer by voice").tip("Answer by voice")
             Button {
                 if let onType {
                     onType()
@@ -207,7 +267,7 @@ struct Answers: View {
                 Image(systemName: "keyboard").font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ink)
                     .frame(width: 46, height: 46).background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
             }
-            .buttonStyle(.plain).accessibilityLabel("Type an answer").tip("Type an answer")
+            .buttonStyle(.plain).disabled(busy).opacity(busy ? 0.5 : 1).accessibilityLabel("Type an answer").tip("Type an answer")
         }
     }
 
@@ -230,13 +290,18 @@ struct Answers: View {
             if !agent.beingTakenOver {
                 ForEach(buttons.indices, id: \.self) { i in
                     let button = buttons[i]
+                    let sending = pending == .takeOver(button.tapped)
                     Button { takingWith = button } label: {
-                        Text(button.words).font(.system(size: 15, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.8)
-                            .multilineTextAlignment(.center).padding(.horizontal, 12).padding(.vertical, 6)
-                            .frame(maxWidth: .infinity, minHeight: 46)
-                            .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16)).foregroundStyle(Palette.ink)
+                        SendingSlot(sending: sending, tint: Palette.ink) {
+                            Text(button.words).font(.system(size: 15, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.8)
+                                .multilineTextAlignment(.center)
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16)).foregroundStyle(Palette.ink)
+                        .opacity(busy && !sending ? 0.5 : 1)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).disabled(busy)
                 }
             }
             // his own words, wide, with the keyboard and the hand-back as small squares beside them, as under any
@@ -248,7 +313,7 @@ struct Answers: View {
         }
         .alert("Take over \(agent.callsign)?", isPresented: $takingWith.isSet()) {
             Button("Take over and answer") {
-                if let button = takingWith { model.takeOverAndAnswer(m, button.tapped); after() }
+                if let button = takingWith, model.takeOverAndAnswer(m, button.tapped) { after() }
                 takingWith = nil
             }
             Button("Cancel", role: .cancel) { takingWith = nil }
@@ -260,35 +325,47 @@ struct Answers: View {
     /// A request for leave: Allow large and green, Deny small at the side. Deny is the rare answer, and a wide one
     /// was tapped by mistake; it keeps a full-size place to tap.
     private func leave(allow: AnswerButton, deny: AnswerButton, always: AnswerButton?) -> some View {
-        VStack(spacing: 8) {
+        let allowing = pending == .tapped(allow.tapped)
+        let denying = pending == .tapped(deny.tapped)
+        return VStack(spacing: 8) {
         HStack(spacing: 10) {
-            Button { model.tap(m, allow.tapped); after() } label: {
-                Text(allow.words).font(.system(size: 16, weight: .bold))
-                    .frame(maxWidth: .infinity, minHeight: 50)
-                    .background(Palette.signal, in: RoundedRectangle(cornerRadius: 16))
-                    .foregroundStyle(Palette.ground)
+            Button { if model.tap(m, allow.tapped) { after() } } label: {
+                SendingSlot(sending: allowing, tint: Palette.ground, darkOnLight: true) {
+                    Text(allow.words).font(.system(size: 16, weight: .bold))
+                }
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .background(Palette.signal, in: RoundedRectangle(cornerRadius: 16))
+                .foregroundStyle(Palette.ground)
+                .opacity(busy && !allowing ? 0.5 : 1)
             }
-            .buttonStyle(.plain).accessibilityLabel(allow.heard)
-            Button { model.tap(m, deny.tapped); after() } label: {
-                Text(deny.words).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.soft)
-                    .padding(.horizontal, 12).frame(minWidth: 50, minHeight: 50)
-                    .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
+            .buttonStyle(.plain).disabled(busy).accessibilityLabel(allowing ? "Sending \(allow.heard)" : allow.heard)
+            Button { if model.tap(m, deny.tapped) { after() } } label: {
+                SendingSlot(sending: denying, tint: Palette.soft) {
+                    Text(deny.words).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.soft)
+                }
+                .padding(.horizontal, 12).frame(minWidth: 50, minHeight: 50)
+                .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
+                .opacity(busy && !denying ? 0.5 : 1)
             }
-            .buttonStyle(.plain).accessibilityLabel(deny.heard)
+            .buttonStyle(.plain).disabled(busy).accessibilityLabel(denying ? "Sending \(deny.heard)" : deny.heard)
         }
         // when its tool offers not to ask again: a quiet row under them, saying what it would allow from now on
         if let always {
-            Button { model.tap(m, always.tapped); after() } label: {
-                VStack(spacing: 2) {
-                    Text(always.words).font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.ink)
-                    if let what = m.always?.replacingOccurrences(of: "`", with: ""), !what.isEmpty {
-                        Text(what).font(.system(size: 12)).foregroundStyle(Palette.soft).lineLimit(2).multilineTextAlignment(.center)
+            let alwaysSending = pending == .tapped(always.tapped)
+            Button { if model.tap(m, always.tapped) { after() } } label: {
+                SendingSlot(sending: alwaysSending, tint: Palette.ink) {
+                    VStack(spacing: 2) {
+                        Text(always.words).font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.ink)
+                        if let what = m.always?.replacingOccurrences(of: "`", with: ""), !what.isEmpty {
+                            Text(what).font(.system(size: 12)).foregroundStyle(Palette.soft).lineLimit(2).multilineTextAlignment(.center)
+                        }
                     }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 6).frame(maxWidth: .infinity, minHeight: 44)
                 .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16))
+                .opacity(busy && !alwaysSending ? 0.5 : 1)
             }
-            .buttonStyle(.plain).accessibilityLabel(always.heard)
+            .buttonStyle(.plain).disabled(busy).accessibilityLabel(alwaysSending ? "Sending \(always.heard)" : always.heard)
         }
         }
     }

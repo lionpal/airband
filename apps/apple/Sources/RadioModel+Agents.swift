@@ -27,6 +27,46 @@ import UIKit
     func action(_ id: String) -> Action? { pending[id]?.action }
 }
 
+/// One answer or dismissal in flight per open question, plus the "Who is this for?" card.
+/// Kept across redraws so tapping a button shows immediate feedback, blocks duplicate taps across the card
+/// (feed, full-question sheet, or Mac grid), and clears once the refreshed view lands or immediately on error.
+@MainActor @Observable final class AnswerActions {
+    enum Action: Equatable {
+        case tapped(Tapped)
+        case several
+        case dismiss
+        case takeOver(Tapped)
+    }
+
+    enum AskAction: Equatable {
+        case all
+        case agent(String)
+        case drop
+    }
+
+    private var pending: [String: Action] = [:]
+    private(set) var asking: AskAction?
+
+    func action(_ id: String) -> Action? { pending[id] }
+    func busy(_ id: String) -> Bool { pending[id] != nil }
+
+    func begin(_ action: Action, id: String) -> Bool {
+        guard pending[id] == nil else { return false }
+        pending[id] = action
+        return true
+    }
+
+    func finish(_ id: String) { pending[id] = nil }
+
+    func beginAsk(_ action: AskAction) -> Bool {
+        guard asking == nil else { return false }
+        asking = action
+        return true
+    }
+
+    func finishAsk() { asking = nil }
+}
+
 extension RadioModel {
     /// The folders inside one of his on a computer. Calls back with them, or with what is wrong.
     func folders(on computer: String, under: String, done: @escaping (DeskFolders?, String?) -> Void) {
@@ -67,17 +107,40 @@ extension RadioModel {
         }
     }
 
-    /// One tap on an answer button: it goes as what the button stood for.
-    func tap(_ m: ChatMessage, _ tapped: Tapped) {
-        tell("It was not sent.") { try self.desk.tap(messageId: m.id, tapped: tapped) }
+    /// One tap on an answer button: it goes as what the button stood for, showing immediate feedback and
+    /// blocking duplicate taps on the same question until the refreshed view lands.
+    @discardableResult func tap(_ m: ChatMessage, _ tapped: Tapped) -> Bool {
+        guard answerActions.begin(.tapped(tapped), id: m.id) else { return false }
+        Haptics.tap()
+        ask("It was not sent.", { try self.desk.tap(messageId: m.id, tapped: tapped) }) { _, wrong in
+            if let wrong {
+                self.answerActions.finish(m.id)
+                self.notice = .error(wrong)
+            } else {
+                self.refresh { self.answerActions.finish(m.id) }
+            }
+        }
+        return true
     }
     /// The answers he marked of a question that takes several, sent together, by their places.
-    func pickSeveral(_ m: ChatMessage, _ picks: [UInt32]) {
-        tell("It was not sent.") { try self.desk.pickSeveral(messageId: m.id, picks: picks) }
+    @discardableResult func pickSeveral(_ m: ChatMessage, _ picks: [UInt32]) -> Bool {
+        guard !picks.isEmpty, answerActions.begin(.several, id: m.id) else { return false }
+        Haptics.tap()
+        ask("It was not sent.", { try self.desk.pickSeveral(messageId: m.id, picks: picks) }) { _, wrong in
+            if let wrong {
+                self.answerActions.finish(m.id)
+                self.notice = .error(wrong)
+            } else {
+                self.refresh { self.answerActions.finish(m.id) }
+            }
+        }
+        return true
     }
     /// Words sent as the answer to that message.
     func answer(_ m: ChatMessage, _ words: String) {
-        tell("It was not sent.") { try self.desk.answer(messageId: m.id, text: words) }
+        tell("It was not sent.", { try self.desk.answer(messageId: m.id, text: words) }) {
+            self.refresh()
+        }
     }
 
     /// Send what he typed: to the message he picked if he picked one, else to whoever the desk and the tower
@@ -297,7 +360,16 @@ extension RadioModel {
 
     /// Let a question go without answering it.
     func dismiss(_ m: ChatMessage) {
-        tell("It was not let go.") { try self.desk.dismiss(messageId: m.id) }
+        guard answerActions.begin(.dismiss, id: m.id) else { return }
+        Haptics.tap()
+        ask("It was not let go.", { try self.desk.dismiss(messageId: m.id) }) { _, wrong in
+            if let wrong {
+                self.answerActions.finish(m.id)
+                self.notice = .error(wrong)
+            } else {
+                self.refresh { self.answerActions.finish(m.id) }
+            }
+        }
     }
 
     /// Try again a message that was not sent.
@@ -311,9 +383,18 @@ extension RadioModel {
         tell("It was not taken over.") { try self.desk.takeOverAndSend(id: o.id) }
     }
     /// Take over the agent that asked, then give it the answer he tapped.
-    func takeOverAndAnswer(_ m: ChatMessage, _ tapped: Tapped) {
+    @discardableResult func takeOverAndAnswer(_ m: ChatMessage, _ tapped: Tapped) -> Bool {
+        guard answerActions.begin(.takeOver(tapped), id: m.id) else { return false }
         Haptics.tap()
-        tell("It was not taken over.") { try self.desk.takeOverAndAnswer(messageId: m.id, tapped: tapped) }
+        ask("It was not taken over.", { try self.desk.takeOverAndAnswer(messageId: m.id, tapped: tapped) }) { _, wrong in
+            if let wrong {
+                self.answerActions.finish(m.id)
+                self.notice = .error(wrong)
+            } else {
+                self.refresh { self.answerActions.finish(m.id) }
+            }
+        }
+        return true
     }
     /// Let go of a message that was not sent. Its words come back, for a screen that puts them back where he
     /// types; Delete drops them.
@@ -861,12 +942,31 @@ extension RadioModel {
 
     /// His words could not be placed and he has said who they are for, or let them go.
     func choose(_ choice: DeskChoice?) {
-        if let choice { desk.choose(agent: choice.id) } else { desk.dropAsk() }
+        let action: AnswerActions.AskAction = choice.map { .agent($0.id) } ?? .drop
+        guard answerActions.beginAsk(action) else { return }
+        Haptics.tap()
+        let core: Desk = desk
+        fetch.async {
+            if let choice { core.choose(agent: choice.id) } else { core.dropAsk() }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.refresh { self.answerActions.finishAsk() }
+            }
+        }
     }
 
     /// His held words go to every agent his computer read them as for (`DeskAsk.all`).
     func chooseAll() {
-        desk.chooseAll()
+        guard answerActions.beginAsk(.all) else { return }
+        Haptics.tap()
+        let core: Desk = desk
+        fetch.async {
+            core.chooseAll()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.refresh { self.answerActions.finishAsk() }
+            }
+        }
     }
 }
 

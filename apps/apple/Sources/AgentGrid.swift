@@ -186,15 +186,22 @@ private struct GridLine: View {
     /// one under another when they do not fit.
     private var answers: some View {
         let buttons = messageAnswerButtons(permission: m.permission, options: m.options, recommended: m.recommended, always: m.always).filter { $0.tapped != .yourCall }
+        let pending = model.answerActions.action(m.id)
+        let busy = pending != nil
         let row = ForEach(buttons.indices, id: \.self) { i in
             let b = buttons[i]
+            let sending = pending == .tapped(b.tapped)
             Button { model.tap(m, b.tapped) } label: {
-                Text(b.words).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                    .padding(.horizontal, 10).frame(minHeight: 26)
-                    .background(b.green ? Palette.signal : Palette.raised, in: Capsule())
-                    .foregroundStyle(b.green ? Palette.ground : Palette.ink)
+                SendingSlot(sending: sending, tint: b.green ? Palette.ground : Palette.ink, darkOnLight: b.green) {
+                    Text(b.words).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                }
+                .padding(.horizontal, 10).frame(minHeight: 26)
+                .background(b.green ? Palette.signal : Palette.raised, in: Capsule())
+                .foregroundStyle(b.green ? Palette.ground : Palette.ink)
+                .opacity(busy && !sending ? 0.5 : 1)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).disabled(busy)
+            .accessibilityLabel(sending ? "Sending \(b.words)" : b.words)
         }
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 6) { row }

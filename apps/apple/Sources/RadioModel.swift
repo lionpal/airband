@@ -23,6 +23,7 @@ import AppKit
     #endif
     static let shared = RadioModel()
     let queueActions = QueueActions()
+    let answerActions = AnswerActions()
 
     /// What the screen shows, as the desk last gave it, for the room or agent he is looking at.
     /// He asked for his accounts on one computer, from a line whose failure is the account's: Settings opens there.
@@ -551,6 +552,10 @@ import AppKit
     private var lookGeneration = 0
     /// The asking that waits its turn is for something he did himself.
     private var againHis = false
+    /// Run once the current user-initiated refresh finishes drawing.
+    private var refreshDone: [() -> Void] = []
+    /// Run once the next queued user-initiated refresh finishes drawing.
+    private var nextRefreshDone: [() -> Void] = []
     private var askedAt = Date.distantPast
     private var keptBack = false
     private var drawerPulled = false
@@ -675,9 +680,10 @@ import AppKit
     #endif
 
     /// User-initiated and foreground refreshes always run immediately (background ticks use `changedElsewhere`).
-    func refresh() {
+    /// An optional `then` runs on the main thread right after the fresh view from this refresh has been drawn.
+    func refresh(then: (() -> Void)? = nil) {
         keptBack = false
-        updateDesk()
+        updateDesk(then: then)
     }
 
     /// The box he types in holds `text`, for `agent`: told to the core off the main thread, each letter in its
@@ -708,11 +714,13 @@ import AppKit
 
     /// What he did himself: asked for now, off the main thread, and drawn when it comes, scrolling or not. His
     /// finger never waits for the screens to be worked out. While another asking is out, his is the next one.
-    private func updateDesk() {
+    private func updateDesk(then: (() -> Void)? = nil) {
         if asking {
+            if let then { nextRefreshDone.append(then) }
             (again, againHis) = (true, true)
             return
         }
+        if let then { refreshDone.append(then) }
         ask(his: true)
     }
 
@@ -744,7 +752,14 @@ import AppKit
         // that lock before suspension, including when a call keeps refreshing with the screen off.
         let application = UIApplication.shared
         let task = application.beginBackgroundTask(withName: "Update shared radio state", expirationHandler: nil)
-        guard task != .invalid else { return }
+        guard task != .invalid else {
+            if his, !refreshDone.isEmpty {
+                let callbacks = refreshDone
+                refreshDone.removeAll()
+                for done in callbacks { done() }
+            }
+            return
+        }
         #endif
         (asking, askedAt) = (true, Date())
         let startedGen = lookGeneration
@@ -788,8 +803,17 @@ import AppKit
                         }
                     }
                 }
+                if his, !self.refreshDone.isEmpty {
+                    let callbacks = self.refreshDone
+                    self.refreshDone.removeAll()
+                    for done in callbacks { done() }
+                }
                 if self.againHis {
                     (self.again, self.againHis) = (false, false)
+                    if !self.nextRefreshDone.isEmpty {
+                        self.refreshDone.append(contentsOf: self.nextRefreshDone)
+                        self.nextRefreshDone.removeAll()
+                    }
                     self.ask(his: true)
                 } else if self.again {
                     self.again = false

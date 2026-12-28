@@ -364,11 +364,7 @@ struct Question: View, Equatable {
                             .frame(width: 38, height: 44)
                     }
                     .buttonStyle(.plain).accessibilityLabel("More about this question").tip("More about this question")
-                    Button { model.dismiss(m) } label: {
-                        RoundIcon("xmark", side: 28, glyph: 12, weight: .bold).foregroundStyle(Palette.soft)
-                            .frame(width: 38, height: 44)
-                    }
-                    .buttonStyle(.plain).accessibilityLabel("Ignore this question").tip("Ignore this question")
+                    DismissQuestionButton(m: m)
                 }
                 .padding(.trailing, 4)
             }
@@ -382,6 +378,28 @@ struct Question: View, Equatable {
             if Dev.text("devPick") == m.from, m.open { model.pick(m.id) }
         }
         #endif
+    }
+}
+
+/// Top-right dismiss button on an open question: isolated so only this control redraws while a card action is
+/// sending, leaving `Question`'s `Equatable` row untouched.
+private struct DismissQuestionButton: View {
+    let m: ChatMessage
+    private var model: RadioModel { RadioModel.shared }
+
+    var body: some View {
+        let pending = model.answerActions.action(m.id)
+        let busy = pending != nil
+        let dismissing = pending == .dismiss
+        Button { model.dismiss(m) } label: {
+            SendingSlot(sending: dismissing, tint: Palette.soft) {
+                RoundIcon("xmark", side: 28, glyph: 12, weight: .bold).foregroundStyle(Palette.soft)
+            }
+            .frame(width: 38, height: 44)
+            .opacity(busy && !dismissing ? 0.5 : 1)
+        }
+        .buttonStyle(.plain).disabled(busy)
+        .accessibilityLabel(dismissing ? "Ignoring this question" : "Ignore this question").tip("Ignore this question")
     }
 }
 /// The dots run in their own layer and stay still with Reduce Motion.

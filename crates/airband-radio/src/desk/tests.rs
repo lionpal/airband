@@ -189,16 +189,25 @@ fn a_button_is_sent_as_what_it_stands_for_and_never_as_words_to_be_read() {
     let host = Arc::new(Watching(std::sync::atomic::AtomicBool::new(true)));
     let mut state = two();
     state.computers[0].messages[0].options = vec!["Rewrite".into(), "Leave".into()];
+    let mut opt_q = state.computers[0].messages[0].clone();
+    opt_q.id = "q1b".into();
+    let mut call_q = state.computers[0].messages[0].clone();
+    call_q.id = "q1c".into();
+    state.computers[0].messages.extend([opt_q, call_q]);
+    state.computers[0].open.extend(["q1b".into(), "q1c".into()]);
     state.computers[0].agents[0].state = AgentState::Stalled;
     let desk = Desk { shared: Arc::new(Shared::new(state, host, crate::choices::Chooser::open("", HostDevice::default()), Arc::default(), crate::keys::pretend, None)), data_dir: String::new() };
     let sent = |desk: &Desk| desk.shared.state.lock().unwrap().computers[0].radio.unsent().into_iter().map(|o| (o.text, o.re, o.act, o.to)).collect::<Vec<_>>();
     let act = Some;
-    // a yes to a request, an answer he tapped, and one the message does not have (nothing goes)
+    // a yes to a request, a duplicate tap on the same question (ignored), an invalid option (nothing goes),
+    // a valid option, and handing a question back to the agent
     desk.tap("q1".into(), Tapped::Allow).unwrap();
-    desk.tap("q1".into(), Tapped::Option { index: 1 }).unwrap();
-    desk.tap("q1".into(), Tapped::Option { index: 7 }).unwrap();
+    desk.tap("q1".into(), Tapped::Allow).unwrap();
+    desk.tap("q1b".into(), Tapped::Option { index: 7 }).unwrap();
+    desk.tap("q1b".into(), Tapped::Option { index: 1 }).unwrap();
+    desk.tap("q1b".into(), Tapped::Option { index: 0 }).unwrap();
     // the question handed back to the agent: it decides
-    desk.tap("q1".into(), Tapped::YourCall).unwrap();
+    desk.tap("q1c".into(), Tapped::YourCall).unwrap();
     // a poke, and a new agent
     desk.poke(None);
     let shop = room(&desk.shared.state.lock().unwrap(), "shop");
@@ -209,8 +218,8 @@ fn a_button_is_sent_as_what_it_stands_for_and_never_as_words_to_be_read() {
         sent(&desk),
         vec![
             ("Allow".to_string(), Some("q1".to_string()), act(Act::Verdict { allow: true, always: false }), vec![]),
-            ("Leave".to_string(), Some("q1".to_string()), act(Act::Option { index: 1 }), vec![]),
-            ("Do whatever you think is best.".to_string(), Some("q1".to_string()), act(Act::YourCall), vec![]),
+            ("Leave".to_string(), Some("q1b".to_string()), act(Act::Option { index: 1 }), vec![]),
+            ("Do whatever you think is best.".to_string(), Some("q1c".to_string()), act(Act::YourCall), vec![]),
             ("Keep going.".to_string(), None, act(Act::Control { control: airband_core::routing::Control::Poke }), vec![]),
             ("New chat in shop".to_string(), None, act(Act::Launch(airband_core::radio::Launch { team: TeamId::new("shop"), tool: None, model: None, effort: None, task: String::new(), settings: Default::default(), account: None })), vec![]),
             ("ship it".to_string(), None, None, vec!["shop two".to_string()]),
@@ -2813,6 +2822,8 @@ fn several_answers_he_marked_go_together_by_their_places_with_their_words_shown(
     assert!(sent(&desk).is_empty());
     // marked in any order, one twice: in the question's order, each once, their words what the chat shows
     desk.pick_several("q1".into(), vec![2, 0, 2]).unwrap();
+    // a second send on the same question before the screen closes does not queue a duplicate
+    desk.pick_several("q1".into(), vec![1]).unwrap();
     assert_eq!(sent(&desk), [("Redis, S3".to_string(), Some("q1".to_string()), None, vec![0, 2])]);
     // and the tower is sent their places
     let utterance = desk.shared.state.lock().unwrap().computers[0].radio.unsent()[0].utterance();
