@@ -399,6 +399,17 @@ pub enum DeskVideo {
     Failed { why: String },
 }
 
+/// One byte range of a video being streamed ([`Desk::video_slice`]), from the offset asked for.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeskVideoSlice {
+    /// Bytes starting at the requested offset (empty only when the offset is at or past the end).
+    pub data: Vec<u8>,
+    /// Total length of the video in bytes.
+    pub total: u64,
+    /// Local path once every part of the video has landed and been promoted to the cache.
+    pub cached_path: Option<String>,
+}
+
 /// All of what an agent wrote, for a long message he opened ([`Desk::open_whole`]).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum DeskWhole {

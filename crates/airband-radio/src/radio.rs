@@ -55,6 +55,8 @@ pub struct Radio {
     pub(crate) roster: std::sync::atomic::AtomicU64,
     /// Goes up each time a reading aloud is started or stopped: one that finds it changed leaves off.
     pub(crate) reading: std::sync::atomic::AtomicU64,
+    /// Open streaming video caches, by video id, shared across byte-range reads until promoted to disk.
+    pub(crate) video_streams: video::VideoStreams,
 }
 
 impl Radio {
@@ -322,7 +324,7 @@ impl Radio {
             let (link, session, store, host, stop, wake, senses) = (link.clone(), session.clone(), store.clone(), host.clone(), stop.clone(), wake.clone(), senses.clone());
             thread::spawn(move || deliver_outbox(link, session, store, host, stop, wake, senses));
         }
-        Arc::new(Radio { jobs: Mutex::new(tx), dictations: Mutex::new(said), turn, stop, calling, link, session, store, host, wake, senses, roster: std::sync::atomic::AtomicU64::new(0), reading: std::sync::atomic::AtomicU64::new(0) })
+        Arc::new(Radio { jobs: Mutex::new(tx), dictations: Mutex::new(said), turn, stop, calling, link, session, store, host, wake, senses, roster: std::sync::atomic::AtomicU64::new(0), reading: std::sync::atomic::AtomicU64::new(0), video_streams: video::VideoStreams::default() })
     }
 
     /// What this radio keeps for him that outlasts it: the next radio started for this computer takes it over.

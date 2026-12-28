@@ -809,6 +809,33 @@ extension RadioModel {
         Self.deskQueue.async { core.openVideo(messageId: id, video: video) }
     }
 
+    /// Check off the main thread whether a video is already cached on disk (also marks it ready in `view.videos`
+    /// so Save/Share sees it immediately).
+    func cachedVideo(_ m: ChatMessage, _ video: ChatVideo, done: @escaping @MainActor (String?) -> Void) {
+        let (core, id): (Desk, String) = (desk, m.id)
+        Self.deskQueue.async {
+            let path = core.videoCached(messageId: id, video: video)
+            DispatchQueue.main.async { done(path) }
+        }
+    }
+
+    /// Build a streaming `VideoStreamLoader` backed by `Desk::video_slice` so `AVPlayer` starts playing
+    /// fast-start videos after the first few 120 KiB chunks while caching the file to disk as it plays.
+    func makeVideoStream(_ m: ChatMessage, _ video: ChatVideo, onError: @escaping @MainActor (String) -> Void) -> VideoStreamLoader {
+        let (core, messageId): (Desk, String) = (desk, m.id)
+        return VideoStreamLoader(
+            videoId: video.id,
+            fetch: { offset, length in
+                let slice = try core.videoSlice(messageId: messageId, video: video, offset: offset, length: length)
+                return VideoRangeChunk(data: slice.data, total: slice.total, cachedPath: slice.cachedPath)
+            },
+            onCancel: {
+                core.cancelVideoStream(videoId: video.id)
+            },
+            onError: onError
+        )
+    }
+
     /// Open a file an agent sent him: the core fetches it from his computer and keeps it, saying how that stands
     /// (`view.files`); asked again only after a failure.
     func openFile(_ m: ChatMessage, _ file: ChatFile) {

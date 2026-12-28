@@ -210,6 +210,7 @@ struct PictureViewer: View {
         guard let p = m.pictures.first(where: { $0.id == start }) else { return nil }
         if let video = p.video {
             if case .here(let path) = model.view.videos[video.id] { return path }
+            if let onPhone = video.onPhone, FileManager.default.fileExists(atPath: onPhone) { return onPhone }
             return nil
         }
         return PictureLoader.sharper(p.onPhone, pictures.byId[p.id])
@@ -518,10 +519,11 @@ private struct Zoomable: View {
     }
 }
 
-/// A video, full screen: its first frame while the file is fetched from his computer, with how much has come,
-/// then the video, playing from the start, with its sound as the phone plays sound. A tap plays or pauses it;
-/// below it, the button that does the same and the bar to move through it. A swipe up or down closes the viewer,
-/// as for a picture.
+/// A video, full screen: plays immediately from disk when already kept on this device, or streams progressively
+/// over Airband's encrypted link so fast-start videos begin playing after the first few chunks while caching
+/// to disk in the background. Its first frame stays visible until the first decoded frame is ready. A tap plays
+/// or pauses it; below it, the button that does the same and the bar to move through it. A swipe up or down
+/// closes the viewer, as for a picture.
 private struct VideoPage: View {
     @EnvironmentObject var model: RadioModel
     let m: ChatMessage
@@ -534,42 +536,42 @@ private struct VideoPage: View {
     let close: () -> Void
     @State private var upDown: Bool?
     @State private var player: AVPlayer?
+    @State private var streamLoader: VideoStreamLoader?
+    @State private var starting = false
     @State private var playing = false
+    @State private var buffering = false
+    @State private var hasFrame = false
+    @State private var loadError: String?
     /// Where in it the player is, and how long it is, in seconds.
     @State private var at: Double = 0
     @State private var length: Double = 0
     @State private var scrubbing = false
     @State private var watch: Any?
-
-    /// The file it plays from: the one on the phone, or the one the core has fetched.
-    private var file: String? {
-        if case .here(let path) = model.view.videos[video.id] { return path }
-        return nil
-    }
+    @State private var statusWatch: NSKeyValueObservation?
+    @State private var itemStatusWatch: NSKeyValueObservation?
 
     var body: some View {
         ZStack {
+            if !hasFrame {
+                PictureImage(m: m, p: p, side: 1600, fill: false)
+            }
             if let player {
                 PlayerSurface(player: player)
-            } else {
-                PictureImage(m: m, p: p, side: 1600, fill: false)
-                switch model.view.videos[video.id] {
-                case .loading(let got):
-                    ZStack {
-                        Circle().stroke(.white.opacity(0.3), lineWidth: 3)
-                        Circle().trim(from: 0, to: got).stroke(.white, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90))
-                    }
-                    .frame(width: 44, height: 44).animation(.linear(duration: 0.25), value: got)
-                    .accessibilityLabel("Loading the video")
-                case .failed(let why):
-                    VStack(spacing: 10) {
-                        Text(why).font(.system(size: 14)).foregroundStyle(.white).multilineTextAlignment(.center)
-                        Button("Try again") { model.openVideo(m, video) }.font(.system(size: 15, weight: .semibold)).foregroundStyle(.white).buttonStyle(.plain)
-                    }
-                    .padding(16).background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 14)).padding(.horizontal, 32)
-                default:
-                    EmptyView()
+                    .opacity(hasFrame ? 1 : 0.001)
+            }
+            if let why = loadError {
+                VStack(spacing: 10) {
+                    Text(why).font(.system(size: 14)).foregroundStyle(.white).multilineTextAlignment(.center)
+                    Button("Try again") { retry() }.font(.system(size: 15, weight: .semibold)).foregroundStyle(.white).buttonStyle(.plain)
                 }
+                .padding(16).background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 14)).padding(.horizontal, 32)
+            } else if buffering || starting {
+                ProgressView()
+                    .controlSize(.large)
+                    .tint(.white)
+                    .padding(14)
+                    .background(.black.opacity(0.45), in: Circle())
+                    .accessibilityLabel("Loading the video")
             }
         }
         .offset(y: pull).scaleEffect(1 - min(abs(pull) / 1600, 0.12))
@@ -590,7 +592,7 @@ private struct VideoPage: View {
         })
         .onTapGesture { toggle() }
         .overlay(alignment: .bottom) {
-            if player != nil {
+            if player != nil, loadError == nil {
                 HStack(spacing: 12) {
                     Button { toggle() } label: {
                         Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white).frame(width: 44, height: 44)
@@ -611,12 +613,20 @@ private struct VideoPage: View {
             }
         }
         .onAppear {
-            model.openVideo(m, video)
-            if let file { start(file) }
+            if current { begin() }
         }
-        .onChange(of: file) { _, now in if let now, player == nil { start(now) } }
         .onChange(of: current) { _, now in
-            if now { player?.play(); playing = player != nil } else { player?.pause(); playing = false }
+            if now {
+                if player == nil && !starting && loadError == nil {
+                    begin()
+                } else {
+                    player?.play()
+                    playing = player != nil
+                }
+            } else {
+                player?.pause()
+                playing = false
+            }
         }
         .onDisappear { stop() }
         .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)) { note in
@@ -627,13 +637,92 @@ private struct VideoPage: View {
         }
     }
 
-    private func start(_ path: String) {
-        let player = AVPlayer(url: URL(fileURLWithPath: path))
+    private func begin() {
+        guard player == nil, !starting else { return }
+        loadError = nil
+        if case .here(let path) = model.view.videos[video.id], FileManager.default.fileExists(atPath: path) {
+            startLocal(path)
+            return
+        }
+        if let onPhone = video.onPhone, FileManager.default.fileExists(atPath: onPhone) {
+            startLocal(onPhone)
+            return
+        }
+        starting = true
+        model.cachedVideo(m, video) { path in
+            guard self.starting, self.player == nil else { return }
+            self.starting = false
+            if let path {
+                self.startLocal(path)
+            } else {
+                self.startStreaming()
+            }
+        }
+    }
+
+    private func retry() {
+        stop()
+        loadError = nil
+        begin()
+    }
+
+    private func startLocal(_ path: String) {
+        let item = AVPlayerItem(url: URL(fileURLWithPath: path))
+        attach(item: item, loader: nil)
+    }
+
+    private func startStreaming() {
+        let loader = model.makeVideoStream(m, video) { message in
+            guard self.streamLoader != nil else { return }
+            self.loadError = message
+            self.buffering = false
+            self.playing = false
+        }
+        let asset = loader.makeAsset(videoId: video.id)
+        let item = AVPlayerItem(asset: asset)
+        attach(item: item, loader: loader)
+    }
+
+    private func attach(item: AVPlayerItem, loader: VideoStreamLoader?) {
+        let player = AVPlayer(playerItem: item)
         length = p.seconds ?? 0
+        buffering = loader != nil
+        hasFrame = false
+        streamLoader = loader
         watch = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { now in
             MainActor.assumeIsolated {
-                if !scrubbing { at = max(0, CMTimeGetSeconds(now)) }
+                let secs = max(0, CMTimeGetSeconds(now))
+                if !scrubbing { at = secs }
+                if secs > 0 { hasFrame = true }
                 if let d = player.currentItem?.duration, d.isNumeric, CMTimeGetSeconds(d) > 0 { length = CMTimeGetSeconds(d) }
+            }
+        }
+        statusWatch = player.observe(\.timeControlStatus, options: [.initial, .new]) { p, _ in
+            let status = p.timeControlStatus
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard self.player === p else { return }
+                    self.buffering = (status == .waitingToPlayAtSpecifiedRate) && self.loadError == nil
+                    if status == .playing { self.hasFrame = true }
+                }
+            }
+        }
+        itemStatusWatch = item.observe(\.status, options: [.initial, .new]) { observed, _ in
+            let status = observed.status
+            let duration = observed.duration
+            let errText = observed.error?.localizedDescription
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard self.player?.currentItem === observed else { return }
+                    if status == .readyToPlay {
+                        if duration.isNumeric, CMTimeGetSeconds(duration) > 0 { self.length = CMTimeGetSeconds(duration) }
+                        if !self.playing { self.hasFrame = true }
+                    } else if status == .failed, self.loadError == nil {
+                        self.loadError = errText ?? "The video could not be played."
+                        self.buffering = false
+                        self.playing = false
+                    }
+                }
             }
         }
         self.player = player
@@ -644,11 +733,21 @@ private struct VideoPage: View {
     }
 
     private func stop() {
+        starting = false
+        statusWatch?.invalidate()
+        statusWatch = nil
+        itemStatusWatch?.invalidate()
+        itemStatusWatch = nil
         if let watch { player?.removeTimeObserver(watch) }
         watch = nil
         player?.pause()
+        player?.replaceCurrentItem(with: nil)
         player = nil
+        streamLoader?.invalidate()
+        streamLoader = nil
         playing = false
+        buffering = false
+        hasFrame = false
     }
 
     private func toggle() {

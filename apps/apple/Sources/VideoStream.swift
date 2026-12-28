@@ -1,0 +1,259 @@
+import AVFoundation
+import Foundation
+import UniformTypeIdentifiers
+
+/// One byte range returned by a streaming video source.
+struct VideoRangeChunk: Sendable {
+    let data: Data
+    let total: UInt64
+    let cachedPath: String?
+}
+
+/// Feeds `AVURLAsset` byte ranges over Airband's encrypted link so fast-start MP4/MOV files begin playing
+/// after the first few 120 KiB chunks instead of waiting for the full file download, while still supporting
+/// random-access seeking and trailing-`moov` files.
+final class VideoStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
+    static let scheme = "airband-video"
+    /// Size of a single initial header probe chunk (matches `airband_core::radio::PICTURE_PART`).
+    static let headerChunkSize: UInt32 = 120 * 1024
+    /// Maximum bytes asked per slice call during sequential streaming (2 parts).
+    static let streamSliceSize: UInt32 = 240 * 1024
+
+    static func url(for videoId: String) -> URL {
+        URL(string: "\(scheme)://video/\(videoId).mp4")!
+    }
+
+    /// Sniffs the Apple UTI from the ISO Base Media `ftyp` header so AVFoundation picks the right demuxer.
+    static func contentType(forHeader bytes: Data) -> String {
+        let b = [UInt8](bytes.prefix(16))
+        guard b.count >= 12 else { return UTType.mpeg4Movie.identifier }
+        if b[4] == 0x66, b[5] == 0x74, b[6] == 0x79, b[7] == 0x70 {
+            let brand = String(decoding: b[8..<12], as: UTF8.self)
+            if brand == "qt  " { return UTType.quickTimeMovie.identifier }
+            if brand == "M4V " { return "com.apple.m4v-video" }
+        }
+        return UTType.mpeg4Movie.identifier
+    }
+
+    let delegateQueue: DispatchQueue
+    private let workerQueue = DispatchQueue(label: "dev.airband.video.stream", qos: .userInitiated, attributes: .concurrent)
+    private let fetch: @Sendable (UInt64, UInt32) throws -> VideoRangeChunk
+    private let onCancel: @Sendable () -> Void
+    private let onError: @MainActor (String) -> Void
+
+    private let lock = NSLock()
+    private var invalidated = false
+    private var reportedError = false
+    private var cancelledRequests = Set<ObjectIdentifier>()
+    private var activeRequests: [ObjectIdentifier: AVAssetResourceLoadingRequest] = [:]
+    private var cachedContentType: String?
+    private var cachedTotal: UInt64?
+
+    init(
+        videoId: String,
+        fetch: @escaping @Sendable (UInt64, UInt32) throws -> VideoRangeChunk,
+        onCancel: @escaping @Sendable () -> Void = {},
+        onError: @escaping @MainActor (String) -> Void = { _ in }
+    ) {
+        self.delegateQueue = DispatchQueue(label: "dev.airband.video.loader.\(videoId)")
+        self.fetch = fetch
+        self.onCancel = onCancel
+        self.onError = onError
+        super.init()
+    }
+
+    /// Creates an `AVURLAsset` backed by this streaming loader. Callers must retain `self` alongside the player
+    /// because `AVAssetResourceLoader` keeps only a weak reference to its delegate.
+    func makeAsset(videoId: String) -> AVURLAsset {
+        let asset = AVURLAsset(url: Self.url(for: videoId))
+        asset.resourceLoader.setDelegate(self, queue: delegateQueue)
+        return asset
+    }
+
+    /// Stops all active range reads and cancels background read-ahead in the core.
+    func invalidate() {
+        let pending: [AVAssetResourceLoadingRequest]
+        lock.lock()
+        invalidated = true
+        pending = Array(activeRequests.values)
+        for key in activeRequests.keys { cancelledRequests.insert(key) }
+        activeRequests.removeAll()
+        lock.unlock()
+
+        let cancelCore = onCancel
+        workerQueue.async { cancelCore() }
+        delegateQueue.async {
+            let err = CocoaError(.userCancelled)
+            for req in pending where !req.isFinished && !req.isCancelled {
+                req.finishLoading(withError: err)
+            }
+        }
+    }
+
+    // MARK: - AVAssetResourceLoaderDelegate
+
+    func resourceLoader(_ resourceLoader: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource loadingRequest: AVAssetResourceLoadingRequest) -> Bool {
+        let key = ObjectIdentifier(loadingRequest)
+        lock.lock()
+        if invalidated {
+            lock.unlock()
+            return false
+        }
+        activeRequests[key] = loadingRequest
+        lock.unlock()
+
+        workerQueue.async { [weak self] in
+            self?.serve(loadingRequest, key: key)
+        }
+        return true
+    }
+
+    func resourceLoader(_ resourceLoader: AVAssetResourceLoader, didCancel loadingRequest: AVAssetResourceLoadingRequest) {
+        let key = ObjectIdentifier(loadingRequest)
+        lock.lock()
+        cancelledRequests.insert(key)
+        activeRequests.removeValue(forKey: key)
+        lock.unlock()
+    }
+
+    // MARK: - Range Serving
+
+    private func isDead(_ key: ObjectIdentifier) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return invalidated || cancelledRequests.contains(key)
+    }
+
+    private func snapshotMeta() -> (type: String?, total: UInt64?) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (cachedContentType, cachedTotal)
+    }
+
+    private func saveMeta(type: String? = nil, total: UInt64? = nil) {
+        lock.lock()
+        if let type { cachedContentType = type }
+        if let total { cachedTotal = total }
+        lock.unlock()
+    }
+
+    private func serve(_ request: AVAssetResourceLoadingRequest, key: ObjectIdentifier) {
+        defer {
+            lock.lock()
+            activeRequests.removeValue(forKey: key)
+            cancelledRequests.remove(key)
+            lock.unlock()
+        }
+        do {
+            var headChunk: VideoRangeChunk?
+            if let info = request.contentInformationRequest {
+                var (uti, total) = snapshotMeta()
+                if uti == nil || total == nil {
+                    let first = try fetch(0, Self.headerChunkSize)
+                    let detected = Self.contentType(forHeader: first.data)
+                    saveMeta(type: detected, total: first.total)
+                    uti = detected
+                    total = first.total
+                    headChunk = first
+                }
+                guard !isDead(key) else { return }
+                let resolvedType = uti ?? UTType.mpeg4Movie.identifier
+                let resolvedTotal = total ?? 0
+                delegateQueue.sync {
+                    guard !self.isDead(key), !request.isCancelled, !request.isFinished else { return }
+                    info.contentType = resolvedType
+                    info.contentLength = Int64(resolvedTotal)
+                    info.isByteRangeAccessSupported = true
+                }
+            }
+
+            if let dataRequest = request.dataRequest {
+                let requestedStart = UInt64(max(0, dataRequest.requestedOffset))
+                var cursor = UInt64(max(0, dataRequest.currentOffset))
+                var total = snapshotMeta().total
+
+                // Reuse the already-fetched chunk 0 when serving an initial header/probe range starting inside it.
+                if let head = headChunk, cursor < UInt64(head.data.count) {
+                    total = head.total
+                    let end = dataRequest.requestsAllDataToEndOfResource
+                        ? head.total
+                        : min(head.total, requestedStart &+ UInt64(max(0, dataRequest.requestedLength)))
+                    let avail = min(end, UInt64(head.data.count))
+                    if avail > cursor {
+                        let lo = head.data.startIndex + Int(cursor)
+                        let hi = head.data.startIndex + Int(avail)
+                        let piece = head.data.subdata(in: lo..<hi)
+                        let responded = delegateQueue.sync { () -> Bool in
+                            guard !self.isDead(key), !request.isCancelled, !request.isFinished else { return false }
+                            dataRequest.respond(with: piece)
+                            return true
+                        }
+                        guard responded else { return }
+                        cursor = avail
+                    }
+                }
+
+                // If `total` wasn't learned from `contentInformationRequest`, fetch one slice at `cursor` to discover it.
+                var targetEnd: UInt64
+                if let total {
+                    targetEnd = dataRequest.requestsAllDataToEndOfResource
+                        ? total
+                        : min(total, requestedStart &+ UInt64(max(0, dataRequest.requestedLength)))
+                } else {
+                    targetEnd = dataRequest.requestsAllDataToEndOfResource
+                        ? UInt64.max
+                        : requestedStart &+ UInt64(max(0, dataRequest.requestedLength))
+                }
+
+                while cursor < targetEnd {
+                    guard !isDead(key) else { return }
+                    let remaining = targetEnd - cursor
+                    let want = UInt32(min(remaining, UInt64(Self.streamSliceSize)))
+                    let slice = try fetch(cursor, want)
+                    saveMeta(total: slice.total)
+                    if dataRequest.requestsAllDataToEndOfResource {
+                        targetEnd = slice.total
+                    } else {
+                        targetEnd = min(slice.total, requestedStart &+ UInt64(max(0, dataRequest.requestedLength)))
+                    }
+                    guard !slice.data.isEmpty else { break }
+                    let piece: Data
+                    if cursor + UInt64(slice.data.count) > targetEnd {
+                        let keep = Int(max(0, Int64(targetEnd) - Int64(cursor)))
+                        piece = slice.data.prefix(keep)
+                    } else {
+                        piece = slice.data
+                    }
+                    guard !piece.isEmpty else { break }
+                    let responded = delegateQueue.sync { () -> Bool in
+                        guard !self.isDead(key), !request.isCancelled, !request.isFinished else { return false }
+                        dataRequest.respond(with: piece)
+                        return true
+                    }
+                    guard responded else { return }
+                    cursor += UInt64(piece.count)
+                }
+            }
+
+            delegateQueue.sync {
+                guard !self.isDead(key), !request.isCancelled, !request.isFinished else { return }
+                request.finishLoading()
+            }
+        } catch {
+            guard !isDead(key) else { return }
+            let message = RadioModel.words(for: error, else: "The video could not be loaded.")
+            delegateQueue.sync {
+                guard !self.isDead(key), !request.isCancelled, !request.isFinished else { return }
+                request.finishLoading(withError: error)
+            }
+            lock.lock()
+            let shouldReport = !reportedError
+            reportedError = true
+            lock.unlock()
+            if shouldReport {
+                let notify = onError
+                Task { @MainActor in notify(message) }
+            }
+        }
+    }
+}

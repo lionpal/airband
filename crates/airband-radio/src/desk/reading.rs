@@ -154,6 +154,66 @@ impl Desk {
             shared.host.changed();
         });
     }
+    /// Local path of a video if it is already on this device (either sent from here or cached from a prior play).
+    /// Also records it in [`DeskView::videos`] so Save/Share sees it immediately.
+    pub fn video_cached(&self, message_id: String, video: ChatVideo) -> Option<String> {
+        let mut state = self.shared.state.lock().unwrap();
+        let kept = state
+            .computers
+            .iter()
+            .find(|s| s.messages.iter().any(|m| m.id == message_id))
+            .map(|s| s.radio.store.video(&video.id));
+        match video_from(&video, kept.as_deref()) {
+            VideoFrom::Phone(path) => {
+                if state.videos.get(&video.id) != Some(&DeskVideo::Here { path: path.clone() }) {
+                    state.videos_mut().insert(video.id, DeskVideo::Here { path: path.clone() });
+                    drop(state);
+                    self.shared.host.changed();
+                }
+                Some(path)
+            }
+            VideoFrom::Computer => None,
+        }
+    }
+    /// Read a byte range of a video for progressive streaming playback: reads directly from the local file when
+    /// cached, or fetches only the needed 120 KiB chunk(s) with parallel read-ahead and promotes the stream to
+    /// disk once every chunk has arrived. Blocks: call it off the main thread.
+    pub fn video_slice(&self, message_id: String, video: ChatVideo, offset: u64, length: u32) -> Result<DeskVideoSlice, RadioError> {
+        let (on_phone, radio) = {
+            let state = self.shared.state.lock().unwrap();
+            let radio = state.computers.iter().find(|s| s.messages.iter().any(|m| m.id == message_id)).map(|s| s.radio.clone());
+            let on_phone = video.on_phone.as_deref().map(std::path::Path::new).filter(|f| f.is_file()).map(|f| f.to_path_buf());
+            (on_phone, radio)
+        };
+        if let Some(path) = on_phone {
+            let total = airband_io::files::metadata(&path).map_err(|_| RadioError::gone("video"))?.len();
+            let cached_path = Some(path.display().to_string());
+            if offset >= total || length == 0 {
+                return Ok(DeskVideoSlice { data: Vec::new(), total, cached_path });
+            }
+            let want = u64::from(length).min(total - offset).min(4 * airband_core::radio::PICTURE_PART as u64);
+            let data = airband_io::files::read_part(&path, offset, want).map_err(|_| RadioError::gone("video"))?;
+            return Ok(DeskVideoSlice { data, total, cached_path });
+        }
+        let radio = radio.ok_or_else(|| RadioError::gone("video"))?;
+        let slice = radio.video_slice(&video.id, video.bytes, offset, length)?;
+        if let Some(path) = &slice.cached_path {
+            let mut state = self.shared.state.lock().unwrap();
+            if state.videos.get(&video.id) != Some(&DeskVideo::Here { path: path.clone() }) {
+                state.videos_mut().insert(video.id, DeskVideo::Here { path: path.clone() });
+                drop(state);
+                self.shared.host.changed();
+            }
+        }
+        Ok(slice)
+    }
+    /// Stop speculative read-ahead for a video stream when its player closes.
+    pub fn cancel_video_stream(&self, video_id: String) {
+        let radios: Vec<Arc<Radio>> = self.shared.state.lock().unwrap().computers.iter().map(|s| s.radio.clone()).collect();
+        for radio in radios {
+            radio.cancel_video_stream(&video_id);
+        }
+    }
     /// He opens a file an agent sent him: the view has it as a file on this phone at once when it is kept here,
     /// and otherwise it is fetched from his computer (the one `message_id` is on) and kept, with how much has
     /// come meanwhile, or why it could not be had ([`DeskView::files`]). Asked again only after a failure.

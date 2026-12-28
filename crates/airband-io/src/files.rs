@@ -432,6 +432,11 @@ pub fn for_writing(path: &Path) -> std::io::Result<std::fs::File> {
     std::fs::File::create(path)
 }
 
+/// Open or create a file for random-access reads and writes (for example, a video streaming in parts).
+pub fn for_random_access(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)
+}
+
 /// A log to add to, made when it is not there yet: what a program run with no window of its own writes (the
 /// tower on Windows, `airbandw`).
 pub fn log_to(path: &Path) -> std::io::Result<std::fs::File> {
