@@ -55,6 +55,9 @@ pub(super) struct Kept {
     /// id: told with its next run, which comes soon (`fire::RETRY`), whatever its gate then prints. A gate that
     /// hands its items over as it prints them loses none.
     pub(super) carried: HashMap<String, Vec<String>>,
+    /// Consecutive identical failure reason per schedule: `(why, count)`. Cleared on success or schedule update
+    /// so a broken trigger (such as a removed session) notifies once and backs off instead of spamming every run.
+    failures: HashMap<String, (String, u32)>,
 }
 
 impl Book {
@@ -81,7 +84,19 @@ impl Kept {
             // reports to a lead run nothing by themselves: they go with its next run
             When::On { topic } if airband_core::engine::rides_along(topic) => None,
             When::On { .. } => (s.state == ScheduleState::On && waiting && !running).then_some(now),
-            _ if s.state == ScheduleState::On => next_time(s, running, now),
+            _ if s.state == ScheduleState::On => {
+                let mut t = next_time(s, running, now);
+                // Back off repeating `every` schedules that keep failing with the exact same error.
+                if matches!(s.when, When::Every { .. }) && self.carried.get(id).is_none_or(Vec::is_empty)
+                    && let Some((_, count)) = self.failures.get(id)
+                    && *count >= 2
+                {
+                    let backoff: u64 = if *count == 2 { 3600 } else { 6 * 3600 };
+                    let base = s.last_ended.or(s.last_run).unwrap_or(now);
+                    t = t.map(|due| due.max(base.saturating_add(backoff)));
+                }
+                t
+            }
             _ => None,
         };
         self.next.insert(id.to_string(), next);
@@ -237,6 +252,9 @@ async fn save_run(app: &Arc<App>, r: Run) {
         if r.state.ended() {
             k.open.remove(&r.id);
             k.next.remove(&r.schedule);
+            if matches!(r.state, RunState::Done | RunState::Quiet) {
+                k.failures.remove(&r.schedule);
+            }
             let s = k.schedules.get_mut(&r.schedule)?;
             s.last_ended = r.ended;
             Some(s.clone())
@@ -364,6 +382,7 @@ pub(super) async fn set_derived(app: &Arc<App>, derived: Vec<Schedule>) {
             k.schedules.remove(id);
             k.next.remove(id);
             k.pending.remove(id);
+            k.failures.remove(id);
         }
         let mut changed = Vec::new();
         for mut s in derived {
@@ -378,6 +397,7 @@ pub(super) async fn set_derived(app: &Arc<App>, derived: Vec<Schedule>) {
                 }
             }
             k.next.remove(&s.id);
+            k.failures.remove(&s.id);
             k.schedules.insert(s.id.clone(), s.clone());
             changed.push(s);
         }
@@ -572,17 +592,33 @@ async fn failed(app: &Arc<App>, r: &Run) {
 
 /// A run failed, with what its gate printed when it had printed something the run could not tell its agent:
 /// that goes with `run.failed`, so whoever oversees it can act on it. One of an agent that reports to another is
-/// told to that one, not to him: his chat has it quietly.
+/// told to that one, not to him: his chat has it quietly. Identical consecutive failures on the same trigger
+/// notify once and back off instead of spamming his feed on every cadence tick.
 pub(super) async fn failed_with(app: &Arc<App>, r: &Run, printed: Option<&str>) {
+    let why = r.why.clone().unwrap_or_else(|| "no reason was given".into());
+    let repeat = app.schedules.with(|k| {
+        k.next.remove(&r.schedule);
+        let entry = k.failures.entry(r.schedule.clone()).or_insert_with(|| (why.clone(), 0));
+        if entry.0 == why {
+            entry.1 = entry.1.saturating_add(1);
+        } else {
+            *entry = (why.clone(), 1);
+        }
+        entry.1
+    });
+    if repeat > 1 && printed.is_none_or(|p| p.trim().is_empty()) {
+        log(format!("trigger {}: still failing with the same error ({repeat}x); suppressing repeat notice", short_id(&r.schedule)));
+        return;
+    }
+    let s = app.schedules.with(|k| k.schedules.get(&r.schedule).cloned());
+    let has_lead = s.as_ref().and_then(|s| bus::schedule_family(app, s)).is_some_and(|f| f.parent.is_some());
     let (name, team, reports) = {
-        let s = app.schedules.with(|k| k.schedules.get(&r.schedule).cloned());
         let inner = app.read();
         let agent = s.as_ref().and_then(|s| s.agent.as_deref());
         let team = agent.and_then(|a| inner.find(a)).map(|s| s.team.clone());
-        let reports = agent.is_some_and(|a| !inner.can_ping_user(a));
+        let reports = has_lead || agent.is_some_and(|a| !inner.can_ping_user(a));
         (s.map(|s| s.name).unwrap_or_default(), team, reports)
     };
-    let why = r.why.clone().unwrap_or_else(|| "no reason was given".into());
     let said = format!("{name} failed: {why}");
     // the line shows the start of why; the whole of it is there when he opens it
     let short = format!("{name} failed: {}", airband_core::prose::clip(&why, 80));
