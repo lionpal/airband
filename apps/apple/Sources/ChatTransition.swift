@@ -26,6 +26,13 @@ import UIKit
         returnID = nil
         drag = 0
     }
+
+    /// Keep a captured Home snapshot at its exact unstretched size anchored at the top-left when only the
+    /// container's height changes (keyboard rising or dropping); discard it if the width changed (rotation).
+    static func backdropFrame(captured: CGSize, in bounds: CGRect) -> CGRect? {
+        guard captured.width > 0, captured.height > 0, abs(captured.width - bounds.width) <= 2 else { return nil }
+        return CGRect(origin: .zero, size: captured)
+    }
 }
 
 /// Keep a single live chat, including its controls. Revealing it through a growing opening keeps
@@ -127,19 +134,25 @@ private struct HomeBackdrop: UIViewRepresentable {
 
     final class Surface: UIView {
         var wasHome = false
+        var capturedSize: CGSize = .zero
         var picture: UIView? {
             didSet {
                 oldValue?.removeFromSuperview()
-                if let picture { addSubview(picture) }
+                if let picture {
+                    picture.autoresizingMask = []
+                    addSubview(picture)
+                } else {
+                    capturedSize = .zero
+                }
             }
         }
         override func layoutSubviews() {
             super.layoutSubviews()
             if let picture {
-                if abs(picture.bounds.width - bounds.width) > 2 {
+                if let frame = SwipeBack.backdropFrame(captured: capturedSize, in: bounds) {
+                    if picture.frame != frame { picture.frame = frame }
+                } else {
                     self.picture = nil
-                } else if picture.frame != bounds {
-                    picture.frame = bounds
                 }
             }
         }
@@ -173,7 +186,9 @@ private struct HomeBackdrop: UIViewRepresentable {
               window.rootViewController?.presentedViewController == nil else { return }
         let area = surface.convert(surface.bounds, to: window)
         let picture = window.resizableSnapshotView(from: area, afterScreenUpdates: false, withCapInsets: .zero)
-        picture?.frame = surface.bounds
+        let size = surface.bounds.size
+        picture?.frame = CGRect(origin: .zero, size: size)
+        surface.capturedSize = size
         surface.picture = picture
     }
 }

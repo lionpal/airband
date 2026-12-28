@@ -54,6 +54,22 @@ import XCTest
         XCTAssertEqual(FeedView.sunk(into: 0, box: false, keyboard: false), 0)
         XCTAssertEqual(FeedView.sunk(into: 336, box: true, keyboard: true), 0)
     }
+
+    func testHomeBackdropNeverStretchesVerticallyAcrossKeyboardChanges() {
+        let captured = CGSize(width: 393, height: 410)
+        // Keyboard dropped: bounds grew taller, snapshot keeps its exact 1:1 captured height.
+        XCTAssertEqual(
+            SwipeBack.backdropFrame(captured: captured, in: CGRect(x: 0, y: 0, width: 393, height: 760)),
+            CGRect(x: 0, y: 0, width: 393, height: 410)
+        )
+        // Keyboard rose: bounds shrank shorter, snapshot keeps its exact 1:1 captured height (clipped at bottom).
+        XCTAssertEqual(
+            SwipeBack.backdropFrame(captured: CGSize(width: 393, height: 760), in: CGRect(x: 0, y: 0, width: 393, height: 410)),
+            CGRect(x: 0, y: 0, width: 393, height: 760)
+        )
+        // Width changed (rotation / Split View): discard stale snapshot.
+        XCTAssertNil(SwipeBack.backdropFrame(captured: captured, in: CGRect(x: 0, y: 0, width: 852, height: 393)))
+    }
 }
 
 final class ScrollMemoryTests: XCTestCase {
