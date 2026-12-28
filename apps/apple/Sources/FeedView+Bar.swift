@@ -17,7 +17,7 @@ extension FeedView {
         if let line = model.view.composer.line { return line }
         switch model.status {
         case .listening: return "listening \u{b7} \(Words.tap.lowercased()) to send"
-        case .sending: return "sending"
+        case .sending where model.calling: return "sending"
         case .speaking(_, let callsign): return callsign ?? "airband"
         // the listening model he chose is getting ready: how far it has got
         default: return model.micReadying?.line
@@ -106,52 +106,6 @@ extension FeedView {
                     .accessibilityAddTraits(to.undo != nil ? .isButton : [])
                     .accessibilityIdentifier("send-to")
                 }
-                typingRow
-                    // the keyboard is up: a way to put it down, floating over the foot of the chat at its far
-                    // right, above the button that sends. Not over a list that is open above the box
-                    .overlay(alignment: .topTrailing) {
-                        if model.view.commands == nil, model.view.mentions == nil, !showQuick {
-                            HStack(spacing: 8) {
-                                // back to talking: what he typed stays in the box, and what he says goes after it.
-                                // Only with the keyboard up and words in the box: with none, the send button is
-                                // the microphone already
-                                if typing && !draft.isBlank {
-                                    Button(action: backToTalking) {
-                                        RoundIcon("mic.fill", side: 44, glyph: 17, weight: .semibold)
-                                    }
-                                    .buttonStyle(.plain).transition(.opacity)
-                                    .accessibilityLabel("Talk, and add it to what you typed").accessibilityIdentifier("back-to-talking")
-                                }
-                                // a Mac has no keyboard on screen to put down
-                                #if os(iOS)
-                                // when photos/files are attached with nothing typed, the tray's own send button
-                                // sits here instead of the dismiss-keyboard button (tap mic to switch to talking)
-                                if typing && (model.tray.isEmpty || !draft.isBlank || model.view.composer.pasted != nil) {
-                                    Button { typing = false } label: {
-                                        RoundIcon("keyboard.chevron.compact.down", side: 44, glyph: 17, weight: .semibold)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .transition(.opacity).accessibilityLabel("Hide the keyboard").accessibilityIdentifier("hide-keyboard")
-                                }
-                                #endif
-                            }
-                            .padding(.trailing, 13).offset(y: -(44 + (model.view.composer.sendTo != nil ? 44 : 10)))
-                        }
-                    }
-                    // words in the box, with the keyboard up: a way to clear them, floating at the far left, above
-                    // the plus. Never while he talks
-                    .overlay(alignment: .topLeading) {
-                        if model.view.commands == nil, model.view.mentions == nil, !showQuick, typing, !draft.isBlank {
-                            Button { Haptics.tap(); draft = "" } label: {
-                                RoundIcon("xmark", side: 44, glyph: 15, weight: .bold)
-                            }
-                            .buttonStyle(.plain).transition(.opacity)
-                            .accessibilityLabel("Clear what you typed").accessibilityIdentifier("clear-box")
-                            .padding(.leading, 13).offset(y: -(44 + (model.view.composer.sendTo != nil ? 44 : 10)))
-                        }
-                    }
-                    .animation(.easeOut(duration: 0.15), value: typing)
-                    .animation(.easeOut(duration: 0.15), value: draft.isBlank)
             } else {
                 // while the panel is open it rests on the buttons: the line above them waits until it closes
                 if !showQuick { talkingStatus }
@@ -167,19 +121,37 @@ extension FeedView {
                 if speakerHint && !model.listening && !showQuick {
                     speakerPop.transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .bottom)))
                 }
+            }
+            #if os(iOS)
+            // Keep `typingRow` (and its UIKit `ComposerField` UITextView) unconditionally mounted in this ZStack
+            // so opening and closing the keyboard reuses the warm responder in memory instead of recreating it.
+            ZStack(alignment: .bottom) {
+                typingRowWithControls
+                    .opacity(typingOpen ? 1 : 0)
+                    .allowsHitTesting(typingOpen)
+                    .accessibilityHidden(!typingOpen)
+                if !typingOpen {
+                    buttonRow
+                }
+            }
+            #else
+            if typingOpen {
+                typingRowWithControls
+            } else {
                 buttonRow
             }
+            #endif
         }
         // On a phone with no button under its screen the bar goes down into the strip the screen ends in, and the
         // chat has the room: the round buttons all but to the foot, the box a little higher so its words stay
         // clear of the line he swipes home by. Not with the keyboard up, when the screen ends at the keyboard.
-        .padding(.top, 6).padding(.bottom, 6 - Self.sunk(into: bottomInset, box: typingOpen, keyboard: keyboardVisible))
+        .padding(.top, 6).padding(.bottom, 6 - Self.sunk(into: bottomInset, box: typingOpen, keyboard: typing))
         // The way back to the newest line rests on the bar, over the chat, and takes no room of its own: the
         // buttons stay where they are whether or not it shows.
         .overlay(alignment: .top) {
             // a line of no height along the bar's top, and the button standing on it
             Color.clear.frame(height: 0).overlay(alignment: .bottom) {
-                if !atEnd, !keyboardVisible, !model.view.feed.isEmpty {
+                if !atEnd, !typing, !model.view.feed.isEmpty {
                     Button { toEnd += 1 } label: {
                         HStack(spacing: 5) {
                             Image(systemName: "arrow.down").font(.system(size: 10, weight: .bold))
@@ -230,14 +202,15 @@ extension FeedView {
         }
     }
 
-    /// Open the text box and focus it. On iOS, `ComposerField` focuses directly when mounted in its window
-    /// and we pause background feed redraws before mutating composer state so the keyboard never stalls.
+    /// Open the text box and focus it. On iOS, `ComposerField` stays persistently mounted in the window so
+    /// `composer.focus()` brings up the keyboard directly in the tap handler without recreating `UITextView`.
     func openKeyboard() {
         showQuick = false
-        if !keyboardVisible { model.holdWhileKeyboardRises() }
+        if !scroll.keyboardVisible { model.holdWhileKeyboardRises() }
         #if os(iOS)
         typingOpen = true
         typing = true
+        composer.focus()
         #else
         if typingOpen {
             DispatchQueue.main.async {
@@ -295,6 +268,9 @@ extension FeedView {
     /// box (`draft` is not touched), and what he says is added after it when he comes back to it.
     private func backToTalking() {
         guard !waitingForEars else { model.explainMicWait(); return }
+        #if os(iOS)
+        composer.blur()
+        #endif
         typing = false
         withAnimation(.snappy(duration: 0.2)) { typingOpen = false }
         Task { await model.talk() }
@@ -318,33 +294,79 @@ extension FeedView {
     /// A list of commands or agents is open over the box.
     private var listOpen: Bool { listsShown && (model.view.commands != nil || model.view.mentions != nil) }
 
-    /// The send button, or Return on a Mac: send what he typed, try again what did not go, or with nothing typed
-    /// go back to talking.
+    /// The send button, or Return on a Mac: send what he typed immediately (appearing inline in the chat as
+    /// sending without blocking the composer or next message), or with nothing typed go back to talking.
     func sendFromBox() {
         let empty = draft.isBlank && model.view.composer.pasted == nil
-        let shows = empty ? boxSend : nil
-        if shows == .failed, let last = model.view.sending.last {
-            boxSend = .going
-            model.sendAgain(last)
-        } else if empty {
+        if empty {
+            #if os(iOS)
+            composer.blur()
+            #endif
             typing = false
             typingOpen = false
         } else {
             Haptics.tap()
-            // a new field, empty, with the keyboard kept up; words nothing could take yet come back to it, in front
-            // of anything he has typed since
+            // Clear the box right away while keeping the keyboard open so he can immediately send another message
+            // or switch agents; words nothing could take yet come back to the box in front of anything typed since.
             let sent = draft
             draft = ""
             #if !os(iOS)
             boxMade += 1
             DispatchQueue.main.async { typing = true }
             #endif
-            boxSend = .going
             model.send(sent) { back in
                 draft = draft.isBlank ? back : back + " " + draft
-                boxSend = nil
             }
         }
+    }
+
+    private var typingRowWithControls: some View {
+        typingRow
+            // the keyboard is up: a way to put it down, floating over the foot of the chat at its far
+            // right, above the button that sends. Not over a list that is open above the box
+            .overlay(alignment: .topTrailing) {
+                if typingOpen, model.view.commands == nil, model.view.mentions == nil, !showQuick {
+                    HStack(spacing: 8) {
+                        // back to talking: what he typed stays in the box, and what he says goes after it.
+                        // Only with the keyboard up and words in the box: with none, the send button is
+                        // the microphone already
+                        if typing && !draft.isBlank {
+                            Button(action: backToTalking) {
+                                RoundIcon("mic.fill", side: 44, glyph: 17, weight: .semibold)
+                            }
+                            .buttonStyle(.plain).transition(.opacity)
+                            .accessibilityLabel("Talk, and add it to what you typed").accessibilityIdentifier("back-to-talking")
+                        }
+                        // a Mac has no keyboard on screen to put down
+                        #if os(iOS)
+                        // when photos/files are attached with nothing typed, the tray's own send button
+                        // sits here instead of the dismiss-keyboard button (tap mic to switch to talking)
+                        if typing && (model.tray.isEmpty || !draft.isBlank || model.view.composer.pasted != nil) {
+                            Button { composer.blur(); typing = false } label: {
+                                RoundIcon("keyboard.chevron.compact.down", side: 44, glyph: 17, weight: .semibold)
+                            }
+                            .buttonStyle(.plain)
+                            .transition(.opacity).accessibilityLabel("Hide the keyboard").accessibilityIdentifier("hide-keyboard")
+                        }
+                        #endif
+                    }
+                    .padding(.trailing, 13).offset(y: -(44 + (model.view.composer.sendTo != nil ? 44 : 10)))
+                }
+            }
+            // words in the box, with the keyboard up: a way to clear them, floating at the far left, above
+            // the plus. Never while he talks
+            .overlay(alignment: .topLeading) {
+                if typingOpen, model.view.commands == nil, model.view.mentions == nil, !showQuick, typing, !draft.isBlank {
+                    Button { Haptics.tap(); draft = "" } label: {
+                        RoundIcon("xmark", side: 44, glyph: 15, weight: .bold)
+                    }
+                    .buttonStyle(.plain).transition(.opacity)
+                    .accessibilityLabel("Clear what you typed").accessibilityIdentifier("clear-box")
+                    .padding(.leading, 13).offset(y: -(44 + (model.view.composer.sendTo != nil ? 44 : 10)))
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: typing)
+            .animation(.easeOut(duration: 0.15), value: draft.isBlank)
     }
 
     private var typingRow: some View {
@@ -358,7 +380,7 @@ extension FeedView {
             }
             .buttonStyle(.plain).accessibilityLabel("Attach").tip("Attach")
             #if os(iOS)
-            ComposerField(text: $draft, placeholder: placeholder, focused: $typing)
+            ComposerField(text: $draft, placeholder: placeholder, focused: $typing, visible: typingOpen, controller: composer)
                 .frame(maxWidth: .infinity)
                 .frosted(RoundedRectangle(cornerRadius: 27), strength: 0.8)
             #else
@@ -385,61 +407,26 @@ extension FeedView {
             #endif
             // what he pasted is something to send with nothing typed
             let empty = draft.isBlank && model.view.composer.pasted == nil
-            // what he just sent shows on the button until it has gone; anything typed meanwhile is sent as usual
-            let shows = empty ? boxSend : nil
             // who it goes to, when the core says that is settled, for VoiceOver: the bubble above the box shows it
             let sendLabel = model.view.composer.sendTo.map { "Send to \($0.name)" } ?? "Send"
             Button { sendFromBox() } label: {
-                ZStack {
-                    switch shows {
-                    case .going: ProgressView().tint(Palette.ground)
-                    case .there: Image(systemName: "checkmark").font(.system(size: 20, weight: .bold)).transition(.scale.combined(with: .opacity))
-                    case .failed: Image(systemName: "arrow.clockwise").font(.system(size: 20, weight: .bold))
-                    case nil: Image(systemName: empty ? "mic.fill" : "arrow.up").font(.system(size: 22, weight: .bold))
+                Image(systemName: empty ? "mic.fill" : "arrow.up").font(.system(size: 22, weight: .bold))
+                    .frame(width: 54, height: 54).background(empty ? Palette.raised : Palette.ink, in: Circle())
+                    .foregroundStyle(empty ? Palette.ink : Palette.ground)
+                    // the microphone, while the listening model gets ready: how far, as around the big one.
+                    .overlay {
+                        if empty, let readying = model.micReadying {
+                            MicRing(readying: readying, width: 3).frame(width: 62, height: 62).allowsHitTesting(false)
+                        }
                     }
-                }
-                .frame(width: 54, height: 54).background(empty && shows == nil ? Palette.raised : Palette.ink, in: Circle())
-                .foregroundStyle(empty && shows == nil ? Palette.ink : Palette.ground)
-                // the microphone, while the listening model gets ready: how far, as around the big one. Only while it
-                // is the microphone: never around the send button or a tick
-                .overlay {
-                    if empty && shows == nil, let readying = model.micReadying {
-                        MicRing(readying: readying, width: 3).frame(width: 62, height: 62).allowsHitTesting(false)
-                    }
-                }
-                .animation(.snappy(duration: 0.2), value: shows)
             }
-            .buttonStyle(PressedStyle()).accessibilityLabel(shows == .going ? "Sending" : shows == .failed ? "Not sent. Try again." : empty ? "Back to talking" : sendLabel)
+            .buttonStyle(PressedStyle()).accessibilityLabel(empty ? "Back to talking" : sendLabel)
             // found as "Send" whoever it goes to; what VoiceOver says names them
-            .accessibilityIdentifier(shows == .going || shows == .failed || empty ? "" : "Send").tip(shows == .going ? "Sending" : shows == .failed ? "Not sent. Try again." : empty ? "Back to talking" : sendLabel)
+            .accessibilityIdentifier(empty ? "" : "Send").tip(empty ? "Back to talking" : sendLabel)
             #if os(macOS)
             // on a Mac, Command-Return sends what he typed
             .keyboardShortcut(.return, modifiers: .command)
             #endif
-            // its computer has it: a tick for a moment, then the microphone; turned away: try again
-            .onChange(of: model.view.latest) { _, now in
-                guard boxSend == .going, let now, !now.sending else { return }
-                boxSend = .there
-            }
-            // one waiting its turn (or held on his computer) has got there as far as he is concerned: the core
-            // leaves it out of `latest`, so without this the button spun until the agent took it
-            // (by the message too, so a second sent to the same busy agent ends its own wait)
-            .onChange(of: model.view.feed.last(where: \.his).map { "\($0.id) \($0.queued || $0.heldThere)" }) { _, _ in
-                guard boxSend == .going, let mine = model.view.feed.last(where: \.his), mine.queued || mine.heldThere else { return }
-                boxSend = .there
-            }
-            // the tick goes after a moment, tied to this view's own state: a timer from a closure could miss it,
-            // and the tick stayed
-            .task(id: boxSend) {
-                guard boxSend == .there else { return }
-                try? await Task.sleep(for: .milliseconds(800))
-                if !Task.isCancelled, boxSend == .there { boxSend = nil }
-            }
-            // anything typed takes the tick's place at once
-            .onChange(of: draft) { _, now in if !now.isBlank, boxSend == .there { boxSend = nil } }
-            .onChange(of: model.view.sending.map(\.id)) { was, now in
-                if boxSend == .going, now.count > was.count { boxSend = .failed }
-            }
         }
         .padding(.horizontal, 8)
         #if !os(iOS)
@@ -467,7 +454,8 @@ extension FeedView {
 
     /// Above the buttons while he is not typing: what the voice is saying, what he is saying, or where his words go.
     @ViewBuilder private var talkingStatus: some View {
-        if let caption = model.caption, model.hearing.isEmpty, !model.micOpen {
+        let showHearing = model.listening && !model.hearing.isEmpty
+        if let caption = model.caption, !showHearing, !model.micOpen {
             // what the voice is saying, the words lighting up as it says them
             TimelineView(.periodic(from: .now, by: Self.captionEvery)) { _ in
                 let said = min(model.captionReached(), caption.text.count)
@@ -480,14 +468,14 @@ extension FeedView {
                     .frosted(RoundedRectangle(cornerRadius: 16), strength: 0.8).padding(.horizontal, 8).frame(maxWidth: .infinity)
             }
             .accessibilityHidden(true)
-        } else if model.hearing.isEmpty, model.micOpen, !model.micOpens, let readying = model.micReadying {
+        } else if !showHearing, model.micOpen, !model.micOpens, let readying = model.micReadying {
             // talking before the listening model is ready, with nothing to hear him meanwhile: what he says is
             // kept, and heard once it is. With a backup, the backup hears him
             Text(readying.talking).font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.soft)
                 .lineLimit(2).multilineTextAlignment(.center)
                 .padding(.horizontal, 14).padding(.vertical, 5)
                 .frosted(RoundedRectangle(cornerRadius: 16), strength: 0.8).padding(.horizontal, 8).frame(maxWidth: .infinity)
-        } else if model.hearing.isEmpty {
+        } else if !showHearing {
             // talking to nobody in particular, before his first words: how to reach one agent, or start one
             if micOpenForHint, let hint = model.view.composer.hint, Hints.micHintDue { micHint(hint) }
             HStack(spacing: 6) {
@@ -512,27 +500,19 @@ extension FeedView {
                 .font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.soft)
                 .padding(.horizontal, 10).padding(.vertical, 3).frosted(Capsule())
             }
-            let closing = model.view.mic == .closing
             Text("\u{201C}\(model.hearing)\u{201D}").font(.system(size: 17, weight: .medium)).foregroundStyle(Palette.ink)
                 .lineLimit(2).truncationMode(.head).multilineTextAlignment(.center)
                 .frame(minHeight: 18).padding(.horizontal, 14).padding(.vertical, 4)
                 .frosted(RoundedRectangle(cornerRadius: 16), strength: 0.8).padding(.horizontal, 8).frame(maxWidth: .infinity)
                 .animation(.easeOut(duration: 0.12), value: model.hearing)
-                // while finalizing after tapping send, or while audio is still catching up to the listening service:
-                // show status quietly underneath so the transcript never looks frozen
+                // while audio is still catching up to the listening service: show quietly underneath
                 .overlay(alignment: .bottom) {
-                    if closing {
-                        HStack(spacing: 5) {
-                            ProgressView().controlSize(.mini).tint(Palette.signal)
-                            Text("Sending\u{2026}").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.signal)
-                        }
-                        .fixedSize().offset(y: 20).transition(.opacity).allowsHitTesting(false)
-                    } else if model.behind != nil {
+                    if model.behind != nil {
                         Text("Catching up\u{2026}").font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.quiet)
                             .fixedSize().offset(y: 20).transition(.opacity).allowsHitTesting(false)
                     }
                 }
-                .animation(.easeOut(duration: 0.2), value: closing || model.behind != nil)
+                .animation(.easeOut(duration: 0.2), value: model.behind != nil)
                 // a tap on his words closes the microphone and puts them in the box, to finish by hand
                 .onTapGesture { toKeyboard() }
                 .accessibilityLabel("What you said. \(Words.tap) to edit.").accessibilityAddTraits(.isButton)
@@ -636,19 +616,14 @@ extension FeedView {
                     }
                     // not ready yet: the microphone does not open, and looks it
                     let waiting = waitingForEars
-                    let closing = model.view.mic == .closing
-                    Circle().fill(model.listening ? Palette.signal : (waiting || closing) ? Palette.raised : Palette.ink).frame(width: 88, height: 88)
-                    // open, it is the send button; closing, show a spinner while transcription finalizes
-                    if closing {
-                        ProgressView().controlSize(.regular).tint(Palette.ink)
-                    } else {
-                        Image(systemName: model.listening ? "arrow.up" : "mic.fill").font(.system(size: 34, weight: .semibold)).foregroundStyle(waiting ? Palette.soft : Palette.ground)
-                    }
+                    Circle().fill(model.listening ? Palette.signal : waiting ? Palette.raised : Palette.ink).frame(width: 88, height: 88)
+                    // open, it is the send button; once tapped, the message moves inline to chat and the mic is ready again
+                    Image(systemName: model.listening ? "arrow.up" : "mic.fill").font(.system(size: 34, weight: .semibold)).foregroundStyle(waiting ? Palette.soft : Palette.ground)
                 }
                 .frame(width: 96, height: 112)
             }
             // not ready yet: it shows how far, and opens nothing
-            .buttonStyle(.plain).accessibilityIdentifier("mic").accessibilityLabel(model.view.mic == .closing ? "Sending" : model.listening ? (draft.isBlank ? "Send what you said" : "Send it with what you typed") : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk)).tip(model.view.mic == .closing ? "Sending" : model.listening ? "Send what you said" : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk))
+            .buttonStyle(.plain).accessibilityIdentifier("mic").accessibilityLabel(model.listening ? (draft.isBlank ? "Send what you said" : "Send it with what you typed") : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk)).tip(model.listening ? "Send what you said" : model.micReadying.map { "\(labelWords(label: .talk)). \($0.line)" } ?? labelWords(label: .talk))
             // while it is getting ready the core says again each time it has got further: nothing is asked here
             Spacer(minLength: 0)
             // the keyboard; while he talks, what he said so far goes into the box to carry on typing

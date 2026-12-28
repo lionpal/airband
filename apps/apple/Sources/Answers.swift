@@ -41,16 +41,11 @@ struct AskCard: View {
                     Text("\u{201C}\(ask.text)\u{201D}").font(.system(size: 14)).foregroundStyle(Palette.quiet).lineLimit(2)
                 }
                 Spacer(minLength: 8)
-                let dropping = pending == .drop
                 Button { model.choose(nil) } label: {
-                    SendingSlot(sending: dropping, tint: Palette.soft) {
-                        RoundIcon("xmark", side: 32, glyph: 12, weight: .bold)
-                    }
-                    .frame(width: 32, height: 32)
-                    .background(dropping ? Palette.raised : .clear, in: Circle())
-                    .opacity(busy && !dropping ? 0.5 : 1)
+                    RoundIcon("xmark", side: 32, glyph: 12, weight: .bold)
+                        .opacity(busy ? 0.5 : 1)
                 }
-                .buttonStyle(.plain).disabled(busy).accessibilityLabel(dropping ? "Dismissing" : "Send it to nobody")
+                .buttonStyle(.plain).disabled(busy).accessibilityLabel("Send it to nobody")
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {

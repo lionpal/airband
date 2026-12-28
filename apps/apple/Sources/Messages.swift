@@ -382,24 +382,22 @@ struct Question: View, Equatable {
 }
 
 /// Top-right dismiss button on an open question: isolated so only this control redraws while a card action is
-/// sending, leaving `Question`'s `Equatable` row untouched.
+/// sending, leaving `Question`'s `Equatable` row untouched. Dismissing collapses the card immediately with no
+/// loading spinner; this only dims/disables while a reply button on the same card is in flight.
 private struct DismissQuestionButton: View {
     let m: ChatMessage
     private var model: RadioModel { RadioModel.shared }
 
     var body: some View {
-        let pending = model.answerActions.action(m.id)
-        let busy = pending != nil
-        let dismissing = pending == .dismiss
+        let busy = model.answerActions.busy(m.id)
         Button { model.dismiss(m) } label: {
-            SendingSlot(sending: dismissing, tint: Palette.soft) {
-                RoundIcon("xmark", side: 28, glyph: 12, weight: .bold).foregroundStyle(Palette.soft)
-            }
-            .frame(width: 38, height: 44)
-            .opacity(busy && !dismissing ? 0.5 : 1)
+            RoundIcon("xmark", side: 28, glyph: 12, weight: .bold).foregroundStyle(Palette.soft)
+                .frame(width: 38, height: 44)
+                .contentShape(Rectangle())
+                .opacity(busy ? 0.5 : 1)
         }
         .buttonStyle(.plain).disabled(busy)
-        .accessibilityLabel(dismissing ? "Ignoring this question" : "Ignore this question").tip("Ignore this question")
+        .accessibilityLabel("Ignore this question").tip("Ignore this question")
     }
 }
 /// The dots run in their own layer and stay still with Reduce Motion.

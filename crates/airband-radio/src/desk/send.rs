@@ -461,6 +461,7 @@ fn route(shared: &Arc<Shared>, text: String, pasted: Option<&str>, label: Option
         bind(shared, &mut state, &id, &pick);
         let going = looks(&state, state.uploads.iter().filter(|u| u.with(&id)));
         keep_looks(&mut state, &id, going);
+        state.finalizing.retain(|f| f.take != id);
         state.after_files.push(AfterFiles { id: id.clone(), station: pick, out: Outgoing { re, scope, label, others, to, began_after, recent, ..line(body) }, said: said.clone() });
         settled(&mut state)
     };

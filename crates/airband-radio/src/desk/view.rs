@@ -865,6 +865,10 @@ fn on_its_way(state: &State, agents: &[&ChatAgent]) -> Vec<ChatMessage> {
     // words waiting for his files to get there: his line all the same, with the files as they look on the phone.
     // One whose file did not get there is not delivered, in [`DeskView::sending`]
     for w in state.after_files.iter().filter(|w| super::uploads::why_held(state, &w.id).is_none()) {
+        if seen.contains(&w.id) || in_chat(&w.id) {
+            continue;
+        }
+        seen.push(w.id.clone());
         let o = &w.out;
         let to_agents: Vec<String> = if o.to.is_empty() {
             o.sent_from.agent.iter().filter(|_| o.re.is_none()).cloned()
@@ -874,6 +878,23 @@ fn on_its_way(state: &State, agents: &[&ChatAgent]) -> Vec<ChatMessage> {
             o.to.clone()
         };
         out.push(his_line(state, agents, &o.id, o.at, o.shown(), to_agents, o.sent_from.room.clone()));
+    }
+    // voice turns he tapped Send on whose words are still being finalized by the listening engine: shown inline
+    // under the take's id so the chat transitions smoothly into the outbox line without blocking the mic bar
+    for f in &state.finalizing {
+        if seen.contains(&f.take) || in_chat(&f.take) {
+            continue;
+        }
+        seen.push(f.take.clone());
+        let to_agents: Vec<String> = if let Some(a) = &f.aim.agent {
+            vec![a.clone()]
+        } else if let Some(re) = &f.aim.re {
+            state.message(re).and_then(|(_, m)| m.agent.clone()).into_iter().collect()
+        } else {
+            Vec::new()
+        };
+        let shown = if f.text.trim().is_empty() { "Transcribing\u{2026}".into() } else { f.text.clone() };
+        out.push(his_line(state, agents, &f.take, f.at, shown, to_agents, f.aim.room.clone()));
     }
     out.sort_by_key(|m| m.at);
     out

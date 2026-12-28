@@ -130,7 +130,7 @@ extension FeedView {
                         .frame(width: 34, height: 34)
                         .contentShape(Rectangle())
                 }
-                .overlay(alignment: .topTrailing) { Unread(count: elsewhere).offset(x: 4, y: -2) }
+                .overlay(alignment: .topTrailing) { Unread(count: elsewhere).offset(x: 4, y: 0) }
                 .buttonStyle(.plain)
                 .accessibilityLabel(elsewhere > 0 ? "All teams, \(elsewhere) unread" : "All teams")
             }
@@ -291,6 +291,7 @@ extension FeedView {
             }
         }
         .padding(.horizontal, 12)
+        .padding(.top, 4)
         .padding(.bottom, 8)
     }
 

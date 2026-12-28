@@ -194,6 +194,13 @@ struct PictureViewer: View {
     @State private var marking: String?
     /// The file Save shares: a copy of the one shown, named so the share sheet offers Save Image or Save Video.
     @State private var saving: URL?
+    /// Video id the user tapped Save on while it was still streaming: shows a ring spinner around the button
+    /// while the full file downloads, then opens the Save sheet automatically once ready.
+    @State private var downloadingVideo: String?
+    #if os(iOS)
+    /// File URL to present in the system share/save sheet immediately after an on-demand video download completes.
+    @State private var shareAfterDownload: URL?
+    #endif
     /// How far he has dragged the pictures sideways, and how wide one is: a phone's pages.
     @State private var slide: CGFloat = 0
     @State private var width: CGFloat = 0
@@ -203,6 +210,19 @@ struct PictureViewer: View {
     private var drawable: ChatPicture? {
         guard let p = m.pictures.first(where: { $0.id == start }), p.video == nil, p.onPhone != nil || pictures.byId[p.id] != nil else { return nil }
         return p
+    }
+
+    /// The video currently shown in the viewer, when this page is a video.
+    private var currentVideo: ChatVideo? {
+        m.pictures.first(where: { $0.id == start })?.video
+    }
+
+    /// True while the currently shown video is downloading in full for Save/Share.
+    private var isDownloadingCurrentVideo: Bool {
+        guard let video = currentVideo, saving == nil else { return false }
+        if downloadingVideo == video.id { return true }
+        if case .loading = model.view.videos[video.id] { return true }
+        return false
     }
 
     /// The file of the picture or video shown, once it is on the phone: what Save gives the share sheet.
@@ -261,6 +281,24 @@ struct PictureViewer: View {
                 if let saving {
                     ShareLink(item: saving) { ViewerGlyph(symbol: "square.and.arrow.down") }
                         .buttonStyle(.plain).accessibilityLabel("Save").accessibilityIdentifier("viewer-save").tip("Save")
+                } else if let video = currentVideo {
+                    let downloading = isDownloadingCurrentVideo
+                    Button {
+                        guard !downloading else { return }
+                        downloadingVideo = video.id
+                        model.openVideo(m, video)
+                    } label: {
+                        ViewerGlyph(symbol: "square.and.arrow.down")
+                            .overlay {
+                                if downloading {
+                                    ViewerDownloadRing()
+                                }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(downloading ? "Downloading video" : "Download and save video")
+                    .accessibilityIdentifier("viewer-save")
+                    .tip(downloading ? "Downloading video" : "Save")
                 }
                 if let drawable {
                     Button { marking = model.pictureFile(drawable) } label: { ViewerGlyph(symbol: "pencil.tip") }
@@ -272,7 +310,31 @@ struct PictureViewer: View {
             ViewerReplyBar(reply: ViewerReply(to: m) { way, _ in reply(way) }, dots: m.pictures.count > 1 ? (m.pictures.count, index) : nil)
                 .opacity(1 - away)
         }
-        .task(id: shownFile) { saving = shownFile.flatMap { SavedCopy.url(for: $0) } }
+        .task(id: shownFile) {
+            let ready = shownFile.flatMap { SavedCopy.url(for: $0) }
+            saving = ready
+            if let ready, let video = currentVideo, downloadingVideo == video.id {
+                downloadingVideo = nil
+                #if os(iOS)
+                shareAfterDownload = ready
+                #endif
+            }
+        }
+        .onChange(of: currentVideo.flatMap { model.view.videos[$0.id] }) { _, state in
+            guard let video = currentVideo, downloadingVideo == video.id else { return }
+            if case .failed(let why) = state {
+                downloadingVideo = nil
+                model.notice = .error(why)
+            }
+        }
+        #if os(iOS)
+        .sheet(isPresented: Binding(get: { shareAfterDownload != nil }, set: { if !$0 { shareAfterDownload = nil } })) {
+            if let url = shareAfterDownload {
+                VideoShareSheet(url: url)
+                    .ignoresSafeArea()
+            }
+        }
+        #endif
         .presentationBackground(.clear)
         // on a Mac, Escape closes it
         .closesOnEscape { dismiss() }
@@ -399,6 +461,37 @@ struct ViewerTopBar<Tools: View>: View {
         .overlay(alignment: .bottom) { Rectangle().fill(Palette.raised).frame(height: 1) }
     }
 }
+
+/// Spinning circular ring around the 40pt `ViewerGlyph` circle while a streaming video downloads in full for Save.
+private struct ViewerDownloadRing: View {
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var spin = false
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(Palette.signal.opacity(0.25), lineWidth: 2.5)
+            Circle()
+                .trim(from: 0, to: 0.3)
+                .stroke(Palette.signal, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .rotationEffect(.degrees(spin ? 360 : 0))
+                .animation(still ? nil : .linear(duration: 0.9).repeatForever(autoreverses: false), value: spin)
+        }
+        .frame(width: 44, height: 44)
+        .allowsHitTesting(false)
+        .onAppear { spin = true }
+    }
+}
+
+#if os(iOS)
+private struct VideoShareSheet: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+    func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
+}
+#endif
 
 /// The bar under a picture shown full screen: the microphone, and the keyboard to its right. With several
 /// pictures, which one is shown, above them.

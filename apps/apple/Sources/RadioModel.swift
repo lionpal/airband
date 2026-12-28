@@ -127,9 +127,8 @@ import AppKit
     /// The microphone is open, as the core says: his own tap opened it, or on a call it opened by itself for his
     /// reply. A tap sends what he said.
     var listening: Bool { view.mic == .open || view.mic == .reply }
-    /// What he is saying can still be taken back: while he talks, and after he closed the microphone until
-    /// his words are on their way.
-    var talkCancellable: Bool { view.mic != .shut }
+    /// What he is saying can still be taken back: while the microphone is open (his own turn or a call reply).
+    var talkCancellable: Bool { listening }
     @Published var reading: String? // the message being read aloud from its full text, by id
     @Published var tray: [TrayItem] = [] // photos and videos he has attached and not yet sent
     /// What went with a message of his that has not left the phone yet: each that message's, kept here (not
@@ -914,6 +913,12 @@ import AppKit
             }
             #endif
             for room in now.rooms { for m in room.members { teamSeen[m.id] = room.id } }
+            // Keep optimistically dismissed questions closed while the background dismiss request is in flight so
+            // an older poll never flashes the card back open.
+            for i in now.feed.indices where now.feed[i].open && answerActions.action(now.feed[i].id) == .dismiss {
+                now.feed[i].open = false
+            }
+            if answerActions.asking == .drop { now.asking = nil }
             // only the screens that read a part of it that changed are told (Screen.swift)
             view.put(now)
             if !loaded { loaded = true }

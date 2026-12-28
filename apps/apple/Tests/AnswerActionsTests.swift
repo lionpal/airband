@@ -60,4 +60,21 @@ import XCTest
         let allowCount = model.view.feed.filter { $0.his && $0.text == "Allow" }.count
         XCTAssertEqual(allowCount, 1)
     }
+
+    func testDismissClosesQuestionImmediatelyWithoutWaitingForNetwork() async throws {
+        let model = RadioModel.shared
+        model.tryDemo()
+        defer { model.leaveDemo() }
+        for _ in 0..<150 where !model.view.feed.contains(where: { $0.open }) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let question = try XCTUnwrap(model.view.feed.first(where: { $0.open }))
+        model.dismiss(question)
+        // Optimistically closed on the exact tap frame before any async desk reply returns.
+        XCTAssertFalse(model.view.feed.contains(where: { $0.id == question.id && $0.open }))
+        for _ in 0..<150 where model.answerActions.busy(question.id) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertFalse(model.view.feed.contains(where: { $0.id == question.id && $0.open }))
+    }
 }

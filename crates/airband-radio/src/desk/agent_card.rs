@@ -5,7 +5,7 @@
 use super::defined::{DefinedAgent, DefinedRun, DefinedRunState, DefinedState, DefinedWhen};
 
 /// One agent's card.
-#[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct DeskAgentCard {
     /// What it is called: its name in memory, else its callsign.
     pub name: String,

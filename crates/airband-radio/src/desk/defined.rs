@@ -5,7 +5,7 @@ use super::*;
 use airband_core::engine::{AgentListed, AgentState as Engine};
 
 /// Where an agent defined in memory stands.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
 pub enum DefinedState {
     /// Its file does not read.
     Broken,
@@ -19,7 +19,7 @@ pub enum DefinedState {
 }
 
 /// One agent defined in memory, as a row of the tree.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct DefinedAgent {
     pub name: String,
     /// How deep in the tree: 0 for one that reports to nobody.
@@ -61,14 +61,14 @@ pub struct DefinedAgent {
 }
 
 /// One thing an agent never does. `kept`: airband stops it; otherwise it is the agent's word.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct DefinedNever {
     pub says: String,
     pub kept: bool,
 }
 
 /// When an agent runs, for the app to say in words.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
 pub enum DefinedWhen {
     Every { minutes: u32 },
     /// On a schedule written as a cron line.
@@ -82,7 +82,7 @@ pub enum DefinedWhen {
 }
 
 /// An agent's last run.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct DefinedRun {
     /// When it started, in milliseconds since 1970.
     pub at: u64,
@@ -91,7 +91,7 @@ pub struct DefinedRun {
     pub said: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
 pub enum DefinedRunState {
     Waiting,
     Running,
@@ -180,6 +180,10 @@ pub(crate) fn joined(said: Vec<(String, AgentListed)>) -> Vec<DefinedAgent> {
             // a card on any computer is his to answer, wherever else it is known
             if had.card.is_none() {
                 had.card = a.card;
+            }
+            // keep the picture version from whichever computer has the avatar file synced
+            if had.avatar.is_none() && a.avatar.is_some() {
+                had.avatar = a.avatar;
             }
             continue;
         }
@@ -421,20 +425,43 @@ impl Desk {
     }
 
     /// An agent's picture, as JPEG or PNG, with its version: what [`DefinedAgent::avatar`] names, to keep it by. Asked of
-    /// each computer he reaches until one has it. Blocks.
+    /// every reachable computer in parallel so a computer without the file (or a slow peer) never stalls or fails
+    /// the lookup. Blocks.
     pub fn defined_avatar(&self, name: String, version: String) -> Result<DefinedAvatar, RadioError> {
+        let radios = self.online_radios();
+        if radios.is_empty() {
+            return Err(RadioError::gone("picture"));
+        }
+        let answers: Vec<_> = std::thread::scope(|s| {
+            let asked: Vec<_> = radios.iter().map(|radio| {
+                let name = name.clone();
+                s.spawn(move || radio.engine_avatar(name))
+            }).collect();
+            asked.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(RadioError::gone("picture")))).collect()
+        });
+        let mut fallback: Option<DefinedAvatar> = None;
         let mut last = RadioError::gone("picture");
-        for radio in self.online_radios() {
-            match radio.engine_avatar(name.clone()) {
-                Ok(a) if a.version != version || airband_core::engine::avatar_version(&a.jpeg) != version => continue,
-                Ok(a) => match airband_core::encode::unbase64(&a.jpeg) {
-                    Some(jpeg) => return Ok(DefinedAvatar { version: a.version, jpeg }),
-                    None => last = RadioError::gone("picture"),
-                },
+        for answer in answers {
+            match answer {
+                Ok(a) => {
+                    if airband_core::engine::avatar_version(&a.jpeg) != a.version {
+                        continue;
+                    }
+                    let Some(jpeg) = airband_core::encode::unbase64(&a.jpeg) else {
+                        last = RadioError::gone("picture");
+                        continue;
+                    };
+                    if a.version == version {
+                        return Ok(DefinedAvatar { version: a.version, jpeg });
+                    }
+                    if fallback.is_none() {
+                        fallback = Some(DefinedAvatar { version: a.version, jpeg });
+                    }
+                }
                 Err(e) => last = e,
             }
         }
-        Err(last)
+        fallback.ok_or(last)
     }
 
     /// Give an agent a picture: a square JPEG or PNG of up to 256 pixels, 256 KB at most, made on the phone. Nothing takes
@@ -449,13 +476,25 @@ impl Desk {
             match radio.set_engine_avatar(name.clone(), jpeg.clone()) {
                 Ok(()) => {
                     let version = jpeg.as_deref().map(airband_core::engine::avatar_version);
-                    let mut state = self.shared.state.lock().unwrap();
-                    if let Some(v) = &version {
-                        state.avatars.insert(name.to_lowercase(), v.clone());
-                    } else {
-                        state.avatars.remove(&name.to_lowercase());
+                    let to_save = {
+                        let mut state = self.shared.state.lock().unwrap();
+                        let key = name.to_lowercase();
+                        if let Some(v) = &version {
+                            state.avatars.insert(key.clone(), v.clone());
+                        } else {
+                            state.avatars.remove(&key);
+                        }
+                        for agent in &mut state.defined {
+                            if agent.name.eq_ignore_ascii_case(&name) {
+                                agent.avatar = version.clone();
+                                agent.agent_card.avatar = version.clone();
+                            }
+                        }
+                        state.defined_path.clone().map(|p| (p, state.defined.clone()))
+                    };
+                    if let Some((path, agents)) = to_save {
+                        save_cached(&path, &agents);
                     }
-                    drop(state);
                     self.shared.host.changed();
                     return Ok(version);
                 }
@@ -485,71 +524,118 @@ impl Desk {
     }
 }
 
-/// The agents defined in memory, from every computer he can reach, as one tree ([`Desk::defined_agents`]). Each
-/// one's session and picture are kept for the chat, and its name as asked about. Blocks.
-pub(super) fn defined_from(shared: &Arc<Shared>) -> DefinedAgents {
-    if shared.state.lock().unwrap().demo.on() {
-        return demo_agents();
+/// Load locally cached defined agents from `defined.json` in `data_dir` so avatars, roles, and Edit agent
+/// details show immediately on cold app restart before any computer responds.
+pub(super) fn load_cached(data_dir: &str) -> (Option<std::path::PathBuf>, Vec<DefinedAgent>) {
+    if data_dir.is_empty() {
+        return (None, Vec::new());
     }
-    let radios: Vec<(String, Arc<Radio>)> = {
+    let path = std::path::Path::new(data_dir).join("defined.json");
+    let agents = airband_io::files::read_bytes(&path)
+        .ok()
+        .flatten()
+        .and_then(|bytes| serde_json::from_slice::<Vec<DefinedAgent>>(&bytes).ok())
+        .unwrap_or_default();
+    (Some(path), agents)
+}
+
+fn save_cached(path: &std::path::Path, agents: &[DefinedAgent]) {
+    if let Ok(bytes) = serde_json::to_vec(agents) {
+        airband_io::files::write_atomic(path, &bytes).ok();
+    }
+}
+
+/// Apply a freshly loaded or cached `DefinedAgent` list to in-memory lookup maps (`defined`, `leads`, `avatars`).
+pub(super) fn apply_defined(state: &mut State, agents: Vec<DefinedAgent>) {
+    state.defined = agents;
+    for a in &state.defined {
+        if let Some(id) = &a.agent {
+            state.leads.insert(a.name.to_lowercase(), id.clone());
+        }
+        match &a.avatar {
+            Some(v) => state.avatars.insert(a.name.to_lowercase(), v.clone()),
+            None => state.avatars.remove(&a.name.to_lowercase()),
+        };
+    }
+}
+
+/// The agents defined in memory, from every computer he can reach, as one tree ([`Desk::defined_agents`]). Each
+/// one's session and picture are kept for the chat and persisted locally on disk. Blocks.
+pub(super) fn defined_from(shared: &Arc<Shared>) -> DefinedAgents {
+    defined_from_recording(shared).0
+}
+
+fn defined_from_recording(shared: &Arc<Shared>) -> (DefinedAgents, Vec<StationId>) {
+    if shared.state.lock().unwrap().demo.on() {
+        return (demo_agents(), Vec::new());
+    }
+    let radios: Vec<(StationId, String, Arc<Radio>)> = {
         let state = shared.state.lock().unwrap();
-        state.computers.iter().filter(|c| c.online).map(|c| (state.computer_name(&c.id()), c.radio.clone())).collect()
+        state.computers.iter().filter(|c| c.online).map(|c| (c.id(), state.computer_name(&c.id()), c.radio.clone())).collect()
     };
-    let answers: Vec<(String, Result<airband_core::engine::EngineListed, RadioError>)> = std::thread::scope(|s| {
-        let asked: Vec<_> = radios.iter().map(|(name, radio)| (name.clone(), s.spawn(|| radio.engine_agents()))).collect();
-        asked.into_iter().map(|(name, h)| (name, h.join().unwrap_or_else(|_| Err(RadioError::gone("computer"))))).collect()
+    let answers: Vec<(StationId, String, Result<airband_core::engine::EngineListed, RadioError>)> = std::thread::scope(|s| {
+        let asked: Vec<_> = radios.iter().map(|(id, name, radio)| (id.clone(), name.clone(), s.spawn(|| radio.engine_agents()))).collect();
+        asked.into_iter().map(|(id, name, h)| (id, name, h.join().unwrap_or_else(|_| Err(RadioError::gone("computer"))))).collect()
     });
     let mut on = false;
     let mut known = false;
+    let mut answered_stations = Vec::new();
     let mut said = Vec::new();
-    for (computer, got) in answers {
+    for (station, computer, got) in answers {
         let Ok(listed) = got else { continue };
         known = true;
         on |= listed.on;
+        answered_stations.push(station);
         said.extend(listed.agents.into_iter().map(|a| (computer.clone(), a)));
     }
     let agents = joined(said);
-    if known {
-        // each lead's session, for the agents list: kept while a computer that holds it is out of reach
+    let to_save = if known {
         let mut state = shared.state.lock().unwrap();
-        state.defined = agents.clone();
-        for a in &agents {
-            state.avatars_asked.0.insert(a.name.to_lowercase());
-            if let Some(id) = &a.agent {
-                state.leads.insert(a.name.to_lowercase(), id.clone());
-            }
-            match &a.avatar {
-                Some(v) => state.avatars.insert(a.name.to_lowercase(), v.clone()),
-                None => state.avatars.remove(&a.name.to_lowercase()),
-            };
-        }
+        apply_defined(&mut state, agents.clone());
+        state.defined_path.clone().map(|p| (p, agents.clone()))
+    } else {
+        None
+    };
+    if let Some((path, agents)) = to_save {
+        save_cached(&path, &agents);
     }
     shared.host.changed();
-    DefinedAgents { on, known, agents }
+    (DefinedAgents { on, known, agents }, answered_stations)
 }
 
-/// Members of his chats that say they are agents defined in memory whose pictures have not been asked about:
-/// the agents defined in memory are fetched once, in the background, so their pictures show wherever they are,
-/// as the Agents page would have them. A name asked about is not asked about again, with a picture or none.
+/// Keep defined-agent metadata and avatars synced as each computer comes online or introduces a newly named
+/// session. Tracks which computers have answered since launch so a staggered second computer or transient
+/// startup failure never permanently drops avatars.
 pub(super) fn avatars_due(shared: &Arc<Shared>) {
-    let names: Vec<String> = {
+    let names_seen: Vec<String> = {
         let mut state = shared.state.lock().unwrap();
-        if state.avatars_asked.1 || state.demo.on() {
+        if state.avatars_asked.2 || state.demo.on() {
             return;
         }
-        let names: std::collections::BTreeSet<String> = state.computers.iter().filter(|c| c.online).flat_map(|c| c.agents.iter().filter_map(|a| a.defined_as.as_ref().map(|d| d.to_lowercase()))).filter(|d| !state.avatars_asked.0.contains(d)).collect();
+        // Drop offline stations from the synced set so they refresh when they reconnect.
+        let online_ids: HashSet<StationId> = state.computers.iter().filter(|c| c.online).map(|c| c.id()).collect();
+        state.avatars_asked.0.retain(|id| online_ids.contains(id));
+        let names: std::collections::BTreeSet<String> = state.computers.iter().filter(|c| c.online).flat_map(|c| c.agents.iter().filter_map(|a| a.defined_as.as_ref().map(|d| d.to_lowercase()))).collect();
         if names.is_empty() {
             return;
         }
-        state.avatars_asked.1 = true;
+        let new_station = online_ids.iter().any(|id| !state.avatars_asked.0.contains(id));
+        let new_name = names.iter().any(|n| !state.avatars_asked.1.contains(n));
+        if !new_station && !new_name {
+            return;
+        }
+        state.avatars_asked.2 = true;
         names.into_iter().collect()
     };
     let shared = shared.clone();
     std::thread::spawn(move || {
-        defined_from(&shared);
+        let (_, answered) = defined_from_recording(&shared);
         let mut state = shared.state.lock().unwrap();
-        state.avatars_asked.0.extend(names);
-        state.avatars_asked.1 = false;
+        if !answered.is_empty() {
+            state.avatars_asked.0.extend(answered);
+            state.avatars_asked.1.extend(names_seen);
+        }
+        state.avatars_asked.2 = false;
     });
 }
 
@@ -691,5 +777,35 @@ mod tests {
         let cached = desk.cached_defined_agents().expect("cached snapshot should be returned without network");
         assert!(cached.known && cached.on);
         assert_eq!(cached.agents, sample);
+    }
+
+    #[test]
+    fn joined_keeps_avatar_from_second_computer_when_first_has_none() {
+        let mut with_pic = listed("marketing", Engine::Elsewhere, None);
+        with_pic.avatar = Some("de0cb43a26409d6b".into());
+        let without_pic = listed("marketing", Engine::Here, None);
+        let merged = joined(vec![("laptop".into(), without_pic), ("pc".into(), with_pic)]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].avatar.as_deref(), Some("de0cb43a26409d6b"));
+        assert_eq!(merged[0].agent_card.avatar.as_deref(), Some("de0cb43a26409d6b"));
+    }
+
+    #[test]
+    fn defined_agents_and_avatars_persist_on_disk_across_desk_restarts() {
+        let dir = std::env::temp_dir().join(format!("airband-defined-cache-{}", random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut with_pic = listed("lead", Engine::Here, None);
+        with_pic.avatar = Some("ba28c3b058bfa033".into());
+        let sample = joined(vec![("pc".into(), with_pic)]);
+        let path = dir.join("defined.json");
+        save_cached(&path, &sample);
+
+        let host: Arc<dyn DeskHost> = Arc::new(SilentDeskHost);
+        let reopened = Desk::open(dir.display().to_string(), host);
+        let cached = reopened.cached_defined_agents().expect("defined.json should seed cache on Desk::open");
+        assert_eq!(cached.agents.len(), 1);
+        assert_eq!(cached.agents[0].avatar.as_deref(), Some("ba28c3b058bfa033"));
+        assert_eq!(reopened.shared.state.lock().unwrap().avatars.get("lead").map(String::as_str), Some("ba28c3b058bfa033"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
