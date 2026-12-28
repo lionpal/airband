@@ -498,21 +498,17 @@ struct FeedView: View {
             let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? .zero
             if end.height > 0 {
                 keyboardVisible = true
-                KeyboardPresence.open = true
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
             keyboardVisible = true
-            KeyboardPresence.open = true
             model.keyboardIsUp()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
             keyboardVisible = false
-            KeyboardPresence.open = false
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
             keyboardVisible = false
-            KeyboardPresence.open = false
         }
         #endif
         // a question's keyboard button: open the text box, for that question
@@ -852,11 +848,10 @@ struct FeedView: View {
             #if os(iOS)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                 keyboardVisible = true
-                KeyboardPresence.open = true
                 if scroll.endShown { atEnd = true }
             }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardVisible = false; KeyboardPresence.open = false }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in keyboardVisible = false; KeyboardPresence.open = false }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardVisible = false }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in keyboardVisible = false }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
                 if atEnd {
                     withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) }

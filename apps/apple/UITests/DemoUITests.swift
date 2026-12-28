@@ -617,7 +617,8 @@ final class ComposerUITests: DemoTestCase {
         // a tap on the bubble lets go of it: no bubble for everyone's chat
         sendTo.tap()
         XCTAssert(until(5) { !sendTo.exists }, "tapping the bubble did not let go of the line")
-        XCTAssertEqual(box.placeholderValue, "say anything", "the box still names demo shop 1")
+        // The native text view draws its own placeholder and exposes it as its label.
+        XCTAssert(until(5) { box.label == "say anything" }, "the box still names demo shop 1")
     }
 
     func testPasteButtonClearsThePlusButton() throws {

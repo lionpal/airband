@@ -812,26 +812,9 @@ struct SummaryComing: View {
     }
 }
 
-#if os(iOS)
-/// Tracks whether the software keyboard is currently shown so `holdMenu` only dismisses it when open.
-@MainActor enum KeyboardPresence {
-    static var open = false
-}
-#endif
-
 extension View {
-    /// The menu a line shows when held. On the phone, if the keyboard is up, it is put down a moment into the
-    /// hold (0.12s, well before UIKit's ~0.35s context-menu reveal): the menu puts it down anyway, and when that
-    /// happened under the open menu the chat dropped with it and the menu moved from under his finger.
+    /// Let the system handle the keyboard. Dismissing it during a press moves the line before its menu opens.
     func holdMenu<Items: View>(@ViewBuilder _ items: () -> Items) -> some View {
-        #if os(iOS)
         contextMenu(menuItems: items)
-            .simultaneousGesture(LongPressGesture(minimumDuration: 0.12, maximumDistance: 10).onEnded { _ in
-                guard KeyboardPresence.open else { return }
-                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-            })
-        #else
-        contextMenu(menuItems: items)
-        #endif
     }
 }
