@@ -348,6 +348,17 @@ impl Desk {
         defined_from(&self.shared)
     }
 
+    /// The agents defined in memory already cached locally from the last background sync (or demo agents in demo
+    /// mode). Returns immediately with zero network requests so Edit agent and the Agents page open without
+    /// waiting on every computer.
+    pub fn cached_defined_agents(&self) -> Option<DefinedAgents> {
+        let state = self.shared.state.lock().unwrap();
+        if state.demo.on() {
+            return Some(demo_agents());
+        }
+        (!state.defined.is_empty()).then(|| DefinedAgents { on: true, known: true, agents: state.defined.clone() })
+    }
+
     /// New agent on his Agents page: a new session of the coding tool shown (his usual, unless he changed it, with
     /// the settings he changed), in the folder he picked (or the memory folder when he picked none), called Agent
     /// Builder, that helps him set up an agent. Its session, to open, once the computer has it on its roster; nothing
@@ -498,7 +509,7 @@ pub(super) fn defined_from(shared: &Arc<Shared>) -> DefinedAgents {
         said.extend(listed.agents.into_iter().map(|a| (computer.clone(), a)));
     }
     let agents = joined(said);
-    {
+    if known {
         // each lead's session, for the agents list: kept while a computer that holds it is out of reach
         let mut state = shared.state.lock().unwrap();
         state.defined = agents.clone();
@@ -651,5 +662,34 @@ mod tests {
         let said = vec![("mbp".to_string(), listed("new one", Engine::Asking, None)), ("mini".to_string(), asking)];
         let one = joined(said);
         assert_eq!((one.len(), one[0].card.as_deref(), &one[0].state), (1, Some("line-7"), &DefinedState::Asking));
+    }
+
+    struct SilentDeskHost;
+    impl DeskHost for SilentDeskHost {
+        fn vault(&self) -> Arc<dyn crate::Vault> { Arc::new(crate::vault::Memory::default()) }
+        fn play(&self, _: u32, _: Vec<u8>, _: bool) -> Option<String> { None }
+        fn record_start(&self, _: u32) -> bool { false }
+        fn record_read(&self) -> Vec<u8> { Vec::new() }
+        fn record_stop(&self) {}
+        fn changed(&self) {}
+        fn status(&self, _: RadioStatus) {}
+        fn note(&self, _: String, _: NoteLevel) {}
+        fn hearing(&self, _: String) {}
+        fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
+        fn watching(&self) -> bool { false }
+        fn device(&self) -> HostDevice { HostDevice::default() }
+        fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> { None }
+    }
+
+    #[test]
+    fn cached_defined_agents_returns_local_snapshot_immediately() {
+        let host: Arc<dyn DeskHost> = Arc::new(SilentDeskHost);
+        let desk = Desk::open(String::new(), host);
+        assert!(desk.cached_defined_agents().is_none());
+        let sample = joined(vec![("mini".into(), listed("lead", Engine::Here, None))]);
+        desk.shared.state.lock().unwrap().defined = sample.clone();
+        let cached = desk.cached_defined_agents().expect("cached snapshot should be returned without network");
+        assert!(cached.known && cached.on);
+        assert_eq!(cached.agents, sample);
     }
 }

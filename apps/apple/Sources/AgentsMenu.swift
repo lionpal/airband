@@ -303,50 +303,56 @@ private struct AgentsList: View, Equatable {
                         .dropDestination(for: String.self) { ids, _ in drop(ids, on: room.id) } isTargeted: { over = $0 ? room.id : (over == room.id ? nil : over) }
                         .contextMenu {
                             // in the order of the menu at the top of its own chat
-                            if agent.canStop {
-                                Button { model.stopAgent(agent.id) } label: { Label("Stop", systemImage: "stop.fill") }
-                            }
-                            Button { model.pin(agent.id, !agent.pinned) } label: { Label(agent.pinned ? "Unpin" : "Pin", systemImage: agent.pinned ? "pin.slash" : "pin") }
-                            if let defined = agent.definedAs {
-                                Button { model.editAgentAsk = EditAgentAsk(name: defined, sessionId: agent.id) } label: { Label("Edit agent", systemImage: "person.crop.circle") }
-                            } else if agent.renames {
-                                Button { newName = agent.callsign; naming = agent } label: { Label("Rename", systemImage: "pencil") }
-                            }
-                            // the teams and computers it can go to, in one submenu so the menu stays short
-                            Menu {
-                                ForEach(model.view.rooms.filter { agent.moveTo.contains($0.id) }, id: \.id) { other in
-                                    Button(other.name) { model.moveAgent(agent, to: .room(room: other.id)) }
+                            Section {
+                                if agent.canStop {
+                                    Button { model.stopAgent(agent.id) } label: { Label("Stop", systemImage: "stop.fill") }
                                 }
-                                Button { newTeam = ""; founding = agent } label: { Label("New team", systemImage: "plus") }
-                                // its whole session to another of his computers: asked first, with its work or without
-                                if !agent.moveToComputers.isEmpty {
-                                    Section("To another computer") {
-                                        ForEach(agent.moveToComputers, id: \.id) { c in
-                                            Button { movingTo = ComputerMove(agent: agent, to: c) } label: { Label(c.name, glyph: RadioModel.glyph(c.picture)) }
+                                if let defined = agent.definedAs {
+                                    Button { model.editAgentAsk = EditAgentAsk(name: defined, sessionId: agent.id) } label: { Label("Edit agent", systemImage: "person.crop.circle") }
+                                } else if agent.renames {
+                                    Button { newName = agent.callsign; naming = agent } label: { Label("Rename", systemImage: "pencil") }
+                                }
+                                Button { model.pin(agent.id, !agent.pinned) } label: { Label(agent.pinned ? "Unpin" : "Pin", systemImage: agent.pinned ? "pin.slash" : "pin") }
+                            }
+                            Section {
+                                // the teams and computers it can go to, in one submenu so the menu stays short
+                                Menu {
+                                    ForEach(model.view.rooms.filter { agent.moveTo.contains($0.id) }, id: \.id) { other in
+                                        Button(other.name) { model.moveAgent(agent, to: .room(room: other.id)) }
+                                    }
+                                    Button { newTeam = ""; founding = agent } label: { Label("New team", systemImage: "plus") }
+                                    // its whole session to another of his computers: asked first, with its work or without
+                                    if !agent.moveToComputers.isEmpty {
+                                        Section("To another computer") {
+                                            ForEach(agent.moveToComputers, id: \.id) { c in
+                                                Button { movingTo = ComputerMove(agent: agent, to: c) } label: { Label(c.name, glyph: RadioModel.glyph(c.picture)) }
+                                            }
                                         }
                                     }
+                                    if !agent.cannotMove.isEmpty { Text(agent.cannotMove) }
+                                } label: { Label("Move to", systemImage: "arrow.right.square") }
+                                if agent.takeOver && !agent.beingTakenOver {
+                                    Button { taking = agent } label: { Label("Take over from the terminal", systemImage: "arrow.down.to.line") }
                                 }
-                                if !agent.cannotMove.isEmpty { Text(agent.cannotMove) }
-                            } label: { Label("Move to", systemImage: "arrow.right.square") }
-                            if agent.takeOver && !agent.beingTakenOver {
-                                Button { taking = agent } label: { Label("Take over from the terminal", systemImage: "arrow.down.to.line") }
+                                if agent.givesBack {
+                                    Button { model.giveBack(agent) { givenBack = $0 } } label: { Label("Give back to the terminal", systemImage: "arrow.up.to.line") }
+                                }
                             }
-                            if agent.givesBack {
-                                Button { model.giveBack(agent) { givenBack = $0 } } label: { Label("Give back to the terminal", systemImage: "arrow.up.to.line") }
+                            Section {
+                                if agent.archives {
+                                    Button { model.archive(agent.id, true) } label: { Label("Archive", systemImage: "archivebox") }
+                                    Button { model.hide(agent.id, true) } label: { Label("Hide", systemImage: "eye.slash") }
+                                }
+                                if agent.held {
+                                    // the card opens over the chat, once the list has closed
+                                    Button {
+                                        let (radio, id) = (model, agent.id)
+                                        closeList()
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { radio.handoffAsk = HandoffAsk(agent: id) }
+                                    } label: { Label("Hand off\u{2026}", systemImage: "arrow.triangle.branch") }
+                                }
+                                EndSessionButton(id: agent.id, name: agent.callsign, choice: $ending)
                             }
-                            if agent.archives {
-                                Button { model.archive(agent.id, true) } label: { Label("Archive", systemImage: "archivebox") }
-                                Button { model.hide(agent.id, true) } label: { Label("Hide", systemImage: "eye.slash") }
-                            }
-                            if agent.held {
-                                // the card opens over the chat, once the list has closed
-                                Button {
-                                    let (radio, id) = (model, agent.id)
-                                    closeList()
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { radio.handoffAsk = HandoffAsk(agent: id) }
-                                } label: { Label("Hand off\u{2026}", systemImage: "arrow.triangle.branch") }
-                            }
-                            EndSessionButton(id: agent.id, name: agent.callsign, choice: $ending)
                         }
                         .id(MenuRow.agent(agent.id))
                         if agent.definedAs == nil {

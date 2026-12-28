@@ -41,6 +41,8 @@ import AppKit
     @Published var orgAsk: TeamOrgAsk?
     /// A named agent's Edit agent sheet, while it is open.
     @Published var editAgentAsk: EditAgentAsk?
+    /// Last loaded agents-in-memory snapshot so Edit agent and Agents open instantly without waiting on network sync.
+    var cachedDefinedAgents: DefinedAgents?
     /// The message or question he opened to read whole with what came before it. One for the whole app, shown
     /// by the screen itself and not by its row in the chat, which comes and goes under it as the chat changes.
     @Published var contextAsked: ContextAsk?
@@ -365,10 +367,12 @@ import AppKit
 
     /// Try the app with the pretend computer the core has.
     func tryDemo() {
+        cachedDefinedAgents = nil
         desk.openDemo()
         refresh()
     }
     func leaveDemo() {
+        cachedDefinedAgents = nil
         desk.leaveDemo()
         refresh()
     }
