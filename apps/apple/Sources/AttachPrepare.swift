@@ -2,7 +2,6 @@
 // it is, and handed to the core.
 import AVFoundation
 import ImageIO
-import Photos
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -299,82 +298,6 @@ extension RadioModel {
             }
         }
     }
-
-    #if os(iOS)
-    /// He tapped a recent photo or video from the in-process PhotoKit strip: show its cached thumbnail in the tray
-    /// immediately while loading and shrinking the full asset off the main thread.
-    func attach(asset: PHAsset) {
-        guard room(for: 1) > 0 else { return }
-        let isVideo = asset.mediaType == .video
-        let item = newItem(video: isVideo)
-        if let thumb = RecentPhotos.shared.thumbs[asset.localIdentifier], let i = tray.firstIndex(where: { $0.id == item.id }) {
-            tray[i].thumb = thumb
-        }
-        Task.detached(priority: .userInitiated) {
-            if isVideo {
-                let url = await Self.loadVideoURL(asset)
-                if let url {
-                    await self.ready(item, video: url)
-                } else {
-                    await MainActor.run { self.prepared(item.id, .failure(Prepare.Unmade(why: Prepare.Unmade.unread)), source: nil, making: item.making) }
-                }
-            } else {
-                let data = await Self.loadPhotoData(asset)
-                await self.ready(item, photo: data)
-            }
-        }
-    }
-
-    private nonisolated static func loadPhotoData(_ asset: PHAsset) async -> Data? {
-        await withCheckedContinuation { done in
-            let lock = NSLock()
-            var finished = false
-            let opts = PHImageRequestOptions()
-            opts.version = .current
-            opts.deliveryMode = .highQualityFormat
-            opts.isNetworkAccessAllowed = true
-            PHImageManager.default().requestImageDataAndOrientation(for: asset, options: opts) { data, _, _, _ in
-                lock.lock()
-                let first = !finished
-                finished = true
-                lock.unlock()
-                if first { done.resume(returning: data) }
-            }
-        }
-    }
-
-    private nonisolated static func loadVideoURL(_ asset: PHAsset) async -> URL? {
-        let avAsset: AVAsset? = await withCheckedContinuation { done in
-            let lock = NSLock()
-            var finished = false
-            let opts = PHVideoRequestOptions()
-            opts.version = .current
-            opts.deliveryMode = .highQualityFormat
-            opts.isNetworkAccessAllowed = true
-            PHImageManager.default().requestAVAsset(forVideo: asset, options: opts) { loaded, _, _ in
-                lock.lock()
-                let first = !finished
-                finished = true
-                lock.unlock()
-                if first { done.resume(returning: loaded) }
-            }
-        }
-        guard let avAsset else { return nil }
-        if let urlAsset = avAsset as? AVURLAsset {
-            let copy = FileManager.default.temporaryDirectory.appendingPathComponent("picked-\(UUID().uuidString)" + Prepare.ending(urlAsset.url))
-            guard (try? FileManager.default.copyItem(at: urlAsset.url, to: copy)) != nil else { return nil }
-            return copy
-        }
-        guard let export = AVAssetExportSession(asset: avAsset, presetName: AVAssetExportPresetPassthrough) else { return nil }
-        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("picked-\(UUID().uuidString).mp4")
-        do {
-            try await export.export(to: copy, as: .mp4)
-            return copy
-        } catch {
-            return nil
-        }
-    }
-    #endif
 
     /// He picked these in Files (on a Mac, in an open panel): as many as he can pick at once, each in the tray at
     /// once, by its name and size, while the phone downloads it when it is only in iCloud. One larger than his

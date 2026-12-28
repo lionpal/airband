@@ -135,6 +135,18 @@
             "timeout": 5
           }
         ],
+        "PreToolUse": [
+          {
+            "matcher": "call_mcp_tool",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "\"/x/airband\" hook antigravity-cli --put-there-by-airband",
+                "timeout": 5
+              }
+            ]
+          }
+        ],
         "Stop": [
           {
             "type": "command",

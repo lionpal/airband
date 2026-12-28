@@ -275,6 +275,8 @@ pub(crate) struct App {
     schedules: schedules::Book,
     /// What the engine keeps while the tower runs: who of his other computers is there, leases, cards out.
     engine: engine::Engine,
+    /// Short-lived MCP sender claims from pre-tool hooks of multi-conversation harness daemons.
+    mcp_claims: Mutex<Vec<http::McpClaimEntry>>,
 }
 
 impl App {

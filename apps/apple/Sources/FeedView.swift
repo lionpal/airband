@@ -77,8 +77,10 @@ struct FeedView: View {
     @State private var showProse = false
     #endif
     @State var typingOpen = false
-    /// Focus the text box once `typingRow` finishes mounting, so SwiftUI never desyncs `@FocusState` from UIKit's keyboard host.
+    #if !os(iOS)
+    /// Focus the text box once `typingRow` finishes mounting on macOS.
     @State var wantTypingFocus = false
+    #endif
     /// Is the end of the chat on screen, and a count that goes up each time he asks to be taken there.
     /// Follow the end until he scrolls away. A keyboard or layout animation can briefly
     /// hide the last row without changing where he wants to read.
@@ -87,7 +89,7 @@ struct FeedView: View {
     @State var bottomInset: CGFloat = 0
     /// Whether the end is on screen and whether he is scrolling. Held in a plain reference box (like `MenuPlace`) so updating them while
     /// scrolling never invalidates `FeedView.body` mid-scroll.
-    @State private var scroll = ScrollMemory()
+    @State var scroll = ScrollMemory()
     /// The chat has had nothing in it for a moment (or he has no agents): only then does the blank page take its
     /// place. A chat that empties for an instant (a computer reconnecting, a tower updating) keeps its scroll view
     /// and where he is in it; swapped out and back, it began again at its newest lines and jumped.
@@ -103,11 +105,13 @@ struct FeedView: View {
     /// The messages on screen now, by id: what is not among them is scrolled away. Watched by the bubble alone, so
     /// the chat is not drawn again each time a line scrolls in or out.
     @State private var onScreen = OnScreen()
-    /// How tall the chat is between the teams and the bottom of what he can see (above the keyboard, when it is up).
-    @State var chatRoom: CGFloat = 400
     /// How tall the buttons at the bottom are, with all that stands over them: the chat's inset there.
     @State var footHeight: CGFloat = 0
+    #if os(iOS)
+    @State var typing = false
+    #else
     @FocusState var typing: Bool
+    #endif
     /// He has just turned reading aloud on: a line says so for a moment.
     @State var joined = false
     @State var joinedNote = 0
@@ -147,10 +151,14 @@ struct FeedView: View {
                     .frame(width: 320).background(Palette.card.ignoresSafeArea())
                 Rectangle().fill(Palette.raised).frame(width: 1).ignoresSafeArea()
             }
-            FeedSection { column }.onPreferenceChange(ChatRoom.self) { chatRoom = $0 }
+            FeedSection { column }.onPreferenceChange(ChatRoom.self) { scroll.room = $0 }
         }
         #if os(iOS)
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomInset = $0 }
+        // Only track the hardware home-indicator inset (< 100pt), never the keyboard safe area,
+        // so keyboard presentation never invalidates FeedView.body mid-animation.
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { inset in
+            if inset < 100, abs(bottomInset - inset) > 0.5 { bottomInset = inset }
+        }
         .onGeometryChange(for: CGFloat.self) { g in g.size.width + g.safeAreaInsets.leading + g.safeAreaInsets.trailing } action: { windowWidth = $0 }
         #endif
         // the window grown wide with the drawer open (turned, unfolded): the list is down the left now, so the drawer
@@ -223,10 +231,6 @@ struct FeedView: View {
         .focusedSceneValue(\.feedActions, FeedActions(newAgent: { model.askNewAgent(in: model.room) }, settings: { showSetup = true }))
         #endif
         .task { await ticker.run { model.view.working } }
-        #if os(iOS)
-        // Pre-warm recent photo thumbnails in memory when already authorized so opening + is instant.
-        .onAppear { RecentPhotos.shared.warm() }
-        #endif
         // he has the speaker on, however he turned it on: the hint for it goes, and is due again only once he
         // has gone a long while without it
         .onChange(of: model.calling, initial: true) { _, on in
@@ -490,7 +494,26 @@ struct FeedView: View {
             if model.view.agentsOpen { withAnimation(.snappy(duration: 0.25)) { model.showAgents(false) } }
         }
         #if os(iOS)
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in model.keyboardIsUp() }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
+            let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? .zero
+            if end.height > 0 {
+                keyboardVisible = true
+                KeyboardPresence.open = true
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+            keyboardVisible = true
+            KeyboardPresence.open = true
+            model.keyboardIsUp()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardVisible = false
+            KeyboardPresence.open = false
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+            keyboardVisible = false
+            KeyboardPresence.open = false
+        }
         #endif
         // a question's keyboard button: open the text box, for that question
         .onChange(of: model.backInBox) { _, words in
@@ -662,9 +685,6 @@ struct FeedView: View {
             }
             .onChange(of: model.view.takes.count) { was, now in if now > was { pilot.toEnd(animated: true) } }
             .onChange(of: toEnd) { _, _ in pilot.toEnd(animated: true) }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardVisible = true; KeyboardPresence.open = true }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardVisible = false; KeyboardPresence.open = false }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in keyboardVisible = false; KeyboardPresence.open = false }
             #if DEBUG
             // development only: `-airband.devBehind 1` scrolls back a little, for a screenshot of the chat under the buttons
             .task {
@@ -1169,6 +1189,8 @@ extension FeedView {
     var endShown = true
     var scrolling = false
     var byHand = false
+    /// How tall the chat is between the teams and the bottom of what he can see (above the keyboard, when it is up).
+    var room: CGFloat = 400
     /// The chat stands past its end, as the scroll view last said.
     var pastEnd = false
     /// Which chat's watch of its end is the one under way: counted up each time he looks at another chat.

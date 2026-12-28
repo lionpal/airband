@@ -754,7 +754,7 @@ mod usage;
 
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     usage: Some(usage::read),
-    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: true, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: None, settled: None, runs_for: PERMISSION_HOOK_RUNS }) }),
+    hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: true, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: None, settled: None, runs_for: PERMISSION_HOOK_RUNS }), mcp_claim: None }),
     history: Some(&history::HISTORY),
     watch: Some(watch),
     sessions: Some(&crate::adapters::Sessions { open: |_| open().map(crate::adapters::Listing::whole), worked: || worked_in(&home()) }),

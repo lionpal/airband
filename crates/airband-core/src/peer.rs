@@ -593,6 +593,18 @@ pub mod local {
         pub arguments: serde_json::Value,
     }
 
+    /// `POST /v1/agent/mcp/claim`: a multi-conversation harness's pre-tool hook records which session is about
+    /// to call an airband MCP tool under a shared daemon process so the matching `McpCall` resolves its sender.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct McpClaim {
+        pub agent: String,
+        #[serde(default)]
+        pub ancestors: Vec<u32>,
+        pub name: String,
+        #[serde(default)]
+        pub arguments: serde_json::Value,
+    }
+
     /// The tower's answer to a proxied MCP tool call.
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
     pub struct McpCalled {
