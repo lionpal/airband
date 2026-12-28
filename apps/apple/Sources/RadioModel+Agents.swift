@@ -358,13 +358,20 @@ extension RadioModel {
     /// His computer, by its id, when he has just one: then it is never asked which.
     var onlyComputer: String? { view.newAgent.computer }
 
-    /// Let a question go without answering it.
+    /// Let a question go without answering it: collapses the card immediately on tap while notifying the
+    /// computer in the background, restoring the card only if the computer refuses.
     func dismiss(_ m: ChatMessage) {
         guard answerActions.begin(.dismiss, id: m.id) else { return }
         Haptics.tap()
+        if let idx = view.feed.firstIndex(where: { $0.id == m.id && $0.open }) {
+            var updated = view.feed
+            updated[idx].open = false
+            view.feed = updated
+        }
         ask("It was not let go.", { try self.desk.dismiss(messageId: m.id) }) { _, wrong in
             if let wrong {
                 self.answerActions.finish(m.id)
+                self.refresh()
                 self.notice = .error(wrong)
             } else {
                 self.refresh { self.answerActions.finish(m.id) }
@@ -972,6 +979,7 @@ extension RadioModel {
         let action: AnswerActions.AskAction = choice.map { .agent($0.id) } ?? .drop
         guard answerActions.beginAsk(action) else { return }
         Haptics.tap()
+        if choice == nil { view.asking = nil }
         let core: Desk = desk
         fetch.async {
             if let choice { core.choose(agent: choice.id) } else { core.dropAsk() }
