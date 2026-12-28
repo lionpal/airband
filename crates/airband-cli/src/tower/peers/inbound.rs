@@ -37,6 +37,10 @@ pub(in crate::tower) async fn answer(app: &Arc<App>, pair: &str, call: &Call) ->
     if let Some(answer) = defaults::answer(app, pair, call) {
         return (200, answer);
     }
+    // observed per-account rate limits: taken when newer, and this computer's answered
+    if let Some(answer) = usage::answer(app, pair, call) {
+        return (200, answer);
+    }
     if route != a2a_route && route != cards_route && route != file_route && route != manage_route {
         // a route of another computer's that this one does not know: that one is newer, so look for it
         if call.path.starts_with("/v1/peer/") {

@@ -61,6 +61,10 @@ pub(crate) type PutAway = fn(&str) -> Result<(), String>;
 pub(crate) type AcpAsk = fn(&Value, &Agent) -> Option<Box<PermissionAsk>>;
 /// The record of what an agent held through the Agent Client Protocol has done, for its session.
 pub(crate) type AcpRecordOf = fn(&str) -> Box<dyn AcpRecord>;
+/// Query usage for an inactive saved login placed in an isolated tool-home directory.
+pub(crate) type ReadUsageInDir = fn(&std::path::Path) -> Result<Vec<airband_core::radio::Limit>, &'static str>;
+/// Cheap local passive read of the active account's rate limits (e.g. recent session log tail).
+pub(crate) type ReadPassiveUsage = fn() -> Option<Vec<airband_core::radio::Limit>>;
 
 /// One coding tool the tower can hear from, by the id its row in the catalogue has, and what it can do: each
 /// ability is a set of functions of its own, there or not, so a tool says only what it has.
@@ -96,6 +100,10 @@ pub(crate) struct Harness {
     pub(crate) access: Option<&'static TerminalAccess>,
     /// Reading previous conversation points and resuming at one.
     pub(crate) usage: Option<logins::usage::ReadUsage>,
+    /// Query usage for an inactive saved login placed in an isolated tool-home directory.
+    pub(crate) usage_in_dir: Option<ReadUsageInDir>,
+    /// Cheap local passive read of the active account's rate limits (e.g. recent session log tail).
+    pub(crate) passive_usage: Option<ReadPassiveUsage>,
     pub(crate) history: Option<&'static History>,
     /// For a tool whose sessions can be moved to another of his computers (`airband move`): which files make
     /// one, and where they go on the computer it moves to.
@@ -136,7 +144,7 @@ pub(crate) fn terminal_access(agent: &Agent) -> Option<(&'static TerminalAccess,
 impl Harness {
     /// A tool known by its id and nothing else: every ability is added to what this returns.
     pub(crate) const fn named(name: &'static str) -> Harness {
-        Harness { name, hooks: None, watch: None, sessions: None, children: None, reach: None, socket: None, glance: None, prompts: None, record: None, acp: None, account_resume: None, ran: None, access: None, usage: None, history: None, moves: None, commands: None, mcp: None, advice: None, terminal_plugin: None, row: &[] }
+        Harness { name, hooks: None, watch: None, sessions: None, children: None, reach: None, socket: None, glance: None, prompts: None, record: None, acp: None, account_resume: None, ran: None, access: None, usage: None, usage_in_dir: None, passive_usage: None, history: None, moves: None, commands: None, mcp: None, advice: None, terminal_plugin: None, row: &[] }
     }
 }
 

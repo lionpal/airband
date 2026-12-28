@@ -213,10 +213,6 @@
     },
     "program": "claude",
     "own_env": { "CLAUDE_CODE_ENTRYPOINT": "airband", "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "1" },
-    "accounts_api": "https://api.anthropic.com",
-    "accounts_token": "https://platform.claude.com/v1/oauth/token",
-    "accounts_profile": "/api/oauth/profile",
-    "accounts_usage": "/api/oauth/usage",
     "account_record": "oauthAccount",
     "home": ".claude",
     "home_env": "CLAUDE_CONFIG_DIR",
@@ -235,39 +231,7 @@
       "kept": [],
       "sign_in": ["auth", "login"],
       "oauth": {
-        "api": "https://api.anthropic.com",
-        "headers": { "anthropic-beta": "oauth-2025-04-20" },
-        "token": "https://platform.claude.com/v1/oauth/token",
-        "client": "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
-        "profile": {
-          "path": "/api/oauth/profile",
-          "email": ["account", "email"],
-          "id": "accountUuid",
-          "record": [
-            { "field": "accountUuid", "at": ["account", "uuid"], "needed": true },
-            { "field": "emailAddress", "at": ["account", "email"], "needed": true },
-            { "field": "organizationUuid", "at": ["organization", "uuid"], "needed": true },
-            { "field": "accountCreatedAt", "at": ["account", "created_at"] },
-            { "field": "claudeCodeTrialEndsAt", "at": ["organization", "claude_code_trial_ends_at"] },
-            { "field": "claudeCodeTrialDurationDays", "at": ["organization", "claude_code_trial_duration_days"] },
-            { "field": "seatTier", "at": ["organization", "seat_tier"] },
-            { "field": "hasExtraUsageEnabled", "at": ["organization", "has_extra_usage_enabled"] },
-            { "field": "ccOnboardingFlags", "at": ["organization", "cc_onboarding_flags"] },
-            { "field": "billingType", "at": ["organization", "billing_type"] },
-            { "field": "subscriptionCreatedAt", "at": ["organization", "subscription_created_at"] },
-            { "field": "displayName", "at": ["account", "display_name"] }
-          ]
-        },
-        "usage": {
-          "path": "/api/oauth/usage",
-          "windows": [
-            { "name": "week", "key": "seven_day" },
-            { "name": "5 hours", "key": "five_hour" }
-          ],
-          "used": "utilization",
-          "per": 100,
-          "resets": "resets_at"
-        },
+        "account_id_field": "accountUuid",
         "login_key": "claudeAiOauth",
         "login": { "access": "accessToken", "refresh": "refreshToken", "expires": "expiresAt", "refresh_expires": "refreshTokenExpiresAt", "scopes": "scopes", "client": "clientId", "ended": "loginEnded" },
         "keychain_service": "Claude Code-credentials",
@@ -287,9 +251,6 @@
     "entry_env": "CLAUDE_CODE_ENTRYPOINT",
     "headless_entry": "sdk-cli",
     "artifact_link": "claude-artifact",
-    "oauth_client": "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
-    "oauth_beta": "oauth-2025-04-20",
-    "beta_header": "anthropic-beta",
     "tools": {
       "TodoWrite": {
         "bookkeeping": true,

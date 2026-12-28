@@ -53,6 +53,7 @@ pub mod token;
 pub mod tool_call;
 pub mod tools;
 pub mod update;
+pub mod usage;
 pub mod wire;
 
 /// How long a request that waits for something new is held open before it is answered with nothing, wherever

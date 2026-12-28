@@ -1,6 +1,7 @@
-//! The live login: the keychain item the tool keeps it in (JSON, with the maker's own login under
-//! the key its row names beside its other logins), the account record in its account file, and which account it is.
-use super::{saved, service, Here, Res};
+//! The live login: the keychain item (or `.credentials.json` file) the tool keeps it in, the account record in
+//! its account file (`.claude.json`), and which account it is — determined locally without calling any
+//! provider OAuth API directly.
+use super::{Here, Res, saved};
 use serde_json::{Map, Value};
 use std::path::Path;
 
@@ -13,6 +14,7 @@ pub(super) fn blob(here: &Here) -> Res<Option<Map<String, Value>>> {
         _ => Err(format!("{}'s login is not in the form expected, so nothing was changed.", here.tool()).into()),
     }
 }
+
 /// Some tools leave the account in place after signing out. Only an explicit end with both
 /// tokens cleared is a sign-out. A missing field or an expired token could still hide a login.
 pub(super) fn oauth<'a>(here: &Here, blob: &'a Map<String, Value>) -> Option<&'a Value> {
@@ -23,35 +25,36 @@ pub(super) fn oauth<'a>(here: &Here, blob: &'a Map<String, Value>) -> Option<&'a
         && login[&fields.refresh] == "";
     (!ended).then_some(login)
 }
-/// The live login's access token.
-pub(super) fn token(here: &Here) -> Option<String> {
-    oauth(here, &blob(here).ok()??).and_then(|o| here.field(o, &here.o.login.access)).map(String::from)
-}
 
 /// The account record in the tool's account file.
 pub(super) fn oauth_account(here: &Here, file: &Path) -> Option<Value> {
     record_in(file, &here.o.account_record)
 }
+
 /// The record under `key` in an account file.
 pub(super) fn record_in(file: &Path, key: &str) -> Option<Value> {
     let d: Value = serde_json::from_str(&airband_io::files::read_text(file).ok()??).ok()?;
     d.get(key).cloned()
 }
+
 /// Set the record, reading the file again just before writing so nothing else in it is lost.
 pub(super) fn set_record(file: &Path, key: &str, acct: &Value) -> Res<()> {
     write_account_file(file, with_record(file, key, acct)?)
 }
+
 /// The account file as it is now with the account record set, to be written: an error, before anything is
 /// changed, when it cannot be read.
 pub(super) fn with_oauth_account(here: &Here, file: &Path, acct: &Value) -> Res<String> {
     with_record(file, &here.o.account_record, acct)
 }
+
 fn with_record(file: &Path, key: &str, acct: &Value) -> Res<String> {
     let text = airband_io::files::read_text(file).map_err(|e| format!("{}: {e}", file.display()))?.ok_or_else(|| format!("{} is not there", file.display()))?;
     let mut d: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
     d.as_object_mut().ok_or_else(|| format!("{} is not in the form expected", file.display()))?.insert(key.to_string(), acct.clone());
     serde_json::to_string_pretty(&d).map_err(|e| e.to_string().into())
 }
+
 /// His own file, which holds his login: whole or not at all, and as private as it was.
 pub(super) fn write_account_file(file: &Path, text: String) -> Res<()> {
     airband_io::files::write_keeping(file, text).map_err(|e| format!("{}: {e}", file.display()).into())
@@ -60,25 +63,35 @@ pub(super) fn write_account_file(file: &Path, text: String) -> Res<()> {
 /// Which account the live login is.
 #[derive(PartialEq)]
 pub(super) enum Live {
-    /// the tool is not signed in to an account (nothing there, or an API key).
+    /// The tool is not signed in to an account (nothing there, or an API key).
     Out,
     /// This account.
     Known(String),
-    /// Signed in, and neither the server nor a saved login says to which account. Nothing saved may be refreshed
-    /// then: it could be this very login, whose refresh token both copies share.
+    /// Signed in, and neither a saved login nor the tool's account file says which account it is.
+    /// Nothing saved may be probed in isolation then: it could share this login's refresh token.
     Unknown,
 }
 
-/// Which account is in use: what the server says about the live token, or else the saved login that holds the
-/// very same refresh token.
+/// Which account is in use, locally: first by matching the live refresh token against a saved copy, then by
+/// the tool's own account file (`.claude.json`), and finally by asking the tool's CLI (`claude auth status`)
+/// if needed. Never calls any provider OAuth API directly.
 pub(super) fn who(here: &Here, saved: &[String]) -> Res<Live> {
     let Some(blob) = blob(here)? else { return Ok(Live::Out) };
     let Some(o) = oauth(here, &blob) else { return Ok(Live::Out) };
-    if let Some((email, _)) = here.field(o, &here.o.login.access).and_then(|t| service::profile(here, t)) {
+    if let Some(refresh) = here.field(o, &here.o.login.refresh)
+        && let Some(matched) = saved.iter().find(|e| saved::refresh_token_of(here, e).as_deref() == Some(refresh))
+    {
+        return Ok(Live::Known(matched.clone()));
+    }
+    if let Some(acct) = oauth_account(here, &here.account_file)
+        && let Some(email) = here.field(&acct, &here.o.account_email)
+    {
+        return Ok(Live::Known(email.to_string()));
+    }
+    if let Some(email) = (here.auth_email)() {
         return Ok(Live::Known(email));
     }
-    let Some(refresh) = here.field(o, &here.o.login.refresh) else { return Ok(Live::Unknown) };
-    Ok(saved.iter().find(|e| saved::refresh_token_of(here, e).as_deref() == Some(refresh)).map_or(Live::Unknown, |e| Live::Known(e.clone())))
+    Ok(Live::Unknown)
 }
 
 /// An account's email is never in a Debug form.

@@ -36,6 +36,7 @@ mod inbox;
 mod moving;
 mod sessions;
 mod transcript;
+pub(crate) mod usage;
 use inbox::inbox;
 use sessions::*;
 pub(crate) use transcript::startup_write;
@@ -434,6 +435,14 @@ fn stop_failure(hook: &Value) -> Event {
         Some(_) => written,
         None => crate::adapters::Failed::read(HARNESS, None, text(hook, "last_assistant_message").or_else(|| text(hook, "error_details"))),
     };
+    #[cfg(not(test))]
+    if failure == Some(airband_core::failure::Failure::UsageLimit) {
+        let resets_secs = match told.resets {
+            Some(airband_core::failure::Resets::At(secs)) => Some(secs),
+            _ => None,
+        };
+        usage::record_limit_hit(resets_secs);
+    }
     Event::Stopped { why: told.words, ended: Some(airband_core::agent::TurnEnded::Failed), failure, resets: told.resets }
 }
 

@@ -32,17 +32,18 @@ pub(crate) fn accounts() -> Accounts {
 
 /// A first look in Settings reads only local records. The full check also asks the providers.
 pub(crate) fn read_accounts(names_only: bool) -> Accounts {
-    read_accounts_each(names_only, &|_| {})
+    read_accounts_each(names_only, false, &|_| {})
 }
 
 /// Tools run together. Each account can answer before the rest of its tool.
-pub(crate) fn read_accounts_each(names_only: bool, done: &(dyn Fn(&airband_core::radio::Account) + Sync)) -> Accounts {
+/// When `force_fresh` is true (user explicitly tapped Refresh), bypasses the local usage cache freshness window.
+pub(crate) fn read_accounts_each(names_only: bool, force_fresh: bool, done: &(dyn Fn(&airband_core::radio::Account) + Sync)) -> Accounts {
     let tools = super::logins::tools();
     let read: Vec<(Vec<airband_core::radio::Account>, Option<String>)> = std::thread::scope(|s| {
         let reading: Vec<_> = tools
             .iter()
             .map(|tool| {
-                s.spawn(move || super::logins::list(tool, names_only, done))
+                s.spawn(move || super::logins::list(tool, names_only, force_fresh, done))
             })
             .collect();
         // one whose reading failed inside is said, not left off as if it had no accounts

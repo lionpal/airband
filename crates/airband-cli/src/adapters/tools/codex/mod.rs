@@ -750,10 +750,12 @@ fn form_question(schema: &serde_json::Value) -> Option<String> {
 /// What Codex can do: report through hooks, give its agent words to read as a session starts (its SessionStart
 /// hook's `additionalContext`) and put its permission prompts to him, be watched through its own
 /// server, list its open threads and take his words into them.
-mod usage;
+pub(crate) mod usage;
 
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     usage: Some(usage::read),
+    usage_in_dir: Some(|dir| usage::query_in(Some(dir))),
+    passive_usage: Some(usage::read_passive),
     hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: true, quiet: None, permission: Some(&crate::adapters::Permission { ask: permission, questions: None, settled: None, runs_for: PERMISSION_HOOK_RUNS }), mcp_claim: None }),
     history: Some(&history::HISTORY),
     watch: Some(watch),

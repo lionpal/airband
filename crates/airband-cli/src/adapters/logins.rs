@@ -22,6 +22,7 @@ use std::path::PathBuf;
 
 pub(crate) mod oauth;
 pub(crate) mod usage;
+pub(crate) mod usage_cache;
 
 /// What a tool's row says under `logins`.
 #[derive(Debug, Clone, Deserialize)]
@@ -332,19 +333,165 @@ fn shape_of(tool: &str) -> Result<Shape, String> {
     shape(tool).ok_or_else(|| format!("{} does not say where it keeps its login, so airband cannot keep several.", called(tool).0))
 }
 
-pub(crate) fn keep_saved() {
-    for tool in tools() {
-        if let Some(o) = shape(&tool).and_then(|s| s.oauth) {
-            oauth::keep_saved(&tool, o);
+fn switched_at_path(tool: &str) -> PathBuf {
+    saved_dir(tool).join("switched-at")
+}
+
+/// When `tool` was last switched to another account on this computer (ms since 1970, or 0 if never).
+pub(crate) fn last_switched_ms(tool: &str) -> u64 {
+    airband_io::files::read_text(&switched_at_path(tool))
+        .ok()
+        .flatten()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0)
+}
+
+fn note_switched(tool: &str) {
+    let dir = saved_dir(tool);
+    airband_io::files::make_folder(&dir).ok();
+    airband_io::files::write_private(&switched_at_path(tool), airband_core::clock::now_ms().to_string()).ok();
+}
+
+/// How old a cached usage snapshot may be on a normal Accounts open before re-querying the tool.
+const ACTIVE_FRESH_MS: u64 = 2 * 60 * 1000;
+const INACTIVE_FRESH_MS: u64 = 30 * 60 * 1000;
+/// How often inactive saved accounts are checked in the background when no peer has observed them recently.
+const KEEPALIVE_EVERY_MS: u64 = 3 * 3600 * 1000;
+/// Minimum interval between background keepalive/reset attempts for the same account.
+const PROBE_COOLDOWN: Duration = Duration::from_secs(15 * 60);
+
+/// Per-account cooldown for background keepalive/reset probes so a revoked or unreachable login is not
+/// retried every 5 minutes.
+pub(crate) fn allow_background_probe(key: &str, cooldown: Duration) -> bool {
+    #[cfg(test)]
+    {
+        let _ = (key, cooldown);
+        true
+    }
+    #[cfg(not(test))]
+    {
+        use std::collections::HashMap;
+        use std::sync::{Mutex, OnceLock};
+        static LAST: OnceLock<Mutex<HashMap<String, std::time::Instant>>> = OnceLock::new();
+        let mut map = crate::lock::held(LAST.get_or_init(|| Mutex::new(HashMap::new())));
+        let now = std::time::Instant::now();
+        if map.get(key).is_some_and(|at| now.duration_since(*at) < cooldown) {
+            return false;
         }
+        map.insert(key.to_string(), now);
+        true
     }
 }
 
+/// Fast (<5 ms) passive poll of any tool that supports cheap local rate-limit reading (such as recent
+/// session logs), recording into `~/.airband/usage.json` so changes propagate to linked peers quickly.
+pub(crate) fn refresh_passive() -> bool {
+    let by = usage_cache::local_station();
+    let mut changed = false;
+    for tool in tools() {
+        let Some(read_passive) = super::harness(&tool).and_then(|h| h.passive_usage) else { continue };
+        let Some(shape) = shape(&tool) else { continue };
+        let Some(live_id) = put_in_use(&tool).or_else(|| in_use(&tool, &shape)) else { continue };
+        let Some(a) = read_about(&tool, &live_id) else { continue };
+        let Some(limits) = read_passive() else { continue };
+        changed |= usage_cache::record_snapshot(&tool, &a.identity, &a.label, limits, &by);
+    }
+    changed
+}
+
+/// Probe an inactive saved file-backed account inside an isolated tool-home directory via the tool's
+/// `usage_in_dir` hook, saving back any rotated credentials written by the CLI.
+fn probe_inactive_in_dir(
+    tool: &str,
+    shape: &Shape,
+    query: fn(&std::path::Path) -> Result<Vec<airband_core::radio::Limit>, &'static str>,
+    id: &str,
+    about: &About,
+    by: &str,
+) -> Result<Vec<airband_core::radio::Limit>, String> {
+    let saved = read_saved(tool, shape, id)?;
+    if saved.iter().all(Option::is_none) {
+        return Err("No saved login bytes for this account.".into());
+    }
+    let tmp = saved_dir(tool).join(format!("probe-{}", airband_core::encode::random_hex(4)));
+    airband_io::files::make_folder(&tmp).map_err(|e| e.to_string())?;
+    let res = (|| -> Result<Vec<airband_core::radio::Limit>, String> {
+        write_all(tool, shape, &tmp, &saved)?;
+        let limits = query(&tmp).map_err(String::from)?;
+        // If the tool refreshed its login files inside the isolated home, persist them back (if still inactive).
+        if let Ok(updated) = read_all(tool, shape, &tmp)
+            && updated != saved
+            && updated.iter().any(Option::is_some)
+            && put_in_use(tool).as_deref() != Some(id)
+        {
+            write_saved(tool, id, &updated, about).ok();
+        }
+        Ok(limits)
+    })();
+    airband_io::files::remove_folder(&tmp).ok();
+    if let Ok(limits) = &res
+        && !limits.is_empty()
+    {
+        let _ = usage_cache::record_snapshot(tool, &about.identity, &about.label, limits.clone(), by);
+    }
+    res
+}
+
+/// Run background keepalive + post-expiration reset checks across tools. Returns true if any account's cached
+/// usage changed (so linked peers should be synced).
+pub(crate) fn keep_saved(book: &airband_core::usage::UsageBook) -> bool {
+    let now = airband_core::clock::now_ms();
+    let by = usage_cache::local_station();
+    let mut updated = false;
+    for tool in tools() {
+        let Some(shape) = shape(&tool) else { continue };
+        if let Some(o) = shape.oauth {
+            updated |= oauth::keep_saved(&tool, o, book);
+            continue;
+        }
+        let ids = saved_ids(&tool);
+        let live_id = put_in_use(&tool).or_else(|| {
+            let files_only = shape.kept.iter().all(|p| matches!(p, Kept::File { .. }));
+            files_only.then(|| in_use(&tool, &shape)).flatten()
+        });
+        for id in ids {
+            let Some(a) = read_about(&tool, &id) else { continue };
+            let is_live = live_id.as_deref() == Some(id.as_str());
+            let cached = airband_core::usage::account_key(&tool, &a.identity, &a.label).and_then(|k| book.get(&k));
+            let reset_due = cached.is_some_and(|c| c.needs_reset_refresh(now));
+            if is_live {
+                if reset_due
+                    && allow_background_probe(&format!("{tool}:{id}"), PROBE_COOLDOWN)
+                    && let Some(read) = super::harness(&tool).and_then(|h| h.usage)
+                {
+                    let files_only = shape.kept.iter().all(|p| matches!(p, Kept::File { .. }));
+                    let held = files_only.then(|| read_all(&tool, &shape, &tool_home(&tool)).ok()).flatten();
+                    if let Ok(limits) = read(held.as_deref().unwrap_or_default())
+                        && !limits.is_empty()
+                    {
+                        updated |= usage_cache::record_snapshot(&tool, &a.identity, &a.label, limits, &by);
+                    }
+                }
+            } else if let Some(query) = super::harness(&tool).and_then(|h| h.usage_in_dir) {
+                let stale_due = cached.is_none_or(|c| now.saturating_sub(c.observed_at) >= KEEPALIVE_EVERY_MS);
+                if (reset_due || stale_due)
+                    && allow_background_probe(&format!("{tool}:{id}"), PROBE_COOLDOWN)
+                    && let Ok(limits) = probe_inactive_in_dir(&tool, &shape, query, &id, &a, &by)
+                    && !limits.is_empty()
+                {
+                    updated = true;
+                }
+            }
+        }
+    }
+    updated
+}
+
 /// Every saved login of a tool.
-pub(crate) fn list(tool: &str, names_only: bool, done: &(dyn Fn(&Account) + Sync)) -> (Vec<Account>, Option<String>) {
+pub(crate) fn list(tool: &str, names_only: bool, force_fresh: bool, done: &(dyn Fn(&Account) + Sync)) -> (Vec<Account>, Option<String>) {
     let Ok(shape) = shape_of(tool) else { return (Vec::new(), None) };
     if let Some(o) = shape.oauth {
-        return oauth::list(tool, o, names_only, done);
+        return oauth::list(tool, o, names_only, force_fresh, done);
     }
     // Another tool's item in the system's store is read only to say which of his saved logins is in use, and
     // only by a command he runs at the computer, with some saved. The tower never reads it: on a Mac, reading it
@@ -358,6 +505,9 @@ pub(crate) fn list(tool: &str, names_only: bool, done: &(dyn Fn(&Account) + Sync
     let held = read_live.then(|| shape.kept.iter().map(|place| read_place(tool, place, &home)).collect::<Result<Vec<_>, _>>()).and_then(Result::ok);
     // where the tool's item could not be read without asking him, the one airband put in use last
     let live = held.as_deref().and_then(|bytes| matching_saved(tool, &shape, bytes)).or_else(|| (!files_only && !saved.is_empty()).then(|| put_in_use(tool)).flatten());
+    let book = usage_cache::read();
+    let now = airband_core::clock::now_ms();
+    let by = usage_cache::local_station();
     let mut accounts = saved
         .into_iter()
         .filter_map(|id| {
@@ -366,20 +516,66 @@ pub(crate) fn list(tool: &str, names_only: bool, done: &(dyn Fn(&Account) + Sync
             if a.label.starts_with("login ") && shape.label.is_some()
                 && let Ok(copy) = read_saved(tool, &shape, &id)
             {
-                let now = about(tool, &shape, &copy).label;
-                if !now.starts_with("login ") {
-                    a.label = now;
+                let now_label = about(tool, &shape, &copy).label;
+                if !now_label.starts_with("login ") {
+                    a.label = now_label;
                 }
             }
             Some(Account { live: live.as_deref() == Some(id.as_str()), id, harness: tool.to_string(), label: a.label, identity: a.identity, limits: Vec::new(), problem: None })
         })
         .collect::<Vec<_>>();
-    if !names_only && let Some(read) = super::harness(tool).and_then(|h| h.usage)
-        && let Some(account) = accounts.iter_mut().find(|a| a.live) {
-        match read(held.as_deref().unwrap_or_default()) {
-            Ok(limits) if !limits.is_empty() => account.limits = limits,
-            Err(why) => account.problem = Some(why.into()),
-            _ => account.problem = Some("No usage windows were reported.".into()),
+    usage_cache::apply(&book, &mut accounts, now);
+    if !names_only {
+        if let Some(read) = super::harness(tool).and_then(|h| h.usage)
+            && let Some(account) = accounts.iter_mut().find(|a| a.live)
+        {
+            let cached = airband_core::usage::account_key(tool, &account.identity, &account.label).and_then(|k| book.get(&k));
+            let is_fresh = !force_fresh && cached.is_some_and(|c| c.is_fresh(now, ACTIVE_FRESH_MS));
+            if !is_fresh {
+                match read(held.as_deref().unwrap_or_default()) {
+                    Ok(limits) if !limits.is_empty() => {
+                        let _ = usage_cache::record_snapshot(tool, &account.identity, &account.label, limits.clone(), &by);
+                        account.limits = limits;
+                    }
+                    Err(why) if account.limits.is_empty() => account.problem = Some(why.into()),
+                    _ if account.limits.is_empty() => account.problem = Some("No usage windows were reported.".into()),
+                    _ => {}
+                }
+            }
+        }
+        // Inactive accounts of any tool that supports isolated home-dir probing run in parallel when stale/expired/forced.
+        if let Some(query) = super::harness(tool).and_then(|h| h.usage_in_dir) {
+            let todo: Vec<(usize, String, About)> = accounts
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| !a.live)
+                .filter_map(|(idx, account)| {
+                    let cached = airband_core::usage::account_key(tool, &account.identity, &account.label).and_then(|k| book.get(&k));
+                    let is_fresh = !force_fresh && cached.is_some_and(|c| c.is_fresh(now, INACTIVE_FRESH_MS));
+                    if is_fresh {
+                        return None;
+                    }
+                    Some((idx, account.id.clone(), read_about(tool, &account.id)?))
+                })
+                .collect();
+            let results: Vec<(usize, Option<Vec<airband_core::radio::Limit>>)> = std::thread::scope(|s| {
+                let handles: Vec<_> = todo
+                    .into_iter()
+                    .map(|(idx, id, about)| {
+                        let shape_ref = &shape;
+                        let by_ref = by.as_str();
+                        s.spawn(move || (idx, probe_inactive_in_dir(tool, shape_ref, query, &id, &about, by_ref).ok()))
+                    })
+                    .collect();
+                handles.into_iter().filter_map(|h| h.join().ok()).collect()
+            });
+            for (idx, limits) in results {
+                if let Some(limits) = limits
+                    && !limits.is_empty()
+                {
+                    accounts[idx].limits = limits;
+                }
+            }
         }
     }
     for account in &accounts {
@@ -508,6 +704,7 @@ fn copied_switch(tool: &str, shape: &Shape, id: &str) -> Result<(), String> {
     }
     write_all(tool, shape, &home, &chosen)?;
     airband_io::files::write_private(&put_in_use_at(tool), &id).ok();
+    note_switched(tool);
     Ok(())
 }
 
