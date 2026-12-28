@@ -74,8 +74,21 @@ struct BadgeIcon: Identifiable, Hashable {
     var id: String { symbol }
 
     func matches(_ query: String) -> Bool {
-        if query.isEmpty { return true }
-        return keywords.localizedCaseInsensitiveContains(query) || symbol.localizedCaseInsensitiveContains(query)
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return true }
+        let tokens = trimmed.split(whereSeparator: \.isWhitespace)
+        return tokens.allSatisfy { token in
+            category.rawValue.localizedCaseInsensitiveContains(token)
+                || keywords.localizedCaseInsensitiveContains(token)
+                || symbol.localizedCaseInsensitiveContains(token)
+        }
+    }
+
+    static func filtered(category: BadgeCategory, query: String) -> [BadgeIcon] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return all.filter { icon in
+            (category == .all || icon.category == category) && icon.matches(trimmed)
+        }
     }
 
     /// Curated SF Symbols (~175) organized for agent-swarm roles and domains. Every symbol ships in iOS 18 / macOS 15.
@@ -394,10 +407,7 @@ struct BadgeCustomizerSheet: View {
     private var swatch: BadgeSwatch { BadgeSwatch.byId(choice.colorId) }
 
     private var filteredIcons: [BadgeIcon] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return BadgeIcon.all.filter { icon in
-            (category == .all || icon.category == category) && icon.matches(q)
-        }
+        BadgeIcon.filtered(category: category, query: query)
     }
 
     private var canSave: Bool {
@@ -523,29 +533,60 @@ struct BadgeCustomizerSheet: View {
                 HStack(spacing: 6) {
                     ForEach(BadgeCategory.allCases) { cat in
                         let on = category == cat
-                        Button { category = cat } label: {
+                        Button {
+                            category = cat
+                        } label: {
                             Text(cat.rawValue)
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(on ? Palette.ground : Palette.soft)
-                                .padding(.horizontal, 11).padding(.vertical, 6)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 34)
                                 .background(on ? Palette.ink : Palette.card, in: Capsule())
+                                .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("badge-category-\(cat.rawValue.lowercased())")
+                        .accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 2)
             }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, -16)
 
             let icons = filteredIcons
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 48, maximum: 58), spacing: 8)], spacing: 8) {
-                    ForEach(icons) { icon in
-                        IconCell(symbol: icon.symbol, selected: choice.symbol == icon.symbol, accent: swatch.color, accentInk: swatch.ink) {
-                            choice.symbol = icon.symbol
-                        }
-                        .equatable()
+            if icons.isEmpty {
+                VStack(spacing: 8) {
+                    Text("No matching icons")
+                        .font(.subheadline)
+                        .foregroundStyle(Palette.quiet)
+                    if category != .all {
+                        Button("Search all categories") { category = .all }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Palette.signal)
+                            .buttonStyle(.plain)
                     }
                 }
-                .padding(.bottom, 16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        Color.clear.frame(height: 0).id("badge-icons-top")
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 48, maximum: 58), spacing: 8)], spacing: 8) {
+                            ForEach(icons) { icon in
+                                IconCell(symbol: icon.symbol, selected: choice.symbol == icon.symbol, accent: swatch.color, accentInk: swatch.ink) {
+                                    choice.symbol = icon.symbol
+                                }
+                                .equatable()
+                            }
+                        }
+                        .padding(.bottom, 16)
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                    .onChange(of: category) { _, _ in proxy.scrollTo("badge-icons-top", anchor: .top) }
+                    .onChange(of: query) { _, _ in proxy.scrollTo("badge-icons-top", anchor: .top) }
+                }
             }
         }
     }

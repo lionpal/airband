@@ -83,4 +83,19 @@ final class AgentAvatarTests: XCTestCase {
         XCTAssertEqual(textCG.width, 256)
         XCTAssertEqual(textCG.height, 256)
     }
+
+    func testBadgeIconCategoryAndSearchFilteringMatchesDevices() {
+        for cat in BadgeCategory.allCases where cat != .all {
+            let byCat = BadgeIcon.filtered(category: cat, query: "")
+            XCTAssertFalse(byCat.isEmpty, "Category \(cat.rawValue) should contain icons")
+            XCTAssertTrue(byCat.allSatisfy { $0.category == cat })
+        }
+        let devicesByCategory = BadgeIcon.filtered(category: .devices, query: "")
+        let devicesBySearch = BadgeIcon.filtered(category: .all, query: "devices")
+        let deviceSingular = BadgeIcon.filtered(category: .all, query: "device")
+        XCTAssertEqual(devicesByCategory.map(\.symbol), devicesBySearch.map(\.symbol))
+        XCTAssertEqual(devicesByCategory.map(\.symbol), deviceSingular.map(\.symbol))
+        XCTAssertTrue(devicesBySearch.contains { $0.symbol == "iphone" })
+        XCTAssertTrue(BadgeIcon.filtered(category: .all, query: "ios device").contains { $0.symbol == "iphone" })
+    }
 }
