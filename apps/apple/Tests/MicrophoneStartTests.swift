@@ -55,4 +55,14 @@ final class MicrophoneStartTests: XCTestCase {
             XCTAssertEqual(attempts, 1)
         }
     }
+
+    func testTearDownCaptureStopsEngineBeforeRemovingTap() {
+        var steps: [String] = []
+        Voice.tearDownCapture(
+            stopEngine: { steps.append("stop") },
+            removeTap: { steps.append("removeTap") },
+            endProcessing: { steps.append("endProcessing") }
+        )
+        XCTAssertEqual(steps, ["stop", "removeTap", "endProcessing"])
+    }
 }

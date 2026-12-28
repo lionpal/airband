@@ -1159,10 +1159,12 @@ final class Voice: NSObject, @unchecked Sendable {
             case CaptureError.routeChanged: failed("the microphone route changed, \(route)")
             default: failed("the audio engine refused (\((error as NSError).code)), \(route)")
             }
-            if installed { input.removeTap(onBus: 0) }
-            recEngine.stop()
-            endProcessing()
             recLock.lock(); recording = false; recLock.broadcast(); recLock.unlock()
+            Self.tearDownCapture(
+                stopEngine: { recEngine.stop() },
+                removeTap: { if installed { input.removeTap(onBus: 0) } },
+                endProcessing: { endProcessing() }
+            )
             return MicrophoneStart(error: error)
         }
         #if os(iOS)
@@ -1200,6 +1202,14 @@ final class Voice: NSObject, @unchecked Sendable {
     }
     #endif
 
+    /// Stop the recording engine before removing its input tap: clearing the tap while RemoteIO is still
+    /// delivering buffers can race `AUIOHelper::NotifyInputAvailable` onto a cleared callback pointer.
+    static func tearDownCapture(stopEngine: () -> Void, removeTap: () -> Void, endProcessing: () -> Void) {
+        stopEngine()
+        removeTap()
+        endProcessing()
+    }
+
     /// Stop capturing, keeping what was captured for whoever is reading it.
     private func halt() {
         recLock.lock()
@@ -1208,9 +1218,11 @@ final class Voice: NSObject, @unchecked Sendable {
         recLock.broadcast()
         recLock.unlock()
         guard was else { endProcessing(); return }
-        recEngine.inputNode.removeTap(onBus: 0)
-        recEngine.stop()
-        endProcessing() // held only while listening: it quietens playback
+        Self.tearDownCapture(
+            stopEngine: { recEngine.stop() },
+            removeTap: { recEngine.inputNode.removeTap(onBus: 0) },
+            endProcessing: { endProcessing() }
+        )
         #if os(iOS)
         if !interruption && inputMatches { beep(660) }
         releaseInput()
