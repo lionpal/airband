@@ -153,6 +153,7 @@ struct AgentCard: View {
     @State private var fromLibrary = false
     @State private var fromCamera = false
     @State private var fromFiles = false
+    @State private var customizing = false
     @State private var renaming = false
     @State private var newName = ""
 
@@ -210,6 +211,9 @@ struct AgentCard: View {
                 }
             }
             Section {
+                Button { customizing = true } label: { Label("Customize badge", systemImage: "paintpalette") }
+                    .disabled(working)
+                    .accessibilityIdentifier("customize-badge")
                 if hasPicture {
                     Menu {
                         Button { choosing = true } label: { Label("Change picture", systemImage: "photo") }
@@ -259,8 +263,9 @@ struct AgentCard: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        // a tap on its picture: the choice every app gives, then that picker
+        // a tap on its picture: customize icon/color or pick a photo
         .confirmationDialog("Change \(agent.name)'s picture", isPresented: $choosing, titleVisibility: .hidden) {
+            Button("Choose Icon & Color") { customizing = true }
             #if os(iOS)
             if UIImagePickerController.isSourceTypeAvailable(.camera) { Button("Take Photo") { fromCamera = true } }
             #endif
@@ -268,6 +273,11 @@ struct AgentCard: View {
             Button("Choose File") { fromFiles = true }
             if hasPicture {
                 Button("Remove Picture", role: .destructive) { removePicture() }
+            }
+        }
+        .sheet(isPresented: $customizing) {
+            BadgeCustomizerSheet(agentName: agent.name) { bytes in
+                setAvatarBytes(bytes)
             }
         }
         .photosPicker(isPresented: $fromLibrary, selection: $picking, matching: .images, preferredItemEncoding: .current)
@@ -362,6 +372,24 @@ struct AgentCard: View {
                 AvatarCache.shared.clear(name: name, previous: previous)
                 Task { await reload() }
             }
+        }
+    }
+
+    /// Save pre-rendered PNG/JPEG bytes (e.g. from the icon & color customizer) as the agent's synced avatar.
+    private func setAvatarBytes(_ bytes: Data) {
+        guard !working, let desk = model.desk, let image = UIImage(data: bytes) else { return }
+        working = true
+        wrong = nil
+        let name = agent.name
+        let previous = agent.avatar
+        guard AvatarCache.shared.begin(name: name, image: image) else {
+            working = false
+            return
+        }
+        model.ask("The badge was not saved.", { try desk.setDefinedAvatar(name: name, jpeg: bytes) }) { version, failed in
+            AvatarCache.shared.finish(name: name, previous: previous, version: version ?? nil)
+            working = false
+            if let failed { wrong = failed } else { Task { await reload() } }
         }
     }
 
