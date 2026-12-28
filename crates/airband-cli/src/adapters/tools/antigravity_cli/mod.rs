@@ -612,6 +612,7 @@ mod usage;
 
 pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     usage: Some(usage::read),
+    after_account_switch: Some(restart_shared_server),
     hooks: Some(&crate::adapters::Hooked { file: hooks_file, events, trusted: false, quiet: Some("{}"), permission: None, mcp_claim: Some(mcp_claim) }),
     children: Some(children),
     sessions: Some(&crate::adapters::Sessions { open: |_| open().map(crate::adapters::Listing::whole), worked }),
@@ -631,6 +632,66 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
 /// not enough, since Gemini CLI keeps its things there too.
 fn mcp_folder() -> Option<PathBuf> {
     state().is_dir().then(home)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SharedServer {
+    RemoteControl,
+    Local,
+}
+
+/// Read `agy server status` output to see whether a shared local server is running and in which mode.
+fn shared_server_mode(status: &str) -> Option<SharedServer> {
+    let mut running = false;
+    let mut remote_control = false;
+    for line in status.lines() {
+        let line = line.trim();
+        if let Some(value) = line.strip_prefix("Status:") {
+            running = value.trim().eq_ignore_ascii_case("running");
+        } else if let Some(value) = line.strip_prefix("Mode:") {
+            remote_control = value.trim().eq_ignore_ascii_case("remote-control");
+        }
+    }
+    running.then_some(if remote_control { SharedServer::RemoteControl } else { SharedServer::Local })
+}
+
+fn restart_commands(mode: SharedServer) -> &'static [&'static [&'static str]] {
+    match mode {
+        SharedServer::RemoteControl => &[&["remote-control", "stop"], &["remote-control", "start"]],
+        SharedServer::Local => &[&["server", "restart", "--force"]],
+    }
+}
+
+/// Antigravity's shared local server (including `agy remote-control serve`) caches its OAuth token at
+/// startup and does not hot-reload credentials when the account changes. After an account switch, restart
+/// it if one is currently running so both Windows and macOS pick up the new account automatically.
+fn restart_shared_server() {
+    use std::process::Stdio;
+    if !state().join("daemon").join("cli-server.json").is_file() {
+        return;
+    }
+    let program = crate::adapters::row_says(NAME, airband_core::catalog::ToolKey::Program);
+    let program = if program.is_empty() { "agy" } else { program.as_str() };
+    let Ok(out) = airband_io::child::command(program)
+        .args(["server", "status"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return;
+    };
+    let Some(mode) = shared_server_mode(&String::from_utf8_lossy(&out.stdout)) else {
+        return;
+    };
+    for args in restart_commands(mode) {
+        airband_io::child::command(program)
+            .args(*args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .ok();
+    }
 }
 
 /// Its hooks file, only once it has been run on this computer: its own folder is there.
@@ -926,6 +987,21 @@ mod tests {
             "toolCall": { "name": "run_command", "args": { "CommandLine": "ls" } }
         });
         assert!(mcp_claim(&other_tool).is_none());
+    }
+
+    #[test]
+    fn shared_server_mode_and_restart_commands_cover_remote_control_and_local_modes() {
+        assert!(ADAPTER.after_account_switch.is_some());
+        let rc_status = "Status: running\nPID: 1234\nMode: remote-control\nAuth: unauthenticated\n";
+        assert_eq!(shared_server_mode(rc_status), Some(SharedServer::RemoteControl));
+        assert_eq!(restart_commands(SharedServer::RemoteControl), &[&["remote-control", "stop"][..], &["remote-control", "start"][..]]);
+
+        let local_status = "Status: running\nPID: 5678\nMode: server\nAuth: ok\n";
+        assert_eq!(shared_server_mode(local_status), Some(SharedServer::Local));
+        assert_eq!(restart_commands(SharedServer::Local), &[&["server", "restart", "--force"][..]]);
+
+        assert_eq!(shared_server_mode("Status: inactive\n"), None);
+        assert_eq!(shared_server_mode(""), None);
     }
 }
 

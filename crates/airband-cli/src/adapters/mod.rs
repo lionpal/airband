@@ -100,6 +100,8 @@ pub(crate) struct Harness {
     pub(crate) access: Option<&'static TerminalAccess>,
     /// Reading previous conversation points and resuming at one.
     pub(crate) usage: Option<logins::usage::ReadUsage>,
+    /// Run on a background thread after airband switches this tool to another saved account.
+    pub(crate) after_account_switch: Option<fn()>,
     /// Query usage for an inactive saved login placed in an isolated tool-home directory.
     pub(crate) usage_in_dir: Option<ReadUsageInDir>,
     /// Cheap local passive read of the active account's rate limits (e.g. recent session log tail).
@@ -144,7 +146,7 @@ pub(crate) fn terminal_access(agent: &Agent) -> Option<(&'static TerminalAccess,
 impl Harness {
     /// A tool known by its id and nothing else: every ability is added to what this returns.
     pub(crate) const fn named(name: &'static str) -> Harness {
-        Harness { name, hooks: None, watch: None, sessions: None, children: None, reach: None, socket: None, glance: None, prompts: None, record: None, acp: None, account_resume: None, ran: None, access: None, usage: None, usage_in_dir: None, passive_usage: None, history: None, moves: None, commands: None, mcp: None, advice: None, terminal_plugin: None, row: &[] }
+        Harness { name, hooks: None, watch: None, sessions: None, children: None, reach: None, socket: None, glance: None, prompts: None, record: None, acp: None, account_resume: None, ran: None, access: None, usage: None, after_account_switch: None, usage_in_dir: None, passive_usage: None, history: None, moves: None, commands: None, mcp: None, advice: None, terminal_plugin: None, row: &[] }
     }
 }
 

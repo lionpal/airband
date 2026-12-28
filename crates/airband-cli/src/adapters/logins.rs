@@ -681,12 +681,20 @@ pub(crate) fn switch(tool: &str, id: &str) -> Result<std::thread::JoinHandle<()>
     let shape = shape_of(tool)?;
     match shape.oauth.clone() {
         Some(o) => oauth::switch(tool, o, id),
-        None => copied_switch(tool, &shape, id).map(|()| std::thread::spawn(|| {})),
+        None => copied_switch(tool, &shape, id).map(|switched| {
+            let after = switched.then(|| super::harness(tool).and_then(|h| h.after_account_switch)).flatten();
+            std::thread::spawn(move || {
+                if let Some(f) = after {
+                    f();
+                }
+            })
+        }),
     }
 }
 
 /// Make a saved copy the one in use. The one in use is saved back first, so nothing it refreshed is lost.
-fn copied_switch(tool: &str, shape: &Shape, id: &str) -> Result<(), String> {
+/// Returns `true` when the active login changed, `false` when it was already the chosen account.
+fn copied_switch(tool: &str, shape: &Shape, id: &str) -> Result<bool, String> {
     let id = resolve(tool, id)?;
     let chosen = read_saved(tool, shape, &id)?;
     if chosen.iter().all(Option::is_none) {
@@ -698,14 +706,14 @@ fn copied_switch(tool: &str, shape: &Shape, id: &str) -> Result<(), String> {
         let a = about(tool, shape, &live);
         let back = in_use(tool, shape).unwrap_or_else(new_id);
         if back == id {
-            return Ok(());
+            return Ok(false);
         }
         write_saved(tool, &back, &live, &a)?;
     }
     write_all(tool, shape, &home, &chosen)?;
     airband_io::files::write_private(&put_in_use_at(tool), &id).ok();
     note_switched(tool);
-    Ok(())
+    Ok(true)
 }
 
 /// A saved login by its id, its number in the list (from 1) or what it is shown as.
