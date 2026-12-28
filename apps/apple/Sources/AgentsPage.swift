@@ -101,8 +101,16 @@ struct AgentsPage: View {
                 }
             }
             .navigationDestination(for: String.self) { name in
-                if let page, let agent = page.agents.first(where: { $0.name == name }) {
-                    AgentCard(agent: agent, workers: page.agents.filter { $0.reportsTo?.caseInsensitiveCompare(agent.name) == .orderedSame }, open: { opened.append($0) }, reload: { await load() })
+                if let page, let agent = page.agents.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+                    AgentCard(
+                        agent: agent,
+                        workers: page.agents.filter { $0.reportsTo?.caseInsensitiveCompare(agent.name) == .orderedSame },
+                        onRenamed: { renamed in
+                            if let idx = opened.lastIndex(of: name) { opened[idx] = renamed }
+                        },
+                        open: { opened.append($0) },
+                        reload: { await load() }
+                    )
                 }
             }
             .refreshable { await load() }
