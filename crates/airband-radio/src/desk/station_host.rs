@@ -132,7 +132,44 @@ impl Screen for ComputerHost {
         }
     }
     fn hearing(&self, text: String) {
-        self.shared.host.hearing(text);
+        let (forward, updated_inline) = {
+            let mut state = self.shared.state.lock().unwrap();
+            match state.mic {
+                Mic::Open(n) => {
+                    state.turn_hearing = Some((n, text.clone()));
+                    (true, false)
+                }
+                _ if state.recording.reply || state.to_keyboard.is_some() => (true, false),
+                Mic::Closing(_) => {
+                    let mut changed = false;
+                    if !text.trim().is_empty()
+                        && let Some(f) = state.finalizing.last_mut()
+                        && f.text != text.trim()
+                    {
+                        f.text = text.trim().to_string();
+                        changed = true;
+                    }
+                    (true, changed)
+                }
+                Mic::Taken(_) | Mic::Shut => {
+                    let mut changed = false;
+                    if !text.trim().is_empty()
+                        && let Some(f) = state.finalizing.last_mut()
+                        && f.text != text.trim()
+                    {
+                        f.text = text.trim().to_string();
+                        changed = true;
+                    }
+                    (false, changed)
+                }
+            }
+        };
+        if forward {
+            self.shared.host.hearing(text);
+        }
+        if updated_inline {
+            self.shared.host.changed();
+        }
     }
     fn hearing_stopped(&self, recording: bool) {
         self.shared.hearing_stopped(recording);

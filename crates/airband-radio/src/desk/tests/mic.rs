@@ -1189,3 +1189,47 @@ fn the_microphone_opening_marks_the_newest_message_to_him_and_his_words_go_with_
     phone.close();
     assert_eq!(until(&desk, MicState::Shut), MicState::Shut);
 }
+
+#[test]
+fn sending_voice_shows_inline_immediately_and_unlocks_mic_for_another_agent_before_transcription_finishes() {
+    let dir = crate::takes::tests::Folder::new();
+    let phone = Arc::new(Phone { hears: true, slow: Mutex::new(true), ..Phone::default() });
+    let desk = agents_desk(phone.clone(), &dir.path());
+    let a = talk_in_chat_of_a(&desk);
+    phone.wait_open();
+    let take_a = desk.shared.state.lock().unwrap().turn_take.clone().expect("turn 1 take").1;
+    // Simulate live partial words heard before tapping Send.
+    {
+        let sid = desk.shared.state.lock().unwrap().computers[0].id();
+        let host = ComputerHost { shared: desk.shared.clone(), station: sid };
+        host.hearing("check the build".into());
+    }
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(desk.talk(None, None, None), MicTap::Closed);
+    // Immediately visible inline in agent A's chat as a sending bubble under the take's id.
+    let inline = desk.view().feed.into_iter().find(|m| m.id == take_a).expect("inline sending voice bubble missing");
+    assert!(inline.his && inline.sending);
+    assert_eq!(inline.text, "check the build");
+    assert_eq!(inline.to_agents, vec![a.clone()]);
+    // Once the microphone finishes stopping capture, the mic button is shut even while STT is still slow.
+    phone.close();
+    assert_eq!(until(&desk, MicState::Shut), MicState::Shut);
+    assert!(waiting(&desk).is_empty(), "STT should still be blocked");
+    // He immediately switches to agent B and starts a second voice turn without waiting for turn 1.
+    let b = desk.shared.state.lock().unwrap().computers[0].agents[1].clone();
+    desk.look(Some(b.room.clone()), Some(b.id.clone()));
+    assert_eq!(desk.talk(None, Some(b.room), Some(b.id.clone())), MicTap::Opened);
+    phone.wait_open();
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(desk.talk(None, None, None), MicTap::Closed);
+    phone.close();
+    // Unblock STT: both turns finish into the outbox addressed to their respective agents with no duplicate inline rows.
+    *phone.slow.lock().unwrap() = false;
+    phone.made_out.notify_all();
+    assert!(within(|| waiting(&desk).len() == 2), "both voice turns should reach the outbox");
+    let out = waiting(&desk);
+    assert_eq!(out[0].id, take_a);
+    assert_eq!(out[0].to, vec![a]);
+    assert_eq!(out[1].to, vec![b.id]);
+    assert!(desk.shared.state.lock().unwrap().finalizing.is_empty());
+}

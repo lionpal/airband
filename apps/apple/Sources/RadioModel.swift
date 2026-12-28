@@ -127,9 +127,8 @@ import AppKit
     /// The microphone is open, as the core says: his own tap opened it, or on a call it opened by itself for his
     /// reply. A tap sends what he said.
     var listening: Bool { view.mic == .open || view.mic == .reply }
-    /// What he is saying can still be taken back: while he talks, and after he closed the microphone until
-    /// his words are on their way.
-    var talkCancellable: Bool { view.mic != .shut }
+    /// What he is saying can still be taken back: while the microphone is open (his own turn or a call reply).
+    var talkCancellable: Bool { listening }
     @Published var reading: String? // the message being read aloud from its full text, by id
     @Published var tray: [TrayItem] = [] // photos and videos he has attached and not yet sent
     /// What went with a message of his that has not left the phone yet: each that message's, kept here (not

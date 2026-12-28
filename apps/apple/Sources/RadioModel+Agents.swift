@@ -156,9 +156,9 @@ extension RadioModel {
             let returned = desk.send(text: text, re: nil, room: room, agent: agent)
             DispatchQueue.main.async {
                 if let returned { back(returned) }
-                // The local outbox already has the line. Never wait for a scroll to
-                // finish before showing it and clearing the attachments it took.
-                self.flushHeld(afterSend: true)
+                // The local outbox already has the line: draw it inline right away without waiting on a scroll
+                // settle or tower confirmation.
+                self.refresh()
             }
         }
     }
@@ -940,6 +940,7 @@ extension RadioModel {
             #endif
             stopReading()
         case .closed:
+            hearing = ""
             voice.closeMic()
         case .nothing:
             break

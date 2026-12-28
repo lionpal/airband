@@ -351,6 +351,12 @@ pub(crate) struct State {
     /// His last turn at the microphone and the take it is written to, once there is one: what his cancel lets
     /// go of ([`Desk::cancel_talk`]).
     turn_take: Option<(u64, String)>,
+    /// The latest live partial words heard for his open turn at the microphone, carried straight into its inline
+    /// sending bubble when he taps Send.
+    turn_hearing: Option<(u64, String)>,
+    /// Voice turns he tapped Send on whose words are still being finalized by the listening engine before
+    /// entering an outbox: drawn inline in the target chat as sending bubbles under each take's id.
+    finalizing: Vec<talk::Finalizing>,
     /// His turn at the microphone now was opened for someone already: a message he answers, or the agent he is
     /// looking at. Then nobody needs naming, and no hint says to ([`DeskComposer::hint`]).
     turn_aimed: bool,

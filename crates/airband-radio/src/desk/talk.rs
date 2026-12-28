@@ -69,10 +69,23 @@ pub(crate) struct IntoBox {
     pub(super) take: Option<String>,
 }
 
+/// A voice turn he sent whose words are still being finalized by the listening engine before entering an outbox.
+/// Shown inline in the target chat as a sending bubble (`sending: true`) under its `take` id, so the microphone
+/// bar clears immediately and the chat transitions seamlessly into the outbox line under the same id.
+#[derive(Debug, Clone)]
+pub(crate) struct Finalizing {
+    pub(super) turn: u64,
+    pub(super) take: String,
+    pub(super) at: u64,
+    pub(super) text: String,
+    pub(super) aim: crate::takes::Aim,
+}
+
 impl State {
     /// The microphone as the screens draw it, from whether the host's microphone is recording: open while it
-    /// records for him, whatever became of the listening; closing once he closed it and what he said is still
-    /// being taken off it. Only a turn he closed is drawn closing while it records.
+    /// records for him, whatever became of the listening; closing only while the turn he just closed is still
+    /// stopping its capture. Once everything he said is off the microphone ([`Mic::Taken`]), the button is shut
+    /// and ready for a new turn while his previous message finishes transcribing inline in the chat.
     pub(super) fn mic_shown(&self) -> MicState {
         match (self.mic, self.recording.turn) {
             // he opened it: the host is recording, or starting to
@@ -81,8 +94,8 @@ impl State {
             (Mic::Closing(n), Some(r)) if n == r => MicState::Closing,
             // recording for a turn already dealt with: drawn open, so he sees it and a tap stops it
             (_, Some(_)) => MicState::Open,
-            (Mic::Closing(_) | Mic::Taken(_), None) => MicState::Closing,
-            (Mic::Shut, None) => MicState::Shut,
+            (Mic::Closing(_), None) => MicState::Closing,
+            (Mic::Taken(_) | Mic::Shut, None) => MicState::Shut,
         }
     }
 }
@@ -203,7 +216,11 @@ impl Turn {
         self.done = true;
         // as he aims it now: he may have picked someone else while he talked ([`Desk::address`])
         let aim = self.shared.senses.takes.aim(&self.capture.id).unwrap_or_else(|| self.capture.aim.clone());
-        self.shared.host.hearing(String::new());
+        // Only clear live hearing if a newer voice turn has not already opened.
+        let newer_open = matches!(self.shared.state.lock().unwrap().mic, Mic::Open(cur) if cur != self.n);
+        if !newer_open {
+            self.shared.host.hearing(String::new());
+        }
         // he moved this turn to the keyboard: its words go into the box, and nowhere else
         let to_box = {
             let mut state = self.shared.state.lock().unwrap();
@@ -261,6 +278,10 @@ impl Turn {
     fn heard(&self) {
         {
             let mut state = self.shared.state.lock().unwrap();
+            state.finalizing.retain(|f| f.turn != self.n);
+            if state.turn_hearing.as_ref().is_some_and(|(t, _)| *t == self.n) {
+                state.turn_hearing = None;
+            }
             match state.mic {
                 // the microphone never opened, or what he said is all off it: nothing is left of the turn. One
                 // still recording is drawn open from that, until it stops ([`State::mic_shown`])
@@ -307,7 +328,23 @@ impl Desk {
             match state.mic {
                 Mic::Open(n) => {
                     state.mic = Mic::Closing(n);
+                    let take = state.turn_take.as_ref().filter(|(t, _)| *t == n).map(|(_, id)| id.clone());
+                    let text = state.turn_hearing.take().filter(|(t, _)| *t == n).map(|(_, s)| s.trim().to_string()).unwrap_or_default();
                     drop(state);
+                    // Put the sent voice turn inline in the target chat right away while STT finalizes, so the
+                    // bottom bar unlocks immediately and he can switch agents and start another message.
+                    if let Some(take) = take
+                        && let Some(aim) = self.shared.senses.takes.aim(&take)
+                    {
+                        let mut state = self.shared.state.lock().unwrap();
+                        if state.to_keyboard != Some(n)
+                            && state.cancelled_turn != Some(n)
+                            && !state.finalizing.iter().any(|f| f.turn == n)
+                        {
+                            state.finalizing.push(Finalizing { turn: n, take, at: now_ms(), text, aim });
+                        }
+                    }
+                    self.shared.host.hearing(String::new());
                     self.shared.host.changed();
                     return MicTap::Closed;
                 }
@@ -353,6 +390,7 @@ impl Desk {
             state.turns += 1;
             let n = state.turns;
             state.mic = Mic::Open(n);
+            state.turn_hearing = None;
             state.turn_aimed = re.is_some() || agent.is_some();
             state.recording.unheard = false;
             // he begins now: the agent's message to him that is the newest now is the one, whatever comes while
@@ -393,10 +431,12 @@ impl Desk {
                 Mic::Open(n) => {
                     state.mic = Mic::Closing(n);
                     state.to_keyboard = Some(n);
+                    state.finalizing.retain(|f| f.turn != n);
                     MicTap::Closed
                 }
                 Mic::Closing(n) | Mic::Taken(n) => {
                     state.to_keyboard = Some(n);
+                    state.finalizing.retain(|f| f.turn != n);
                     MicTap::Closed
                 }
                 Mic::Shut => MicTap::Nothing,
@@ -514,6 +554,12 @@ impl Desk {
                 // his turn was dealt with a moment before his cancel reached here: its words, if they still wait
                 Mic::Shut => state.turn_take.as_ref().map(|(n, _)| *n),
             };
+            if let Some(n) = n {
+                state.finalizing.retain(|f| f.turn != n);
+                if state.turn_hearing.as_ref().is_some_and(|(t, _)| *t == n) {
+                    state.turn_hearing = None;
+                }
+            }
             n.map(|n| match &state.turn_take {
                 Some((t, take)) if *t == n => Some(take.clone()),
                 _ => {
