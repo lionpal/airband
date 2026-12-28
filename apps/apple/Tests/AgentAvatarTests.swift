@@ -98,4 +98,40 @@ final class AgentAvatarTests: XCTestCase {
         XCTAssertTrue(devicesBySearch.contains { $0.symbol == "iphone" })
         XCTAssertTrue(BadgeIcon.filtered(category: .all, query: "ios device").contains { $0.symbol == "iphone" })
     }
+
+    func testAvatarCachePersistsImagesOnDiskAcrossRestart() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("avatar-cache-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let badge = BadgeChoice(colorId: "pink-500", mode: .icon, symbol: "video.fill", letters: "AR")
+        let bytes = try XCTUnwrap(BadgeRenderer.render(badge))
+        let image = try XCTUnwrap(UIImage(data: bytes))
+
+        let first = AvatarCache(directory: dir)
+        XCTAssertTrue(first.begin(name: "video reels", image: image))
+        first.finish(name: "video reels", previous: nil, version: "v1", bytes: bytes)
+
+        // Wait briefly for the async atomic disk write to land.
+        for _ in 0..<50 {
+            let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            if !files.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        // A brand-new AvatarCache (cold app restart) loads the icon straight from disk synchronously.
+        let restarted = AvatarCache(directory: dir)
+        let loaded = try XCTUnwrap(restarted.preview(name: "video reels", version: "v1"))
+        XCTAssertEqual(loaded.cgImage?.width, 256)
+        XCTAssertEqual(loaded.cgImage?.height, 256)
+
+        // Clearing removes it from disk too.
+        restarted.clear(name: "video reels", previous: "v1")
+        for _ in 0..<50 {
+            let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            if files.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let afterClear = AvatarCache(directory: dir)
+        XCTAssertNil(afterClear.preview(name: "video reels", version: "v1"))
+    }
 }

@@ -468,9 +468,11 @@ pub(crate) struct State {
     /// The pictures of the agents defined in memory, by name (lowercase): each one's version, as the Agents page
     /// last found them, or as fetched when a chat member said it is one of them ([`defined::avatars_due`]).
     avatars: HashMap<String, String>,
-    /// The names in memory (lowercase) the agents defined there have been asked about since this desk started,
-    /// with a picture or none, and whether that asking is under way: each is asked about once.
-    avatars_asked: (HashSet<String>, bool),
+    /// Computers whose defined agents and avatars have been synced since this desk started, lowercase named
+    /// agents already checked against those computers, and whether a sync is currently in flight.
+    avatars_asked: (HashSet<StationId>, HashSet<String>, bool),
+    /// Local disk cache path (`defined.json`) inside `data_dir`, when persistence is enabled.
+    defined_path: Option<std::path::PathBuf>,
     /// The agents defined in memory, as the Agents page last found them: what their cards are made from.
     defined: Vec<defined::DefinedAgent>,
     /// Agent Builder chats started from a specific chat (`source_id -> StartingBuilder`), while starting or until
@@ -980,7 +982,11 @@ impl Desk {
         let on = device.kind;
         // what an error says this device is, wherever it is made
         crate::link::runs_on(on);
-        let mut state = State { read: ReadMarks::load(&data_dir), colours: Colours::open(&data_dir, device.team_colours), intents: intents::KeptIntents::open(&data_dir), demo: KeptDemo::open(&data_dir), pins: pins::KeptPins::open(&data_dir), removed: removed::KeptRemoved::open(&data_dir), paste: paste::KeptPaste::open(&data_dir), slash: slash::Slash::open(&data_dir), ..State::default() };
+        let (defined_path, cached_defined) = defined::load_cached(&data_dir);
+        let mut state = State { read: ReadMarks::load(&data_dir), colours: Colours::open(&data_dir, device.team_colours), intents: intents::KeptIntents::open(&data_dir), demo: KeptDemo::open(&data_dir), pins: pins::KeptPins::open(&data_dir), removed: removed::KeptRemoved::open(&data_dir), paste: paste::KeptPaste::open(&data_dir), slash: slash::Slash::open(&data_dir), defined_path, ..State::default() };
+        if !cached_defined.is_empty() {
+            defined::apply_defined(&mut state, cached_defined);
+        }
         let chooser = crate::choices::Chooser::open(&data_dir, device);
         // a file of his that could not be read is told once, as the app opens
         let damaged = [state.read.file.opened.take(), state.colours.file.opened.take(), state.intents.file.opened.take(), state.demo.file.opened.take(), state.pins.file.opened.take(), state.paste.file.opened.take()];

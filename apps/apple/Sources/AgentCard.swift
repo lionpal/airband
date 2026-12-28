@@ -51,11 +51,14 @@ struct AgentAvatar: View {
     }
 }
 
-/// The agents' pictures, by name and version: fetched from his computers once, then from here.
+/// The agents' pictures, by name and version: kept in memory and persisted on disk in the app's own folder so
+/// icons and photos render immediately on cold launch without re-fetching over the network.
 @MainActor
 final class AvatarCache: ObservableObject {
-    static let shared = AvatarCache()
+    static let shared = AvatarCache(directory: RadioModel.ownFolder.appendingPathComponent("avatars", isDirectory: true))
     private let kept = NSCache<NSString, UIImage>()
+    private let directory: URL?
+    private var inFlight: [String: Task<UIImage?, Never>] = [:]
     @Published private var uploading: [String: UIImage] = [:]
     // A second computer can still list the previous version just after the first one saves.
     private struct Saved {
@@ -67,6 +70,60 @@ final class AvatarCache: ObservableObject {
     /// Versions cleared locally while other computers catch up to the removal.
     @Published private var removed: [String: Set<String?>] = [:]
 
+    init(directory: URL? = nil) {
+        self.directory = directory
+    }
+
+    private static func prefix(for name: String) -> String {
+        Data(name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().utf8)
+            .map { String(format: "%02x", $0) }
+            .joined()
+    }
+
+    private func fileURL(name: String, version: String) -> URL? {
+        guard let directory else { return nil }
+        let safeVersion = version.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+        guard !safeVersion.isEmpty else { return nil }
+        return directory.appendingPathComponent("\(Self.prefix(for: name))-\(safeVersion).img")
+    }
+
+    private func loadFromDisk(name: String, version: String) -> UIImage? {
+        guard let url = fileURL(name: name, version: version),
+              let data = try? Data(contentsOf: url),
+              let image = UIImage(data: data) else { return nil }
+        return image
+    }
+
+    private func saveToDisk(name: String, version: String, bytes: Data) {
+        guard let directory, let url = fileURL(name: name, version: version) else { return }
+        let pref = Self.prefix(for: name) + "-"
+        let keepName = url.lastPathComponent
+        DispatchQueue.global(qos: .utility).async {
+            let fm = FileManager.default
+            try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
+            try? bytes.write(to: url, options: .atomic)
+            // Remove older cached versions of the same agent so disk usage stays bounded.
+            if let existing = try? fm.contentsOfDirectory(atPath: directory.path) {
+                for file in existing where file.hasPrefix(pref) && file != keepName {
+                    try? fm.removeItem(at: directory.appendingPathComponent(file))
+                }
+            }
+        }
+    }
+
+    private func removeFromDisk(name: String) {
+        guard let directory else { return }
+        let pref = Self.prefix(for: name) + "-"
+        DispatchQueue.global(qos: .utility).async {
+            let fm = FileManager.default
+            if let existing = try? fm.contentsOfDirectory(atPath: directory.path) {
+                for file in existing where file.hasPrefix(pref) {
+                    try? fm.removeItem(at: directory.appendingPathComponent(file))
+                }
+            }
+        }
+    }
+
     func isRemoved(name: String, version: String?) -> Bool {
         guard let gone = removed[name] else { return false }
         return gone.contains(version)
@@ -76,7 +133,14 @@ final class AvatarCache: ObservableObject {
         if let image = uploading[name] { return image }
         if isRemoved(name: name, version: version) { return nil }
         if let edit = saved[name], version == edit.version || edit.previous.contains(version) { return edit.image }
-        return version.flatMap { kept.object(forKey: "\(name)|\($0)" as NSString) }
+        guard let version else { return nil }
+        let key = "\(name)|\(version)" as NSString
+        if let hit = kept.object(forKey: key) { return hit }
+        if let disk = loadFromDisk(name: name, version: version) {
+            kept.setObject(disk, forKey: key)
+            return disk
+        }
+        return nil
     }
 
     func begin(name: String, image: UIImage) -> Bool {
@@ -98,9 +162,10 @@ final class AvatarCache: ObservableObject {
             kept.removeObject(forKey: "\(name)|\(previous)" as NSString)
         }
         removed[name] = old
+        removeFromDisk(name: name)
     }
 
-    func finish(name: String, previous: String?, version: String?) {
+    func finish(name: String, previous: String?, version: String?, bytes: Data? = nil) {
         guard let image = uploading[name] else { return }
         if let version {
             var old: Set<String?> = [previous]
@@ -110,6 +175,11 @@ final class AvatarCache: ObservableObject {
             }
             saved[name] = Saved(version: version, previous: old, image: image)
             kept.setObject(image, forKey: "\(name)|\(version)" as NSString)
+            if let bytes {
+                saveToDisk(name: name, version: version, bytes: bytes)
+            } else if let png = image.pngData() {
+                saveToDisk(name: name, version: version, bytes: png)
+            }
         }
         uploading[name] = nil
     }
@@ -124,12 +194,27 @@ final class AvatarCache: ObservableObject {
     }
 
     func image(name: String, version: String, desk: Desk) async -> UIImage? {
-        let key = "\(name)|\(version)" as NSString
+        let keyStr = "\(name)|\(version)"
+        let key = keyStr as NSString
         if let had = kept.object(forKey: key) { return had }
-        let got = await Task.detached { try? desk.definedAvatar(name: name, version: version) }.value
-        guard let got, got.version == version, let image = UIImage(data: got.jpeg) else { return nil }
-        kept.setObject(image, forKey: key)
-        return image
+        if let disk = loadFromDisk(name: name, version: version) {
+            kept.setObject(disk, forKey: key)
+            return disk
+        }
+        if let existing = inFlight[keyStr] {
+            return await existing.value
+        }
+        let task = Task<UIImage?, Never> {
+            let got = await Task.detached { try? desk.definedAvatar(name: name, version: version) }.value
+            guard let got, got.version == version, let image = UIImage(data: got.jpeg) else { return nil }
+            kept.setObject(image, forKey: key)
+            saveToDisk(name: name, version: version, bytes: got.jpeg)
+            return image
+        }
+        inFlight[keyStr] = task
+        let result = await task.value
+        inFlight[keyStr] = nil
+        return result
     }
 }
 
@@ -409,7 +494,7 @@ struct AgentCard: View {
             return
         }
         model.ask("The badge was not saved.", { try desk.setDefinedAvatar(name: name, jpeg: bytes) }) { version, failed in
-            AvatarCache.shared.finish(name: name, previous: previous, version: version ?? nil)
+            AvatarCache.shared.finish(name: name, previous: previous, version: version ?? nil, bytes: bytes)
             working = false
             if let failed { wrong = failed } else { Task { await reload() } }
         }
@@ -434,7 +519,7 @@ struct AgentCard: View {
                 return
             }
             model.ask("The picture was not saved.", { try desk.setDefinedAvatar(name: name, jpeg: bytes) }) { version, failed in
-                AvatarCache.shared.finish(name: name, previous: previous, version: version ?? nil)
+                AvatarCache.shared.finish(name: name, previous: previous, version: version ?? nil, bytes: bytes)
                 working = false
                 if let failed { wrong = failed } else { Task { await reload() } }
             }
