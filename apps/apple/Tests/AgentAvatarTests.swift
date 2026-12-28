@@ -54,4 +54,33 @@ final class AgentAvatarTests: XCTestCase {
         }
         XCTAssertTrue(try XCTUnwrap(AgentCard.square(opaque)).starts(with: [255, 216, 255]))
     }
+
+    func testBadgeIconsAreUniqueAndValidSystemSymbols() {
+        var seen = Set<String>()
+        for icon in BadgeIcon.all {
+            XCTAssertTrue(seen.insert(icon.symbol).inserted, "Duplicate badge icon: \(icon.symbol)")
+            XCTAssertNotNil(UIImage(systemName: icon.symbol), "Missing SF Symbol: \(icon.symbol)")
+        }
+        XCTAssertGreaterThanOrEqual(BadgeIcon.all.count, 150)
+        XCTAssertEqual(BadgeChoice.clampLetters("  abC "), "AB")
+        XCTAssertEqual(BadgeChoice.clampLetters("w"), "W")
+    }
+
+    func testBadgeRendererProducesCrisp256SquarePNGForIconAndLetters() throws {
+        let iconChoice = BadgeChoice(colorId: "pink-500", mode: .icon, symbol: "video.fill", letters: "AR")
+        let iconBytes = try XCTUnwrap(BadgeRenderer.render(iconChoice))
+        XCTAssertTrue(iconBytes.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]))
+        XCTAssertLessThanOrEqual(iconBytes.count, 256 * 1024)
+        let iconCG = try XCTUnwrap(UIImage(data: iconBytes)?.cgImage)
+        XCTAssertEqual(iconCG.width, 256)
+        XCTAssertEqual(iconCG.height, 256)
+
+        let textChoice = BadgeChoice(colorId: "yellow-500", mode: .letters, symbol: "crown.fill", letters: "wq")
+        let textBytes = try XCTUnwrap(BadgeRenderer.render(textChoice))
+        XCTAssertTrue(textBytes.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]))
+        XCTAssertLessThanOrEqual(textBytes.count, 256 * 1024)
+        let textCG = try XCTUnwrap(UIImage(data: textBytes)?.cgImage)
+        XCTAssertEqual(textCG.width, 256)
+        XCTAssertEqual(textCG.height, 256)
+    }
 }
