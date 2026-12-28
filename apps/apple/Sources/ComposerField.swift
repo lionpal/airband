@@ -39,6 +39,11 @@ struct ComposerField: UIViewRepresentable {
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.setPlaceholder(placeholder)
         view.text = text
+        if !text.isEmpty {
+            let end = (text as NSString).length
+            view.selectedRange = NSRange(location: end, length: 0)
+            view.placeCaretAtEnd = true
+        }
         view.updatePlaceholder()
         view.wantFocus = focused
         return view
@@ -84,6 +89,7 @@ struct ComposerField: UIViewRepresentable {
 
     final class Box: UITextView {
         var wantFocus = false
+        var placeCaretAtEnd = false
         private let placeholderLabel: UILabel = {
             let label = UILabel()
             label.font = ComposerField.font
@@ -134,12 +140,26 @@ struct ComposerField: UIViewRepresentable {
 
         func focusIfNeeded() {
             guard window != nil, wantFocus, !isFirstResponder else { return }
-            if !becomeFirstResponder() {
+            let moveEnd = placeCaretAtEnd
+            placeCaretAtEnd = false
+            if becomeFirstResponder() {
+                if moveEnd { moveCaretToEnd() }
+            } else {
+                placeCaretAtEnd = moveEnd
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.window != nil, self.wantFocus, !self.isFirstResponder else { return }
-                    _ = self.becomeFirstResponder()
+                    let moveEnd = self.placeCaretAtEnd
+                    self.placeCaretAtEnd = false
+                    if self.becomeFirstResponder(), moveEnd {
+                        self.moveCaretToEnd()
+                    }
                 }
             }
+        }
+
+        private func moveCaretToEnd() {
+            let end = ((text ?? "") as NSString).length
+            selectedRange = NSRange(location: end, length: 0)
         }
     }
 
@@ -157,6 +177,7 @@ struct ComposerField: UIViewRepresentable {
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
+            if let box = textView as? Box { box.placeCaretAtEnd = false }
             if !parent.focused {
                 DispatchQueue.main.async { self.parent.focused = true }
             }
