@@ -105,7 +105,8 @@ struct ComposerField: UIViewRepresentable {
         func setPlaceholder(_ text: String) {
             if placeholderLabel.text != text {
                 placeholderLabel.text = text
-                accessibilityHint = text
+                // Name the text view after the same destination the placeholder shows.
+                accessibilityLabel = text
             }
         }
 

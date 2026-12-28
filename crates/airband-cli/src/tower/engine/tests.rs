@@ -1189,9 +1189,23 @@ async fn renaming_a_defined_agent_updates_its_file_avatar_workers_and_stays_allo
     // Duplicate name is refused.
     assert!(phone::rename(&app, "lead", "worker", "s1").await.is_err());
 
+    // A retired name can still have notes, including a different copy of the same file.
+    let dir = app.engine.dir();
+    let lead_file = std::fs::read(dir.join("agents/lead.md")).unwrap();
+    let worker_file = std::fs::read(dir.join("agents/worker.md")).unwrap();
+    std::fs::create_dir_all(dir.join("previous")).unwrap();
+    std::fs::write(dir.join("previous/note.md"), "previous").unwrap();
+    std::fs::write(dir.join("lead/note.md"), "current").unwrap();
+    assert!(phone::rename(&app, "lead", "previous", "s1").await.is_err());
+    assert_eq!(std::fs::read_to_string(dir.join("lead/note.md")).unwrap(), "current");
+    assert_eq!(std::fs::read_to_string(dir.join("previous/note.md")).unwrap(), "previous");
+    assert_eq!(std::fs::read(dir.join("agents/lead.md")).unwrap(), lead_file);
+    assert_eq!(std::fs::read(dir.join("agents/worker.md")).unwrap(), worker_file);
+
     // Valid rename updates name, keeps avatar + allowance, and rewrites worker's reports_to.
     let renamed = phone::rename(&app, "lead", "build captain", "s1").await.unwrap();
     assert_eq!(renamed, "build captain");
+    assert_eq!(std::fs::read_to_string(dir.join("build captain/note.md")).unwrap(), "current");
     let now = state_of(&app, "build captain").await;
     assert_eq!(now.state, AgentState::Here, "renamed by user: no second approval card");
     assert_eq!(now.avatar.as_deref(), Some(avatar_ver.as_str()), "avatar moved with renamed agent");
