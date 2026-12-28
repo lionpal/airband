@@ -1196,7 +1196,7 @@ fn where_taken(feed: &mut Vec<ChatMessage>, agent: &str) {
         // one read late goes as far down as the agent's lines written before it took this one
         let past = if own(m) {
             let taken = m.seen.map_or(m.at, |seen| seen.max(m.at));
-            rest[i + 1..].iter().take_while(|n| !n.his && n.at <= taken).count()
+            rest[i + 1..].iter().take_while(|n| !n.his && n.at < taken).count()
         } else {
             0
         };
@@ -1227,6 +1227,14 @@ mod where_taken_tests {
         let mut feed = vec![msg("before", 1, "a", "garden", false), his("waiting", 2, true, None), msg("meanwhile", 3, "a", "garden", false), his("second", 4, true, None), msg("still", 5, "a", "garden", false)];
         where_taken(&mut feed, "a");
         assert_eq!(ids(&feed), ["before", "meanwhile", "still", "waiting", "second"]);
+    }
+
+    #[test]
+    fn a_reply_in_the_same_millisecond_stays_after_the_line_it_answers() {
+        let reply = ChatMessage { at: 8, ..msg("reply", 9, "a", "garden", false) };
+        let mut feed = vec![his("sent", 8, false, Some(8)), reply];
+        where_taken(&mut feed, "a");
+        assert_eq!(ids(&feed), ["sent", "reply"]);
     }
 
     #[test]

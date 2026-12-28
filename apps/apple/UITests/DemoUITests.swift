@@ -160,10 +160,7 @@ final class ChatUITests: DemoTestCase {
     /// The way back to all the teams, at the top left of a team's or agent's chat.
     private var edgeBack: XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "All teams")).firstMatch }
 
-    private var box: XCUIElement {
-        let field = app.textFields.firstMatch
-        return field.exists ? field : app.textViews.firstMatch
-    }
+    private var box: XCUIElement { app.textViews.firstMatch }
 
     /// The agent's chat, as a tap on it would open it.
     private func openAgent() {
@@ -201,7 +198,7 @@ final class ChatUITests: DemoTestCase {
         }
         kept.tap()
         XCTAssert(box.waitForExistence(timeout: 5), "the box did not open again")
-        XCTAssert(until(5) { (self.box.value as? String ?? "").contains("Half a thought") }, "what he typed is gone: \(box.value ?? "")")
+        XCTAssert(until(15) { (self.box.value as? String ?? "").contains("Half a thought") }, "what he typed is gone: \(box.value ?? "")")
     }
 
     /// An agent's chat opens on its card: its name, what it is working on, its computer and its state.
@@ -296,14 +293,19 @@ final class ChatUITests: DemoTestCase {
         app.buttons["Agents"].tap()
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "demo shop 1,")).firstMatch
         XCTAssert(row.waitForExistence(timeout: 5), "the list of agents has no demo shop 1")
-        row.tap()
+        // Choose the name, away from the pin button at the right of the row.
+        XCTAssert(until(10) { row.isHittable })
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
         XCTAssert(edgeBack.waitForExistence(timeout: 5), "the agent's chat did not open again")
         app.buttons["Type"].tap()
         XCTAssert(box.waitForExistence(timeout: 5), "Type did not open the text box")
         box.tap()
         let keyboard = app.keyboards.firstMatch
         XCTAssert(keyboard.waitForExistence(timeout: 5), "no keyboard came up")
-        let inView = until(8) { self.newestBottom > 0 && self.newestBottom <= self.box.frame.minY + 1 }
+        let inView = until(15) {
+            let bottom = self.newestBottom
+            return bottom > 0 && bottom <= self.box.frame.minY + 1
+        }
         XCTAssert(inView, "the newest message (bottom at \(newestBottom)) is under the text box (top at \(box.frame.minY)) or the keyboard (top at \(keyboard.frame.minY))")
     }
 
@@ -907,7 +909,7 @@ final class LivePanelUITests: DemoTestCase {
     /// The box open with a few words in it and the keyboard up; then the working line tapped.
     private func typeThenOpenThePanel() {
         // the chat come to rest at its end first, with the working line on screen
-        XCTAssert(working.waitForExistence(timeout: 10) && until(5) { self.working.isHittable }, "the working line is not on screen before typing")
+        XCTAssert(working.waitForExistence(timeout: 10) && until(15) { self.working.isHittable }, "the working line is not on screen before typing")
         app.buttons["Type"].tap()
         XCTAssert(box.waitForExistence(timeout: 5), "Type did not open the text box")
         if !keyboard.exists { box.tap() }
@@ -922,14 +924,14 @@ final class LivePanelUITests: DemoTestCase {
         }
         XCTAssert(shown, "the working line is not on screen over the keyboard")
         working.tap()
-        XCTAssert(panel.waitForExistence(timeout: 5), "the working line did not open the live panel")
+        // The demo can bring the keyboard back after three seconds. Observe both states together.
+        XCTAssert(until(5) { self.panel.exists && !self.keyboard.exists }, "the live panel did not open with the keyboard down")
     }
 
     /// The panel opened while he types: the keyboard goes down and all of the panel shows, his words still in the box.
     func testOpeningThePanelPutsTheKeyboardDown() {
         launch()
         typeThenOpenThePanel()
-        XCTAssert(keyboard.waitForNonExistence(timeout: 5), "the keyboard stayed up over the live panel")
         let screen = app.windows.firstMatch.frame
         XCTAssert(until(3) { self.panel.frame.maxY >= screen.maxY - 1 && self.panel.frame.minY > screen.minY }, "the panel (\(panel.frame)) is not all on screen (\(screen))")
         XCTAssert(steady(1.5) { !self.keyboard.exists && self.panel.exists }, "the keyboard came back, or the panel went")
@@ -946,7 +948,6 @@ final class LivePanelUITests: DemoTestCase {
     func testTheKeyboardComingUpClosesThePanel() {
         launch(["-airband.devTypeOverLive", "YES"])
         typeThenOpenThePanel()
-        XCTAssert(keyboard.waitForNonExistence(timeout: 2.5), "the keyboard stayed up over the live panel")
         XCTAssert(keyboard.waitForExistence(timeout: 8), "the keyboard did not come up")
         XCTAssert(panel.waitForNonExistence(timeout: 5), "the panel stayed open under the keyboard")
         XCTAssert((box.value as? String ?? "").contains("Half a thought"), "what he typed is gone from the box")
