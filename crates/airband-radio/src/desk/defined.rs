@@ -525,13 +525,15 @@ impl Desk {
         if trimmed.is_empty() {
             return Err(RadioError::gone("agent"));
         }
-        // If a session already exists on any computer for this defined agent, reuse/unarchive it directly.
+        // If a live/reachable session already exists on any computer for this defined agent, reuse/unarchive it
+        // directly; never try to reopen a dead ended session from the archived/hidden list.
         let existing = {
             let state = self.shared.state.lock().unwrap();
             let defined = state.defined.iter().find(|d| d.name.eq_ignore_ascii_case(&trimmed)).cloned();
             let matched = state.everyone().into_iter().find(|a| {
-                a.defined_as.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&trimmed))
-                    || defined.as_ref().and_then(|d| d.agent.as_deref()) == Some(a.id.as_str())
+                (a.reaches || a.take_over)
+                    && (a.defined_as.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&trimmed))
+                        || defined.as_ref().and_then(|d| d.agent.as_deref()) == Some(a.id.as_str()))
             });
             (matched.map(|a| (a.id.clone(), a.archived, a.hidden)), defined)
         };

@@ -351,7 +351,7 @@ struct AgentCard: View {
                 } else {
                     Button { choosing = true } label: { Label("Add picture", systemImage: "photo") }.disabled(working)
                 }
-                if let chat = agent.agent {
+                if let chat = agent.agent, model.member(chat) != nil {
                     Button {
                         model.look(agent: chat)
                         model.showAgentsPage = false
