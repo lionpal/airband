@@ -32,9 +32,18 @@ import XCTest
         XCTAssertTrue(actions.beginAsk(.all))
     }
 
+    /// A demo of this test's own. Its lines have the same ids in every demo, so the last test's card, still drawn
+    /// for a moment after it left, would be tapped in place of this one's.
+    private static func newDemo(_ model: RadioModel) async throws {
+        model.leaveDemo()
+        for _ in 0..<250 where !model.view.feed.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(model.view.feed.isEmpty)
+        model.tryDemo()
+    }
+
     func testTappingQuestionDuringScrollClosesCardImmediatelyAndIgnoresDoubleTap() async throws {
         let model = RadioModel.shared
-        model.tryDemo()
+        try await Self.newDemo(model)
         defer {
             model.holdForScroll(false)
             model.holdForPull(false)
@@ -63,7 +72,7 @@ import XCTest
 
     func testDismissClosesQuestionImmediatelyWithoutWaitingForNetwork() async throws {
         let model = RadioModel.shared
-        model.tryDemo()
+        try await Self.newDemo(model)
         defer { model.leaveDemo() }
         for _ in 0..<150 where !model.view.feed.contains(where: { $0.open }) {
             try await Task.sleep(for: .milliseconds(20))

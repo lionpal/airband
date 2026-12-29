@@ -210,7 +210,7 @@ with Suite("relay-e2e") as s:
         text = received()
         s.check("the agent gets what he said, in the order he said it", 0 < text.find("the first thing") < text.find("the second thing") < text.find("the third thing"), text[-400:])
         s.check("each of them once", text.count("the second thing") == 1 and text.count("the third thing") == 1)
-        s.check("and the tower has them as come late, from what the relay kept", came("relay_kept") == 2, (tower.status() or {}).get("utterances"))
+        s.check("and the tower has them as come late, from what the relay kept", until(lambda: came("relay_kept") == 2, 10), (tower.status() or {}).get("utterances"))
         if not LIVE:
             s.check("the relay keeps nothing once it is handed over, the unreadable one included", not kept(), kept())
         s.check("and what he says now goes straight through again", send("the fourth thing") == "delivered" and received().count("the fourth thing") == 1)

@@ -823,9 +823,9 @@ fn his_cancel_after_he_closed_the_microphone_and_before_his_words_are_made_out_s
     *phone.slow.lock().unwrap() = false;
     phone.made_out.notify_all();
     assert_eq!(until(&desk, MicState::Shut), MicState::Shut);
-    thread::sleep(Duration::from_millis(200));
+    // its record goes when the listening ends, a moment after the microphone shows as shut
+    assert!(within(|| desk.shared.senses.takes.all().is_empty()), "what he let go of was kept");
     assert!(waiting(&desk).is_empty(), "what he let go of was sent");
-    assert!(desk.shared.senses.takes.all().is_empty(), "what he let go of was kept");
 }
 
 #[test]
