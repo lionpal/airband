@@ -986,7 +986,14 @@ pub(in crate::tower) async fn view(app: &App, asked: &str, wait: u64) -> Option<
                 break;
             }
         }
-        app.peers.with(|st| st.outbound.get_mut(id).map(|t| t.waiters = t.waiters.saturating_sub(1)));
+        // No longer waiting, and told if it ended, in one step: between two, its answer would be found neither
+        // waited on nor read, and be delivered as well.
+        app.peers.with(|st| {
+            if let Some(t) = st.outbound.get_mut(id) {
+                t.waiters = t.waiters.saturating_sub(1);
+                t.told |= t.state.ended();
+            }
+        });
     }
     // a message held for his approval may have gone meanwhile, as a task of its own
     let id = &task_of_id(app, asked);

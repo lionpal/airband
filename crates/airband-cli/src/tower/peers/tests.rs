@@ -618,6 +618,50 @@ async fn a_message_to_an_agent_here_is_delivered_here_and_its_answer_comes_back(
     assert_eq!(t.note.refused, Some(Refused::SelfAddress));
 }
 
+/// An agent held waiting on a task reads its answer there, and is not also given it as a message, however close
+/// together the answer's coming and the wait's end are. Its answer is delivered when it has neither read it nor is
+/// waiting on it, so the tasks are looked at all the while: none is ever ended with its wait over and not read.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_read_by_the_agent_waiting_on_it_is_never_also_delivered() {
+    let (app, ways) = tower_linked("own-waited", "mac", "pc-aw", "a");
+    agent(&app, "a1", "/w/airband");
+    agent(&app, "a2", "/w/airband");
+    let two = here_name(&app.read(), "a2").unwrap();
+    let (over, watched) = (Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())));
+    let looking = std::thread::spawn({
+        let (app, over, watched) = (app.clone(), over.clone(), watched.clone());
+        move || {
+            let mut unread = std::collections::HashSet::new();
+            while !over.load(std::sync::atomic::Ordering::SeqCst) {
+                let waited = crate::lock::held(&watched).clone();
+                app.peers.look(|st| unread.extend(st.outbound.iter().filter(|(id, t)| waited.contains(*id) && t.state.ended() && t.waiters == 0 && !t.told).map(|(id, _)| id.clone())));
+            }
+            unread.len()
+        }
+    });
+    for round in 0..60 {
+        let words = format!("question {round}");
+        let t = send_to(&app, "a1", peer::Address::parse(&format!("mac/{two}")).unwrap(), &words).await;
+        until(|| app.peers.look(|st| st.turns.contains_key("a2"))).await;
+        let (waiting, id) = (app.clone(), t.id.clone());
+        let read = tokio::spawn(async move {
+            loop {
+                let v = outbound::view(&waiting, &id, 20).await.unwrap();
+                if v.state.ended() { return v }
+            }
+        });
+        until(|| app.peers.look(|st| st.outbound[&t.id].waiters == 1)).await;
+        crate::lock::held(&watched).insert(t.id.clone());
+        turn_ended(&app, "a2", TurnEnd::Said(format!("answer {round}")));
+        assert_eq!(read.await.unwrap().reply, Some(format!("answer {round}")));
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    over.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(looking.join().unwrap(), 0, "answers whose wait was over before they counted as read, of 60");
+    let twice: Vec<_> = crate::lock::held(&ways.0).iter().filter(|(to, _)| to == "a1").map(|(_, w)| w.lines().last().unwrap_or_default().to_string()).collect();
+    assert!(twice.is_empty(), "read by the agent that waited, and delivered to it as well: {twice:?}");
+}
+
 /// A message between two agents on this computer names both ends by id, the one written to as well as the
 /// one that wrote, on the asking line and on its answer: a radio draws each end's badge from its id.
 #[tokio::test(flavor = "multi_thread")]
@@ -635,6 +679,8 @@ async fn a_line_between_agents_here_names_both_ends_by_id() {
     let asked = app.peers.look(|st| st.outbound.get(&t.id).and_then(|o| o.line.clone())).unwrap();
     assert_eq!(ends(&asked), (Some("a1".into()), Some("a2".into())), "the asking line names the agent it went to by id");
     until(|| !crate::lock::held(&ways.0).is_empty()).await;
+    // seeing the write precedes its receipt, and a turn that ends before the receipt answers nothing
+    until(|| app.peers.look(|st| st.turns.contains_key("a2"))).await;
     turn_ended(&app, "a2", TurnEnd::Said("Tests pass".into()));
     until(|| thread(&app, &t.thread).is_some_and(|th| th.turns.len() == 2)).await;
     let answer = thread(&app, &t.thread).unwrap().turns[1].id.as_str().to_string();
