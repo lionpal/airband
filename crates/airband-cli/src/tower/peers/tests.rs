@@ -611,11 +611,11 @@ async fn a_message_to_an_agent_here_is_delivered_here_and_its_answer_comes_back(
     // his phone reads it once, each line once
     let thread = thread(&app, &t.thread).unwrap();
     assert_eq!(thread.turns.iter().map(|t| (t.text.as_str(), t.answer)).collect::<Vec<_>>(), vec![(WORDS, false), ("Tests pass", true)]);
-    // an agent's name alone finds it here too; its own name finds nobody
+    // an agent's name alone finds it here too; its own name refuses with SelfAddress
     let t = send_to(&app, "a1", peer::Address::anywhere(&two), "again").await;
     assert_eq!((t.note.refused, t.to.computer.as_str()), (None, "mac"));
     let t = send_to(&app, "a1", peer::Address::parse(&format!("mac/{one}")).unwrap(), "me").await;
-    assert_eq!(t.note.refused, Some(Refused::NoSuchAgent { names: vec![format!("mac/{two}")] }));
+    assert_eq!(t.note.refused, Some(Refused::SelfAddress));
 }
 
 /// A message between two agents on this computer names both ends by id, the one written to as well as the
@@ -1858,4 +1858,33 @@ async fn terminal_record_queue_writes_do_not_make_a_failed_turn_working() {
         s.helper_at = now_ms();
     }
     assert!(working().await, "a live background helper is still work");
+}
+
+#[tokio::test]
+async fn sending_to_self_by_callsign_or_defined_name_refuses_with_self_address() {
+    use airband_core::peer::{Address, local::{Send as PeerSend, Sender}};
+    let (app, _) = tower("self-address");
+    agent(&app, "a1", "/w/world-one");
+    {
+        let mut inner = app.change();
+        inner.defined_as.insert("a1".into(), "world quality".into());
+        inner.engine_names.insert("world quality".into(), "a1".into());
+    }
+    let callsign = here_name(&app.read(), "a1").unwrap();
+    let ask = |to: Address| PeerSend {
+        from: Sender { held: None, agent: Some("a1".into()), ancestors: Vec::new() },
+        to,
+        text: "handoff".into(),
+        thread: None,
+        start: false,
+        send_now: false,
+        start_as: None,
+        files: Vec::new(),
+        reason: None,
+        secret: false,
+    };
+    assert_eq!(outbound::send(&app, ask(Address { computer: "mac".into(), agent: "world quality".into() })).await.note.refused, Some(Refused::SelfAddress));
+    assert_eq!(outbound::send(&app, ask(Address::anywhere("world quality"))).await.note.refused, Some(Refused::SelfAddress));
+    assert_eq!(outbound::send(&app, ask(Address { computer: "mac".into(), agent: callsign.clone() })).await.note.refused, Some(Refused::SelfAddress));
+    assert_eq!(outbound::send(&app, ask(Address::anywhere(&callsign))).await.note.refused, Some(Refused::SelfAddress));
 }

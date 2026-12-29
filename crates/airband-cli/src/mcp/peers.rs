@@ -23,6 +23,8 @@ struct Computer<'a> {
 #[derive(Serialize)]
 struct Recipient<'a> {
     callsign: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<&'a str>,
     working: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     role: Option<&'a str>,
@@ -68,10 +70,13 @@ impl Search {
             return true;
         }
         let name = card.callsign.to_lowercase();
+        let defined = card.family.as_ref().and_then(|f| f.name.as_deref()).unwrap_or_default().to_lowercase();
         let team = card.team.to_lowercase();
         let role = card.role.as_deref().unwrap_or_default().to_lowercase();
         let group = card.group.as_deref().unwrap_or_default().to_lowercase();
-        self.query.split_whitespace().all(|part| name.contains(part) || team.contains(part) || role.contains(part) || group.contains(part) || card.agent == part)
+        self.query.split_whitespace().all(|part| {
+            name.contains(part) || defined.contains(part) || team.contains(part) || role.contains(part) || group.contains(part) || card.agent == part
+        })
     }
 
     pub(crate) fn result(self, mut list: local::Peers) -> Result<Value, String> {
@@ -102,6 +107,7 @@ impl Search {
                 here: c.here,
                 agents: c.agents.as_ref().map(|cards| cards.iter().map(|a| Recipient {
                     callsign: &a.callsign,
+                    name: a.family.as_ref().and_then(|f| f.name.as_deref()).filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case(&a.callsign)),
                     working: a.working,
                     role: a.role.as_deref().filter(|s| !s.is_empty()),
                     group: a.group.as_deref().filter(|s| !s.is_empty()),
@@ -197,6 +203,7 @@ pub(crate) fn receipt(mut sent: local::TaskView) -> Result<Value, String> {
         sent.note.agent = None;
     }
     match &sent.note.refused {
+        Some(Refused::SelfAddress) => Err(format!("Nothing was sent. That address resolves to your own session — you cannot send a message to yourself. Keep the work in this thread or use list_agents to find a different recipient. {}", serde_json::to_string(&sent).map_err(|e| e.to_string())?)),
         Some(Refused::File { why: NotShared::Private, .. }) => Err(format!("Nothing was sent. This file is blocked even with a reason. Do not retry it. Continue independently or send a text-only message if useful. {}", serde_json::to_string(&sent).map_err(|e| e.to_string())?)),
         Some(Refused::NeedsReason) => Err(format!("{SECRET_NEEDS_REASON} {}", serde_json::to_string(&sent).map_err(|e| e.to_string())?)),
         Some(_) => Err(serde_json::to_string(&sent).map_err(|e| e.to_string())?),
