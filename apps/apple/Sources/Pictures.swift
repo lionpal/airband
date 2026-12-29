@@ -630,8 +630,10 @@ private struct VideoPage: View {
     @State private var upDown: Bool?
     @State private var player: AVPlayer?
     @State private var streamLoader: VideoStreamLoader?
+    @State private var cachedPath: String?
     @State private var starting = false
     @State private var playing = false
+    @State private var finished = false
     @State private var buffering = false
     @State private var hasFrame = false
     @State private var loadError: String?
@@ -694,11 +696,21 @@ private struct VideoPage: View {
                     Text(time(at)).font(.system(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(.white.opacity(0.8))
                     Slider(value: $at, in: 0...max(length, 0.1)) { editing in
                         scrubbing = editing
-                        if !editing { player?.seek(to: CMTime(seconds: at, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) }
+                        if !editing {
+                            finished = false
+                            if streamLoader != nil, let path = localCachedPath {
+                                switchToLocal(path, seekTo: at, play: playing)
+                            } else {
+                                player?.seek(to: CMTime(seconds: at, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                            }
+                        }
                     }
                     .tint(.white)
                     .onChange(of: at) { _, now in
-                        if scrubbing { player?.seek(to: CMTime(seconds: now, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) }
+                        if scrubbing {
+                            finished = false
+                            player?.seek(to: CMTime(seconds: now, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                        }
                     }
                     Text(time(length)).font(.system(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(.white.opacity(0.8))
                 }
@@ -712,7 +724,14 @@ private struct VideoPage: View {
             if now {
                 if player == nil && !starting && loadError == nil {
                     begin()
+                } else if streamLoader != nil, let path = localCachedPath {
+                    switchToLocal(path, seekTo: finished ? 0 : at, play: true)
                 } else {
+                    if finished {
+                        finished = false
+                        player?.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+                        at = 0
+                    }
                     player?.play()
                     playing = player != nil
                 }
@@ -723,22 +742,41 @@ private struct VideoPage: View {
         }
         .onDisappear { stop() }
         .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)) { note in
-            // at its end it waits at the start, to play again
+            // at its end it waits at the start, to play again — switching to the local file once cached so replays
+            // play straight from disk instead of re-streaming through the resource loader
             guard let item = note.object as? AVPlayerItem, item == player?.currentItem else { return }
             playing = false
-            player?.seek(to: .zero)
+            finished = true
+            if streamLoader != nil {
+                if let path = localCachedPath {
+                    switchToLocal(path, seekTo: 0, play: false)
+                    return
+                }
+                model.cachedVideo(m, video) { path in
+                    guard let path, self.streamLoader != nil else { return }
+                    self.cachedPath = path
+                    if !self.playing {
+                        self.switchToLocal(path, seekTo: self.finished ? 0 : self.at, play: false)
+                    }
+                }
+            }
+            player?.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+            at = 0
         }
+    }
+
+    private var localCachedPath: String? {
+        if let path = cachedPath, FileManager.default.fileExists(atPath: path) { return path }
+        if case .here(let path) = model.view.videos[video.id], FileManager.default.fileExists(atPath: path) { return path }
+        if let onPhone = video.onPhone, FileManager.default.fileExists(atPath: onPhone) { return onPhone }
+        return nil
     }
 
     private func begin() {
         guard player == nil, !starting else { return }
         loadError = nil
-        if case .here(let path) = model.view.videos[video.id], FileManager.default.fileExists(atPath: path) {
+        if let path = localCachedPath {
             startLocal(path)
-            return
-        }
-        if let onPhone = video.onPhone, FileManager.default.fileExists(atPath: onPhone) {
-            startLocal(onPhone)
             return
         }
         starting = true
@@ -760,20 +798,85 @@ private struct VideoPage: View {
     }
 
     private func startLocal(_ path: String) {
+        cachedPath = path
         let item = AVPlayerItem(url: URL(fileURLWithPath: path))
         attach(item: item, loader: nil)
     }
 
     private func startStreaming() {
-        let loader = model.makeVideoStream(m, video) { message in
-            guard self.streamLoader != nil else { return }
-            self.loadError = message
-            self.buffering = false
-            self.playing = false
-        }
+        let loader = model.makeVideoStream(
+            m,
+            video,
+            onCached: { path in
+                self.cachedPath = path
+            },
+            onError: { message in
+                guard self.streamLoader != nil else { return }
+                self.loadError = message
+                self.buffering = false
+                self.playing = false
+            }
+        )
         let asset = loader.makeAsset(videoId: video.id)
         let item = AVPlayerItem(asset: asset)
         attach(item: item, loader: loader)
+    }
+
+    /// Replaces the streaming `AVPlayerItem` with the fully cached local file so replays and scrubs never re-stream.
+    private func switchToLocal(_ path: String, seekTo seconds: Double, play: Bool) {
+        guard let player else {
+            startLocal(path)
+            return
+        }
+        cachedPath = path
+        loadError = nil
+        buffering = false
+        finished = false
+        let oldLoader = streamLoader
+        streamLoader = nil
+        oldLoader?.invalidate()
+        let item = AVPlayerItem(url: URL(fileURLWithPath: path))
+        observeItem(item)
+        player.replaceCurrentItem(with: item)
+        at = seconds
+        playing = play
+        if seconds > 0 {
+            let target = CMTime(seconds: seconds, preferredTimescale: 600)
+            player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { _ in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard self.player === player, self.playing else { return }
+                        player.play()
+                    }
+                }
+            }
+        } else if play {
+            player.play()
+        } else {
+            player.pause()
+        }
+    }
+
+    private func observeItem(_ item: AVPlayerItem) {
+        itemStatusWatch?.invalidate()
+        itemStatusWatch = item.observe(\.status, options: [.initial, .new]) { observed, _ in
+            let status = observed.status
+            let duration = observed.duration
+            let errText = observed.error?.localizedDescription
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard self.player?.currentItem === observed else { return }
+                    if status == .readyToPlay {
+                        if duration.isNumeric, CMTimeGetSeconds(duration) > 0 { self.length = CMTimeGetSeconds(duration) }
+                        if !self.playing { self.hasFrame = true }
+                    } else if status == .failed, self.loadError == nil {
+                        self.loadError = errText ?? "The video could not be played."
+                        self.buffering = false
+                        self.playing = false
+                    }
+                }
+            }
+        }
     }
 
     private func attach(item: AVPlayerItem, loader: VideoStreamLoader?) {
@@ -781,6 +884,7 @@ private struct VideoPage: View {
         length = p.seconds ?? 0
         buffering = loader != nil
         hasFrame = false
+        finished = false
         streamLoader = loader
         watch = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { now in
             MainActor.assumeIsolated {
@@ -800,24 +904,7 @@ private struct VideoPage: View {
                 }
             }
         }
-        itemStatusWatch = item.observe(\.status, options: [.initial, .new]) { observed, _ in
-            let status = observed.status
-            let duration = observed.duration
-            let errText = observed.error?.localizedDescription
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard self.player?.currentItem === observed else { return }
-                    if status == .readyToPlay {
-                        if duration.isNumeric, CMTimeGetSeconds(duration) > 0 { self.length = CMTimeGetSeconds(duration) }
-                        if !self.playing { self.hasFrame = true }
-                    } else if status == .failed, self.loadError == nil {
-                        self.loadError = errText ?? "The video could not be played."
-                        self.buffering = false
-                        self.playing = false
-                    }
-                }
-            }
-        }
+        observeItem(item)
         self.player = player
         if current {
             player.play()
@@ -838,15 +925,41 @@ private struct VideoPage: View {
         player = nil
         streamLoader?.invalidate()
         streamLoader = nil
+        cachedPath = nil
+        at = 0
         playing = false
+        finished = false
         buffering = false
         hasFrame = false
     }
 
     private func toggle() {
         guard let player else { return }
-        if playing { player.pause() } else { player.play() }
-        playing.toggle()
+        if playing {
+            player.pause()
+            playing = false
+            return
+        }
+        if streamLoader != nil, let path = localCachedPath {
+            switchToLocal(path, seekTo: finished ? 0 : at, play: true)
+            return
+        }
+        if finished {
+            finished = false
+            at = 0
+            playing = true
+            player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { _ in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard self.player === player, self.playing else { return }
+                        player.play()
+                    }
+                }
+            }
+            return
+        }
+        player.play()
+        playing = true
     }
 
     private func time(_ seconds: Double) -> String {

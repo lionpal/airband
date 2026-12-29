@@ -51,6 +51,7 @@ impl VideoStreams {
                 file: None,
                 completed: None,
                 cancelled: false,
+                backfill: false,
             }),
             ready: Condvar::new(),
         });
@@ -68,6 +69,19 @@ impl VideoStreams {
         let mut map = self.open.lock().unwrap();
         if map.get(id).is_some_and(|s| s.inner.lock().unwrap().completed.is_some()) {
             map.remove(id);
+        }
+    }
+
+    pub(crate) fn complete_from_kept(&self, id: &str, kept: &std::path::Path) {
+        let removed = self.open.lock().unwrap().remove(id);
+        if let Some(stream) = removed {
+            let mut inner = stream.inner.lock().unwrap();
+            inner.file.take();
+            inner.completed = Some(kept.display().to_string());
+            inner.step += 1;
+            stream.ready.notify_all();
+            drop(inner);
+            airband_io::files::remove(&stream.stream_path).ok();
         }
     }
 }
@@ -89,6 +103,7 @@ struct StreamInner {
     file: Option<std::fs::File>,
     completed: Option<String>,
     cancelled: bool,
+    backfill: bool,
 }
 
 impl VideoStream {
@@ -184,6 +199,8 @@ impl VideoStream {
             if airband_io::files::move_to(&self.stream_path, &self.kept).is_ok() || self.kept.is_file() {
                 radio.store.prune_videos(Some(&self.kept));
                 inner.completed = Some(self.kept.display().to_string());
+            } else {
+                inner.file = airband_io::files::for_random_access(&self.stream_path).ok();
             }
         }
         self.ready.notify_all();
@@ -207,9 +224,63 @@ impl VideoStream {
             }
             let Some(total) = inner.total else { return };
             let limit = Self::total_chunks(total);
-            let end = from_chunk.saturating_add(AT_ONCE as u64).min(limit);
+            let start = from_chunk.min(limit);
+            let end = start.saturating_add(AT_ONCE as u64).min(limit);
             let mut out = Vec::new();
-            for c in from_chunk..end {
+            for c in start..end {
+                if inner.in_flight.len() >= AT_ONCE {
+                    break;
+                }
+                if !inner.have.contains(&c) && !inner.in_flight.contains(&c) {
+                    inner.in_flight.insert(c);
+                    out.push(c);
+                }
+            }
+            // Once everything from `start` through EOF is already present or in flight (playback is near the end),
+            // backfill any skipped earlier chunks so the stream promotes cleanly to the permanent disk cache.
+            if (start..limit).all(|c| inner.have.contains(&c) || inner.in_flight.contains(&c)) {
+                inner.backfill = true;
+                for c in 0..start {
+                    if inner.in_flight.len() >= AT_ONCE {
+                        break;
+                    }
+                    if !inner.have.contains(&c) && !inner.in_flight.contains(&c) {
+                        inner.in_flight.insert(c);
+                        out.push(c);
+                    }
+                }
+            }
+            out
+        };
+        self.spawn_prefetch_chunks(radio, to_spawn);
+    }
+
+    fn spawn_prefetch_chunks(self: &Arc<Self>, radio: &Arc<Radio>, chunks: Vec<u64>) {
+        for chunk in chunks {
+            let stream = self.clone();
+            let radio = radio.clone();
+            thread::spawn(move || {
+                let ok = stream.fetch_chunk(&radio, chunk).is_ok();
+                radio.video_streams.finish_if_complete(&stream.id);
+                if ok {
+                    stream.continue_backfill(&radio);
+                }
+            });
+        }
+    }
+
+    /// Once playback has reached the end of the file (`backfill == true`), keep filling any remaining skipped
+    /// holes across `0..limit` up to `AT_ONCE` in flight until the full file promotes to disk or is cancelled.
+    fn continue_backfill(self: &Arc<Self>, radio: &Arc<Radio>) {
+        let to_spawn: Vec<u64> = {
+            let mut inner = self.inner.lock().unwrap();
+            if inner.cancelled || inner.completed.is_some() || !inner.backfill {
+                return;
+            }
+            let Some(total) = inner.total else { return };
+            let limit = Self::total_chunks(total);
+            let mut out = Vec::new();
+            for c in 0..limit {
                 if inner.in_flight.len() >= AT_ONCE {
                     break;
                 }
@@ -220,14 +291,7 @@ impl VideoStream {
             }
             out
         };
-        for chunk in to_spawn {
-            let stream = self.clone();
-            let radio = radio.clone();
-            thread::spawn(move || {
-                stream.fetch_chunk(&radio, chunk).ok();
-                radio.video_streams.finish_if_complete(&stream.id);
-            });
-        }
+        self.spawn_prefetch_chunks(radio, to_spawn);
     }
 
     fn read_slice(self: &Arc<Self>, radio: &Arc<Radio>, offset: u64, length: u32) -> Result<crate::desk::DeskVideoSlice, RadioError> {
@@ -357,6 +421,7 @@ impl Radio {
         }
         let kept = self.store.video(id);
         if kept.is_file() {
+            self.video_streams.complete_from_kept(id, &kept);
             let unread = |_| RadioError::here("read that video", self.host.device_kind());
             let total = airband_io::files::metadata(&kept).map_err(unread)?.len();
             let cached_path = Some(kept.display().to_string());
@@ -390,6 +455,7 @@ impl Radio {
         }
         airband_io::files::make_folder(&self.store.videos()).map_err(|_| RadioError::here("keep that video", self.host.device_kind()))?;
         self.fetch::<at::Video>(id, bytes, &kept, "video", got)?;
+        self.video_streams.complete_from_kept(id, &kept);
         self.store.prune_videos(Some(&kept));
         Ok(kept.display().to_string())
     }
@@ -594,6 +660,65 @@ mod tests {
         let ok = radio.video_slice(id, payload.len() as u64, 0, 1024).unwrap();
         assert_eq!(ok.data, payload[0..1024]);
         assert_eq!(ok.total, payload.len() as u64);
+
+        radio.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn streaming_backfills_skipped_holes_near_end_and_promotes_to_cache() {
+        let part = airband_core::radio::PICTURE_PART;
+        // 10 chunks (~1.2 MiB) so jumping near the end leaves skipped earlier chunks that must backfill.
+        let total = part * 9 + 40_000;
+        let payload: Vec<u8> = (0..total).map(|i| ((i * 17 + 3) % 251) as u8).collect();
+        let tower = Arc::new(FakeVideoTower { bytes: payload.clone(), asked: Mutex::new(Vec::new()), fail: AtomicBool::new(false) });
+        let (radio, dir) = test_radio(tower.clone());
+        let id = "feedface1234";
+
+        // Jump straight to the last chunk without reading chunks 0..8 first.
+        let last_off = (part * 9) as u64;
+        let tail = radio.video_slice(id, total as u64, last_off, 1024).unwrap();
+        assert_eq!(tail.data, payload[part * 9..part * 9 + 1024]);
+
+        // Background backfill should pull chunks 0..8 and promote the file to permanent cache.
+        let kept = radio.store.video(id);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !kept.is_file() && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(kept.is_file(), "skipped holes should backfill and promote stream to permanent cache");
+        assert_eq!(std::fs::read(&kept).unwrap(), payload);
+
+        // Next read returns cached_path with zero additional network calls.
+        let asks_before = tower.asked.lock().unwrap().len();
+        let replay = radio.video_slice(id, total as u64, 0, 2048).unwrap();
+        assert_eq!(replay.data, payload[0..2048]);
+        assert_eq!(replay.cached_path.as_deref(), Some(kept.display().to_string().as_str()));
+        assert_eq!(tower.asked.lock().unwrap().len(), asks_before);
+
+        radio.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn full_download_completes_and_cleans_up_active_stream() {
+        let part = airband_core::radio::PICTURE_PART;
+        let total = part * 3 + 10_000;
+        let payload: Vec<u8> = (0..total).map(|i| ((i * 13 + 5) % 251) as u8).collect();
+        let tower = Arc::new(FakeVideoTower { bytes: payload.clone(), asked: Mutex::new(Vec::new()), fail: AtomicBool::new(false) });
+        let (radio, dir) = test_radio(tower.clone());
+        let id = "cafe01234567";
+
+        let _ = radio.video_slice(id, total as u64, 0, 16).unwrap();
+        let path = radio.video(id, total as u64, |_| {}).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), payload);
+        assert!(!airband_io::files::beside(std::path::Path::new(&path), ".stream").exists());
+
+        let asks_before = tower.asked.lock().unwrap().len();
+        let slice = radio.video_slice(id, total as u64, 512, 1024).unwrap();
+        assert_eq!(slice.data, payload[512..1536]);
+        assert_eq!(slice.cached_path.as_deref(), Some(path.as_str()));
+        assert_eq!(tower.asked.lock().unwrap().len(), asks_before);
 
         radio.stop();
         let _ = std::fs::remove_dir_all(&dir);

@@ -39,25 +39,31 @@ final class VideoStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
     private let workerQueue = DispatchQueue(label: "dev.airband.video.stream", qos: .userInitiated, attributes: .concurrent)
     private let fetch: @Sendable (UInt64, UInt32) throws -> VideoRangeChunk
     private let onCancel: @Sendable () -> Void
+    private let onCached: @MainActor (String) -> Void
     private let onError: @MainActor (String) -> Void
 
     private let lock = NSLock()
     private var invalidated = false
     private var reportedError = false
-    private var cancelledRequests = Set<ObjectIdentifier>()
-    private var activeRequests: [ObjectIdentifier: AVAssetResourceLoadingRequest] = [:]
+    private var nextToken: UInt64 = 0
+    /// Active requests keyed by object identity with a monotonic token so a freed/reused
+    /// `AVAssetResourceLoadingRequest` address can never inherit a prior request's cancellation state.
+    private var activeRequests: [ObjectIdentifier: (token: UInt64, request: AVAssetResourceLoadingRequest)] = [:]
     private var cachedContentType: String?
     private var cachedTotal: UInt64?
+    private var cachedFilePath: String?
 
     init(
         videoId: String,
         fetch: @escaping @Sendable (UInt64, UInt32) throws -> VideoRangeChunk,
         onCancel: @escaping @Sendable () -> Void = {},
+        onCached: @escaping @MainActor (String) -> Void = { _ in },
         onError: @escaping @MainActor (String) -> Void = { _ in }
     ) {
         self.delegateQueue = DispatchQueue(label: "dev.airband.video.loader.\(videoId)")
         self.fetch = fetch
         self.onCancel = onCancel
+        self.onCached = onCached
         self.onError = onError
         super.init()
     }
@@ -75,8 +81,7 @@ final class VideoStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
         let pending: [AVAssetResourceLoadingRequest]
         lock.lock()
         invalidated = true
-        pending = Array(activeRequests.values)
-        for key in activeRequests.keys { cancelledRequests.insert(key) }
+        pending = activeRequests.values.map { $0.request }
         activeRequests.removeAll()
         lock.unlock()
 
@@ -92,18 +97,39 @@ final class VideoStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
 
     // MARK: - AVAssetResourceLoaderDelegate
 
+    private struct DataRequestSpec: Sendable {
+        let requestedStart: UInt64
+        let initialCursor: UInt64
+        let requestedLength: UInt64
+        let toEnd: Bool
+    }
+
     func resourceLoader(_ resourceLoader: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource loadingRequest: AVAssetResourceLoadingRequest) -> Bool {
         let key = ObjectIdentifier(loadingRequest)
+        let token: UInt64
         lock.lock()
         if invalidated {
             lock.unlock()
             return false
         }
-        activeRequests[key] = loadingRequest
+        nextToken &+= 1
+        token = nextToken
+        activeRequests[key] = (token, loadingRequest)
         lock.unlock()
 
+        // Snapshot request metadata on delegateQueue so workerQueue never reads AVFoundation properties off-queue.
+        let wantsInfo = loadingRequest.contentInformationRequest != nil
+        let dataSpec = loadingRequest.dataRequest.map {
+            DataRequestSpec(
+                requestedStart: UInt64(max(0, $0.requestedOffset)),
+                initialCursor: UInt64(max(0, $0.currentOffset)),
+                requestedLength: UInt64(max(0, $0.requestedLength)),
+                toEnd: $0.requestsAllDataToEndOfResource
+            )
+        }
+
         workerQueue.async { [weak self] in
-            self?.serve(loadingRequest, key: key)
+            self?.serve(loadingRequest, key: key, token: token, wantsInfo: wantsInfo, dataSpec: dataSpec)
         }
         return true
     }
@@ -111,17 +137,18 @@ final class VideoStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
     func resourceLoader(_ resourceLoader: AVAssetResourceLoader, didCancel loadingRequest: AVAssetResourceLoadingRequest) {
         let key = ObjectIdentifier(loadingRequest)
         lock.lock()
-        cancelledRequests.insert(key)
-        activeRequests.removeValue(forKey: key)
+        if activeRequests[key]?.request === loadingRequest {
+            activeRequests.removeValue(forKey: key)
+        }
         lock.unlock()
     }
 
     // MARK: - Range Serving
 
-    private func isDead(_ key: ObjectIdentifier) -> Bool {
+    private func isDead(_ key: ObjectIdentifier, token: UInt64) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return invalidated || cancelledRequests.contains(key)
+        return invalidated || activeRequests[key]?.token != token
     }
 
     private func snapshotMeta() -> (type: String?, total: UInt64?) {
@@ -137,54 +164,76 @@ final class VideoStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
         lock.unlock()
     }
 
-    private func serve(_ request: AVAssetResourceLoadingRequest, key: ObjectIdentifier) {
+    private func recordCachedPath(_ path: String?) {
+        guard let path else { return }
+        lock.lock()
+        let first = cachedFilePath == nil
+        if first { cachedFilePath = path }
+        lock.unlock()
+        if first {
+            let notify = onCached
+            Task { @MainActor in notify(path) }
+        }
+    }
+
+    private func serve(
+        _ request: AVAssetResourceLoadingRequest,
+        key: ObjectIdentifier,
+        token: UInt64,
+        wantsInfo: Bool,
+        dataSpec: DataRequestSpec?
+    ) {
         defer {
             lock.lock()
-            activeRequests.removeValue(forKey: key)
-            cancelledRequests.remove(key)
+            if activeRequests[key]?.token == token {
+                activeRequests.removeValue(forKey: key)
+            }
             lock.unlock()
         }
         do {
             var headChunk: VideoRangeChunk?
-            if let info = request.contentInformationRequest {
+            if wantsInfo {
                 var (uti, total) = snapshotMeta()
                 if uti == nil || total == nil {
                     let first = try fetch(0, Self.headerChunkSize)
+                    recordCachedPath(first.cachedPath)
                     let detected = Self.contentType(forHeader: first.data)
                     saveMeta(type: detected, total: first.total)
                     uti = detected
                     total = first.total
                     headChunk = first
                 }
-                guard !isDead(key) else { return }
+                guard !isDead(key, token: token) else { return }
                 let resolvedType = uti ?? UTType.mpeg4Movie.identifier
                 let resolvedTotal = total ?? 0
                 delegateQueue.sync {
-                    guard !self.isDead(key), !request.isCancelled, !request.isFinished else { return }
+                    guard !self.isDead(key, token: token), !request.isCancelled, !request.isFinished,
+                          let info = request.contentInformationRequest else { return }
                     info.contentType = resolvedType
                     info.contentLength = Int64(resolvedTotal)
                     info.isByteRangeAccessSupported = true
                 }
             }
 
-            if let dataRequest = request.dataRequest {
-                let requestedStart = UInt64(max(0, dataRequest.requestedOffset))
-                var cursor = UInt64(max(0, dataRequest.currentOffset))
+            if let spec = dataSpec {
+                let requestedStart = spec.requestedStart
+                var cursor = spec.initialCursor
                 var total = snapshotMeta().total
 
                 // Reuse the already-fetched chunk 0 when serving an initial header/probe range starting inside it.
                 if let head = headChunk, cursor < UInt64(head.data.count) {
                     total = head.total
-                    let end = dataRequest.requestsAllDataToEndOfResource
+                    let end = spec.toEnd
                         ? head.total
-                        : min(head.total, requestedStart &+ UInt64(max(0, dataRequest.requestedLength)))
+                        : min(head.total, requestedStart &+ spec.requestedLength)
                     let avail = min(end, UInt64(head.data.count))
                     if avail > cursor {
                         let lo = head.data.startIndex + Int(cursor)
                         let hi = head.data.startIndex + Int(avail)
                         let piece = head.data.subdata(in: lo..<hi)
                         let responded = delegateQueue.sync { () -> Bool in
-                            guard !self.isDead(key), !request.isCancelled, !request.isFinished else { return false }
+                            guard !self.isDead(key, token: token), !request.isCancelled, !request.isFinished,
+                                  let dataRequest = request.dataRequest else { return false }
                             dataRequest.respond(with: piece)
                             return true
                         }
@@ -196,25 +245,26 @@ final class VideoStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
                 // If `total` wasn't learned from `contentInformationRequest`, fetch one slice at `cursor` to discover it.
                 var targetEnd: UInt64
                 if let total {
-                    targetEnd = dataRequest.requestsAllDataToEndOfResource
+                    targetEnd = spec.toEnd
                         ? total
-                        : min(total, requestedStart &+ UInt64(max(0, dataRequest.requestedLength)))
+                        : min(total, requestedStart &+ spec.requestedLength)
                 } else {
-                    targetEnd = dataRequest.requestsAllDataToEndOfResource
+                    targetEnd = spec.toEnd
                         ? UInt64.max
-                        : requestedStart &+ UInt64(max(0, dataRequest.requestedLength))
+                        : requestedStart &+ spec.requestedLength
                 }
 
                 while cursor < targetEnd {
-                    guard !isDead(key) else { return }
+                    guard !isDead(key, token: token) else { return }
                     let remaining = targetEnd - cursor
                     let want = UInt32(min(remaining, UInt64(Self.streamSliceSize)))
                     let slice = try fetch(cursor, want)
+                    recordCachedPath(slice.cachedPath)
                     saveMeta(total: slice.total)
-                    if dataRequest.requestsAllDataToEndOfResource {
+                    if spec.toEnd {
                         targetEnd = slice.total
                     } else {
-                        targetEnd = min(slice.total, requestedStart &+ UInt64(max(0, dataRequest.requestedLength)))
+                        targetEnd = min(slice.total, requestedStart &+ spec.requestedLength)
                     }
                     guard !slice.data.isEmpty else { break }
                     let piece: Data
@@ -226,7 +276,8 @@ final class VideoStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
                     }
                     guard !piece.isEmpty else { break }
                     let responded = delegateQueue.sync { () -> Bool in
-                        guard !self.isDead(key), !request.isCancelled, !request.isFinished else { return false }
+                        guard !self.isDead(key, token: token), !request.isCancelled, !request.isFinished,
+                              let dataRequest = request.dataRequest else { return false }
                         dataRequest.respond(with: piece)
                         return true
                     }
@@ -236,14 +287,14 @@ final class VideoStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
             }
 
             delegateQueue.sync {
-                guard !self.isDead(key), !request.isCancelled, !request.isFinished else { return }
+                guard !self.isDead(key, token: token), !request.isCancelled, !request.isFinished else { return }
                 request.finishLoading()
             }
         } catch {
-            guard !isDead(key) else { return }
+            guard !isDead(key, token: token) else { return }
             let message = RadioModel.words(for: error, else: "The video could not be loaded.")
             delegateQueue.sync {
-                guard !self.isDead(key), !request.isCancelled, !request.isFinished else { return }
+                guard !self.isDead(key, token: token), !request.isCancelled, !request.isFinished else { return }
                 request.finishLoading(with: error)
             }
             lock.lock()

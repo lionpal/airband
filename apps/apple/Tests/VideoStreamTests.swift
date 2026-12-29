@@ -105,4 +105,63 @@ final class VideoStreamTests: XCTestCase {
         XCTAssertGreaterThan(CMTimeGetSeconds(duration), 0.5)
         XCTAssertGreaterThan(counter.value, 0)
     }
+
+    func testStreamLoaderNotifiesCachedPathOnceWhenStreamCompletes() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("stream-cached-\(UUID().uuidString).mp4")
+        defer { try? FileManager.default.removeItem(at: file) }
+
+        let writer = try AVAssetWriter(outputURL: file, fileType: .mp4)
+        writer.shouldOptimizeForNetworkUse = true
+        let settings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: 64,
+            AVVideoHeightKey: 64,
+        ]
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: 64,
+            kCVPixelBufferHeightKey as String: 64,
+        ])
+        writer.add(input)
+        writer.startWriting()
+        writer.startSession(atSourceTime: .zero)
+        for frame in 0..<8 {
+            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+            var pixelBuffer: CVPixelBuffer?
+            CVPixelBufferCreate(nil, 64, 64, kCVPixelFormatType_32BGRA, nil, &pixelBuffer)
+            if let pixelBuffer {
+                adaptor.append(pixelBuffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 10))
+            }
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        let bytes = try Data(contentsOf: file)
+
+        let cachedHits = LockedCounter()
+        let gotCached = expectation(description: "onCached fired once")
+        let expectedPath = file.path
+        let loader = VideoStreamLoader(
+            videoId: "cached01",
+            fetch: { offset, length in
+                let total = UInt64(bytes.count)
+                guard offset < total else { return VideoRangeChunk(data: Data(), total: total, cachedPath: expectedPath) }
+                let end = min(total, offset + UInt64(length))
+                let slice = bytes.subdata(in: Int(offset)..<Int(end))
+                return VideoRangeChunk(data: slice, total: total, cachedPath: expectedPath)
+            },
+            onCached: { path in
+                XCTAssertEqual(path, expectedPath)
+                cachedHits.increment()
+                if cachedHits.value == 1 { gotCached.fulfill() }
+            }
+        )
+        defer { loader.invalidate() }
+        let asset = loader.makeAsset(videoId: "cached01")
+        let playable = try await asset.load(.isPlayable)
+        XCTAssertTrue(playable)
+        await fulfillment(of: [gotCached], timeout: 2.0)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(cachedHits.value, 1)
+    }
 }

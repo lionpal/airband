@@ -848,7 +848,12 @@ extension RadioModel {
 
     /// Build a streaming `VideoStreamLoader` backed by `Desk::video_slice` so `AVPlayer` starts playing
     /// fast-start videos after the first few 120 KiB chunks while caching the file to disk as it plays.
-    func makeVideoStream(_ m: ChatMessage, _ video: ChatVideo, onError: @escaping @MainActor (String) -> Void) -> VideoStreamLoader {
+    func makeVideoStream(
+        _ m: ChatMessage,
+        _ video: ChatVideo,
+        onCached: @escaping @MainActor (String) -> Void = { _ in },
+        onError: @escaping @MainActor (String) -> Void
+    ) -> VideoStreamLoader {
         let (core, messageId): (Desk, String) = (desk, m.id)
         return VideoStreamLoader(
             videoId: video.id,
@@ -859,6 +864,7 @@ extension RadioModel {
             onCancel: {
                 core.cancelVideoStream(videoId: video.id)
             },
+            onCached: onCached,
             onError: onError
         )
     }
