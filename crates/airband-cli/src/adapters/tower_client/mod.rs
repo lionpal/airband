@@ -159,4 +159,34 @@ mod tests {
         assert_eq!(airband_io::files::entries(&dir).unwrap().len(), 1);
         airband_io::files::remove_folder(&dir).ok();
     }
+
+    #[test]
+    fn ephemeral_progress_events_are_never_spooled_or_drained() {
+        use airband_core::agent::Event;
+        let dir = std::env::temp_dir().join(format!("airband-spool-{}", config::random_hex(4)));
+        let mk = |event| AgentEvent::new(crate::adapters::agent_with("a", "test"), event);
+        assert_eq!(spool(&dir, &mk(Event::Working)), Posted::Lost);
+        assert_eq!(spool(&dir, &mk(Event::Activity { text: "Reading".into(), commentary: true })), Posted::Lost);
+        assert_eq!(spool(&dir, &mk(Event::Subagent { what: "helper".into(), done: false })), Posted::Lost);
+        assert_eq!(spool(&dir, &mk(Event::Helpers { running: 1 })), Posted::Lost);
+        assert!(airband_io::files::entries(&dir).unwrap_or_default().is_empty());
+
+        // An older binary may still have written a progress event to the spool; drain discards it without taking it
+        // and recovers timestamps from the file name for kept events that lacked `at`.
+        std::fs::create_dir_all(&dir).unwrap();
+        let old_activity = mk(Event::Activity { text: "stale".into(), commentary: true });
+        std::fs::write(dir.join("1760000000000000000-aaaa.json"), serde_json::to_vec(&old_activity).unwrap()).unwrap();
+        let mut old_said = mk(Event::Said { text: "Done.".into(), kind: None, turn: None });
+        old_said.at = None;
+        std::fs::write(dir.join("1760000001000000000-bbbb.json"), serde_json::to_vec(&old_said).unwrap()).unwrap();
+
+        let took = std::sync::Mutex::new(Vec::new());
+        drain(&dir, |ev| {
+            took.lock().unwrap().push((matches!(ev.event, Event::Said { .. }), ev.at));
+            Ok(())
+        });
+        assert_eq!(*took.lock().unwrap(), [(true, Some(1_760_000_001_000))]);
+        assert!(airband_io::files::entries(&dir).unwrap().is_empty());
+        airband_io::files::remove_folder(&dir).ok();
+    }
 }

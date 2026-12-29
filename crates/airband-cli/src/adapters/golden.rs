@@ -119,10 +119,11 @@ fn strings(v: &mut Value, change: &impl Fn(&str) -> String) {
     }
 }
 
-/// An event as it is held to: everything but its id, which is new every time.
+/// An event as it is held to: everything but its id and timestamp, which are new every time.
 pub(crate) fn event(e: &AgentEvent) -> Value {
     let mut v = serde_json::to_value(e).unwrap();
     v.as_object_mut().unwrap().remove("id");
+    v.as_object_mut().unwrap().remove("at");
     v
 }
 

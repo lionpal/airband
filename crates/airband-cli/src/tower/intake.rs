@@ -336,6 +336,15 @@ fn on_event_with_fragment(app: &Arc<App>, mut ev: AgentEvent, fragment: Option<S
     if inner.check_in(&ev.agent).is_none() {
         return Err(Refused::Unplaced);
     }
+    // A progress event created before the latest turn ended arrived late (for example after an HTTP timeout or
+    // spool replay) and must never flip an idle session back to working or append stale commentary.
+    let progress = matches!(ev.event, Event::Working | Event::Activity { .. } | Event::Subagent { .. } | Event::Helpers { .. });
+    if progress
+        && let Some(at) = ev.at
+        && inner.find(&id).is_some_and(|s| s.turn_ended_at > 0 && at < s.turn_ended_at)
+    {
+        return Ok(());
+    }
     // the log names an agent by its id, never by its callsign, which carries its team's name
     let logged = short_id(&id).to_string();
     if back == held::Report::TookBack {
@@ -410,6 +419,7 @@ fn on_event_with_fragment(app: &Arc<App>, mut ev: AgentEvent, fragment: Option<S
             s.waiting = s.agent.deliver != Some(Deliver::Held);
             s.scheduled = None;
             s.turn_ends += 1;
+            s.turn_ended_at = s.turn_ended_at.max(ev.at.unwrap_or_else(now_ms));
             s.interrupting = false;
             s.doing = None;
             let update = s.commentary.take();
@@ -484,6 +494,7 @@ fn on_event_with_fragment(app: &Arc<App>, mut ev: AgentEvent, fragment: Option<S
             s.waiting = s.agent.deliver != Some(Deliver::Held);
             s.scheduled = None;
             s.turn_ends += 1;
+            s.turn_ended_at = s.turn_ended_at.max(ev.at.unwrap_or_else(now_ms));
             s.interrupting = false;
             s.doing = None;
             s.commentary = None;
@@ -812,5 +823,41 @@ mod taken_tests {
         crate::tower::logged::take();
         super::take(&app, ev("e5", serde_json::json!({ "type": "tasks", "change": { "op": "added", "task": { "id": "3", "title": "rename the payroll export", "status": "active" } } }))).unwrap();
         assert!(crate::tower::logged::take().iter().all(|l| !l.contains("payroll")));
+    }
+
+    #[tokio::test]
+    async fn stale_working_or_activity_from_before_turn_end_never_re_marks_session_working() {
+        use super::*;
+        let app = crate::tower::http::tests::app("stale-progress");
+        let agent = Agent { cwd: Some("/x/shop".into()), ..crate::adapters::agent_with("a", "test") };
+        let at = |ms: u64, event: Event| AgentEvent { at: Some(ms), ..AgentEvent::new(agent.clone(), event) };
+
+        on_event(&app, at(1_000, Event::Working)).unwrap();
+        on_event(&app, at(2_000, Event::Said { text: "All done.".into(), kind: None, turn: None })).unwrap();
+        assert!(app.read().find("a").unwrap().waiting);
+        assert_eq!(app.read().log.len(), 1);
+
+        // Late-arriving commentary or Working from before the turn ended must be ignored.
+        on_event(&app, at(1_500, Event::Activity { text: "Mid-turn note".into(), commentary: true })).unwrap();
+        on_event(&app, at(1_200, Event::Working)).unwrap();
+        on_event(&app, at(1_400, Event::Subagent { what: "helper".into(), done: false })).unwrap();
+        on_event(&app, at(1_600, Event::Helpers { running: 2 })).unwrap();
+        {
+            let inner = app.read();
+            let s = inner.find("a").unwrap();
+            assert!(s.waiting, "stale progress must not flip waiting back to false");
+            assert!(s.doing.is_none());
+            assert_eq!(s.subagents, 0);
+            assert_eq!(s.helpers, 0);
+            assert_eq!(inner.log.len(), 1, "stale commentary must not appear after final answer");
+        }
+
+        // A genuinely new turn at or after turn_ended_at still marks the session working.
+        on_event(&app, at(2_000, Event::Working)).unwrap();
+        assert!(!app.read().find("a").unwrap().waiting);
+        on_event(&app, at(2_500, Event::Stopped { why: None, ended: Some(airband_core::agent::TurnEnded::Interrupted), failure: None, resets: None })).unwrap();
+        assert!(app.read().find("a").unwrap().waiting);
+        on_event(&app, at(2_100, Event::Activity { text: "Old step".into(), commentary: false })).unwrap();
+        assert!(app.read().find("a").unwrap().waiting);
     }
 }

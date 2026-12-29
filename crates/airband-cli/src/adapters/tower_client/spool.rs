@@ -21,8 +21,21 @@ pub(crate) fn post(event: &AgentEvent) -> Posted {
     match send(event) {
         Sent::Taken => Posted::Taken,
         Sent::Refused(why) => Posted::Refused(why),
-        Sent::NoAnswer => spool(&config::dir().join("spool"), event),
+        Sent::NoAnswer if worth_spooling(&event.event) => spool(&config::dir().join("spool"), event),
+        Sent::NoAnswer => Posted::Lost,
     }
+}
+
+/// Progress events are only useful live: replaying one later from the spool can arrive after the turn's final
+/// answer and mark an idle session busy again.
+pub(super) fn worth_spooling(event: &airband_core::agent::Event) -> bool {
+    !matches!(
+        event,
+        airband_core::agent::Event::Working
+            | airband_core::agent::Event::Activity { .. }
+            | airband_core::agent::Event::Subagent { .. }
+            | airband_core::agent::Event::Helpers { .. }
+    )
 }
 
 /// What came of handing an event to the tower.
@@ -35,13 +48,16 @@ pub(super) enum Sent {
 /// The most events kept for the tower at once.
 const KEPT_MOST: usize = 500;
 /// How long the tower has to take an event before it is kept for later.
-const TAKEN_WITHIN: Duration = Duration::from_millis(1500);
+const TAKEN_WITHIN: Duration = Duration::from_millis(5000);
 /// A kept event older than this is thrown away: no longer news to act on.
 const NEWS_FOR: Duration = Duration::from_secs(600);
 
 /// Keep an event the tower did not take in `dir`, under a name that sorts by when it was made. A full folder
-/// ([`KEPT_MOST`] waiting) or one that cannot be written keeps nothing.
+/// ([`KEPT_MOST`] waiting), a progress-only event, or a folder that cannot be written keeps nothing.
 pub(super) fn spool(dir: &std::path::Path, event: &AgentEvent) -> Posted {
+    if !worth_spooling(&event.event) {
+        return Posted::Lost;
+    }
     let Ok(()) = airband_io::files::make_folder(dir) else { return Posted::Lost };
     let Ok(waiting) = airband_io::files::entries(dir).map(|d| d.iter().filter(|p| spooled(p)).count()) else { return Posted::Lost };
     if waiting >= KEPT_MOST {
@@ -113,12 +129,25 @@ pub(super) fn sweep(dir: &std::path::Path) -> usize {
     left.filter(|path| airband_io::files::remove(path).is_ok()).count()
 }
 
+/// The timestamp in milliseconds embedded in a spooled file name (`<nanos>-<hex>.json`), when present.
+fn spooled_at_ms(path: &std::path::Path) -> Option<u64> {
+    let name = path.file_name()?.to_str()?;
+    let (nanos, _) = name.split_once('-')?;
+    let ms = nanos.parse::<u128>().ok()? / 1_000_000;
+    u64::try_from(ms).ok().filter(|&ms| ms > 0)
+}
+
 pub(super) fn drain(dir: &std::path::Path, take: impl Fn(AgentEvent) -> Result<(), Untaken>) {
     let Ok(mut kept) = airband_io::files::entries(dir).map(|d| d.into_iter().filter(|p| spooled(p)).collect::<Vec<_>>()) else { return };
     kept.sort();
     for path in kept {
         let old = airband_io::files::age(&path).is_some_and(|age| age > NEWS_FOR);
-        if let Some(event) = airband_io::files::read_bytes(&path).ok().flatten().and_then(|b| serde_json::from_slice::<AgentEvent>(&b).ok()).filter(|_| !old) {
+        if let Some(mut event) = airband_io::files::read_bytes(&path).ok().flatten().and_then(|b| serde_json::from_slice::<AgentEvent>(&b).ok()).filter(|_| !old)
+            && worth_spooling(&event.event)
+        {
+            if event.at.is_none() {
+                event.at = spooled_at_ms(&path);
+            }
             match take(event) {
                 Ok(()) => {}
                 Err(Untaken::Refused(why)) => eprintln!("airband: a kept report was refused: {why}"),

@@ -38,12 +38,23 @@ pub struct AgentEvent {
     /// own server) is heard through its hooks once they have reported, and this is how the tower knows they have.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<Via>,
+    /// When the event was made, in milliseconds since 1970. Lets the tower ignore stale progress events that
+    /// arrive out of order after a turn has already ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<u64>,
 }
 
 impl AgentEvent {
     /// A new event of this agent's, with a fresh id.
     pub fn new(agent: Agent, event: Event) -> Self {
-        AgentEvent { schema: crate::schema::Schema::newest(), id: crate::encode::random_hex(12), agent, event, via: None }
+        AgentEvent {
+            schema: crate::schema::Schema::newest(),
+            id: crate::encode::random_hex(12),
+            agent,
+            event,
+            via: None,
+            at: Some(crate::clock::now_ms()),
+        }
     }
     /// Reported this way.
     pub fn via(mut self, via: Via) -> Self {
