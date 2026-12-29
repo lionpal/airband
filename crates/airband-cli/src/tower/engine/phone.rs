@@ -138,12 +138,12 @@ pub(in crate::tower) async fn rename(app: &Arc<App>, old_name: &str, typed: &str
     tick(app).await;
     let all = app.engine.with(|k| k.listed.clone());
     let listed = all.iter().find(|a| a.name.eq_ignore_ascii_case(old_name.trim())).cloned()
-        .ok_or_else(|| format!("There's no agent called {}.", old_name.trim()))?;
+        .ok_or_else(|| format!("No agent charter named {} was found in memory (it may have been removed or replaced by another charter on this session).", old_name.trim()))?;
     if listed.name == new_name {
         return Ok(new_name);
     }
-    if all.iter().any(|a| a.path != listed.path && a.name.eq_ignore_ascii_case(&new_name)) {
-        return Err(format!("You already have an agent called {new_name}."));
+    if let Some(conflict) = all.iter().find(|a| a.path != listed.path && a.name.eq_ignore_ascii_case(&new_name)) {
+        return Err(format!("Another agent charter ({}) is already called {new_name}. Merge or remove it first.", conflict.path));
     }
     let dir = app.engine.dir();
     let file = dir.join(&listed.path);

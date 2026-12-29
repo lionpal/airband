@@ -27,12 +27,16 @@ pub(in crate::tower) async fn attach(app: &Arc<App>, agent: &str, path: &str, bo
     let name = head.name.trim().to_string();
     let lead = lead(head);
     // Several independently approved root schedules may deliberately share one terminal. The
-    // scheduled turn picks its current definition; merely listing those roots must not rotate it.
+    // scheduled turn picks its current definition; merely listing those roots must not rotate it,
+    // UNLESS the previously attached charter file was removed from memory.
     if !dispatching && lead.is_none() {
         let inner = app.read();
+        let still_exists = attached
+            .get(agent)
+            .is_some_and(|(current, _)| current != path && app.engine.dir().join(current).exists());
         if inner.defined_as.get(agent).is_some_and(|current| current != &name)
             && !inner.reporting.contains_key(agent)
-            && attached.get(agent).is_some_and(|(current, _)| current != path)
+            && still_exists
         {
             return Ok(());
         }
