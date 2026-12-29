@@ -405,18 +405,22 @@ fn computers(head: &AgentHead, author: &str) -> Vec<String> {
 /// Team/folder display name derived from an agent's configured `folder` (resolved through this computer's team
 /// names when possible, else the folder's final path segment so cross-OS paths like `/Users/.../ff` or
 /// `C:\Users\...\arcady` still group under `ff` / `arcady`).
-fn team_for_folder(app: &App, folder: Option<&str>) -> Option<String> {
+pub(super) fn team_for_folder(app: &App, folder: Option<&str>) -> Option<String> {
     let raw = folder.map(str::trim).filter(|f| !f.is_empty())?;
-    let inner = app.read();
-    if let Some(id) = inner.team_called(raw)
-        && let Some(name) = inner.team_name(&id)
+    // the state is let go before `folder_of`, which reads it too: held twice by one thread, it stops the tower
     {
-        return Some(name.to_string());
+        let inner = app.read();
+        if let Some(id) = inner.team_called(raw)
+            && let Some(name) = inner.team_name(&id)
+        {
+            return Some(name.to_string());
+        }
     }
-    if let Ok(resolved) = folder_of(app, Some(raw))
-        && let Some(name) = inner.folder_called(&resolved).0
-    {
-        return Some(name);
+    if let Ok(resolved) = folder_of(app, Some(raw)) {
+        let called = app.read().folder_called(&resolved).0;
+        if called.is_some() {
+            return called;
+        }
     }
     raw.trim_end_matches(['/', '\\'])
         .rsplit(['/', '\\'])

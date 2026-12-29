@@ -1432,3 +1432,18 @@ async fn another_definition_does_not_take_a_workers_live_session() {
     assert_eq!(app.read().defined_as["w1"], "worker");
     assert_eq!(app.read().reporting["w1"].lead, "lead");
 }
+
+/// An agent's folder that is no team and no folder here (a name only another computer knows, or a path of
+/// another system) is looked up without the state being held twice, which stopped the whole tower.
+#[test]
+fn an_agents_folder_unknown_here_never_stops_the_tower() {
+    let (app, _) = tower("unknown-folder", serde_json::json!({}));
+    let elsewhere = if cfg!(windows) { "/Users/someone/work/shop" } else { r"C:\Users\someone\work\shop" };
+    let (done, answered) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let named = ["shop", elsewhere].map(|folder| agents::team_for_folder(&app, Some(folder)));
+        let _ = done.send(named);
+    });
+    let named = answered.recv_timeout(std::time::Duration::from_secs(20)).expect("the state was held twice");
+    assert_eq!(named, [Some("shop".to_string()), Some("shop".to_string())]);
+}
