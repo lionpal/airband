@@ -13,9 +13,12 @@ use rusqlite::{OptionalExtension, params};
 /// backup, so it never carries one.
 pub(in crate::tower) const SECRET: &str = "it holds what looks like a secret (a key, token or password): memory never carries one. Keep only where to find it (a keychain item, a vault entry, an environment variable's name)";
 
-/// How deep the folder is looked into, and how many files at most: memory is notes, not a disk.
+/// How deep the folder is looked into, and how many non-reserved files at most: memory is notes, not a disk.
+/// Agent definitions (`agents/`), pictures (`avatars/`), and team org rules (`org/`) are always scanned first
+/// and never count against this cap.
 const DEEPEST: usize = 8;
-const MOST_FILES: usize = 5000;
+const MOST_FILES: usize = 20_000;
+const RESERVED_DIRS: &[&str] = &["agents", "avatars", "org"];
 
 /// The memory folder on this computer.
 pub(in crate::tower) fn dir() -> PathBuf {
@@ -101,24 +104,68 @@ fn put(store: &Store, doc: &Doc) {
 }
 
 /// The files in the folder, by their path in memory: markdown and text, not hidden, not too deep or many.
-fn files(dir: &Path) -> Vec<(String, PathBuf)> {
+/// `agents/` and `avatars/` are always collected first and never dropped by `limit` so named agents and their
+/// pictures cannot be starved or falsely marked deleted when agent note folders grow large.
+fn files_within(dir: &Path, limit: usize) -> Vec<(String, PathBuf)> {
+    use std::collections::VecDeque;
     let mut found = Vec::new();
-    let mut folders = vec![(dir.to_path_buf(), String::new(), 0)];
-    while let Some((folder, prefix, depth)) = folders.pop() {
-        let Ok(entries) = airband_io::files::entries(&folder) else { continue };
+    let collect_subtree = |root: PathBuf, prefix: String, start_depth: usize, cap: Option<usize>, out: &mut Vec<(String, PathBuf)>| {
+        let mut folders = VecDeque::from([(root, prefix, start_depth)]);
+        let mut added = 0usize;
+        while let Some((folder, prefix, depth)) = folders.pop_front() {
+            let Ok(mut entries) = airband_io::files::entries(&folder) else { continue };
+            entries.sort();
+            for entry in entries {
+                let Some(name) = entry.file_name().and_then(|n| n.to_str()).map(str::to_string) else { continue };
+                if name.starts_with('.') {
+                    continue;
+                }
+                let path = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
+                let Ok(meta) = airband_io::files::link_metadata(&entry) else { continue };
+                if meta.is_dir() {
+                    if depth < DEEPEST {
+                        folders.push_back((entry, path, depth + 1));
+                    }
+                } else if meta.is_file() && path_reads(&path) {
+                    if cap.is_some_and(|max| added >= max) {
+                        continue;
+                    }
+                    out.push((path, entry));
+                    added += 1;
+                }
+            }
+        }
+    };
+
+    for reserved in RESERVED_DIRS {
+        let sub = dir.join(reserved);
+        if airband_io::files::link_metadata(&sub).is_ok_and(|m| m.is_dir()) {
+            collect_subtree(sub, (*reserved).to_string(), 1, None, &mut found);
+        }
+    }
+
+    let mut folders = VecDeque::from([(dir.to_path_buf(), String::new(), 0usize)]);
+    let mut non_reserved = 0usize;
+    while let Some((folder, prefix, depth)) = folders.pop_front() {
+        let Ok(mut entries) = airband_io::files::entries(&folder) else { continue };
+        entries.sort();
         for entry in entries {
             let Some(name) = entry.file_name().and_then(|n| n.to_str()).map(str::to_string) else { continue };
             if name.starts_with('.') {
+                continue;
+            }
+            if depth == 0 && RESERVED_DIRS.contains(&name.as_str()) {
                 continue;
             }
             let path = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
             let Ok(meta) = airband_io::files::link_metadata(&entry) else { continue };
             if meta.is_dir() {
                 if depth < DEEPEST {
-                    folders.push((entry, path, depth + 1));
+                    folders.push_back((entry, path, depth + 1));
                 }
-            } else if meta.is_file() && path_reads(&path) && found.len() < MOST_FILES {
+            } else if meta.is_file() && path_reads(&path) && non_reserved < limit {
                 found.push((path, entry));
+                non_reserved += 1;
             }
         }
     }
@@ -126,8 +173,12 @@ fn files(dir: &Path) -> Vec<(String, PathBuf)> {
 }
 
 /// Look at the folder: each file new or changed since its kept version is a version written here, now; each kept
-/// file no longer there is removed. What changed, by path.
+/// file no longer on disk is removed. What changed, by path.
 pub(in crate::tower) fn scan(store: &Store, dir: &Path, me: &str) -> (Vec<String>, Vec<Skipped>) {
+    scan_within(store, dir, me, MOST_FILES)
+}
+
+fn scan_within(store: &Store, dir: &Path, me: &str, limit: usize) -> (Vec<String>, Vec<Skipped>) {
     if let Err(e) = airband_io::files::make_folder(dir) {
         log(format!("memory: its folder could not be made ({e})"));
         return (Vec::new(), Vec::new());
@@ -143,7 +194,7 @@ pub(in crate::tower) fn scan(store: &Store, dir: &Path, me: &str) -> (Vec<String
     let mut skipped = Vec::new();
     // what each folder at the top holds so far, in bytes: in the order of their paths, so every look counts alike
     let mut used: HashMap<String, usize> = HashMap::new();
-    let mut found = files(dir);
+    let mut found = files_within(dir, limit);
     found.sort();
     for (path, file) in found {
         // one not copied is never taken as removed: it stays wherever it is
@@ -193,7 +244,8 @@ pub(in crate::tower) fn scan(store: &Store, dir: &Path, me: &str) -> (Vec<String
         }
     }
     for (path, (_, gone)) in &kept {
-        if !gone && !seen.contains(path) {
+        // Never mark a file gone while it still exists on disk (for example, if a large memory folder hit the cap).
+        if !gone && !seen.contains(path) && !on_disk(dir, path).exists() {
             put(store, &Doc { path: path.clone(), body: String::new(), bytes: None, at: now, by: me.to_string(), gone: true });
             changed.push(path.clone());
         }
@@ -234,9 +286,18 @@ pub(in crate::tower) fn take(store: &Store, dir: &Path, doc: Doc) -> bool {
     true
 }
 
+/// Byte caps for one sync batch of memory docs so a single call stays under `airband_core::relay::MAX_MESSAGE`
+/// (256 KiB) and a single large binary file in an agent's notes folder can never wedge sync for charters and removals.
+const SYNC_DOC_BYTES: usize = 120 * 1024;
+const SYNC_DOC_SINGLE: usize = 140 * 1024;
+
 /// The versions in this computer's log after `n`, oldest first, leaving out those written by the computer being
 /// told (it has them, or newer); how far into the log they reach; and whether there are more.
 pub(in crate::tower) fn since(store: &Store, n: u64, not_by: &str, most: usize) -> (Vec<Numbered<Doc>>, u64, bool) {
+    since_budget(store, n, not_by, most, SYNC_DOC_BYTES, Some(SYNC_DOC_SINGLE))
+}
+
+fn since_budget(store: &Store, n: u64, not_by: &str, most: usize, max_bytes: usize, max_single: Option<usize>) -> (Vec<Numbered<Doc>>, u64, bool) {
     let db = store.conn();
     let Ok(mut q) = db.prepare("select n, path, body, at, by, gone, coalesce(binary, 0) from memory where n > ?1 order by n limit ?2") else { return (Vec::new(), n, false) };
     let rows: Vec<Numbered<Doc>> = q
@@ -245,10 +306,31 @@ pub(in crate::tower) fn since(store: &Store, n: u64, not_by: &str, most: usize) 
         })
         .map(|rows| rows.flatten().collect())
         .unwrap_or_default();
-    let more = rows.len() > most;
-    let rows: Vec<Numbered<Doc>> = rows.into_iter().take(most).collect();
-    let upto = rows.last().map_or(n, |r| r.n);
-    (rows.into_iter().filter(|r| r.item.by != not_by).collect(), upto, more)
+    let mut more = rows.len() > most;
+    let mut out = Vec::new();
+    let mut upto = n;
+    let mut used = 0usize;
+    for row in rows.into_iter().take(most) {
+        if row.item.by == not_by {
+            upto = row.n;
+            continue;
+        }
+        let est = kept_text(&row.item).len() + row.item.path.len() + 128;
+        if max_single.is_some_and(|cap| est > cap) {
+            // Skip oversized single docs (e.g., large binary artifacts in agent note folders) so they never
+            // exceed the relay payload limit and stall sync for charters, org rules, and deletions behind them.
+            upto = row.n;
+            continue;
+        }
+        if !out.is_empty() && used + est > max_bytes {
+            more = true;
+            break;
+        }
+        used += est;
+        upto = row.n;
+        out.push(row);
+    }
+    (out, upto, more)
 }
 
 /// The words searched for, as full-text search reads them: each word quoted, any of them.
@@ -285,4 +367,71 @@ pub(in crate::tower) fn search(store: &Store, query: &str, most: usize) -> Vec<F
                 .collect()
         })
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agents_and_avatars_are_never_starved_or_tombstoned_past_file_cap() {
+        let tmp = std::env::temp_dir().join(format!("airband-mem-cap-{}", config::random_hex(6)));
+        let mem = tmp.join("memory");
+        std::fs::create_dir_all(mem.join("agents")).unwrap();
+        std::fs::create_dir_all(mem.join("avatars")).unwrap();
+        std::fs::create_dir_all(mem.join("notes")).unwrap();
+        std::fs::write(mem.join("agents/lead.md"), "+++\nname = \"lead\"\n+++\n").unwrap();
+        std::fs::write(mem.join("avatars/lead.png"), [0x89, b'P', b'N', b'G']).unwrap();
+        for i in 0..8 {
+            std::fs::write(mem.join(format!("notes/n{i}.md")), format!("note {i}")).unwrap();
+        }
+        let store = Store::open(&tmp.join("airband.db")).unwrap();
+
+        // First scan with generous limit indexes all 10 files.
+        let (changed, _) = scan_within(&store, &mem, "pc", 100);
+        assert_eq!(changed.len(), 10);
+
+        // Now scan with a tiny cap (limit = 2 non-reserved files) plus a newly added agent charter.
+        std::fs::write(mem.join("agents/second.md"), "+++\nname = \"second\"\n+++\n").unwrap();
+        let (changed, _) = scan_within(&store, &mem, "pc", 2);
+        assert!(changed.contains(&"agents/second.md".to_string()), "new agent must still be scanned past cap");
+        assert!(!get(&store, "agents/lead.md").unwrap().gone, "existing agent must never be marked gone");
+        assert!(!get(&store, "avatars/lead.png").unwrap().gone, "existing avatar must never be marked gone");
+        // Files beyond the cap that still exist on disk must NOT be marked gone.
+        for i in 0..8 {
+            assert!(!get(&store, &format!("notes/n{i}.md")).unwrap().gone, "existing note n{i} must not be tombstoned");
+        }
+
+        // Removing a file on disk still marks it gone cleanly.
+        std::fs::remove_file(mem.join("notes/n7.md")).unwrap();
+        let (changed, _) = scan_within(&store, &mem, "pc", 2);
+        assert!(changed.contains(&"notes/n7.md".to_string()));
+        assert!(get(&store, "notes/n7.md").unwrap().gone);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn since_bounds_batch_size_and_skips_oversized_single_doc_without_stalling() {
+        let tmp = std::env::temp_dir().join(format!("airband-mem-sync-{}", config::random_hex(6)));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let store = Store::open(&tmp.join("airband.db")).unwrap();
+
+        put(&store, &Doc { path: "notes/a.md".into(), body: "a".repeat(800), bytes: None, at: 1, by: "pc".into(), gone: false });
+        put(&store, &Doc { path: "notes/huge.png".into(), body: String::new(), bytes: Some("B".repeat(5_000)), at: 2, by: "pc".into(), gone: false });
+        put(&store, &Doc { path: "agents/lead.md".into(), body: "lead".into(), bytes: None, at: 3, by: "pc".into(), gone: false });
+        put(&store, &Doc { path: "agents/old.md".into(), body: String::new(), bytes: None, at: 4, by: "pc".into(), gone: true });
+
+        let (batch1, upto1, more1) = since_budget(&store, 0, "mac", 200, 1_000, Some(2_000));
+        assert_eq!(batch1.iter().map(|d| d.item.path.as_str()).collect::<Vec<_>>(), vec!["notes/a.md"]);
+        assert!(more1);
+
+        // Next batch skips notes/huge.png (> 2_000) and delivers agents/lead.md and agents/old.md cleanly.
+        let (batch2, upto2, more2) = since_budget(&store, upto1, "mac", 200, 1_000, Some(2_000));
+        assert_eq!(batch2.iter().map(|d| d.item.path.as_str()).collect::<Vec<_>>(), vec!["agents/lead.md", "agents/old.md"]);
+        assert!(upto2 > upto1);
+        assert!(!more2);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

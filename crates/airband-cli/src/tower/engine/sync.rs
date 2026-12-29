@@ -16,7 +16,7 @@ pub(in crate::tower) const EVERY: Duration = Duration::from_secs(60);
 /// How many of each are sent in one call.
 const BATCH: usize = 200;
 /// How many calls one telling may take, to catch a computer up that was away.
-const ROUNDS: usize = 10;
+const ROUNDS: usize = 30;
 
 /// How far this computer has taken another's logs (`taken`), and how far that one has taken this one's (`told`).
 #[derive(Debug, Clone, Copy, Default)]

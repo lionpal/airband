@@ -19,6 +19,9 @@ pub(in crate::tower) fn insert(store: &Store, e: &Event) -> bool {
     store.conn().execute("insert or ignore into bus (id, topic, text, src, at, author) values (?1, ?2, ?3, ?4, ?5, ?6)", params![e.id, e.topic, e.text, e.from, e.at as i64, e.author.as_ref().map(serde_json::to_string).transpose().expect("family is serializable")]).is_ok_and(|n| n > 0)
 }
 
+/// Byte cap for one sync batch of events so events + docs always stay well under `airband_core::relay::MAX_MESSAGE`.
+const SYNC_EVENT_BYTES: usize = 48 * 1024;
+
 /// The events in this computer's log after `n`, oldest first, leaving out those the computer being told
 /// published (it has them); how far into the log they reach; and whether there are more.
 pub(in crate::tower) fn since(store: &Store, n: u64, not_from: &str, most: usize) -> (Vec<Numbered<Event>>, u64, bool) {
@@ -28,10 +31,25 @@ pub(in crate::tower) fn since(store: &Store, n: u64, not_from: &str, most: usize
         .query_map(params![n as i64, (most + 1) as i64], |r| Ok(Numbered { n: r.get::<_, i64>(0)? as u64, item: event_of(r)? }))
         .map(|rows| rows.flatten().collect())
         .unwrap_or_default();
-    let more = rows.len() > most;
-    let rows: Vec<Numbered<Event>> = rows.into_iter().take(most).collect();
-    let upto = rows.last().map_or(n, |r| r.n);
-    (rows.into_iter().filter(|r| station_of(&r.item.from) != not_from && !local_failure(&r.item)).collect(), upto, more)
+    let mut more = rows.len() > most;
+    let mut out = Vec::new();
+    let mut upto = n;
+    let mut used = 0usize;
+    for row in rows.into_iter().take(most) {
+        if station_of(&row.item.from) == not_from || local_failure(&row.item) {
+            upto = row.n;
+            continue;
+        }
+        let est = row.item.text.len() + row.item.topic.len() + row.item.from.len() + 128;
+        if !out.is_empty() && used + est > SYNC_EVENT_BYTES {
+            more = true;
+            break;
+        }
+        used += est;
+        upto = row.n;
+        out.push(row);
+    }
+    (out, upto, more)
 }
 
 /// The failure belongs in local history. Its agent's lead gets a separate
