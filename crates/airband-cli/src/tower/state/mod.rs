@@ -90,6 +90,12 @@ pub(super) struct Inner {
     /// The agents he hid, each as it was when he did: not followed at all until he follows it again, and still
     /// listed once it has ended.
     pub(super) hidden: Vec<sessions::Archived>,
+    /// Session ids and immutable charter ids (`charter:<id>`) he hid, remembered even after an ended snapshot
+    /// leaves the Hidden drawer, so returning sessions or restarted named agents stay hidden until he shows them.
+    pub(super) hidden_ids: BTreeMap<String, u64>,
+    /// Session ids and immutable charter ids (`charter:<id>`) he archived, remembered even after an ended
+    /// snapshot leaves the Archived drawer, so returning sessions stay archived until he unarchives them.
+    pub(super) archived_ids: BTreeMap<String, u64>,
     /// The agents in memory that report to another (`reports_to`), by the id of the agent on the radio each runs
     /// in: what each would tell him goes to the one it reports to, and its lines wake nobody
     /// (`engine::reporting`). Set by the engine as it reads memory.

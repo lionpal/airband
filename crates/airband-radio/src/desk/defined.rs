@@ -1047,4 +1047,32 @@ mod tests {
         assert_eq!(member.defined_id.as_deref(), Some(cid.as_str()));
         assert_eq!(member.avatar.as_deref(), Some("ab12cd34ef567890"));
     }
+
+    #[test]
+    fn hidden_or_archived_named_agents_do_not_reappear_in_dormant_even_without_agent_link() {
+        let host: Arc<dyn DeskHost> = Arc::new(SilentDeskHost);
+        let desk = Desk::open(String::new(), host);
+        let hidden_cid = airband_core::engine::path_charter_id("agents/quiet-lead.md");
+        let archived_cid = airband_core::engine::path_charter_id("agents/old-lead.md");
+        let mut quiet = listed("quiet lead", Engine::Here, None);
+        quiet.id = Some(hidden_cid.clone());
+        quiet.agent = None; // tower strips `agent` from hidden named agents
+        let mut old = listed("old lead", Engine::Here, None);
+        old.id = Some(archived_cid.clone());
+        old.agent = None;
+        let visible_dormant = listed("fresh lead", Engine::Here, None);
+        let merged = joined(vec![("pc".into(), quiet), ("pc".into(), old), ("pc".into(), visible_dormant)]);
+        {
+            let mut state = desk.shared.state.lock().unwrap();
+            apply_defined(&mut state, merged);
+            let mut comp = crate::desk::tests::station("pc", 1, &[("sess-h", "ql"), ("sess-a", "ol")], Vec::new());
+            comp.agents[0].hidden = true;
+            comp.agents[0].defined_id = Some(hidden_cid);
+            comp.agents[1].archived = true;
+            comp.agents[1].defined_id = Some(archived_cid);
+            state.computers.push(comp);
+        }
+        let dormant_names: Vec<String> = desk.view().dormant.into_iter().map(|d| d.name).collect();
+        assert_eq!(dormant_names, vec!["fresh lead".to_string()]);
+    }
 }

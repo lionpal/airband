@@ -256,6 +256,8 @@ impl Inner {
             }
             self.archived.retain(|a| a.id != *id || a.harness != harness);
             self.hidden.retain(|a| a.id != *id || a.harness != harness);
+            self.archived_ids.remove(id);
+            self.hidden_ids.remove(id);
             removed.insert(id);
         }
         // Once a helper leaves the roster the phone can no longer tell its old
@@ -578,16 +580,49 @@ impl Inner {
             .chain(self.hidden.iter().filter(|a| self.find(&a.id).is_none() && !self.is_archived(Some(&a.id))).map(|a| RosterEntry { reach: Reach::NoWayIn { take_over: false }, id: a.id.as_str().into(), callsign: a.callsign.clone(), team: a.team.clone(), harness: a.harness.clone(), waiting: false, state: AgentState::Idle, subagents: 0, doing: None, held: false, terminal: false, ends: false, model: a.model.clone(), effort: None, commands: 0, tasks: Vec::new(), stops: Some(false), taking_over: None, gives_back: Some(false), settings: 0, archived: false, hidden: true, renames: Some(false), takes_over: None, team_key: self.key_of(&a.team).cloned(), folder_key: None, team_colour: self.colour_of(&a.team), active_at: None, numbered_at: None, reports_to: self.named_parent(&a.id).map(str::to_owned), defined_as: self.defined_as.get(&a.id).cloned(), defined_id: self.defined_id.get(&a.id).cloned(), builder_for: None, unstarted: false, was_working: false }))
             .collect()
     }
+    fn charter_key(id: &str) -> String {
+        format!("charter:{id}")
+    }
+    fn remember_put_away(map: &mut BTreeMap<String, u64>, key: String) {
+        let at = map.values().map(|t| t + 1).max().unwrap_or(0).max(now_ms());
+        map.insert(key, at);
+        while map.len() > super::sessions::PUT_AWAY_KEEP {
+            let Some(oldest) = map.iter().min_by_key(|(_, at)| **at).map(|(k, _)| k.clone()) else { break };
+            map.remove(&oldest);
+        }
+    }
+    fn defined_id_of(&self, id: &str) -> Option<String> {
+        self.defined_id
+            .get(id)
+            .cloned()
+            .or_else(|| self.hidden.iter().find(|a| a.id == id).and_then(|a| a.defined_id.clone()))
+            .or_else(|| self.archived.iter().find(|a| a.id == id).and_then(|a| a.defined_id.clone()))
+    }
     /// Put an agent away (`archived`), or bring it back. One that is on the radio is marked; it is also kept
     /// as it is now, so it is still listed for him once it has ended. False when there is no such agent.
     pub(in crate::tower) fn archive(&mut self, id: &str, archived: bool) -> bool {
-        let snapshot = self.find(id).map(|s| super::sessions::Archived { id: id.to_string(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), model: s.model.clone(), gone_at: None });
+        let defined_id = self.defined_id_of(id);
+        let snapshot = self.find(id).map(|s| super::sessions::Archived { id: id.to_string(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), model: s.model.clone(), defined_id: defined_id.clone(), gone_at: None });
         let snapshot = snapshot.or_else(|| self.hidden.iter().find(|a| archived && a.id == id).cloned());
         let known = snapshot.is_some() || self.archived.iter().any(|a| a.id == id);
+        let same = |a: &super::sessions::Archived| a.id == id || defined_id.as_deref().is_some_and(|d| a.defined_id.as_deref() == Some(d));
         if archived {
-            self.hidden.retain(|a| a.id != id);
+            self.hidden.retain(|a| !same(a));
+            self.hidden_ids.remove(id);
+            if let Some(d) = &defined_id {
+                self.hidden_ids.remove(&Self::charter_key(d));
+            }
+            Self::remember_put_away(&mut self.archived_ids, id.to_string());
+            if let Some(d) = &defined_id {
+                Self::remember_put_away(&mut self.archived_ids, Self::charter_key(d));
+            }
+        } else {
+            self.archived_ids.remove(id);
+            if let Some(d) = &defined_id {
+                self.archived_ids.remove(&Self::charter_key(d));
+            }
         }
-        self.archived.retain(|a| a.id != id);
+        self.archived.retain(|a| !same(a));
         if let Some(s) = self.session(id) {
             s.archived = archived;
         }
@@ -604,13 +639,67 @@ impl Inner {
     /// Stop following an agent (`hidden`), or follow it again. It is kept as it is now, so it is still listed for
     /// him once it has ended; nothing about it is ended or changed. False when there is no such agent.
     pub(in crate::tower) fn hide(&mut self, id: &str, hidden: bool) -> bool {
-        let snapshot = self.find(id).map(|s| super::sessions::Archived { id: id.to_string(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), model: s.model.clone(), gone_at: None });
+        let defined_id = self.defined_id_of(id);
+        let snapshot = self.find(id).map(|s| super::sessions::Archived { id: id.to_string(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), model: s.model.clone(), defined_id: defined_id.clone(), gone_at: None });
         let known = snapshot.is_some() || self.hidden.iter().any(|a| a.id == id);
-        self.hidden.retain(|a| a.id != id);
-        if hidden && let Some(snapshot) = snapshot {
-            self.hidden.push(snapshot);
+        let same = |a: &super::sessions::Archived| a.id == id || defined_id.as_deref().is_some_and(|d| a.defined_id.as_deref() == Some(d));
+        self.hidden.retain(|a| !same(a));
+        if hidden {
+            Self::remember_put_away(&mut self.hidden_ids, id.to_string());
+            if let Some(d) = &defined_id {
+                Self::remember_put_away(&mut self.hidden_ids, Self::charter_key(d));
+            }
+            if let Some(snapshot) = snapshot {
+                self.hidden.push(snapshot);
+            }
+        } else {
+            self.hidden_ids.remove(id);
+            if let Some(d) = &defined_id {
+                self.hidden_ids.remove(&Self::charter_key(d));
+            }
         }
         known
+    }
+    /// Re-apply hidden or archived status to a session that just checked in or bound to a named charter, using
+    /// both its session id and its immutable charter id.
+    pub(in crate::tower) fn restore_put_away(&mut self, id: &str) {
+        let did = self.defined_id.get(id).cloned();
+        let ckey = did.as_deref().map(Self::charter_key);
+        let was_hidden = self.hidden.iter().any(|a| a.id == id || did.as_deref().is_some_and(|d| a.defined_id.as_deref() == Some(d)))
+            || self.hidden_ids.contains_key(id)
+            || ckey.as_deref().is_some_and(|k| self.hidden_ids.contains_key(k));
+        if was_hidden {
+            self.hide(id, true);
+            return;
+        }
+        let was_archived = self.archived.iter().any(|a| a.id == id || did.as_deref().is_some_and(|d| a.defined_id.as_deref() == Some(d)))
+            || self.archived_ids.contains_key(id)
+            || ckey.as_deref().is_some_and(|k| self.archived_ids.contains_key(k));
+        if was_archived {
+            self.archive(id, true);
+        }
+    }
+    /// Clear remembered hidden/archived status for a named charter when the user explicitly starts it.
+    pub(in crate::tower) fn unhide_charter(&mut self, charter_id: &str) {
+        let ckey = Self::charter_key(charter_id);
+        self.hidden_ids.remove(&ckey);
+        self.archived_ids.remove(&ckey);
+        let matching: Vec<String> = self
+            .hidden
+            .iter()
+            .chain(self.archived.iter())
+            .filter(|a| a.defined_id.as_deref() == Some(charter_id))
+            .map(|a| a.id.clone())
+            .collect();
+        for sid in &matching {
+            self.hidden_ids.remove(sid);
+            self.archived_ids.remove(sid);
+            if let Some(s) = self.session(sid) {
+                s.archived = false;
+            }
+        }
+        self.hidden.retain(|a| a.defined_id.as_deref() != Some(charter_id));
+        self.archived.retain(|a| a.defined_id.as_deref() != Some(charter_id));
     }
     /// Forget agents he put away or hid, for good: each leaves both lists, and one still on the radio leaves it
     /// too (it comes back only if its tool is heard from again). The ones the tower runs among them are given
@@ -624,8 +713,17 @@ impl Inner {
                 continue;
             }
             known += 1;
-            self.archived.retain(|a| a.id != *id);
-            self.hidden.retain(|a| a.id != *id);
+            let defined_id = self.defined_id_of(id);
+            let same = |a: &super::sessions::Archived| a.id == *id || defined_id.as_deref().is_some_and(|d| a.defined_id.as_deref() == Some(d));
+            self.archived.retain(|a| !same(a));
+            self.hidden.retain(|a| !same(a));
+            self.archived_ids.remove(id);
+            self.hidden_ids.remove(id);
+            if let Some(d) = &defined_id {
+                let ckey = Self::charter_key(d);
+                self.archived_ids.remove(&ckey);
+                self.hidden_ids.remove(&ckey);
+            }
             if let Some(s) = self.find(id) {
                 if s.agent.deliver == Some(Deliver::Held) {
                     held.push(id.clone());
@@ -637,30 +735,50 @@ impl Inner {
         (known, held)
     }
     /// The ones he put away or hid that have ended and cannot be brought back are let go [`GONE_FOR`] after
-    /// that was first seen. True when any list changed.
+    /// that was first seen. Their ids stay remembered so a returning session stays hidden or archived.
     pub(in crate::tower) fn let_go_of_gone(&mut self, now: u64) -> bool {
         use super::sessions::GONE_FOR;
         let gone: std::collections::HashSet<String> = self.archived.iter().chain(self.hidden.iter()).map(|a| a.id.clone()).filter(|id| self.find(id).is_none() && !self.held.iter().any(|k| k.id == *id)).collect();
         let mut changed = false;
-        for list in [&mut self.archived, &mut self.hidden] {
+        let mut expired_archived = Vec::new();
+        let mut expired_hidden = Vec::new();
+        for (list, expired) in [(&mut self.archived, &mut expired_archived), (&mut self.hidden, &mut expired_hidden)] {
             let before = list.len();
             for a in list.iter_mut() {
                 let at = if gone.contains(&a.id) { Some(a.gone_at.unwrap_or(now)) } else { None };
                 changed |= at != a.gone_at;
                 a.gone_at = at;
             }
-            list.retain(|a| a.gone_at.is_none_or(|at| now.saturating_sub(at) < GONE_FOR));
+            list.retain(|a| {
+                let keep = a.gone_at.is_none_or(|at| now.saturating_sub(at) < GONE_FOR);
+                if !keep {
+                    expired.push((a.id.clone(), a.defined_id.clone()));
+                }
+                keep
+            });
             changed |= list.len() != before;
+        }
+        for (id, did) in expired_archived {
+            Self::remember_put_away(&mut self.archived_ids, id);
+            if let Some(d) = did {
+                Self::remember_put_away(&mut self.archived_ids, Self::charter_key(&d));
+            }
+        }
+        for (id, did) in expired_hidden {
+            Self::remember_put_away(&mut self.hidden_ids, id);
+            if let Some(d) = did {
+                Self::remember_put_away(&mut self.hidden_ids, Self::charter_key(&d));
+            }
         }
         changed
     }
     /// Whether a line is from an agent he hid.
     pub(in crate::tower) fn is_hidden(&self, agent: Option<&str>) -> bool {
-        agent.is_some_and(|a| self.hidden.iter().any(|x| x.id == a))
+        agent.is_some_and(|a| self.hidden.iter().any(|x| x.id == a || self.defined_id.get(a).is_some_and(|d| x.defined_id.as_deref() == Some(d.as_str()))))
     }
     /// Whether a line is from an agent he put away.
     pub(in crate::tower) fn is_archived(&self, agent: Option<&str>) -> bool {
-        agent.is_some_and(|a| self.archived.iter().any(|x| x.id == a))
+        agent.is_some_and(|a| self.archived.iter().any(|x| x.id == a || self.defined_id.get(a).is_some_and(|d| x.defined_id.as_deref() == Some(d.as_str()))))
     }
     pub(in crate::tower) fn roster(&self) -> String {
         if self.sessions.is_empty() {

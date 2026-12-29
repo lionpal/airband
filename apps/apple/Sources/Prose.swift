@@ -15,7 +15,8 @@ struct Prose: View {
     var body: some View {
         if plain {
             Text(Self.inline(text, size: size)).font(.system(size: size)).lineSpacing(3).foregroundStyle(colour)
-                .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             ProseBlocks(blocks: Self.read(text), size: size, colour: colour, depth: 0)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -120,11 +121,15 @@ private struct ProseBlocks: View {
     @ViewBuilder private func block(_ block: ProseBlock) -> some View {
         switch block {
         case .paragraph(let spans):
-            Text(words(spans, size: size)).lineSpacing(size * scale * 0.28).foregroundStyle(colour)
-                .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+            Text(words(spans, size: size)).font(.system(size: size * scale)).lineSpacing(size * scale * 0.28).foregroundStyle(colour)
+                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         case .heading(let level, let spans):
-            Text(words(spans, size: level <= 2 ? size + 3 : size, weight: .bold)).foregroundStyle(Palette.ink)
-                .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+            Text(words(spans, size: level <= 2 ? size + 3 : size, weight: .bold))
+                .font(.system(size: (level <= 2 ? size + 3 : size) * scale, weight: .bold))
+                .foregroundStyle(Palette.ink)
+                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, level <= 2 ? 0 : 4 * scale)
                 .accessibilityAddTraits(.isHeader)
         case .list(let start, let items):
@@ -132,8 +137,11 @@ private struct ProseBlocks: View {
                 ForEach(items.indices, id: \.self) { i in
                     HStack(alignment: .firstTextBaseline, spacing: 10 * scale) {
                         mark(items[i], number: start.map { $0 + UInt64(i) }, last: start.map { $0 + UInt64(items.count - 1) })
+                            .fixedSize()
                         ProseBlocks(blocks: items[i].blocks, size: size, colour: colour, depth: depth + 1, gap: 6)
+                            .layoutPriority(1)
                     }
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityElement(children: .combine)
                 }
             }

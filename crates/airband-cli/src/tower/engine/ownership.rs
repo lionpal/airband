@@ -15,7 +15,10 @@ fn apply(inner: &mut Inner, agent: String, name: String, lead: Option<String>, c
         None => { inner.reporting.remove(&agent); }
     }
     inner.defined_id.insert(agent.clone(), charter_id);
-    inner.defined_as.insert(agent, name);
+    inner.defined_as.insert(agent.clone(), name);
+    if inner.find(&agent).is_some() {
+        inner.restore_put_away(&agent);
+    }
 }
 
 /// Save before the holder starts or a named session is sent a prompt. A failed write starts no work.

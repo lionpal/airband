@@ -175,6 +175,11 @@ pub(in crate::tower) async fn run_now(app: &Arc<App>, ask: RunNow) -> Ran {
         };
         return Ran::Refused { why };
     }
+    if ask.from.is_none()
+        && let Some(cid) = agent.id.as_deref()
+    {
+        app.change().unhide_charter(cid);
+    }
     match schedules::run_agent(app, &agent.path, ask.prompt.unwrap_or_default(), ask.from.as_ref()).await {
         Ok(run) => Ran::Started { run },
         Err(why) => Ran::Refused { why },
