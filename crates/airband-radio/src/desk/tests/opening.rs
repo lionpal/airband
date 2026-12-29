@@ -88,7 +88,8 @@ fn opened_with_no_words_to_show_he_is_told_when_its_computer_is_not_answering_an
     assert_eq!(said, OpeningGone::OutOfReach.said(&desk.shared.state.lock().unwrap().computer_name(&StationId::new(station.clone()))));
     // it is back, and still behind the notification: being caught up to
     tower.away.store(false, std::sync::atomic::Ordering::SeqCst);
-    let behind = until(&desk, |v| v.online);
+    // (the computer shows as there a moment before the opened message is looked at again)
+    let behind = until(&desk, |v| v.online && v.opening.as_ref().is_some_and(|o| o.state == OpeningState::CatchingUp));
     assert_eq!(behind.opening.map(|o| o.state), Some(OpeningState::CatchingUp));
     // and there once the chat reaches it
     tower.answers::<at::Feed>(&Feed { station: "studio".into(), rev: 9, seq: 1, messages: vec![line("m1", 1, 9, "The checker passes on all twelve units.")], ..Feed::default() });
