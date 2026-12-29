@@ -465,6 +465,11 @@ impl Desk {
         let workers = reported;
         // Top-level named agents (no reports_to) that have no live visible session on any computer's roster,
         // so he can always see them in the list and tap one to wake/start a new conversation.
+        let put_away_match = |d: &super::defined::DefinedAgent, a: &ChatAgent| {
+            (!d.id.is_empty() && a.defined_id.as_deref() == Some(d.id.as_str()))
+                || a.defined_as.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&d.name))
+                || d.agent.as_deref() == Some(a.id.as_str())
+        };
         let mut dormant: Vec<super::defined::DefinedAgent> = state
             .defined
             .iter()
@@ -476,7 +481,7 @@ impl Desk {
                             || m.defined_as.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&d.name))
                             || d.agent.as_deref() == Some(m.id.as_str())
                     })
-                    && !hidden.iter().any(|h| d.agent.as_deref() == Some(h.id.as_str()))
+                    && !state.everyone().iter().any(|a| (a.hidden || a.archived) && put_away_match(d, a))
             })
             .cloned()
             .collect();

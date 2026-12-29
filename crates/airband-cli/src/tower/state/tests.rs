@@ -151,6 +151,53 @@ fn put_away_agents_that_are_gone_are_let_go_after_a_while() {
 }
 
 #[test]
+fn hidden_and_archived_sessions_stay_put_away_when_they_check_back_in_or_restart_under_same_charter() {
+    let mut inner = Inner::default();
+    joins(&mut inner, &agent("h1", "/work", None));
+    joins(&mut inner, &agent("a1", "/work", None));
+    assert!(inner.hide("h1", true));
+    assert!(inner.archive("a1", true));
+    // Both leave the active sessions and age past GONE_FOR so the drawers drop their dead snapshots.
+    inner.sessions.clear();
+    let gone = crate::tower::sessions::GONE_FOR;
+    assert!(inner.let_go_of_gone(1_000));
+    assert!(inner.let_go_of_gone(1_000 + gone));
+    assert!(!inner.is_hidden(Some("h1")));
+    assert!(!inner.is_archived(Some("a1")));
+
+    // When the same session IDs check back in later, they immediately stay hidden / archived.
+    joins(&mut inner, &agent("h1", "/work", None));
+    joins(&mut inner, &agent("a1", "/work", None));
+    assert!(inner.is_hidden(Some("h1")), "returning hidden session must stay hidden");
+    assert!(inner.is_archived(Some("a1")) && inner.find("a1").unwrap().archived, "returning archived session must stay archived");
+
+    // Explicitly showing / unarchiving clears remembered IDs so future check-ins stay visible.
+    assert!(inner.hide("h1", false));
+    assert!(inner.archive("a1", false));
+    inner.sessions.clear();
+    joins(&mut inner, &agent("h1", "/work", None));
+    joins(&mut inner, &agent("a1", "/work", None));
+    assert!(!inner.is_hidden(Some("h1")));
+    assert!(!inner.is_archived(Some("a1")) && !inner.find("a1").unwrap().archived);
+
+    // Named agent hidden by immutable charter ID stays hidden when restarted under a fresh session ID.
+    joins(&mut inner, &agent("named-old", "/work", None));
+    inner.defined_id.insert("named-old".into(), "charter-xyz".into());
+    assert!(inner.hide("named-old", true));
+    inner.sessions.retain(|s| s.agent.id != "named-old");
+    assert!(inner.let_go_of_gone(2_000));
+    assert!(inner.let_go_of_gone(2_000 + gone));
+
+    joins(&mut inner, &agent("named-new", "/work", None));
+    inner.defined_id.insert("named-new".into(), "charter-xyz".into());
+    inner.restore_put_away("named-new");
+    assert!(inner.is_hidden(Some("named-new")), "restarted named agent must inherit hidden state via charter id");
+
+    inner.unhide_charter("charter-xyz");
+    assert!(!inner.is_hidden(Some("named-new")), "explicitly starting charter must unhide it");
+}
+
+#[test]
 fn a_new_agent_can_be_started_by_name_in_a_folder_a_coding_tool_has_worked_in() {
     let here = std::env::temp_dir().join(format!("airband-recent-{}", config::random_hex(6)));
     let folder = |name: &str| {

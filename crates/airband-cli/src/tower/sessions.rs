@@ -164,6 +164,9 @@ pub(super) struct Archived {
     pub(super) harness: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) model: Option<String>,
+    /// Immutable charter id when this session ran a named agent, so hidden/archived survives session restarts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) defined_id: Option<String>,
     /// When it was first seen ended and not to be brought back (ms): it is let go [`GONE_FOR`] after.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) gone_at: Option<u64>,
@@ -172,6 +175,8 @@ pub(super) struct Archived {
 /// How long one he put away or hid stays listed once it has ended and cannot be brought back: long enough for
 /// a tool that signs off and comes back under the same id, and no longer, as there is nothing left of it to use.
 pub(super) const GONE_FOR: u64 = 10 * 60 * 1000;
+/// How many hidden or archived session/charter ids are remembered so returning sessions stay hidden or archived.
+pub(super) const PUT_AWAY_KEEP: usize = 500;
 
 /// Words of his held for an agent the tower runs until it stops: the chat line they are, by its id, and the
 /// words. Kept as the pair `[line, words]`, the shape it has always been kept in.
@@ -391,6 +396,8 @@ impl Inner {
                 && let Some(s) = self.session(&agent.id) {
                     s.moved = Some(by);
                 }
+            // one he hid or put away before stays hidden or archived when its session checks back in
+            self.restore_put_away(&agent.id);
         } else if let Some(want) = wanted.filter(|c| self.callsign_free(c, Some(&agent.id))) {
             self.rename(&agent.id, want);
         } else if let Some(title) = made_of(agent).filter(|_| made.is_some()) {
