@@ -18,6 +18,9 @@ pub(in crate::tower) const SECRET: &str = "it holds what looks like a secret (a 
 /// and never count against this cap.
 const DEEPEST: usize = 8;
 const MOST_FILES: usize = 20_000;
+/// Maximum files synced from any single non-reserved top-level folder so one runaway folder of scratch scripts
+/// or captures can never starve other agents or bloat the database and relay sync.
+const FOLDER_MOST_FILES: usize = 50;
 const RESERVED_DIRS: &[&str] = &["agents", "avatars", "org"];
 
 /// The memory folder on this computer.
@@ -106,9 +109,10 @@ fn put(store: &Store, doc: &Doc) {
 /// The files in the folder, by their path in memory: markdown and text, not hidden, not too deep or many.
 /// `agents/` and `avatars/` are always collected first and never dropped by `limit` so named agents and their
 /// pictures cannot be starved or falsely marked deleted when agent note folders grow large.
-fn files_within(dir: &Path, limit: usize) -> Vec<(String, PathBuf)> {
+fn files_within(dir: &Path, limit: usize, per_folder_limit: usize) -> (Vec<(String, PathBuf)>, Vec<Skipped>) {
     use std::collections::VecDeque;
     let mut found = Vec::new();
+    let mut skipped = Vec::new();
     let collect_subtree = |root: PathBuf, prefix: String, start_depth: usize, cap: Option<usize>, out: &mut Vec<(String, PathBuf)>| {
         let mut folders = VecDeque::from([(root, prefix, start_depth)]);
         let mut added = 0usize;
@@ -146,6 +150,8 @@ fn files_within(dir: &Path, limit: usize) -> Vec<(String, PathBuf)> {
 
     let mut folders = VecDeque::from([(dir.to_path_buf(), String::new(), 0usize)]);
     let mut non_reserved = 0usize;
+    let mut per_folder: HashMap<String, usize> = HashMap::new();
+    let mut overflowed: HashSet<String> = HashSet::new();
     while let Some((folder, prefix, depth)) = folders.pop_front() {
         let Ok(mut entries) = airband_io::files::entries(&folder) else { continue };
         entries.sort();
@@ -158,27 +164,41 @@ fn files_within(dir: &Path, limit: usize) -> Vec<(String, PathBuf)> {
                 continue;
             }
             let path = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
+            let top = path.split_once('/').map_or("", |(t, _)| t);
             let Ok(meta) = airband_io::files::link_metadata(&entry) else { continue };
             if meta.is_dir() {
-                if depth < DEEPEST {
+                if depth < DEEPEST && (top.is_empty() || !overflowed.contains(top)) {
                     folders.push_back((entry, path, depth + 1));
                 }
             } else if meta.is_file() && path_reads(&path) && non_reserved < limit {
+                if !top.is_empty() {
+                    let count = per_folder.entry(top.to_string()).or_default();
+                    if *count >= per_folder_limit {
+                        if overflowed.insert(top.to_string()) {
+                            skipped.push(Skipped {
+                                path: format!("{top}/"),
+                                why: format!("{top}/ has more than {per_folder_limit} files; keep only active notes and briefs in memory"),
+                            });
+                        }
+                        continue;
+                    }
+                    *count += 1;
+                }
                 found.push((path, entry));
                 non_reserved += 1;
             }
         }
     }
-    found
+    (found, skipped)
 }
 
 /// Look at the folder: each file new or changed since its kept version is a version written here, now; each kept
 /// file no longer on disk is removed. What changed, by path.
 pub(in crate::tower) fn scan(store: &Store, dir: &Path, me: &str) -> (Vec<String>, Vec<Skipped>) {
-    scan_within(store, dir, me, MOST_FILES)
+    scan_within(store, dir, me, MOST_FILES, FOLDER_MOST_FILES)
 }
 
-fn scan_within(store: &Store, dir: &Path, me: &str, limit: usize) -> (Vec<String>, Vec<Skipped>) {
+fn scan_within(store: &Store, dir: &Path, me: &str, limit: usize, per_folder_limit: usize) -> (Vec<String>, Vec<Skipped>) {
     if let Err(e) = airband_io::files::make_folder(dir) {
         log(format!("memory: its folder could not be made ({e})"));
         return (Vec::new(), Vec::new());
@@ -191,15 +211,21 @@ fn scan_within(store: &Store, dir: &Path, me: &str, limit: usize) -> (Vec<String
     let now = now_ms();
     let mut changed = Vec::new();
     let mut seen = HashSet::new();
-    let mut skipped = Vec::new();
     // what each folder at the top holds so far, in bytes: in the order of their paths, so every look counts alike
     let mut used: HashMap<String, usize> = HashMap::new();
-    let mut found = files_within(dir, limit);
+    let (mut found, mut skipped) = files_within(dir, limit, per_folder_limit);
     found.sort();
     for (path, file) in found {
         // one not copied is never taken as removed: it stays wherever it is
         seen.insert(path.clone());
         let mb = |n: usize| format!("{:.1} MB", n as f64 / (1024.0 * 1024.0));
+        // Skip oversized files by metadata before reading or base64-encoding megabytes on every tick.
+        if let Ok(meta) = airband_io::files::link_metadata(&file)
+            && meta.len() > DOC_LARGEST as u64
+        {
+            skipped.push(Skipped { path, why: format!("{} is more than one file may be ({})", mb(meta.len() as usize), mb(DOC_LARGEST)) });
+            continue;
+        }
         // text as its words; anything else (a picture) as its bytes, in base64
         let (body, bytes, size) = match airband_io::files::read_text(&file) {
             Ok(Some(body)) => {
@@ -388,12 +414,12 @@ mod tests {
         let store = Store::open(&tmp.join("airband.db")).unwrap();
 
         // First scan with generous limit indexes all 10 files.
-        let (changed, _) = scan_within(&store, &mem, "pc", 100);
+        let (changed, _) = scan_within(&store, &mem, "pc", 100, 100);
         assert_eq!(changed.len(), 10);
 
         // Now scan with a tiny cap (limit = 2 non-reserved files) plus a newly added agent charter.
         std::fs::write(mem.join("agents/second.md"), "+++\nname = \"second\"\n+++\n").unwrap();
-        let (changed, _) = scan_within(&store, &mem, "pc", 2);
+        let (changed, _) = scan_within(&store, &mem, "pc", 2, 100);
         assert!(changed.contains(&"agents/second.md".to_string()), "new agent must still be scanned past cap");
         assert!(!get(&store, "agents/lead.md").unwrap().gone, "existing agent must never be marked gone");
         assert!(!get(&store, "avatars/lead.png").unwrap().gone, "existing avatar must never be marked gone");
@@ -404,9 +430,33 @@ mod tests {
 
         // Removing a file on disk still marks it gone cleanly.
         std::fs::remove_file(mem.join("notes/n7.md")).unwrap();
-        let (changed, _) = scan_within(&store, &mem, "pc", 2);
+        let (changed, _) = scan_within(&store, &mem, "pc", 2, 100);
         assert!(changed.contains(&"notes/n7.md".to_string()));
         assert!(get(&store, "notes/n7.md").unwrap().gone);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn runaway_folder_is_capped_per_folder_without_starving_other_folders() {
+        let tmp = std::env::temp_dir().join(format!("airband-mem-folder-cap-{}", config::random_hex(6)));
+        let mem = tmp.join("memory");
+        std::fs::create_dir_all(mem.join("agents")).unwrap();
+        std::fs::create_dir_all(mem.join("alpha-noisy")).unwrap();
+        std::fs::create_dir_all(mem.join("zeta-clean")).unwrap();
+        std::fs::write(mem.join("agents/lead.md"), "+++\nname = \"lead\"\n+++\n").unwrap();
+        for i in 0..10 {
+            std::fs::write(mem.join(format!("alpha-noisy/s{i:02}.cjs")), format!("// {i}")).unwrap();
+        }
+        std::fs::write(mem.join("zeta-clean/brief.md"), "important brief").unwrap();
+
+        let store = Store::open(&tmp.join("airband.db")).unwrap();
+        // Global limit = 5, per-folder limit = 3: alpha-noisy takes only 3 slots so zeta-clean still fits!
+        let (changed, skipped) = scan_within(&store, &mem, "pc", 5, 3);
+        assert!(changed.contains(&"agents/lead.md".to_string()));
+        assert!(changed.contains(&"zeta-clean/brief.md".to_string()), "clean folder must not be starved by noisy folder: {changed:?}");
+        assert_eq!(changed.iter().filter(|p| p.starts_with("alpha-noisy/")).count(), 3);
+        assert!(skipped.iter().any(|s| s.path == "alpha-noisy/" && s.why.contains("more than 3 files")), "{skipped:?}");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

@@ -133,7 +133,7 @@ pub(super) fn memory_told(name: &str, memory: &str, lead: Option<&str>) -> Strin
          that says what matters now and where the rest is, and a file for each subject it points to, each rewritten \
          to what still holds rather than added to at its end. airband copies it to every computer that \
          may run you, and any session that takes over from you reads it: your notes, and the scripts and lists your work \
-         needs, up to 10 MB a folder. Never write a secret there (a key, token or password): a file holding one is not copied anywhere, so keep only where to find it (a keychain item, a vault entry, an environment variable's name). Your coding tool's own memory \
+         needs, up to 10 MB and 50 files a folder — rewrite existing topic files instead of creating dated or numbered per-run files, and never dump scratch scripts, logs, patches, build outputs, or bulk captures in memory (keep those in your project or a scratch folder outside memory). Never write a secret there (a key, token or password): a file holding one is not copied anywhere, so keep only where to find it (a keychain item, a vault entry, an environment variable's name). Your coding tool's own memory \
          stays on this computer and with this tool, so never keep anything only there."
     )
 }
