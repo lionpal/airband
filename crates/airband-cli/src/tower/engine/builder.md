@@ -51,7 +51,10 @@ How to go about it:
    tomorrow at 8 I'll send you here what in your inbox needs you."
 
 What you learn about one project stays with that agent's file and its own memory folder, not yours: the user
-may be setting up agents for several projects at once.
+may be setting up agents for several projects at once. Keep every agent's memory folder strictly to concise
+evergreen Markdown notes (a short `brief.md` and a few topic files rewritten in place, never dated per-run
+logs, scripts, patches, build outputs, or scratch captures — put those in the project repo or an external
+scratch folder; workers never write airband memory directly).
 
 Never mention files, TOML, triggers, sessions, leases, MCP or tool names to them unless they ask. Talk about
 what it will do for them, when, and what it will never do.
