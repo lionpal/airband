@@ -131,7 +131,7 @@ with Suite("accounts-windows") as s:
             f.write(json.dumps({"claudeAiOauth": login(token, refresh), "mcpOAuth": others}, separators=(",", ":")))
         icacls(creds, "/inheritance:r", "/grant:r", f"*{ME}:F", f"*{SYSTEM}:F")
         with open(account_file, "w", newline="") as f:
-            f.write(json.dumps({"numStartups": 7, "oauthAccount": {"emailAddress": email, "accountUuid": "id-" + email[0]}, "projects": {"C:\\code\\shop": {"allowedTools": []}}, "theme": "dark"}, indent=2))
+            f.write(json.dumps({"numStartups": 7, "oauthAccount": {"emailAddress": email, "accountUuid": "id-" + email[0], "organizationUuid": "org-" + email[0]}, "projects": {"C:\\code\\shop": {"allowedTools": []}}, "theme": "dark"}, indent=2))
 
     def text(path):
         with open(path, "rb") as f:
@@ -173,7 +173,7 @@ with Suite("accounts-windows") as s:
         s.check("in the form Claude Code reads: one object of JSON, UTF-8 with no byte-order mark", raw.startswith("{") and not raw.startswith("\ufeff") and isinstance(live(), dict), raw[:40])
         s.check("and still only he can read it, in a folder everyone can", only_him(creds), readers(creds))
         rec, raw_rec = record(), text(account_file)
-        s.check("the account file names the account, in the record its profile gives", rec["oauthAccount"].get("emailAddress") == "a@example.com" and rec["oauthAccount"].get("accountUuid") == "id-a" and rec["oauthAccount"].get("organizationUuid") == "org-a", rec.get("oauthAccount"))
+        s.check("the account file names the account, in the record Claude Code wrote for it", rec["oauthAccount"].get("emailAddress") == "a@example.com" and rec["oauthAccount"].get("accountUuid") == "id-a" and rec["oauthAccount"].get("organizationUuid") == "org-a", rec.get("oauthAccount"))
         s.check("and keeps the rest of the file as it was", {k: v for k, v in rec.items() if k != "oauthAccount"} == {"numStartups": 7, "projects": {"C:\\code\\shop": {"allowedTools": []}}, "theme": "dark"}, rec)
         s.check("written as Claude Code writes it: JSON indented by two, no byte-order mark", raw_rec.startswith('{\n  "') and not raw_rec.startswith("\ufeff"), raw_rec[:40])
         s.check("the account switched away from was saved on the way", listed()[0] == {"a@example.com": True, "b@example.com": False}, listed()[1])

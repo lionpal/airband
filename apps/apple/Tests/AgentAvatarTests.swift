@@ -111,10 +111,10 @@ final class AgentAvatarTests: XCTestCase {
         XCTAssertTrue(first.begin(name: "video reels", image: image))
         first.finish(name: "video reels", previous: nil, version: "v1", bytes: bytes)
 
-        // Wait briefly for the async atomic disk write to land.
+        // Wait briefly for the async atomic disk write to land. Its temporary file shows up in the folder first.
         for _ in 0..<50 {
             let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-            if !files.isEmpty { break }
+            if files.contains(where: { $0.hasSuffix("-v1.img") }) { break }
             try await Task.sleep(for: .milliseconds(20))
         }
 
