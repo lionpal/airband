@@ -14,7 +14,7 @@ extension FeedView {
                 }
                 .buttonStyle(.plain).accessibilityLabel("Agents").tip("Agents")
             }
-            let logo = HStack(spacing: 10) {
+            let logo = HStack(spacing: 0) {
                 // at home, talking straight to the computer: the plane under the waves gives way to a house
                 ZStack {
                     Image("Mark").resizable().opacity(model.view.near ? 0 : 1)
@@ -25,6 +25,7 @@ extension FeedView {
                 .accessibilityLabel(model.view.near ? "On your home network" : "")
                 ViewThatFits(in: .horizontal) {
                     Text("airband").font(.system(size: 26, weight: .bold)).tracking(-0.6).lineLimit(1).fixedSize()
+                        .padding(.leading, 10)
                     Color.clear.frame(width: 0, height: 0)
                 }
             }
@@ -51,24 +52,16 @@ extension FeedView {
                 MicrophonePicker(route: model.voice.micRoute)
                 #endif
                 // Poke: set going again whoever has stopped without finishing, with their badges in it. Faint
-                // until someone has.
+                // until someone has. Keeps its word on one line and drops extra badges first when tight.
                 if model.online { Button { model.poke() } label: {
-                    HStack(spacing: 8) {
-                        if !model.view.poked.isEmpty && !pokedNow {
-                            BadgePile(agents: model.view.poked, most: 3, step: 12, size: 20, ground: Palette.raised)
-                        }
-                        // on its way: a small spinner; done: a tick for a moment; then the button as it was
-                        if model.view.poking == .sending {
-                            ProgressView().controlSize(.small).tint(Palette.ink)
-                        } else if pokedNow {
-                            Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Palette.signal)
-                        }
-                        Text(pokedNow ? "Poked" : "Poke").font(.system(size: 15, weight: .semibold))
+                    ViewThatFits(in: .horizontal) {
+                        pokePill(badges: 3)
+                        pokePill(badges: 2)
+                        pokePill(badges: 0)
                     }
-                    .padding(.leading, model.view.poked.isEmpty || pokedNow ? 16 : 10).padding(.trailing, 16).frame(minHeight: 40)
-                    .background(Palette.raised, in: RoundedRectangle(cornerRadius: 13))
                     .animation(.snappy(duration: 0.2), value: model.view.poking)
                 }
+                .layoutPriority(1)
                 .buttonStyle(PressedStyle()).disabled(model.view.poked.isEmpty || model.view.poking == .sending).opacity(model.view.poked.isEmpty && !pokedNow ? 0.3 : 1)
                 .onChange(of: model.view.poking) { _, now in
                     switch now {
@@ -96,6 +89,29 @@ extension FeedView {
             #endif
         }
         .padding(.leading, 8).padding(.trailing, 12).padding(.top, 2).padding(.bottom, 6)
+    }
+
+    /// One layout variant of the Poke button: up to `badges` stacked avatars beside a non-wrapping label.
+    private func pokePill(badges: Int) -> some View {
+        let showBadges = badges > 0 && !model.view.poked.isEmpty && !pokedNow
+        return HStack(spacing: 8) {
+            if showBadges {
+                BadgePile(agents: model.view.poked, most: badges, step: 12, size: 20, ground: Palette.raised)
+            }
+            // on its way: a small spinner; done: a tick for a moment; then the button as it was
+            if model.view.poking == .sending {
+                ProgressView().controlSize(.small).tint(Palette.ink)
+            } else if pokedNow {
+                Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Palette.signal)
+            }
+            Text(pokedNow ? "Poked" : "Poke")
+                .font(.system(size: 15, weight: .semibold))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .padding(.leading, showBadges ? 10 : 16).padding(.trailing, 16).frame(minHeight: 40)
+        .background(Palette.raised, in: RoundedRectangle(cornerRadius: 13))
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     /// The team he is in: the one he picked, or the team of the agent he is looking at.
