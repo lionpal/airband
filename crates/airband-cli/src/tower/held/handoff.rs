@@ -150,7 +150,7 @@ pub(in crate::tower) async fn begin(app: &Arc<App>, id: &str, words: &str) -> Re
 /// One in a terminal of his is put away and goes on running there until he closes it.
 pub(in crate::tower) async fn put_away(app: &Arc<App>, id: &str) {
     stopped(app, id).await;
-    if let Err(why) = archive(app, id, true).await {
+    if let Err(why) = archive_replaced(app, id).await {
         log(format!("{}: handed off, and could not be put away ({why})", short_id(id)));
     }
 }

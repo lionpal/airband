@@ -113,7 +113,7 @@ pub(in crate::tower) async fn apply(app: &Arc<App>, ask: ContinueFrom) -> Result
         return Err("The new conversation could not join its team.".into());
     }
     if ask.action == HistoryAction::Rewind
-        && let Err(why) = archive(app, &ask.agent, true).await
+        && let Err(why) = archive_replaced(app, &ask.agent).await
     {
         // Its source resumed work while the fork was opening. Leave the source
         // alone and end the unclaimed holder so a retry cannot duplicate it.
@@ -154,7 +154,7 @@ pub(in crate::tower) async fn relocate(app: &Arc<App>, id: &str, cwd: &str) -> R
         end(app, &new).await;
         return Err("The new conversation could not join its team.".into());
     }
-    if let Err(why) = archive(app, id, true).await {
+    if let Err(why) = archive_replaced(app, id).await {
         end_agent(app, &new).await?;
         return Err(why);
     }

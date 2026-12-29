@@ -998,6 +998,15 @@ fn native_ended(app: &App, id: &str, ended: &Deliver) {
 /// He put an agent away, or brought it back. One the tower runs is ended first, between its turns: while it
 /// is working it is not put away. One in a terminal of his is only put away, and goes on running there.
 pub(super) async fn archive(app: &Arc<App>, id: &str, archived: bool) -> Result<(), String> {
+    shelve(app, id, archived, |inner| inner.archive(id, archived)).await
+}
+
+/// An agent whose work another session carries on is put away the same way; the named agent it ran is not.
+async fn archive_replaced(app: &Arc<App>, id: &str) -> Result<(), String> {
+    shelve(app, id, true, |inner| inner.archive_replaced(id)).await
+}
+
+async fn shelve(app: &Arc<App>, id: &str, archived: bool, change: impl FnOnce(&mut Inner) -> bool) -> Result<(), String> {
     let (held, working) = {
         let inner = app.read();
         match inner.find(id) {
@@ -1011,7 +1020,7 @@ pub(super) async fn archive(app: &Arc<App>, id: &str, archived: bool) -> Result<
     }
     {
         let mut inner = app.change();
-        if !inner.archive(id, archived) {
+        if !change(&mut inner) {
             return Err(Say::NotRunning.said());
         }
         inner.tell();

@@ -1252,3 +1252,31 @@ fn a_chat_he_did_not_name_is_called_by_the_title_its_tool_made() {
     b.id = "b".into();
     assert_eq!(joins(&mut inner, &b).text(), "shop photo sorter");
 }
+
+#[test]
+fn a_session_taking_over_a_named_agent_is_not_archived_with_the_one_it_replaced() {
+    let mut inner = Inner::default();
+    joins(&mut inner, &agent("old", "/work", None));
+    inner.defined_id.insert("old".into(), "charter-xyz".into());
+    assert!(inner.archive_replaced("old"));
+    assert!(inner.is_archived(Some("old")));
+
+    joins(&mut inner, &agent("new", "/work", None));
+    inner.defined_id.insert("new".into(), "charter-xyz".into());
+    inner.restore_put_away("new");
+    assert!(!inner.is_archived(Some("new")) && !inner.find("new").unwrap().archived);
+
+    // the old one, in a terminal of his, checks in again: it stays put away, and the new one is left alone
+    joins(&mut inner, &agent("old", "/work", None));
+    inner.restore_put_away("old");
+    assert!(inner.is_archived(Some("old")) && !inner.is_archived(Some("new")));
+    inner.restore_put_away("new");
+    assert!(!inner.is_archived(Some("new")));
+
+    // put away by him, the agent stays put away in whichever session it runs next
+    assert!(inner.archive("new", true));
+    joins(&mut inner, &agent("next", "/work", None));
+    inner.defined_id.insert("next".into(), "charter-xyz".into());
+    inner.restore_put_away("next");
+    assert!(inner.is_archived(Some("next")));
+}

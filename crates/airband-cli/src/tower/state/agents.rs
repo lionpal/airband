@@ -602,8 +602,17 @@ impl Inner {
     /// as it is now, so it is still listed for him once it has ended. False when there is no such agent.
     pub(in crate::tower) fn archive(&mut self, id: &str, archived: bool) -> bool {
         let defined_id = self.defined_id_of(id);
+        self.put_in_archive(id, archived, defined_id)
+    }
+    /// Another session took over from this one: only this session is put away. The named agent it ran goes on in
+    /// the new one, so nothing is remembered against the agent, and the new session is not archived with it.
+    pub(in crate::tower) fn archive_replaced(&mut self, id: &str) -> bool {
+        self.put_in_archive(id, true, None)
+    }
+    /// `defined_id`: the named agent that is put away, or brought back, with the session.
+    fn put_in_archive(&mut self, id: &str, archived: bool, defined_id: Option<String>) -> bool {
         let snapshot = self.find(id).map(|s| super::sessions::Archived { id: id.to_string(), callsign: s.callsign.clone(), team: s.team.clone(), harness: s.agent.harness.clone(), model: s.model.clone(), defined_id: defined_id.clone(), gone_at: None });
-        let snapshot = snapshot.or_else(|| self.hidden.iter().find(|a| archived && a.id == id).cloned());
+        let snapshot = snapshot.or_else(|| self.hidden.iter().find(|a| archived && a.id == id).cloned().map(|a| super::sessions::Archived { defined_id: defined_id.clone(), ..a }));
         let known = snapshot.is_some() || self.archived.iter().any(|a| a.id == id);
         let same = |a: &super::sessions::Archived| a.id == id || defined_id.as_deref().is_some_and(|d| a.defined_id.as_deref() == Some(d));
         if archived {
@@ -672,11 +681,13 @@ impl Inner {
             self.hide(id, true);
             return;
         }
-        let was_archived = self.archived.iter().any(|a| a.id == id || did.as_deref().is_some_and(|d| a.defined_id.as_deref() == Some(d)))
-            || self.archived_ids.contains_key(id)
+        // the agent itself was put away, or only this session of it, which another took over from
+        let agent_archived = did.as_deref().is_some_and(|d| self.archived.iter().any(|a| a.defined_id.as_deref() == Some(d)))
             || ckey.as_deref().is_some_and(|k| self.archived_ids.contains_key(k));
-        if was_archived {
+        if agent_archived {
             self.archive(id, true);
+        } else if self.archived.iter().any(|a| a.id == id) || self.archived_ids.contains_key(id) {
+            self.archive_replaced(id);
         }
     }
     /// Clear remembered hidden/archived status for a named charter when the user explicitly starts it.
