@@ -25,6 +25,10 @@ pub struct DefinedAgent {
     #[serde(default)]
     pub id: String,
     pub name: String,
+    /// The team or folder name it belongs to (from `AgentListed::team`), so dormant agents group under their
+    /// folder/team in the sidebar and Agents page.
+    #[serde(default)]
+    pub team: Option<String>,
     /// How deep in the tree: 0 for one that reports to nobody.
     pub depth: u32,
     /// The one it reports to, by name.
@@ -193,6 +197,9 @@ pub(crate) fn joined(said: Vec<(String, AgentListed)>) -> Vec<DefinedAgent> {
             if had.avatar.is_none() && a.avatar.is_some() {
                 had.avatar = a.avatar;
             }
+            if had.team.is_none() && a.team.is_some() {
+                had.team = a.team;
+            }
             continue;
         }
         let state = match a.state {
@@ -211,6 +218,7 @@ pub(crate) fn joined(said: Vec<(String, AgentListed)>) -> Vec<DefinedAgent> {
         by.push(DefinedAgent {
             id: cid,
             name: a.name,
+            team: a.team.filter(|t| !t.trim().is_empty()),
             depth: 0,
             reports_to: a.reports_to.filter(|r| !r.trim().is_empty()),
             workers: 0,
@@ -807,6 +815,7 @@ fn demo_agents() -> DefinedAgents {
     let agent = |name: &str, reports_to: Option<&str>, purpose: &str, state: DefinedState, every: u32| DefinedAgent {
         id: airband_core::engine::path_charter_id(&format!("agents/{name}.md")),
         name: name.into(),
+        team: Some("shops".into()),
         depth: 0,
         reports_to: reports_to.map(Into::into),
         workers: 0,
@@ -844,7 +853,7 @@ mod tests {
     use super::*;
 
     fn listed(name: &str, state: Engine, reports_to: Option<&str>) -> AgentListed {
-        AgentListed { id: Some(airband_core::engine::path_charter_id(&format!("agents/{name}.md"))), name: name.into(), path: format!("agents/{name}.md"), state, why: None, holder: None, agent: None, reports_to: reports_to.map(Into::into), manages: false, purpose: None, card: None, triggers: Vec::new(), harness: None, model: None, computers: Vec::new(), avatar: None, may: Vec::new(), asks: Vec::new(), never: Vec::new() }
+        AgentListed { id: Some(airband_core::engine::path_charter_id(&format!("agents/{name}.md"))), name: name.into(), path: format!("agents/{name}.md"), team: None, state, why: None, holder: None, agent: None, reports_to: reports_to.map(Into::into), manages: false, purpose: None, card: None, triggers: Vec::new(), harness: None, model: None, computers: Vec::new(), avatar: None, may: Vec::new(), asks: Vec::new(), never: Vec::new() }
     }
 
     /// watchdog on the mini, its three workers on the MacBook: one tree, each worker under it, the computer that
@@ -1013,11 +1022,14 @@ mod tests {
         stale_peer.id = Some(cid.clone());
         stale_peer.path = "agents/reels.md".into();
         stale_peer.avatar = Some("ab12cd34ef567890".into());
+        stale_peer.team = Some("studio".into());
 
         let merged = joined(vec![("pc".into(), renamed), ("mac".into(), stale_peer)]);
         assert_eq!(merged.len(), 1, "same charter id on two peers must not duplicate mid-rename");
         assert_eq!(merged[0].id, cid);
         assert_eq!(merged[0].name, "marketing");
+        assert_eq!(merged[0].team.as_deref(), Some("studio"));
+        assert_eq!(merged[0].agent_card.team.as_deref(), Some("studio"));
         assert_eq!(merged[0].avatar.as_deref(), Some("ab12cd34ef567890"));
 
         {

@@ -253,7 +253,7 @@ pub(super) fn card(of: Of) -> DeskAgentCard {
 /// The card of an agent defined in memory, from the Agents page alone: for one with no session to show.
 pub(super) fn of_defined(d: &DefinedAgent, all: &[DefinedAgent]) -> DeskAgentCard {
     let badge = super::agent_card::initials(&d.name);
-    card(Of { callsign: &d.name, badge: &badge, tool_name: "", model: "", effort: "", computer: d.computer.clone().or_else(|| d.computers.first().cloned()), team: None, defined: Some(d), workers: workers_of(&d.name, all), avatar: d.avatar.clone(), doing: None, said: None, asked: None })
+    card(Of { callsign: &d.name, badge: &badge, tool_name: "", model: "", effort: "", computer: d.computer.clone().or_else(|| d.computers.first().cloned()), team: d.team.clone(), defined: Some(d), workers: workers_of(&d.name, all), avatar: d.avatar.clone(), doing: None, said: None, asked: None })
 }
 
 /// Who reports to this one straight, by name.
@@ -274,6 +274,7 @@ mod tests {
         DefinedAgent {
             id: airband_core::engine::path_charter_id(&format!("agents/{name}.md")),
             name: name.into(),
+            team: None,
             depth: 0,
             reports_to: None,
             workers: 0,

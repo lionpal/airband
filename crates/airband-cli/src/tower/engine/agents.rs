@@ -402,6 +402,28 @@ fn computers(head: &AgentHead, author: &str) -> Vec<String> {
     list
 }
 
+/// Team/folder display name derived from an agent's configured `folder` (resolved through this computer's team
+/// names when possible, else the folder's final path segment so cross-OS paths like `/Users/.../ff` or
+/// `C:\Users\...\arcady` still group under `ff` / `arcady`).
+fn team_for_folder(app: &App, folder: Option<&str>) -> Option<String> {
+    let raw = folder.map(str::trim).filter(|f| !f.is_empty())?;
+    let inner = app.read();
+    if let Some(id) = inner.team_called(raw)
+        && let Some(name) = inner.team_name(&id)
+    {
+        return Some(name.to_string());
+    }
+    if let Ok(resolved) = folder_of(app, Some(raw))
+        && let Some(name) = inner.folder_called(&resolved).0
+    {
+        return Some(name);
+    }
+    raw.trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .find(|part| !part.is_empty())
+        .map(str::to_string)
+}
+
 /// Read every agent in memory, and set what runs here.
 pub(in crate::tower) async fn settle(app: &Arc<App>) {
     let _definitions = app.engine.definitions.write().await;
@@ -418,7 +440,7 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
         let digest = memory::digest(&doc.body);
         let cid = airband_core::engine::charter_id(&doc.path, &doc.body);
         let stem = doc.path.rsplit('/').next().unwrap_or(&doc.path).trim_end_matches(".md").to_string();
-        let mut entry = AgentListed { id: Some(cid.clone()), name: stem, path: doc.path.clone(), state: AgentState::Broken, why: None, holder: None, agent: None, reports_to: None, manages: false, purpose: None, card: None, triggers: Vec::new(), harness: None, model: None, computers: Vec::new(), avatar: None, may: Vec::new(), asks: Vec::new(), never: Vec::new() };
+        let mut entry = AgentListed { id: Some(cid.clone()), name: stem, path: doc.path.clone(), team: None, state: AgentState::Broken, why: None, holder: None, agent: None, reports_to: None, manages: false, purpose: None, card: None, triggers: Vec::new(), harness: None, model: None, computers: Vec::new(), avatar: None, may: Vec::new(), asks: Vec::new(), never: Vec::new() };
         let (head, charter) = match read(&doc.body) {
             Ok(read) => read,
             Err(why) => {
@@ -428,6 +450,7 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
             }
         };
         entry.name = head.name.trim().to_string();
+        entry.team = team_for_folder(app, head.folder.as_deref());
         entry.reports_to = head.reports_to.as_deref().map(str::trim).filter(|l| !l.is_empty()).map(String::from);
         entry.manages = head.manages;
         entry.purpose = purpose::for_card(app, &head.name, &charter, &seen.purposes);
@@ -486,6 +509,7 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
         // A proposed edit is displayed on the card; only the approved file identifies the session.
         entry.id = Some(cid.clone());
         entry.name = head.name.trim().to_string();
+        entry.team = team_for_folder(app, head.folder.as_deref());
         entry.reports_to = ownership::lead(&head);
         entry.manages = head.manages;
         entry.avatar = seen

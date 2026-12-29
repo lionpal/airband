@@ -463,6 +463,10 @@ pub struct AgentListed {
     pub name: String,
     /// Its file's path in memory.
     pub path: String,
+    /// The team or folder name it works in (derived from `AgentHead::folder`), so dormant agents group under their
+    /// team instead of appearing ungrouped. Omitted by older towers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
     pub state: AgentState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,

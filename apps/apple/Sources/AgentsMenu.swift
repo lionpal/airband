@@ -424,12 +424,19 @@ private struct AgentsList: View, Equatable {
                     }
                 }
                 if !ungroupedDormant.isEmpty {
-                    Text("Not running")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Palette.quiet)
-                        .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 4)
-                    ForEach(ungroupedDormant, id: \.name) { dormant in
-                        dormantCard(dormant, colour: nil)
+                    let grouped = Dictionary(grouping: ungroupedDormant) { $0.agentCard.team?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+                    let keys = grouped.keys.sorted { a, b in
+                        if a.isEmpty != b.isEmpty { return !a.isEmpty }
+                        return a.localizedCaseInsensitiveCompare(b) == .orderedAscending
+                    }
+                    ForEach(keys, id: \.self) { teamName in
+                        Text(teamName.isEmpty ? "Not running" : teamName)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Palette.quiet)
+                            .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 4)
+                        ForEach(grouped[teamName] ?? [], id: \.name) { dormant in
+                            dormantCard(dormant, colour: nil)
+                        }
                     }
                 }
                 if model.view.online {
