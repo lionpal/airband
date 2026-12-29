@@ -792,11 +792,12 @@ pub(super) fn restartable(inner: &Inner, cfg: &config::Config, id: &str) -> Opti
     let target = inner.find(id)?;
     let kept = inner.kept_held(id)?;
     let held = cfg.launchers.get(&kept.launcher)?.held.as_ref()?;
+    let named = inner.defined_id.contains_key(id) || inner.defined_as.contains_key(id);
     let resumes = match held {
         config::Held::Lines { fresh, resume, .. } => [fresh, resume].iter().all(|args| args.iter().any(|arg| arg.contains("{id}"))),
         config::Held::Acp { .. } => kept.session.is_some(),
     };
-    (resumes && target.agent.deliver == Some(Deliver::Held) && !being_taken_over(inner, id)).then_some(kept)
+    ((resumes || named) && target.agent.deliver == Some(Deliver::Held) && !being_taken_over(inner, id)).then_some(kept)
 }
 
 /// Replace one holder and resume the saved native conversation.
@@ -890,7 +891,18 @@ async fn replace_holder(app: &Arc<App>, kept: &Kept) -> Result<(), String> {
     // An older tower could attach multiple runs to one dead process.
     // Only the confirmed end closes those runs. Waiting triggers stay queued.
     schedules::session_ended(app, id);
-    revive(app, kept).await?;
+    let named = {
+        let inner = app.read();
+        inner.defined_id.contains_key(id) || inner.defined_as.contains_key(id)
+    };
+    if let Err(why) = revive(app, kept).await {
+        if named {
+            log(format!("{}: native resume failed ({why}); reopening a fresh session for this named agent", short_id(id)));
+            reopen(app, kept, true).await?;
+        } else {
+            return Err(why);
+        }
+    }
     if let Some(s) = app.change().session(id) { s.waiting = true; }
     Ok(())
 }
@@ -1234,7 +1246,15 @@ mod tests {
         assert!(!check(lines(&[]), None));
         let acp = serde_json::json!({"by":"acp","program":["fixture"]});
         assert!(!check(acp.clone(), None));
-        assert!(check(acp, Some("native")));
+        assert!(check(acp.clone(), Some("native")));
+        // Named agents are always restartable even when an ACP session id was not recorded yet (reopens fresh).
+        let app = crate::tower::http::tests::app_with("restart-named-acp", serde_json::json!({ "launchers": {"l": {"argv": ["fixture"], "harness": "fixture", "held": acp}} }));
+        let mut inner = app.change();
+        let agent = Agent { cwd: Some("/w/shop".into()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with("a", "fixture") };
+        inner.check_in(&agent).unwrap();
+        inner.held.push(Kept { session: None, ..kept("a", "/w/shop") });
+        inner.defined_id.insert("a".into(), "1122334455667788".into());
+        assert!(restartable(&inner, &app.cfg(), "a").is_some());
     }
 
     #[tokio::test]

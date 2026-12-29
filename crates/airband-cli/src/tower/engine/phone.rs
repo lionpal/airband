@@ -7,9 +7,9 @@ use airband_core::engine::{AgentFile, AgentState, Allowed, Note, PauseAgent};
 /// How many of an agent's notes are listed, newest first.
 const NOTES_MOST: usize = 200;
 
-pub(in crate::tower) async fn file(app: &Arc<App>, name: &str) -> Result<AgentFile, String> {
+pub(in crate::tower) async fn file(app: &Arc<App>, id: Option<&str>, name: &str) -> Result<AgentFile, String> {
     tick(app).await;
-    let listed = app.engine.with(|k| k.listed.iter().find(|a| a.name == name.trim()).cloned()).ok_or_else(|| format!("There's no agent called {name}."))?;
+    let listed = app.engine.resolve_listed(id, name).ok_or_else(|| format!("There's no agent called {name}."))?;
     let dir = app.engine.dir();
     let file = airband_io::files::read_text(&dir.join(&listed.path)).map_err(|e| e.to_string())?.ok_or_else(|| format!("{} is not in memory on this computer", listed.path))?;
     let mut notes = Vec::new();
@@ -37,8 +37,8 @@ pub(in crate::tower) async fn file(app: &Arc<App>, name: &str) -> Result<AgentFi
 
 pub(in crate::tower) async fn pause(app: &Arc<App>, ask: PauseAgent) -> Result<(), String> {
     tick(app).await;
-    let name = ask.name.trim();
-    let listed = app.engine.with(|k| k.listed.iter().find(|a| a.name == name).cloned()).ok_or_else(|| format!("There's no agent called {name}."))?;
+    let listed = app.engine.resolve_listed(ask.id.as_deref(), &ask.name).ok_or_else(|| format!("There's no agent called {}.", ask.name.trim()))?;
+    let name = listed.name.as_str();
     match listed.state {
         AgentState::Paused if ask.paused => return Ok(()),
         AgentState::Here | AgentState::Elsewhere if !ask.paused => return Ok(()),
@@ -127,17 +127,24 @@ fn move_memory_folder(dir: &std::path::Path, old_name: &str, new_name: &str) -> 
     Ok(present)
 }
 
-/// Rename an agent defined in memory from his phone: updates its file (`name`), its memory/avatar folder,
-/// any workers whose `reports_to` named it, and its local session bindings, keeping everything allowed with no
-/// second card. Returns the normalized new name.
+/// Rename an agent defined in memory from his phone: resolves it by immutable charter id, live session id, or
+/// current name; stamps its immutable id comment; preserves its id-keyed avatar; updates its file (`name`),
+/// memory folder, workers' `reports_to`, and session bindings, keeping everything allowed with no second card.
+#[cfg(test)]
 pub(in crate::tower) async fn rename(app: &Arc<App>, old_name: &str, typed: &str, session_id: &str) -> Result<String, String> {
+    rename_by_id(app, None, old_name, typed, session_id).await
+}
+
+pub(in crate::tower) async fn rename_by_id(app: &Arc<App>, id: Option<&str>, old_name: &str, typed: &str, session_id: &str) -> Result<String, String> {
     let new_name = typed.split_whitespace().collect::<Vec<_>>().join(" ");
     if new_name.is_empty() || new_name.chars().count() > 64 || new_name.contains(['/', '\\']) || !airband_core::engine::path_reads(&format!("{new_name}/{}", airband_core::engine::AVATAR)) {
         return Err("An agent\u{2019}s name must be 1 to 64 characters without slashes.".into());
     }
     tick(app).await;
     let all = app.engine.with(|k| k.listed.clone());
-    let listed = all.iter().find(|a| a.name.eq_ignore_ascii_case(old_name.trim())).cloned()
+    let listed = resolve(&all, id, session_id)
+        .or_else(|| resolve(&all, id, old_name))
+        .cloned()
         .ok_or_else(|| format!("No agent charter named {} was found in memory (it may have been removed or replaced by another charter on this session).", old_name.trim()))?;
     if listed.name == new_name {
         return Ok(new_name);
@@ -149,7 +156,18 @@ pub(in crate::tower) async fn rename(app: &Arc<App>, old_name: &str, typed: &str
     let file = dir.join(&listed.path);
     let body = airband_io::files::read_text(&file).map_err(|e| e.to_string())?.ok_or_else(|| format!("{} is not in memory on this computer", listed.path))?;
     let (head, _) = agents::read(&body)?;
-    let changed = head_string_as(&body, "name", &new_name)?;
+    let (cid, with_id) = airband_core::engine::ensure_charter_id(&listed.path, &body)?;
+    let changed = head_string_as(&with_id, "name", &new_name)?;
+    // Ensure the id-keyed avatar exists before moving the legacy notes folder so the badge never vanishes on rename.
+    let id_avatar = dir.join(airband_core::engine::avatar_path_for_id(&cid));
+    let legacy_avatar = dir.join(&listed.name).join(airband_core::engine::AVATAR);
+    if !id_avatar.exists()
+        && let Ok(Some(raw)) = airband_io::files::read_bytes(&legacy_avatar)
+        && let Some(parent) = id_avatar.parent()
+        && airband_io::files::make_folder(parent).is_ok()
+    {
+        airband_io::files::write_atomic(&id_avatar, &raw).ok();
+    }
     let moved = move_memory_folder(&dir, &listed.name, &new_name)?;
     if let Err(e) = airband_io::files::write_atomic(&file, changed.as_bytes()) {
         if moved && let Err(why) = move_memory_folder(&dir, &new_name, &listed.name) {
@@ -166,6 +184,7 @@ pub(in crate::tower) async fn rename(app: &Arc<App>, old_name: &str, typed: &str
     for worker in all.iter().filter(|a| a.path != listed.path && a.reports_to.as_deref().is_some_and(|r| r.trim().eq_ignore_ascii_case(&listed.name))) {
         let wfile = dir.join(&worker.path);
         let Ok(Some(wbody)) = airband_io::files::read_text(&wfile) else { continue };
+        let Ok((_, wbody)) = airband_core::engine::ensure_charter_id(&worker.path, &wbody) else { continue };
         let Ok(wchanged) = head_string_as(&wbody, "reports_to", &new_name) else { continue };
         if airband_io::files::write_atomic(&wfile, wchanged.as_bytes()).is_ok()
             && !matches!(worker.state, AgentState::Broken | AgentState::Asking | AgentState::Refused)
@@ -174,14 +193,16 @@ pub(in crate::tower) async fn rename(app: &Arc<App>, old_name: &str, typed: &str
             app.db(move |store| sync::keep_allowed(store, &allowed, false)).await;
         }
     }
+    let id_key = agents::bound_id_key(&cid, head.session.as_deref());
     let old_key = agents::bound_key(&listed.name, head.session.as_deref());
     let new_key = agents::bound_key(&new_name, head.session.as_deref());
-    let (old_n, new_n, sid) = (listed.name.clone(), new_name.clone(), session_id.to_string());
+    let (old_n, new_n, sid, path) = (listed.name.clone(), new_name.clone(), session_id.to_string(), listed.path.clone());
     app.db(move |store| {
         use rusqlite::params;
         drop(store.conn().execute("delete from bound where name = ?1", [&old_key]));
+        drop(store.conn().execute("insert or replace into bound (name, agent) values (?1, ?2)", params![id_key, sid]));
         drop(store.conn().execute("insert or replace into bound (name, agent) values (?1, ?2)", params![new_key, sid]));
-        drop(store.conn().execute("update engine_sessions set name = ?2 where lower(name) = lower(?1)", params![old_n, new_n]));
+        drop(store.conn().execute("update engine_sessions set name = ?2 where path = ?3 or lower(name) = lower(?1)", params![old_n, new_n, path]));
         drop(store.conn().execute("update engine_sessions set lead = ?2 where lower(lead) = lower(?1)", params![old_n, new_n]));
     }).await;
     tick(app).await;
@@ -234,9 +255,9 @@ pub(in crate::tower) async fn new_agent(app: &Arc<App>, ask: airband_core::engin
     let changing = match ask.change.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(name) => {
             tick(app).await;
-            let path = app.engine.with(|k| k.listed.iter().find(|a| a.name == name).map(|a| a.path.clone()));
-            let Some(path) = path else { return airband_core::radio::Reply { say: format!("There's no agent called {name} any more."), ..Default::default() } };
-            Some(format!("\nThe user tapped Change on the agent \"{name}\": its file is {path} in memory. Read it, then ask in one short line what they'd like different, and change only that (keep everything else as it is). The changed file waits for their tap, like a new one; say so in one line."))
+            let found = app.engine.resolve_listed(None, name);
+            let Some(found) = found else { return airband_core::radio::Reply { say: format!("There's no agent called {name} any more."), ..Default::default() } };
+            Some(format!("\nThe user tapped Change on the agent \"{}\": its file is {} in memory. Read it, then ask in one short line what they'd like different, and change only that (keep everything else as it is). The changed file waits for their tap, like a new one; say so in one line.", found.name, found.path))
         }
         None => None,
     };
@@ -576,28 +597,47 @@ fn conversation(app: &Arc<App>, id: &str) -> Option<(String, String, String)> {
 /// The team the chats that make agents are in: the memory folder, by this name.
 pub(in crate::tower) const AGENTS_TEAM: &str = "agents";
 
-/// An agent's picture, by its name, from memory here.
-pub(in crate::tower) async fn avatar(app: &Arc<App>, name: &str) -> Result<airband_core::engine::Avatar, String> {
+/// An agent's picture, by its immutable id or name, from memory here. Reads `avatars/<id>.jpg` first and falls
+/// back to the legacy `<name>/avatar.jpg` slot.
+pub(in crate::tower) async fn avatar(app: &Arc<App>, id: Option<&str>, name: &str) -> Result<airband_core::engine::Avatar, String> {
     tick(app).await;
-    let listed = app.engine.with(|k| k.listed.iter().find(|a| a.name == name.trim()).cloned()).ok_or_else(|| format!("There's no agent called {name}."))?;
+    let listed = app.engine.resolve_listed(id, name).ok_or_else(|| format!("There's no agent called {name}."))?;
     listed.avatar.as_ref().ok_or_else(|| format!("{} has no picture", listed.name))?;
-    let raw = airband_io::files::read_bytes(&app.engine.dir().join(&listed.name).join(airband_core::engine::AVATAR)).map_err(|e| e.to_string())?.ok_or_else(|| format!("{}'s picture is not on this computer yet", listed.name))?;
+    let dir = app.engine.dir();
+    let cid = listed.id.clone().unwrap_or_else(|| airband_core::engine::path_charter_id(&listed.path));
+    let id_file = dir.join(airband_core::engine::avatar_path_for_id(&cid));
+    let legacy_file = dir.join(&listed.name).join(airband_core::engine::AVATAR);
+    let raw = airband_io::files::read_bytes(&id_file)
+        .ok()
+        .flatten()
+        .or_else(|| airband_io::files::read_bytes(&legacy_file).ok().flatten())
+        .ok_or_else(|| format!("{}'s picture is not on this computer yet", listed.name))?;
     let jpeg = airband_core::encode::base64(&raw);
     Ok(airband_core::engine::Avatar { name: listed.name, version: airband_core::engine::avatar_version(&jpeg), jpeg })
 }
 
-/// He gave an agent a picture, or took it away: kept in the folder named for it in memory, so every computer has
-/// it. Only how it looks: nothing it may do changes, so there is no card.
+/// He gave an agent a picture, or took it away: kept under `avatars/<id>.jpg` (immutable across renames) and
+/// mirrored to `<name>/avatar.jpg` for older towers. Only how it looks: nothing it may do changes, so there is
+/// no card.
 pub(in crate::tower) async fn set_avatar(app: &Arc<App>, ask: airband_core::engine::SetAvatar) -> Result<(), String> {
     use airband_core::engine::{AVATAR, AVATAR_LARGEST};
     tick(app).await;
-    let name = app.engine.with(|k| k.listed.iter().find(|a| a.name == ask.name.trim()).map(|a| a.name.clone())).ok_or_else(|| format!("There's no agent called {}.", ask.name.trim()))?;
-    let file = app.engine.dir().join(&name).join(AVATAR);
+    let listed = app.engine.resolve_listed(ask.id.as_deref(), &ask.name).ok_or_else(|| format!("There's no agent called {}.", ask.name.trim()))?;
+    let dir = app.engine.dir();
+    let cid = listed.id.clone().unwrap_or_else(|| airband_core::engine::path_charter_id(&listed.path));
+    let id_file = dir.join(airband_core::engine::avatar_path_for_id(&cid));
+    let legacy_file = dir.join(&listed.name).join(AVATAR);
     match ask.jpeg.as_deref() {
-        None => match airband_io::files::remove(&file) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("Its picture could not be removed: {}", airband_core::prose::clip(&e.to_string(), 80))),
-            _ => {}
-        },
+        None => {
+            for file in [&id_file, &legacy_file] {
+                match airband_io::files::remove(file) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(format!("Its picture could not be removed: {}", airband_core::prose::clip(&e.to_string(), 80)));
+                    }
+                    _ => {}
+                }
+            }
+        }
         Some(b64) => {
             let raw = airband_core::encode::unbase64(b64).ok_or("The picture came damaged. Send it again.")?;
             if raw.len() > AVATAR_LARGEST {
@@ -606,10 +646,12 @@ pub(in crate::tower) async fn set_avatar(app: &Arc<App>, ask: airband_core::engi
             if !raw.starts_with(&[0xFF, 0xD8, 0xFF]) && !raw.starts_with(b"\x89PNG\r\n\x1a\n") {
                 return Err("Send a JPEG or PNG picture.".into());
             }
-            if let Some(dir) = file.parent() {
-                airband_io::files::make_folder(dir).map_err(|e| e.to_string())?;
+            for file in [&id_file, &legacy_file] {
+                if let Some(parent) = file.parent() {
+                    airband_io::files::make_folder(parent).map_err(|e| e.to_string())?;
+                }
+                airband_io::files::write_atomic(file, &raw).map_err(|e| format!("Its picture could not be saved: {}", airband_core::prose::clip(&e.to_string(), 80)))?;
             }
-            airband_io::files::write_atomic(&file, &raw).map_err(|e| format!("Its picture could not be saved: {}", airband_core::prose::clip(&e.to_string(), 80)))?;
         }
     }
     tick(app).await;

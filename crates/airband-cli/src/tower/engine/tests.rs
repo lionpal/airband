@@ -206,12 +206,12 @@ async fn an_agent_in_memory_runs_only_once_he_allows_it_and_its_run_ends_with_th
     let card = app.read().log.iter().rev().find(|e| e.permit.is_some()).cloned().unwrap();
     assert_eq!(card.kind, Some(Kind::NeedsYou));
     assert!(card.full.contains("You answer the inbox.") && card.full.contains("agents/inbox.md"), "the card shows the file whole: {}", card.full);
-    assert!(matches!(run_now(&app, RunNow { name: "inbox".into(), prompt: None, from: None }).await, Ran::Refused { .. }), "nothing runs before he allows it");
+    assert!(matches!(run_now(&app, RunNow { id: None, name: "inbox".into(), prompt: None, from: None }).await, Ran::Refused { .. }), "nothing runs before he allows it");
     assert!(ways.0.lock().unwrap().is_empty());
 
     answer_card(&app, permit::ALLOW, Some(true));
     until_state(&app, "inbox", AgentState::Here).await;
-    let Ran::Started { run } = run_now(&app, RunNow { name: "inbox".into(), prompt: Some("Two replies came in.".into()), from: None }).await else { panic!("not run") };
+    let Ran::Started { run } = run_now(&app, RunNow { id: None, name: "inbox".into(), prompt: Some("Two replies came in.".into()), from: None }).await else { panic!("not run") };
     let words = until(|| ways.0.lock().unwrap().first().cloned()).await;
     assert_eq!(words.0, "a1");
     assert!(!words.1.contains("read-only check"), "a run is not told to look over its tools each time");
@@ -228,7 +228,7 @@ async fn an_agent_in_memory_runs_only_once_he_allows_it_and_its_run_ends_with_th
     // the charter is told once to a session that keeps it, and again when it changes
     let other = agent(&app, "requester");
     let sender = airband_core::peer::local::Sender { agent: Some("requester".into()), ..Default::default() };
-    let Ran::Started { .. } = run_now(&app, RunNow { name: "inbox".into(), prompt: Some("Again.".into()), from: Some(sender) }).await else { panic!("not run") };
+    let Ran::Started { .. } = run_now(&app, RunNow { id: None, name: "inbox".into(), prompt: Some("Again.".into()), from: Some(sender) }).await else { panic!("not run") };
     let second = until(|| ways.0.lock().unwrap().get(1).cloned()).await;
     assert!(!second.1.contains("Your charter"), "{}", second.1);
     assert!(second.1.contains(&format!("/{other} asks you:\nAgain.")), "{}", second.1);
@@ -334,7 +334,7 @@ async fn stopping_a_run_skips_it_without_a_failure_or_a_result() {
     write(&app, "agents/inbox.md", &file("inbox", &callsign, "", "Draft replies.")).await;
     answer_card(&app, permit::ALLOW, Some(true));
     until_state(&app, "inbox", AgentState::Here).await;
-    let Ran::Started { run } = run_now(&app, RunNow { name: "inbox".into(), prompt: None, from: None }).await else { panic!("not run") };
+    let Ran::Started { run } = run_now(&app, RunNow { id: None, name: "inbox".into(), prompt: None, from: None }).await else { panic!("not run") };
     until(|| app.schedules.with(|k| k.open.get(&run.id).filter(|r| r.state == RunState::Running).cloned())).await;
     let target = app.read().find("a1").unwrap().agent.clone();
     let event = Event::Stopped { why: None, ended: Some(TurnEnded::Interrupted), failure: None, resets: None };
@@ -387,7 +387,7 @@ async fn a_run_whose_held_agent_lost_its_holder_carries_it_on_rather_than_failin
     until_state(&app, "watch", AgentState::Here).await;
     // the tower ran it, and its process went (its tool stopped at a usage limit): still listed, held no more
     app.change().session("o1").unwrap().agent.deliver = Some(Deliver::Held);
-    let Ran::Started { run } = run_now(&app, RunNow { name: "watch".into(), prompt: Some("Look.".into()), from: None }).await else { panic!("not run") };
+    let Ran::Started { run } = run_now(&app, RunNow { id: None, name: "watch".into(), prompt: Some("Look.".into()), from: None }).await else { panic!("not run") };
     let ended = until(|| app.schedules.with(|k| (!k.open.contains_key(&run.id)).then_some(())).and_then(|_| {
         let l = futures_now(list(&app));
         l.agents.into_iter().find(|a| a.name == "watch").and_then(|a| a.triggers.into_iter().find_map(|t| t.runs.into_iter().find(|r| r.id == run.id)))
@@ -561,6 +561,7 @@ async fn what_an_agent_that_reports_to_another_would_tell_him_goes_to_that_one_a
 
     let outsider = agent(&app, "unrelated");
     let ask_from = |id: &str, name: &str| RunNow {
+        id: None,
         name: name.into(), prompt: Some("test request".into()),
         from: Some(airband_core::peer::local::Sender { agent: Some(id.into()), ..Default::default() }),
     };
@@ -619,7 +620,7 @@ async fn what_an_agent_ends_a_run_with_is_its_record_and_reaches_him_only_when_i
     write(&app, "agents/inbox.md", &file("inbox", &callsign, "", "You answer the inbox.")).await;
     answer_card(&app, permit::ALLOW, Some(true));
     until_state(&app, "inbox", AgentState::Here).await;
-    let Ran::Started { .. } = run_now(&app, RunNow { name: "inbox".into(), prompt: Some("Look.".into()), from: None }).await else { panic!("not run") };
+    let Ran::Started { .. } = run_now(&app, RunNow { id: None, name: "inbox".into(), prompt: Some("Look.".into()), from: None }).await else { panic!("not run") };
     until(|| app.read().run_lines.iter().next().cloned()).await;
 
     let said = |id: &str, kind: Kind, words: &str| {
@@ -745,22 +746,22 @@ async fn his_phone_lists_an_agent_with_its_purpose_and_card_shows_its_file_and_n
     assert_eq!(asking.purpose.as_deref(), Some("Run the storefront watch for the user."));
     let card = app.read().log.iter().rev().find(|e| e.permit.is_some()).map(|e| e.id.clone()).unwrap();
     assert_eq!(asking.card.as_deref(), Some(card.as_str()), "the card's line, which his Allow on the page answers");
-    assert!(phone::pause(&app, airband_core::engine::PauseAgent { name: "watchdog".into(), paused: true }).await.is_err(), "a version he has not allowed is not paused for him");
+    assert!(phone::pause(&app, airband_core::engine::PauseAgent { id: None, name: "watchdog".into(), paused: true }).await.is_err(), "a version he has not allowed is not paused for him");
 
     answer_card(&app, permit::ALLOW, Some(true));
     let here = until_state(&app, "watchdog", AgentState::Here).await;
     assert_eq!(here.card, None);
-    let shown = phone::file(&app, "watchdog").await.unwrap();
+    let shown = phone::file(&app, None, "watchdog").await.unwrap();
     assert!(shown.file.starts_with("+++\nname = \"watchdog\"") && shown.file.contains("More below."), "{}", shown.file);
     assert_eq!(shown.notes.iter().map(|n| n.path.as_str()).collect::<Vec<_>>(), ["watchdog/ledger.md"]);
 
     let cards = app.read().log.iter().filter(|e| e.permit.is_some()).count();
-    phone::pause(&app, airband_core::engine::PauseAgent { name: "watchdog".into(), paused: true }).await.unwrap();
+    phone::pause(&app, airband_core::engine::PauseAgent { id: None, name: "watchdog".into(), paused: true }).await.unwrap();
     until_state(&app, "watchdog", AgentState::Paused).await;
     assert!(app.schedules.with(|k| k.schedules.is_empty()), "nothing of it runs");
     let written = std::fs::read_to_string(app.engine.dir().join("agents/watchdog.md")).unwrap();
     assert!(written.contains("paused = true\n") && written.find("paused").unwrap() < written.find("[[when]]").unwrap(), "{written}");
-    phone::pause(&app, airband_core::engine::PauseAgent { name: "watchdog".into(), paused: false }).await.unwrap();
+    phone::pause(&app, airband_core::engine::PauseAgent { id: None, name: "watchdog".into(), paused: false }).await.unwrap();
     until_state(&app, "watchdog", AgentState::Here).await;
     assert_eq!(app.read().log.iter().filter(|e| e.permit.is_some()).count(), cards, "no card was put to him for his own change");
     assert!(!std::fs::read_to_string(app.engine.dir().join("agents/watchdog.md")).unwrap().contains("paused"));
@@ -1136,12 +1137,12 @@ async fn an_agents_picture_is_kept_in_memory_and_reaches_another_computer_byte_f
     assert_eq!(state_of(&app, "lead").await.avatar, None, "no picture: its initials");
 
     let jpeg: Vec<u8> = [0xFF, 0xD8, 0xFF, 0xE0].into_iter().chain((0..2000u32).map(|i| (i * 7 % 251) as u8)).chain([0x00, 0xFF, 0xD9]).collect();
-    let set = |jpeg: Option<Vec<u8>>| SetAvatar { name: "lead".into(), jpeg: jpeg.map(|j| airband_core::encode::base64(&j)) };
+    let set = |jpeg: Option<Vec<u8>>| SetAvatar { id: None, name: "lead".into(), jpeg: jpeg.map(|j| airband_core::encode::base64(&j)) };
     assert!(phone::set_avatar(&app, set(Some(b"GIF89a not a jpeg".to_vec()))).await.is_err());
     assert!(phone::set_avatar(&app, set(Some(vec![0xFF; 300 * 1024]))).await.is_err(), "too big");
     phone::set_avatar(&app, set(Some(jpeg.clone()))).await.unwrap();
     let version = state_of(&app, "lead").await.avatar.expect("listed by version");
-    let got = phone::avatar(&app, "lead").await.unwrap();
+    let got = phone::avatar(&app, None, "lead").await.unwrap();
     assert_eq!((got.version.as_str(), airband_core::encode::unbase64(&got.jpeg).unwrap()), (version.as_str(), jpeg.clone()));
 
     // to another computer, as memory goes: the same bytes on its disk
@@ -1156,7 +1157,7 @@ async fn an_agents_picture_is_kept_in_memory_and_reaches_another_computer_byte_f
     // A transparent PNG replaces the JPEG in the same synced slot and has its own version.
     let png = airband_core::encode::unbase64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=").unwrap();
     phone::set_avatar(&app, set(Some(png.clone()))).await.unwrap();
-    let got = phone::avatar(&app, "lead").await.unwrap();
+    let got = phone::avatar(&app, None, "lead").await.unwrap();
     assert_ne!(got.version, version);
     assert_eq!(state_of(&app, "lead").await.avatar.as_deref(), Some(got.version.as_str()));
     assert_eq!(airband_core::encode::unbase64(&got.jpeg).unwrap(), png);
@@ -1183,8 +1184,10 @@ async fn renaming_a_defined_agent_updates_its_file_avatar_workers_and_stays_allo
     until_state(&app, "worker", AgentState::Here).await;
 
     let png = airband_core::encode::unbase64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=").unwrap();
-    phone::set_avatar(&app, SetAvatar { name: "lead".into(), jpeg: Some(airband_core::encode::base64(&png)) }).await.unwrap();
-    let avatar_ver = state_of(&app, "lead").await.avatar.expect("avatar before rename");
+    phone::set_avatar(&app, SetAvatar { id: None, name: "lead".into(), jpeg: Some(airband_core::encode::base64(&png)) }).await.unwrap();
+    let before_state = state_of(&app, "lead").await;
+    let lead_id = before_state.id.clone().expect("charter id before rename");
+    let avatar_ver = before_state.avatar.expect("avatar before rename");
 
     // Duplicate name is refused.
     assert!(phone::rename(&app, "lead", "worker", "s1").await.is_err());
@@ -1202,15 +1205,20 @@ async fn renaming_a_defined_agent_updates_its_file_avatar_workers_and_stays_allo
     assert_eq!(std::fs::read(dir.join("agents/lead.md")).unwrap(), lead_file);
     assert_eq!(std::fs::read(dir.join("agents/worker.md")).unwrap(), worker_file);
 
-    // Valid rename updates name, keeps avatar + allowance, and rewrites worker's reports_to.
-    let renamed = phone::rename(&app, "lead", "build captain", "s1").await.unwrap();
+    // Valid rename updates name, keeps immutable id + avatar + allowance, and rewrites worker's reports_to.
+    let renamed = phone::rename_by_id(&app, Some(&lead_id), "wrong-stale-name", "build captain", "s1").await.unwrap();
     assert_eq!(renamed, "build captain");
     assert_eq!(std::fs::read_to_string(dir.join("build captain/note.md")).unwrap(), "current");
     let now = state_of(&app, "build captain").await;
+    assert_eq!(now.id.as_deref(), Some(lead_id.as_str()), "charter id is immutable across renames");
     assert_eq!(now.state, AgentState::Here, "renamed by user: no second approval card");
     assert_eq!(now.avatar.as_deref(), Some(avatar_ver.as_str()), "avatar moved with renamed agent");
-    let got_avatar = phone::avatar(&app, "build captain").await.unwrap();
+    // Immutable id still resolves file, avatar, and pause even if caller passes the stale pre-rename name.
+    let got_avatar = phone::avatar(&app, Some(&lead_id), "lead").await.unwrap();
     assert_eq!(airband_core::encode::unbase64(&got_avatar.jpeg).unwrap(), png);
+    let got_file = phone::file(&app, Some(&lead_id), "lead").await.unwrap();
+    assert_eq!(got_file.name, "build captain");
+    assert!(got_file.file.contains(&format!("# airband-id: {lead_id}")));
     let worker_now = state_of(&app, "worker").await;
     assert_eq!(worker_now.state, AgentState::Here, "worker stayed allowed after lead rename");
     assert_eq!(worker_now.reports_to.as_deref(), Some("build captain"));

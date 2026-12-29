@@ -466,39 +466,52 @@ pub(super) async fn run_agent(app: &Arc<App>, file: &str, prompt: String, sender
 /// that run. The next due turn uses the current binding and the normal launch
 /// lock. Never send the interrupted prompt again.
 async fn reconcile_runs(app: &Arc<App>) {
+    let now = now_secs();
+    // Clear orphaned runs that never attached to a session after startup timeout.
+    let unattached: Vec<Run> = app.schedules.with(|k| {
+        let ids: Vec<String> = k.open.values()
+            .filter(|r| r.state == RunState::Running && r.agent.is_none() && now.saturating_sub(r.at) > 180)
+            .map(|r| r.id.clone())
+            .collect();
+        ids.into_iter().filter_map(|id| k.open.remove(&id)).collect()
+    });
+    for orphaned in unattached {
+        finish_turn(app, orphaned, None, Some("The scheduled run did not finish starting."), true);
+    }
     let candidates: Vec<_> = app.schedules.with(|k| k.open.values().filter_map(|r| {
         let s = k.schedules.get(&r.schedule)?;
         if r.state != RunState::Running || s.fresh || s.state != ScheduleState::On || s.agent_file.is_none() {
             return None;
         }
-        Some((r.id.clone(), r.agent.clone()?, s.agent.clone()?))
+        Some((r.id.clone(), r.agent.clone()?, s.agent.clone()))
     }).collect());
     for (run, old, owner) in candidates {
         let lock = app.reviving.one_at_a_time(&old);
         let Ok(_one) = lock.try_lock() else { continue };
+        let same_owner = owner.as_deref() == Some(old.as_str());
         let eligible = |inner: &Inner| {
             if inner.restarting.contains(&old) || held::being_taken_over(inner, &old) { return false; }
-            if old != owner {
-                // A handoff already chose the successor. A matching name alone
+            if !same_owner {
+                // A handoff chose a successor (or cleared the dead binding). A matching name alone
                 // cannot authorize a transfer or a second writer.
                 return inner.find(&old).is_none() && inner.kept_held(&old).is_none()
-                    && inner.find(&owner).is_some_and(|s| !s.archived);
+                    && owner.as_deref().is_none_or(|o| inner.find(o).is_some_and(|s| !s.archived));
             }
             watch::gone(app, inner, &old)
         };
         if !eligible(&app.read()) || !edges::holder::absent(&old).await { continue; }
-        if old == owner && peers::has_turn_or_delivery(app, &old) { continue; }
+        if same_owner && peers::has_turn_or_delivery(app, &old) { continue; }
         if !eligible(&app.read()) { continue; }
         let removed = app.schedules.with(|k| {
             let r = k.open.get(&run)?;
             let s = k.schedules.get(&r.schedule)?;
             if r.state != RunState::Running || r.agent.as_ref() != Some(&old)
-                || s.agent.as_ref() != Some(&owner) || s.fresh || s.state != ScheduleState::On { return None; }
+                || s.agent != owner || s.fresh || s.state != ScheduleState::On { return None; }
             k.next.remove(&r.schedule);
             k.open.remove(&run)
         });
         let Some(interrupted) = removed else { continue };
-        if old == owner && !app.schedules.with(|k| k.open.values().any(|r|
+        if same_owner && !app.schedules.with(|k| k.open.values().any(|r|
             r.state == RunState::Running && r.agent.as_ref() == Some(&old))) {
             let mut inner = app.change();
             if eligible(&inner) && let Some(s) = inner.session(&old) {

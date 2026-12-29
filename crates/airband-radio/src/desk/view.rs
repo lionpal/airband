@@ -472,7 +472,8 @@ impl Desk {
                 d.reports_to.is_none()
                     && d.state != super::defined::DefinedState::Refused
                     && !rooms.iter().flat_map(|r| r.members.iter()).any(|m| {
-                        m.defined_as.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&d.name))
+                        (!d.id.is_empty() && m.defined_id.as_deref() == Some(d.id.as_str()))
+                            || m.defined_as.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&d.name))
                             || d.agent.as_deref() == Some(m.id.as_str())
                     })
                     && !hidden.iter().any(|h| d.agent.as_deref() == Some(h.id.as_str()))
@@ -635,6 +636,7 @@ pub(super) struct AgentLineIndex<'a> {
     last_said: HashMap<&'a str, &'a str>,
     last_asked: HashMap<&'a str, &'a str>,
     station_of: HashMap<&'a str, (StationId, bool)>,
+    defined_by_id: HashMap<&'a str, &'a super::defined::DefinedAgent>,
     defined_by_name: HashMap<String, &'a super::defined::DefinedAgent>,
 }
 
@@ -665,11 +667,15 @@ impl<'a> AgentLineIndex<'a> {
                 station_of.entry(a.id.as_str()).or_insert_with(|| (cid.clone(), c.online));
             }
         }
+        let mut defined_by_id = HashMap::with_capacity(state.defined.len());
         let mut defined_by_name = HashMap::with_capacity(state.defined.len());
         for d in &state.defined {
+            if !d.id.is_empty() {
+                defined_by_id.entry(d.id.as_str()).or_insert(d);
+            }
             defined_by_name.entry(d.name.to_lowercase()).or_insert(d);
         }
-        Self { open_question, last_said, last_asked, station_of, defined_by_name }
+        Self { open_question, last_said, last_asked, station_of, defined_by_id, defined_by_name }
     }
 }
 
@@ -686,7 +692,7 @@ pub(super) fn rooms(state: &State, agents: &[&ChatAgent], index: &AgentLineIndex
         let station_info = index.station_of.get(a.id.as_str());
         let online = station_info.is_some_and(|(_, on)| *on);
         let asked = index.open_question.get(a.id.as_str()).copied();
-        let member = DeskMember { defined_as: a.defined_as.clone(), avatar: a.defined_as.as_ref().and_then(|d| state.avatars.get(&d.to_lowercase()).cloned()), pinned: state.pins.has(&a.id), tasks: a.tasks.clone(), take_over: a.take_over, taking_over: state.take_overs.shown(&a.id), tool_name: crate::services::tool_name(&a.harness).unwrap_or_default(), id: a.id.clone(), callsign: a.callsign.clone(), state: a.state, subagents: a.subagents, doing: a.doing.clone(), held: a.held, can_stop: a.stops == Some(true), gives_back: a.gives_back, renames: a.renames && online, archives: online, move_to: Vec::new(), cannot_move: String::new(), move_to_computers: Vec::new(), terminal: a.terminal, ends: a.ends, unread: unread_from.get(a.id.as_str()).copied().unwrap_or(0), question: asked.map(|m| m.text.clone()).unwrap_or_default(), question_id: asked.map(|m| m.id.clone()).unwrap_or_default(), harness: a.harness.clone(), badge: a.badge.clone(), model: a.model.clone().unwrap_or_default(), effort: a.effort.clone().unwrap_or_default(), number: a.number.clone(), station: if several_computers { station_info.map(|(id, _)| id.to_string()) } else { None }, agent_card: DeskAgentCard::default() };
+        let member = DeskMember { defined_as: a.defined_as.clone(), defined_id: a.defined_id.clone(), avatar: super::defined::avatar_version(state, a.defined_id.as_deref(), a.defined_as.as_deref()), pinned: state.pins.has(&a.id), tasks: a.tasks.clone(), take_over: a.take_over, taking_over: state.take_overs.shown(&a.id), tool_name: crate::services::tool_name(&a.harness).unwrap_or_default(), id: a.id.clone(), callsign: a.callsign.clone(), state: a.state, subagents: a.subagents, doing: a.doing.clone(), held: a.held, can_stop: a.stops == Some(true), gives_back: a.gives_back, renames: a.renames && online, archives: online, move_to: Vec::new(), cannot_move: String::new(), move_to_computers: Vec::new(), terminal: a.terminal, ends: a.ends, unread: unread_from.get(a.id.as_str()).copied().unwrap_or(0), question: asked.map(|m| m.text.clone()).unwrap_or_default(), question_id: asked.map(|m| m.id.clone()).unwrap_or_default(), harness: a.harness.clone(), badge: a.badge.clone(), model: a.model.clone().unwrap_or_default(), effort: a.effort.clone().unwrap_or_default(), number: a.number.clone(), station: if several_computers { station_info.map(|(id, _)| id.to_string()) } else { None }, agent_card: DeskAgentCard::default() };
         let member = DeskMember { agent_card: card_of(state, a, index), ..member };
         // what the team is doing is said in the name of whoever is doing it, without the team's own name
         let doing = a.doing.as_ref().map(|d| match Some(a.number.as_str()).filter(|rest| !rest.is_empty()) {
@@ -739,7 +745,11 @@ pub(super) fn rooms(state: &State, agents: &[&ChatAgent], index: &AgentLineIndex
 
 /// An agent's card, from its row and, when it is defined in memory, what the Agents page last found of it.
 fn card_of(state: &State, a: &ChatAgent, index: &AgentLineIndex<'_>) -> DeskAgentCard {
-    let defined = a.defined_as.as_ref().and_then(|d| index.defined_by_name.get(&d.to_lowercase()).copied());
+    let defined = a
+        .defined_id
+        .as_deref()
+        .and_then(|id| index.defined_by_id.get(id).copied())
+        .or_else(|| a.defined_as.as_ref().and_then(|d| index.defined_by_name.get(&d.to_lowercase()).copied()));
     let computer = index.station_of.get(a.id.as_str()).map(|(cid, _)| state.computer_name(cid));
     super::agent_card::card(super::agent_card::Of {
         callsign: &a.callsign,
@@ -751,7 +761,7 @@ fn card_of(state: &State, a: &ChatAgent, index: &AgentLineIndex<'_>) -> DeskAgen
         team: Some(a.group.clone()),
         defined,
         workers: defined.map(|d| super::agent_card::workers_of(&d.name, &state.defined)).unwrap_or_default(),
-        avatar: a.defined_as.as_ref().and_then(|d| state.avatars.get(&d.to_lowercase()).cloned()),
+        avatar: super::defined::avatar_version(state, a.defined_id.as_deref(), a.defined_as.as_deref()),
         // what it is doing while it works; the newest thing it said that is not a question to him; what he last asked it
         doing: a.doing.as_deref().filter(|_| a.state == AgentState::Working),
         said: index.last_said.get(a.id.as_str()).copied(),

@@ -45,6 +45,63 @@ pub fn rides_along(topic: &str) -> bool {
 
 /// Where agents' files are kept in memory: `agents/<name>.md`.
 pub const AGENTS_FOLDER: &str = "agents";
+/// Where agents' pictures are kept by immutable charter id: `avatars/<id>.jpg`.
+pub const AVATARS_FOLDER: &str = "avatars";
+/// Prefix for an immutable charter id comment inside an agent file's TOML head (`# airband-id: <id>`).
+/// Stored as a TOML comment so older towers with `deny_unknown_fields` on [`AgentHead`] still read the file.
+pub const CHARTER_ID_COMMENT: &str = "# airband-id:";
+
+/// Path in memory for an agent's picture, keyed by its immutable charter id.
+pub fn avatar_path_for_id(id: &str) -> String {
+    format!("{AVATARS_FOLDER}/{id}.jpg")
+}
+
+/// Whether `id` is a valid immutable charter identifier (8 to 64 ASCII letters, digits, `-` or `_`).
+pub fn charter_id_reads(id: &str) -> bool {
+    let len = id.len();
+    (8..=64).contains(&len) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Deterministic fallback charter id derived from a charter's memory path (`agents/<file>.md`), so every
+/// computer computes the exact same id for pre-existing files without rewriting them or invalidating approvals.
+pub fn path_charter_id(path: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let normalized = path.trim().replace('\\', "/").to_ascii_lowercase();
+    let digest = Sha256::digest(format!("airband-agent-path:{normalized}").as_bytes());
+    crate::encode::hex(&digest[..8])
+}
+
+/// Immutable charter id for an agent file: the explicit `# airband-id: <id>` comment in its TOML head when
+/// present, else the deterministic id derived from its path ([`path_charter_id`]).
+pub fn charter_id(path: &str, body: &str) -> String {
+    if let Ok((head, _)) = split_agent_file(body) {
+        for line in head.lines() {
+            if let Some(rest) = line.trim().strip_prefix(CHARTER_ID_COMMENT) {
+                let candidate = rest.trim();
+                if charter_id_reads(candidate) {
+                    return candidate.to_string();
+                }
+            }
+        }
+    }
+    path_charter_id(path)
+}
+
+/// Ensure an agent file carries its immutable `# airband-id: <id>` comment in its TOML head. If absent, inserts
+/// the file's current deterministic id so the id never changes when stamped and survives future file renames.
+pub fn ensure_charter_id(path: &str, body: &str) -> Result<(String, String), String> {
+    let (head, charter) = split_agent_file(body)?;
+    let id = charter_id(path, body);
+    let already = head.lines().any(|l| l.trim().strip_prefix(CHARTER_ID_COMMENT).is_some_and(|v| charter_id_reads(v.trim())));
+    if already {
+        return Ok((id, body.to_string()));
+    }
+    let mut stamped = format!("{CHARTER_ID_COMMENT} {id}\n{head}");
+    if !stamped.ends_with('\n') {
+        stamped.push('\n');
+    }
+    Ok((id, format!("+++\n{stamped}+++\n{charter}")))
+}
 /// How long events are kept, on every computer: long enough for one that was away to catch up.
 pub const EVENTS_KEPT_SECS: u64 = 3 * 24 * 3600;
 /// The most of a file in memory that is kept and passed on: memory is words, not data.
@@ -399,6 +456,10 @@ pub enum AgentState {
 /// One agent defined in memory, as listed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentListed {
+    /// Immutable charter id (persists across renames, restarts, handoffs, and file moves).
+    /// Omitted by older towers; clients fall back to [`path_charter_id`] of `path`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub name: String,
     /// Its file's path in memory.
     pub path: String,
@@ -462,14 +523,18 @@ pub const AVATAR_LARGEST: usize = 256 * 1024;
 /// away (none).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetAvatar {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jpeg: Option<String>,
 }
 
-/// `GET /v1/radio/agent/avatar`: an agent's picture, by its name.
+/// `GET /v1/radio/agent/avatar`: an agent's picture, by its id or name.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AvatarQuery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub name: String,
 }
 
@@ -517,9 +582,11 @@ pub struct Reach {
     pub servers: Vec<String>,
 }
 
-/// `GET /v1/radio/agent/file`: one agent defined in memory, by name.
+/// `GET /v1/radio/agent/file`: one agent defined in memory, by id or name.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentFileQuery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub name: String,
 }
 
@@ -545,6 +612,8 @@ pub struct Note {
 /// `POST /v1/radio/agent/pause`: he pauses an agent defined in memory, or lets it run again.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PauseAgent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub name: String,
     pub paused: bool,
 }
@@ -567,9 +636,11 @@ pub struct EngineListed {
     pub reach: Vec<Reach>,
 }
 
-/// `POST /v1/agent/engine/run`: run an agent now, by its name, as if a trigger without a gate had fired.
+/// `POST /v1/agent/engine/run`: run an agent now, by its id or name, as if a trigger without a gate had fired.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunNow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub name: String,
     /// What to tell it, beyond its charter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -748,5 +819,21 @@ mod tests {
         let text = serde_json::to_string(&sync).unwrap();
         assert!(text.contains(r#"{"n":5,"id":"e""#), "{text}");
         assert_eq!(serde_json::from_str::<Sync>(&text).unwrap(), sync);
+    }
+
+    #[test]
+    fn charter_id_is_deterministic_stamps_as_comment_and_survives_file_moves() {
+        let raw = "+++\nname = \"lead\"\n+++\nYou coordinate.\n";
+        let fallback = charter_id("agents/lead.md", raw);
+        assert_eq!(fallback, path_charter_id("agents/lead.md"));
+        assert!(charter_id_reads(&fallback));
+        let (stamped_id, stamped_body) = ensure_charter_id("agents/lead.md", raw).unwrap();
+        assert_eq!(stamped_id, fallback);
+        assert!(stamped_body.starts_with(&format!("+++\n{CHARTER_ID_COMMENT} {fallback}\nname = \"lead\"")));
+        // Stamping again is idempotent, and the stamped id survives moving/renaming the file on disk.
+        let (again_id, again_body) = ensure_charter_id("agents/renamed-lead.md", &stamped_body).unwrap();
+        assert_eq!(again_id, fallback);
+        assert_eq!(again_body, stamped_body);
+        assert_eq!(charter_id("agents/renamed-lead.md", &stamped_body), fallback);
     }
 }

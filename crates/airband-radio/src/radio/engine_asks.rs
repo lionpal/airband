@@ -17,25 +17,25 @@ impl Radio {
         }
     }
     /// One agent's file, whole, and its notes. Blocks.
-    pub(crate) fn engine_agent_file(&self, name: String) -> Result<airband_core::engine::AgentFile, RadioError> {
-        Ok(self.link.call::<at::AgentFile>(None, &airband_core::engine::AgentFileQuery { name }, &Nothing {})?)
+    pub(crate) fn engine_agent_file(&self, id: Option<String>, name: String) -> Result<airband_core::engine::AgentFile, RadioError> {
+        Ok(self.link.call::<at::AgentFile>(None, &airband_core::engine::AgentFileQuery { id, name }, &Nothing {})?)
     }
     /// An agent's picture. Blocks.
-    pub(crate) fn engine_avatar(&self, name: String) -> Result<airband_core::engine::Avatar, RadioError> {
-        Ok(self.link.call::<at::AgentAvatar>(None, &airband_core::engine::AvatarQuery { name }, &Nothing {})?)
+    pub(crate) fn engine_avatar(&self, id: Option<String>, name: String) -> Result<airband_core::engine::Avatar, RadioError> {
+        Ok(self.link.call::<at::AgentAvatar>(None, &airband_core::engine::AvatarQuery { id, name }, &Nothing {})?)
     }
     /// Give an agent a picture, or take it away (`jpeg` nothing). Blocks.
-    pub(crate) fn set_engine_avatar(&self, name: String, jpeg: Option<String>) -> Result<(), RadioError> {
-        self.link.call::<at::SetAvatar>(None, &Nothing {}, &airband_core::engine::SetAvatar { name, jpeg })?;
+    pub(crate) fn set_engine_avatar(&self, id: Option<String>, name: String, jpeg: Option<String>) -> Result<(), RadioError> {
+        self.link.call::<at::SetAvatar>(None, &Nothing {}, &airband_core::engine::SetAvatar { id, name, jpeg })?;
         Ok(())
     }
     /// Pause an agent defined in memory, or let it run again. Blocks.
-    pub(crate) fn pause_engine_agent(&self, name: String, paused: bool) -> Result<(), RadioError> {
-        self.link.call::<at::PauseAgent>(None, &Nothing {}, &airband_core::engine::PauseAgent { name, paused })?;
+    pub(crate) fn pause_engine_agent(&self, id: Option<String>, name: String, paused: bool) -> Result<(), RadioError> {
+        self.link.call::<at::PauseAgent>(None, &Nothing {}, &airband_core::engine::PauseAgent { id, name, paused })?;
         Ok(())
     }
     /// Wake or start an agent defined in memory now, as if its `asked` trigger fired. Blocks.
-    pub(crate) fn run_engine_agent(&self, name: String, prompt: Option<String>) -> Result<airband_core::engine::Ran, RadioError> {
-        Ok(self.link.call::<at::RunAgent>(None, &Nothing {}, &airband_core::engine::RunNow { name, prompt, from: None })?)
+    pub(crate) fn run_engine_agent(&self, id: Option<String>, name: String, prompt: Option<String>) -> Result<airband_core::engine::Ran, RadioError> {
+        Ok(self.link.call::<at::RunAgent>(None, &Nothing {}, &airband_core::engine::RunNow { id, name, prompt, from: None })?)
     }
 }

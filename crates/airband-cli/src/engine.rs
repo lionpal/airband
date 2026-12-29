@@ -26,7 +26,7 @@ pub(crate) fn run(cfg: &Config, name: &str, prompt: Option<String>, by_agent: bo
     run_as(cfg, from, name, prompt)
 }
 pub(crate) fn run_as(cfg: &Config, from: Option<airband_core::peer::local::Sender>, name: &str, prompt: Option<String>) -> Result<Ran, String> {
-    let ask = RunNow { name: name.to_string(), prompt, from };
+    let ask = RunNow { id: None, name: name.to_string(), prompt, from };
     read(tower(cfg).call::<at::RunAgent>(None, &Default::default(), Some(&ask)))
 }
 

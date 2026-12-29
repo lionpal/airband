@@ -188,7 +188,7 @@ private struct AgentsList: View, Equatable {
             if canStart {
                 model.startDefinedAgent(agent)
             } else {
-                model.editAgentAsk = EditAgentAsk(name: agent.name, sessionId: nil)
+                model.editAgentAsk = EditAgentAsk(name: agent.name, sessionId: nil, definedId: agent.id.isEmpty ? nil : agent.id)
             }
         } label: {
             AgentIDCard(card: agent.agentCard, colour: colour, state: badgeState, size: .helper)
@@ -204,7 +204,7 @@ private struct AgentsList: View, Equatable {
             }
             Button {
                 closeList()
-                model.editAgentAsk = EditAgentAsk(name: agent.name, sessionId: nil)
+                model.editAgentAsk = EditAgentAsk(name: agent.name, sessionId: nil, definedId: agent.id.isEmpty ? nil : agent.id)
             } label: { Label("Edit agent", systemImage: "person.crop.circle") }
         }
         .padding(.leading, 4).padding(.vertical, 3)
@@ -349,7 +349,7 @@ private struct AgentsList: View, Equatable {
                                     Button { model.stopAgent(agent.id) } label: { Label("Stop", systemImage: "stop.fill") }
                                 }
                                 if let defined = agent.definedAs {
-                                    Button { model.editAgentAsk = EditAgentAsk(name: defined, sessionId: agent.id) } label: { Label("Edit agent", systemImage: "person.crop.circle") }
+                                    Button { model.editAgentAsk = EditAgentAsk(name: defined, sessionId: agent.id, definedId: agent.definedId) } label: { Label("Edit agent", systemImage: "person.crop.circle") }
                                 } else if agent.renames {
                                     Button { newName = agent.callsign; naming = agent } label: { Label("Rename", systemImage: "pencil") }
                                 }

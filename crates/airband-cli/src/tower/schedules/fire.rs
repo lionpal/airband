@@ -285,6 +285,23 @@ pub(super) async fn fire(app: &Arc<App>, s: Schedule, mut run: Run, mut events: 
             match to_its_agent(app, &s, &mut run, &words).await {
                 Ok(Delivery::Changed) => continue,
                 Ok(Delivery::Ended) => return,
+                Ok(Delivery::StartFresh) => {
+                    let fresh_agent = held::new_id();
+                    let fresh_charter = match engine::ownership::prepare(app, &s, &fresh_agent).await {
+                        Ok(c) => c,
+                        Err(why) => {
+                            let run = end(run, RunState::Failed, Some(why));
+                            failed(app, &run).await;
+                            return save_run(app, run).await;
+                        }
+                    };
+                    let lead = app.read().reporting.get(&fresh_agent).map(|r| r.lead.clone());
+                    let mut fresh_words = self::words(&s, &run.id, fresh_charter.as_ref().map(|(c, _)| c.as_str()), &events, let_go, gated.as_deref(), (&app.engine.dir().to_string_lossy(), lead.as_deref()));
+                    if s.agent_file.is_some() && lead.is_none() {
+                        fresh_words.push_str(&not_copied(app, &s.callsign, fresh_charter.as_ref().map(|(c, _)| c.as_str())));
+                    }
+                    start_fresh(app, &s, fresh_agent, &mut run, &fresh_words).await
+                }
                 result => result.map(|_| ()),
             }
         };
@@ -347,7 +364,16 @@ async fn start_fresh(app: &Arc<App>, s: &Schedule, agent: String, run: &mut Run,
             && !a.waiting && a.turn_ends == 0 && a.scheduled.is_none() {
             a.scheduled = Some(Watch::new(&s.id, &run.id, now_ms()));
         }
-        crate::tower::engine::agents::bind(app, &s.callsign, &agent).await;
+        if let Some(file) = s.agent_file.as_deref() {
+            let listed = app.engine.resolve_listed(None, file);
+            let cid = listed
+                .as_ref()
+                .and_then(|a| a.id.clone())
+                .unwrap_or_else(|| airband_core::engine::path_charter_id(file));
+            crate::tower::engine::agents::bind_charter(app, &cid, &s.callsign, None, &agent).await;
+        } else {
+            crate::tower::engine::agents::bind(app, &s.callsign, &agent).await;
+        }
         let file = s.agent_file.clone();
         app.schedules.with(|k| {
             for t in k.schedules.values_mut().filter(|t| t.agent_file.is_some() && t.agent_file == file) {
@@ -404,6 +430,8 @@ pub(super) enum Delivery {
     Sent,
     Changed,
     Ended,
+    /// The old session could not be resumed; start a fresh session for this named agent instead.
+    StartFresh,
 }
 
 /// Its agent, once it is between turns: carried on first, held, when its session has ended.
@@ -416,8 +444,14 @@ pub(super) async fn to_its_agent(app: &Arc<App>, s: &Schedule, run: &mut Run, wo
             if current(app, s).is_none() { return Err("The scheduled session changed before startup.".into()); }
             carry_on(app, s, &agent).await
         };
-        if let Some(how) = reserve(app, &agent, carry).await? {
-            break how;
+        match reserve(app, &agent, carry).await {
+            Ok(Some(how)) => break how,
+            Ok(None) => {}
+            Err(why) if s.agent_file.is_some() && !s.fresh && why.contains("could not be carried on:") && gone_or(app, &agent).is_none() => {
+                log(format!("trigger {}: could not resume {} ({why}); falling back to a fresh session", short_id(&s.id), short_id(&agent)));
+                return Ok(Delivery::StartFresh);
+            }
+            Err(why) => return Err(why),
         }
         if Instant::now() >= until {
             return Err(format!("its agent was busy for {} minutes", BUSY_WAIT.as_secs() / 60));

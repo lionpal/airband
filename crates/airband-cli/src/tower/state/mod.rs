@@ -102,6 +102,9 @@ pub(super) struct Inner {
     /// The other way: the name in memory of the agent each session here runs, by the session's id (the roster's
     /// `defined_as`).
     pub(super) defined_as: HashMap<String, String>,
+    /// The immutable charter id of the agent each session here runs, by the session's id (the roster's
+    /// `defined_id`). Stable across renames, restarts, and handoffs.
+    pub(super) defined_id: HashMap<String, String>,
     /// Open Agent Builder sessions started from another chat: builder session id -> source chat id (the roster's
     /// `builder_for`).
     pub(super) builder_for: HashMap<String, String>,

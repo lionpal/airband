@@ -142,12 +142,18 @@ fn read_all(store: &Store) -> Read {
         let db = store.conn();
         db.prepare("select name, agent from bound").ok().map(|mut q| q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()).unwrap_or_default()
     };
-    // each agent's picture, by its path in memory, and its version: the start of its digest
+    // each agent's picture, by its path in memory (`avatars/<id>.jpg` or legacy `<name>/avatar.jpg`), and its version
     let avatars = {
         let db = store.conn();
-        db.prepare("select path, digest from memory where gone = 0 and path like ?1")
+        db.prepare("select path, digest from memory where gone = 0 and (path like ?1 or path like ?2)")
             .ok()
-            .map(|mut q| q.query_map(params![format!("%/{AVATAR}")], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?.chars().take(16).collect::<String>()))).map(|rows| rows.flatten().collect()).unwrap_or_default())
+            .map(|mut q| {
+                q.query_map(params![format!("{}/%.jpg", airband_core::engine::AVATARS_FOLDER), format!("%/{AVATAR}")], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?.chars().take(16).collect::<String>()))
+                })
+                .map(|rows| rows.flatten().collect())
+                .unwrap_or_default()
+            })
             .unwrap_or_default()
     };
     let last_allowed = {
@@ -239,24 +245,36 @@ pub(in crate::tower) async fn bind(app: &Arc<App>, name: &str, agent: &str) {
     app.db(move |store| drop(store.conn().execute("insert or replace into bound (name, agent) values (?1, ?2)", params![name, agent]))).await;
 }
 
+/// Bind a defined agent to its active session by both its immutable charter id and its legacy name key.
+pub(in crate::tower) async fn bind_charter(app: &Arc<App>, id: &str, name: &str, session: Option<&str>, agent: &str) {
+    let id_key = bound_id_key(id, session);
+    let legacy_key = bound_key(name, session);
+    let agent = agent.to_string();
+    app.db(move |store| {
+        drop(store.conn().execute("insert or replace into bound (name, agent) values (?1, ?2)", params![id_key, agent]));
+        drop(store.conn().execute("insert or replace into bound (name, agent) values (?1, ?2)", params![legacy_key, agent]));
+    }).await;
+}
+
 /// An agent defined in memory was handed off to a new session: it runs in that one from now on, and its file
 /// says the tool and settings it now runs with (and the computer, when it came here from another), so its next
 /// run starts the same way. He asked for this himself, so the changed file is allowed as he allowed the last.
 /// Err is words for him: the session carries the work on all the same.
 pub(in crate::tower) async fn runs_in(app: &Arc<App>, name: &str, agent: &str, tool: Option<&str>, settings: &BTreeMap<String, Option<String>>, home: Option<&str>) -> Result<(), String> {
     let name = name.trim();
-    let listed = app.engine.with(|k| k.listed.iter().find(|a| a.name == name).cloned()).ok_or_else(|| format!("there's no agent called {name} in memory on this computer"))?;
+    let listed = app.engine.resolve_listed(None, name).ok_or_else(|| format!("there's no agent called {name} in memory on this computer"))?;
     let file = app.engine.dir().join(&listed.path);
     let body = airband_io::files::read_text(&file).map_err(|e| e.to_string())?.ok_or_else(|| format!("{} is not in memory on this computer", listed.path))?;
     let (head, _) = read(&body)?;
-    let changed_body = handed_off_as(&body, tool, settings, home)?;
+    let (cid, with_id) = airband_core::engine::ensure_charter_id(&listed.path, &body)?;
+    let changed_body = handed_off_as(&with_id, tool, settings, home)?;
     if changed_body != body {
         airband_io::files::write_atomic(&file, changed_body.as_bytes()).map_err(|e| format!("its file could not be saved: {}", airband_core::prose::clip(&e.to_string(), 80)))?;
         let allowed = Allowed { path: listed.path.clone(), digest: memory::digest(&changed_body), at: now_secs(), by: format!("{}, handed off by the user", config::station(&app.cfg())) };
         app.db(move |store| sync::keep_allowed(store, &allowed, false)).await;
         sync::share_later(app);
     }
-    bind(app, &bound_key(name, head.session.as_deref()), agent).await;
+    bind_charter(app, &cid, &listed.name, head.session.as_deref(), agent).await;
     changed(app);
     Ok(())
 }
@@ -301,6 +319,14 @@ pub(in crate::tower) fn bound_key(name: &str, session: Option<&str>) -> String {
     match session.map(str::trim) {
         None | Some("" | "keep" | "fresh") => name.to_string(),
         Some(named) => format!("{name} @ {named}"),
+    }
+}
+
+/// Canonical binding key using the charter's immutable id so renames never lose the bound session.
+pub(in crate::tower) fn bound_id_key(id: &str, session: Option<&str>) -> String {
+    match session.map(str::trim) {
+        None | Some("" | "keep" | "fresh") => format!("id:{id}"),
+        Some(named) => format!("id:{id} @ {named}"),
     }
 }
 
@@ -390,8 +416,9 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
     let mut held = HashSet::new();
     for doc in seen.docs.iter().filter(|d| d.path.ends_with(".md")) {
         let digest = memory::digest(&doc.body);
+        let cid = airband_core::engine::charter_id(&doc.path, &doc.body);
         let stem = doc.path.rsplit('/').next().unwrap_or(&doc.path).trim_end_matches(".md").to_string();
-        let mut entry = AgentListed { name: stem, path: doc.path.clone(), state: AgentState::Broken, why: None, holder: None, agent: None, reports_to: None, manages: false, purpose: None, card: None, triggers: Vec::new(), harness: None, model: None, computers: Vec::new(), avatar: None, may: Vec::new(), asks: Vec::new(), never: Vec::new() };
+        let mut entry = AgentListed { id: Some(cid.clone()), name: stem, path: doc.path.clone(), state: AgentState::Broken, why: None, holder: None, agent: None, reports_to: None, manages: false, purpose: None, card: None, triggers: Vec::new(), harness: None, model: None, computers: Vec::new(), avatar: None, may: Vec::new(), asks: Vec::new(), never: Vec::new() };
         let (head, charter) = match read(&doc.body) {
             Ok(read) => read,
             Err(why) => {
@@ -404,7 +431,11 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
         entry.reports_to = head.reports_to.as_deref().map(str::trim).filter(|l| !l.is_empty()).map(String::from);
         entry.manages = head.manages;
         entry.purpose = purpose::for_card(app, &head.name, &charter, &seen.purposes);
-        entry.avatar = seen.avatars.get(&format!("{}/{AVATAR}", head.name.trim())).cloned();
+        entry.avatar = seen
+            .avatars
+            .get(&airband_core::engine::avatar_path_for_id(&cid))
+            .or_else(|| seen.avatars.get(&format!("{}/{AVATAR}", head.name.trim())))
+            .cloned();
         entry.harness = head.harness.clone();
         entry.model = head.settings.get("model").cloned();
         entry.may = head.may.clone();
@@ -451,10 +482,17 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
             }
         };
         let doc = &doc;
+        let cid = airband_core::engine::charter_id(&doc.path, &doc.body);
         // A proposed edit is displayed on the card; only the approved file identifies the session.
+        entry.id = Some(cid.clone());
         entry.name = head.name.trim().to_string();
         entry.reports_to = ownership::lead(&head);
         entry.manages = head.manages;
+        entry.avatar = seen
+            .avatars
+            .get(&airband_core::engine::avatar_path_for_id(&cid))
+            .or_else(|| seen.avatars.get(&format!("{}/{AVATAR}", entry.name)))
+            .cloned();
         let list = computers(&head, &doc.by);
         entry.computers = list.clone();
         if !names.insert(entry.name.clone()) {
@@ -475,7 +513,7 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
             listed.push(entry);
             continue;
         }
-        match triggers(app, doc, &head, &seen, allowed_at) {
+        match triggers(app, doc, &cid, &head, &seen, allowed_at) {
             Ok((triggers, agent)) => {
                 // the session it runs in is kept, so it is carried on once it has ended
                 if let Some(id) = &agent
@@ -485,12 +523,13 @@ pub(in crate::tower) async fn settle(app: &Arc<App>) {
                     listed.push(entry);
                     continue;
                 }
+                let id_key = bound_id_key(&cid, head.session.as_deref());
                 let key = bound_key(&entry.name, head.session.as_deref());
-                if let Some(a) = agent.as_deref().filter(|a| seen.bound.get(&key).map(String::as_str) != Some(*a)) {
-                    bind(app, &key, a).await;
+                if let Some(a) = agent.as_deref().filter(|a| seen.bound.get(&id_key).map(String::as_str) != Some(*a) || seen.bound.get(&key).map(String::as_str) != Some(*a)) {
+                    bind_charter(app, &cid, &entry.name, head.session.as_deref(), a).await;
                 }
                 if let Some(a) = agent.as_deref().filter(|a| seen.builders.contains(*a)) {
-                    becomes(app, a, &entry.name, &key, head.folder.as_deref()).await;
+                    becomes(app, a, &entry.name, &id_key, head.folder.as_deref()).await;
                 }
                 held.insert(entry.name.clone());
                 entry.state = AgentState::Here;
@@ -547,21 +586,35 @@ fn looks_like_session_id(value: &str) -> bool {
 }
 
 /// Find the chat without attaching, renaming or moving it. Only an allowed file can do those.
-fn session_for(app: &App, head: &AgentHead, seen: &Read, cwd: &str) -> Result<Option<String>, String> {
+fn session_for(app: &App, cid: &str, head: &AgentHead, seen: &Read, cwd: &str) -> Result<Option<String>, String> {
     let name = head.name.trim();
     let session = head.session.as_deref().map(str::trim).unwrap_or("keep");
+    let id_keep = bound_id_key(cid, None);
     Ok(match session {
         "fresh" => None,
-        "keep" | "" => seen.bound.get(name).cloned().or_else(|| matching_builder(app, &seen.builders, cwd)),
+        "keep" | "" => seen
+            .bound
+            .get(&id_keep)
+            .or_else(|| seen.bound.get(name))
+            .cloned()
+            .or_else(|| matching_builder(app, &seen.builders, cwd)),
         callsign => {
-            // the session it already runs in under this name while that is on the radio (renamed since, as an Agent
-            // Builder chat that became it is), else the session the file names, or, once that has ended, the same
-            // session carried on: never another one this agent ran in before (under `keep`, or another name)
+            // the session it already runs in under this charter id/name while that is on the radio (renamed since,
+            // as an Agent Builder chat that became it is), else the session the file names, or, once that has ended,
+            // the same session carried on: never another one this agent ran in before (under `keep`, or another name)
+            let id_key = bound_id_key(cid, Some(callsign));
             let key = bound_key(name, Some(callsign));
+            let bound_lookup = || {
+                seen.bound
+                    .get(&id_key)
+                    .or_else(|| seen.bound.get(&id_keep))
+                    .or_else(|| seen.bound.get(&key))
+                    .or_else(|| seen.bound.get(name))
+            };
             let inner = app.read();
-            let kept = seen.bound.get(&key).or_else(|| seen.bound.get(name)).filter(|id| inner.find(id).is_some_and(|s| !s.archived)).cloned();
+            let kept = bound_lookup().filter(|id| inner.find(id).is_some_and(|s| !s.archived)).cloned();
             let found = || inner.sessions.iter().find(|s| s.callsign.text() == callsign || s.agent.id.as_str() == callsign).map(|s| s.agent.id.clone());
-            match kept.or_else(found).or_else(|| seen.bound.get(&key).or_else(|| seen.bound.get(name)).cloned()) {
+            match kept.or_else(found).or_else(|| bound_lookup().cloned()) {
                 Some(id) => Some(id),
                 // If an old bound session UUID ended and is gone, allow starting a fresh session when woken
                 // instead of permanently marking the agent broken.
@@ -572,11 +625,11 @@ fn session_for(app: &App, head: &AgentHead, seen: &Read, cwd: &str) -> Result<Op
     })
 }
 
-fn triggers(app: &App, doc: &airband_core::engine::Doc, head: &AgentHead, seen: &Read, allowed_at: u64) -> Result<(Vec<Schedule>, Option<String>), String> {
+fn triggers(app: &App, doc: &airband_core::engine::Doc, cid: &str, head: &AgentHead, seen: &Read, allowed_at: u64) -> Result<(Vec<Schedule>, Option<String>), String> {
     let cwd = folder_of(app, head.folder.as_deref())?;
     let name = head.name.trim().to_string();
     let fresh = head.session.as_deref().map(str::trim) == Some("fresh");
-    let agent = session_for(app, head, seen, &cwd)?;
+    let agent = session_for(app, cid, head, seen, &cwd)?;
     let harness = head.harness.clone().filter(|h| !h.trim().is_empty()).unwrap_or_else(usual_harness);
     let mut out = Vec::new();
     for (i, t) in triggers_of(head).iter().enumerate() {
@@ -659,14 +712,20 @@ fn ask(app: &Arc<App>, doc: &airband_core::engine::Doc, head: &AgentHead, list: 
     let name = head.name.trim();
     // A proposed rename or session change cannot move its own approval. New files can
     // put a card in an open Builder chat, without claiming the chat before Allow.
+    let cid = airband_core::engine::charter_id(&doc.path, &doc.body);
     let before = seen.allowed.keys().any(|(p, _)| *p == doc.path);
     let chat = if before {
         seen.last_allowed.get(&doc.path)
-            .and_then(|(_, body)| read(body).ok())
-            .and_then(|(old, _)| seen.bound.get(&bound_key(old.name.trim(), old.session.as_deref())).cloned())
+            .and_then(|(_, body)| read(body).ok().map(|(old, _)| (airband_core::engine::charter_id(&doc.path, body), old)))
+            .and_then(|(old_id, old)| {
+                seen.bound
+                    .get(&bound_id_key(&old_id, old.session.as_deref()))
+                    .or_else(|| seen.bound.get(&bound_key(old.name.trim(), old.session.as_deref())))
+                    .cloned()
+            })
     } else {
         folder_of(app, head.folder.as_deref()).ok()
-            .and_then(|cwd| session_for(app, head, seen, &cwd).ok().flatten())
+            .and_then(|cwd| session_for(app, &cid, head, seen, &cwd).ok().flatten())
             .filter(|id| seen.builders.contains(id))
     };
     let what = if before { format!("let the agent \"{name}\" run as its changed file says (until then it runs as before)") } else { format!("let a new agent, \"{name}\", run") };

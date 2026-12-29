@@ -67,12 +67,12 @@ pub(super) async fn phone_agents(State(app): State<Arc<App>>) -> Answer<at::Agen
 
 /// One agent's file, whole, and its notes, for his phone.
 pub(super) async fn phone_agent_file(State(app): State<Arc<App>>, Ask(q): Ask<at::AgentFile>) -> Answer<at::AgentFile> {
-    super::super::engine::phone::file(&app, &q.name).await.map(Json).map_err(no)
+    super::super::engine::phone::file(&app, q.id.as_deref(), &q.name).await.map(Json).map_err(no)
 }
 
 /// An agent's picture, for his phone.
 pub(super) async fn phone_agent_avatar(State(app): State<Arc<App>>, Ask(q): Ask<at::AgentAvatar>) -> Answer<at::AgentAvatar> {
-    super::super::engine::phone::avatar(&app, &q.name).await.map(Json).map_err(no)
+    super::super::engine::phone::avatar(&app, q.id.as_deref(), &q.name).await.map(Json).map_err(no)
 }
 
 /// He gave an agent a picture, or took it away.

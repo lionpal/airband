@@ -76,7 +76,11 @@ impl Engine {
     }
 
     pub(in crate::tower) fn has_agent(&self, name: &str) -> bool {
-        self.with(|k| k.listed.iter().any(|a| a.name.eq_ignore_ascii_case(name)))
+        self.with(|k| resolve(&k.listed, None, name).is_some())
+    }
+
+    pub(in crate::tower) fn resolve_listed(&self, id: Option<&str>, query: &str) -> Option<AgentListed> {
+        self.with(|k| resolve(&k.listed, id, query).cloned())
     }
 
     /// The memory folder on this computer.
@@ -139,10 +143,30 @@ pub(in crate::tower) async fn list(app: &Arc<App>) -> EngineListed {
 }
 
 
-/// Run an agent held here now, by name.
+/// Find a defined agent by immutable charter id first, then charter path, live session id, or case-insensitive
+/// display name. Every tower lookup goes through this so renames and casing never break identity.
+pub(in crate::tower) fn resolve<'a>(listed: &'a [AgentListed], id: Option<&str>, query: &str) -> Option<&'a AgentListed> {
+    if let Some(id) = id.map(str::trim).filter(|s| !s.is_empty())
+        && let Some(found) = listed.iter().find(|a| a.id.as_deref().is_some_and(|i| i.eq_ignore_ascii_case(id)))
+    {
+        return Some(found);
+    }
+    let q = query.trim();
+    if q.is_empty() {
+        return None;
+    }
+    listed
+        .iter()
+        .find(|a| a.id.as_deref().is_some_and(|i| i.eq_ignore_ascii_case(q)))
+        .or_else(|| listed.iter().find(|a| a.path.eq_ignore_ascii_case(q)))
+        .or_else(|| listed.iter().find(|a| a.agent.as_deref() == Some(q)))
+        .or_else(|| listed.iter().find(|a| a.name.eq_ignore_ascii_case(q)))
+}
+
+/// Run an agent held here now, by id or name.
 pub(in crate::tower) async fn run_now(app: &Arc<App>, ask: RunNow) -> Ran {
     tick(app).await;
-    let listed = app.engine.with(|k| k.listed.iter().find(|a| a.name == ask.name.trim()).cloned());
+    let listed = app.engine.resolve_listed(ask.id.as_deref(), &ask.name);
     let Some(agent) = listed else { return Ran::Refused { why: format!("no agent in memory is called {}", ask.name.trim()) } };
     if agent.state != airband_core::engine::AgentState::Here {
         let why = match (&agent.state, &agent.holder) {

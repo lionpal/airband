@@ -9,11 +9,12 @@ pub(super) fn lead(head: &AgentHead) -> Option<String> {
     head.reports_to.as_deref().map(str::trim).filter(|lead| !lead.is_empty()).map(String::from)
 }
 
-fn apply(inner: &mut Inner, agent: String, name: String, lead: Option<String>) {
+fn apply(inner: &mut Inner, agent: String, name: String, lead: Option<String>, charter_id: String) {
     match lead {
         Some(lead) => { inner.reporting.insert(agent.clone(), Reporting { worker: name.clone(), lead }); }
         None => { inner.reporting.remove(&agent); }
     }
+    inner.defined_id.insert(agent.clone(), charter_id);
     inner.defined_as.insert(agent, name);
 }
 
@@ -54,8 +55,9 @@ pub(in crate::tower) async fn attach(app: &Arc<App>, agent: &str, path: &str, bo
         return Err("This session belongs to another agent or its approved definition changed.".into());
     }
     attached.insert(agent.clone(), version);
+    let charter_id = airband_core::engine::charter_id(path, body);
     let mut inner = app.change();
-    apply(&mut inner, agent, name, lead);
+    apply(&mut inner, agent, name, lead, charter_id);
     inner.tell();
     Ok(())
 }
@@ -129,10 +131,11 @@ fn restore_tx(tx: &rusqlite::Transaction<'_>, inner: &mut Inner) -> rusqlite::Re
         tx.execute("insert into engine_done(step) values ('sessions backfilled')", [])?;
     }
     keep_cron_history(tx)?;
-    let mut rows = tx.prepare("select agent,name,lead from engine_sessions")?;
-    for row in rows.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))? {
-        let (agent, name, lead) = row?;
-        apply(inner, agent, name, lead);
+    let mut rows = tx.prepare("select e.agent,e.name,e.lead,e.path,b.body from engine_sessions e left join allowed_body b on b.path=e.path")?;
+    for row in rows.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?)))? {
+        let (agent, name, lead, path, body) = row?;
+        let cid = airband_core::engine::charter_id(&path, body.as_deref().unwrap_or_default());
+        apply(inner, agent, name, lead, cid);
     }
     Ok(())
 }

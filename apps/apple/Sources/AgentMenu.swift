@@ -8,6 +8,7 @@ import SwiftUI
 struct AgentMenuShown: Equatable {
     var callsign: String
     var definedAs: String?
+    var definedId: String?
     var builder: DeskBuilderLink?
     var held: Bool
     /// The teams it can move to, as (id, name), and why it cannot move when it cannot.
@@ -32,6 +33,7 @@ struct AgentMenuButton<Look: View>: View {
         let shown = AgentMenuShown(
             callsign: agent?.callsign ?? model.view.hidden.first { $0.id == menu.agent }?.callsign ?? menu.agent,
             definedAs: agent?.definedAs ?? model.view.workers.first { $0.id == menu.agent }?.agentCard.definedAs,
+            definedId: agent?.definedId,
             builder: model.view.builder,
             held: agent?.held == true,
             rooms: agent.map { agent in model.view.rooms.filter { agent.moveTo.contains($0.id) }.map { [$0.id, $0.name] } } ?? [],
@@ -106,7 +108,7 @@ struct AgentMenuDrawn<Look: View>: View, Equatable {
             .accessibilityIdentifier(setting.id == "airband.send_now" ? "agent-can-interrupt" : setting.id)
         case .rename:
             if let defined = shown.definedAs {
-                Button { model.editAgentAsk = EditAgentAsk(name: defined, sessionId: menu.agent) } label: { Label("Edit agent", systemImage: "person.crop.circle") }
+                Button { model.editAgentAsk = EditAgentAsk(name: defined, sessionId: menu.agent, definedId: shown.definedId) } label: { Label("Edit agent", systemImage: "person.crop.circle") }
             } else {
                 Button { newName = callsign; renaming = true } label: { Label("Rename", systemImage: "pencil") }
             }

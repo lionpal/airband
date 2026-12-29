@@ -1075,4 +1075,5 @@ struct EditAgentAsk: Identifiable {
     let id = UUID()
     let name: String
     let sessionId: String?
+    var definedId: String? = nil
 }

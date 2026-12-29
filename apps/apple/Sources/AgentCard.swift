@@ -634,20 +634,29 @@ struct EditAgentSheet: View {
     @Environment(\.dismiss) private var dismiss
     let name: String
     let sessionId: String?
+    let definedId: String?
     @State private var currentName: String
     @State private var page: DefinedAgents?
     @State private var loading = false
     @State private var opened: [String] = []
 
-    init(name: String, sessionId: String?) {
+    init(name: String, sessionId: String?, definedId: String? = nil) {
         self.name = name
         self.sessionId = sessionId
+        self.definedId = definedId
         _currentName = State(initialValue: name)
         _page = State(initialValue: RadioModel.shared.cachedDefinedAgents)
     }
 
     private var current: DefinedAgent? {
-        page?.agents.first { $0.name.caseInsensitiveCompare(currentName) == .orderedSame }
+        guard let agents = page?.agents else { return nil }
+        if let definedId, !definedId.isEmpty, let byId = agents.first(where: { $0.id == definedId }) {
+            return byId
+        }
+        if let sessionId, !sessionId.isEmpty, let bySession = agents.first(where: { $0.agent == sessionId }) {
+            return bySession
+        }
+        return agents.first { $0.name.caseInsensitiveCompare(currentName) == .orderedSame }
     }
 
     var body: some View {

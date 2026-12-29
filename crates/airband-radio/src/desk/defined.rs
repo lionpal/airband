@@ -21,6 +21,9 @@ pub enum DefinedState {
 /// One agent defined in memory, as a row of the tree.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct DefinedAgent {
+    /// Immutable charter id, stable across renames, restarts, and handoffs.
+    #[serde(default)]
+    pub id: String,
     pub name: String,
     /// How deep in the tree: 0 for one that reports to nobody.
     pub depth: u32,
@@ -176,7 +179,12 @@ pub(crate) fn joined(said: Vec<(String, AgentListed)>) -> Vec<DefinedAgent> {
     let mut said = said;
     said.sort_by_key(|(_, a)| std::cmp::Reverse(rank(a)));
     for (computer, a) in said {
-        if let Some(had) = by.iter_mut().find(|d| d.name == a.name) {
+        let cid = a
+            .id
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| airband_core::engine::path_charter_id(&a.path));
+        if let Some(had) = by.iter_mut().find(|d| (!d.id.is_empty() && d.id == cid) || d.name.eq_ignore_ascii_case(&a.name)) {
             // a card on any computer is his to answer, wherever else it is known
             if had.card.is_none() {
                 had.card = a.card;
@@ -201,6 +209,7 @@ pub(crate) fn joined(said: Vec<(String, AgentListed)>) -> Vec<DefinedAgent> {
         let agent = if a.state == Engine::Here { a.agent } else { None };
         let (when, last_run, next_run) = runs(&a.triggers);
         by.push(DefinedAgent {
+            id: cid,
             name: a.name,
             depth: 0,
             reports_to: a.reports_to.filter(|r| !r.trim().is_empty()),
@@ -414,9 +423,10 @@ impl Desk {
 
     /// One agent's file, whole, and its notes, from the first computer that has it. Blocks.
     pub fn defined_file(&self, name: String) -> Result<DefinedFile, RadioError> {
+        let id = self.charter_id_of(&name);
         let mut last = RadioError::gone("agent");
         for radio in self.online_radios() {
-            match radio.engine_agent_file(name.clone()) {
+            match radio.engine_agent_file(id.clone(), name.clone()) {
                 Ok(f) => return Ok(DefinedFile { name: f.name, path: f.path, file: f.file, notes: f.notes.into_iter().map(|n| DefinedNote { path: n.path, at: n.at, size: n.size }).collect() }),
                 Err(e) => last = e,
             }
@@ -432,10 +442,12 @@ impl Desk {
         if radios.is_empty() {
             return Err(RadioError::gone("picture"));
         }
+        let id = self.charter_id_of(&name);
         let answers: Vec<_> = std::thread::scope(|s| {
             let asked: Vec<_> = radios.iter().map(|radio| {
+                let id = id.clone();
                 let name = name.clone();
-                s.spawn(move || radio.engine_avatar(name))
+                s.spawn(move || radio.engine_avatar(id, name))
             }).collect();
             asked.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(RadioError::gone("picture")))).collect()
         });
@@ -470,22 +482,26 @@ impl Desk {
         if jpeg.as_ref().is_some_and(|j| j.len() > 256 * 1024) {
             return Err(RadioError::Told { reason: "That picture is too big.".into() });
         }
+        let id = self.charter_id_of(&name);
         let jpeg = jpeg.map(|j| airband_core::encode::base64(&j));
         let mut last = RadioError::gone("agent");
         for radio in self.online_radios() {
-            match radio.set_engine_avatar(name.clone(), jpeg.clone()) {
+            match radio.set_engine_avatar(id.clone(), name.clone(), jpeg.clone()) {
                 Ok(()) => {
                     let version = jpeg.as_deref().map(airband_core::engine::avatar_version);
                     let to_save = {
                         let mut state = self.shared.state.lock().unwrap();
                         let key = name.to_lowercase();
+                        let id_key = id.as_deref().map(|i| format!("id:{i}"));
                         if let Some(v) = &version {
                             state.avatars.insert(key.clone(), v.clone());
+                            if let Some(ik) = &id_key { state.avatars.insert(ik.clone(), v.clone()); }
                         } else {
                             state.avatars.remove(&key);
+                            if let Some(ik) = &id_key { state.avatars.remove(ik); }
                         }
                         for agent in &mut state.defined {
-                            if agent.name.eq_ignore_ascii_case(&name) {
+                            if id.as_deref().is_some_and(|i| !agent.id.is_empty() && agent.id == i) || agent.name.eq_ignore_ascii_case(&name) {
                                 agent.avatar = version.clone();
                                 agent.agent_card.avatar = version.clone();
                             }
@@ -507,9 +523,10 @@ impl Desk {
     /// Pause an agent defined in memory, or let it run again. Told to one computer that takes it; his others take
     /// the change as they take any change to memory. Blocks.
     pub fn pause_defined(&self, name: String, paused: bool) -> Result<(), RadioError> {
+        let id = self.charter_id_of(&name);
         let mut last = RadioError::gone("agent");
         for radio in self.online_radios() {
-            match radio.pause_engine_agent(name.clone(), paused) {
+            match radio.pause_engine_agent(id.clone(), name.clone(), paused) {
                 Ok(()) => return Ok(()),
                 Err(e) => last = e,
             }
@@ -529,10 +546,17 @@ impl Desk {
         // directly; never try to reopen a dead ended session from the archived/hidden list.
         let existing = {
             let state = self.shared.state.lock().unwrap();
-            let defined = state.defined.iter().find(|d| d.name.eq_ignore_ascii_case(&trimmed)).cloned();
+            let defined = state
+                .defined
+                .iter()
+                .find(|d| (!d.id.is_empty() && d.id.eq_ignore_ascii_case(&trimmed)) || d.name.eq_ignore_ascii_case(&trimmed))
+                .cloned();
+            let cid = defined.as_ref().map(|d| d.id.as_str()).filter(|s| !s.is_empty());
+            let dname = defined.as_ref().map(|d| d.name.as_str()).unwrap_or(trimmed.as_str());
             let matched = state.everyone().into_iter().find(|a| {
                 (a.reaches || a.take_over)
-                    && (a.defined_as.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&trimmed))
+                    && (cid.is_some_and(|i| a.defined_id.as_deref() == Some(i))
+                        || a.defined_as.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(dname))
                         || defined.as_ref().and_then(|d| d.agent.as_deref()) == Some(a.id.as_str()))
             });
             (matched.map(|a| (a.id.clone(), a.archived, a.hidden)), defined)
@@ -547,9 +571,11 @@ impl Desk {
             return Ok(Some(id));
         }
         let defined = existing.1;
+        let cid = defined.as_ref().map(|d| d.id.clone()).filter(|s| !s.is_empty());
+        let target_name = defined.as_ref().map(|d| d.name.clone()).unwrap_or_else(|| trimmed.clone());
         // If paused, unpause before waking it.
         if defined.as_ref().is_some_and(|d| d.state == DefinedState::Paused) {
-            self.pause_defined(trimmed.clone(), false)?;
+            self.pause_defined(target_name.clone(), false)?;
         }
         // Try the computer that holds this agent first, then every other online computer.
         let preferred_computer = defined.as_ref().and_then(|d| d.computer.clone());
@@ -574,7 +600,7 @@ impl Desk {
             .or_else(|| Some("The user opened a conversation with you from Airband. Briefly confirm you're ready and ask how you can help.".into()));
         let mut last = RadioError::gone("agent");
         for (station, _, radio) in radios {
-            match radio.run_engine_agent(trimmed.clone(), wake_prompt.clone()) {
+            match radio.run_engine_agent(cid.clone(), target_name.clone(), wake_prompt.clone()) {
                 Ok(airband_core::engine::Ran::Started { run }) => {
                     let run_agent = run.agent.clone();
                     // Wait briefly for the newly started session to check in on that computer's roster.
@@ -588,8 +614,9 @@ impl Desk {
                             !c.agents.iter().any(|a| {
                                 !a.archived
                                     && (run_agent.as_deref() == Some(a.id.as_str())
-                                        || a.defined_as.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&trimmed))
-                                        || a.callsign.eq_ignore_ascii_case(&trimmed))
+                                        || cid.as_deref().is_some_and(|i| a.defined_id.as_deref() == Some(i))
+                                        || a.defined_as.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&target_name))
+                                        || a.callsign.eq_ignore_ascii_case(&target_name))
                             })
                         });
                         state.computer(&station).and_then(|c| {
@@ -598,8 +625,9 @@ impl Desk {
                                 .find(|a| {
                                     !a.archived
                                         && (run_agent.as_deref() == Some(a.id.as_str())
-                                            || a.defined_as.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&trimmed))
-                                            || a.callsign.eq_ignore_ascii_case(&trimmed))
+                                            || cid.as_deref().is_some_and(|i| a.defined_id.as_deref() == Some(i))
+                                            || a.defined_as.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&target_name))
+                                            || a.callsign.eq_ignore_ascii_case(&target_name))
                                 })
                                 .map(|a| a.id.clone())
                         })
@@ -621,6 +649,20 @@ impl Desk {
 impl Desk {
     fn online_radios(&self) -> Vec<Arc<Radio>> {
         self.shared.state.lock().unwrap().computers.iter().filter(|c| c.online).map(|c| c.radio.clone()).collect()
+    }
+
+    fn charter_id_of(&self, name_or_id: &str) -> Option<String> {
+        let q = name_or_id.trim();
+        if q.is_empty() {
+            return None;
+        }
+        let state = self.shared.state.lock().unwrap();
+        state
+            .defined
+            .iter()
+            .find(|d| (!d.id.is_empty() && d.id.eq_ignore_ascii_case(q)) || d.name.eq_ignore_ascii_case(q))
+            .map(|d| d.id.clone())
+            .filter(|id| !id.is_empty())
     }
 }
 
@@ -652,11 +694,31 @@ pub(super) fn apply_defined(state: &mut State, agents: Vec<DefinedAgent>) {
         if let Some(id) = &a.agent {
             state.leads.insert(a.name.to_lowercase(), id.clone());
         }
+        let id_key = (!a.id.is_empty()).then(|| format!("id:{}", a.id));
         match &a.avatar {
-            Some(v) => state.avatars.insert(a.name.to_lowercase(), v.clone()),
-            None => state.avatars.remove(&a.name.to_lowercase()),
+            Some(v) => {
+                state.avatars.insert(a.name.to_lowercase(), v.clone());
+                if let Some(ik) = id_key {
+                    state.avatars.insert(ik, v.clone());
+                }
+            }
+            None => {
+                state.avatars.remove(&a.name.to_lowercase());
+                if let Some(ik) = id_key {
+                    state.avatars.remove(&ik);
+                }
+            }
         };
     }
+}
+
+/// Look up an agent's cached avatar version by immutable charter id first, then by lowercase display name.
+pub(super) fn avatar_version(state: &State, defined_id: Option<&str>, defined_as: Option<&str>) -> Option<String> {
+    defined_id
+        .filter(|id| !id.is_empty())
+        .and_then(|id| state.avatars.get(&format!("id:{id}")))
+        .or_else(|| defined_as.and_then(|name| state.avatars.get(&name.to_lowercase())))
+        .cloned()
 }
 
 /// The agents defined in memory, from every computer he can reach, as one tree ([`Desk::defined_agents`]). Each
@@ -743,6 +805,7 @@ pub(super) fn avatars_due(shared: &Arc<Shared>) {
 fn demo_agents() -> DefinedAgents {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     let agent = |name: &str, reports_to: Option<&str>, purpose: &str, state: DefinedState, every: u32| DefinedAgent {
+        id: airband_core::engine::path_charter_id(&format!("agents/{name}.md")),
         name: name.into(),
         depth: 0,
         reports_to: reports_to.map(Into::into),
@@ -781,7 +844,7 @@ mod tests {
     use super::*;
 
     fn listed(name: &str, state: Engine, reports_to: Option<&str>) -> AgentListed {
-        AgentListed { name: name.into(), path: format!("agents/{name}.md"), state, why: None, holder: None, agent: None, reports_to: reports_to.map(Into::into), manages: false, purpose: None, card: None, triggers: Vec::new(), harness: None, model: None, computers: Vec::new(), avatar: None, may: Vec::new(), asks: Vec::new(), never: Vec::new() }
+        AgentListed { id: Some(airband_core::engine::path_charter_id(&format!("agents/{name}.md"))), name: name.into(), path: format!("agents/{name}.md"), state, why: None, holder: None, agent: None, reports_to: reports_to.map(Into::into), manages: false, purpose: None, card: None, triggers: Vec::new(), harness: None, model: None, computers: Vec::new(), avatar: None, may: Vec::new(), asks: Vec::new(), never: Vec::new() }
     }
 
     /// watchdog on the mini, its three workers on the MacBook: one tree, each worker under it, the computer that
@@ -936,5 +999,40 @@ mod tests {
         }
         let dormant_names: Vec<String> = desk.view().dormant.into_iter().map(|d| d.name).collect();
         assert_eq!(dormant_names, vec!["model trainer".to_string(), "paused lead".to_string()]);
+    }
+
+    #[test]
+    fn immutable_charter_id_deduplicates_across_renames_and_keeps_avatar_and_session_link() {
+        let host: Arc<dyn DeskHost> = Arc::new(SilentDeskHost);
+        let desk = Desk::open(String::new(), host);
+        let cid = airband_core::engine::path_charter_id("agents/reels.md");
+        let mut renamed = listed("marketing", Engine::Here, None);
+        renamed.id = Some(cid.clone());
+        renamed.path = "agents/reels.md".into();
+        let mut stale_peer = listed("reels refresh", Engine::Elsewhere, None);
+        stale_peer.id = Some(cid.clone());
+        stale_peer.path = "agents/reels.md".into();
+        stale_peer.avatar = Some("ab12cd34ef567890".into());
+
+        let merged = joined(vec![("pc".into(), renamed), ("mac".into(), stale_peer)]);
+        assert_eq!(merged.len(), 1, "same charter id on two peers must not duplicate mid-rename");
+        assert_eq!(merged[0].id, cid);
+        assert_eq!(merged[0].name, "marketing");
+        assert_eq!(merged[0].avatar.as_deref(), Some("ab12cd34ef567890"));
+
+        {
+            let mut state = desk.shared.state.lock().unwrap();
+            apply_defined(&mut state, merged);
+            let mut comp = crate::desk::tests::station("pc", 1, &[("sess-1", "mkt")], Vec::new());
+            // Session still reports old display name, but carries the immutable charter id.
+            comp.agents[0].defined_as = Some("reels refresh".into());
+            comp.agents[0].defined_id = Some(cid.clone());
+            state.computers.push(comp);
+        }
+        let view = desk.view();
+        assert!(view.dormant.is_empty(), "live session matched by immutable defined_id must not appear dormant");
+        let member = &view.rooms[0].members[0];
+        assert_eq!(member.defined_id.as_deref(), Some(cid.as_str()));
+        assert_eq!(member.avatar.as_deref(), Some("ab12cd34ef567890"));
     }
 }

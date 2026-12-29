@@ -35,15 +35,30 @@ pub(super) async fn team_choices(State(app): State<Arc<App>>, Sent(told): Sent<a
 /// When the session runs an agent defined in memory, renames that definition too (its file, avatar folder,
 /// workers' `reports_to`, and bindings) so the new name sticks everywhere and across handoffs.
 pub(super) async fn agent_rename(State(app): State<Arc<App>>, Sent(to): Sent<at::RenameAgent>) -> Answer<at::RenameAgent> {
-    let defined = app.read().defined_as.get(to.agent.as_str()).cloned();
-    if let Some(old_name) = defined {
-        let new_name = super::super::engine::phone::rename(&app, &old_name, &to.to, to.agent.as_str()).await.map_err(no)?;
+    let (defined_id, defined_name) = {
+        let inner = app.read();
+        (inner.defined_id.get(to.agent.as_str()).cloned(), inner.defined_as.get(to.agent.as_str()).cloned())
+    };
+    let listed_for_session = if defined_id.is_none() && defined_name.is_none() {
+        app.engine.resolve_listed(None, to.agent.as_str())
+    } else {
+        None
+    };
+    if defined_id.is_some() || defined_name.is_some() || listed_for_session.is_some() {
+        let cid = defined_id.or_else(|| listed_for_session.as_ref().and_then(|a| a.id.clone()));
+        let old_name = defined_name
+            .or_else(|| listed_for_session.map(|a| a.name))
+            .unwrap_or_default();
+        let new_name = super::super::engine::phone::rename_by_id(&app, cid.as_deref(), &old_name, &to.to, to.agent.as_str()).await.map_err(no)?;
         let mut inner = app.change();
         let callsign = match inner.rename_agent(to.agent.as_str(), &new_name) {
             Ok(c) => c,
             Err(_) => inner.find(to.agent.as_str()).map(|s| s.callsign.clone()).ok_or_else(|| no(Say::NotRunning.said()))?,
         };
         inner.defined_as.insert(to.agent.as_str().to_string(), new_name);
+        if let Some(cid) = cid {
+            inner.defined_id.insert(to.agent.as_str().to_string(), cid);
+        }
         inner.tell();
         return Ok(Json(airband_core::radio::AgentRenamed { callsign }));
     }

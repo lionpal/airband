@@ -272,6 +272,7 @@ mod tests {
 
     fn defined(name: &str) -> DefinedAgent {
         DefinedAgent {
+            id: airband_core::engine::path_charter_id(&format!("agents/{name}.md")),
             name: name.into(),
             depth: 0,
             reports_to: None,
