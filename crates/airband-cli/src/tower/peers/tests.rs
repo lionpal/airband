@@ -1161,6 +1161,12 @@ async fn manage_agent_ends_archives_renames_and_guards_self_and_peers() {
     let remote_end = outbound::manage(&local, ask(peer::Address::parse("mac/r1").unwrap(), ManageAction::End, None)).await;
     assert!(matches!(&remote_end, Managed::Done { agent, action: ManageAction::End, .. } if agent == "r1"), "{remote_end:?}");
     assert!(remote.read().find("r1").is_none());
+
+    // Cross-team manage: an unrestricted agent in another team can manage a restricted worker in another team.
+    add_held(&local, "other-worker", "restricted worker");
+    local.change().reporting.insert("other-worker".into(), crate::tower::state::Reporting { worker: "restricted worker".into(), lead: "other lead".into() });
+    let cross_team = outbound::manage(&local, ask(peer::Address::anywhere("other-worker"), ManageAction::Archive, None)).await;
+    assert!(matches!(&cross_team, Managed::Done { agent, action: ManageAction::Archive, .. } if agent == "other-worker"), "{cross_team:?}");
 }
 
 fn urgent(target: &str) -> peer::local::Send {

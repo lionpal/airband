@@ -344,16 +344,11 @@ impl TeamOrg {
     /// optional `to_group` when `to` is in this team).
     ///
     /// Rules:
-    /// - Unrestricted agents may talk to any other unrestricted agent.
-    /// - A restricted agent may talk to:
+    /// - Unrestricted (top-level) agents may message any agent in any team (no cross-team permission boundary).
+    /// - A restricted worker may only initiate messages to:
     ///   1. Its `reports_to` lead,
     ///   2. Anyone matching an entry in its `can_talk_to` (by agent name/id/callsign OR by `to`'s group name),
     ///   3. Any direct report (`to` reports to `from`).
-    /// - An unrestricted agent may talk to a restricted agent when:
-    ///   1. `from` is `to`'s `reports_to` lead, OR
-    ///   2. `from` is listed in `to`'s `can_talk_to` (symmetric channel so specialists like `quality`
-    ///      can initiate messages to `workers` as well as reply), OR
-    ///   3. `from` belongs to a group listed in `to`'s `can_talk_to`.
     pub fn may_message(
         from: &AgentRef<'_>,
         from_res: &Resolved,
@@ -371,16 +366,13 @@ impl TeamOrg {
         if from_is_to_lead || to_is_from_lead {
             return true;
         }
-        if !from_res.restricted && !to_res.restricted {
+        if !from_res.restricted {
             return true;
         }
-        if from_res.restricted && !to_res.restricted {
+        if !to_res.restricted {
             return matches_list(&from_res.can_talk_to, to, to_res);
         }
-        if !from_res.restricted && to_res.restricted {
-            return matches_list(&to_res.can_talk_to, from, from_res);
-        }
-        // Both restricted: allowed when either explicitly lists the other (or the other's group).
+        // Both restricted: allowed when both list the other (or the other's group).
         matches_list(&from_res.can_talk_to, to, to_res) && matches_list(&to_res.can_talk_to, from, from_res)
     }
 }
@@ -443,10 +435,11 @@ mod tests {
         assert!(TeamOrg::may_message(&w1, &r_w1, &devices, &r_devices));
         assert!(TeamOrg::may_message(&devices, &r_devices, &w1, &r_w1));
 
-        // Worker cannot talk to sibling worker or outsider in another team
+        // Worker cannot initiate to sibling worker or outsider in another team,
+        // but an unrestricted top-level agent in another team can reach any worker (no cross-team boundary).
         assert!(!TeamOrg::may_message(&w1, &r_w1, &w2, &r_w2));
         assert!(!TeamOrg::may_message(&w1, &r_w1, &outsider, &r_out));
-        assert!(!TeamOrg::may_message(&outsider, &r_out, &w1, &r_w1));
+        assert!(TeamOrg::may_message(&outsider, &r_out, &w1, &r_w1));
 
         // Top-level agents can still talk to other top-level agents freely
         assert!(TeamOrg::may_message(&lead, &r_lead, &outsider, &r_out));

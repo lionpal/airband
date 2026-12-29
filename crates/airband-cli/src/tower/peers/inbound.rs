@@ -522,7 +522,14 @@ pub(super) async fn manage(app: &Arc<App>, pair: &str, ask: peer::PeerManage) ->
     if pair == outbound::HERE && id == ask.from.agent && ask.action != ManageAction::Rename {
         return Managed::Refused { why: "an agent cannot stop, end, archive, hide, remove, or restart itself".into() };
     }
-    if ask.from.send_now || !allowed(app, pair, &ask.from, Some(&id)).await {
+    // Any unrestricted (non-worker) agent may manage agents across teams without team permission boundaries.
+    let unrestricted_caller = if pair == outbound::HERE {
+        let inner = app.read();
+        inner.find(&ask.from.agent).is_some() && !inner.is_worker(&ask.from.agent)
+    } else {
+        !ask.from.family.as_ref().is_some_and(|f| f.worker)
+    };
+    if ask.from.send_now || (!unrestricted_caller && !allowed(app, pair, &ask.from, Some(&id)).await) {
         return Managed::Refused { why: "not allowed to manage that agent".into() };
     }
     let outcome = match ask.action {
