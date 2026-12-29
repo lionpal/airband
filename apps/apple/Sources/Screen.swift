@@ -169,6 +169,7 @@ final class Screen: Observable, @unchecked Sendable {
         part("hidden", \.hidden),
         part("links", \.links),
         part("workers", \.workers),
+        part("dormant", \.dormant),
         part("behind", \.behind),
         part("poking", \.poking),
         part("agentsOpen", \.agentsOpen),

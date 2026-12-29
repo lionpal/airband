@@ -535,6 +535,17 @@ pub(super) fn triggers_of(head: &AgentHead) -> Vec<Trigger> {
     head.when.iter().cloned().chain([asked, needs, reports]).collect()
 }
 
+/// True when `value` looks like an airband/UUID session identifier (36-char hex UUID) rather than a human callsign.
+fn looks_like_session_id(value: &str) -> bool {
+    let b = value.as_bytes();
+    b.len() == 36
+        && b[8] == b'-'
+        && b[13] == b'-'
+        && b[18] == b'-'
+        && b[23] == b'-'
+        && b.iter().enumerate().all(|(i, c)| matches!(i, 8 | 13 | 18 | 23) || c.is_ascii_hexdigit())
+}
+
 /// Find the chat without attaching, renaming or moving it. Only an allowed file can do those.
 fn session_for(app: &App, head: &AgentHead, seen: &Read, cwd: &str) -> Result<Option<String>, String> {
     let name = head.name.trim();
@@ -548,9 +559,15 @@ fn session_for(app: &App, head: &AgentHead, seen: &Read, cwd: &str) -> Result<Op
             // session carried on: never another one this agent ran in before (under `keep`, or another name)
             let key = bound_key(name, Some(callsign));
             let inner = app.read();
-            let kept = seen.bound.get(&key).filter(|id| inner.find(id).is_some_and(|s| !s.archived)).cloned();
+            let kept = seen.bound.get(&key).or_else(|| seen.bound.get(name)).filter(|id| inner.find(id).is_some_and(|s| !s.archived)).cloned();
             let found = || inner.sessions.iter().find(|s| s.callsign.text() == callsign || s.agent.id.as_str() == callsign).map(|s| s.agent.id.clone());
-            Some(kept.or_else(found).or_else(|| seen.bound.get(&key).cloned()).ok_or_else(|| format!("no agent called {callsign} is on the radio here"))?)
+            match kept.or_else(found).or_else(|| seen.bound.get(&key).or_else(|| seen.bound.get(name)).cloned()) {
+                Some(id) => Some(id),
+                // If an old bound session UUID ended and is gone, allow starting a fresh session when woken
+                // instead of permanently marking the agent broken.
+                None if looks_like_session_id(callsign) => None,
+                None => return Err(format!("no agent called {callsign} is on the radio here")),
+            }
         }
     })
 }

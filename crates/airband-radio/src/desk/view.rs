@@ -463,6 +463,23 @@ impl Desk {
             }
         }
         let workers = reported;
+        // Top-level named agents (no reports_to) that have no live visible session on any computer's roster,
+        // so he can always see them in the list and tap one to wake/start a new conversation.
+        let mut dormant: Vec<super::defined::DefinedAgent> = state
+            .defined
+            .iter()
+            .filter(|d| {
+                d.reports_to.is_none()
+                    && d.state != super::defined::DefinedState::Refused
+                    && !rooms.iter().flat_map(|r| r.members.iter()).any(|m| {
+                        m.defined_as.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&d.name))
+                            || d.agent.as_deref() == Some(m.id.as_str())
+                    })
+                    && !hidden.iter().any(|h| d.agent.as_deref() == Some(h.id.as_str()))
+            })
+            .cloned()
+            .collect();
+        dormant.sort_by_key(|d| d.name.to_lowercase());
         // a poke goes to the whole room, as the tower sends it: every agent in it that stopped without finishing
         let poked = in_state(AgentState::Stalled, None);
         // the same quick messages from every computer, each once
@@ -492,6 +509,7 @@ impl Desk {
             archived,
             hidden,
             workers,
+            dormant,
             poking: super::poke::poking(&state),
             behind,
             agents_open: state.agents_open,

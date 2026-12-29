@@ -274,6 +274,9 @@ pub struct DeskView {
     /// The workers of agent teams, each under its lead in the agents list (closed until he opens it), parents
     /// before their own workers. Out of the chips and the chats of everyone and the teams.
     pub workers: Vec<DeskReport>,
+    /// Top-level agents defined in memory (no `reports_to`) that are not currently running on any active roster,
+    /// so he can still see them in the agents list and tap one to wake or start a new conversation.
+    pub dormant: Vec<super::defined::DefinedAgent>,
     /// Looking at one team or agent: the end of everyone's chat, the way back, drawn behind as he swipes back
     /// to it. Empty on the view of everyone.
     pub behind: Vec<ChatMessage>,

@@ -516,6 +516,104 @@ impl Desk {
         }
         Err(last)
     }
+
+    /// Open or wake a named agent defined in memory so he can talk to it right away: if it already has a live
+    /// session, returns it (unarchiving or unhiding it if needed); otherwise asks the computer holding it to run
+    /// it now and waits briefly for its session to appear on the roster. Blocks: call off the main thread.
+    pub fn start_defined_agent(&self, name: String, prompt: Option<String>) -> Result<Option<String>, RadioError> {
+        let trimmed = name.trim().to_string();
+        if trimmed.is_empty() {
+            return Err(RadioError::gone("agent"));
+        }
+        // If a session already exists on any computer for this defined agent, reuse/unarchive it directly.
+        let existing = {
+            let state = self.shared.state.lock().unwrap();
+            let defined = state.defined.iter().find(|d| d.name.eq_ignore_ascii_case(&trimmed)).cloned();
+            let matched = state.everyone().into_iter().find(|a| {
+                a.defined_as.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&trimmed))
+                    || defined.as_ref().and_then(|d| d.agent.as_deref()) == Some(a.id.as_str())
+            });
+            (matched.map(|a| (a.id.clone(), a.archived, a.hidden)), defined)
+        };
+        if let (Some((id, archived, hidden)), _) = existing {
+            if archived {
+                self.archive_agent(id.clone(), false)?;
+            }
+            if hidden {
+                self.hide_agent(id.clone(), false)?;
+            }
+            return Ok(Some(id));
+        }
+        let defined = existing.1;
+        // If paused, unpause before waking it.
+        if defined.as_ref().is_some_and(|d| d.state == DefinedState::Paused) {
+            self.pause_defined(trimmed.clone(), false)?;
+        }
+        // Try the computer that holds this agent first, then every other online computer.
+        let preferred_computer = defined.as_ref().and_then(|d| d.computer.clone());
+        let mut radios: Vec<(StationId, String, Arc<Radio>)> = {
+            let state = self.shared.state.lock().unwrap();
+            state
+                .computers
+                .iter()
+                .filter(|c| c.online)
+                .map(|c| (c.id(), state.computer_name(&c.id()), c.radio.clone()))
+                .collect()
+        };
+        if let Some(pref) = preferred_computer.as_deref() {
+            radios.sort_by_key(|(_, cname, _)| !cname.eq_ignore_ascii_case(pref));
+        }
+        if radios.is_empty() {
+            return Err(RadioError::Told { reason: "No computer is online to start that agent.".into() });
+        }
+        let wake_prompt = prompt
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .or_else(|| Some("The user opened a conversation with you from Airband. Briefly confirm you're ready and ask how you can help.".into()));
+        let mut last = RadioError::gone("agent");
+        for (station, _, radio) in radios {
+            match radio.run_engine_agent(trimmed.clone(), wake_prompt.clone()) {
+                Ok(airband_core::engine::Ran::Started { run }) => {
+                    let run_agent = run.agent.clone();
+                    // Wait briefly for the newly started session to check in on that computer's roster.
+                    let wait = std::time::Duration::from_secs(90);
+                    let found_id = {
+                        let state = self.shared.state.wait_for(&self.shared.moved, wait, |s| {
+                            let Some(c) = s.computer(&station) else { return false };
+                            if !c.online {
+                                return false;
+                            }
+                            !c.agents.iter().any(|a| {
+                                !a.archived
+                                    && (run_agent.as_deref() == Some(a.id.as_str())
+                                        || a.defined_as.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&trimmed))
+                                        || a.callsign.eq_ignore_ascii_case(&trimmed))
+                            })
+                        });
+                        state.computer(&station).and_then(|c| {
+                            c.agents
+                                .iter()
+                                .find(|a| {
+                                    !a.archived
+                                        && (run_agent.as_deref() == Some(a.id.as_str())
+                                            || a.defined_as.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&trimmed))
+                                            || a.callsign.eq_ignore_ascii_case(&trimmed))
+                                })
+                                .map(|a| a.id.clone())
+                        })
+                    };
+                    let _ = defined_from(&self.shared);
+                    return Ok(found_id.or(run_agent));
+                }
+                Ok(airband_core::engine::Ran::Refused { why }) => {
+                    // Another computer holds it: keep trying the rest before reporting the refusal.
+                    last = RadioError::Told { reason: why };
+                }
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    }
 }
 
 impl Desk {
@@ -614,11 +712,11 @@ pub(super) fn avatars_due(shared: &Arc<Shared>) {
         }
         // Drop offline stations from the synced set so they refresh when they reconnect.
         let online_ids: HashSet<StationId> = state.computers.iter().filter(|c| c.online).map(|c| c.id()).collect();
-        state.avatars_asked.0.retain(|id| online_ids.contains(id));
-        let names: std::collections::BTreeSet<String> = state.computers.iter().filter(|c| c.online).flat_map(|c| c.agents.iter().filter_map(|a| a.defined_as.as_ref().map(|d| d.to_lowercase()))).collect();
-        if names.is_empty() {
+        if online_ids.is_empty() {
             return;
         }
+        state.avatars_asked.0.retain(|id| online_ids.contains(id));
+        let names: std::collections::BTreeSet<String> = state.computers.iter().filter(|c| c.online).flat_map(|c| c.agents.iter().filter_map(|a| a.defined_as.as_ref().map(|d| d.to_lowercase()))).collect();
         let new_station = online_ids.iter().any(|id| !state.avatars_asked.0.contains(id));
         let new_name = names.iter().any(|n| !state.avatars_asked.1.contains(n));
         if !new_station && !new_name {
@@ -807,5 +905,34 @@ mod tests {
         assert_eq!(cached.agents[0].avatar.as_deref(), Some("ba28c3b058bfa033"));
         assert_eq!(reopened.shared.state.lock().unwrap().avatars.get("lead").map(String::as_str), Some("ba28c3b058bfa033"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dormant_lists_top_level_named_agents_not_running_and_excludes_workers_and_live_agents() {
+        let host: Arc<dyn DeskHost> = Arc::new(SilentDeskHost);
+        let desk = Desk::open(String::new(), host);
+        let mut live_lead = listed("live lead", Engine::Here, None);
+        live_lead.agent = Some("sess-live".into());
+        let dormant_lead = listed("model trainer", Engine::Here, None);
+        let paused_lead = listed("paused lead", Engine::Paused, None);
+        let worker = listed("trainer helper", Engine::Here, Some("model trainer"));
+        let refused = listed("refused lead", Engine::Refused, None);
+        let sample = joined(vec![
+            ("laptop".into(), live_lead),
+            ("laptop".into(), dormant_lead),
+            ("laptop".into(), paused_lead),
+            ("workstation".into(), worker),
+            ("laptop".into(), refused),
+        ]);
+        {
+            let mut state = desk.shared.state.lock().unwrap();
+            apply_defined(&mut state, sample);
+            // Put `live lead` on the active roster.
+            let mut comp = crate::desk::tests::station("laptop", 1, &[("sess-live", "ml")], Vec::new());
+            comp.agents[0].defined_as = Some("live lead".into());
+            state.computers.push(comp);
+        }
+        let dormant_names: Vec<String> = desk.view().dormant.into_iter().map(|d| d.name).collect();
+        assert_eq!(dormant_names, vec!["model trainer".to_string(), "paused lead".to_string()]);
     }
 }

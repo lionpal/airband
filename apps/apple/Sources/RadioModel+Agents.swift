@@ -330,6 +330,26 @@ extension RadioModel {
         }
     }
 
+    /// Wake or open a top-level named agent defined in memory (starting a fresh session on its home computer
+    /// if none is currently running) and navigate straight to its chat once ready.
+    func startDefinedAgent(_ agent: DefinedAgent) {
+        Haptics.tap()
+        if let live = agent.agent, member(live) != nil {
+            showAgentsPage = false
+            editAgentAsk = nil
+            look(agent: live)
+            return
+        }
+        let launchId = UUID()
+        let startedOnly = only
+        beginLaunch(id: launchId, label: agent.name)
+        let core: Desk = desk
+        ask("Could not start \(agent.name).", { try core.startDefinedAgent(name: agent.name, prompt: nil) }) { id, wrong in
+            self.refresh()
+            self.completeLaunch(id: launchId, agent: id ?? nil, error: wrong, sheetOpen: false, startedOnly: startedOnly)
+        }
+    }
+
     /// Open the New agent card, filled from `room` (a team's [`DeskRoom.id`]) when he is in one.
     func askNewAgent(in room: String?) {
         newAgentAsk = NewAgentAsk(room: room)

@@ -23,6 +23,7 @@ struct MenuShows: Equatable {
     let listed: [DeskRoom]
     let rooms: [DeskRoom]
     let workers: [DeskReport]
+    let dormant: [DefinedAgent]
     let archived: [DeskArchived]
     let hidden: [DeskArchived]
     let stations: [DeskComputer]
@@ -32,7 +33,7 @@ struct MenuShows: Equatable {
     let demo: Bool
 
     init(_ view: Screen) {
-        (listed, rooms, workers, archived, hidden) = (view.listed, view.rooms, view.workers, view.archived, view.hidden)
+        (listed, rooms, workers, dormant, archived, hidden) = (view.listed, view.rooms, view.workers, view.dormant, view.archived, view.hidden)
         (stations, room, only, online, demo) = (view.stations, view.focus.room, view.focus.agent, view.online, view.demo)
     }
 }
@@ -177,6 +178,40 @@ private struct AgentsList: View, Equatable {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
+    /// A top-level named agent defined in memory whose session is not currently running: kept visible so he can
+    /// always tap it to wake/start a new conversation.
+    private func dormantCard(_ agent: DefinedAgent, colour: UInt8?) -> some View {
+        let canStart = agent.state == .running || agent.state == .paused
+        let badgeState: (String, Color) = agent.state == .running ? ("Not running", Palette.quiet) : (agent.state.words, agent.state.colour)
+        return Button {
+            closeList()
+            if canStart {
+                model.startDefinedAgent(agent)
+            } else {
+                model.editAgentAsk = EditAgentAsk(name: agent.name, sessionId: nil)
+            }
+        } label: {
+            AgentIDCard(card: agent.agentCard, colour: colour, state: badgeState, size: .helper)
+                .opacity(0.75)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            if canStart {
+                Button {
+                    closeList()
+                    model.startDefinedAgent(agent)
+                } label: { Label("Start conversation", systemImage: "bubble.left") }
+            }
+            Button {
+                closeList()
+                model.editAgentAsk = EditAgentAsk(name: agent.name, sessionId: nil)
+            } label: { Label("Edit agent", systemImage: "person.crop.circle") }
+        }
+        .padding(.leading, 4).padding(.vertical, 3)
+        .accessibilityLabel("\(agent.name), \(badgeState.0). Tap to start a conversation.")
+        .id(MenuRow.agent("defined:" + agent.name.lowercased()))
+    }
+
     /// An agent's task list. Development only: `-airband.devTasks YES` gives the first agent a list, for a screenshot.
     private func tasks(of agent: DeskMember) -> [AgentTask] {
         if Dev.flag("devTasks") && agent.id == model.view.rooms.first?.members.first?.id {
@@ -263,9 +298,15 @@ private struct AgentsList: View, Equatable {
 
     var body: some View {
         let workers = Workers(model.view.workers)
+        let listedTeamNames = Set(model.view.listed.map { $0.name.lowercased() })
+        let ungroupedDormant = model.view.dormant.filter { d in
+            guard let team = d.agentCard.team?.lowercased() else { return true }
+            return !listedTeamNames.contains(team)
+        }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                 ForEach(model.view.listed, id: \.id) { room in
+                    let roomDormant = model.view.dormant.filter { $0.agentCard.team?.caseInsensitiveCompare(room.name) == .orderedSame }
                     // a team's own row stays at the top while its agents scroll, so each agent is listed by its own
                     // name as its computer keeps it apart from the team's (`number`), which the row above already says
                     Section {
@@ -359,6 +400,9 @@ private struct AgentsList: View, Equatable {
                             ForEach(workers.byAgent[agent.id] ?? [], id: \.id) { w in workerRow(w, colour: room.colour) }
                         }
                     }
+                    ForEach(roomDormant, id: \.name) { dormant in
+                        dormantCard(dormant, colour: room.colour)
+                    }
                     } header: {
                     row(dot: room.state, title: room.name, strong: true, on: model.room == room.id && model.only == nil, inset: 0, colour: room.colour) {
                         // a second tap on the one he is looking at goes back to everyone
@@ -377,6 +421,15 @@ private struct AgentsList: View, Equatable {
                     // drawn over the agents that scroll under it while its team is at the top
                     .background(Palette.ground)
                     .id(MenuRow.room(room.id))
+                    }
+                }
+                if !ungroupedDormant.isEmpty {
+                    Text("Not running")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Palette.quiet)
+                        .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 4)
+                    ForEach(ungroupedDormant, id: \.name) { dormant in
+                        dormantCard(dormant, colour: nil)
                     }
                 }
                 if model.view.online {

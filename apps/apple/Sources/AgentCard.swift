@@ -359,6 +359,15 @@ struct AgentCard: View {
                     } label: {
                         Label("Open its chat", systemImage: "bubble.left")
                     }
+                } else if agent.state == .running || agent.state == .paused {
+                    Button {
+                        model.showAgentsPage = false
+                        model.editAgentAsk = nil
+                        model.startDefinedAgent(agent)
+                    } label: {
+                        Label("Start conversation", systemImage: "bubble.left")
+                    }
+                    .disabled(working)
                 }
                 if agent.state == .running || agent.state == .paused {
                     let pausing = agent.state == .running

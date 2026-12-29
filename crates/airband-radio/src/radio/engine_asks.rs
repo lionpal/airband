@@ -34,4 +34,8 @@ impl Radio {
         self.link.call::<at::PauseAgent>(None, &Nothing {}, &airband_core::engine::PauseAgent { name, paused })?;
         Ok(())
     }
+    /// Wake or start an agent defined in memory now, as if its `asked` trigger fired. Blocks.
+    pub(crate) fn run_engine_agent(&self, name: String, prompt: Option<String>) -> Result<airband_core::engine::Ran, RadioError> {
+        Ok(self.link.call::<at::RunAgent>(None, &Nothing {}, &airband_core::engine::RunNow { name, prompt, from: None })?)
+    }
 }
