@@ -1894,3 +1894,14 @@ async fn sending_to_self_by_callsign_or_defined_name_refuses_with_self_address()
     assert_eq!(outbound::send(&app, ask(Address { computer: "mac".into(), agent: callsign.clone() })).await.note.refused, Some(Refused::SelfAddress));
     assert_eq!(outbound::send(&app, ask(Address::anywhere(&callsign))).await.note.refused, Some(Refused::SelfAddress));
 }
+
+#[tokio::test]
+async fn dead_held_session_is_rejected_up_front_rather_than_failing_unconfirmed() {
+    let app = crate::tower::http::tests::app("dead-held-peer");
+    let dead = airband_core::agent::Agent { cwd: Some("/w/shop".into()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with("dead-h1", "codex") };
+    app.change().check_in(&dead).unwrap();
+    assert!(!queue::reachable(&app, "dead-h1").await, "a held session without a live holder must be refused up front");
+
+    app.change().held.push(crate::tower::held::Kept { id: "dead-h1".into(), cwd: "/w/shop".into(), launcher: "codex".into(), ..Default::default() });
+    assert!(queue::reachable(&app, "dead-h1").await, "a held session with a kept holder stays reachable");
+}
