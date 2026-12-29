@@ -311,6 +311,8 @@ pub enum Refused {
     Paused { why: Paused },
     /// No agent there answers to that name, and no team of that name to start one in.
     NoSuchAgent { names: Vec<String> },
+    /// The address names the asking agent itself: an agent cannot send a message to its own session.
+    SelfAddress,
     /// Several agents answer to that name.
     Several { names: Vec<String> },
     /// The tower here does not know which of its agents asked.

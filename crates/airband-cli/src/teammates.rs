@@ -197,6 +197,7 @@ fn refused_words(r: &Refused) -> String {
         Refused::Paused { why: peer::Paused::Thread } => format!("this thread has carried {} messages", peer::THREAD_MOST),
         Refused::Paused { why: peer::Paused::Hour } => "an older Airband tower reached its hourly message limit".into(),
         Refused::NoSuchAgent { names } => format!("no agent there has that name (there: {})", list(names)),
+        Refused::SelfAddress => "that address is your own session; an agent cannot send a message to itself".into(),
         Refused::Several { names } => format!("several agents have that name: {}", list(names)),
         Refused::UnknownSender => "airband here does not know which of its agents is asking".into(),
         Refused::Stopped => "the user stopped this thread".into(),

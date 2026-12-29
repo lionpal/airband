@@ -671,9 +671,11 @@ async fn where_to(app: &Arc<App>, cfg: &config::Config, station: &str, asker: &s
         (true, _) if ask.start => Ok((Toward::Here, address(station, ask.to.agent.trim().to_string()), None)),
         // agents here are reached here
         (true, []) if !anywhere => {
-            let (found, others) = here_called(&app.read(), &agent, asker, ask.send_now);
+            let inner = app.read();
+            let (found, others) = here_called(&inner, &agent, asker, ask.send_now);
             match found.as_slice() {
                 [(id, one)] => Ok((Toward::Here, address(station, one.clone()), Some(id.clone()))),
+                [] if matches_self(&inner, &agent, asker) => Err((Refused::SelfAddress, true)),
                 [] => Err((Refused::NoSuchAgent { names: others.into_iter().map(|a| address(station, a).to_string()).collect() }, true)),
                 several => Err((Refused::Several { names: several.iter().map(|(_, a)| address(station, a.clone()).to_string()).collect() }, true)),
             }
@@ -703,6 +705,7 @@ async fn where_to(app: &Arc<App>, cfg: &config::Config, station: &str, asker: &s
             }
             match found.len() {
                 1 => Ok(found.remove(0)),
+                0 if here && matches_self(&app.read(), &agent, asker) => Err((Refused::SelfAddress, true)),
                 0 => Err((Refused::NoSuchAgent { names: everyone }, false)),
                 _ => Err((Refused::Several { names: found.iter().map(|(_, a, _)| a.to_string()).collect() }, false)),
             }
@@ -723,7 +726,7 @@ fn here_called(inner: &Inner, named: &str, asker: &str, send_now: bool) -> (Vec<
     let defined = inner.engine_names.get(named);
     for (s, name) in others.clone() {
         let found = || (s.agent.id.clone(), s.callsign.text());
-        if defined == Some(&s.agent.id) {
+        if defined == Some(&s.agent.id) || inner.defined_as.get(&s.agent.id).is_some_and(|n| n.eq_ignore_ascii_case(named)) {
             return (vec![found()], Vec::new());
         }
         if name.shown == named || s.callsign.text() == named {
@@ -735,6 +738,19 @@ fn here_called(inner: &Inner, named: &str, asker: &str, send_now: bool) -> (Vec<
     let matches = if by_name.is_empty() { by_team } else { by_name };
     let suggestions = if matches.is_empty() { others.map(|(s, _)| s.callsign.text()).collect() } else { Vec::new() };
     (matches, suggestions)
+}
+
+/// Whether `named` (lowercase) resolves to the asking session itself — by its named-agent definition or callsign.
+fn matches_self(inner: &Inner, named: &str, asker: &str) -> bool {
+    if inner.engine_names.get(named).is_some_and(|id| id == asker)
+        || inner.defined_as.get(asker).is_some_and(|n| n.eq_ignore_ascii_case(named))
+    {
+        return true;
+    }
+    let roster = inner.names();
+    inner.sessions.iter().zip(roster.in_order()).any(|(s, name)| {
+        s.agent.id == asker && (name.shown == named || s.callsign.text().eq_ignore_ascii_case(named))
+    })
 }
 
 /// The agents on another computer that `named` (lowercase) finds, as its cards say, by callsign: those it names,

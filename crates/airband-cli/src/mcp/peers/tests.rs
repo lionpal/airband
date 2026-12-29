@@ -87,8 +87,23 @@ fn only_a_miss_gets_bounded_suggestions() {
     assert!(rejected(Refused::NoSuchAgent { names: Vec::new() }).contains("Do not retry"));
     let blocked = rejected(Refused::File { file: "video.mp4".into(), why: NotShared::Private });
     assert!(blocked.contains("Do not retry") && !blocked.contains(SECRET_NEEDS_REASON));
+    assert!(rejected(Refused::SelfAddress).contains("your own session"));
     assert!(rejected(Refused::NeedsReason).contains(SECRET_NEEDS_REASON));
     assert_eq!(rejected(Refused::Several {names}).matches("laptop/").count(), 100);
+}
+
+#[test]
+fn search_matches_and_exposes_defined_agent_name_when_different_from_callsign() {
+    let mut list = directory();
+    let card = &mut list.computers[1].agents.as_mut().unwrap()[0];
+    card.callsign = "project thread one".into();
+    card.family = Some(airband_core::peer::Family { name: Some("quality lead".into()), parent: None, worker: false });
+    let found = Search::parse(json!({"query": "quality lead"})).unwrap().result(list).unwrap();
+    assert_eq!(found["computers"][0]["agents"], json!([]));
+    assert_eq!(
+        found["computers"][1]["agents"],
+        json!([{"callsign": "project thread one", "name": "quality lead", "working": false}])
+    );
 }
 
 /// One call names several agents: each gets the same message as a task of its own, once, and a conversation is
