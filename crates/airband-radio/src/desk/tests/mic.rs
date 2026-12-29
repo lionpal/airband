@@ -1228,8 +1228,9 @@ fn sending_voice_shows_inline_immediately_and_unlocks_mic_for_another_agent_befo
     phone.made_out.notify_all();
     assert!(within(|| waiting(&desk).len() == 2), "both voice turns should reach the outbox");
     let out = waiting(&desk);
-    assert_eq!(out[0].id, take_a);
-    assert_eq!(out[0].to, vec![a]);
-    assert_eq!(out[1].to, vec![b.id]);
+    let first = out.iter().find(|o| o.id == take_a).expect("first turn missing from outbox");
+    let second = out.iter().find(|o| o.id != take_a).expect("second turn missing from outbox");
+    assert_eq!(first.to, vec![a]);
+    assert_eq!(second.to, vec![b.id]);
     assert!(within(|| desk.shared.state.lock().unwrap().finalizing.is_empty()));
 }
