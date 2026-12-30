@@ -93,6 +93,7 @@ async fn a_message_is_delivered_framed_as_another_agents_and_its_answer_ends_the
     let t = sent_task(&app, send("shop", 1, WORDS, "th1")).await;
     assert_eq!(t.status.state, TaskState::Submitted);
     until(|| !crate::lock::held(&ways.0).is_empty()).await;
+    turn_begun(&app, "a1").await;
     let (to, words) = crate::lock::held(&ways.0)[0].clone();
     assert_eq!(to, "a1");
     assert!(words.starts_with("From airband one on windows, another agent.") && words.ends_with(WORDS), "{words}");
@@ -397,6 +398,12 @@ pub(super) async fn until(what: impl Fn() -> bool) {
     panic!("it never came");
 }
 
+/// The stand-in has the words a moment before the tower notes that the turn is the peer's: waited for before a test
+/// looks at that turn or ends it.
+async fn turn_begun(app: &App, agent: &str) {
+    until(|| app.peers.look(|st| st.turns.contains_key(agent))).await;
+}
+
 #[test]
 fn an_answer_puts_the_agent_that_asked_back_in_the_turn_it_asked_from() {
     let mut st = State::default();
@@ -479,6 +486,7 @@ async fn his_phone_reads_a_conversation_whole_who_asked_whom_in_order_with_each_
     // the other computer asks the agent here, and it answers
     let t = sent_task(&app, send("shop", 1, WORDS, "th1")).await;
     until(|| !crate::lock::held(&ways.0).is_empty()).await;
+    turn_begun(&app, "a1").await;
     tokio::time::sleep(Duration::from_millis(3)).await;
     turn_ended(&app, "a1", TurnEnd::Said("Shipped 0.9.19".into()));
     tokio::time::sleep(Duration::from_millis(3)).await;
@@ -1274,6 +1282,7 @@ async fn only_the_sender_needs_permission_even_across_computers_and_reporting_li
     assert!(task.send_now_hint.is_none());
     assert_eq!(task.note.refused, None);
     until(|| !crate::lock::held(&ways.0).is_empty()).await;
+    turn_begun(&away, "target").await;
     let from = away.peers.look(|st| st.inbound[&task.id].from.clone());
     assert!(from.send_now);
     assert!(!away.read().find("target").unwrap().can_interrupt);
@@ -1865,6 +1874,7 @@ async fn an_unrelated_hook_cannot_answer_a_direct_prompt() {
     agent(&app, "a1", "/w/shop");
     let t = sent_task(&app, send("shop", 1, WORDS, "direct")).await;
     until(|| !crate::lock::held(&ways.0).is_empty()).await;
+    turn_begun(&app, "a1").await;
     app.peers.with(|st| st.direct_turns.insert("a1".into()));
     turn_ended(&app, "a1", TurnEnd::Said("unrelated".into()));
     assert_eq!(inbound::task_for_test(&app, &pair(), &t.id).status.state, TaskState::Working);
