@@ -149,8 +149,9 @@ fun Onboarding(radio: Radio, close: () -> Unit) {
             if (run.go == FirstRunGo.SCAN) Icon(Icons.Filled.QrCodeScanner, null, tint = Palette.goWords(run.canGo), modifier = Modifier.size(22.dp))
             Text(if (run.go == FirstRunGo.SCAN) "Scan the code" else "Continue", color = Palette.goWords(run.canGo), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
         }
-        // he has airband on another device already: it adds this one, and only what is this phone's own is chosen
-        if (run.page is FirstRunPage.Tools) Box(
+        // on the first screen, whichever that is: he has airband on another device already, which adds this one, and
+        // only what is this phone's own is chosen
+        if (run.at == 0u && radio.view?.paired != true) Box(
             Modifier.padding(top = 10.dp).fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(18.dp)).background(Palette.raised).clickable { scan() },
             contentAlignment = Alignment.Center,
         ) { Text(Words.join.already, color = Palette.ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold) }

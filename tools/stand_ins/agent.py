@@ -25,7 +25,7 @@ Each message is a line of `{"heard": <what it was given>}` in <got>, written as 
 also has `"said"`, its answer). Its answer is "Done: " and the line he said (`answer`), or "Stopped part way."
 when a stop ended its turn: a suite finds it in the chat by comparing it whole with `answer` of what it sent.
 """
-import json, subprocess, sys, threading
+import json, os, subprocess, sys, threading
 
 
 def answer(text):
@@ -83,9 +83,11 @@ def deliver(bin, ident, cwd, got):
     # `line`: what he said, the last line (the first says who it is from, the same each time)
     with open(got, "a") as f:
         f.write(json.dumps({"heard": words, "line": (words.strip().splitlines() or [""])[-1], "said": said}) + "\n")
-    # asked to "work N", it answers N seconds later
+    # It answers once this command has ended and the tower has seen it end (until then its process id is still
+    # there), and asked to "work N", N seconds later: an answer that came first would end the turn before the tower
+    # had counted the message delivered.
     busy = words.split("work ")[1].split()[0] if "work " in words else "0"
-    subprocess.Popen(["sh", "-c", 'sleep "$1"; shift; exec "$@"', "sh", busy, bin, "report", "--id", ident, "--harness", "script", "--cwd", cwd, "said", said], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    subprocess.Popen(["sh", "-c", 'while kill -0 "$1" 2>/dev/null; do sleep 0.05; done; sleep "$2"; shift 2; exec "$@"', "sh", str(os.getpid()), busy, bin, "report", "--id", ident, "--harness", "script", "--cwd", cwd, "said", said], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
 def forward(bin, ident, cwd, got, to):

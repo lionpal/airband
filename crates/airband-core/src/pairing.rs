@@ -22,8 +22,20 @@ use crate::schema::{Said, Speaks};
 /// The versions of the pairing link this build reads, and the one it writes.
 pub const SPEAKS: Speaks = Speaks { name: "airband.pair", oldest: 0, newest: 1 };
 
-/// What every pairing link starts with.
+/// What every canonical pairing link starts with.
 const START: &str = "airband://pair?";
+/// Web deep link for QR codes scanned by the phone's own camera app: the pairing query lives in the URL
+/// fragment (`#...`), so browsers never transmit the secret to the server.
+const WEB_START: &str = "https://airband.dev/pair#";
+const WEB_WWW_START: &str = "https://www.airband.dev/pair#";
+
+fn query_part(link: &str) -> Option<&str> {
+    let trimmed = link.trim();
+    trimmed
+        .strip_prefix(START)
+        .or_else(|| trimmed.strip_prefix(WEB_START))
+        .or_else(|| trimmed.strip_prefix(WEB_WWW_START))
+}
 
 /// Its debug form says where it reaches and never the secret or the token.
 #[derive(Clone, PartialEq, Eq)]
@@ -93,7 +105,7 @@ fn is_secret(secret: &str) -> bool {
 impl Pairing {
     /// How a link reaches its computer. A link that does not also say what the computer is called is not one.
     pub fn parse(link: &str) -> Result<Pairing, NotALink> {
-        let query = link.trim().strip_prefix(START).ok_or(NotALink::NotOne)?;
+        let query = query_part(link).ok_or(NotALink::NotOne)?;
         let get = |name: &str| field(query, name);
         match get("schema").map(|said| SPEAKS.read(&said)) {
             None | Some(Said::Speaks(_)) => {}
@@ -116,16 +128,22 @@ impl Pairing {
         get("name").ok_or(NotALink::NoName)?;
         Ok(pairing)
     }
+    /// Normalize a valid pairing link (either `airband://pair?...` or `https://airband.dev/pair#...`) into its
+    /// canonical `airband://pair?...` form for storage and deduplication.
+    pub fn canonical(link: &str) -> Option<String> {
+        Self::parse(link).ok()?;
+        Some(format!("{START}{}", query_part(link)?))
+    }
     /// What the computer a link pairs with is called: what a phone calls it from the moment it is paired.
     pub fn computer(link: &str) -> Result<String, NotALink> {
         Pairing::parse(link)?;
-        let query = link.trim().strip_prefix(START).ok_or(NotALink::NotOne)?;
+        let query = query_part(link).ok_or(NotALink::NotOne)?;
         field(query, "name").ok_or(NotALink::NoName)
     }
     /// The identifier of the model of the computer a link pairs with, as its system gave it. Empty when the link
     /// carries none.
     pub fn model(link: &str) -> String {
-        let query = link.trim().strip_prefix(START).unwrap_or_default();
+        let query = query_part(link).unwrap_or_default();
         field(query, "model").unwrap_or_default()
     }
     /// The link to the computer called `computer`, whose model goes by the identifier `model` (empty when its
@@ -141,6 +159,13 @@ impl Pairing {
         };
         let model = if model.is_empty() { String::new() } else { format!("&{}", query(&[("model", model)])) };
         Ok(format!("{START}{}&{way}{model}&{}", query(&[("schema", &SPEAKS.schema())]), query(&[("name", computer)])))
+    }
+    /// HTTPS deep-link form (`https://airband.dev/pair#<query>`) for QR codes so a phone's built-in Camera app
+    /// opens Airband directly while keeping the secret in the client-only URL fragment.
+    pub fn camera_link(&self, computer: &str, model: &str) -> Result<String, NotALink> {
+        let link = self.link(computer, model)?;
+        let query = link.strip_prefix(START).ok_or(NotALink::NotOne)?;
+        Ok(format!("{WEB_START}{query}"))
     }
 }
 
@@ -241,5 +266,20 @@ mod tests {
         // a secret alone reaches nothing
         assert_eq!(Pairing::parse(&format!("airband://pair?secret={}&name=x", "ab".repeat(32))), Err(NotALink::NoWay));
         assert_eq!(Pairing::parse("airband://pair?url=%ZZ&token=&name=x"), Err(NotALink::NoWay));
+    }
+
+    #[test]
+    fn camera_web_link_keeps_secret_in_fragment_and_canonicalizes_to_scheme() {
+        let relay = Pairing::Relay { relay: "https://relay.example".into(), secret: "ab".repeat(32) };
+        let canonical = relay.link("Studio Mac", "Mac16,9").unwrap();
+        let web = relay.camera_link("Studio Mac", "Mac16,9").unwrap();
+        assert!(web.starts_with("https://airband.dev/pair#schema=airband.pair%2F1&"), "{web}");
+        assert!(!web.contains('?'), "query must stay in the fragment, never sent to the server: {web}");
+        assert_eq!(Pairing::parse(&web), Ok(relay));
+        assert_eq!(Pairing::computer(&web).unwrap(), "Studio Mac");
+        assert_eq!(Pairing::model(&web), "Mac16,9");
+        assert_eq!(Pairing::canonical(&web).as_deref(), Some(canonical.as_str()));
+        assert_eq!(Pairing::canonical(&canonical).as_deref(), Some(canonical.as_str()));
+        assert_eq!(Pairing::parse("https://airband.dev/pair?relay=https%3A%2F%2Fr&secret=ab&name=x"), Err(NotALink::NotOne));
     }
 }

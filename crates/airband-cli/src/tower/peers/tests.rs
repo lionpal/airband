@@ -618,6 +618,50 @@ async fn a_message_to_an_agent_here_is_delivered_here_and_its_answer_comes_back(
     assert_eq!(t.note.refused, Some(Refused::SelfAddress));
 }
 
+/// An agent held waiting on a task reads its answer there, and is not also given it as a message, however close
+/// together the answer's coming and the wait's end are. Its answer is delivered when it has neither read it nor is
+/// waiting on it, so the tasks are looked at all the while: none is ever ended with its wait over and not read.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_read_by_the_agent_waiting_on_it_is_never_also_delivered() {
+    let (app, ways) = tower_linked("own-waited", "mac", "pc-aw", "a");
+    agent(&app, "a1", "/w/airband");
+    agent(&app, "a2", "/w/airband");
+    let two = here_name(&app.read(), "a2").unwrap();
+    let (over, watched) = (Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())));
+    let looking = std::thread::spawn({
+        let (app, over, watched) = (app.clone(), over.clone(), watched.clone());
+        move || {
+            let mut unread = std::collections::HashSet::new();
+            while !over.load(std::sync::atomic::Ordering::SeqCst) {
+                let waited = crate::lock::held(&watched).clone();
+                app.peers.look(|st| unread.extend(st.outbound.iter().filter(|(id, t)| waited.contains(*id) && t.state.ended() && t.waiters == 0 && !t.told).map(|(id, _)| id.clone())));
+            }
+            unread.len()
+        }
+    });
+    for round in 0..60 {
+        let words = format!("question {round}");
+        let t = send_to(&app, "a1", peer::Address::parse(&format!("mac/{two}")).unwrap(), &words).await;
+        until(|| app.peers.look(|st| st.turns.contains_key("a2"))).await;
+        let (waiting, id) = (app.clone(), t.id.clone());
+        let read = tokio::spawn(async move {
+            loop {
+                let v = outbound::view(&waiting, &id, 20).await.unwrap();
+                if v.state.ended() { return v }
+            }
+        });
+        until(|| app.peers.look(|st| st.outbound[&t.id].waiters == 1)).await;
+        crate::lock::held(&watched).insert(t.id.clone());
+        turn_ended(&app, "a2", TurnEnd::Said(format!("answer {round}")));
+        assert_eq!(read.await.unwrap().reply, Some(format!("answer {round}")));
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    over.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(looking.join().unwrap(), 0, "answers whose wait was over before they counted as read, of 60");
+    let twice: Vec<_> = crate::lock::held(&ways.0).iter().filter(|(to, _)| to == "a1").map(|(_, w)| w.lines().last().unwrap_or_default().to_string()).collect();
+    assert!(twice.is_empty(), "read by the agent that waited, and delivered to it as well: {twice:?}");
+}
+
 /// A message between two agents on this computer names both ends by id, the one written to as well as the
 /// one that wrote, on the asking line and on its answer: a radio draws each end's badge from its id.
 #[tokio::test(flavor = "multi_thread")]
@@ -635,6 +679,8 @@ async fn a_line_between_agents_here_names_both_ends_by_id() {
     let asked = app.peers.look(|st| st.outbound.get(&t.id).and_then(|o| o.line.clone())).unwrap();
     assert_eq!(ends(&asked), (Some("a1".into()), Some("a2".into())), "the asking line names the agent it went to by id");
     until(|| !crate::lock::held(&ways.0).is_empty()).await;
+    // seeing the write precedes its receipt, and a turn that ends before the receipt answers nothing
+    until(|| app.peers.look(|st| st.turns.contains_key("a2"))).await;
     turn_ended(&app, "a2", TurnEnd::Said("Tests pass".into()));
     until(|| thread(&app, &t.thread).is_some_and(|th| th.turns.len() == 2)).await;
     let answer = thread(&app, &t.thread).unwrap().turns[1].id.as_str().to_string();
@@ -1893,4 +1939,15 @@ async fn sending_to_self_by_callsign_or_defined_name_refuses_with_self_address()
     assert_eq!(outbound::send(&app, ask(Address::anywhere("world quality"))).await.note.refused, Some(Refused::SelfAddress));
     assert_eq!(outbound::send(&app, ask(Address { computer: "mac".into(), agent: callsign.clone() })).await.note.refused, Some(Refused::SelfAddress));
     assert_eq!(outbound::send(&app, ask(Address::anywhere(&callsign))).await.note.refused, Some(Refused::SelfAddress));
+}
+
+#[tokio::test]
+async fn dead_held_session_is_rejected_up_front_rather_than_failing_unconfirmed() {
+    let app = crate::tower::http::tests::app("dead-held-peer");
+    let dead = airband_core::agent::Agent { cwd: Some("/w/shop".into()), deliver: Some(Deliver::Held), ..crate::adapters::agent_with("dead-h1", "codex") };
+    app.change().check_in(&dead).unwrap();
+    assert!(!queue::reachable(&app, "dead-h1").await, "a held session without a live holder must be refused up front");
+
+    app.change().held.push(crate::tower::held::Kept { id: "dead-h1".into(), cwd: "/w/shop".into(), launcher: "codex".into(), ..Default::default() });
+    assert!(queue::reachable(&app, "dead-h1").await, "a held session with a kept holder stays reachable");
 }

@@ -9,16 +9,28 @@ fn direct(inner: &Inner, s: &Session) -> bool {
 
 /// Addressability is separate from presence. Refuse a known dead end
 /// before acknowledging a task, keeping a busy conversation in the queue.
-pub(super) async fn reachable(app: &App, agent: &str) -> bool {
-    let candidate = {
+pub(super) async fn reachable(app: &Arc<App>, agent: &str) -> bool {
+    let (check_held, candidate) = {
         let inner = app.read();
         let Some(s) = inner.find(agent) else { return false };
-        if s.agent.deliver.is_some() { return true }
-        if !direct(&inner, s) { return false }
-        if !inner.free_for_turn(agent) { return true }
-        s.agent.clone()
+        if let Some(how) = &s.agent.deliver {
+            if *how != Deliver::Held || app.deliverer.is_some() || inner.kept_held(agent).is_some() {
+                return true;
+            }
+            (true, None)
+        } else {
+            if !direct(&inner, s) { return false }
+            if !inner.free_for_turn(agent) { return true }
+            (false, Some(s.agent.clone()))
+        }
     };
-    remote::available(&candidate).await
+    if check_held {
+        return held::take_back(app, agent).await;
+    }
+    match candidate {
+        Some(candidate) => remote::available(&candidate).await,
+        None => false,
+    }
 }
 
 /// Every peer delivery joins the same queue, including answers. A turn ending
