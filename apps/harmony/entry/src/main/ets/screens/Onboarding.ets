@@ -3,7 +3,7 @@
 // him. The last screen puts airband on his computer and pairs the two. Which screen he is on, how many there are and
 // what its buttons do are the core's (`DeskSettings.firstRun`).
 import {
-  FirstRun, FirstRunGo, FirstRunNext, FirstRunPage_Computer, FirstRunPage_Job, FirstRunPage_Tools, NoteLevel,
+  ComputerSetup, FirstRun, FirstRunGo, FirstRunNext, FirstRunPage_Computer, FirstRunPage_Job, FirstRunPage_Tools, NoteLevel,
   jobWords, DownloadAsk
 } from '../core/airband_radio';
 import { Radio } from '../core/Radio';
@@ -103,38 +103,87 @@ export struct PasteSheet {
 @ComponentV2
 struct Computer {
   @Param radio: Radio | null = null;
+  @Param setup: ComputerSetup | null = null;
+  @Local copied: string = '';
+
+  copy(cmd: string): void {
+    Platform.copy(cmd);
+    this.copied = cmd;
+  }
 
   build() {
-    Column({ space: 18 }) {
-      Headline('Last, your computer.')
-      Text('On the computer where your agents work, open').fontSize(16).fontFamily(Inter.regular).fontColor(Palette.soft)
-      Column({ space: 14 }) {
-        Text('airband.dev').fontSize(26).fontFamily('monospace').fontWeight(FontWeight.Medium).fontColor(Palette.signal)
-        Text('Send to your computer')
-          .fontSize(15)
-          .fontFamily(Inter.semibold)
-          .fontColor(Palette.ink)
-          .textAlign(TextAlign.Center)
+    if (this.setup !== null) {
+      Column({ space: 18 }) {
+        Headline('Last, your computer.')
+        Text(this.setup.open).fontSize(16).fontFamily(Inter.regular).fontColor(Palette.soft)
+        Column({ space: 14 }) {
+          Column({ space: 4 }) {
+            Text(this.setup.commandLabel).fontSize(12).fontFamily(Inter.semibold).fontColor(Palette.quiet)
+            Text(this.setup.command).fontSize(14).fontFamily('monospace').fontWeight(FontWeight.Medium).fontColor(Palette.signal)
+          }
           .width('100%')
-          .height(44)
-          .borderRadius(12)
-          .backgroundColor(Palette.raised)
-          .onClick(() => Platform.share(this.radio!.abilityContext(), 'https://airband.dev'))
+          .alignItems(HorizontalAlign.Start)
+          Row({ space: 10 }) {
+            Text(this.copied == this.setup.command ? 'Copied' : 'Copy')
+              .fontSize(15)
+              .fontFamily(Inter.semibold)
+              .fontColor(Palette.ink)
+              .textAlign(TextAlign.Center)
+              .layoutWeight(1)
+              .height(44)
+              .borderRadius(12)
+              .backgroundColor(Palette.raised)
+              .onClick(() => this.copy(this.setup!.command))
+            Text('Send to your computer')
+              .fontSize(15)
+              .fontFamily(Inter.semibold)
+              .fontColor(Palette.ink)
+              .textAlign(TextAlign.Center)
+              .layoutWeight(1.6)
+              .height(44)
+              .borderRadius(12)
+              .backgroundColor(Palette.raised)
+              .onClick(() => Platform.share(this.radio!.abilityContext(), this.setup!.command))
+          }
+          .width('100%')
+          Row().width('100%').height(1).backgroundColor(Palette.raised)
+          Row({ space: 10 }) {
+            Column({ space: 4 }) {
+              Text(this.setup.altCommandLabel).fontSize(12).fontFamily(Inter.semibold).fontColor(Palette.quiet)
+              Text(this.setup.altCommand).fontSize(13).fontFamily('monospace').fontWeight(FontWeight.Medium).fontColor(Palette.signal)
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+            Text(this.copied == this.setup.altCommand ? 'Copied' : 'Copy')
+              .fontSize(13)
+              .fontFamily(Inter.semibold)
+              .fontColor(Palette.ink)
+              .textAlign(TextAlign.Center)
+              .padding({ left: 12, right: 12 })
+              .height(34)
+              .borderRadius(10)
+              .backgroundColor(Palette.raised)
+              .onClick(() => this.copy(this.setup!.altCommand))
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .padding(16)
+        .borderRadius(16)
+        .backgroundColor(Palette.card)
+        .border({ width: 1, color: Palette.raised, radius: 16 })
+        Text(this.setup.then).fontSize(15).fontFamily(Inter.regular).fontColor(Palette.soft)
+        if (this.setup.toolNote !== null) {
+          Text(this.setup.toolNote).fontSize(14).fontFamily(Inter.regular).fontColor(Palette.quiet)
+        }
+        // for someone with no computer to pair yet
+        Text(Words.desk.tryDemo).fontSize(15).fontFamily(Inter.medium).fontColor(Palette.quiet)
+          .onClick(() => this.radio!.tryDemo())
       }
       .width('100%')
       .alignItems(HorizontalAlign.Start)
-      .padding(16)
-      .borderRadius(16)
-      .backgroundColor(Palette.card)
-      .border({ width: 1, color: Palette.raised, radius: 16 })
-      Text('It shows how to install airband on that computer, then a code to scan.')
-        .fontSize(15).fontFamily(Inter.regular).fontColor(Palette.soft)
-      // for someone with no computer to pair yet
-      Text(Words.desk.tryDemo).fontSize(15).fontFamily(Inter.medium).fontColor(Palette.quiet)
-        .onClick(() => this.radio!.tryDemo())
     }
-    .width('100%')
-    .alignItems(HorizontalAlign.Start)
   }
 }
 
@@ -223,23 +272,6 @@ export struct Onboarding {
     }
   }
 
-  @Builder
-  page(run: FirstRun) {
-    if (run.page instanceof FirstRunPage_Tools) {
-      Headline(TOOLS_HEADLINE)
-      Text('airband runs on your computer. Which agent do you use there?')
-        .fontSize(16).fontFamily(Inter.regular).fontColor(Palette.soft)
-      ToolsPicker({ radio: this.radio, single: true })
-    } else if (run.page instanceof FirstRunPage_Job) {
-      Headline(jobWords((run.page as FirstRunPage_Job).job).headline)
-      Text(jobWords((run.page as FirstRunPage_Job).job).label)
-        .fontSize(14).fontFamily(Inter.semibold).fontColor(Palette.quiet).margin({ top: 2 })
-      ChoicePicker({ radio: this.radio, job: (run.page as FirstRunPage_Job).job, mode: ChoiceMode.Onboarding })
-    } else if (run.page instanceof FirstRunPage_Computer) {
-      Computer({ radio: this.radio })
-    }
-  }
-
   build() {
     Stack() {
       if (this.radio !== null && this.radio.join !== null) {
@@ -261,7 +293,22 @@ export struct Onboarding {
           .padding({ top: 18, bottom: 20 })
           Scroll() {
             Column({ space: 16 }) {
-              this.page(this.run()!)
+              // keyed by step index so ArkUI V2 remounts the page body and ChoicePicker when advancing or going back
+              ForEach([this.run()!.at], (_step: number) => {
+                if (this.run()!.page instanceof FirstRunPage_Tools) {
+                  Headline(TOOLS_HEADLINE)
+                  Text('airband runs on your computer. Which agent do you use there?')
+                    .fontSize(16).fontFamily(Inter.regular).fontColor(Palette.soft)
+                  ToolsPicker({ radio: this.radio, single: true })
+                } else if (this.run()!.page instanceof FirstRunPage_Job) {
+                  Headline(jobWords((this.run()!.page as FirstRunPage_Job).job).headline)
+                  Text(jobWords((this.run()!.page as FirstRunPage_Job).job).label)
+                    .fontSize(14).fontFamily(Inter.semibold).fontColor(Palette.quiet).margin({ top: 2 })
+                  ChoicePicker({ radio: this.radio, job: (this.run()!.page as FirstRunPage_Job).job, mode: ChoiceMode.Onboarding })
+                } else if (this.run()!.page instanceof FirstRunPage_Computer) {
+                  Computer({ radio: this.radio, setup: this.run()!.computer })
+                }
+              }, (step: number) => String(step))
             }
             .width('100%')
             .alignItems(HorizontalAlign.Start)
