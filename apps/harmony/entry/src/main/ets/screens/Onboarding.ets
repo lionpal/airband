@@ -291,8 +291,9 @@ export struct Onboarding {
               this.next();
             }
           })
-          // he has airband on another device already: it adds this one, with no setup here
-          if (this.run()!.page instanceof FirstRunPage_Tools) {
+          // on the first screen, whichever that is: he has airband on another device already, which adds this one, with
+          // no setup here
+          if (this.run()!.at === 0 && !this.radio!.view!.paired) {
             Text(Words.join.already)
               .fontSize(18)
               .fontFamily(Inter.semibold)
