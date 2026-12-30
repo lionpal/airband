@@ -309,7 +309,7 @@ pub(crate) fn failure(tool: &str, code: &str) -> Option<airband_core::failure::F
 }
 
 /// What an agent's record says of whether it is doing anything now ([`Record::heard`]).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Heard {
     /// When its own record was last written, in milliseconds since 1970.
     pub(crate) written: Option<u64>,
@@ -317,6 +317,8 @@ pub(crate) struct Heard {
     pub(crate) helpers: Option<u64>,
     /// A tool call it made has no result yet: it is at work however long the call runs.
     pub(crate) calling: bool,
+    /// What an open call in the record says it is doing right now (for example, an intentional sleep or wait).
+    pub(crate) doing: Option<String>,
 }
 
 /// What a session runs with, each as its tool's own records say: what a take-over carries it on with, and
