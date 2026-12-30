@@ -36,6 +36,23 @@ fn look_early(last: u64, now: u64) -> bool {
 pub(super) fn start(app: &Arc<App>) {
     let dir = config::dir();
     crate::update::on_start(&dir, VERSION);
+    tell_of_hangs(app, &dir);
+    if crate::update::guard::started_by_the_system(&dir) {
+        // the guard is started whether or not this could be kept
+        if let Err(why) = crate::update::guard::say_which(&dir) {
+            log(format!("update: which process this tower is could not be kept for its guard: {why}"));
+        }
+        let (dir, mut said) = (dir.clone(), None);
+        app.tasks.thread("the guard kept running", TICK, move || {
+            let why = crate::update::guard::start(&dir).err();
+            if why != said {
+                if let Some(why) = &why {
+                    log(format!("update: nothing sees that this tower goes on answering: {why}"));
+                }
+                said = why;
+            }
+        });
+    }
     let key = airband_core::release::key();
     if let Some(why) = crate::update::never(&dir, key) {
         log(format!("update: {why}"));
@@ -46,6 +63,36 @@ pub(super) fn start(app: &Arc<App>) {
     let mut job = Job { next, staged: None, said: None };
     let held = app.clone();
     app.tasks.thread("updates", TICK, move || job.tick(&held, &dir, key));
+}
+
+/// He is told, once, that the tower hung and was started again since he was last told, and of a version put back.
+fn tell_of_hangs(app: &Arc<App>, dir: &std::path::Path) {
+    if crate::update::state(dir).hung.iter().all(|h| h.told) {
+        return;
+    }
+    let news = crate::update::change_state(dir, |s| {
+        let news: Vec<rules::Hung> = s.hung.iter().filter(|h| !h.told).cloned().collect();
+        s.hung.iter_mut().for_each(|h| h.told = true);
+        news
+    });
+    let Ok(news) = news else { return };
+    let Some(said) = hangs_said(&config::station(&app.cfg()), &news) else { return };
+    let mut inner = app.change();
+    let id = config::random_hex(8);
+    inner.record(Entry { id: id.clone(), from: "airband".into(), kind: Some(Kind::Report), short: Some(said.clone()), full: said, ..Entry::default() });
+    push::consider(app, &mut inner, &id);
+    inner.tell();
+}
+
+/// What he is told of these hangs, the newest last: nothing when there are none.
+fn hangs_said(computer: &str, news: &[rules::Hung]) -> Option<String> {
+    news.last()?;
+    let back = news.iter().rev().find_map(|h| Some((h.version.as_deref(), h.back_to.as_deref()?)));
+    Some(match back {
+        Some((Some(bad), to)) => format!("airband {bad} kept freezing on {computer}, so it went back to {to}. It is running again."),
+        Some((None, to)) => format!("airband kept freezing on {computer}, so it went back to {to}. It is running again."),
+        None => format!("airband froze on {computer} and restarted itself. It is running again."),
+    })
 }
 
 struct Job {
@@ -131,6 +178,21 @@ fn random() -> u64 {
 mod tests {
     use super::*;
     use airband_core::agent::{self, Event};
+
+    /// He is told once of a hang, and which version was put back when one was.
+    #[tokio::test]
+    async fn he_is_told_once_that_the_tower_hung() {
+        let app = crate::tower::http::tests::app("told-of-hangs");
+        let dir = std::env::temp_dir().join(format!("airband-hangs-{}", config::random_hex(6)));
+        tell_of_hangs(&app, &dir);
+        assert!(app.read().log.is_empty(), "nothing happened");
+        crate::update::change_state(&dir, |s| s.hung(Some("9.9.9"), 5)).unwrap();
+        tell_of_hangs(&app, &dir);
+        tell_of_hangs(&app, &dir);
+        assert_eq!(app.read().log.len(), 1);
+        let hung = rules::Hung { version: Some("9.9.9".into()), at: 6, back_to: Some("9.9.8".into()), told: false };
+        assert_eq!(hangs_said("Shop", &[hung]).unwrap(), "airband 9.9.9 kept freezing on Shop, so it went back to 9.9.8. It is running again.");
+    }
 
     #[test]
     fn a_newer_computer_makes_it_look_early_once_in_ten_minutes_at_most() {

@@ -37,6 +37,16 @@ impl TowerHere {
         let res = self.client.send(airband_io::http::Ask::get(format!("{}{}", self.base, crate::tower::STATUS_PATH)).header("authorization", &self.auth).header(airband_core::radio::SCHEMA_HEADER, airband_core::radio::SCHEMA));
         taken(res)?.body_mut().read_json::<crate::tower::Status>().ok()
     }
+    /// Whether the tower answers, for its guard. Any answer is one: a tower from before this route says 404. Only
+    /// one that took too long is silent: any other failure may be the guard's own, and says nothing of the tower.
+    pub(crate) fn alive(&self) -> crate::update::guard::Said {
+        use crate::update::guard::Said;
+        match self.client.send(airband_io::http::Ask::get(format!("{}{}", self.base, crate::tower::ALIVE_PATH)).header("authorization", &self.auth)) {
+            Ok(mut res) => Said::Here(res.body_mut().read_json().ok()),
+            Err(airband_io::http::Error::TimedOut) => Said::Silent,
+            Err(_) => Said::Unclear,
+        }
+    }
     /// One of the tower's typed routes: the path, method and answer all come from the endpoint.
     pub(crate) fn call<E: wire::Endpoint>(&self, id: Option<&str>, query: &E::Query, body: Option<&E::Body>) -> Result<Said<E::Answer>, airband_io::http::Error> {
         airband_io::http::call::<E>(&self.client, &self.base, &[("authorization", &self.auth), (airband_core::radio::SCHEMA_HEADER, airband_core::radio::SCHEMA)], id, query, body)
