@@ -53,6 +53,7 @@ fn record_turn(app: &App, text: &str, chat: FromChat<'_>, place: Option<&Place>,
         from: HIM.into(),
         his: true,
         team: team.clone(),
+        to: vec!["airband".into()],
         short: Some(text.to_string()),
         full: text.to_string(),
         pictures: chat.pictures,
@@ -87,6 +88,7 @@ pub(super) fn record_chat_answer(app: &App, text: &str, chat: FromChat<'_>, plac
         from: HIM.into(),
         his: true,
         team,
+        to: vec!["airband".into()],
         short: Some(text.to_string()),
         full: text.to_string(),
         pictures: chat.pictures,
@@ -305,6 +307,8 @@ mod tests {
             let inner = app.read();
             let his = inner.entry("utask1").expect("typed message stays in log");
             assert!(his.his && his.full == "start an agent");
+            assert_eq!((his.to.as_slice(), his.to_agents.is_empty()), (["airband".to_string()].as_slice(), true), "labelled to airband so radios settle view.latest");
+            assert_eq!(inner.message(his).to, vec!["airband"]);
             let q = inner.entry(q_task.as_str()).expect("question card recorded");
             assert_eq!((q.from.as_str(), q.kind, q.aloud.clone()), ("airband", Some(Kind::NeedsYou), Aloud::No));
             assert!(inner.open_ids().contains(q_task.as_str()), "question card stays open");
@@ -329,7 +333,7 @@ mod tests {
         let r_name = start(&app, "radio", "spin up an agent to build a game", Idea { task: "build a game".into(), ..Idea::default() }, &[], chat("uname1")).await;
         let q_name = r_name.question.expect("question id for NAME_IT");
         assert_eq!(r_name.came, airband_core::radio::Came::Done);
-        assert!(app.read().entry("uname1").is_some());
+        assert_eq!(app.read().entry("uname1").unwrap().to, vec!["airband"]);
         assert!(app.read().open_ids().contains(q_name.as_str()));
         assert!(app.change().dismiss(q_name.as_str()));
         assert!(!app.read().open_ids().contains(q_name.as_str()));
@@ -380,12 +384,14 @@ mod tests {
         assert!(matches!(tap.effect.as_deref(), Some(Effect::Launching(_))), "{}", tap.say);
         assert_eq!(tap.came, airband_core::radio::Came::Done);
         assert!(!app.read().open_ids().contains(q_which.as_str()), "card folds once answered");
-        assert_eq!(app.read().entry("utap1").unwrap().full, "c");
+        let picked_entry = app.read().entry("utap1").unwrap().clone();
+        assert_eq!((picked_entry.full.as_str(), picked_entry.to.as_slice(), picked_entry.to_agents.is_empty()), ("c", ["airband".to_string()].as_slice(), true));
 
         // 5. Refusal (unknown tool) still keeps his typed message + airband's explanation in chat.
         let r_ref = start(&app, "radio", "start a nonexistent tool", Idea { tool: Some("no-such-tool".into()), project: Some(shop.clone()), task: "test".into(), ..Idea::default() }, std::slice::from_ref(&shop), chat("uref1")).await;
         assert_eq!(r_ref.came, airband_core::radio::Came::Done);
-        assert_eq!(app.read().entry("uref1").unwrap().full, "start a nonexistent tool");
+        let ref_entry = app.read().entry("uref1").unwrap().clone();
+        assert_eq!((ref_entry.full.as_str(), ref_entry.to.as_slice(), ref_entry.to_agents.is_empty()), ("start a nonexistent tool", ["airband".to_string()].as_slice(), true));
         assert!(app.read().log.iter().any(|e| e.from == "airband" && e.full == r_ref.say));
 
         // 6. "What should it do?" with known project + non-held launcher (NeedsTask) records both lines and holds untasked.
@@ -394,5 +400,149 @@ mod tests {
         assert_eq!(r_nt.came, airband_core::radio::Came::Done);
         assert_eq!(app.read().entry("unt1").unwrap().full, "start an agent in shop");
         assert!(app.read().open_ids().contains(q_nt.as_str()));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn typed_launch_question_and_card_tap_settle_desk_view_latest() {
+        use airband_radio::{ChoiceJob, Desk, DeskHost, DeskLatest, DeviceKind, HostDevice, NoteLevel, RadioStatus, SecretPlace, SecretRead, Tapped, Vault};
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+
+        struct MemVault(Mutex<HashMap<(SecretPlace, String), Vec<u8>>>);
+        impl Vault for MemVault {
+            fn read(&self, place: SecretPlace, name: String) -> SecretRead {
+                match self.0.lock().unwrap().get(&(place, name)) {
+                    Some(bytes) => SecretRead::Found { bytes: bytes.clone() },
+                    None => SecretRead::Nothing,
+                }
+            }
+            fn write(&self, place: SecretPlace, name: String, bytes: Vec<u8>) -> bool {
+                self.0.lock().unwrap().insert((place, name), bytes);
+                true
+            }
+            fn delete(&self, place: SecretPlace, name: String) -> bool {
+                self.0.lock().unwrap().remove(&(place, name));
+                true
+            }
+        }
+        struct QuietHost(Arc<MemVault>);
+        impl DeskHost for QuietHost {
+            fn play(&self, _: u32, _: Vec<u8>, _: bool) -> Option<String> { None }
+            fn record_start(&self, _: u32) -> bool { false }
+            fn record_read(&self) -> Vec<u8> { Vec::new() }
+            fn record_stop(&self) {}
+            fn changed(&self) {}
+            fn status(&self, _: RadioStatus) {}
+            fn note(&self, _: String, _: NoteLevel) {}
+            fn hearing(&self, _: String) {}
+            fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
+            fn watching(&self) -> bool { true }
+            fn device(&self) -> HostDevice {
+                HostDevice { engines: Vec::new(), os: String::new(), os_version: 0, arch: String::new(), os_build: String::new(), team_colours: 8, kind: DeviceKind::Pc }
+            }
+            fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> { None }
+            fn vault(&self) -> Arc<dyn Vault> { self.0.clone() }
+        }
+
+        let root = std::env::temp_dir().join(format!("airband-desk-launch-{}", config::random_hex(6)));
+        let shop_dir = root.join("shop");
+        let site_dir = root.join("site");
+        let data_dir = root.join("desk");
+        std::fs::create_dir_all(&shop_dir).unwrap();
+        std::fs::create_dir_all(&site_dir).unwrap();
+        std::fs::create_dir_all(&data_dir).unwrap();
+
+        let app = crate::tower::http::tests::app_on(
+            "desk-launch-latest",
+            serde_json::json!({
+                "launchers": {
+                    "c": { "harness": "tool-three", "argv": ["true"] },
+                    "d": { "harness": "tool-four", "argv": ["true"] },
+                },
+            }),
+            Arc::new(crate::tower::edges::procs::FakeProcs::ending_after(Some(0))),
+            None,
+        );
+        {
+            let mut inner = app.change();
+            let _ = inner.check_in(&airband_core::agent::Agent { cwd: Some(shop_dir.display().to_string()), ..crate::adapters::agent_with("a1", "test") });
+            let _ = inner.check_in(&airband_core::agent::Agent { cwd: Some(site_dir.display().to_string()), ..crate::adapters::agent_with("a2", "test") });
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn({
+            let router = crate::tower::http::router(app.clone());
+            async move {
+                let _ = axum::serve(listener, router).await;
+            }
+        });
+
+        let host = Arc::new(QuietHost(Arc::new(MemVault(Mutex::new(HashMap::new())))));
+        let desk = Desk::open(data_dir.display().to_string(), host);
+        let link = format!("airband://pair?url=http%3A%2F%2F127.0.0.1%3A{port}&token=radio&name=Test");
+        desk.set_links(vec![link]);
+
+        let wait_until = |pred: &dyn Fn(&airband_radio::DeskView) -> bool| -> airband_radio::DeskView {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let view = desk.view();
+                if pred(&view) {
+                    return view;
+                }
+                assert!(std::time::Instant::now() < deadline, "timed out waiting for desk view; latest={:?}, feed={:?}", view.latest, view.feed.iter().map(|m| (&m.id, m.his, &m.to, &m.text)).collect::<Vec<_>>());
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+        };
+
+        // Wait for the real Desk to pair and come online against the in-process tower.
+        let _ = wait_until(&|v| v.online);
+
+        let shop = Place { name: "shop".into(), folder: shop_dir.display().to_string() };
+        let site = Place { name: "site".into(), folder: site_dir.display().to_string() };
+        let chat = |id: &'static str| Some(FromChat { id, scope: None, pictures: Vec::new(), files: Vec::new() });
+
+        // 1. Tower asks "What should it do?" -> Desk view.latest must settle with sending: false.
+        let r_task = start(&app, "any", "start an agent", Idea::default(), &[shop.clone(), site.clone()], chat("ulive1")).await;
+        let q_task = r_task.question.expect("What should it do? question");
+        let v1 = wait_until(&|v| v.feed.iter().any(|m| m.id == q_task.as_str()) && v.latest.as_ref().is_some_and(|l| l.message == "ulive1" && !l.sending));
+        assert_eq!(v1.latest, Some(DeskLatest { message: "ulive1".into(), read_at: None, sending: false }));
+
+        // 2. Typed message through Desk::send answering the card -> advances to "Which project is that for?"
+        //    and settles view.latest with sending: false (this fails if start.rs leaves `to` empty).
+        assert_eq!(desk.send("fix the tests".into(), Some(q_task.as_str().into()), None, None), None);
+        let v2 = wait_until(&|v| v.feed.iter().any(|m| !m.his && m.text.contains("Which project is that for?")) && v.latest.as_ref().is_some_and(|l| l.message != "ulive1" && !l.sending));
+        let his_task = v2.feed.iter().find(|m| m.his && m.text == "fix the tests").expect("his typed reply in feed");
+        assert_eq!(his_task.to, vec!["airband"]);
+        assert_eq!(v2.latest, Some(DeskLatest { message: his_task.id.clone(), read_at: None, sending: false }));
+        let q_proj_id = v2.feed.iter().find(|m| !m.his && m.text.contains("Which project is that for?")).unwrap().id.clone();
+
+        // 3. Tapping a card option ("shop") through Desk::tap -> advances to "Which should start it?"
+        //    and settles view.latest with sending: false.
+        desk.tap(q_proj_id, Tapped::Option { index: 0 }).unwrap();
+        let v3 = wait_until(&|v| v.feed.iter().any(|m| !m.his && m.text.contains("Which should start it")) && v.latest.as_ref().is_some_and(|l| l.message != his_task.id && !l.sending));
+        let his_shop = v3.feed.iter().find(|m| m.his && m.text == "shop").expect("shop pick in feed");
+        assert_eq!(his_shop.to, vec!["airband"]);
+        assert_eq!(v3.latest, Some(DeskLatest { message: his_shop.id.clone(), read_at: None, sending: false }));
+        let q_which_id = v3.feed.iter().find(|m| !m.his && m.text.contains("Which should start it")).unwrap().id.clone();
+
+        // 4. Tapping launcher option 0 ("c") -> launches via record_chat_answer + launch_by and settles view.latest.
+        desk.tap(q_which_id, Tapped::Option { index: 0 }).unwrap();
+        let v4 = wait_until(&|v| v.feed.iter().any(|m| m.his && m.text == "c") && v.latest.as_ref().is_some_and(|l| l.message != his_shop.id && !l.sending));
+        let his_c = v4.feed.iter().find(|m| m.his && m.text == "c").expect("launcher pick in feed");
+        assert_eq!(his_c.to, vec!["airband"]);
+        assert!(v4.latest.as_ref().is_some_and(|l| !l.sending && l.message != his_shop.id));
+
+        // 5. Launch refusal and "What should I call the new project?" also settle view.latest to sending: false.
+        let _ = start(&app, "any", "start a bogus tool", Idea { tool: Some("no-such-tool".into()), project: Some(shop.clone()), task: "test".into(), ..Idea::default() }, std::slice::from_ref(&shop), chat("urefdesk1")).await;
+        let v5 = wait_until(&|v| v.latest == Some(DeskLatest { message: "urefdesk1".into(), read_at: None, sending: false }));
+        assert_eq!(v5.latest, Some(DeskLatest { message: "urefdesk1".into(), read_at: None, sending: false }));
+
+        let _ = start(&app, "any", "spin up a brand new project", Idea { task: "build a game".into(), ..Idea::default() }, &[], chat("unamedesk1")).await;
+        let v6 = wait_until(&|v| v.latest == Some(DeskLatest { message: "unamedesk1".into(), read_at: None, sending: false }));
+        assert_eq!(v6.latest, Some(DeskLatest { message: "unamedesk1".into(), read_at: None, sending: false }));
+
+        desk.set_links(Vec::new());
+        server.abort();
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

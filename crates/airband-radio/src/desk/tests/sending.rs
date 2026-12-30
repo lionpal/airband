@@ -584,21 +584,24 @@ fn typed_message_routed_to_launch_question_stays_visible_with_voice_off() {
     let his_id = landed.unwrap().id.clone();
 
     // Stop the radio's feed polling thread directly while keeping the computer mounted on the desk, then
-    // inject the tower's feed snapshot carrying both his recorded message and airband's open question card.
+    // inject the tower's feed snapshot carrying both his recorded message (labelled `to: ["airband"]`) and
+    // airband's open question card.
     radio.stop();
     {
         let mut state = desk.shared.state.lock().unwrap();
         let c = state.computers_mut().next().unwrap();
         let now = now_ms();
         c.messages = vec![
-            ChatMessage { his: true, text: "spin up an agent to fix the tests".into(), agent: None, ..msg(&his_id, now, "you", "", false) },
+            ChatMessage { his: true, to: vec!["airband".into()], text: "spin up an agent to fix the tests".into(), agent: None, ..msg(&his_id, now, "you", "", false) },
             ChatMessage { text: "Which should start it: c or d?".into(), options: vec!["c".into(), "d".into()], open: true, agent: None, ..msg("q-launch", now + 1, "airband", "", true) },
         ];
         c.open.insert("q-launch".into());
         c.settle_rooms();
     }
     let after_feed = desk.view();
-    assert!(after_feed.feed.iter().any(|m| m.his && m.id == his_id && m.text == "spin up an agent to fix the tests"), "his bubble stays visible");
+    assert!(after_feed.feed.iter().any(|m| m.his && m.id == his_id && m.to == ["airband"] && m.text == "spin up an agent to fix the tests"), "his bubble stays visible");
+    // `view.latest` must settle to `sending: false` so every existing client stops the send-button spinner.
+    assert_eq!(after_feed.latest, Some(DeskLatest { message: his_id.clone(), read_at: None, sending: false }));
     let card = after_feed.feed.iter().find(|m| m.id == "q-launch").expect("airband question card is visible");
     assert_eq!((card.his, card.from.as_str(), card.needs_you, card.open, card.options.as_slice()), (false, "airband", true, true, &["c".to_string(), "d".to_string()][..]));
 
