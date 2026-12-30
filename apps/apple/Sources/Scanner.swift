@@ -1,5 +1,6 @@
 import AVFoundation
 import SwiftUI
+import UIKit
 import VisionKit
 
 /// The camera, looking for the code `airband pair` shows on the computer, or the one another of his airband apps
@@ -10,7 +11,13 @@ struct CodeScanner: UIViewControllerRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(found: found) }
 
     func makeUIViewController(context: Context) -> DataScannerViewController {
-        let scanner = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])], qualityLevel: .balanced, recognizesMultipleItems: false, isHighFrameRateTrackingEnabled: false, isHighlightingEnabled: true)
+        let scanner = DataScannerViewController(
+            recognizedDataTypes: [.barcode(symbologies: [.qr])],
+            qualityLevel: .accurate,
+            recognizesMultipleItems: false,
+            isHighFrameRateTrackingEnabled: true,
+            isHighlightingEnabled: true
+        )
         scanner.delegate = context.coordinator
         try? scanner.startScanning()
         return scanner
@@ -26,11 +33,23 @@ struct CodeScanner: UIViewControllerRepresentable {
         init(found: @escaping (String) -> Void) { self.found = found }
 
         func dataScanner(_ scanner: DataScannerViewController, didAdd added: [RecognizedItem], allItems: [RecognizedItem]) {
-            for item in added {
+            handle(added)
+        }
+
+        // Dense terminal QR codes often resolve their payload only after the camera finishes focusing,
+        // which arrives via `didUpdate` rather than `didAdd`.
+        func dataScanner(_ scanner: DataScannerViewController, didUpdate updated: [RecognizedItem], allItems: [RecognizedItem]) {
+            handle(updated)
+        }
+
+        private func handle(_ items: [RecognizedItem]) {
+            guard !done else { return }
+            for item in items {
                 // only a pairing code or a code to add a device: anything else in view is left alone
-                if case .barcode(let code) = item, let text = code.payloadStringValue, isPairingLink(link: text) || isJoinCode(text: text), !done {
+                if case .barcode(let code) = item, let text = code.payloadStringValue, isPairingLink(link: text) || isJoinCode(text: text) {
                     done = true
                     found(text)
+                    return
                 }
             }
         }
@@ -38,13 +57,16 @@ struct CodeScanner: UIViewControllerRepresentable {
 }
 
 /// Full screen: the camera with one line saying what to point it at, and the link to paste in its place. A
-/// pairing link pairs and closes. A code to add a device (scanned, or an invitation pasted) turns this into the
-/// adding, drawn as the core says it stands, until it is over.
+/// pairing link pairs, confirms briefly with a checkmark and haptic, and closes. A code to add a device
+/// (scanned, or an invitation pasted) turns this into the adding, drawn as the core says it stands, until it is over.
 struct ScanSheet: View {
     @EnvironmentObject var model: RadioModel
     @Environment(\.dismiss) private var dismiss
+    /// Called after a computer pairing succeeds and the confirmation finishes, so Settings can close too.
+    var onPaired: (() -> Void)? = nil
     @State private var allowed: Bool?
     @State private var wrong: String?
+    @State private var pairedName: String?
 
     var body: some View {
         Group {
@@ -70,11 +92,17 @@ struct ScanSheet: View {
                 CodeScanner { text in
                     // a code to add a device was scanned: the camera's alone may take one shown by the device to add
                     if isJoinCode(text: text) {
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
                         _ = model.desk.joinScan(code: text)
                         model.refresh()
+                    } else if let error = model.pair(with: text) {
+                        wrong = error
                     } else {
-                        model.pair(with: text)
-                        dismiss()
+                        pairedName = RadioModel.computerName(inPairingLink: text) ?? "Computer"
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) {
+                            dismiss()
+                            onPaired?()
+                        }
                     }
                 }
                 .ignoresSafeArea()
@@ -89,7 +117,22 @@ struct ScanSheet: View {
                 }
                 .padding(40)
             }
+            if let pairedName {
+                VStack(spacing: 14) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 56, weight: .semibold))
+                        .foregroundStyle(Palette.signal)
+                    Text("Added \(pairedName)")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.horizontal, 28).padding(.vertical, 24)
+                .background(.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 20))
+                .transition(.scale.combined(with: .opacity))
+            }
         }
+        .animation(.snappy(duration: 0.2), value: pairedName)
         .overlay(alignment: .top) {
             HStack {
                 Text("Point at the code airband shows")

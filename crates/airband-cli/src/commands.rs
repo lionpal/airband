@@ -182,28 +182,33 @@ pub(crate) fn pair(cfg: Config, name: &str) -> Result<(), String> {
             }
         })
     })?;
-    let link = pairing_link(&cfg, secret)?;
+    let link = pairing_link(&cfg, secret.clone())?;
+    let qr_link = pairing_camera_link(&cfg, secret).unwrap_or_else(|_| link.clone());
     match &cfg.relay {
         Some(relay) => println!("Pairing \"{name}\", through the relay at {relay}. Works from any network."),
         None => println!("Pairing \"{name}\" with no relay. It works where the phone can reach this computer: on its network, or over a private network both are on. Notifications need the relay, so none are sent."),
     }
     // on a terminal, the link as a picture to point the phone's camera at; piped somewhere, only the link
     if std::io::IsTerminal::is_terminal(&std::io::stdout())
-        && let Ok(code) = qrcode::QrCode::with_error_correction_level(link.as_bytes(), qrcode::EcLevel::L) {
-            // black on white whatever the terminal's own colours, so any camera reads it
-            let picture = code.render::<qrcode::render::unicode::Dense1x2>().quiet_zone(true).build();
-            let lines: Vec<String> = picture.lines().map(|l| format!("\x1b[47;30m{l}\x1b[0m")).collect();
-            println!("\nPoint the phone's camera at this:\n\n{}", lines.join("\n"));
-        }
+        && let Some(picture) = render_qr(&qr_link)
+    {
+        println!("\nPoint your iPhone's Camera or airband at this:\n\n{picture}");
+    }
     println!("\nOr open this on your phone, or paste it into the app. It is the key to your agents: treat it like a password.\n\n{link}");
     Ok(())
 }
 
-/// The pairing link for a radio with this secret, as `airband pair` shows it: through the relay when there is
-/// one, else straight to this computer's own addresses. The phone shows this computer by its name from the start,
-/// before it has reached it. Also what a client added from another is handed (`tower::http::clients`).
-pub(crate) fn pairing_link(cfg: &Config, secret: String) -> Result<String, String> {
-    let pairing = match &cfg.relay {
+/// High-contrast terminal QR code (true black on bright white with medium error correction so screen glare and
+/// terminal font rendering stay scannable).
+fn render_qr(link: &str) -> Option<String> {
+    let code = qrcode::QrCode::with_error_correction_level(link.as_bytes(), qrcode::EcLevel::M).ok()?;
+    let picture = code.render::<qrcode::render::unicode::Dense1x2>().quiet_zone(true).build();
+    let lines: Vec<String> = picture.lines().map(|l| format!("\x1b[107;30m{l}\x1b[0m")).collect();
+    Some(lines.join("\n"))
+}
+
+fn pairing_of(cfg: &Config, secret: String) -> Result<Pairing, String> {
+    Ok(match &cfg.relay {
         Some(relay) => Pairing::Relay { relay: relay.clone(), secret },
         None => {
             // where a radio can find this computer: its private network, and its own when that is allowed
@@ -213,8 +218,19 @@ pub(crate) fn pairing_link(cfg: &Config, secret: String) -> Result<String, Strin
             }
             Pairing::Near { at, secret }
         }
-    };
-    pairing.link(&config::station(cfg), &config::model()).map_err(|_| crate::terminal::NO_NAME.to_string())
+    })
+}
+
+/// The pairing link for a radio with this secret, as `airband pair` shows it: through the relay when there is
+/// one, else straight to this computer's own addresses. The phone shows this computer by its name from the start,
+/// before it has reached it. Also what a client added from another is handed (`tower::http::clients`).
+pub(crate) fn pairing_link(cfg: &Config, secret: String) -> Result<String, String> {
+    pairing_of(cfg, secret)?.link(&config::station(cfg), &config::model()).map_err(|_| crate::terminal::NO_NAME.to_string())
+}
+
+/// The HTTPS fragment link encoded in the terminal QR code so the phone's own Camera app opens airband directly.
+fn pairing_camera_link(cfg: &Config, secret: String) -> Result<String, String> {
+    pairing_of(cfg, secret)?.camera_link(&config::station(cfg), &config::model()).map_err(|_| crate::terminal::NO_NAME.to_string())
 }
 
 /// The last step of `airband start` and `airband setup`: with no phone that has ever connected, show the code and

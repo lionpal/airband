@@ -144,7 +144,7 @@ struct SetupView: View {
             // in sections, as on the phone
             .formStyle(.grouped)
             #endif
-            .fullScreenCover(isPresented: $scanning) { ScanSheet().environmentObject(model) }
+            .fullScreenCover(isPresented: $scanning) { ScanSheet(onPaired: { dismiss() }).environmentObject(model) }
             // development only: a page opened at launch for a screenshot
             .navigationDestination(isPresented: Binding(get: { devJob != nil }, set: { if !$0 { devPage = nil } })) {
                 if let job = devJob { choicePage(job) }

@@ -337,10 +337,40 @@ import AppKit
         frontLock.unlock()
     }
 
-    /// The link `airband pair` prints: opened from Messages or Mail, or pasted. Each computer has its own; pairing
-    /// another adds it. What was wrong, in words for him, or nothing when it was taken.
+    /// The computer name carried in a pairing link (`airband://pair?...` or `https://airband.dev/pair#...`).
+    static func computerName(inPairingLink link: String) -> String? {
+        let trimmed = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query: String
+        if let range = trimmed.range(of: "airband://pair?") {
+            query = String(trimmed[range.upperBound...])
+        } else if let hash = trimmed.firstIndex(of: "#") {
+            query = String(trimmed[trimmed.index(after: hash)...])
+        } else {
+            return nil
+        }
+        var parts = URLComponents()
+        parts.percentEncodedQuery = query
+        let name = parts.queryItems?.first(where: { $0.name == "name" })?.value?
+            .replacingOccurrences(of: "+", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return name?.isEmpty == false ? name : nil
+    }
+
+    /// The link `airband pair` prints: opened from Messages or Mail, scanned, or pasted. Each computer has its
+    /// own; pairing another adds it. What was wrong, in words for him, or nothing when it was taken.
     @discardableResult
-    func pair(with link: String) -> String? { links(desk.pair(link: link)) }
+    func pair(with link: String) -> String? {
+        let isPair = isPairingLink(link: link)
+        let wrong = links(desk.pair(link: link))
+        if wrong == nil && isPair {
+            let name = Self.computerName(inPairingLink: link)
+            notice = .done(name.map { "Added \($0)" } ?? "Computer added")
+            #if os(iOS)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            #endif
+        }
+        return wrong
+    }
 
     func forgetAll() { links(desk.forgetAll()) }
     /// Forget one computer; the others stay paired.

@@ -103,9 +103,9 @@ impl Desk {
                 Err(why) => LinksNow::told(why, on),
             };
         }
-        if !is_pairing_link(link.clone()) {
+        let Some(link) = airband_core::pairing::Pairing::canonical(&link) else {
             return LinksNow::told(NOT_A_LINK, on);
-        }
+        };
         let links = {
             let state = self.shared.state.lock().unwrap();
             if !state.links_read {
@@ -145,5 +145,42 @@ impl Desk {
             return LinksNow::told(links_unread(on), on);
         }
         LinksNow::keep(self.set_links(Vec::new()), on)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct SilentDeskHost;
+    impl DeskHost for SilentDeskHost {
+        fn vault(&self) -> Arc<dyn crate::Vault> { Arc::new(crate::vault::Memory::default()) }
+        fn play(&self, _: u32, _: Vec<u8>, _: bool) -> Option<String> { None }
+        fn record_start(&self, _: u32) -> bool { false }
+        fn record_read(&self) -> Vec<u8> { Vec::new() }
+        fn record_stop(&self) {}
+        fn changed(&self) {}
+        fn status(&self, _: RadioStatus) {}
+        fn note(&self, _: String, _: NoteLevel) {}
+        fn hearing(&self, _: String) {}
+        fn words(&self, _: String, _: Vec<u32>, _: Vec<u32>) {}
+        fn watching(&self) -> bool { false }
+        fn device(&self) -> HostDevice { HostDevice::default() }
+        fn run_model(&self, _: String, _: String, _: ChoiceJob, _: Vec<u8>) -> Option<Vec<u8>> { None }
+    }
+
+    #[test]
+    fn camera_web_pairing_link_canonicalizes_and_deduplicates() {
+        let host: Arc<dyn DeskHost> = Arc::new(SilentDeskHost);
+        let desk = Desk::open(String::new(), host);
+        let _ = desk.links_read(KeptLinks::Nothing);
+        let secret = "ab".repeat(32);
+        let web = format!("https://airband.dev/pair#schema=airband.pair%2F1&relay=https%3A%2F%2Frelay.example&secret={secret}&name=Studio+Mac");
+        let scheme = format!("airband://pair?schema=airband.pair%2F1&relay=https%3A%2F%2Frelay.example&secret={secret}&name=Studio+Mac");
+        let first = desk.pair(web);
+        assert!(first.told.is_none());
+        assert_eq!(first.keep, Some(vec![scheme.clone()]));
+        let duplicate = desk.pair(scheme);
+        assert!(duplicate.told.is_none() && duplicate.keep.is_none(), "canonical link must deduplicate against camera web link");
     }
 }
