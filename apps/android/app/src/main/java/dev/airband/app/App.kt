@@ -117,6 +117,8 @@ fun App(radio: Radio) {
         val context = LocalContext.current
         var onboarding by remember { mutableStateOf(!Onboarded.done(context)) }
         if (onboarding) {
+            // back a screen, as its own Back; on the first, out of the app
+            BackHandler(enabled = view?.settings?.firstRun?.back == true) { radio.desk.firstRunBack(); radio.refresh() }
             Onboarding(radio) { onboarding = false }
             return@MaterialTheme
         }

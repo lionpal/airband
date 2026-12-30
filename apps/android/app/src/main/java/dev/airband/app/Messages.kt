@@ -458,12 +458,12 @@ fun Mine(radio: Radio, m: ChatMessage, follows: Boolean) {
         }
         // on its way, delivered, and read by the agent: one line of the same height throughout
         radio.view?.latest?.takeIf { it.message == m.id }?.let { d ->
-            Row(Modifier.height(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.heightIn(min = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 val tint = if (d.readAt != null) Palette.signal.copy(alpha = 0.85f) else Palette.dim
-                if (d.sending) Text("sending", color = tint, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                if (d.sending) Text("sending", color = tint, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium)
                 else {
                     Icon(if (d.readAt != null) Icons.Filled.CheckCircle else Icons.Filled.Done, null, tint = tint, modifier = Modifier.size(11.dp))
-                    Text(d.readAt?.let { "read " + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it.toLong())) } ?: "delivered", color = tint, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Text(d.readAt?.let { "read " + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it.toLong())) } ?: "delivered", color = tint, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }
