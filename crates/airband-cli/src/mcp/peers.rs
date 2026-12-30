@@ -204,6 +204,7 @@ pub(crate) fn receipt(mut sent: local::TaskView) -> Result<Value, String> {
     }
     match &sent.note.refused {
         Some(Refused::SelfAddress) => Err(format!("Nothing was sent. That address resolves to your own session — you cannot send a message to yourself. Keep the work in this thread or use list_agents to find a different recipient. {}", serde_json::to_string(&sent).map_err(|e| e.to_string())?)),
+        Some(Refused::UnknownSender) => Err(format!("Nothing was sent. Your session is not currently checked in with the local airband tower (this is not a team or permission restriction). Retry once after a moment, or check that airband is running here. {}", serde_json::to_string(&sent).map_err(|e| e.to_string())?)),
         Some(Refused::File { why: NotShared::Private, .. }) => Err(format!("Nothing was sent. This file is blocked even with a reason. Do not retry it. Continue independently or send a text-only message if useful. {}", serde_json::to_string(&sent).map_err(|e| e.to_string())?)),
         Some(Refused::NeedsReason) => Err(format!("{SECRET_NEEDS_REASON} {}", serde_json::to_string(&sent).map_err(|e| e.to_string())?)),
         Some(_) => Err(serde_json::to_string(&sent).map_err(|e| e.to_string())?),

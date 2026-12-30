@@ -88,6 +88,8 @@ fn only_a_miss_gets_bounded_suggestions() {
     let blocked = rejected(Refused::File { file: "video.mp4".into(), why: NotShared::Private });
     assert!(blocked.contains("Do not retry") && !blocked.contains(SECRET_NEEDS_REASON));
     assert!(rejected(Refused::SelfAddress).contains("your own session"));
+    let unknown = rejected(Refused::UnknownSender);
+    assert!(unknown.contains("not currently checked in") && unknown.contains("not a team or permission restriction"));
     assert!(rejected(Refused::NeedsReason).contains(SECRET_NEEDS_REASON));
     assert_eq!(rejected(Refused::Several {names}).matches("laptop/").count(), 100);
 }

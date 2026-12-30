@@ -992,6 +992,11 @@ pub(crate) fn hook(name: Option<&str>) -> Result<(), String> {
         return Ok(());
     }
     if let Some(claim) = adapter.mcp_claim.and_then(|f| f(&notification)) {
+        // Ensure a Remote Control or transiently signed-off session is checked in before the MCP tool call
+        // resolves it on the tower, without overwriting its existing metadata or turn state.
+        let mut ev = mcp_claim_checkin(name, &claim, &notification);
+        as_held(&mut ev.agent);
+        post(&ev);
         post_mcp_claim(&claim);
         quiet();
         return Ok(());
@@ -1002,6 +1007,12 @@ pub(crate) fn hook(name: Option<&str>) -> Result<(), String> {
     }
     quiet();
     Ok(())
+}
+
+fn mcp_claim_checkin(harness: &str, claim: &airband_core::peer::local::McpClaim, notification: &Value) -> AgentEvent {
+    let mut agent = agent_with(&claim.agent, harness);
+    agent.cwd = notification["cwd"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    AgentEvent::new(agent, airband_core::agent::Event::Checkin).via(airband_core::agent::Via::Hook)
 }
 
 /// Tell the local tower which session is about to make an MCP tool call under a shared harness daemon.
@@ -1248,6 +1259,27 @@ mod named_only_in_their_folders {
         }
         assert!(!files.is_empty());
         assert!(named.is_empty(), "a coding tool named in shared code:\n{}", named.join("\n"));
+    }
+
+    #[test]
+    fn mcp_claim_checkin_uses_claim_root_id_and_cwd_without_touching_metadata() {
+        let claim = airband_core::peer::local::McpClaim {
+            agent: "11111111-2222-3333-4444-555555555555".into(),
+            ancestors: vec![42],
+            name: "send_to_agent".into(),
+            arguments: serde_json::json!({}),
+        };
+        let ev = super::mcp_claim_checkin("sample-tool", &claim, &serde_json::json!({
+            "cwd": "/work/app",
+            "modelName": "some-model",
+        }));
+        assert_eq!(ev.agent.id, claim.agent);
+        assert_eq!(ev.agent.harness, "sample-tool");
+        assert_eq!(ev.agent.cwd.as_deref(), Some("/work/app"));
+        assert!(ev.agent.meta.is_empty());
+        assert!(ev.agent.deliver.is_none());
+        assert_eq!(ev.event, airband_core::agent::Event::Checkin);
+        assert_eq!(ev.via, Some(airband_core::agent::Via::Hook));
     }
 }
 
