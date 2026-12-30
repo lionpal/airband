@@ -154,7 +154,7 @@ impl std::fmt::Display for Stay {
             Stay::Unreadable(v) => write!(f, "the version named ({v}) is not numbered as a release is"),
             Stay::Prerelease(v) => write!(f, "{v} is a prerelease, and this is not one"),
             Stay::Pulled(v) => write!(f, "{v} was pulled"),
-            Stay::FailedHere(v) => write!(f, "{v} was installed here before and did not come up, so it is not tried again"),
+            Stay::FailedHere(v) => write!(f, "{v} was installed here before and did not come up, or hung, so it is not tried again"),
             Stay::SpeaksUnsaid(v) => write!(f, "airband.dev does not say what {v} speaks, so it cannot be told it still talks to your phone"),
             Stay::WouldDropRadio { version, radio, speaks } => write!(f, "{version} does not read airband.radio/{speaks}, which {radio} speaks: update {radio} first"),
             Stay::WouldDropHooks { version, writes } => write!(f, "{version} does not read airband.agent/{writes}, which this version's hooks send"),
@@ -233,7 +233,31 @@ pub struct State {
     /// The last update, and how it turned out.
     #[serde(default)]
     pub last: Option<Last>,
+    /// The times the tower hung and was started again by its guard, the newest last ([`HANGS_KEPT`]).
+    #[serde(default)]
+    pub hung: Vec<Hung>,
 }
+
+/// One time the tower was running and did not answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hung {
+    /// The version that hung, when it had said.
+    #[serde(default)]
+    pub version: Option<String>,
+    /// In seconds since 1970.
+    pub at: u64,
+    /// The version put in its place for it, when it was the second time.
+    #[serde(default)]
+    pub back_to: Option<String>,
+    /// He was told of it.
+    #[serde(default)]
+    pub told: bool,
+}
+
+/// How long an update is new: while it is, a second hang puts the version before it back.
+pub const NEW_FOR: u64 = 24 * 60 * 60;
+/// How many hangs are kept.
+const HANGS_KEPT: usize = 20;
 
 /// An update put in place, waiting to be seen to come up.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -271,6 +295,29 @@ impl State {
         if let Some(t) = self.trying.take() {
             self.last = Some(Last { from: t.from, to: t.to, at: now, turned: Turned::Up });
         }
+    }
+    /// Was the last update put in place within the last day ([`NEW_FOR`])?
+    pub fn new_here(&self, now: u64) -> bool {
+        self.last.as_ref().is_some_and(|l| l.turned == Turned::Up && now < l.at + NEW_FOR)
+    }
+    /// The tower hung: kept, and the update to undo when it is a new one that hung since it came, once before.
+    pub fn hung(&mut self, version: Option<&str>, now: u64) -> Option<Last> {
+        self.hung.push(Hung { version: version.map(str::to_string), at: now, back_to: None, told: false });
+        let over = self.hung.len().saturating_sub(HANGS_KEPT);
+        self.hung.drain(..over);
+        let last = self.last.clone().filter(|l| self.new_here(now) && version.is_none_or(|v| v == l.to))?;
+        let since = self.hung.iter().filter(|h| h.at >= last.at && h.version.as_ref().is_none_or(|v| *v == last.to)).count();
+        (since >= 2).then_some(last)
+    }
+    /// The update that hung was undone: its version is never tried again.
+    pub fn given_up(&mut self, last: &Last, now: u64) {
+        if !self.bad.contains(&last.to) {
+            self.bad.push(last.to.clone());
+        }
+        if let Some(h) = self.hung.last_mut() {
+            h.back_to = Some(last.from.clone());
+        }
+        self.last = Some(Last { at: now, turned: Turned::Back, ..last.clone() });
     }
 }
 

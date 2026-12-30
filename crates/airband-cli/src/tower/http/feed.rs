@@ -124,6 +124,12 @@ pub(super) async fn reads(State(app): State<Arc<App>>, Sent(wanted): Sent<at::Re
     judge::set_reader(&app.settings, wanted).await.map(|reads| Json(wire::ReadsSet { reads })).map_err(no)
 }
 
+/// The tower is there: said only once its state can be held to change it, which everything it does waits on.
+pub(super) async fn alive(State(app): State<Arc<App>>) -> Json<Alive> {
+    app.change().unkept();
+    Json(Alive { version: env!("CARGO_PKG_VERSION").into(), pid: std::process::id() })
+}
+
 pub(super) async fn status(State(app): State<Arc<App>>) -> Json<Status> {
     Json(Status::of(&app).await)
 }

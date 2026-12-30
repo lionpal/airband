@@ -14,6 +14,8 @@ use airband_core::update::{self as rules, Decision, Latest, State, Trying};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+pub(crate) mod guard;
+
 /// Where releases are published.
 pub(crate) const SITE: &str = "https://airband.dev/releases";
 /// What the tower exits with to be started again from the binary now in its place: not 0, which `airbandw` takes
@@ -394,17 +396,21 @@ impl Outside for System {
 /// the tower does not stop it: in a session of its own on a Mac, a service of its own under systemd (which would
 /// end everything in the tower's own when it stops), out of the tower's job on Windows.
 pub(crate) fn start_watcher(bin: &Path) -> Result<(), String> {
-    let exe = bin.join(previous(programs()[0]));
-    let mut cmd = airband_io::child::command(&exe);
+    start_apart(&bin.join(previous(programs()[0])), "watch")
+}
+
+/// Start `airband update <what>` from this binary, apart from the tower, as [`start_watcher`] says.
+fn start_apart(exe: &Path, what: &str) -> Result<(), String> {
+    let mut cmd = airband_io::child::command(exe);
     #[cfg(target_os = "linux")]
     {
         let home = crate::config::home();
-        let run = airband_io::child::command(crate::platform::SYSTEMD_RUN).args(["--user", "--collect", "--quiet"]).arg(format!("--setenv=HOME={}", home.display())).arg(&exe).args(["update", "watch"]).output();
+        let run = airband_io::child::command(crate::platform::SYSTEMD_RUN).args(["--user", "--collect", "--quiet"]).arg(format!("--setenv=HOME={}", home.display())).arg(exe).args(["update", what]).output();
         if run.is_ok_and(|o| o.status.success()) {
             return Ok(());
         }
     }
-    cmd.args(["update", "watch"]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    cmd.args(["update", what]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -422,7 +428,7 @@ pub(crate) fn start_watcher(bin: &Path) -> Result<(), String> {
         use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
         cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB);
     }
-    cmd.spawn().map(drop).map_err(|e| format!("the watcher could not be started: {e}"))
+    cmd.spawn().map(drop).map_err(|e| format!("`airband update {what}` could not be started: {e}"))
 }
 
 // ---- the tower's side ----
@@ -603,6 +609,8 @@ pub(crate) fn command(args: &[String]) -> Result<(), String> {
             let exe = dir.join("bin").join(programs()[0]);
             watch(&dir, &System { exe }, WATCH_FOR, STARTING_FOR).map(drop)
         }
+        // run by the tower, apart from it: see that it goes on answering
+        Some("guard") => guard::run(&dir),
         _ => Err(format!("airband update takes:\n{USAGE}")),
     }
 }
@@ -625,8 +633,12 @@ pub(crate) fn status_text(dir: &Path, off: bool, version: &str, never: Option<&s
     if let Some(l) = &s.last {
         out += &match l.turned {
             rules::Turned::Up => format!("Last update: {} to {}, {}\n", l.from, l.to, airband_core::clock::rfc3339(l.at * 1000)),
+            rules::Turned::Back if s.hung.iter().any(|h| h.version.as_ref().is_none_or(|v| *v == l.to) && h.back_to.is_some()) => format!("Last update: {} to {} hung, and {} was put back, {}\n", l.from, l.to, l.from, airband_core::clock::rfc3339(l.at * 1000)),
             rules::Turned::Back => format!("Last update: {} to {} did not come up, and {} was put back, {}\n", l.from, l.to, l.from, airband_core::clock::rfc3339(l.at * 1000)),
         };
+    }
+    if let Some(h) = s.hung.last() {
+        out += &format!("Last hung and started again: {}\n", airband_core::clock::rfc3339(h.at * 1000));
     }
     if !s.bad.is_empty() {
         out += &format!("Never tried again here: {}\n", s.bad.join(", "));

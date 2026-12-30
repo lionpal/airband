@@ -120,7 +120,7 @@ pub(crate) use probe::{progress, triage, try_model};
 pub(crate) use reached::unanswered;
 pub(crate) use serve::run;
 pub(crate) use store::saved_caller;
-pub(crate) use status::{STATUS_PATH, Status};
+pub(crate) use status::{ALIVE_PATH, Alive, STATUS_PATH, Status};
 pub(crate) use relay_link::{RelaySaid, close_channel};
 use loops::*;
 

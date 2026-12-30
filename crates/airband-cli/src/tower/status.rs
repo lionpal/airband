@@ -5,6 +5,16 @@ use super::*;
 /// Where the tower serves this page: the one place the path is written, for the route and for `airband status`.
 pub(crate) const STATUS_PATH: &str = "/v1/status";
 
+/// Where the tower says it is there, for its guard ([`crate::update::guard`]): cheap enough to ask every few seconds.
+pub(crate) const ALIVE_PATH: &str = "/v1/alive";
+
+/// What it says there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Alive {
+    pub(crate) version: String,
+    pub(crate) pid: u32,
+}
+
 /// How the tower stands.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Status {

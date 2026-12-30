@@ -548,6 +548,19 @@ pub fn lock(path: &Path) -> std::io::Result<Lock> {
     Ok(Lock { file })
 }
 
+/// The lock at `path`, as [`lock`] takes it, if nothing holds it now: never waited for.
+pub fn lock_now(path: &Path) -> std::io::Result<Option<Lock>> {
+    if let Some(dir) = path.parent() {
+        make_folder(dir)?;
+    }
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(Lock { file })),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
 /// Wait for the system's lock on the file at `path` itself and hold it, without making it: for a file another
 /// program keeps, which is never written through this handle. Nothing when it is not there.
 ///

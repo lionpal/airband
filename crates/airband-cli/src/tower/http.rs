@@ -307,6 +307,7 @@ pub(super) fn router(app: Arc<App>) -> Router {
     let r = serve::<agent::at::Decide, _, _>(r, agent_decide);
     // the command line's page about the tower: its type is the command line's own, not part of the wire
     r.route(super::STATUS_PATH, get(status))
+        .route(super::ALIVE_PATH, get(alive))
         .layer(middleware::from_fn_with_state(app.clone(), presence_said))
         .layer(middleware::from_fn_with_state(app.clone(), auth))
         .with_state(app)
@@ -712,6 +713,29 @@ pub(super) mod tests {
         assert_eq!(res.status().as_u16(), 403);
         let body: Refusal = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
         assert_eq!(body, Shut::NoRadioNamed.refusal(), "it says why");
+    }
+
+    /// What the guard asks is answered while the state can be held, and not while it cannot: a tower that hangs
+    /// never says it is there.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_tower_whose_state_is_held_does_not_say_it_is_there() {
+        let app = app("alive");
+        let ask = || {
+            let (app, (done, answer)) = (app.clone(), std::sync::mpsc::channel());
+            tokio::spawn(async move {
+                let req = Request::builder().method("GET").uri(super::super::ALIVE_PATH).header("authorization", "Bearer own").body(axum::body::Body::empty()).unwrap();
+                let res = router(app).oneshot(req).await.unwrap();
+                done.send(axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).ok();
+            });
+            answer
+        };
+        let said = ask().recv_timeout(Duration::from_secs(10)).expect("it is there");
+        assert_eq!(serde_json::from_slice::<Alive>(&said).unwrap(), Alive { version: env!("CARGO_PKG_VERSION").into(), pid: std::process::id() });
+        let held = app.read();
+        let answer = ask();
+        assert!(answer.recv_timeout(Duration::from_millis(500)).is_err(), "it cannot say so");
+        drop(held);
+        answer.recv_timeout(Duration::from_secs(10)).expect("and can again");
     }
 
     /// A token left empty in the settings opens nothing: no header, and an empty one, are no token.

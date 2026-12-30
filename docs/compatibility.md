@@ -140,6 +140,15 @@ app asks for that computer to be updated for that feature alone.
    `systemctl --user reset-failed` and `restart`; on Windows `airbandw` starts the restored one), and keeps the
    version as bad in `~/.airband/update.json`: it is not tried again until a newer one comes out.
 
+8. **Seen to go on answering.** A guard, `airband update guard`, runs apart from the tower wherever the system starts
+   the tower (`crates/airband-cli/src/update/guard.rs`). The tower starts it and starts it again if it ends. It asks
+   the tower `/v1/alive` every five seconds, which is answered only when the tower's state can be held. A tower that
+   is there and leaves three asks and a last, longer one unanswered (about 45 seconds; ten minutes for one that has
+   not answered since it started) is ended and started again; an ask that failed for any other reason than time is not
+   counted. On a Mac a trace of what it was doing is kept in
+   `~/.airband/hangs`. The second hang within a day of an update puts the version before it back, as the watcher does,
+   and it is never tried again. The guard from before an update stays for that day. The user is told in the chat.
+
 It updates only the copy `airband install` put in `~/.airband/bin`. One that Homebrew keeps, or a build run from
 elsewhere, is left to whatever put it there, and the log says so.
 
