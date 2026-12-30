@@ -108,10 +108,174 @@ fn ran_in(tail: &str) -> crate::adapters::Ran {
     crate::adapters::Ran { model, effort, mode }
 }
 
-/// What it runs on, which every event of its says. What it is doing is not known without reading its record.
+/// Where a session's native id is passed for held sessions whose transcript path is not in `Agent::meta`.
+const SESSION: &str = "session";
+/// How much of the end of a rollout is read when checking what a working session is doing.
+const HEARD_TAIL: u64 = 96 * 1024;
+/// Grace period past an intentional sleep or wait deadline before treating the call as hung.
+const SLEEP_OVERDUE_MS: u64 = 15 * 60 * 1000;
+
+/// What it runs on, which every event of its says, plus an intentional sleep or background wait read from its record.
 pub(crate) fn glance(agent: &Agent) -> crate::adapters::Glance {
-    crate::adapters::Glance { doing: None, model: agent.meta.get("model").and_then(Value::as_str).map(String::from), effort: None }
+    let doing = heard(agent).doing;
+    crate::adapters::Glance { doing, model: agent.meta.get("model").and_then(Value::as_str).map(String::from), effort: None }
 }
+
+/// Locate a Codex session's rollout file from `Agent::meta["transcript"]` or its UUIDv7 session id.
+fn rollout_path(agent: &Agent) -> Option<PathBuf> {
+    if let Some(path) = agent.meta.get(RECORD).and_then(Value::as_str).filter(|p| !p.is_empty()) {
+        return Some(PathBuf::from(path));
+    }
+    let session = agent.meta.get(SESSION).and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or(&agent.id);
+    let root = home().join(crate::adapters::row_says(NAME, Row::Sessions));
+    let day = rollout_day(session)?;
+    let ending = format!("-{session}.jsonl");
+    let files = airband_io::files::entries(&root.join(day)).ok()?;
+    files.into_iter().find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(&ending)))
+}
+
+/// When a Codex session's rollout was last written, whether a tool call in it is still open, and a short label
+/// when that open call is an intentional sleep or long background wait.
+pub(crate) fn heard(agent: &Agent) -> crate::adapters::Heard {
+    let Some(path) = rollout_path(agent) else { return crate::adapters::Heard::default() };
+    let Ok(size) = airband_io::files::metadata(&path).map(|m| m.len()) else { return crate::adapters::Heard::default() };
+    let written = crate::adapters::written(&path);
+    let tail = airband_io::files::read_part(&path, size.saturating_sub(HEARD_TAIL), HEARD_TAIL).unwrap_or_default();
+    let (written, calling, doing) = rollout_state(&String::from_utf8_lossy(&tail), written, airband_core::clock::now_ms());
+    crate::adapters::Heard { written, helpers: None, calling, doing }
+}
+
+struct OpenCall {
+    call_id: String,
+    namespace: Option<String>,
+    name: String,
+    args: String,
+    at: Option<u64>,
+}
+
+fn rollout_state(tail: &str, written: Option<u64>, now_ms: u64) -> (Option<u64>, bool, Option<String>) {
+    let mut last_at: Option<u64> = None;
+    let mut open: Vec<OpenCall> = Vec::new();
+    for line in tail.lines() {
+        let Ok(record) = serde_json::from_str::<Value>(line) else { continue };
+        let kind = record["type"].as_str().unwrap_or("");
+        let at = record["timestamp"].as_str().and_then(airband_core::clock::parse_rfc3339);
+        let payload = &record["payload"];
+        let ptype = payload["type"].as_str().unwrap_or("");
+        if matches!(kind, "response_item" | "event_msg") && ptype != "token_count"
+            && let Some(ts) = at
+        {
+            last_at = Some(last_at.map_or(ts, |prev| prev.max(ts)));
+        }
+        if kind == "turn_context" || (kind == "event_msg" && matches!(ptype, "task_started" | "task_complete" | "turn_aborted")) {
+            open.clear();
+            continue;
+        }
+        if kind != "response_item" {
+            continue;
+        }
+        match ptype {
+            "function_call" | "custom_tool_call" => {
+                let Some(call_id) = payload["call_id"].as_str().filter(|id| !id.is_empty()) else { continue };
+                let name = payload["name"].as_str().unwrap_or("").to_string();
+                let namespace = payload["namespace"].as_str().filter(|s| !s.is_empty()).map(str::to_string);
+                let args = payload["arguments"].as_str().or_else(|| payload["input"].as_str()).unwrap_or("").to_string();
+                open.retain(|c| c.call_id != call_id);
+                open.push(OpenCall { call_id: call_id.to_string(), namespace, name, args, at });
+            }
+            "function_call_output" | "custom_tool_call_output" => {
+                if let Some(call_id) = payload["call_id"].as_str() {
+                    open.retain(|c| c.call_id != call_id);
+                }
+            }
+            _ => {}
+        }
+    }
+    let activity = match (last_at, written) {
+        (Some(at), Some(file)) => Some(at.min(file)),
+        (None, file) => file,
+        (at, None) => at,
+    };
+    let Some(active) = open.last() else {
+        return (activity, false, None);
+    };
+    let (calling, doing) = open_call_status(active, now_ms);
+    (activity, calling, doing)
+}
+
+fn open_call_status(call: &OpenCall, now_ms: u64) -> (bool, Option<String>) {
+    let is_sleep = (call.namespace.as_deref() == Some("clock") && call.name == "sleep")
+        || call.name == "clock.sleep"
+        || (call.name == "sleep" && json_u64(&call.args, "duration_ms").is_some());
+    if is_sleep {
+        if let Some(duration_ms) = json_u64(&call.args, "duration_ms") {
+            if let Some(started) = call.at {
+                let ends_at = started.saturating_add(duration_ms);
+                if now_ms > ends_at.saturating_add(SLEEP_OVERDUE_MS) {
+                    return (false, None);
+                }
+                let rem = ends_at.saturating_sub(now_ms);
+                let label = if rem >= 60_000 {
+                    format!("Sleeping ({} left)", format_duration_ms(rem))
+                } else {
+                    "Waking from sleep".into()
+                };
+                return (true, Some(label));
+            }
+            return (true, Some(format!("Sleeping {}", format_duration_ms(duration_ms))));
+        }
+        return (true, Some("Sleeping".into()));
+    }
+    let is_wait = call.name == "write_stdin"
+        || (call.name == "exec" && (call.args.contains("write_stdin") || call.args.contains("Start-Sleep") || call.args.contains("yield_time_ms")));
+    if is_wait {
+        if let (Some(started), Some(yield_ms)) = (call.at, exec_yield_time_ms(&call.args))
+            && now_ms > started.saturating_add(yield_ms).saturating_add(SLEEP_OVERDUE_MS)
+        {
+            return (false, None);
+        }
+        return (true, Some("Waiting on background job".into()));
+    }
+    (true, None)
+}
+
+fn json_u64(raw: &str, key: &str) -> Option<u64> {
+    serde_json::from_str::<Value>(raw).ok()?.get(key)?.as_u64()
+}
+
+fn exec_yield_time_ms(raw: &str) -> Option<u64> {
+    if let Some(v) = json_u64(raw, "yield_time_ms") {
+        return Some(v);
+    }
+    let after = raw.split("yield_time_ms").nth(1)?;
+    let digits: String = after.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
+pub(crate) fn format_duration_ms(ms: u64) -> String {
+    if ms >= 3_600_000 {
+        let tenths = (ms + 180_000) / 360_000;
+        if tenths.is_multiple_of(10) {
+            format!("{}h", tenths / 10)
+        } else {
+            format!("{}.{}h", tenths / 10, tenths % 10)
+        }
+    } else if ms >= 60_000 {
+        let mins = (ms + 30_000) / 60_000;
+        if mins >= 60 { "1h".into() } else { format!("{mins}m") }
+    } else {
+        format!("{}s", ((ms + 500) / 1000).max(1))
+    }
+}
+
+static CODEX_RECORD: crate::adapters::Record = crate::adapters::Record {
+    touched: |_| Vec::new(),
+    steps: |_, _| Vec::new(),
+    turn: |_| crate::adapters::Turn::Unsaid,
+    closing: |_| None,
+    heard,
+    failed: |_| crate::adapters::Failed::default(),
+};
 
 /// A request for leave, as he is asked it: whole, never cut, because what he reads is what will run.
 pub(crate) fn permission(hook: &Value) -> Option<PermissionAsk> {
@@ -290,9 +454,15 @@ fn turn_event(turn: &Value) -> Option<Event> {
     Some(match turn["status"].as_str()? {
         "inProgress" => Event::Working,
         "completed" => {
-            let said = turn["items"].as_array().into_iter().flatten().rev().filter(|item| item["type"] == "agentMessage" && !(item["delivery"] == "async" && item["questions"].as_array().is_some_and(|q| !q.is_empty()))).find_map(|item| item["text"].as_str().map(str::trim).filter(|t| !t.is_empty()));
+            let said = turn["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .rev()
+                .filter(|item| item["type"] == "agentMessage" && !(item["delivery"] == "async" && item["questions"].as_array().is_some_and(|q| !q.is_empty())))
+                .find_map(|item| item["text"].as_str().map(scrub_diagnostic_warning).filter(|t| !t.is_empty()));
             match said {
-                Some(text) => Event::Said { text: text.to_string(), kind: None, turn: Some(id.to_string()) },
+                Some(text) => Event::Said { text, kind: None, turn: Some(id.to_string()) },
                 None => Event::Stopped { why: None, ended: None, failure: None, resets: None },
             }
         }
@@ -306,10 +476,43 @@ fn turn_event(turn: &Value) -> Option<Event> {
     })
 }
 
+/// Strip Codex CLI's local SQLite diagnostic-log warning when injected inline into an agent's output stream
+/// (for example under heavy concurrent Codex load on Windows). Preserves all surrounding agent text or errors.
+fn scrub_diagnostic_warning(text: &str) -> String {
+    const PREFIXES: [&str; 2] = [
+        "Warning: Codex couldn't save diagnostic logs to its local database.",
+        "Warning: Codex couldn\u{2019}t save diagnostic logs to its local database.",
+    ];
+    let mut out = text.to_string();
+    loop {
+        let found = PREFIXES.iter().filter_map(|p| out.find(p).map(|i| (i, p.len()))).min_by_key(|(i, _)| *i);
+        let Some((start, plen)) = found else { break };
+        let tail = &out[start + plen..];
+        let end = if let Some(rel) = tail.find("for diagnostics.") {
+            start + plen + rel + "for diagnostics.".len()
+        } else if let Some(rel) = tail.find('\n') {
+            start + plen + rel
+        } else {
+            out.len()
+        };
+        let mut cut_start = start;
+        let mut cut_end = end;
+        while cut_end < out.len() && matches!(out.as_bytes()[cut_end], b' ' | b'\t' | b'\r' | b'\n') {
+            cut_end += 1;
+        }
+        while cut_start > 0 && matches!(out.as_bytes()[cut_start - 1], b' ' | b'\t') {
+            cut_start -= 1;
+        }
+        out.replace_range(cut_start..cut_end, "");
+    }
+    out.trim().to_string()
+}
+
 /// Codex can send this notice as the entire answer instead of a typed error.
 /// A discussion of limits, or a request to retry for another reason, is still an answer.
 fn failure_in_text(text: &str) -> Option<airband_core::failure::Failure> {
-    let text = text.trim();
+    let cleaned = scrub_diagnostic_warning(text);
+    let text = cleaned.trim();
     let rest = text.strip_prefix("You’ve hit your usage limit")
         .or_else(|| text.strip_prefix("You've hit your usage limit"))?;
     let rest = rest.strip_prefix('.').unwrap_or(rest).trim_start();
@@ -762,11 +965,13 @@ pub(crate) static ADAPTER: crate::adapters::Harness = crate::adapters::Harness {
     sessions: Some(&crate::adapters::Sessions { open: |_| open().map(crate::adapters::Listing::whole), worked: || worked_in(&home()) }),
     reach: Some(&crate::adapters::Reach { deliver, put_away: Some(put_away), after_held_end: None, release_session: |_| Some(release_session) }),
     glance: Some(glance),
+    record: Some(&CODEX_RECORD),
     ran: Some(ran),
     access: Some(&access::ACCESS),
     commands: Some(commands::commands),
     acp: Some(&crate::adapters::Acp { prepare: Some(held_hooks::prepare), login_at_start: true, failure_in_text: Some(failure_in_text), recover: Some(held_update), leave: None, record: None, form_question: Some(form_question) }),
     mcp: Some(|| Some(home()).filter(|h| h.is_dir())),
+    scrub_text: Some(scrub_diagnostic_warning),
     advice: None,
     row: <Row as airband_core::catalog::Key>::NAMES,
     ..crate::adapters::Harness::named(NAME)
@@ -793,6 +998,23 @@ mod tests {
         assert_eq!(read(Event::Stopped { why: Some(words.into()), ended: Some(TurnEnded::Failed), failure: None, resets: None }), Some(expected));
         assert_eq!(failure_in_text("You've hit your usage limit. Try again in 3 hours."), Some(Failure::UsageLimit));
         assert!(read(said(&format!("The error was: {words}"))).is_none());
+
+        // Codex's inline local-SQLite diagnostic-log warning is stripped without losing real replies or limit failures.
+        let warn = "Warning: Codex couldn't save diagnostic logs to its local database. Use /feedback with logs included before closing Codex, or run `codex doctor` for diagnostics.";
+        let warn_plain = "Warning: Codex couldn't save diagnostic logs to its local database. Use /feedback with logs included before closing Codex, or run codex doctor for diagnostics.";
+        let mut only_activity = Event::Activity { commentary: true, text: warn_plain.into() };
+        assert!(!crate::adapters::scrub_event(NAME, &mut only_activity));
+        let mut clipped_activity = Event::Activity { commentary: false, text: "Warning: Codex couldn't save diagnostic logs to its local database. Use /feedba…".into() };
+        assert!(!crate::adapters::scrub_event(NAME, &mut clipped_activity));
+        let mut glued = Event::Activity { commentary: true, text: format!("Checking the live build.{warn}") };
+        assert!(crate::adapters::scrub_event(NAME, &mut glued));
+        assert_eq!(glued, Event::Activity { commentary: true, text: "Checking the live build.".into() });
+        let mut only_said = said(warn);
+        assert!(crate::adapters::scrub_event(NAME, &mut only_said));
+        assert_eq!(only_said, Event::Stopped { why: None, ended: None, failure: None, resets: None });
+        let mut warn_plus_limit = said(&format!("{warn}\n\n{words}"));
+        assert!(crate::adapters::scrub_event(NAME, &mut warn_plus_limit));
+        assert_eq!(read(warn_plus_limit), Some(Event::Stopped { why: Some(words.into()), ended: Some(TurnEnded::Failed), failure: Some(Failure::UsageLimit), resets: Some(Resets::Said("at Dec 23rd, 2026 4:23 PM".into())) }));
         assert!(read(said("You've hit your usage limit. This is an example.")).is_none());
         assert!(read(said("Too many requests. Try again in 3 minutes.")).is_none());
         assert!(crate::adapters::held_failure("test", &said(words)).is_none());
@@ -1052,6 +1274,63 @@ mod tests {
         assert!(leave_of(agent.clone(), &json!({ "method": "item/fileChange/requestApproval", "id": 1, "params": { "threadId": "01a1", "itemId": "call_2" } })).is_none());
         // and a command with nothing in it is not asked
         assert!(leave_of(agent, &json!({ "method": "item/commandExecution/requestApproval", "id": 2, "params": { "threadId": "01a1", "command": " " } })).is_none());
+    }
+
+    #[test]
+    fn an_open_codex_sleep_or_wait_reports_calling_and_status_until_done_or_overdue() {
+        let start = airband_core::clock::parse_rfc3339("2026-12-30T00:00:00Z").unwrap();
+        let sleep_call = json!({
+            "timestamp": "2026-12-30T00:00:00Z",
+            "type": "response_item",
+            "payload": {
+                "type": "function_call",
+                "namespace": "clock",
+                "name": "sleep",
+                "call_id": "call_sleep_1",
+                "arguments": "{\"duration_ms\":31600000}"
+            }
+        });
+        let sleep_tail = format!("{sleep_call}\n");
+        let (written, calling, doing) = rollout_state(&sleep_tail, Some(start + 1_000), start + 60_000);
+        assert_eq!(written, Some(start));
+        assert!(calling);
+        assert_eq!(doing.as_deref(), Some("Sleeping (8.8h left)"));
+
+        // Overdue past sleep deadline + grace period: no longer counted as an active sleep so stuck alarms can fire.
+        let (_, calling_late, doing_late) = rollout_state(&sleep_tail, Some(start + 1_000), start + 31_600_000 + SLEEP_OVERDUE_MS + 1);
+        assert!(!calling_late);
+        assert_eq!(doing_late, None);
+
+        // Once the output arrives, the call is closed.
+        let done = json!({
+            "timestamp": "2026-12-30T08:46:40Z",
+            "type": "response_item",
+            "payload": { "type": "function_call_output", "call_id": "call_sleep_1", "output": "ok" }
+        });
+        let (_, calling_done, doing_done) = rollout_state(&format!("{sleep_call}\n{done}\n"), None, start + 32_000_000);
+        assert!(!calling_done);
+        assert_eq!(doing_done, None);
+
+        // Long background wait in exec / write_stdin
+        let wait_call = json!({
+            "timestamp": "2026-12-30T00:00:00Z",
+            "type": "response_item",
+            "payload": {
+                "type": "custom_tool_call",
+                "name": "exec",
+                "call_id": "call_wait_1",
+                "input": "// @exec: {\"yield_time_ms\": 43000000}\nfor(let i=0;i<142;i++){await tools.write_stdin({session_id:1});}"
+            }
+        });
+        let (_, wait_calling, wait_doing) = rollout_state(&format!("{wait_call}\n"), None, start + 3_600_000);
+        assert!(wait_calling);
+        assert_eq!(wait_doing.as_deref(), Some("Waiting on background job"));
+
+        // Turn completion clears any open calls
+        let ended = json!({ "timestamp": "2026-12-30T01:00:00Z", "type": "event_msg", "payload": { "type": "task_complete" } });
+        let (_, ended_calling, ended_doing) = rollout_state(&format!("{wait_call}\n{ended}\n"), None, start + 3_600_000);
+        assert!(!ended_calling);
+        assert_eq!(ended_doing, None);
     }
 }
 

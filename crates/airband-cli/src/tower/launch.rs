@@ -239,12 +239,24 @@ pub(super) enum LaunchSource {
 /// Start with the selected launcher and record who requested the task.
 #[expect(clippy::result_large_err, reason = "either way it is the answer he is given, made once and handed on whole")]
 pub(super) async fn launch_by(app: &Arc<App>, place: &Place, idea: &Idea, by: Option<&LauncherId>, source: LaunchSource) -> Result<Reply, Reply> {
-    launch_showing(app, place, idea, by, source, &idea.task).await
+    launch_showing_with_line(app, place, idea, by, source, &idea.task, None).await
+}
+
+/// Start with the selected launcher, recording the task under `line` when given so a radio's sending bubble
+/// swaps directly into the chat line.
+#[expect(clippy::result_large_err, reason = "either way it is the answer he is given, made once and handed on whole")]
+pub(super) async fn launch_with_line(app: &Arc<App>, place: &Place, idea: &Idea, by: Option<&LauncherId>, source: LaunchSource, line: Option<String>) -> Result<Reply, Reply> {
+    launch_showing_with_line(app, place, idea, by, source, &idea.task, line).await
 }
 
 /// A creation chat receives instructions too. Only the user's brief belongs in their feed.
 #[expect(clippy::result_large_err, reason = "either way it is the answer he is given, made once and handed on whole")]
 pub(super) async fn launch_showing(app: &Arc<App>, place: &Place, idea: &Idea, by: Option<&LauncherId>, source: LaunchSource, shown: &str) -> Result<Reply, Reply> {
+    launch_showing_with_line(app, place, idea, by, source, shown, None).await
+}
+
+#[expect(clippy::result_large_err, reason = "either way it is the answer he is given, made once and handed on whole")]
+async fn launch_showing_with_line(app: &Arc<App>, place: &Place, idea: &Idea, by: Option<&LauncherId>, source: LaunchSource, shown: &str, line: Option<String>) -> Result<Reply, Reply> {
     let task = idea.task.as_str();
     let say = |s: String| reply(s, false);
     let (project, cwd) = (place.name.as_str(), place.folder.clone());
@@ -312,7 +324,7 @@ pub(super) async fn launch_showing(app: &Arc<App>, place: &Place, idea: &Idea, b
         launching(format!("Launching in {project}{with}."), agent)
     };
     // the chat line the task is written as, named before the agent is told it, so its taking it in marks that line
-    let line = config::random_hex(8);
+    let line = line.unwrap_or_else(|| config::random_hex(8));
     if launcher.held.is_some() {
         let started_with = held::New { model: model_id.clone(), effort: effort_id.clone(), mode: new.mode.clone(), set: new.set.clone(), deny: Vec::new() };
         // Its id is made here, so he can be answered while a slow tool is still opening its session (Antigravity

@@ -59,6 +59,9 @@ pub struct DeskSettings {
     /// Every question an agent asks him is left to that agent, on all his computers: experimental, off until he
     /// turns it on.
     pub your_call_all: bool,
+    /// Switch to another saved account and resume held agents when a usage limit is hit, on all his computers:
+    /// experimental, off until he turns it on.
+    pub auto_switch_accounts: bool,
     /// The first run, while he is going through it.
     pub first_run: Option<FirstRun>,
 }
@@ -83,8 +86,27 @@ pub enum FirstRunGo {
     Scan,
 }
 
+/// What the last first-run screen tells him to run on his computer, tailored to the coding agent he chose.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ComputerSetup {
+    /// Lead-in line above the command card: names the coding agent he chose, or "your agents" when none.
+    pub open: String,
+    /// Primary install command (Mac & Linux on phones and Macs; Windows PowerShell on PCs).
+    pub command: String,
+    /// Label above the primary command ("Mac or Linux" / "Windows (PowerShell)").
+    pub command_label: String,
+    /// Alternate OS command (Windows PowerShell on phones and Macs; Mac & Linux on PCs).
+    pub alt_command: String,
+    /// Label above the alternate command.
+    pub alt_command_label: String,
+    /// What happens after running the command.
+    pub then: String,
+    /// One short reminder for the coding agent he chose on screen 1, if any.
+    pub tool_note: Option<String>,
+}
+
 /// Where he is in the first run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FirstRun {
     /// The screen he is on, counted from 0.
     pub at: u32,
@@ -101,6 +123,8 @@ pub struct FirstRun {
     pub paste: bool,
     /// He is paired on the computer's screen, by the scan, a link or the demo: the first run is over.
     pub done: bool,
+    /// What the last screen tells him to run on his computer.
+    pub computer: ComputerSetup,
 }
 
 /// What the main button of the first run did ([`Desk::first_run_go`]).
@@ -124,19 +148,51 @@ pub(crate) struct FirstRunAt(u32, bool);
 /// rest is his computers', chosen already.
 const OWN_JOBS: [ChoiceJob; 2] = [ChoiceJob::Ears, ChoiceJob::Voice];
 
+const MAC_LINUX_INSTALL: &str = "curl -fsSL https://airband.dev/install.sh | sh";
+const WINDOWS_INSTALL: &str = "irm https://airband.dev/install.ps1 | iex";
+
+/// What the last first-run screen tells him to run on his computer, given this device and the coding tool he chose.
+fn computer_setup(kind: DeviceKind, tools: &[String], coding_tools: &[crate::services::CodingTool]) -> ComputerSetup {
+    let chosen = tools.first().and_then(|id| coding_tools.iter().find(|t| t.id == *id));
+    let open = match chosen {
+        Some(tool) => format!("On the computer where you use {}, run this in a terminal:", tool.name),
+        None => "On the computer where your agents work, run this in a terminal:".into(),
+    };
+    let (command_label, command, alt_command_label, alt_command) = match kind {
+        DeviceKind::Pc => ("Windows (PowerShell)", WINDOWS_INSTALL, "Mac or Linux", MAC_LINUX_INSTALL),
+        DeviceKind::Phone | DeviceKind::Mac => ("Mac or Linux", MAC_LINUX_INSTALL, "Windows (PowerShell)", WINDOWS_INSTALL),
+    };
+    let then = match kind {
+        DeviceKind::Phone => "It installs airband, starts it, and shows a code to scan. More at airband.dev.",
+        DeviceKind::Mac | DeviceKind::Pc => "It installs airband, starts it, and prints a link to paste here. More at airband.dev.",
+    };
+    let tool_note = chosen.map(|t| t.first.trim()).filter(|s| !s.is_empty()).map(str::to_string);
+    ComputerSetup {
+        open,
+        command: command.into(),
+        command_label: command_label.into(),
+        alt_command: alt_command.into(),
+        alt_command_label: alt_command_label.into(),
+        then: then.into(),
+        tool_note,
+    }
+}
+
 impl FirstRunAt {
-    /// The first run's screens, for this many jobs, paired or not.
-    fn shown(self, jobs: &[ChoiceJob], paired: bool) -> FirstRun {
+    /// The first run's screens, for this many jobs, paired or not, with these coding tools chosen.
+    fn shown(self, jobs: &[ChoiceJob], paired: bool, tools: bool, computer: ComputerSetup) -> FirstRun {
         let at = self.0;
         // added by another of his devices: only this device's own choices, and the last of them finishes
         if self.1 {
             let at = at.min(OWN_JOBS.len() as u32 - 1);
-            return FirstRun { at, steps: OWN_JOBS.len() as u32, page: FirstRunPage::Job { job: OWN_JOBS[at as usize] }, go: FirstRunGo::Continue, can_go: true, back: at > 0, paste: false, done: false };
+            return FirstRun { at, steps: OWN_JOBS.len() as u32, page: FirstRunPage::Job { job: OWN_JOBS[at as usize] }, go: FirstRunGo::Continue, can_go: true, back: at > 0, paste: false, done: false, computer };
         }
-        // no screen asks which coding tool he uses: each computer says which it has, and a new chat lists them
-        let last = jobs.len() as u32;
+        // screen 0 asks which coding agent he uses so summaries default to its sign-in and the last screen shows
+        // the right setup note and install command
+        let last = jobs.len() as u32 + 1;
         let page = match at {
-            n if n < jobs.len() as u32 => FirstRunPage::Job { job: jobs[n as usize] },
+            0 => FirstRunPage::Tools,
+            n if n <= jobs.len() as u32 => FirstRunPage::Job { job: jobs[n as usize - 1] },
             _ => FirstRunPage::Computer,
         };
         FirstRun {
@@ -145,10 +201,11 @@ impl FirstRunAt {
             steps: if paired && at < last { last } else { last + 1 },
             page,
             go: if at >= last { FirstRunGo::Scan } else { FirstRunGo::Continue },
-            can_go: true,
+            can_go: at != 0 || tools,
             back: at > 0,
             paste: at >= last,
             done: paired && at >= last,
+            computer,
         }
     }
 }
@@ -198,12 +255,14 @@ impl Desk {
     /// The main button of the first run: on to the next screen, the end, or the scanner.
     pub fn first_run_go(&self) -> FirstRunNext {
         let jobs = self.choice_jobs();
+        let tools = !self.shared.chooser.tools().is_empty();
+        let computer = computer_setup(self.shared.chooser.kind(), &[], &[]);
         let next = {
             let mut state = self.shared.state.lock().unwrap();
             let paired = !state.computers.is_empty();
             let Some(at) = state.first_run.as_mut() else { return FirstRunNext::Nothing };
-            let last = jobs.len() as u32;
-            match at.shown(&jobs, paired) {
+            let last = jobs.len() as u32 + 1;
+            match at.shown(&jobs, paired, tools, computer) {
                 FirstRun { can_go: false, .. } => return FirstRunNext::Nothing,
                 // added by another of his devices: the last of its own choices finishes it
                 FirstRun { at: n, steps, .. } if at.1 && n + 1 >= steps => FirstRunNext::Finish,
@@ -251,11 +310,13 @@ impl Desk {
             return None;
         }
         let jobs: Vec<ChoiceJob> = self.choice_jobs();
+        let coding_tools = crate::services::coding_tools();
         let tools = self.tools();
+        let computer = computer_setup(self.shared.chooser.kind(), &tools, &coding_tools);
         Some(DeskSettings {
-            first_run: first_run.map(|at| at.shown(&jobs, paired)),
+            first_run: first_run.map(|at| at.shown(&jobs, paired, !tools.is_empty(), computer)),
             jobs: jobs.into_iter().map(|job| DeskJob { job, chosen: self.chosen_label(job), choices: self.choices(job), contact: crate::choices::contact_note(ContactFrom::Job { job }) }).collect(),
-            coding_tools: crate::services::coding_tools(),
+            coding_tools,
             tools,
             summary_tool: self.summary_tool(),
             tools_contact: crate::choices::contact_note(ContactFrom::Tools),
@@ -267,6 +328,7 @@ impl Desk {
             peers_move: self.peers_move_on(),
             approve_all: self.approve_all_on(),
             your_call_all: self.your_call_all_on(),
+            auto_switch_accounts: self.auto_switch_accounts_on(),
         })
     }
 }

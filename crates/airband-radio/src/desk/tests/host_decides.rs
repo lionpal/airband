@@ -119,20 +119,28 @@ fn what_settings_show_is_said_only_while_a_screen_of_them_is_open() {
     assert!(desk.view().settings.is_none());
 }
 
-/// The first run's first screen: its first job.
-fn first_job(desk: &Desk) -> FirstRunPage {
-    FirstRunPage::Job { job: desk.view().settings.unwrap().jobs[0].job }
-}
-
 #[test]
-fn the_first_run_goes_through_each_job_to_the_computer_and_someone_paired_already_skips_that() {
+fn the_first_run_asks_for_the_coding_agent_then_each_job_then_the_computer_command() {
     let first_run = |desk: &Desk| desk.view().settings.and_then(|s| s.first_run).expect("a first run is open");
     let desk = desk_of(State::default());
     desk.first_run_open(0);
     let start = first_run(&desk);
-    let jobs = desk.view().settings.unwrap().jobs.len() as u32;
-    // no screen asks which coding agent: the first is the first job, and it can go on at once
-    assert_eq!((start.page, start.steps, start.back, start.can_go), (first_job(&desk), jobs + 1, false, true));
+    let settings = desk.view().settings.unwrap();
+    let jobs = settings.jobs.len() as u32;
+    let first_tool = settings.coding_tools[0].clone();
+    let tool_with_note = settings.coding_tools.iter().find(|t| !t.first.trim().is_empty()).cloned();
+    // screen 0 asks which coding agent he uses, and Continue waits until one is picked
+    assert_eq!((start.page, start.steps, start.back, start.can_go), (FirstRunPage::Tools, jobs + 2, false, false));
+    assert_eq!(desk.first_run_go(), FirstRunNext::Nothing);
+    // picking a coding agent enables Continue, defaults summaries to its sign-in, and tailors the last screen
+    desk.set_tools(vec![first_tool.id.clone()]);
+    let picked = first_run(&desk);
+    assert!(picked.can_go);
+    assert!(picked.computer.open.contains(&first_tool.name), "{}", picked.computer.open);
+    assert_eq!(picked.computer.command, "curl -fsSL https://airband.dev/install.sh | sh");
+    assert_eq!(picked.computer.alt_command, "irm https://airband.dev/install.ps1 | iex");
+    assert_eq!(picked.computer.tool_note.as_deref(), (!first_tool.first.trim().is_empty()).then_some(first_tool.first.trim()));
+    assert_eq!(desk.first_run_go(), FirstRunNext::Moved);
     // every job, then the computer's screen, whose button scans
     for n in 1..=jobs {
         assert!(matches!(first_run(&desk).page, FirstRunPage::Job { .. }), "screen {n}");
@@ -147,9 +155,32 @@ fn the_first_run_goes_through_each_job_to_the_computer_and_someone_paired_alread
     assert!(desk.view().settings.is_none());
     // paired already: the last job finishes it, and there is no computer's screen
     let paired = desk_of(two());
-    paired.first_run_open(jobs - 1);
-    assert_eq!(first_run(&paired).steps, jobs);
+    if let Some(tool) = tool_with_note {
+        paired.set_tools(vec![tool.id]);
+        paired.first_run_open(jobs);
+        let last_job = first_run(&paired);
+        assert_eq!(last_job.steps, jobs + 1);
+        assert_eq!(last_job.computer.tool_note.as_deref(), Some(tool.first.trim()));
+    } else {
+        paired.first_run_open(jobs);
+        assert_eq!(first_run(&paired).steps, jobs + 1);
+    }
     assert_eq!(paired.first_run_go(), FirstRunNext::Finish);
+}
+
+#[test]
+fn on_windows_the_computer_setup_shows_powershell_first() {
+    let host = Arc::new(Watching(std::sync::atomic::AtomicBool::new(true)));
+    let pc = HostDevice { kind: DeviceKind::Pc, ..HostDevice::default() };
+    let desk = Desk { shared: Arc::new(Shared::new(State::default(), host, crate::choices::Chooser::open("", pc), Arc::default(), crate::keys::pretend, None)), data_dir: String::new() };
+    desk.first_run_open(0);
+    let last_tool = desk.view().settings.unwrap().coding_tools.last().unwrap().clone();
+    desk.set_tools(vec![last_tool.id]);
+    let setup = desk.view().settings.and_then(|s| s.first_run).unwrap().computer;
+    assert!(setup.open.contains(&last_tool.name), "{}", setup.open);
+    assert_eq!(setup.command, "irm https://airband.dev/install.ps1 | iex");
+    assert_eq!(setup.alt_command, "curl -fsSL https://airband.dev/install.sh | sh");
+    assert!(setup.then.contains("paste here"), "{}", setup.then);
 }
 
 #[test]

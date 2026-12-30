@@ -568,6 +568,7 @@ impl Inner {
         let open = self.open_ids();
         let reach = |s: &Session| match s.agent.deliver {
             Some(_) => Reach::Reaches,
+            None if crate::tower::remote::candidate(self, s) => Reach::Reaches,
             None => Reach::NoWayIn { take_over: crate::tower::held::can_take_over(self, s, &holding.carried) },
         };
         // Older radios send a queued End as soon as held becomes true. Publish it once End can run.

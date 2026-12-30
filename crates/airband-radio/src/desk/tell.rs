@@ -83,6 +83,7 @@ impl Desk {
             (IntentKind::PeersMove, state.intents.now.peers_move.as_ref().map(|i| lines(i, state))),
             (IntentKind::ApproveAll, state.intents.now.approve_all.as_ref().map(|i| lines(i, state))),
             (IntentKind::YourCallAll, state.intents.now.your_call_all.as_ref().map(|i| lines(i, state))),
+            (IntentKind::AutoSwitchAccounts, state.intents.now.auto_switch_accounts.as_ref().map(|i| lines(i, state))),
         ];
         kinds.into_iter().filter_map(|(kind, computers)| computers.filter(|c| !c.is_empty()).map(|computers| DeskIntent { kind, computers })).collect()
     }

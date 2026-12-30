@@ -209,7 +209,10 @@ final class PairingUITests: DemoTestCase {
         let way = app.buttons["Already using airband?"]
         XCTAssert(way.waitForExistence(timeout: 30), "the first run does not offer it")
         shot("first-run")
-        // on the first screen alone
+        // on the first screen alone: choose a coding agent before Continue enables
+        let claude = app.buttons["Claude Code"]
+        XCTAssert(claude.waitForExistence(timeout: 10), "the first screen did not list Claude Code")
+        claude.tap()
         app.buttons["Continue"].tap()
         XCTAssert(app.buttons["Back"].waitForExistence(timeout: 10), "Continue did not go on")
         XCTAssert(way.waitForNonExistence(timeout: 5), "the second screen offers it too")

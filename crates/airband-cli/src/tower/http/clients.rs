@@ -107,13 +107,20 @@ pub(super) async fn client_me(State(app): State<Arc<App>>, RadioId(radio): Radio
         return done();
     }
     app.settings
-        .change(|cfg| {
-            let note = cfg.clients.entry(p.name.clone()).or_default();
-            note.device = Some(device);
-            note.kind = Some(kind);
-        })
+        .change(|cfg| note_client(cfg, &p, device, kind))
         .map_err(no)?;
     done()
+}
+
+/// Keep what a client says it is beside its pairing. It may have been disconnected since it asked: its note went
+/// with its pairing, and is not made again.
+fn note_client(cfg: &mut Config, p: &config::PairedRadio, device: String, kind: airband_core::join::ClientKind) {
+    if !cfg.pairings.iter().any(|now| now.secret == p.secret) {
+        return;
+    }
+    let note = cfg.clients.entry(p.name.clone()).or_default();
+    note.device = Some(device);
+    note.kind = Some(kind);
 }
 
 /// Disconnect another client from this computer, as `airband unpair` does.
@@ -247,5 +254,21 @@ mod tests {
         assert_eq!(app.cfg().pairings.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["phone"]);
         assert!(!app.cfg().clients.contains_key("pad"));
         assert_eq!(ask::<at::RemoveClient>(&app, PHONE, true, serde_json::json!({ "id": pad.id })).await.0, Refusal::Gone.status());
+    }
+
+    #[test]
+    fn a_client_disconnected_while_it_says_what_it_is_leaves_no_note() {
+        let mut cfg = (*tower("clients-gone").cfg()).clone();
+        let pad = asker(&cfg, &channel(PAD)).unwrap();
+        note_client(&mut cfg, &pad, "dev-pad".into(), ClientKind::Phone);
+        assert_eq!(cfg.clients["pad"].device.as_deref(), Some("dev-pad"));
+        cfg.pairings.retain(|p| p.name != "pad");
+        cfg.clients.remove("pad");
+        note_client(&mut cfg, &pad, "dev-pad".into(), ClientKind::Phone);
+        assert!(!cfg.clients.contains_key("pad"));
+        // another client has the name since: what the one that left says is not put down as the new one's
+        cfg.pairings.push(config::PairedRadio { name: "pad".into(), secret: "3333333333333333333333333333333333333333333333333333333333333333".to_string().into() });
+        note_client(&mut cfg, &pad, "dev-pad".into(), ClientKind::Phone);
+        assert!(!cfg.clients.contains_key("pad"));
     }
 }

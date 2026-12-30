@@ -171,7 +171,7 @@ async fn told_under(app: &Arc<App>, id: &str, text: &str, receipt: &str) -> Resu
     let _one = reviving.lock().await;
     take_back(app, id).await;
     let kept = app.read().kept_held(id).ok_or_else(|| Say::NoLongerHeld.said())?;
-    refresh_login(app, &kept, false).await?;
+    refresh_login(app, &kept, false, false).await?;
     let missing = app.read().find(id)
         .filter(|s| s.scheduled_recovery && s.scheduled.is_some() && s.agent.harness == crate::adapters::tools::claude_code::HARNESS)
         .and_then(|s| s.holder_pid).map(|pid| crate::hold::missing_resume(id, pid))
@@ -220,27 +220,55 @@ async fn can_reopen(app: &Arc<App>, kept: &Kept) -> bool {
 /// The tower has reserved this turn and holds the same lock as a manual restart.
 /// Finish a login change here, before sending any words, so an active turn can
 /// finish and a queued one goes to the new account exactly once.
-async fn refresh_login(app: &Arc<App>, kept: &Kept, after_limit: bool) -> Result<bool, String> {
-    let Some(session) = kept.session.as_deref() else { return Ok(false) };
+async fn refresh_login(app: &Arc<App>, kept: &Kept, after_limit: bool, auto_switched: bool) -> Result<bool, String> {
     let cfg = app.cfg();
     let Some(launcher) = cfg.launchers.get(&kept.launcher) else { return Ok(false) };
-    if !matches!(launcher.held, Some(config::Held::Acp { .. })) { return Ok(false) }
-    let Some(current) = crate::adapters::launch_login(&launcher.harness) else { return Ok(false) };
-    match status(&kept.id).await {
-        Ok(crate::hold::State::Ready { session: Some(open), login, .. }) if open == session => {
-            // An older holder is replaced on the next delivery. Only a known
-            // change of account can resume a turn without a new message.
-            if login.as_ref() == Some(&current) || (after_limit && login.is_none()) {
-                return Ok(false);
+    match &launcher.held {
+        Some(config::Held::Acp { .. }) => {
+            let Some(session) = kept.session.as_deref() else { return Ok(false) };
+            let Some(current) = crate::adapters::launch_login(&launcher.harness) else { return Ok(false) };
+            match status(&kept.id).await {
+                Ok(crate::hold::State::Ready { session: Some(open), login, .. }) if open == session => {
+                    // An older holder is replaced on the next delivery. Only a known
+                    // change of account (or a just-completed auto-switch) can resume a turn without a new message.
+                    if login.as_ref() == Some(&current) || (after_limit && !auto_switched && login.is_none()) {
+                        return Ok(false);
+                    }
+                    close_holder(kept).await?;
+                    revive(app, kept).await?;
+                    Ok(true)
+                }
+                // The normal delivery path already carries on a missing holder.
+                Err(edges::holder::Unanswered::NotThere(_)) if auto_switched && can_reopen(app, kept).await => {
+                    revive(app, kept).await?;
+                    Ok(true)
+                }
+                Err(edges::holder::Unanswered::NotThere(_)) => Ok(false),
+                Err(e) => Err(e.to_string()),
+                _ => Err("Could not confirm the open conversation before sending.".into()),
             }
-            close_holder(kept).await?;
-            revive(app, kept).await?;
-            Ok(true)
         }
-        // The normal delivery path already carries on a missing holder.
-        Err(edges::holder::Unanswered::NotThere(_)) => Ok(false),
-        Err(e) => Err(e.to_string()),
-        _ => Err("Could not confirm the open conversation before sending.".into()),
+        Some(config::Held::Lines { .. }) if auto_switched && cfg.auto_switch_accounts => {
+            let current = crate::adapters::current_login(&launcher.harness);
+            match status(&kept.id).await {
+                Ok(crate::hold::State::Ready { login, .. }) => {
+                    if current.is_some() && login == current {
+                        return Ok(false);
+                    }
+                    close_holder(kept).await?;
+                    revive(app, kept).await?;
+                    Ok(true)
+                }
+                Err(edges::holder::Unanswered::NotThere(_)) if can_reopen(app, kept).await => {
+                    revive(app, kept).await?;
+                    Ok(true)
+                }
+                Err(edges::holder::Unanswered::NotThere(_)) => Ok(false),
+                Err(e) => Err(e.to_string()),
+                _ => Ok(false),
+            }
+        }
+        _ => Ok(false),
     }
 }
 
@@ -296,22 +324,43 @@ pub(super) async fn check_holders(app: &Arc<App>) {
     }
 }
 
-/// An account changed during a long turn and the old one ran out. Keep the
-/// original owner of the turn. Never send the original request a second time.
-pub(super) async fn resume_after_limit(app: &Arc<App>, agent: &Agent) -> bool {
+/// An account reached its usage limit during a turn. When experimental auto-switch is on, switch the provider
+/// once per exhaustion (deduplicated across concurrent agents) and stagger holder revivals onto the new account.
+/// Also handles a manual switch made while a turn was running. Keeps the original owner of the turn and never
+/// sends the original request a second time.
+pub(super) async fn resume_after_limit(app: &Arc<App>, agent: &Agent, resets: Option<&airband_core::failure::Resets>) -> bool {
     let id = &agent.id;
+    let eligible = || {
+        let inner = app.read();
+        let s = inner.find(id)?;
+        if s.waiting || s.interrupting || s.agent.pid != agent.pid || !s.queue.is_empty() || inner.restarting.contains(id) {
+            return None;
+        }
+        restartable(&inner, &app.cfg(), id)
+    };
+    if eligible().is_none() {
+        return false;
+    }
+    let holder_login = match status(id).await {
+        Ok(crate::hold::State::Ready { login, .. }) => login,
+        _ => None,
+    };
+    let switched = accounts::auto_switch_on_limit(app, &agent.harness, holder_login.as_deref(), resets).await;
+    if switched == accounts::AutoSwitch::NoneAvailable {
+        return false;
+    }
+    let auto_switched = matches!(switched, accounts::AutoSwitch::Switched | accounts::AutoSwitch::AlreadySwitched);
+    if !auto_switched && crate::adapters::launch_login(&agent.harness).is_none() {
+        return false;
+    }
+    let slots = accounts::resume_slots(app, &agent.harness);
+    let Ok(_permit) = slots.acquire_owned().await else { return false };
     let lock = app.reviving.one_at_a_time(id);
     let _one = lock.lock().await;
-    let kept = {
-        let inner = app.read();
-        let Some(s) = inner.find(id) else { return false };
-        if s.waiting || s.interrupting || s.agent.pid != agent.pid || !s.queue.is_empty() || inner.restarting.contains(id) {
-            return false;
-        }
-        let Some(kept) = restartable(&inner, &app.cfg(), id) else { return false };
-        kept
-    };
-    if !matches!(refresh_login(app, &kept, true).await, Ok(true)) { return false; }
+    let Some(kept) = eligible() else { return false };
+    if !matches!(refresh_login(app, &kept, true, auto_switched).await, Ok(true)) {
+        return false;
+    }
     let words = "The previous account reached its usage limit. Continue the interrupted task from this conversation. Check progress first and do not repeat completed actions.";
     tell_holder(&kept, crate::hold::Tell::Say(words.into(), deliver::receipt())).await.is_ok()
 }
@@ -469,7 +518,7 @@ pub(in crate::tower) async fn send_queued(app: &Arc<App>, id: &str, words: &str,
     let _one = lock.lock().await;
     take_back(app, id).await;
     let kept = app.read().kept_held(id).ok_or_else(|| Say::NoLongerHeld.said())?;
-    refresh_login(app, &kept, false).await?;
+    refresh_login(app, &kept, false, false).await?;
     let context = app.read().find(id).and_then(|s| s.recorded.as_ref()).and_then(|r| r.first_message(words));
     let tell = || crate::hold::Tell::Say(context.as_deref().unwrap_or(words).to_owned(), receipt.to_owned());
     let current = || {
@@ -1832,6 +1881,13 @@ mod tests {
         let terminal = back::in_terminal(&cfg.launchers, &agent).unwrap();
         assert_eq!(terminal.argv, ["claude", "--resume", "native"]);
         assert_eq!(start_failure(crate::hold::SIGN_IN.into()).said(), crate::hold::SIGN_IN);
+        // When experimental auto_switch_accounts is on, held print resumes get --allow-account-switch without
+        // needing a per-session grant, while fresh launches and terminal resumes stay unchanged.
+        cfg.auto_switch_accounts = true;
+        let (_, auto_resume) = holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/a.sock"), &other, false).unwrap();
+        assert_eq!(&auto_resume[auto_resume.len() - 3..], ["--resume", "unrelated", "--allow-account-switch"]);
+        let (_, auto_fresh) = holder_run(&cfg, "/bin/airband".into(), std::path::Path::new("/s/a.sock"), &other, true).unwrap();
+        assert!(!auto_fresh.iter().any(|a| a == "--allow-account-switch"));
     }
 
     #[test]

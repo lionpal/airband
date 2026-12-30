@@ -119,7 +119,7 @@ sealed partial class FirstRunPanel : Grid
                     page.Children.Add(picker = new ChoicePicker(radio, j.JobValue, ChoiceMode.FirstRun));
                     break;
                 default:
-                    Computer();
+                    Computer(run.Computer);
                     break;
             }
             if (scroll.IsLoaded) scroll.ChangeView(null, 0, null, true);
@@ -151,25 +151,41 @@ sealed partial class FirstRunPanel : Grid
     }
 
     /// The last screen: put airband on his computer, then paste the link it shows.
-    void Computer()
+    void Computer(ComputerSetup setup)
     {
         page.Children.Add(SettingsKit.Headline(Radio.Said.ComputerHeadline, 30));
-        page.Children.Add(new TextBlock { Text = Radio.Said.ComputerOpen, FontSize = 16, Foreground = Palette.Brush(Palette.Soft), TextWrapping = TextWrapping.Wrap });
+        page.Children.Add(new TextBlock { Text = setup.Open, FontSize = 16, Foreground = Palette.Brush(Palette.Soft), TextWrapping = TextWrapping.Wrap });
         var site = new StackPanel { Spacing = 14 };
-        site.Children.Add(new TextBlock { Text = Radio.Said.Site, FontSize = 26, FontWeight = FontWeights.SemiBold, FontFamily = new FontFamily("Cascadia Mono, Consolas"), Foreground = Palette.Brush(Palette.Signal), IsTextSelectionEnabled = true });
+        site.Children.Add(new TextBlock { Text = setup.CommandLabel, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Palette.Brush(Palette.Quiet) });
+        site.Children.Add(new TextBlock { Text = setup.Command, FontSize = 14, FontWeight = FontWeights.Medium, FontFamily = new FontFamily("Cascadia Mono, Consolas"), Foreground = Palette.Brush(Palette.Signal), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
         var buttons = new Grid { ColumnSpacing = 8 };
         buttons.ColumnDefinitions.Add(new ColumnDefinition());
         buttons.ColumnDefinitions.Add(new ColumnDefinition());
+        var copy = new Button { Content = Radio.Said.Copy, HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 40 };
+        copy.Click += (_, _) => { SettingsKit.Copy(setup.Command); copy.Content = Radio.Said.Copied; };
         var openIt = new Button { Content = Radio.Said.OpenSite, HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 40 };
         openIt.Click += async (_, _) => await Windows.System.Launcher.LaunchUriAsync(new Uri(Radio.Said.SiteAt));
-        var copy = new Button { Content = Radio.Said.CopySite, HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 40 };
-        copy.Click += (_, _) => { SettingsKit.Copy(Radio.Said.SiteAt); copy.Content = Radio.Said.Copied; };
-        SetColumn(copy, 1);
-        buttons.Children.Add(openIt);
+        SetColumn(openIt, 1);
         buttons.Children.Add(copy);
+        buttons.Children.Add(openIt);
         site.Children.Add(buttons);
+        site.Children.Add(new Border { Height = 1, Background = Palette.Brush(Palette.Raised) });
+        var altRow = new Grid { ColumnSpacing = 10 };
+        altRow.ColumnDefinitions.Add(new ColumnDefinition());
+        altRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var altText = new StackPanel { Spacing = 4 };
+        altText.Children.Add(new TextBlock { Text = setup.AltCommandLabel, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Palette.Brush(Palette.Quiet) });
+        altText.Children.Add(new TextBlock { Text = setup.AltCommand, FontSize = 13, FontWeight = FontWeights.Medium, FontFamily = new FontFamily("Cascadia Mono, Consolas"), Foreground = Palette.Brush(Palette.Signal), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+        var altCopy = new Button { Content = Radio.Said.Copy, MinHeight = 34, VerticalAlignment = VerticalAlignment.Center };
+        altCopy.Click += (_, _) => { SettingsKit.Copy(setup.AltCommand); altCopy.Content = Radio.Said.Copied; };
+        SetColumn(altCopy, 1);
+        altRow.Children.Add(altText);
+        altRow.Children.Add(altCopy);
+        site.Children.Add(altRow);
         page.Children.Add(new Border { Child = site, Padding = new Thickness(16), CornerRadius = new CornerRadius(16), Background = Palette.Brush(Palette.Card), BorderBrush = Palette.Brush(Palette.Raised), BorderThickness = new Thickness(1) });
-        page.Children.Add(new TextBlock { Text = Radio.Said.ComputerThen, FontSize = 15, Foreground = Palette.Brush(Palette.Soft), TextWrapping = TextWrapping.Wrap });
+        page.Children.Add(new TextBlock { Text = setup.Then, FontSize = 15, Foreground = Palette.Brush(Palette.Soft), TextWrapping = TextWrapping.Wrap });
+        if (setup.ToolNote is { } note)
+            page.Children.Add(new TextBlock { Text = note, FontSize = 14, Foreground = Palette.Brush(Palette.Quiet), TextWrapping = TextWrapping.Wrap });
         // or, with airband on his phone already, the code for it beside Paste link
         JoinBeside();
         demo.Visibility = Visibility.Visible;

@@ -139,8 +139,11 @@ fun followBoxSend(view: DeskView, draft: String): androidx.compose.runtime.Mutab
     val mine = view.feed.lastOrNull { it.his }
     LaunchedEffect(mine?.id, mine?.queued, mine?.heldThere) { if (send == BoxSend.GOING && mine != null && (mine.queued || mine.heldThere)) send = BoxSend.THERE }
     var sending by remember { mutableStateOf(view.sending.size) }
-    LaunchedEffect(view.sending.size) {
-        if (send == BoxSend.GOING && view.sending.size > sending) send = BoxSend.FAILED
+    var failed by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(view.sending.map { it.id }) {
+        if (send == BoxSend.GOING && view.sending.size > sending) { send = BoxSend.FAILED; failed = view.sending.last().id }
+        // it has left the list since: sent once he said who it is for, or deleted
+        else if (send == BoxSend.FAILED && view.sending.none { it.id == failed }) send = null
         sending = view.sending.size
     }
     LaunchedEffect(send) { if (send == BoxSend.THERE) { delay(800); if (send == BoxSend.THERE) send = null } }

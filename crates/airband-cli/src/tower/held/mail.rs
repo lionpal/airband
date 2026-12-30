@@ -109,6 +109,26 @@ impl Inner {
         for q in batch.lines { self.finish_line(&q.line, held, None); }
     }
 
+    pub(in crate::tower) fn reserve_remote(&mut self, id: &str, receipt: &str) -> Option<(Agent, String, Vec<String>)> {
+        if self.restarting.contains(id) || self.mail.sending(id) { return None }
+        if self.permits.values().any(|p| p.agent_id == id && p.decided.is_none() && p.question != Some(airband_core::agent::QuestionBehavior::Nonblocking)) {
+            return None;
+        }
+        if !self.find(id).is_some_and(|s| crate::tower::remote::candidate(self, s) && s.waiting && !s.interrupting && !s.queue.is_empty()) {
+            return None;
+        }
+        let s = self.session(id)?;
+        s.waiting = false;
+        let agent = s.agent.clone();
+        let take = next_turn(&s.queue);
+        let lines: Vec<_> = s.queue.drain(..take).collect();
+        let words = lines.iter().map(|q| q.words.as_str()).collect::<Vec<_>>().join("\n\n");
+        let ids = lines.iter().map(|q| q.line.clone()).collect();
+        self.mail.sending.insert(id.into(), Batch { sent_at: now_ms(), receipt: receipt.into(), lines });
+        self.no_longer_waiting(id);
+        Some((agent, words, ids))
+    }
+
     pub(in crate::tower) fn reserve_mail(&mut self, id: &str, receipt: &str) -> Option<(String, Vec<String>)> {
         if self.restarting.contains(id) || self.mail.sending(id) { return None }
         let s = self.session(id).filter(|s| s.agent.deliver == Some(Deliver::Held) && s.waiting && !s.interrupting && !s.queue.is_empty())?;
@@ -163,10 +183,11 @@ impl Inner {
         }
     }
 
-    pub(super) fn return_mail(&mut self, id: &str, receipt: &str) {
+    pub(in crate::tower) fn return_mail(&mut self, id: &str, receipt: &str) {
         let Some(batch) = self.matching_mail(id, receipt) else { return };
+        let restore_waiting = self.find(id).is_some_and(|s| s.agent.deliver == Some(Deliver::Held) || crate::tower::remote::candidate(self, s));
         if let Some(s) = self.session(id) {
-            if s.agent.deliver == Some(Deliver::Held) { s.waiting = true; }
+            if restore_waiting { s.waiting = true; }
             s.queue.splice(0..0, batch.lines);
         } else {
             self.mail.parked.entry(id.into()).or_default().splice(0..0, batch.lines);

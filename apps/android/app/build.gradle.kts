@@ -17,7 +17,7 @@ android {
         minSdk = 26
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 1
+        versionCode = 2
         versionName = "1.3"
         // the core is built for real phones (arm64) and for the emulator on a PC (x86_64)
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }

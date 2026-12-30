@@ -75,6 +75,17 @@ pub(super) async fn send(app: &Arc<App>, to: &Addressed, wordless: bool, re: Opt
             Some(how @ Deliver::Harness { .. }) => deliver(app, how, &t.agent.id, &format!("{about}{rest}{files}"), &ids).await.map_err(|e| (NotReachable::Failed, e)),
             // Anything else gets them from outside, as a message: one line in front says who they are from.
             Some(how) => deliver(app, how, &t.agent.id, &content, &ids).await.map_err(|e| (NotReachable::Failed, e)),
+            None if crate::tower::remote::is_candidate(app, &t.agent.id) => {
+                let words = format!("{about}{rest}{files}");
+                match crate::tower::remote::send(app, &t.agent.id, message_id, &words, &content).await {
+                    Ok(crate::tower::remote::Sent::Now) => Ok(Took::Has),
+                    Ok(crate::tower::remote::Sent::Queued) => {
+                        queued.push(t.agent.id.clone());
+                        Ok(Took::Has)
+                    }
+                    Err(e) => Err(e),
+                }
+            }
             None => Err((NotReachable::NoWayIn, NO_WAY_IN.to_string())),
         };
         if !queued.contains(&t.agent.id) && !matches!(&outcome, Ok(Took::Saying(_))) {
@@ -82,7 +93,7 @@ pub(super) async fn send(app: &Arc<App>, to: &Addressed, wordless: bool, re: Opt
             app.db(move |store| store.delivery(&message, Some(&uid), &agent, &called, &how)).await;
         }
         // his own words start its next turn: that turn is not another computer's
-        if outcome.is_ok() && t.agent.deliver != Some(Deliver::Held) {
+        if outcome.is_ok() && t.agent.deliver != Some(Deliver::Held) && !queued.contains(&t.agent.id) {
             crate::tower::peers::his_turn(app, &t.agent.id);
         }
         match outcome {
@@ -148,7 +159,7 @@ pub(super) fn kept(app: &App, radio: &str, to: &Addressed, said: &str, message_i
     let on_choice: Vec<String> = sent.iter().filter(|t| queued.contains(&t.agent.id) && inner.find(&t.agent.id).is_some_and(|s| s.at_keyboard.is_some())).map(|t| inner.called(t).said).collect();
     for t in &sent {
         let id = t.agent.id.clone();
-        if inner.find(&id).is_some_and(|s| s.at_keyboard.is_some() || s.agent.deliver == Some(Deliver::Held)) {
+        if inner.find(&id).is_some_and(|s| s.at_keyboard.is_some() || s.agent.deliver == Some(Deliver::Held) || crate::tower::remote::candidate(&inner, s)) {
             continue;
         }
         if let Some(s) = inner.session(&id) {

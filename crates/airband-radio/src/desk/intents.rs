@@ -120,6 +120,10 @@ pub(crate) struct Intents {
     /// at all until he first turns it on: off.
     #[serde(default)]
     pub(crate) your_call_all: Option<Intent<bool>>,
+    /// Whether his computers switch to another saved account and resume when a usage limit is hit
+    /// (experimental). Nothing at all until he first turns it on: off.
+    #[serde(default)]
+    pub(crate) auto_switch_accounts: Option<Intent<bool>>,
     /// Which two of his computers this phone has introduced to each other, the lower id first (`desk/peers.rs`):
     /// their names alone, never the secret they were given.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -179,6 +183,9 @@ impl Intents {
     pub(crate) fn want_your_call_all(&mut self, on: bool) -> bool {
         Self::want(&mut self.your_call_all, on)
     }
+    pub(crate) fn want_auto_switch_accounts(&mut self, on: bool) -> bool {
+        Self::want(&mut self.auto_switch_accounts, on)
+    }
     /// His choices about his teams with one more: `change` makes it, given when he chose, later than any he made
     /// before though this phone's clock was set back.
     fn want_teams(&mut self, change: impl FnOnce(&mut airband_core::radio::TeamChoices, u64)) -> bool {
@@ -215,7 +222,7 @@ impl Intents {
             intent.per.len() < had
         }
         // each slot is let go of, whichever had any
-        [slot(&mut self.push, paired), slot(&mut self.tools, paired), slot(&mut self.brief, paired), slot(&mut self.peers, paired), slot(&mut self.peers_start, paired), slot(&mut self.peers_move, paired), slot(&mut self.approve_all, paired), slot(&mut self.your_call_all, paired), slot(&mut self.teams, paired), slot(&mut self.defaults, paired), {
+        [slot(&mut self.push, paired), slot(&mut self.tools, paired), slot(&mut self.brief, paired), slot(&mut self.peers, paired), slot(&mut self.peers_start, paired), slot(&mut self.peers_move, paired), slot(&mut self.approve_all, paired), slot(&mut self.your_call_all, paired), slot(&mut self.auto_switch_accounts, paired), slot(&mut self.teams, paired), slot(&mut self.defaults, paired), {
             let had = self.introduced.len();
             self.introduced.retain(|(a, b)| paired.contains(a) && paired.contains(b));
             self.introduced.len() < had
@@ -246,6 +253,7 @@ impl crate::kept::Rejoin for Intents {
         slot(&mut self.peers_move, since.peers_move);
         slot(&mut self.approve_all, since.approve_all);
         slot(&mut self.your_call_all, since.your_call_all);
+        slot(&mut self.auto_switch_accounts, since.auto_switch_accounts);
         // his choices about his teams made since are joined with those the file held, the newest of each counting
         let teams = match (self.teams.take(), since.teams) {
             (Some(mut kept), Some(since)) => {
@@ -328,8 +336,8 @@ mod tests {
     #[test]
     fn what_was_wanted_while_the_file_could_not_be_read_is_what_is_wanted() {
         let target = |t: &str| PushTarget { provider: airband_core::relay::PushService::Apns, token: t.into() };
-        let mut found = Intents { push: Some(Intent { rev: 5, wanted: target("old"), per: BTreeMap::new() }), tools: Some(Intent { rev: 2, wanted: vec!["some-tool".into()], per: BTreeMap::from([(StationId::new("a"), Delivery::Done)]) }), brief: None, peers: None, peers_start: None, peers_move: None, introduced: Default::default(), teams: None, defaults: None, widest_allowed: Default::default(), approve_all: None, your_call_all: None };
-        let since = Intents { push: Some(Intent::after(None, target("new"))), tools: Some(Intent { rev: 1, wanted: vec!["some-tool".into()], per: BTreeMap::from([(StationId::new("b"), Delivery::Done)]) }), brief: None, peers: None, peers_start: None, peers_move: None, introduced: Default::default(), teams: None, defaults: None, widest_allowed: Default::default(), approve_all: None, your_call_all: None };
+        let mut found = Intents { push: Some(Intent { rev: 5, wanted: target("old"), per: BTreeMap::new() }), tools: Some(Intent { rev: 2, wanted: vec!["some-tool".into()], per: BTreeMap::from([(StationId::new("a"), Delivery::Done)]) }), brief: None, peers: None, peers_start: None, peers_move: None, introduced: Default::default(), teams: None, defaults: None, widest_allowed: Default::default(), approve_all: None, your_call_all: None, auto_switch_accounts: None };
+        let since = Intents { push: Some(Intent::after(None, target("new"))), tools: Some(Intent { rev: 1, wanted: vec!["some-tool".into()], per: BTreeMap::from([(StationId::new("b"), Delivery::Done)]) }), brief: None, peers: None, peers_start: None, peers_move: None, introduced: Default::default(), teams: None, defaults: None, widest_allowed: Default::default(), approve_all: None, your_call_all: None, auto_switch_accounts: None };
         found.rejoin(since);
         let push = found.push.unwrap();
         assert_eq!((push.wanted.token.as_str(), push.rev), ("new", 6), "an answer to the file's older one would count for the new one");

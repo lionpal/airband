@@ -20,7 +20,7 @@ pub(super) use utterance::{on_utterance, your_calls};
 /// Start the new agent of an idea, as if he had just asked for it from a radio. Its tests run shell commands.
 #[cfg(all(test, unix))]
 pub(super) async fn start_for_tests(app: &std::sync::Arc<App>, idea: Idea, projects: &[Place]) -> Reply {
-    start(app, "radio", "", idea, projects).await
+    start(app, "radio", "", idea, projects, None).await
 }
 
 /// A new question put to him, under an id of its own: his answer comes back naming it.

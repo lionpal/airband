@@ -296,6 +296,28 @@ fn a_call_can_wait_for_his_computer_to_take_what_he_said_and_never_for_words_tha
 }
 
 #[test]
+fn a_take_his_computer_took_is_known_as_taken_by_the_time_it_is_deleted() {
+    let dir = Folder::new();
+    let (takes, _) = Takes::open(&dir.path(), crate::engines::DeviceKind::Phone);
+    let takes = Arc::new(takes);
+    let (id, _) = recorded(&takes, &speech(1), Got::Words(Some("ship it".into())));
+    takes.sent(&id);
+    // its folder is gone, so the list cannot be kept without it: that is told just after the take leaves the
+    // list, and what a wait would find is looked at there
+    std::fs::remove_dir_all(&dir.0).unwrap();
+    std::fs::write(&dir.0, "").unwrap();
+    let found = Arc::new(Mutex::new(None));
+    let (seen, asked, by) = (found.clone(), id.clone(), Arc::downgrade(&takes));
+    takes.told_by(Arc::new(move |_| {
+        let takes = by.upgrade().unwrap();
+        *seen.lock().unwrap() = Some((takes.get(&asked).is_some(), takes.wait_settled(&asked, std::time::Duration::ZERO, &|| true)));
+    }));
+    takes.taken(&id);
+    std::fs::remove_file(&dir.0).unwrap();
+    assert_eq!(*found.lock().unwrap(), Some((false, Some(Settled::Taken))));
+}
+
+#[test]
 fn words_his_computer_could_not_place_settle_as_a_question_for_him_even_after_they_were_taken() {
     use std::time::Duration;
     let takes = std::sync::Arc::new(Takes::default());

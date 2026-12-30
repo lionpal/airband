@@ -21,6 +21,10 @@ fn take_with_fragment(app: &Arc<App>, mut ev: AgentEvent, fragment: Option<Strin
         // A duplicate must not release the turn that followed it.
         return Ok(());
     }
+    // Strip known tool-emitted boilerplate warnings (e.g. local diagnostic DB locks) before failure matching or chat display.
+    if !crate::adapters::scrub_event(&ev.agent.harness, &mut ev.event) {
+        return Ok(());
+    }
     // A limit notice must not complete a teammate's task or a scheduled run as a success.
     if ev.agent.deliver == Some(Deliver::Held)
         && let Some(failure) = crate::adapters::held_failure(&ev.agent.harness, &ev.event)
@@ -28,20 +32,31 @@ fn take_with_fragment(app: &Arc<App>, mut ev: AgentEvent, fragment: Option<Strin
         ev.event = failure;
     }
     // Let the holder finish posting its event before asking it to close.
-    if matches!(ev.event, Event::Stopped { failure: Some(airband_core::failure::Failure::UsageLimit), ended: Some(airband_core::agent::TurnEnded::Failed), .. })
-        && ev.agent.deliver == Some(Deliver::Held) && ev.agent.pid.is_some()
-        && app.read().kept_held(&ev.agent.id).is_some()
-        && crate::adapters::launch_login(&ev.agent.harness).is_some()
-    {
-        let tower = app.clone();
-        app.tasks.now("check the account after a limit", async move {
-            if !held::resume_after_limit(&tower, &ev.agent).await
-                && let Err(why) = finish_event(&tower, ev, fragment)
-            {
-                log(format!("could not report a usage limit: {why}"));
-            }
-        });
-        return Ok(());
+    if let Event::Stopped { failure: Some(airband_core::failure::Failure::UsageLimit), ended: Some(airband_core::agent::TurnEnded::Failed), resets, .. } = &ev.event {
+        let auto = app.cfg().auto_switch_accounts && crate::adapters::has_logins(&ev.agent.harness);
+        if ev.agent.deliver == Some(Deliver::Held) && ev.agent.pid.is_some()
+            && app.read().kept_held(&ev.agent.id).is_some()
+            && (crate::adapters::launch_login(&ev.agent.harness).is_some() || auto)
+        {
+            let tower = app.clone();
+            let resets = resets.clone();
+            app.tasks.now("check the account after a limit", async move {
+                if !held::resume_after_limit(&tower, &ev.agent, resets.as_ref()).await
+                    && let Err(why) = finish_event(&tower, ev, fragment)
+                {
+                    log(format!("could not report a usage limit: {why}"));
+                }
+            });
+            return Ok(());
+        }
+        if auto {
+            let tower = app.clone();
+            let harness = ev.agent.harness.clone();
+            let resets = resets.clone();
+            app.tasks.now("auto-switch account after a limit", async move {
+                let _ = accounts::auto_switch_on_limit(&tower, &harness, None, resets.as_ref()).await;
+            });
+        }
     }
     finish_event(app, ev, fragment)
 }
@@ -141,6 +156,9 @@ fn finish_event(app: &Arc<App>, ev: AgentEvent, fragment: Option<String>) -> Res
     if app.read().find(&agent).is_some_and(|s| !s.queue.is_empty() && s.at_keyboard.is_none() && s.agent.deliver.as_ref().is_some_and(|d| *d != Deliver::Held)) {
         let (app2, agent) = (app.clone(), agent.clone());
         app.tasks.now("words that waited for an agent taken back", async move { held::pass_on(&app2, &agent).await });
+    }
+    if ended.is_some() {
+        remote::wake(app, &agent);
     }
     if let (Some(id), Some(end)) = (&ended, turn_end) {
         schedules::turn_ended(app, id, said.as_deref(), failed_why.as_deref(), cancelled);
@@ -255,10 +273,14 @@ pub(super) async fn record(app: &Arc<App>, raw: Value) -> Result<(), Unrecorded>
         take_with_fragment(app, ev, fragment)
     }).map_err(Unrecorded::Refused)?;
     if by_hook
-        && app.read().find(&from).is_some_and(|s| !s.hooked)
+        && app.read().find(&from).is_some_and(|s| !s.hooked || (cfg!(windows) && s.listed && crate::adapters::tools::antigravity_cli::remote::candidate(&s.agent)))
         && let Some(s) = app.change().session(&from)
     {
         s.hooked = true;
+        #[cfg(windows)]
+        if crate::adapters::tools::antigravity_cli::remote::candidate(&s.agent) {
+            s.listed = false;
+        }
     }
     Ok(())
 }

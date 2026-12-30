@@ -88,6 +88,7 @@ mod launch;
 mod local;
 mod new_project;
 mod peers;
+mod remote;
 mod permit;
 mod place;
 mod links;

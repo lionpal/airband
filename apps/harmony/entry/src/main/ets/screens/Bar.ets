@@ -362,6 +362,7 @@ export struct Bar {
    * to go, and the last of his in the chat, as they were when it last looked. */
   private lastLatest: string = '';
   private lastSending: number = 0;
+  private failed: string = '';
   private lastMine: string = '';
   private lastFeed: string = '';
   private wasCalling: boolean = false;
@@ -446,8 +447,12 @@ export struct Bar {
         // leaves it out of `latest`
         this.sent(BoxSend.There);
       } else if (v.sending.length > this.lastSending) {
+        this.failed = v.sending[v.sending.length - 1].id;
         this.sent(BoxSend.Failed);
       }
+    } else if (this.boxSend == BoxSend.Failed && !v.sending.some((o) => o.id == this.failed)) {
+      // it has left the list since: sent once he said who it is for, or deleted
+      this.sent(BoxSend.None);
     }
     this.lastLatest = latest;
     this.lastMine = mine;

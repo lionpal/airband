@@ -251,6 +251,13 @@ private fun SettingsList(radio: Radio, open: (Page) -> Unit, scan: () -> Unit, c
                 Line()
                 // off until he turns it on; on, each computer answers every question as his YOLO button does
                 SwitchRow("YOLO every question", settings?.yourCallAll == true) { radio.desk.setYourCallAll(it); radio.refresh() }
+                Line()
+                // off until he turns it on; on, each computer switches accounts and resumes when a usage limit is hit
+                SwitchRow(
+                    "Auto-switch accounts",
+                    settings?.autoSwitchAccounts == true,
+                    note = "Switch accounts and resume when a usage limit is hit. Make sure you\u2019re logged into more than one account on each computer.",
+                ) { radio.desk.setAutoSwitchAccounts(it); radio.refresh() }
             }
         }
         settings?.contact?.let { ways ->
@@ -352,9 +359,12 @@ private fun LinkRow(title: String, tap: () -> Unit) =
     Text(title, color = Palette.signal, fontSize = 17.sp, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = tap).padding(horizontal = 18.dp, vertical = 16.dp))
 
 @Composable
-private fun SwitchRow(title: String, on: Boolean, set: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { set(!on) }.padding(start = 18.dp, end = 14.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, color = Palette.ink, fontSize = 17.sp, modifier = Modifier.weight(1f))
+private fun SwitchRow(title: String, on: Boolean, note: String? = null, set: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { set(!on) }.padding(start = 18.dp, end = 14.dp, top = if (note == null) 6.dp else 12.dp, bottom = if (note == null) 6.dp else 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, color = Palette.ink, fontSize = 17.sp)
+            if (note != null) Text(note, color = Palette.soft, fontSize = 13.sp, lineHeight = 17.sp)
+        }
         Switch(on, set, colors = SwitchDefaults.colors(checkedTrackColor = Palette.signal, checkedThumbColor = Color.White, uncheckedTrackColor = Palette.raised, uncheckedThumbColor = Color.White, uncheckedBorderColor = Color.Transparent))
     }
 }
@@ -373,5 +383,5 @@ internal val SettingsCard = Card
 @Composable internal fun SettingsLine() = Line()
 @Composable internal fun SettingsHeading(text: String) = Heading(text)
 @Composable internal fun SettingsFooter(text: String) = Footer(text)
-@Composable internal fun SettingsSwitch(title: String, on: Boolean, set: (Boolean) -> Unit) = SwitchRow(title, on, set)
+@Composable internal fun SettingsSwitch(title: String, on: Boolean, set: (Boolean) -> Unit) = SwitchRow(title, on, set = set)
 @Composable internal fun SettingsFooter(text: androidx.compose.ui.text.AnnotatedString) = Footer(text)

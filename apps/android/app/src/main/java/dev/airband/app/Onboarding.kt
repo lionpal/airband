@@ -47,10 +47,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import uniffi.airband_radio.ComputerSetup
 import uniffi.airband_radio.DownloadAsk
 import uniffi.airband_radio.FirstRun
 import uniffi.airband_radio.FirstRunGo
@@ -138,7 +140,7 @@ fun Onboarding(radio: Radio, close: () -> Unit) {
                     Text(page.job.label, color = Palette.quiet, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 2.dp))
                     androidx.compose.runtime.key(run.at) { ChoicePicker(radio, page.job, ChoiceMode.ONBOARDING) }
                 }
-                is FirstRunPage.Computer -> Computer(radio, context)
+                is FirstRunPage.Computer -> Computer(radio, context, run.computer)
             }
         }
         wrong?.let { Text(it, color = Color(0xFFFF453A), fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp)) }
@@ -182,24 +184,51 @@ private fun Headline(text: String) = Text(text, color = Palette.ink, fontSize = 
 
 /// The last step: put airband on his computer, then scan the code it shows.
 @Composable
-private fun Computer(radio: Radio, context: Context) {
+private fun Computer(radio: Radio, context: Context, setup: ComputerSetup) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember { mutableStateOf<String?>(null) }
+    fun copy(cmd: String) {
+        clipboard.setText(AnnotatedString(cmd))
+        copied = cmd
+    }
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Headline("Last, your computer.")
-        Text("On the computer where your agents work, open", color = Palette.soft, fontSize = 16.sp)
+        Text(setup.open, color = Palette.soft, fontSize = 16.sp)
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.card).border(1.dp, Palette.raised, RoundedCornerShape(16.dp)).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text("airband.dev", color = Palette.signal, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
-            Box(
-                Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).background(Palette.raised).clickable {
-                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "https://airband.dev")
-                    context.startActivity(Intent.createChooser(send, null))
-                },
-                contentAlignment = Alignment.Center,
-            ) { Text("Send to your computer", color = Palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(setup.commandLabel, color = Palette.quiet, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(setup.command, color = Palette.signal, fontSize = 14.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.Monospace)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).background(Palette.raised).clickable { copy(setup.command) },
+                    contentAlignment = Alignment.Center,
+                ) { Text(if (copied == setup.command) "Copied" else "Copy", color = Palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+                Box(
+                    Modifier.weight(1.6f).heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).background(Palette.raised).clickable {
+                        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, setup.command)
+                        context.startActivity(Intent.createChooser(send, null))
+                    },
+                    contentAlignment = Alignment.Center,
+                ) { Text("Send to your computer", color = Palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.raised))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(setup.altCommandLabel, color = Palette.quiet, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(setup.altCommand, color = Palette.signal, fontSize = 13.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.Monospace)
+                }
+                Box(
+                    Modifier.heightIn(min = 34.dp).clip(RoundedCornerShape(10.dp)).background(Palette.raised).clickable { copy(setup.altCommand) }.padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text(if (copied == setup.altCommand) "Copied" else "Copy", color = Palette.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+            }
         }
-        Text("It shows how to install airband on that computer, then a code to scan.", color = Palette.soft, fontSize = 15.sp)
+        Text(setup.then, color = Palette.soft, fontSize = 15.sp)
+        setup.toolNote?.let { Text(it, color = Palette.quiet, fontSize = 14.sp) }
         // for someone with no computer to pair yet
         Text(Words.tryDemo, color = Palette.quiet, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { radio.tryDemo() })
     }

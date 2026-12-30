@@ -33,6 +33,10 @@ impl Desk {
     pub(crate) fn your_call_all_on(&self) -> bool {
         self.shared.state.lock().unwrap().intents.now.your_call_all.as_ref().is_some_and(|i| i.wanted)
     }
+    /// Whether his computers switch accounts automatically and resume on a usage limit. Off until he turns it on.
+    pub(crate) fn auto_switch_accounts_on(&self) -> bool {
+        self.shared.state.lock().unwrap().intents.now.auto_switch_accounts.as_ref().is_some_and(|i| i.wanted)
+    }
 }
 
 #[uniffi::export]
@@ -79,6 +83,13 @@ impl Desk {
         self.want(|i| i.want_your_call_all(on));
     }
 
+    /// Switch to another saved account and resume held agents when a usage limit is hit, on all his computers,
+    /// or leave account switching manual (experimental). Every computer is told, now and whenever one is
+    /// reached. Each computer deduplicates switches per provider so concurrent agents switch once.
+    pub fn set_auto_switch_accounts(&self, on: bool) {
+        self.want(|i| i.want_auto_switch_accounts(on));
+    }
+
 }
 
 /// Tell one computer whether his computers can message each other, if it has not taken it yet; on, introduce
@@ -103,6 +114,10 @@ pub(super) fn tell_peers(shared: &Arc<Shared>, radio: &Arc<Radio>, station: &Sta
     if let Some((rev, on)) = owed(shared, IntentKind::YourCallAll, station, epoch, |i| &i.your_call_all) {
         let reach = Reach::of(radio.peer(&Change::YourCalls { on }));
         settle(shared, IntentKind::YourCallAll, station, rev, |i| &mut i.your_call_all, &reach);
+    }
+    if let Some((rev, on)) = owed(shared, IntentKind::AutoSwitchAccounts, station, epoch, |i| &i.auto_switch_accounts) {
+        let reach = Reach::of(radio.peer(&Change::AutoSwitchAccounts { on }));
+        settle(shared, IntentKind::AutoSwitchAccounts, station, rev, |i| &mut i.auto_switch_accounts, &reach);
     }
     introduce_owed(shared, station);
 }

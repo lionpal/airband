@@ -341,6 +341,12 @@ fn open(cfg: Config) -> Result<Arc<App>, String> {
     inner.counted_before(seq, rev);
     inner.log_id = store.log_id()?;
     inner.remove_unselected_sessions();
+    #[cfg(windows)]
+    for s in &mut inner.sessions {
+        if s.listed && s.hooked && crate::adapters::tools::antigravity_cli::remote::candidate(&s.agent) {
+            s.listed = false;
+        }
+    }
     inner.teams_at_start(&cfg.projects);
     inner.links = links::Book::settled(saved.links);
     if restarted {

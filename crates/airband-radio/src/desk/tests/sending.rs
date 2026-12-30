@@ -545,3 +545,71 @@ fn a_late_outbox_callback_cannot_restore_a_delivered_line() {
     assert!(state.computers[0].radio.unsent().is_empty());
     assert_eq!(state.computers[0].landing.len(), 1);
 }
+
+// With voice off, a typed message routed to a tower launch follow-up question ("Which should start it?")
+// never vanishes: it stays in the feed via landing before the feed arrives, then shows alongside the
+// open question card from airband, and tapping an option sends `re` + `Act::Option` and folds the card.
+#[test]
+fn typed_message_routed_to_launch_question_stays_visible_with_voice_off() {
+    use airband_core::radio::{Act, Came, Outcome};
+    let tower = Arc::new(FakeTower::default());
+    tower.answers::<at::Utterance>(&Outcome::Answered {
+        reply: Reply {
+            say: "Which should start it: c or d?".into(),
+            listen: true,
+            question: Some(airband_core::ids::QuestionId::new("q-launch")),
+            came: Came::Done,
+            ..Reply::default()
+        },
+    });
+    let desk = desk_with(vec![(link(1), tower.clone())]);
+    desk.set_links(vec![link(1)]);
+    assert!(!desk.view().calling, "voice is off");
+    assert_eq!(desk.send("spin up an agent to fix the tests".into(), None, None, None), None);
+    let radio = radio_of(&desk, &link(1));
+    // Wait for the utterance to be settled by the fake tower.
+    let mut settled = false;
+    for _ in 0..200 {
+        if radio.unsent().is_empty() && tower.asked_on::<at::Utterance>() >= 1 {
+            settled = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(settled, "utterance should settle");
+    // Even before the feed brings the recorded lines, his typed message stays visible via landing.
+    let before_feed = desk.view();
+    let landed = before_feed.feed.iter().find(|m| m.his && m.text == "spin up an agent to fix the tests");
+    assert!(landed.is_some(), "typed message must not disappear before feed arrives: {:?}", before_feed.feed);
+    let his_id = landed.unwrap().id.clone();
+
+    // Stop the radio's feed polling thread directly while keeping the computer mounted on the desk, then
+    // inject the tower's feed snapshot carrying both his recorded message (labelled `to: ["airband"]`) and
+    // airband's open question card.
+    radio.stop();
+    {
+        let mut state = desk.shared.state.lock().unwrap();
+        let c = state.computers_mut().next().unwrap();
+        let now = now_ms();
+        c.messages = vec![
+            ChatMessage { his: true, to: vec!["airband".into()], text: "spin up an agent to fix the tests".into(), agent: None, ..msg(&his_id, now, "you", "", false) },
+            ChatMessage { text: "Which should start it: c or d?".into(), options: vec!["c".into(), "d".into()], open: true, agent: None, ..msg("q-launch", now + 1, "airband", "", true) },
+        ];
+        c.open.insert("q-launch".into());
+        c.settle_rooms();
+    }
+    let after_feed = desk.view();
+    assert!(after_feed.feed.iter().any(|m| m.his && m.id == his_id && m.to == ["airband"] && m.text == "spin up an agent to fix the tests"), "his bubble stays visible");
+    // `view.latest` must settle to `sending: false` so every existing client stops the send-button spinner.
+    assert_eq!(after_feed.latest, Some(DeskLatest { message: his_id.clone(), read_at: None, sending: false }));
+    let card = after_feed.feed.iter().find(|m| m.id == "q-launch").expect("airband question card is visible");
+    assert_eq!((card.his, card.from.as_str(), card.needs_you, card.open, card.options.as_slice()), (false, "airband", true, true, &["c".to_string(), "d".to_string()][..]));
+
+    // Tapping "c" on the card queues an option reply referencing q-launch and folds the card immediately.
+    desk.tap("q-launch".into(), Tapped::Option { index: 0 }).unwrap();
+    let queued = radio.unsent().last().cloned().expect("tap queued");
+    assert_eq!((queued.text.as_str(), queued.re.as_deref(), queued.act), ("c", Some("q-launch"), Some(Act::Option { index: 0 })));
+    let after_tap = desk.view();
+    assert!(!after_tap.feed.iter().find(|m| m.id == "q-launch").unwrap().open, "question card folds on tap");
+    desk.stop();
+}
